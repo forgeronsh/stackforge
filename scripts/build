@@ -1,0 +1,13 @@
+#!/usr/bin/env sh
+# Build: CI runs it in the `build` job, `scripts/check` locally.
+# What the build produces goes to dist/: CI keeps it as the run's artifact, and the release
+# workflow can attest and publish it.
+set -eu
+cd "$(dirname "$0")/.."
+
+# The packages are not compiled (`exports` points at src/): an app adds its build task to its
+# moon.yml, and this script runs them with `moon run :build`.
+
+cargo build --workspace --release --locked
+mkdir -p dist
+cp target/release/stackforge dist/

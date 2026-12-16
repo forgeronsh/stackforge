@@ -1,0 +1,7 @@
+$schema: "https://moonrepo.dev/schemas/tasks.json"
+
+# Inherited by every project; a project that has no TypeScript excludes it in its moon.yml.
+tasks:
+  typecheck:
+    command: tsc --noEmit
+    inputs: ["src/**/*", "tsconfig.json", "*.config.ts"]

@@ -1,0 +1,10 @@
+# Versions of the project's tools, installed by proto (https://moonrepo.dev/proto):
+# `scripts/setup` runs `proto install` locally, `.github/actions/setup` in CI. Exact versions.
+# renovate: datasource=node-version depName=node
+node = "24.21.0"
+# renovate: datasource=npm depName=bun
+bun = "1.4.4"
+# renovate: datasource=npm depName=@moonrepo/cli
+moon = "2.6.2"
+#
+# Rust is not pinned here: rustup reads `rust-toolchain.toml`.

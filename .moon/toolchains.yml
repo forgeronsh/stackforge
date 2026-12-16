@@ -1,0 +1,20 @@
+$schema: "https://moonrepo.dev/schemas/toolchains.json"
+
+# The same versions as .prototools. Bun installs the packages (`bun install` at the root), not moon.
+javascript:
+  packageManager: bun
+  installDependencies: false
+  inferTasksFromScripts: false
+  syncPackageManagerField: false
+  syncProjectWorkspaceDependencies: false
+
+node:
+  # renovate: datasource=node-version depName=node
+  version: "24.21.0"
+
+bun:
+  # renovate: datasource=npm depName=bun
+  version: "1.4.4"
+
+typescript:
+  syncProjectReferences: false
