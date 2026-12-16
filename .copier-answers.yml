@@ -3,9 +3,7 @@ _commit: v0.7.0-1-g5022eac
 _src_path: gh:forgeronsh/template
 description: An open source framework for internal business apps
 license: Apache-2.0
-linear_team: SF
-linear_workspace: forgeronsh
-method: nanofactory
+method: none
 owner: forgeronsh
 preset: ts-rust
 project_name: stackforge
