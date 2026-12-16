@@ -23,7 +23,7 @@
 
 One paragraph: what stackforge is, who it is for, and what it does not do.
 
-Status: design. The product, the architecture and the plan are in Linear, team `SF`: this repository holds only code.
+Status: design. The product, the architecture and the plan are kept outside this repository: it holds only code.
 
 ## Getting started
 
