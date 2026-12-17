@@ -139,7 +139,7 @@
       "type": "object",
       "properties": {
         "manifest": {
-          "type": "number",
+          "type": "integer",
           "const": 4
         },
         "host-api": {

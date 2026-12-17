@@ -8,16 +8,19 @@
   ],
   "type": "module",
   "scripts": {
-    "check": "bun run typecheck && bun run lint && bun run format:check && bun run test && bun run knip && bun run deps",
+    "check": "bun run typecheck && bun run lint && bun run format:check && bun run test && bun run knip && bun run deps && bun run deps:selftest && bun run layers",
     "typecheck": "moon run :typecheck",
     "lint": "oxlint",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "test": "vitest run",
     "knip": "knip",
-    "deps": "depcruise packages --config .dependency-cruiser.cjs",
+    "deps": "depcruise packages $(ls -d apps catalog 2>/dev/null) --config .dependency-cruiser.cjs",
     "contracts:schemas": "bun packages/contracts/scripts/schemas.ts",
-    "contracts:bundle-index": "bun packages/contracts/scripts/bundle-index.ts"
+    "contracts:bundle-index": "bun packages/contracts/scripts/bundle-index.ts",
+    "deps:selftest": "bun scripts/deps-selftest.ts",
+    "layers": "bun scripts/rust-layers.ts",
+    "contracts:rust": "cargo run --quiet --locked -p sf-codegen --"
   },
   "devDependencies": {
     "@moonrepo/cli": "2.6.2",

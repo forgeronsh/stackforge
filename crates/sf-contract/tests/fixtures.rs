@@ -22,10 +22,34 @@ fn round_trip<T: serde::de::DeserializeOwned + serde::Serialize>(
 }
 
 /// Every contract with a schema: its name (schema file and fixtures folder) and its root type.
-const CONTRACTS: &[(&str, RoundTrip)] = &[(
-    "diagnostics",
-    round_trip::<sf_contract::diagnostics::DiagnosticsReport>,
-)];
+const CONTRACTS: &[(&str, RoundTrip)] = &[
+    ("bundle", round_trip::<sf_contract::bundle::Bundle>),
+    (
+        "diagnostics",
+        round_trip::<sf_contract::diagnostics::DiagnosticsReport>,
+    ),
+    ("manifest", round_trip::<sf_contract::manifest::Manifest>),
+    (
+        "release-statement",
+        round_trip::<sf_contract::release_statement::ReleaseStatement>,
+    ),
+    (
+        "review-statement",
+        round_trip::<sf_contract::review_statement::ReviewStatement>,
+    ),
+    (
+        "signature",
+        round_trip::<sf_contract::signature::SignatureEnvelope>,
+    ),
+];
+
+/// The file of a contract inside a bundle folder (`fixtures/bundle/valid/<name>/`): a bundle
+/// fixture is a folder, and its manifest and signature are fixtures of their contracts too.
+const IN_BUNDLE: &[(&str, &str)] = &[
+    ("bundle", "bundle.json"),
+    ("manifest", "manifest.json"),
+    ("signature", "signature.json"),
+];
 
 /// Invalid fixtures the generated types accept, with the rule they cannot hold. The JSON Schema
 /// refuses them; a reader that must refuse them validates against it.
@@ -36,6 +60,25 @@ const TYPE_GAPS: &[(&str, &str)] = &[(
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The valid fixtures of a contract: its `valid/*.json`, and its file in each bundle folder.
+fn valid_fixtures(name: &str) -> Vec<PathBuf> {
+    let mut files = json_files(&root().join(format!("fixtures/{name}/valid")));
+    if let Some((_, file)) = IN_BUNDLE.iter().find(|(n, _)| *n == name) {
+        let bundles = root().join("fixtures/bundle/valid");
+        let mut dirs: Vec<PathBuf> = fs::read_dir(&bundles)
+            .map(|entries| {
+                entries
+                    .map(|e| e.unwrap().path())
+                    .filter(|p| p.is_dir())
+                    .collect()
+            })
+            .unwrap_or_default();
+        dirs.sort();
+        files.extend(dirs.iter().map(|d| d.join(file)).filter(|p| p.is_file()));
+    }
+    files
 }
 
 /// The `.json` files of a folder, sorted; none when it does not exist.
@@ -90,7 +133,7 @@ fn valid_fixtures_pass_and_come_back_unchanged() {
     let mut read = 0;
     for (name, round_trip) in CONTRACTS {
         let schema = validator(name);
-        for path in json_files(&root().join(format!("fixtures/{name}/valid"))) {
+        for path in valid_fixtures(name) {
             let text = fs::read_to_string(&path).unwrap();
             let original: Value = serde_json::from_str(&text).unwrap();
             let errors: Vec<String> = schema
