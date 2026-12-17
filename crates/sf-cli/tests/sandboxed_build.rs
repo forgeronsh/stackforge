@@ -16,14 +16,14 @@ fn repo() -> PathBuf {
         .unwrap()
 }
 
-/// Bun's own folder: `bun` on the PATH may be a shim (proto) that reads more than its binary.
-fn bun_dir() -> PathBuf {
+/// Bun's own binary: `bun` on the PATH may be a shim (proto) that reads more than its binary,
+/// so the build is told which one to run (`STACKFORGE_BUN`) and may read its folder.
+fn bun() -> PathBuf {
     let output = Command::new("bun")
         .args(["-e", "console.log(process.execPath)"])
         .output()
         .unwrap();
-    let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
-    path.parent().unwrap().to_path_buf()
+    PathBuf::from(String::from_utf8_lossy(&output.stdout).trim())
 }
 
 /// `stackforge build` of `project` into `out`, confined to them, the workspace's packages (which
@@ -36,7 +36,7 @@ fn sandboxed_build(project: &Path, out: &Path) -> Output {
         project.to_path_buf(),
         repo.join("packages"),
         repo.join("node_modules"),
-        bun_dir(),
+        bun().parent().unwrap().to_path_buf(),
         PathBuf::from(BIN),
     ];
     let mut command = Command::new(BIN);
@@ -58,6 +58,7 @@ fn sandboxed_build(project: &Path, out: &Path) -> Output {
         .arg(out)
         .arg("--json")
         .env("STACKFORGE_PACKAGES", repo.join("packages"))
+        .env("STACKFORGE_BUN", bun())
         .output()
         .unwrap()
 }
@@ -141,11 +142,10 @@ fn app_code_that_reaches_out_at_build_time_does_not_build() {
         if refused(&built) {
             return;
         }
-        assert!(
-            !built.status.success(),
-            "{name} built: {}",
-            String::from_utf8_lossy(&built.stdout)
-        );
+        let text = String::from_utf8_lossy(&built.stdout);
+        assert!(!built.status.success(), "{name} built: {text}");
+        // It failed for what the app did, not because the build worker could not start.
+        assert!(!text.contains("did not start"), "{name}: {text}");
         assert!(!out.exists(), "{name} wrote a bundle");
     }
     // Nothing reached the listener.
