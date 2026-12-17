@@ -39,6 +39,8 @@ export interface TestAppOptions {
   agreements?: string[];
   /** The start of the clock; default 2027-01-01T09:00:00Z. */
   now?: string;
+  /** Addresses of the people a mail names; default `<id>@people.test` for anyone. */
+  people?: Record<string, { email: string; name?: string }>;
 }
 
 export interface TestPerson {
@@ -77,6 +79,10 @@ export interface TestApp {
     readonly all: { name: string; payload: unknown }[];
     emitted(name: string): unknown[];
   };
+  /**
+   * What the app sent, by channel. `email` holds the mails the host kept (`ctx.email.send` and
+   * the email of `notify`): `to` is the first address, `message` the tag, `content` the mail.
+   */
   readonly outbox: Readonly<Record<"email" | "sms" | "chat" | "in-app", Delivery[]>>;
   /** Trust decisions: the host's audit and the refusals the SDK made itself. */
   readonly audit: AuditEntry[];
@@ -108,34 +114,56 @@ export function testApp(options: TestAppOptions): TestApp {
   const grants =
     options.grants?.only ?? requested.filter((p) => !(options.grants?.except ?? []).includes(p));
 
-  const host = new HostFake({
-    recording: "host-api/1",
-    name: "testApp",
-    description: `Tests of ${registry.app.id}`,
-    now: now.toISOString(),
-    app: { id: registry.app.id, version: "0.0.0-test" },
-    resources: [
-      {
-        kind: "database",
-        name: MAIN,
-        migrations: [...registry.tables.values()].flatMap((t) => tableSql(t)),
-      },
-      { kind: "kv", name: MAIN },
-      { kind: "blob", name: MAIN },
-      { kind: "queue", name: MAIN },
-      ...[...registry.schedules.keys(), ...registry.jobs.keys()].map((name) => ({
-        kind: "schedule" as const,
-        name,
+  const host = new HostFake(
+    {
+      recording: "host-api/1",
+      name: "testApp",
+      description: `Tests of ${registry.app.id}`,
+      now: now.toISOString(),
+      app: { id: registry.app.id, version: "0.0.0-test" },
+      resources: [
+        {
+          kind: "database",
+          name: MAIN,
+          migrations: [...registry.tables.values()].flatMap((t) => tableSql(t)),
+        },
+        { kind: "kv", name: MAIN },
+        { kind: "blob", name: MAIN },
+        { kind: "queue", name: MAIN },
+        ...[...registry.schedules.keys(), ...registry.jobs.keys()].map((name) => ({
+          kind: "schedule" as const,
+          name,
+        })),
+        // Jobs and schedules keep their durable steps under a resource of kind "job".
+        ...[...registry.schedules.keys(), ...registry.jobs.keys()].map((name) => ({
+          kind: "job" as const,
+          name,
+        })),
+        ...registry.secrets.map((name) => ({ kind: "secret" as const, name })),
+      ],
+      agreements: options.agreements ?? (registry.app.data ?? []).map((d) => d.domain),
+      secrets: options.secrets ?? {},
+      grants,
+      people: options.people ?? {},
+    },
+    {
+      person: (id) => ({
+        email: `${id.toLowerCase().replace(/[^a-z0-9._-]/g, "-")}@people.test`,
+        name: id,
+      }),
+    },
+  );
+  // Mail goes through the host: the testApp outbox reads what the host kept.
+  Object.defineProperty(outbox, "email", {
+    enumerable: true,
+    get: (): Delivery[] =>
+      host.outbox.map((mail) => ({
+        channel: "email",
+        to: mail.to[0]?.email ?? "",
+        message: mail.tag ?? "",
+        content: mail,
+        at: mail.at,
       })),
-      // Jobs and schedules keep their durable steps under a resource of kind "job".
-      ...[...registry.schedules.keys(), ...registry.jobs.keys()].map((name) => ({
-        kind: "job" as const,
-        name,
-      })),
-      ...registry.secrets.map((name) => ({ kind: "secret" as const, name })),
-    ],
-    agreements: options.agreements ?? (registry.app.data ?? []).map((d) => d.domain),
-    secrets: options.secrets ?? {},
   });
   const transport = fakeTransport(host);
 

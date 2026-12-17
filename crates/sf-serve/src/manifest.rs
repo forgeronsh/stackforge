@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use sf_core::host::ResourceKind;
-use sf_host::{Clock, Integrity, Migration, Resource, Setup};
+use sf_host::{Clock, Integrity, Migration, People, Resource, Setup};
 use sf_jobs::CronJob;
 
 /// The name the host gives the app's single database, kv, blob store and queue.
@@ -42,6 +42,8 @@ pub struct AppBundle {
     pub assets: Option<PathBuf>,
     pub resources: Vec<Resource>,
     pub crons: Vec<CronJob>,
+    /// The Trust permissions the manifest asks for (`email.send`), by id.
+    pub permissions: Vec<String>,
 }
 
 fn read_json(path: &Path) -> Result<Value, BundleError> {
@@ -159,6 +161,7 @@ impl AppBundle {
             }
         }
         let assets = Some(dir.join("assets")).filter(|a| a.is_dir());
+        let permissions = names(manifest.get("permissions"));
         Ok(Self {
             id,
             version,
@@ -166,11 +169,13 @@ impl AppBundle {
             assets,
             resources,
             crons,
+            permissions,
         })
     }
 
     /// The host's setup for this bundle in the Local Runtime: a development host, no data
-    /// domain bound (there is no organization on a developer's machine).
+    /// domain bound (there is no organization on a developer's machine), every permission the
+    /// manifest asks for granted, and mails kept on the machine.
     #[must_use]
     pub fn setup(&self, secrets: &BTreeMap<String, String>) -> Setup {
         Setup {
@@ -180,6 +185,8 @@ impl AppBundle {
             resources: self.resources.clone(),
             agreements: Vec::new(),
             secrets: secrets.clone(),
+            grants: self.permissions.clone(),
+            people: People::Local,
             integrity: Integrity::Development,
             clock: Clock::System,
         }
@@ -220,5 +227,10 @@ mod tests {
         );
         assert_eq!(bundle.crons[0].timezone, "Europe/Paris");
         assert!(bundle.assets.is_some());
+        assert!(
+            bundle.permissions.contains(&"email.send".to_owned()),
+            "{:?}",
+            bundle.permissions
+        );
     }
 }

@@ -26,7 +26,8 @@
             "schedule.cancel",
             "secret.get",
             "step.get",
-            "step.put"
+            "step.put",
+            "email.send"
           ]
         },
         "resource": {

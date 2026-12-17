@@ -72,10 +72,21 @@ pub(crate) fn open_host(
         }
     }
     let audit_sink = Arc::clone(sink);
-    host.on_event(move |event| {
-        if let HostEvent::Audit(event) = event {
-            audit_sink(DevEvent::Audit { event: event.0 });
-        }
+    host.on_event(move |event| match event {
+        HostEvent::Audit(event) => audit_sink(DevEvent::Audit { event: event.0 }),
+        HostEvent::Mail(mail) => audit_sink(DevEvent::Mail {
+            message_id: mail.message_id.clone(),
+            to: mail
+                .to
+                .iter()
+                .chain(&mail.cc)
+                .chain(&mail.bcc)
+                .map(|m| m.email.clone())
+                .collect(),
+            subject: mail.subject.clone(),
+            path: mail.path.clone(),
+        }),
+        HostEvent::Migrated { .. } => {}
     });
     let host = Arc::new(host);
     let token = TicketBook::new()

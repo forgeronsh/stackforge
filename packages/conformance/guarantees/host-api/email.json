@@ -1,0 +1,636 @@
+{
+  "suite": "host-api/1",
+  "group": "email",
+  "title": "Mail: the email.send permission, people of the organization, idempotency, audit without content",
+  "header": {
+    "now": "2026-12-17T09:00:00Z",
+    "app": {
+      "id": "moreau.crm",
+      "version": "1.4.0"
+    },
+    "resources": [],
+    "grants": ["email.send"],
+    "people": {
+      "usr_jeanne": {
+        "email": "jeanne@moreau.fr",
+        "name": "Jeanne Moreau"
+      }
+    },
+    "tickets": {
+      "tkt_marie": {
+        "kind": "user",
+        "id": "usr_marie"
+      }
+    }
+  },
+  "guarantees": [
+    {
+      "id": "HA-EMAIL-01",
+      "title": "A granted send gives a message id, and the send is audited for its actor",
+      "steps": [
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "client@exemple.fr"
+                }
+              ],
+              "subject": "Your quote",
+              "text": "Hello"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message_id": "<string>",
+              "deduplicated": false,
+              "status": "<string>"
+            }
+          },
+          "audit": [
+            {
+              "op": "email.send",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-EMAIL-02",
+      "title": "The audit holds neither the subject, the body nor the addresses",
+      "steps": [
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "secret-client@exemple.fr"
+                }
+              ],
+              "subject": "Confidential offer",
+              "text": "Price 4200"
+            },
+            "ctx": {
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message_id": "<string>",
+              "deduplicated": false,
+              "status": "<string>"
+            }
+          },
+          "audit_excludes": "secret-client"
+        },
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "a@exemple.fr"
+                }
+              ],
+              "subject": "Confidential offer",
+              "text": "Price 4200"
+            },
+            "ctx": {
+              "request_id": "req_2"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message_id": "<string>",
+              "deduplicated": false,
+              "status": "<string>"
+            }
+          },
+          "audit_excludes": "Confidential"
+        }
+      ]
+    },
+    {
+      "id": "HA-EMAIL-03",
+      "title": "Without the email.send grant, the send is permission_denied, names the permission and is audited",
+      "header": {
+        "grants": []
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "client@exemple.fr"
+                }
+              ],
+              "subject": "Your quote",
+              "text": "Hello"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "email.send",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "email.send",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-EMAIL-04",
+      "title": "A person of the organization is a recipient the host resolves",
+      "steps": [
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "person": "usr_jeanne"
+                }
+              ],
+              "subject": "Assigned",
+              "html": "<p>You have a new task.</p>"
+            },
+            "ctx": {
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message_id": "<string>",
+              "deduplicated": false,
+              "status": "<string>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-EMAIL-05",
+      "title": "An unknown person is precondition_failed",
+      "steps": [
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "person": "usr_nobody"
+                }
+              ],
+              "subject": "s",
+              "text": "t"
+            },
+            "ctx": {
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed",
+              "code": "SF4012"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-EMAIL-06",
+      "title": "The same idempotency key within 24 hours sends one mail",
+      "steps": [
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "client@exemple.fr"
+                }
+              ],
+              "subject": "Your quote",
+              "text": "Hello",
+              "idempotency_key": "invite-1"
+            },
+            "ctx": {
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message_id": "<string>",
+              "deduplicated": false,
+              "status": "<string>"
+            }
+          },
+          "save": {
+            "first": "/result/message_id"
+          }
+        },
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "client@exemple.fr"
+                }
+              ],
+              "subject": "Your quote",
+              "text": "Hello",
+              "idempotency_key": "invite-1"
+            },
+            "ctx": {
+              "request_id": "req_2"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message_id": "$first",
+              "deduplicated": true,
+              "status": "<string>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-EMAIL-07",
+      "title": "The app cannot choose the sender address",
+      "steps": [
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "client@exemple.fr"
+                }
+              ],
+              "subject": "Your quote",
+              "text": "Hello",
+              "from": "boss@moreau.fr"
+            },
+            "ctx": {
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-EMAIL-08",
+      "title": "A mail needs a text or html body, a recipient, and a null resource",
+      "steps": [
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "a@exemple.fr"
+                }
+              ],
+              "subject": "s"
+            },
+            "ctx": {
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [],
+              "subject": "s",
+              "text": "t"
+            },
+            "ctx": {
+              "request_id": "req_2"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "email.send",
+            "resource": "main",
+            "args": {
+              "to": [
+                {
+                  "email": "client@exemple.fr"
+                }
+              ],
+              "subject": "Your quote",
+              "text": "Hello"
+            },
+            "ctx": {
+              "request_id": "req_3"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-EMAIL-09",
+      "title": "More than 50 recipients across to, cc and bcc is malformed",
+      "steps": [
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "p0@exemple.fr"
+                },
+                {
+                  "email": "p1@exemple.fr"
+                },
+                {
+                  "email": "p2@exemple.fr"
+                },
+                {
+                  "email": "p3@exemple.fr"
+                },
+                {
+                  "email": "p4@exemple.fr"
+                },
+                {
+                  "email": "p5@exemple.fr"
+                },
+                {
+                  "email": "p6@exemple.fr"
+                },
+                {
+                  "email": "p7@exemple.fr"
+                },
+                {
+                  "email": "p8@exemple.fr"
+                },
+                {
+                  "email": "p9@exemple.fr"
+                },
+                {
+                  "email": "p10@exemple.fr"
+                },
+                {
+                  "email": "p11@exemple.fr"
+                },
+                {
+                  "email": "p12@exemple.fr"
+                },
+                {
+                  "email": "p13@exemple.fr"
+                },
+                {
+                  "email": "p14@exemple.fr"
+                },
+                {
+                  "email": "p15@exemple.fr"
+                },
+                {
+                  "email": "p16@exemple.fr"
+                },
+                {
+                  "email": "p17@exemple.fr"
+                },
+                {
+                  "email": "p18@exemple.fr"
+                },
+                {
+                  "email": "p19@exemple.fr"
+                },
+                {
+                  "email": "p20@exemple.fr"
+                },
+                {
+                  "email": "p21@exemple.fr"
+                },
+                {
+                  "email": "p22@exemple.fr"
+                },
+                {
+                  "email": "p23@exemple.fr"
+                },
+                {
+                  "email": "p24@exemple.fr"
+                },
+                {
+                  "email": "p25@exemple.fr"
+                },
+                {
+                  "email": "p26@exemple.fr"
+                },
+                {
+                  "email": "p27@exemple.fr"
+                },
+                {
+                  "email": "p28@exemple.fr"
+                },
+                {
+                  "email": "p29@exemple.fr"
+                }
+              ],
+              "bcc": [
+                {
+                  "email": "b0@exemple.fr"
+                },
+                {
+                  "email": "b1@exemple.fr"
+                },
+                {
+                  "email": "b2@exemple.fr"
+                },
+                {
+                  "email": "b3@exemple.fr"
+                },
+                {
+                  "email": "b4@exemple.fr"
+                },
+                {
+                  "email": "b5@exemple.fr"
+                },
+                {
+                  "email": "b6@exemple.fr"
+                },
+                {
+                  "email": "b7@exemple.fr"
+                },
+                {
+                  "email": "b8@exemple.fr"
+                },
+                {
+                  "email": "b9@exemple.fr"
+                },
+                {
+                  "email": "b10@exemple.fr"
+                },
+                {
+                  "email": "b11@exemple.fr"
+                },
+                {
+                  "email": "b12@exemple.fr"
+                },
+                {
+                  "email": "b13@exemple.fr"
+                },
+                {
+                  "email": "b14@exemple.fr"
+                },
+                {
+                  "email": "b15@exemple.fr"
+                },
+                {
+                  "email": "b16@exemple.fr"
+                },
+                {
+                  "email": "b17@exemple.fr"
+                },
+                {
+                  "email": "b18@exemple.fr"
+                },
+                {
+                  "email": "b19@exemple.fr"
+                },
+                {
+                  "email": "b20@exemple.fr"
+                }
+              ],
+              "subject": "s",
+              "text": "t"
+            },
+            "ctx": {
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-EMAIL-10",
+      "title": "A modified host pauses sending: integrity_degraded, audited",
+      "header": {
+        "integrity": "modified"
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "client@exemple.fr"
+                }
+              ],
+              "subject": "Your quote",
+              "text": "Hello"
+            },
+            "ctx": {
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "integrity_degraded",
+              "code": "SF4016"
+            }
+          },
+          "audit": [
+            {
+              "op": "email.send",
+              "decision": "deny",
+              "reason": "integrity_degraded",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

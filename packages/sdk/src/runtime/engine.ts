@@ -1,4 +1,6 @@
-import type { Context, JobRun, Person } from "../context.ts";
+import { operations } from "@stackforge/contracts/host-api";
+
+import type { Context, JobRun, Mail, MailAddress, Person } from "../context.ts";
 import {
   CHANNEL_PERMISSIONS,
   type MessageDefinition,
@@ -340,6 +342,10 @@ export class Engine {
       }),
       notify: () => (to: string, message: { name: string }, payload: unknown) =>
         this.#notify(scope, to, message, payload),
+      email: () => {
+        this.#require("email.send", "email.send", scope.caller);
+        return { send: async (mail: Mail) => this.#mail(scope, mailArgs(mail)) };
+      },
       timers: () => ({
         set: async (
           schedule: { name: string },
@@ -537,6 +543,20 @@ export class Engine {
       }
       const render = message.renders[channel] as ((p: unknown) => unknown) | undefined;
       if (render === undefined) continue;
+      if (channel === "email") {
+        // Mail has its host op: the host resolves the person and keeps or sends the mail.
+        const { subject, body } = render(value) as { subject: string; body: unknown };
+        this.#mail(scope, {
+          to: [{ person: to }],
+          subject,
+          ...mailBody(body),
+          tag: message.name
+            .toLowerCase()
+            .replace(/[^a-z0-9_.-]/g, "-")
+            .slice(0, 64),
+        });
+        continue;
+      }
       this.#options.sinks.deliver({
         channel,
         to,
@@ -546,6 +566,81 @@ export class Engine {
       });
     }
   }
+
+  /**
+   * Checks a mail now, so that a wrong one fails in the code that wrote it, and sends it once
+   * the scope's writes are saved: a failed action or job sends nothing.
+   */
+  #mail(scope: Scope, args: MailArgs): void {
+    if (scope.writes.mode === "forbid") {
+      throw new StackforgeError("INTERNAL", "A query cannot send mail: send it from an action.");
+    }
+    const parsed = operations["email.send"].args.safeParse(args);
+    if (!parsed.success) {
+      throw new StackforgeError("INVALID_INPUT", "Invalid mail.", {
+        issues: parsed.error.issues.map((i) => ({
+          path: i.path.filter((p): p is string | number => typeof p !== "symbol"),
+          message: i.message,
+        })),
+      });
+    }
+    scope.afterCommit.push(async () => {
+      try {
+        await scope.session.call("email.send", null, args);
+      } catch (error) {
+        this.#log(scope, "error", "A mail could not be sent.", { error: describe(error) });
+      }
+    });
+  }
+}
+
+type MailArgs = Record<string, unknown>;
+
+const recipient = (address: MailAddress) =>
+  typeof address === "string" ? { email: address } : address;
+const recipients = (list: MailAddress | readonly MailAddress[] | undefined) =>
+  list === undefined
+    ? undefined
+    : (Array.isArray(list) ? (list as readonly MailAddress[]) : [list as MailAddress]).map(
+        recipient,
+      );
+
+/** A mail of the context as the arguments of `email.send`. */
+function mailArgs(mail: Mail): MailArgs {
+  const args: MailArgs = {
+    to: recipients(mail.to),
+    cc: recipients(mail.cc),
+    bcc: recipients(mail.bcc),
+    reply_to: mail.replyTo === undefined ? undefined : recipient(mail.replyTo),
+    from_name: mail.fromName,
+    subject: mail.subject,
+    text: mail.text,
+    html: mail.html,
+    attachments: mail.attachments?.map((a) => ({
+      filename: a.filename,
+      content_type: a.contentType,
+      content: toBase64(
+        typeof a.content === "string" ? new TextEncoder().encode(a.content) : a.content,
+      ),
+      ...(a.inlineId === undefined ? {} : { inline_id: a.inlineId }),
+    })),
+    tag: mail.tag,
+    idempotency_key: mail.idempotencyKey,
+  };
+  return Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
+}
+
+/** The body a message renders for email: text, `{ text, html }`, or anything else as JSON text. */
+function mailBody(body: unknown): { text?: string; html?: string } {
+  if (typeof body === "string") return { text: body };
+  if (body !== null && typeof body === "object" && ("text" in body || "html" in body)) {
+    const { text, html } = body as { text?: unknown; html?: unknown };
+    return {
+      ...(typeof text === "string" ? { text } : {}),
+      ...(typeof html === "string" ? { html } : {}),
+    };
+  }
+  return { text: JSON.stringify(body, null, 2) };
 }
 
 export function describe(error: unknown): Record<string, unknown> {

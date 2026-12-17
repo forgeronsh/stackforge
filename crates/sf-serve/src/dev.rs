@@ -75,6 +75,13 @@ pub enum DevEvent {
     Audit { event: Value },
     /// A migration applied to a database.
     Migrated { database: String, name: String },
+    /// A mail the app sent, kept instead of sent: `path` is its `.eml` file.
+    Mail {
+        message_id: String,
+        to: Vec<String>,
+        subject: String,
+        path: Option<PathBuf>,
+    },
     /// The host called the app back: a queue delivery, a timer or a cron.
     Fired {
         source: &'static str,

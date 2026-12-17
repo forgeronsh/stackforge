@@ -190,6 +190,13 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             typed::<ops::HostOpsStepPutArgs>(args)?;
             ok(args.get("value").is_some())
         }
+        "email.send" => {
+            typed::<ops::HostOpsEmailSendArgs>(args)?;
+            let (to, cc, bcc) = (len(args, "to"), len(args, "cc"), len(args, "bcc"));
+            ok(to >= 1 && to + cc + bcc <= limits::EMAIL_RECIPIENTS)?;
+            ok(len(args, "attachments") <= limits::EMAIL_ATTACHMENTS)?;
+            ok(args.get("text").is_some() || args.get("html").is_some())
+        }
         _ => Err(()),
     }
 }
@@ -244,6 +251,32 @@ mod tests {
             kind(json!({"op":"kv.list","resource":"c","args":{"limit":0}})),
             Some(ErrorKind::MalformedCall)
         );
+        // A mail: no resource, a body, at least one recipient.
+        assert_eq!(
+            kind(
+                json!({"op":"email.send","resource":"main","args":{"to":[{"email":"a@b.fr"}],"subject":"s","text":"t"}})
+            ),
+            Some(ErrorKind::MalformedCall)
+        );
+        assert_eq!(
+            kind(
+                json!({"op":"email.send","resource":null,"args":{"to":[{"email":"a@b.fr"}],"subject":"s"}})
+            ),
+            Some(ErrorKind::MalformedCall)
+        );
+        assert_eq!(
+            kind(
+                json!({"op":"email.send","resource":null,"args":{"to":[],"subject":"s","text":"t"}})
+            ),
+            Some(ErrorKind::MalformedCall)
+        );
+        assert_eq!(
+            kind(
+                json!({"op":"email.send","resource":null,"args":{"to":[{"email":"not an address"}],"subject":"s","text":"t"}})
+            ),
+            Some(ErrorKind::MalformedCall)
+        );
+        assert!(parse(&json!({"op":"email.send","resource":null,"args":{"to":[{"person":"usr_1"}],"subject":"s","html":"<p>t</p>"}})).is_ok());
     }
 
     #[test]
