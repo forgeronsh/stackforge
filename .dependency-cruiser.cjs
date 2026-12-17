@@ -7,9 +7,9 @@
 // fixtures/ only. A package's own tests may import more (`testing`, `node:*`) than its code.
 
 // What runs in the isolate (workerd, Cloudflare): no Node or Bun module there.
-const ISOLATE = "^packages/(contracts|sdk|kernel|socle|bridges|provider-[^/]+)/";
-// A test file, or a helper only tests import.
-const TEST = "\\.test\\.ts$|\\.test-support\\.ts$";
+const ISOLATE = "^packages/(contracts|sdk|kernel|socle|bridges|provider-[^/]+)/src/";
+// A test file, or a package's test helpers (`src/testing.ts`), which only its tests import.
+const TEST = "\\.test\\.ts$|/src/testing\\.ts$";
 
 /** A rule that lets the files of `pkg` import, among the packages, only `allowed`. */
 function importsOnly(name, pkg, allowed, why) {
