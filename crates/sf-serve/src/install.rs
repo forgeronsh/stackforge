@@ -135,6 +135,7 @@ impl LiveApp {
         let opened = app::open_host(
             &bundle,
             &self.secrets,
+            sf_host::People::Local,
             &data,
             &self.host_socket,
             &self.tickets,
@@ -324,6 +325,7 @@ pub(crate) fn boot(b: &Boot<'_>) -> Result<(Arc<LiveApp>, Arc<Front>), DevError>
         upstream: Arc::clone(&live) as Arc<dyn Upstream>,
         assets: Some(live.live_dir().join("assets")),
         actor: Actor::None,
+        actor_header: None,
         tickets: Arc::clone(&live.tickets) as Arc<dyn sf_core::host::TicketIssuer>,
         on_served: Box::new(move |s| {
             served_sink(DevEvent::Served {

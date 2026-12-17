@@ -124,6 +124,9 @@ async function verifyEd25519(
   }
 }
 
+/** The owner prefix of Forgeron's system apps (Administration, Your account). */
+const SYSTEM_OWNER = "forgeron.";
+
 const exceptional = (permission: string): boolean =>
   permission.startsWith("system.") || permission.startsWith("feature.");
 
@@ -260,7 +263,14 @@ async function checkClearances(
   all: Authority[],
 ): Promise<SealCheck | null> {
   const needed = asks.permissions.filter(exceptional);
-  if (needed.length === 0) return null;
+  const first = needed[0];
+  if (first === undefined) return null;
+  // Phase 2 (P2-12): exceptional access is for Forgeron's own system apps only, as sf-install.
+  if (!asks.appId.startsWith(SYSTEM_OWNER))
+    return refuse(
+      "SF6006",
+      `\`${first}\` is reserved to Forgeron's system apps for now: no Clearance applies to ${asks.appId}.`,
+    );
   const valid: Clearance[] = [];
   for (const envelope of envelopes) {
     if (envelope.payloadType !== CLEARANCE_TYPE) continue;
