@@ -87,8 +87,8 @@ export interface HostDeps {
   audit: AuditLog;
   now(): string;
   nextId(prefix: string): string;
-  /** Who a ticket stands for, or undefined when the host does not know it. */
-  actor(ticket: string): Actor | undefined;
+  /** Who a ticket stands for, or undefined when the host does not know it (or its MAC fails). */
+  actor(ticket: string): Actor | undefined | Promise<Actor | undefined>;
   secret(name: string): string | undefined;
   /** The address of a person of the organization. */
   person(id: string): Mailbox | undefined;
@@ -169,7 +169,7 @@ export class Host {
 
     let actor: Actor = { kind: "none", id: null };
     if (call.ctx?.ticket !== undefined) {
-      const known = this.#deps.actor(call.ctx.ticket);
+      const known = await this.#deps.actor(call.ctx.ticket);
       if (!known) return deny(fail("ticket_invalid", "The ticket is unknown or expired."), actor);
       actor = known;
     }
