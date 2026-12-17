@@ -5,14 +5,7 @@
 // (crates/sf-core/clippy.toml), with its failing case in scripts/deps-selftest.ts.
 import { spawnSync } from "node:child_process";
 
-export type Layer =
-  | "core"
-  | "contract"
-  | "cli-intention"
-  | "host-intention"
-  | "host"
-  | "cli"
-  | "tool";
+export type Layer = "core" | "contract" | "cli-intention" | "host-intention" | "host" | "cli";
 
 /** Every crate of the workspace, by package name. A new crate gets its line here. */
 export const LAYERS: Readonly<Record<string, Layer>> = {
@@ -30,7 +23,6 @@ export const LAYERS: Readonly<Record<string, Layer>> = {
   "sf-ai": "host-intention",
   "sf-serve": "host",
   "sf-cli": "cli",
-  "sf-codegen": "tool",
 };
 
 /** The external crates sf-core may use: pure data and errors, nothing that reaches the system. */
@@ -44,7 +36,6 @@ const MAY_USE: Readonly<Record<Layer, readonly Layer[]>> = {
   "host-intention": ["core", "contract"],
   host: ["core", "contract", "host-intention"],
   cli: ["core", "contract", "cli-intention", "host-intention", "host"],
-  tool: [],
 };
 
 export interface Crate {
@@ -65,7 +56,6 @@ const RULE_BY_LAYER: Readonly<Record<Layer, string>> = {
   "host-intention": "intentions-do-not-use-each-other",
   host: "host-does-not-use-cli-intentions",
   cli: "nothing-depends-on-the-cli",
-  tool: "tools-stand-alone",
 };
 
 /** The violations of the layers in a workspace, as `cargo metadata --no-deps` lists it. */
@@ -94,8 +84,6 @@ export function check(crates: readonly Crate[], layers = LAYERS): Violation[] {
       if (target === undefined) continue; // reported on its own crate
       if (target === "cli") {
         violations.push({ rule: "nothing-depends-on-the-cli", from: crate.name, to: dep.name });
-      } else if (target === "tool") {
-        violations.push({ rule: "nothing-depends-on-tools", from: crate.name, to: dep.name });
       } else if (!MAY_USE[layer].includes(target)) {
         violations.push({ rule: RULE_BY_LAYER[layer], from: crate.name, to: dep.name });
       } else if (layer === "contract" && crate.name === "sf-contract" && dep.name !== "sf-core") {

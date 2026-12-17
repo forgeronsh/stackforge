@@ -20,7 +20,7 @@
     "contracts:bundle-index": "bun packages/contracts/scripts/bundle-index.ts",
     "deps:selftest": "bun scripts/deps-selftest.ts",
     "layers": "bun scripts/rust-layers.ts",
-    "contracts:rust": "cargo run --quiet --locked -p sf-codegen --"
+    "contracts:rust": "bun scripts/contracts-rust.ts"
   },
   "devDependencies": {
     "@moonrepo/cli": "2.6.2",

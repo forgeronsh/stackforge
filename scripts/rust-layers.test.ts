@@ -26,8 +26,6 @@ const cases: [rule: string, workspace: Crate[]][] = [
   ["intentions-do-not-use-each-other", withDependency("sf-worker", "sf-term")],
   ["host-does-not-use-cli-intentions", withDependency("sf-serve", "sf-worker")],
   ["nothing-depends-on-the-cli", withDependency("sf-host", "sf-cli")],
-  ["nothing-depends-on-tools", withDependency("sf-contract", "sf-codegen", "dev")],
-  ["tools-stand-alone", withDependency("sf-codegen", "sf-contract")],
 ];
 
 describe("Rust layers", () => {
