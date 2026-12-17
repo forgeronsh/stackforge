@@ -1,2 +1,80 @@
-/** What an app imports: actions, value objects, entities, tables, pages, jobs. */
-export {};
+/*
+ * What an app imports. Every declaration is an `export const` at the top level of its file, its
+ * first argument a literal object (read by the Static Analyser without running), its code after.
+ * The schemas are Zod (re-exported here, so an app has one copy).
+ */
+export { z } from "zod";
+
+export {
+  app,
+  type AppDefinition,
+  type DataRequest,
+  module,
+  type AppOptions,
+  type Interface,
+  type ModuleOptions,
+  type PermissionRequest,
+} from "./app.ts";
+export type {
+  Audit,
+  BaseContext,
+  Clock,
+  Context,
+  Events,
+  Files,
+  Http,
+  Ids,
+  JobRun,
+  Kv,
+  ListOptions,
+  Logger,
+  LogLevel,
+  Notify,
+  Person,
+  Secrets,
+  TableRepo,
+  Timers,
+} from "./context.ts";
+export { FRAMEWORK_COLUMNS, table, type TableDefinition, type TableOptions } from "./data.ts";
+export {
+  CHANNEL_PERMISSIONS,
+  bridge,
+  event,
+  handler,
+  job,
+  message,
+  page,
+  policy,
+  publicApi,
+  schedule,
+  service,
+  type BridgeDefinition,
+  type BridgeOptions,
+  type PageOptions,
+  type Channel,
+  type EventDefinition,
+  type HandlerDefinition,
+  type JobDefinition,
+  type MessageDefinition,
+  type PageDefinition,
+  type PolicyDefinition,
+  type ScheduleDefinition,
+  type ServiceDefinition,
+} from "./declarations.ts";
+export {
+  DEFINITION,
+  definitionOf,
+  definitionsIn,
+  type DefinitionInfo,
+  type DefinitionKind,
+} from "./definition.ts";
+export { entity, vo, type Named } from "./domain.ts";
+export {
+  ERROR_CODES,
+  StackforgeError,
+  domainError,
+  isStackforgeError,
+  type ErrorCode,
+} from "./errors.ts";
+export { action, query, type OperationDefinition, type OperationOptions } from "./operations.ts";
+export { migrationSql, tableSql } from "./runtime/migrations.ts";

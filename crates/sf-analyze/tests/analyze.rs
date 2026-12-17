@@ -346,3 +346,15 @@ fn the_same_files_give_the_same_result() {
     );
     assert_eq!(a.manifest, b.manifest);
 }
+
+/// The SDK's own example, which the CLI runs end to end, reads clean too.
+#[test]
+fn the_hello_example_of_the_sdk_reads_clean() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/hello");
+    let analysis = analyze(&root).unwrap();
+    assert_eq!(
+        serde_json::to_value(&analysis.diagnostics).unwrap(),
+        json!([])
+    );
+    assert!(analysis.manifest["actions"]["greetings.sayHello"].is_object());
+}

@@ -42,10 +42,11 @@ module.exports = {
       to: { path: "^apps/([^/]+)/", pathNot: "^apps/$1/" },
     },
     {
-      // A catalog app is what an app author writes: it sees the SDK and nothing of the engine.
+      // A catalog app or an example is what an app author writes: it sees the SDK and nothing
+      // of the engine.
       name: "catalog-apps-use-only-the-sdk",
       severity: "error",
-      from: { path: "^catalog/" },
+      from: { path: "^(catalog|examples)/" },
       to: { path: "^packages/(?!sdk/)" },
     },
     importsOnly(
@@ -126,7 +127,9 @@ module.exports = {
   ],
   options: {
     doNotFollow: { path: "(^|/)(node_modules|dist)/" },
-    exclude: "(^|/)(node_modules|dist|\\.wrangler)/",
+    // packages/*/fixtures/ are sample projects that tests copy and build (the build worker's
+    // stand-in apps): their imports resolve inside the copy, not in this repository.
+    exclude: "(^|/)(node_modules|dist|\\.wrangler)/|^packages/[^/]+/fixtures/",
     tsPreCompilationDeps: true,
     tsConfig: { fileName: "tsconfig.json" },
     enhancedResolveOptions: {

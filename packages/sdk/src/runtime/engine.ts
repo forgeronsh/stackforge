@@ -1,0 +1,555 @@
+import type { Context, JobRun, Person } from "../context.ts";
+import {
+  CHANNEL_PERMISSIONS,
+  type MessageDefinition,
+  type ScheduleDefinition,
+} from "../declarations.ts";
+import { definitionOf } from "../definition.ts";
+import { StackforgeError, isStackforgeError } from "../errors.ts";
+import type { OperationDefinition } from "../operations.ts";
+import { decode, toJson } from "./codec.ts";
+import { Writes, kyselyFor, tableRepo } from "./database.ts";
+import { HostSession, MAIN, fromBase64, toBase64, type HostTransport } from "./host.ts";
+import { Registry, type Source } from "./registry.ts";
+
+/*
+ * The one place where definitions run: the app's server (createWorker) and testApp both go
+ * through it, so an action behaves the same in dev, on the host and in a test.
+ */
+
+export interface Caller {
+  person: { kind: Person["kind"]; id: string; levels: readonly string[] };
+  requestId: string;
+  ticket?: string;
+}
+
+export interface LogEntry {
+  level: "debug" | "info" | "warn" | "error";
+  message: string;
+  at: string;
+  requestId: string;
+  fields: Record<string, unknown>;
+}
+
+/** A Trust decision taken by the SDK itself (a channel or client whose permission is missing). */
+export interface TrustRecord {
+  at: string;
+  op: string;
+  decision: "allow" | "deny";
+  reason: string;
+  permission: string;
+  actor: { kind: string; id: string };
+  request_id: string;
+}
+
+export interface BusinessRecord {
+  at: string;
+  event: string;
+  details: Record<string, unknown>;
+  actor: { kind: string; id: string };
+  requestId: string;
+}
+
+export interface Delivery {
+  channel: string;
+  to: string;
+  message: string;
+  content: unknown;
+  at: string;
+}
+
+/** Where the side effects without a host op of their own go (logs, audit, outbox, events). */
+export interface Sinks {
+  log(entry: LogEntry): void;
+  trust(record: TrustRecord): void;
+  business(record: BusinessRecord): void;
+  deliver(delivery: Delivery): void;
+  emitted(event: { name: string; payload: unknown; at: string }): void;
+}
+
+export interface EngineOptions {
+  sources: readonly Source[];
+  transport: HostTransport;
+  sinks: Sinks;
+  now?: () => Date;
+  newId?: (prefix: string) => string;
+  /** Permissions in force; default: every permission app.ts asks for. */
+  grants?: readonly string[];
+  /** Names of the context replaced by a test (`{ pricing: fakePricing }`). */
+  overrides?: () => Readonly<Record<string, unknown>>;
+  fetch?: typeof fetch;
+}
+
+interface Scope {
+  caller: Caller;
+  session: HostSession;
+  writes: Writes;
+  /** Events this code may emit; undefined: any event the app declares. */
+  emits?: readonly string[];
+  syncWork: Promise<unknown>[];
+  afterCommit: (() => Promise<void>)[];
+}
+
+const randomId = (prefix: string) => {
+  const bytes = crypto.getRandomValues(new Uint8Array(10));
+  return `${prefix}_${Array.from(bytes, (b) => (b % 36).toString(36)).join("")}`;
+};
+
+export class Engine {
+  readonly registry: Registry;
+  readonly #options: EngineOptions;
+  readonly #grants: Set<string>;
+  /** Steps of jobs, while the host does not keep them yet (step.get / step.put, P1-17). */
+  readonly #steps = new Map<string, unknown>();
+
+  constructor(options: EngineOptions) {
+    this.registry = new Registry(options.sources);
+    this.#options = options;
+    this.#grants = new Set(options.grants ?? this.registry.permissions);
+  }
+
+  now(): Date {
+    return this.#options.now?.() ?? new Date();
+  }
+
+  granted(permission: string): boolean {
+    return this.#grants.has(permission);
+  }
+
+  /** Runs an action or a query for `caller`: access, input, code, batch, output, then queued work. */
+  async run(
+    target: OperationDefinition | string,
+    input: unknown,
+    caller: Caller,
+  ): Promise<unknown> {
+    const name = typeof target === "string" ? target : target.name;
+    const definition = this.registry.operations.get(name);
+    if (definition === undefined) {
+      throw new StackforgeError("NOT_FOUND", `No action or query named \`${name}\`.`);
+    }
+    const options = definition.options;
+    if (!caller.person.levels.includes(options.access)) {
+      throw new StackforgeError(
+        "FORBIDDEN",
+        `\`${name}\` needs the access level \`${options.access}\`.`,
+      );
+    }
+    // JSON has no Date: an ISO string arrives where the schema wants one (as the JSON Schema says).
+    const parsed = options.input.safeParse(decode(input ?? {}, options.input));
+    if (!parsed.success) {
+      throw new StackforgeError("INVALID_INPUT", `Invalid input for \`${name}\`.`, {
+        issues: parsed.error.issues.map((i) => ({
+          path: i.path.filter((p): p is string | number => typeof p !== "symbol"),
+          message: i.message,
+        })),
+      });
+    }
+    const scope = this.#scope(
+      caller,
+      definition.effect === "write" ? "batch" : "forbid",
+      options.emits ?? [],
+    );
+    const result = await definition.run(parsed.data as never, this.context(scope));
+    await this.#commit(scope);
+    const output = options.output;
+    const value = output === undefined ? result : output.parse(decode(result, output));
+    await this.#after(scope);
+    return value;
+  }
+
+  /** Runs a cron job, as the host fires it. */
+  async runJob(
+    name: string,
+    run: { runId: string; scheduledAt: Date },
+    caller: Caller,
+  ): Promise<void> {
+    const definition = this.registry.jobs.get(name);
+    if (definition === undefined)
+      throw new StackforgeError("NOT_FOUND", `No job named \`${name}\`.`);
+    this.#require("jobs.background", `job.${name}`, caller);
+    const scope = this.#scope(caller, "batch");
+    await definition.run(this.#jobRun(scope, name, run), this.context(scope));
+    await this.#commit(scope);
+    await this.#after(scope);
+  }
+
+  /** Runs a timer of a schedule, as the host fires it. */
+  async runSchedule(
+    name: string,
+    input: unknown,
+    run: { runId: string; scheduledAt: Date },
+    caller: Caller,
+  ): Promise<void> {
+    const definition = this.registry.schedules.get(name);
+    if (definition === undefined)
+      throw new StackforgeError("NOT_FOUND", `No schedule named \`${name}\`.`);
+    this.#require("jobs.background", `schedule.${name}`, caller);
+    const parsed = definition.options.input.parse(input);
+    const scope = this.#scope(caller, "batch");
+    const ctx = this.context(scope, { run: this.#jobRun(scope, name, run) });
+    await definition.run(parsed as never, ctx as never);
+    await this.#commit(scope);
+    await this.#after(scope);
+  }
+
+  #scope(caller: Caller, mode: "batch" | "forbid", emits?: readonly string[]): Scope {
+    const session = new HostSession(this.#options.transport, caller.requestId, caller.ticket);
+    return {
+      caller,
+      session,
+      writes: new Writes(session, mode),
+      ...(emits === undefined ? {} : { emits }),
+      syncWork: [],
+      afterCommit: [],
+    };
+  }
+
+  async #commit(scope: Scope): Promise<void> {
+    // A sync handler may emit in turn: wait until no new work appears.
+    while (scope.syncWork.length > 0) await Promise.all(scope.syncWork.splice(0));
+    await scope.writes.flush();
+  }
+
+  async #after(scope: Scope): Promise<void> {
+    for (const work of scope.afterCommit.splice(0)) {
+      try {
+        await work();
+      } catch (error) {
+        this.#log(scope, "error", "A queued handler failed.", { error: describe(error) });
+      }
+    }
+  }
+
+  #jobRun(scope: Scope, owner: string, run: { runId: string; scheduledAt: Date }): JobRun {
+    return {
+      runId: run.runId,
+      scheduledAt: run.scheduledAt,
+      step: async <T>(id: string, body: () => Promise<T> | T): Promise<T> => {
+        const key = `${owner}\u0000${run.runId}\u0000${id}`;
+        const saved = await scope.session.reply("step.get", owner, { run_id: run.runId, step: id });
+        const hostKeeps = saved.ok || saved.error.kind !== "unknown_op";
+        if (saved.ok) {
+          const found = saved.result as { found: boolean; value: unknown };
+          if (found.found) return found.value as T;
+        } else if (hostKeeps) {
+          throw new StackforgeError("UNAVAILABLE", saved.error.message);
+        } else if (this.#steps.has(key)) {
+          return this.#steps.get(key) as T;
+        }
+        await scope.writes.flush();
+        const value = await body();
+        await scope.writes.flush();
+        const stored = value === undefined ? null : toJson(value);
+        if (hostKeeps)
+          await scope.session.call("step.put", owner, {
+            run_id: run.runId,
+            step: id,
+            value: stored,
+          });
+        else this.#steps.set(key, stored);
+        return value;
+      },
+    };
+  }
+
+  #require(permission: string, op: string, caller: Caller): void {
+    if (this.granted(permission)) return;
+    this.#options.sinks.trust({
+      at: this.now().toISOString(),
+      op,
+      decision: "deny",
+      reason: "permission_denied",
+      permission,
+      actor: { kind: caller.person.kind, id: caller.person.id },
+      request_id: caller.requestId,
+    });
+    throw new StackforgeError(
+      "FORBIDDEN",
+      `The app does not have the permission \`${permission}\`.`,
+      {
+        permission,
+        diagnostic: "SF4005",
+      },
+    );
+  }
+
+  #log(
+    scope: Scope,
+    level: LogEntry["level"],
+    message: string,
+    fields: Record<string, unknown> = {},
+  ) {
+    this.#options.sinks.log({
+      level,
+      message,
+      at: this.now().toISOString(),
+      requestId: scope.caller.requestId,
+      fields,
+    });
+  }
+
+  /** The context of one call: built lazily, name by name. */
+  context(scope: Scope, extra: Record<string, unknown> = {}): Context {
+    const cache = new Map<string, unknown>();
+    const registry = this.registry;
+    const person = scope.caller.person;
+    const sinks = this.#options.sinks;
+    const at = () => this.now().toISOString();
+    const builtins: Record<string, () => unknown> = {
+      clock: () => ({
+        now: () => this.now(),
+        daysAgo: (days: number) => new Date(this.now().getTime() - days * 86_400_000),
+        addDays: (days: number) => new Date(this.now().getTime() + days * 86_400_000),
+      }),
+      ids: () => ({ next: (prefix: string) => (this.#options.newId ?? randomId)(prefix) }),
+      logger: () => ({
+        debug: (m: string, f?: Record<string, unknown>) => this.#log(scope, "debug", m, f),
+        info: (m: string, f?: Record<string, unknown>) => this.#log(scope, "info", m, f),
+        warn: (m: string, f?: Record<string, unknown>) => this.#log(scope, "warn", m, f),
+        error: (m: string, f?: Record<string, unknown>) => this.#log(scope, "error", m, f),
+      }),
+      audit: () => ({
+        record: (event: string, details: Record<string, unknown> = {}) =>
+          sinks.business({
+            at: at(),
+            event,
+            details,
+            actor: { kind: person.kind, id: person.id },
+            requestId: scope.caller.requestId,
+          }),
+      }),
+      person: () =>
+        Object.freeze({
+          ...person,
+          levels: [...person.levels],
+          has: (l: string) => person.levels.includes(l),
+        }),
+      requestId: () => scope.caller.requestId,
+      authorize: () => (rule: string, subject?: unknown) => {
+        const dot = rule.lastIndexOf(".");
+        const found = registry.policies.get(rule.slice(0, dot))?.rules[rule.slice(dot + 1)];
+        if (found === undefined)
+          throw new StackforgeError("INTERNAL", `No policy rule \`${rule}\`.`);
+        if (!found({ person: ctx.person }, subject)) {
+          throw new StackforgeError("FORBIDDEN", `Not allowed by the policy \`${rule}\`.`);
+        }
+      },
+      db: () => kyselyFor(scope.session, scope.writes),
+      events: () => ({
+        emit: (name: string, payload: unknown) => this.#emit(scope, name, payload),
+      }),
+      notify: () => (to: string, message: { name: string }, payload: unknown) =>
+        this.#notify(scope, to, message, payload),
+      timers: () => ({
+        set: async (
+          schedule: { name: string },
+          when: Date,
+          input: unknown,
+          options: { key?: string } = {},
+        ) => {
+          this.#require("jobs.background", `schedule.${schedule.name}`, scope.caller);
+          const definition = registry.schedules.get(schedule.name) as
+            | ScheduleDefinition
+            | undefined;
+          if (definition === undefined)
+            throw new StackforgeError("INTERNAL", `No schedule \`${schedule.name}\`.`);
+          const parsed = definition.options.input.parse(input);
+          return scope.session.call("schedule.at", schedule.name, {
+            run_at: when.toISOString(),
+            payload: { input: toJson(parsed) },
+            ...(options.key === undefined ? {} : { key: options.key }),
+          });
+        },
+        cancel: async (schedule: { name: string }, by: { id: string } | { key: string }) =>
+          (await scope.session.call<{ cancelled: boolean }>("schedule.cancel", schedule.name, by))
+            .cancelled,
+      }),
+      secrets: () => ({
+        get: async (name: string) => {
+          if (!registry.secrets.includes(name)) {
+            throw new StackforgeError(
+              "INTERNAL",
+              `The secret \`${name}\` is not declared in app.ts.`,
+            );
+          }
+          return (await scope.session.call<{ value: string }>("secret.get", name, {})).value;
+        },
+      }),
+      http: () => {
+        this.#require("network.fetch", "http.fetch", scope.caller);
+        const targets = registry.app.permissions?.["network.fetch"]?.targets ?? [];
+        return {
+          fetch: (url: string | URL, init?: RequestInit) => {
+            const host = new URL(url).hostname;
+            const allowed = targets.some((t) =>
+              t.startsWith("*.") ? host.endsWith(t.slice(1)) : host === t,
+            );
+            if (!allowed) {
+              sinks.trust({
+                at: at(),
+                op: "http.fetch",
+                decision: "deny",
+                reason: "permission_denied",
+                permission: "network.fetch",
+                actor: { kind: person.kind, id: person.id },
+                request_id: scope.caller.requestId,
+              });
+              throw new StackforgeError(
+                "FORBIDDEN",
+                `\`${host}\` is not among the hosts of network.fetch.`,
+                { permission: "network.fetch" },
+              );
+            }
+            return (this.#options.fetch ?? fetch)(url, init);
+          },
+        };
+      },
+      kv: () => ({
+        get: async (key: string) =>
+          (await scope.session.call<{ value: string | null }>("kv.get", MAIN, { key })).value,
+        put: async (key: string, value: string, o: { ttlSeconds?: number } = {}) => {
+          await scope.session.call("kv.put", MAIN, {
+            key,
+            value,
+            ...(o.ttlSeconds === undefined ? {} : { ttl_seconds: o.ttlSeconds }),
+          });
+        },
+        delete: async (key: string) =>
+          (await scope.session.call<{ deleted: boolean }>("kv.delete", MAIN, { key })).deleted,
+        list: async (prefix = "") =>
+          (
+            await scope.session.call<{ keys: { key: string }[] }>("kv.list", MAIN, { prefix })
+          ).keys.map((k) => k.key),
+      }),
+      files: () => ({
+        get: async (key: string) => {
+          const r = await scope.session.call<{ body: string | null }>("blob.get", MAIN, { key });
+          return r.body === null ? null : fromBase64(r.body);
+        },
+        put: async (key: string, body: Uint8Array | string, o: { contentType?: string } = {}) => {
+          const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body;
+          await scope.session.call("blob.put", MAIN, {
+            key,
+            body: toBase64(bytes),
+            ...(o.contentType === undefined ? {} : { content_type: o.contentType }),
+          });
+        },
+        delete: async (key: string) =>
+          (await scope.session.call<{ deleted: number }>("blob.delete", MAIN, { keys: [key] }))
+            .deleted > 0,
+        list: async (prefix = "") =>
+          (
+            await scope.session.call<{ objects: { key: string }[] }>("blob.list", MAIN, { prefix })
+          ).objects.map((o) => o.key),
+      }),
+      modules: () =>
+        new Proxy(
+          {},
+          {
+            get: (_t, name) => {
+              if (typeof name !== "string") return undefined;
+              const api = registry.publicApis.get(name);
+              if (api === undefined)
+                throw new StackforgeError("INTERNAL", `The module \`${name}\` has no public API.`);
+              return api.create(ctx);
+            },
+          },
+        ),
+    };
+    const resolve = (name: string): unknown => {
+      const overridden = this.#options.overrides?.();
+      if (overridden && Object.hasOwn(overridden, name)) return overridden[name];
+      if (Object.hasOwn(extra, name)) return extra[name];
+      if (cache.has(name)) return cache.get(name);
+      let value: unknown;
+      const table = registry.tables.get(name);
+      const service = registry.services.get(name);
+      if (Object.hasOwn(builtins, name)) value = builtins[name]!();
+      else if (table !== undefined) {
+        value = tableRepo(table, scope.session, scope.writes, () => ({ now: at(), by: person.id }));
+      } else if (service !== undefined) value = service.create(ctx);
+      else {
+        throw new StackforgeError(
+          "INTERNAL",
+          `\`${name}\` is not in the context: no built-in, table or service has this name.`,
+        );
+      }
+      cache.set(name, value);
+      return value;
+    };
+    const ctx = new Proxy({} as Context, {
+      get: (_target, name) =>
+        typeof name === "string" && name !== "then" ? resolve(name) : undefined,
+      has: (_target, name) => typeof name === "string",
+    });
+    return ctx;
+  }
+
+  #emit(scope: Scope, name: string, payload: unknown): void {
+    if (scope.emits !== undefined && !scope.emits.includes(name)) {
+      throw new StackforgeError("INTERNAL", `The event \`${name}\` is not declared in \`emits\`.`);
+    }
+    const declared = this.registry.events.get(name);
+    const value = declared === undefined ? payload : declared.payload.parse(payload);
+    this.#options.sinks.emitted({ name, payload: value, at: this.now().toISOString() });
+    for (const handler of this.registry.handlers.values()) {
+      if (handler.options.event !== name || handler.options.from !== undefined) continue;
+      if (handler.options.mode === "sync") {
+        scope.syncWork.push(
+          Promise.resolve(handler.run(value, this.context({ ...scope, emits: undefined }))),
+        );
+      } else {
+        scope.afterCommit.push(async () => {
+          const own = this.#scope(scope.caller, "batch");
+          await handler.run(value, this.context(own));
+          await this.#commit(own);
+          await this.#after(own);
+        });
+      }
+    }
+  }
+
+  async #notify(
+    scope: Scope,
+    to: string,
+    target: { name: string },
+    payload: unknown,
+  ): Promise<void> {
+    const message =
+      this.registry.messages.get(target.name) ??
+      (definitionOf(target)?.kind === "message" ? (target as MessageDefinition) : undefined);
+    if (message === undefined)
+      throw new StackforgeError("INTERNAL", `No message \`${target.name}\`.`);
+    const value = message.payload.parse(payload);
+    for (const channel of message.channels) {
+      const permission = CHANNEL_PERMISSIONS[channel];
+      if (permission !== null && !this.granted(permission)) {
+        this.#options.sinks.trust({
+          at: this.now().toISOString(),
+          op: `message.${channel}`,
+          decision: "deny",
+          reason: "permission_denied",
+          permission,
+          actor: { kind: scope.caller.person.kind, id: scope.caller.person.id },
+          request_id: scope.caller.requestId,
+        });
+        continue;
+      }
+      const render = message.renders[channel] as ((p: unknown) => unknown) | undefined;
+      if (render === undefined) continue;
+      this.#options.sinks.deliver({
+        channel,
+        to,
+        message: message.name,
+        content: render(value),
+        at: this.now().toISOString(),
+      });
+    }
+  }
+}
+
+export function describe(error: unknown): Record<string, unknown> {
+  if (isStackforgeError(error)) return error.toJSON();
+  if (error instanceof Error) return { name: error.name, message: error.message };
+  return { message: String(error) };
+}

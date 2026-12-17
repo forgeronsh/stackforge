@@ -5,7 +5,10 @@
     "packages/*": {},
     "packages/contracts": {
       "entry": ["scripts/*.ts"]
+    },
+    "examples/*": {
+      "entry": ["app.ts", "modules/**/*.ts"]
     }
   },
-  "ignore": ["fixtures/**", "crates/*/tests/fixtures/**"]
+  "ignore": ["fixtures/**", "packages/build/fixtures/**", "crates/*/tests/fixtures/**"]
 }

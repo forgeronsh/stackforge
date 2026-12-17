@@ -126,6 +126,16 @@ export const CODES = {
     fixes: [],
   },
   SF2001: { title: "The manifest does not match its JSON Schema", severity: "error", fixes: [] },
+  SF2002: {
+    title: "The manifest breaks a rule across its fields",
+    severity: "error",
+    fixes: [],
+  },
+  SF2003: {
+    title: "The written bundle does not match its bundle.json",
+    severity: "error",
+    fixes: [],
+  },
   SF3001: { title: "A definition file failed to load", severity: "error", fixes: [] },
   SF3002: {
     title: "A definition read in the code was not found when the app ran",
@@ -135,6 +145,23 @@ export const CODES = {
   SF3003: {
     title: "A definition found when the app ran is not readable in the code",
     severity: "error",
+    fixes: [],
+  },
+  SF3004: {
+    title: "A schema reference of the manifest points to no schema",
+    severity: "error",
+    fixes: [],
+  },
+  SF3005: { title: "Bundling the app failed", severity: "error", fixes: [] },
+  SF3006: { title: "A schema cannot be written as JSON Schema", severity: "error", fixes: [] },
+  SF3007: {
+    title: "An emitted event has no declared payload schema",
+    severity: "warning",
+    fixes: [],
+  },
+  SF3008: {
+    title: "The project has no @stackforge/sdk/worker to serve requests",
+    severity: "warning",
     fixes: [],
   },
   SF4001: { title: "The host refused a malformed call", severity: "error", fixes: [] },
