@@ -12,6 +12,10 @@
     "catalog/*": {
       "entry": ["app.ts", "modules/**/*.{ts,tsx}"],
       "ignoreDependencies": ["@stackforge/build"]
+    },
+    "packages/provider-cloudflare": {
+      "entry": ["test/worker.ts"],
+      "ignoreDependencies": ["cloudflare"]
     }
   },
   "ignore": ["fixtures/**", "packages/build/fixtures/**", "crates/**", "npm/**"]
