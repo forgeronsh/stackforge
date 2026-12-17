@@ -111,6 +111,52 @@ pub const CODES: &[Code] = &[
         "SF1028",
         "Two declarations of the same kind have the same name",
     ),
+    error(
+        "SF1029",
+        "A migration does not apply on the schema the earlier ones built",
+    ),
+    error(
+        "SF1030",
+        "A migration drops a table or a column the previous version has",
+    ),
+    error(
+        "SF1031",
+        "A migration renames or removes what the previous version reads",
+    ),
+    error(
+        "SF1032",
+        "A migration deletes or overwrites rows the previous version wrote",
+    ),
+    error(
+        "SF1033",
+        "A migration adds a NOT NULL column without a default to an existing table",
+    ),
+    error(
+        "SF1034",
+        "A migration adds a unique index to an existing table",
+    ),
+    error(
+        "SF1035",
+        "A migration runs a statement the host runs itself",
+    ),
+    Code {
+        severity: Severity::Warning,
+        ..error(
+            "SF1036",
+            "A migration drops an index or a trigger the previous version has",
+        )
+    },
+    Code {
+        severity: Severity::Warning,
+        ..error("SF1037", "A migration adds a trigger to an existing table")
+    },
+    Code {
+        severity: Severity::Warning,
+        ..error(
+            "SF1038",
+            "A migration is declared destructive: the update waits for a confirmation",
+        )
+    },
 ];
 
 /// The registry entry of a code this crate emits.
