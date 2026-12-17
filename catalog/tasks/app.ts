@@ -7,7 +7,7 @@ export default app({
   id: "forgeron.tasks",
   name: "Tasks",
   summary: "Track the work of every team: issues, triage, cycles, projects and views.",
-  modules: ["teams", "planning", "issues", "inbox"],
+  modules: ["teams", "planning", "views", "issues", "inbox"],
   interfaces: ["web", "api", "mcp", "cli"],
   access: {
     profiles: {

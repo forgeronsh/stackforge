@@ -1,29 +1,18 @@
 import { query, z } from "@stackforge/sdk";
 
-import { Family, Issue } from "../domain/entities/issue.entity.ts";
-
-/** "me" stands for the person asking, "none" for no assignee. */
-const Who = z.string().min(1);
+import { IssueFilter } from "../../views/index.ts";
+import { Issue } from "../domain/entities/issue.entity.ts";
 
 export const listIssues = query(
   {
     name: "issues.list",
     description:
-      "List the issues the person can read, in the manual order by default. Filter by team, status family or status, assignee ('me', 'none' or ids), creator, subscriber, label, priority, parent (topLevel keeps issues without parent), due date and words of the title or description; archived: true or trashed: true lists those instead.",
+      "List the issues the person can read, in the manual order by default. Filter by team, status family or status, assignee ('me', 'none' or ids), creator, subscriber, labels (any or all), priority, project, cycle ('current'), milestone, parent (topLevel keeps issues without parent), due dates, issues not changed for some days and words of the title or description; 'any' adds groups of conditions of which one is met. viewId applies a saved view's filter as well. archived: true or trashed: true lists those instead.",
     access: "read",
-    input: z.object({
+    input: IssueFilter.extend({
       teamId: z.string().optional(),
-      families: z.array(Family).optional(),
-      statusIds: z.array(z.string()).optional(),
-      assigneeIds: z.array(Who).optional(),
-      creatorId: Who.optional(),
-      subscriberId: Who.optional(),
-      labelIds: z.array(z.string()).optional(),
-      priorities: z.array(z.int().min(0).max(4)).optional(),
-      parentId: z.string().optional(),
-      topLevel: z.boolean().default(false),
-      dueBefore: z.iso.date().optional(),
-      search: z.string().trim().min(1).max(100).optional(),
+      creatorId: z.string().min(1).optional(),
+      viewId: z.string().optional(),
       archived: z.boolean().default(false),
       trashed: z.boolean().default(false),
       orderBy: z
@@ -33,49 +22,25 @@ export const listIssues = query(
     }),
     output: z.array(Issue),
   },
-  async (input, { db, tracker, person }) => {
-    const me = (who: string) => (who === "me" ? person.id : who);
+  async (input, { db, tracker, person, modules }) => {
+    const { teamId, creatorId, viewId, archived, trashed, orderBy, limit, ...conditions } = input;
     const teams = (await tracker.readableTeamIds()) as string[];
-    const allowed = input.teamId === undefined ? teams : teams.filter((t) => t === input.teamId);
+    const allowed = teamId === undefined ? teams : teams.filter((t) => t === teamId);
     if (allowed.length === 0) return [];
+    const asked = IssueFilter.resolve(
+      { ...conditions, ...(creatorId ? { creatorIds: [creatorId] } : {}) },
+      person.id,
+    );
+    const views = modules.views as { filterOf(id: string): Promise<typeof asked> };
+    const filters = [asked, ...(viewId ? [await views.filterOf(viewId)] : [])];
     let q = db
       .selectFrom("issues")
       .selectAll()
       .where("teamId", "in", allowed)
-      .where("trashedAt", input.trashed ? "is not" : "is", null);
-    if (!input.trashed) q = q.where("archivedAt", input.archived ? "is not" : "is", null);
-    if (input.families?.length) q = q.where("family", "in", input.families);
-    if (input.statusIds?.length) q = q.where("statusId", "in", input.statusIds);
-    if (input.assigneeIds?.length) {
-      const ids = input.assigneeIds.filter((w) => w !== "none").map(me);
-      const none = input.assigneeIds.includes("none");
-      q = q.where((eb: any) =>
-        eb.or([
-          ...(ids.length ? [eb("assigneeId", "in", ids)] : []),
-          ...(none ? [eb("assigneeId", "is", null)] : []),
-        ]),
-      );
-    }
-    if (input.creatorId) q = q.where("creatorId", "=", me(input.creatorId));
-    // Ids are generated words ([a-z0-9_]), so the quoted id is enough inside the JSON array.
-    if (input.subscriberId) q = q.where("subscriberIds", "like", `%"${me(input.subscriberId)}"%`);
-    if (input.labelIds?.length) {
-      const labels = input.labelIds;
-      q = q.where((eb: any) => eb.or(labels.map((id) => eb("labelIds", "like", `%"${id}"%`))));
-    }
-    if (input.priorities?.length) q = q.where("priority", "in", input.priorities);
-    if (input.parentId) q = q.where("parentId", "=", input.parentId);
-    if (input.topLevel) q = q.where("parentId", "is", null);
-    if (input.dueBefore) q = q.where("dueDate", "<=", input.dueBefore);
-    if (input.search) {
-      const words = input.search.toLowerCase();
-      q = q.where((eb: any) => {
-        const has = (column: string) =>
-          eb(eb.fn("instr", [eb.fn("lower", [eb.ref(column)]), eb.val(words)]), ">", 0);
-        return eb.or([has("title"), has("description"), eb("key", "=", words.toUpperCase())]);
-      });
-    }
-    switch (input.orderBy) {
+      .where("trashedAt", trashed ? "is not" : "is", null);
+    if (!trashed) q = q.where("archivedAt", archived ? "is not" : "is", null);
+    for (const filter of filters) q = q.where(await tracker.matching(filter));
+    switch (orderBy) {
       case "priority":
         // Urgent (1) first, no priority (0) last.
         q = q.orderBy((eb: any) =>
@@ -99,6 +64,6 @@ export const listIssues = query(
       default:
         break;
     }
-    return q.orderBy("sortOrder").orderBy("id").limit(input.limit).execute();
+    return q.orderBy("sortOrder").orderBy("id").limit(limit).execute();
   },
 );
