@@ -26,6 +26,7 @@ export const LAYERS: Readonly<Record<string, Layer>> = {
   "sf-front": "host-intention",
   "sf-ai": "host-intention",
   "sf-install": "host-intention",
+  "sf-identity": "cli-intention",
   "sf-serve": "host",
   "sf-cli": "cli",
 };

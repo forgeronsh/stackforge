@@ -62,6 +62,18 @@ export const CODES = {
   },
   SF0011: { title: "A file cannot be read or written", severity: "error", fixes: [] },
   SF0012: { title: "The Local Runtime could not start", severity: "error", fixes: [] },
+  SF0013: {
+    title: "This computer is not signed in to Forgeron Cloud",
+    severity: "error",
+    fixes: [],
+  },
+  SF0014: { title: "Forgeron Cloud cannot be reached", severity: "error", fixes: [] },
+  SF0015: {
+    title: "Forgeron Cloud refused to sign this computer in or to renew its Identity",
+    severity: "error",
+    fixes: [],
+  },
+  SF0016: { title: "No Forgeron Cloud address is set", severity: "error", fixes: [] },
   SF1001: {
     title: "An action that writes has no test",
     severity: "error",
