@@ -31,6 +31,7 @@ import {
   type ListedPerson,
 } from "@stackforge/host-core";
 
+import { dumpTables, loadTables, type TableDump } from "./dump.ts";
 import { durableSql } from "./sql.ts";
 
 /** The bindings the platform worker gives its hosts. */
@@ -88,6 +89,15 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
   };
 }
 
+/** What a backup keeps of one app (see {@link AppHostObject.exportData}). */
+export interface AppData {
+  host: TableDump;
+  databases: Record<string, TableDump>;
+}
+
+/** The host's tables a backup keeps: the audit is never rewound, tickets are short-lived. */
+const backedUp = (table: string) => table !== "sf_audit" && table !== "sf_ticket";
+
 type Outcome<T> = { ok: true; result: T } | { ok: false; error: HostError };
 
 /** Where a database can go back to (see {@link DatabaseObject.restorePoint}). */
@@ -131,6 +141,21 @@ export class DatabaseObject extends DurableObject {
     // The object restarts on the bookmark at its next request.
     await this.ctx.storage.onNextSessionRestoreBookmark(point.bookmark);
     this.ctx.abort();
+  }
+
+  /** Every table of the app, with its rows: what a backup keeps. */
+  exportTables(): TableDump {
+    return dumpTables(this.ctx.storage);
+  }
+
+  /** Puts back the tables of a backup, in place of every table there is now. */
+  importTables(dump: TableDump): void {
+    loadTables(this.ctx.storage, dump);
+  }
+
+  /** Erases the database for good: the Organization is deleted. */
+  async destroy(): Promise<void> {
+    await this.ctx.storage.deleteAll();
   }
 
   #tables(): { type: string; name: string; sql: string }[] {
@@ -284,6 +309,50 @@ export class AppHostObject extends DurableObject<HostBindings> {
       if (point.kind === "bookmark") await restoring.catch(() => undefined);
       else await restoring;
     }
+  }
+
+  /**
+   * What a backup keeps of this app: its databases and the host's state (keys, files, queues,
+   * timers, preferences), but not the audit, which a restore never rewinds, nor tickets.
+   */
+  async exportData(): Promise<AppData> {
+    const databases: Record<string, TableDump> = {};
+    for (const name of this.#databaseNames())
+      databases[name] = await this.#database(name).exportTables();
+    return { host: dumpTables(this.ctx.storage, backedUp), databases };
+  }
+
+  /** Puts back what {@link exportData} gave: the version it ran is the Org Host's to set. */
+  async importData(data: AppData): Promise<void> {
+    // A database made after the backup goes: the version put back does not know it.
+    for (const name of this.#databaseNames())
+      if (!(name in data.databases)) await this.#database(name).destroy();
+    loadTables(this.ctx.storage, data.host, backedUp);
+    for (const [name, dump] of Object.entries(data.databases))
+      await this.#database(name).importTables(dump);
+    this.#host = null;
+    this.#state = null;
+    this.#config = null;
+    await this.#arm();
+  }
+
+  /** Erases the app's host and databases for good: the Organization is deleted. */
+  async destroy(): Promise<void> {
+    for (const name of this.#databaseNames()) await this.#database(name).destroy();
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    // A late call finds an app that was never configured, not an error.
+    for (const statement of [CONFIG, TICKETS, AUDIT, MAIL]) this.ctx.storage.sql.exec(statement);
+    this.#host = null;
+    this.#state = null;
+    this.#config = null;
+  }
+
+  #databaseNames(): string[] {
+    const row = Array.from(
+      this.ctx.storage.sql.exec("SELECT v FROM sf_config WHERE k = 'config'").raw(),
+    )[0];
+    return row ? Object.keys((JSON.parse(String(row[0])) as AppHostConfig).migrations) : [];
   }
 
   /**

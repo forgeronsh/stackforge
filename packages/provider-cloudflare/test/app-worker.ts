@@ -3,6 +3,7 @@
  * its modules as JSON) through a Worker Loader with the capability of each request. The App
  * Host reaches the same code for its timers and crons.
  */
+import { DurableObject } from "cloudflare:workers";
 import type { RecordingHeader } from "@stackforge/contracts/host-api";
 import type { CronJob } from "@stackforge/host-core";
 
@@ -18,7 +19,7 @@ import {
 
 import type { PlatformMail } from "../src/http.ts";
 import type { AccountsObject } from "../src/accounts.ts";
-import type { OrgHostObject, ResolvedPerson } from "../src/org.ts";
+import type { ResolvedPerson } from "../src/org.ts";
 
 /** The mails the platform sent, for the tests to read (`/__test/mail`). */
 const outbox: (PlatformMail & { org: string })[] = [];
@@ -26,10 +27,14 @@ const outbox: (PlatformMail & { org: string })[] = [];
 const served: (string | null)[] = [];
 
 export { DatabaseObject, HostCapability } from "../src/hosts.ts";
-export { OrgHostObject } from "../src/org.ts";
+import { OrgHostObject as BaseOrgHost } from "../src/org.ts";
+import type { BackupStore } from "../src/backup.ts";
 export { AccountsObject } from "../src/accounts.ts";
 
 interface Env extends HostBindings {
+  /** Only where a test takes backups: the bucket, and the secret they are sealed under. */
+  SF_BACKUP_BUCKET?: DurableObjectNamespace<BackupBucket>;
+  SF_BACKUP_KEY?: string;
   SF_ORG_HOST: DurableObjectNamespace<OrgHostObject>;
   /** Only where a test runs the developer accounts. */
   SF_ACCOUNTS?: DurableObjectNamespace<AccountsObject>;
@@ -42,6 +47,32 @@ const codeOf = (env: Env): AppCode =>
 
 const accountsOf = (ns: Env["SF_ACCOUNTS"]) =>
   ns === undefined ? {} : { accounts: () => ns.get(ns.idFromName("accounts")) };
+
+/** The backup bucket of the tests: an R2 bucket's few calls, on a Durable Object's storage. */
+export class BackupBucket extends DurableObject {
+  async put(key: string, bytes: Uint8Array): Promise<void> {
+    await this.ctx.storage.put(key, bytes);
+  }
+
+  async get(key: string): Promise<Uint8Array<ArrayBuffer> | null> {
+    return (await this.ctx.storage.get<Uint8Array<ArrayBuffer>>(key)) ?? null;
+  }
+
+  async list(prefix: string): Promise<string[]> {
+    return [...(await this.ctx.storage.list({ prefix })).keys()];
+  }
+
+  async delete(keys: string[]): Promise<void> {
+    await this.ctx.storage.delete(keys);
+  }
+}
+
+export class OrgHostObject extends BaseOrgHost {
+  protected override backupStore(): BackupStore | null {
+    const ns = (this.env as Env).SF_BACKUP_BUCKET;
+    return ns === undefined ? null : ns.get(ns.idFromName("backups"));
+  }
+}
 
 export class AppHostObject extends BaseAppHost {
   protected override appCode(): AppCode {
@@ -136,6 +167,17 @@ export default {
           { status: 401 },
         );
       person = resolved.person;
+    }
+    if (url.pathname === "/__test/app-host") {
+      const { method, args } = (await request.json()) as { method: string; args: unknown[] };
+      const target = host as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+      return Response.json({ result: (await target[method]?.(...args)) ?? null });
+    }
+    if (url.pathname === "/__test/bucket") {
+      // The bytes the bucket holds for a key, base64: what a reader of the bucket would see.
+      const ns = env.SF_BACKUP_BUCKET;
+      const bytes = await ns?.get(ns.idFromName("backups")).get(url.searchParams.get("key") ?? "");
+      return Response.json(bytes ? btoa(String.fromCharCode(...bytes)) : null);
     }
     if (url.pathname === "/__test/audit") return Response.json(await host.audit());
     const started = performance.now();

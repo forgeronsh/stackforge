@@ -6,6 +6,7 @@ export {
   HostCapability,
   configFromHeader,
   type AppCode,
+  type AppData,
   type AppHostConfig,
   type CapabilityProps,
   type HostBindings,
@@ -14,6 +15,7 @@ export { durableSql, type DurableSqlStorage } from "./sql.ts";
 export {
   OrgHostObject,
   type InstalledApp,
+  type OrgBindings,
   type Refusal,
   type Resolution,
   type ResolvedPerson,
@@ -28,3 +30,4 @@ export {
   type DeviceRefusal,
   type Issued,
 } from "./accounts.ts";
+export { BACKUP_DAYS, r2BackupStore, type BackupStore } from "./backup.ts";
