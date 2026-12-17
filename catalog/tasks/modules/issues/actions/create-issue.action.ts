@@ -1,89 +1,46 @@
-import { action, z } from "@stackforge/sdk";
+import { action, domainError, z } from "@stackforge/sdk";
 
 import { Issue, IssueFields, IssueSource } from "../domain/entities/issue.entity.ts";
+import { Template, type TemplateRow } from "../domain/entities/template.entity.ts";
 
 export const createIssue = action(
   {
     name: "issues.create",
     description:
-      "File an issue in a team. It takes the next key of the team (OPS-143) and the team's default status, or Triage when triage: true (requests from outside the team). Give a statusId, assignee, priority (1 urgent to 4 low), labels, estimate, due date, project, milestone, cycle, or a parent to make it a sub-issue.",
+      "File an issue in a team. It takes the next key of the team (OPS-143) and the team's default status, or Triage when triage: true (requests from outside the team). Give a statusId, assignee, priority (1 urgent to 4 low), labels, estimate, due date, project, milestone, cycle, or a parent to make it a sub-issue. templateId fills in what is not given from a template, and files its sub-issues.",
     access: "write",
-    input: IssueFields.partial()
-      .required({ title: true })
-      .extend({
-        teamId: z.string(),
-        statusId: z.string().optional(),
-        triage: z.boolean().default(false),
-        source: IssueSource.optional(),
-      }),
+    input: IssueFields.partial().extend({
+      teamId: z.string(),
+      title: IssueFields.shape.title.optional(),
+      statusId: z.string().optional(),
+      triage: z.boolean().default(false),
+      source: IssueSource.optional(),
+      templateId: z.string().optional(),
+    }),
     output: Issue,
     emits: ["issue.created"],
     cliArgs: ["teamId", "title"],
   },
-  async (input, { issues, tracker, ids, person, clock, authorize, events }) => {
-    const { teamId, statusId, triage, source, ...fields } = input;
+  async (input, { tracker, opener, templates, clock, authorize }) => {
+    const { teamId, templateId, ...typed } = input;
     const team = await tracker.teams().team(teamId);
     authorize("team.file", team);
-    const status =
-      statusId !== undefined
-        ? await tracker.statusOf(team, statusId)
-        : triage && team.settings.triage.enabled
-          ? await tracker.firstOf(team, "triage")
-          : await tracker.teams().status(team.defaultStatusId);
-    await tracker.checkLabels(team, fields.labelIds ?? []);
-    tracker.checkEstimate(team, fields.estimate ?? null);
-    await tracker.checkPlan(team, fields, { projectId: null });
-    const id = ids.next("is");
-    const parentId = await tracker.checkParent(id, fields.parentId ?? null);
-    const { number, key } = await tracker.takeKey(team, id);
-    const assigneeId = fields.assigneeId ?? null;
-    const draft = Issue.create({
-      title: fields.title,
-      description: fields.description ?? "",
-      priority: fields.priority ?? 0,
-      estimate: fields.estimate ?? null,
-      assigneeId,
-      labelIds: [...new Set(fields.labelIds ?? [])],
-      dueDate: fields.dueDate ?? null,
-      parentId,
-      projectId: fields.projectId ?? null,
-      milestoneId: fields.milestoneId ?? null,
-      cycleId: fields.cycleId ?? null,
-      links: fields.links ?? [],
-      id,
-      teamId,
-      number,
-      key,
-      // Set by setStatus below, with the timestamps of its family.
-      statusId: "",
-      family: "backlog",
-      creatorId: person.id,
-      subscriberIds: [...new Set([person.id, ...(assigneeId ? [assigneeId] : [])])],
-      sortOrder: await tracker.lastSortOrder(teamId),
-      source: source ?? null,
-      sla: null,
-      duplicateOfId: null,
-      snoozedUntil: null,
-      startedAt: null,
-      completedAt: null,
-      canceledAt: null,
-      archivedAt: null,
-      trashedAt: null,
-    });
-    const issue = await issues.insert(
-      await tracker.autoCycle(team, Issue.setStatus(draft, status, clock.now())),
-    );
-    await tracker.record(issue.id, "created");
-    events.emit("issue.created", {
-      issueId: issue.id,
-      key: issue.key,
-      title: issue.title,
-      teamId,
-      actorId: person.id,
-      assigneeId,
-      triage: issue.family === "triage",
-      subscriberIds: issue.subscriberIds,
-    });
-    return issue;
+    if (!templateId) return opener.open(team, { ...typed, title: typed.title ?? "Untitled issue" });
+    const template: TemplateRow = await templates.get(templateId);
+    if (template.archivedAt || (template.teamId !== null && template.teamId !== teamId))
+      throw domainError(
+        "INVALID_INPUT",
+        `The template ${template.name} is not offered to ${team.key}.`,
+      );
+    const filled = Template.fill(template, typed);
+    const due = template.fields.dueInDays;
+    if (typed.dueDate === undefined && due !== null)
+      filled.dueDate = new Date(clock.now().getTime() + due * 86_400_000)
+        .toISOString()
+        .slice(0, 10);
+    const parent = await opener.open(team, filled as never);
+    for (const sub of template.fields.subIssues)
+      await opener.open(team, { ...sub, parentId: parent.id, projectId: parent.projectId });
+    return parent;
   },
 );
