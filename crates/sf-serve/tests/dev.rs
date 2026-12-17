@@ -88,6 +88,9 @@ fn runs_an_app_end_to_end() {
         &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/app"),
         &bundle,
     );
+    // The app runs in the project root: a proto shim of Bun (as in CI) finds its version there.
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let _pinned = std::fs::copy(workspace.join(".prototools"), root.join(".prototools")).is_ok();
     let events: Arc<Mutex<Vec<DevEvent>>> = Arc::default();
     let seen = Arc::clone(&events);
     let config = DevConfig {
@@ -99,8 +102,24 @@ fn runs_an_app_end_to_end() {
             .map_or_else(|| "bun".into(), PathBuf::from),
         secrets: BTreeMap::from([("NOTES_KEY".to_owned(), "local-value".to_owned())]),
     };
-    let handle = sf_serve::start(config, move |event| seen.lock().unwrap().push(event))
-        .expect("the Local Runtime starts (is Bun on the PATH? run scripts/setup)");
+    let handle = match sf_serve::start(config, move |event| seen.lock().unwrap().push(event)) {
+        Ok(handle) => handle,
+        Err(error) => {
+            let logs: Vec<String> = events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|e| match e {
+                    DevEvent::AppLog { line, .. } => Some(line.clone()),
+                    _ => None,
+                })
+                .collect();
+            panic!(
+                "the Local Runtime starts (is Bun on the PATH? run scripts/setup): {error:?}\n{}",
+                logs.join("\n")
+            );
+        }
+    };
     let url = handle.url().to_owned();
     let count =
         |f: &dyn Fn(&DevEvent) -> bool| events.lock().unwrap().iter().filter(|e| f(e)).count();
