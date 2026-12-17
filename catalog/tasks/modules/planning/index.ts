@@ -1,0 +1,32 @@
+// What the planning module offers the issues module: cycles, projects and milestones, read.
+import { publicApi } from "@stackforge/sdk";
+
+import { Cycle, type CycleRow } from "./domain/entities/cycle.entity.ts";
+import type { MilestoneRow } from "./domain/entities/milestone.entity.ts";
+import type { ProjectRow } from "./domain/entities/project.entity.ts";
+
+export type { CycleRow } from "./domain/entities/cycle.entity.ts";
+export type { MilestoneRow } from "./domain/entities/milestone.entity.ts";
+export type { ProjectRow } from "./domain/entities/project.entity.ts";
+
+export const planningApi = publicApi("planning", ({ cycles, projects, milestones, clock }) => ({
+  cycle: (cycleId: string): Promise<CycleRow> => cycles.get(cycleId),
+  project: (projectId: string): Promise<ProjectRow> => projects.get(projectId),
+  milestone: (milestoneId: string): Promise<MilestoneRow> => milestones.get(milestoneId),
+  /** The cycle running now in a team, or null (no cycles, or a cooldown). */
+  current: async (teamId: string): Promise<CycleRow | null> => {
+    const rows: CycleRow[] = await cycles.list({ where: { teamId } });
+    return rows.find((c) => Cycle.isCurrent(c, clock.now())) ?? null;
+  },
+  /** The last cycle of a team that ended, for done issues found during a cooldown. */
+  previous: async (teamId: string): Promise<CycleRow | null> => {
+    const rows: CycleRow[] = await cycles.list({ where: { teamId } });
+    const ended = rows.filter((c) => c.endsAt <= clock.now()).sort((a, b) => b.number - a.number);
+    return ended[0] ?? null;
+  },
+  /** Cycles not completed that have started: the ones to take a daily snapshot of. */
+  running: async (): Promise<CycleRow[]> => {
+    const rows: CycleRow[] = await cycles.list();
+    return rows.filter((c) => c.completedAt === null && c.startsAt <= clock.now());
+  },
+}));

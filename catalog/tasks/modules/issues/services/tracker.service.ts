@@ -2,6 +2,7 @@
 // allows (labels, estimates, parent), take the next key, keep the history, tell the others.
 import { domainError, service, type Context } from "@stackforge/sdk";
 
+import type { CycleRow, MilestoneRow, ProjectRow } from "../../planning/index.ts";
 import type { LabelRow, StatusRow, TeamRow } from "../../teams/index.ts";
 import { HistoryEntry, type HistoryEntryRow } from "../domain/entities/history-entry.entity.ts";
 import { Issue, type Change, type IssueRow } from "../domain/entities/issue.entity.ts";
@@ -21,12 +22,66 @@ interface Teams {
   labels(ids: readonly string[]): Promise<LabelRow[]>;
 }
 
+interface Planning {
+  cycle(cycleId: string): Promise<CycleRow>;
+  project(projectId: string): Promise<ProjectRow>;
+  milestone(milestoneId: string): Promise<MilestoneRow>;
+  current(teamId: string): Promise<CycleRow | null>;
+  previous(teamId: string): Promise<CycleRow | null>;
+  running(): Promise<CycleRow[]>;
+}
+
 export const tracker = service("tracker", (ctx: Context) => {
   const { db, issues, identifiers, history, ids, clock, person, authorize, events } = ctx;
   const teams = (): Teams => ctx.modules.teams as Teams;
+  const planning = (): Planning => ctx.modules.planning as Planning;
 
   const self = {
     teams,
+    planning,
+    /**
+     * Checks the cycle, project and milestone asked for an issue of this team: a cycle of the
+     * team not completed, a project the team is in, a milestone of that project.
+     */
+    async checkPlan(
+      team: TeamRow,
+      plan: { cycleId?: string | null; projectId?: string | null; milestoneId?: string | null },
+      current: { projectId: string | null },
+    ) {
+      if (plan.cycleId) {
+        const cycle = await planning().cycle(plan.cycleId);
+        if (cycle.teamId !== team.id)
+          throw domainError("INVALID_INPUT", `The cycle is not one of the team ${team.key}.`);
+        if (cycle.completedAt || cycle.endsAt <= clock.now())
+          throw domainError("CONFLICT", "The cycle is over; pick the current or an upcoming one.");
+      }
+      const projectId = plan.projectId === undefined ? current.projectId : plan.projectId;
+      if (plan.projectId) {
+        const project = await planning().project(plan.projectId);
+        if (!project.teamIds.includes(team.id))
+          throw domainError(
+            "CONFLICT",
+            `The project ${project.name} does not include the team ${team.key}.`,
+          );
+        if (project.archivedAt)
+          throw domainError("CONFLICT", `The project ${project.name} is archived.`);
+      }
+      if (plan.milestoneId) {
+        const milestone = await planning().milestone(plan.milestoneId);
+        if (milestone.projectId !== projectId)
+          throw domainError("CONFLICT", "The milestone is not one of the issue's project.");
+      }
+    },
+    /** The cycle a started or done issue without cycle joins, when the team says so. */
+    async autoCycle(team: TeamRow, issue: IssueRow): Promise<IssueRow> {
+      const { enabled, autoAdd } = team.settings.cycles;
+      if (!enabled || !autoAdd || issue.cycleId !== null) return issue;
+      if (issue.family !== "started" && issue.family !== "completed") return issue;
+      const cycle =
+        (await planning().current(team.id)) ??
+        (issue.family === "completed" ? await planning().previous(team.id) : null);
+      return cycle ? Issue.create({ ...issue, cycleId: cycle.id }) : issue;
+    },
     /** An issue by id or key (OPS-142, or a key it held before), or NOT_FOUND. */
     async find(ref: string): Promise<IssueRow> {
       if (IssueKey.looksLike("", ref)) {
@@ -134,6 +189,32 @@ export const tracker = service("tracker", (ctx: Context) => {
       const status = (await teams().statuses(team.id)).find((s) => s.family === family);
       if (!status) throw domainError("CONFLICT", `The team ${team.key} has no ${family} status.`);
       return status;
+    },
+    /**
+     * A cycle now: scope, started and done, in points when the team estimates (an issue
+     * without estimate counts 1 point, as in Linear) and in issues otherwise.
+     */
+    async measure(
+      cycle: CycleRow,
+    ): Promise<{ unit: "points" | "issues"; scope: number; started: number; completed: number }> {
+      const team = await teams().team(cycle.teamId);
+      const points = team.settings.estimates.scale !== "none";
+      const rows = (await db
+        .selectFrom("issues")
+        .select(["family", "estimate"])
+        .where("cycleId", "=", cycle.id)
+        .where("trashedAt", "is", null)
+        .where("family", "not in", ["triage", "canceled", "duplicate"])
+        .execute()) as { family: string; estimate: number | null }[];
+      const weight = (r: { estimate: number | null }) => (points ? (r.estimate ?? 1) : 1);
+      const sum = (pick: (r: { family: string }) => boolean) =>
+        rows.filter(pick).reduce((total, r) => total + weight(r), 0);
+      return {
+        unit: points ? "points" : "issues",
+        scope: sum(() => true),
+        started: sum((r) => r.family === "started"),
+        completed: sum((r) => r.family === "completed"),
+      };
     },
     async record(
       issueId: string,
