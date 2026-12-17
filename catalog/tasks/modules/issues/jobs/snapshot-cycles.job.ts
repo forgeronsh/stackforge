@@ -11,12 +11,12 @@ export const snapshotCycles = job(
     timezone: "UTC",
     description: "Write today's scope, started and done of every running cycle.",
   },
-  async ({ step, scheduledAt }, { tracker, snapshots }) => {
+  async ({ step, scheduledAt }, { tracker, progress, snapshots }) => {
     const running: CycleRow[] = await step("running", () => tracker.planning().running());
     const day = scheduledAt.toISOString().slice(0, 10);
     for (const cycle of running) {
       await step(`cycle-${cycle.id}`, async () => {
-        const measured = await tracker.measure(cycle);
+        const measured = await progress.measure(cycle);
         await snapshots.save(
           CycleSnapshot.create({ id: `${cycle.id}:${day}`, cycleId: cycle.id, day, ...measured }),
         );

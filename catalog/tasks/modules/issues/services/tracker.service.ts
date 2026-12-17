@@ -37,7 +37,18 @@ export const tracker = service("tracker", (ctx: Context) => {
   const teams = (): Teams => ctx.modules.teams as Teams;
   const planning = (): Planning => ctx.modules.planning as Planning;
 
+  // Writes reach the database when the action ends (one batch), so reads do not see them yet:
+  // what this action already took or filed is kept here, for an action that files several.
+  const taken = new Map<string, number>();
+  const placed = new Map<string, number>();
+  const opened = new Map<string, IssueRow>();
+
   const self = {
+    /** An issue filed earlier in this same action, which the database does not show yet. */
+    remember(issue: IssueRow) {
+      opened.set(issue.id, issue);
+      opened.set(issue.key, issue);
+    },
     teams,
     planning,
     /**
@@ -118,7 +129,8 @@ export const tracker = service("tracker", (ctx: Context) => {
         .select((eb: any) => eb.fn.max("number").as("n"))
         .where("teamId", "=", team.id)
         .executeTakeFirst()) as { n: number | null } | undefined;
-      const number = Number(last?.n ?? 0) + 1;
+      const number = Math.max(Number(last?.n ?? 0), taken.get(team.id) ?? 0) + 1;
+      taken.set(team.id, number);
       const key = IssueKey.of("", team.key, number);
       await identifiers.insert({ id: key, issueId, teamId: team.id, number });
       return { number, key };
@@ -130,7 +142,9 @@ export const tracker = service("tracker", (ctx: Context) => {
         .select((eb: any) => eb.fn.max("sortOrder").as("n"))
         .where("teamId", "=", teamId)
         .executeTakeFirst()) as { n: number | null } | undefined;
-      return Number(last?.n ?? 0) + SPACING;
+      const order = Math.max(Number(last?.n ?? 0), placed.get(teamId) ?? 0) + SPACING;
+      placed.set(teamId, order);
+      return order;
     },
     /** Labels the team's issues may carry, one per group; archived ones only if kept. */
     async checkLabels(team: TeamRow, labelIds: readonly string[], kept: readonly string[] = []) {
@@ -163,7 +177,7 @@ export const tracker = service("tracker", (ctx: Context) => {
      */
     async checkParent(issueId: string, parentRef: string | null): Promise<string | null> {
       if (parentRef === null) return null;
-      const parent: IssueRow = await self.find(parentRef);
+      const parent: IssueRow = opened.get(parentRef) ?? (await self.find(parentRef));
       authorize("team.read", await teams().team(parent.teamId));
       let current: IssueRow | null = parent;
       for (let depth = 0; current !== null; depth += 1) {
@@ -191,32 +205,6 @@ export const tracker = service("tracker", (ctx: Context) => {
       if (!status) throw domainError("CONFLICT", `The team ${team.key} has no ${family} status.`);
       return status;
     },
-    /**
-     * A cycle now: scope, started and done, in points when the team estimates (an issue
-     * without estimate counts 1 point, as in Linear) and in issues otherwise.
-     */
-    async measure(
-      cycle: CycleRow,
-    ): Promise<{ unit: "points" | "issues"; scope: number; started: number; completed: number }> {
-      const team = await teams().team(cycle.teamId);
-      const points = team.settings.estimates.scale !== "none";
-      const rows = (await db
-        .selectFrom("issues")
-        .select(["family", "estimate"])
-        .where("cycleId", "=", cycle.id)
-        .where("trashedAt", "is", null)
-        .where("family", "not in", ["triage", "canceled", "duplicate"])
-        .execute()) as { family: string; estimate: number | null }[];
-      const weight = (r: { estimate: number | null }) => (points ? (r.estimate ?? 1) : 1);
-      const sum = (pick: (r: { family: string }) => boolean) =>
-        rows.filter(pick).reduce((total, r) => total + weight(r), 0);
-      return {
-        unit: points ? "points" : "issues",
-        scope: sum(() => true),
-        started: sum((r) => r.family === "started"),
-        completed: sum((r) => r.family === "completed"),
-      };
-    },
     async record(
       issueId: string,
       kind: HistoryEntryRow["kind"],
@@ -233,7 +221,6 @@ export const tracker = service("tracker", (ctx: Context) => {
         }),
       );
     },
-    /** Saves a changed issue: history, a new assignee following it, the event for the inbox. */
     /**
      * The SLA of an issue after a change of priority, labels or due date, when its team has
      * SLAs on: the first rule that fits starts (or keeps) the clock; a due date or no rule
@@ -263,6 +250,7 @@ export const tracker = service("tracker", (ctx: Context) => {
         },
       });
     },
+    /** Saves a changed issue: history, a new assignee following it, the event for the inbox. */
     async save(before: IssueRow, changed: IssueRow, kind: HistoryEntryRow["kind"] = "updated") {
       const after = await self.serviceLevel(null, before, changed);
       const changes = Issue.diff(before, after);
