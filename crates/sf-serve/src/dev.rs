@@ -429,6 +429,7 @@ impl Runtime {
         }
         let opened = app::open_host(
             bundle.setup(&self.config.secrets, people.people()),
+            None,
             &self.paths.data,
             &self.paths.host_socket,
             &self.tickets,

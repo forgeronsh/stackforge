@@ -49,6 +49,7 @@ pub(crate) struct OpenHost {
 /// Opens the app's data (migrations applied) and serves host-api/1 on `host_socket`.
 pub(crate) fn open_host(
     setup: sf_host::Setup,
+    expires_at: Option<&str>,
     data: &Path,
     host_socket: &Path,
     tickets: &Arc<SignedTickets>,
@@ -75,6 +76,9 @@ pub(crate) fn open_host(
             }),
             HostEvent::Audit(_) | HostEvent::Mail(_) => {}
         }
+    }
+    if let Some(at) = expires_at {
+        host.expire_at(at);
     }
     let audit_sink = Arc::clone(sink);
     host.on_event(move |event| match event {
