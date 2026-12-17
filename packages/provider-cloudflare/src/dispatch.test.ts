@@ -28,7 +28,11 @@ beforeAll(async () => {
   size = app.length;
   worker = await startWorkerd({
     entry: fileURLToPath(new URL("../test/app-worker.ts", import.meta.url).href),
-    durableObjects: { SF_APP_HOST: "AppHostObject", SF_DATABASE: "DatabaseObject" },
+    durableObjects: {
+      SF_APP_HOST: "AppHostObject",
+      SF_DATABASE: "DatabaseObject",
+      SF_ORG_HOST: "OrgHostObject",
+    },
     text: { APP: app },
     loaders: ["LOADER"],
   });
@@ -73,5 +77,53 @@ describe("examples/hello on Forgeron Cloud's hosts, in workerd", () => {
     console.log(
       `hello bundle ${(size / 1024).toFixed(0)} KiB, first request ${said.headers.get("x-sf-ms")} ms, second ${listed.headers.get("x-sf-ms")} ms`,
     );
+  });
+});
+
+describe("examples/hello behind an Organization's Org Host", () => {
+  const org = async (method: string, ...args: unknown[]) => {
+    const reply = await worker.fetch("/__test/org?org=acme", {
+      method: "POST",
+      body: JSON.stringify({ method, args }),
+    });
+    return ((await reply.json()) as { result: unknown }).result;
+  };
+  const say = (token?: string) =>
+    worker.fetch("/api/greetings.sayHello?org=acme", {
+      method: "POST",
+      body: JSON.stringify({ name: "Bob" }),
+      headers: token === undefined ? {} : { cookie: `theme=dark; sf_session=${token}` },
+    });
+
+  it("lets in a signed-in person with the levels their teams are given, and no one else", async () => {
+    // hello declares no profile: at install the admin team gets everything, everyone nothing.
+    await org("installApp", "local.hello", {});
+    const eve = (await org("addPerson", { name: "Eve", email: "Eve@acme.test" })) as string;
+    const { token } = (await org("startSession", eve, "passkey")) as { token: string };
+
+    expect((await say()).status).toBe(401);
+    expect((await say("forged")).status).toBe(401);
+    // Signed in, but nothing given: the app refuses the action that needs `write`.
+    expect((await say(token)).status).toBe(403);
+
+    await org("addToTeam", eve, "sales");
+    await org("setGrant", "local.hello", "team:sales", {
+      kind: "custom",
+      levels: ["read", "write"],
+    });
+    const said = await say(token);
+    expect(said.status).toBe(200);
+    expect(await org("decide", eve, "local.hello", "write")).toEqual({
+      decision: "allow",
+      by: [{ subject: "team:sales", via: { kind: "custom" } }],
+    });
+
+    await org("setActive", eve, false);
+    expect((await say(token)).status).toBe(401);
+    await org("setActive", eve, true);
+    await org("endSession", { token });
+    const ended = await say(token);
+    expect(ended.status).toBe(401);
+    expect(await ended.json()).toMatchObject({ error: { reason: "revoked" } });
   });
 });
