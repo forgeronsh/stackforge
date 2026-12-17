@@ -25,6 +25,13 @@ sf-front = { path = "crates/sf-front" }
 sf-ai = { path = "crates/sf-ai" }
 sf-serve = { path = "crates/sf-serve" }
 sf-cli = { path = "crates/sf-cli" }
+# External crates.
+chrono = { version = "=0.4.46", default-features = false, features = ["serde", "std"] }
+json-serde = "=1.1.1"
+jsonschema = { version = "=0.66.1", default-features = false }
+regress = "=0.12.0"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

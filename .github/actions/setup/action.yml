@@ -58,4 +58,4 @@ runs:
     - if: steps.detect.outputs.rust == 'true'
       uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
       with:
-        tool: cargo-nextest@0.9.152,cargo-deny@0.22.3
+        tool: cargo-nextest@0.9.152,cargo-deny@0.22.3,cargo-typify@0.11.0

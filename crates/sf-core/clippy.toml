@@ -1,0 +1,43 @@
+# sf-core is the domain: no I/O (P0-08). clippy reads this file instead of the root's for this
+# crate, so it repeats the root's settings, then refuses what reaches the system. Its failing case
+# is in scripts/deps-selftest.ts.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+
+disallowed-types = [
+  { path = "std::fs::File", reason = "sf-core does no I/O: files belong to an intention crate" },
+  { path = "std::fs::OpenOptions", reason = "sf-core does no I/O" },
+  { path = "std::net::TcpStream", reason = "sf-core does no I/O" },
+  { path = "std::net::TcpListener", reason = "sf-core does no I/O" },
+  { path = "std::net::UdpSocket", reason = "sf-core does no I/O" },
+  { path = "std::process::Command", reason = "sf-core does no I/O: processes belong to sf-worker or sf-supervisor" },
+  { path = "std::time::SystemTime", reason = "sf-core does not read the clock: take the time as an argument" },
+  { path = "std::time::Instant", reason = "sf-core does not read the clock: take the time as an argument" },
+]
+disallowed-methods = [
+  { path = "std::fs::read", reason = "sf-core does no I/O" },
+  { path = "std::fs::read_to_string", reason = "sf-core does no I/O" },
+  { path = "std::fs::read_dir", reason = "sf-core does no I/O" },
+  { path = "std::fs::write", reason = "sf-core does no I/O" },
+  { path = "std::fs::create_dir_all", reason = "sf-core does no I/O" },
+  { path = "std::fs::remove_file", reason = "sf-core does no I/O" },
+  { path = "std::fs::remove_dir_all", reason = "sf-core does no I/O" },
+  { path = "std::fs::metadata", reason = "sf-core does no I/O" },
+  { path = "std::env::var", reason = "sf-core does not read the environment: take it as an argument" },
+  { path = "std::env::var_os", reason = "sf-core does not read the environment" },
+  { path = "std::env::args", reason = "sf-core does not read the arguments: sf-cli does" },
+  { path = "std::env::current_dir", reason = "sf-core does not read the environment" },
+  { path = "std::io::stdin", reason = "sf-core does no I/O" },
+  { path = "std::io::stdout", reason = "sf-core does no I/O" },
+  { path = "std::io::stderr", reason = "sf-core does no I/O" },
+  { path = "std::thread::spawn", reason = "sf-core does not start threads" },
+]
+disallowed-macros = [
+  { path = "std::println", reason = "sf-core does not print: sf-term renders" },
+  { path = "std::print", reason = "sf-core does not print" },
+  { path = "std::eprintln", reason = "sf-core does not print" },
+  { path = "std::eprint", reason = "sf-core does not print" },
+  { path = "std::dbg", reason = "sf-core does not print" },
+]
