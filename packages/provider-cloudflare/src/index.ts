@@ -11,4 +11,11 @@ export {
   type HostBindings,
 } from "./hosts.ts";
 export { durableSql, type DurableSqlStorage } from "./sql.ts";
-export { OrgHostObject, type Resolution, type ResolvedPerson } from "./org.ts";
+export {
+  OrgHostObject,
+  type InstalledApp,
+  type Refusal,
+  type Resolution,
+  type ResolvedPerson,
+} from "./org.ts";
+export { APP_COOKIE, ORG_COOKIE, frontDoor, type Door } from "./door.ts";
