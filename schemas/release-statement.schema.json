@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/ReleaseStatement",
+  "$defs": {
+    "ReleaseStatement": {
+      "type": "object",
+      "properties": {
+        "_type": {
+          "type": "string",
+          "const": "https://in-toto.io/Statement/v1"
+        },
+        "subject": {
+          "minItems": 1,
+          "maxItems": 1,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "const": "bundle.json"
+              },
+              "digest": {
+                "type": "object",
+                "properties": {
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "sha256"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "name",
+              "digest"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "predicateType": {
+          "type": "string",
+          "const": "https://github.com/forgeronsh/stackforge/attestation/release/v1"
+        },
+        "predicate": {
+          "$ref": "#/$defs/ReleasePredicate"
+        }
+      },
+      "required": [
+        "_type",
+        "subject",
+        "predicateType",
+        "predicate"
+      ],
+      "additionalProperties": false
+    },
+    "ReleasePredicate": {
+      "type": "object",
+      "properties": {
+        "app": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/OwnedId"
+            },
+            "version": {
+              "$ref": "#/$defs/Semver"
+            }
+          },
+          "required": [
+            "id",
+            "version"
+          ],
+          "additionalProperties": false
+        },
+        "distribution": {
+          "type": "string",
+          "enum": [
+            "internal",
+            "catalog",
+            "development"
+          ]
+        },
+        "owner": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "person",
+                "organization"
+              ]
+            },
+            "handle": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,38}$"
+            }
+          },
+          "required": [
+            "kind",
+            "handle"
+          ],
+          "additionalProperties": false
+        },
+        "signedFor": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,38}$"
+        },
+        "signer": {
+          "type": "object",
+          "properties": {
+            "identity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "via": {
+              "type": "string",
+              "enum": [
+                "workstation",
+                "ci",
+                "build-worker",
+                "service-key"
+              ]
+            }
+          },
+          "required": [
+            "identity",
+            "via"
+          ],
+          "additionalProperties": false
+        },
+        "manifest": {
+          "type": "object",
+          "properties": {
+            "digest": {
+              "$ref": "#/$defs/Digest"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Digest"
+            }
+          },
+          "required": [
+            "digest",
+            "permissions"
+          ],
+          "additionalProperties": false
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "permission": {
+                "type": "string",
+                "minLength": 1
+              },
+              "grant": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "permission",
+              "grant"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        }
+      },
+      "required": [
+        "app",
+        "distribution",
+        "owner",
+        "signer",
+        "manifest",
+        "grants"
+      ],
+      "additionalProperties": false
+    },
+    "OwnedId": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 80,
+      "pattern": "^[a-z][a-z0-9-]{0,38}(\\.[a-z][a-z0-9-]{0,38}){1,2}$",
+      "description": "<owner>.<name>, like moreau.crm"
+    },
+    "Semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$",
+      "description": "A semantic version, 1.4.0 or 2.0.0-beta.1"
+    },
+    "Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "sha256:<64 lowercase hex>"
+    }
+  }
+}

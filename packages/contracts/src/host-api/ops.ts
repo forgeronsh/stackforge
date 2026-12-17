@@ -242,3 +242,16 @@ export type OpResult<O extends OpName> = z.infer<(typeof operations)[O]["result"
 /** The resource field of a call: a declared name, or a secret name for `secret.get`. */
 export const resourceSchemaFor = (op: OpName) =>
   op === "host.hello" ? z.null() : op === "secret.get" ? SecretName : ResourceName;
+
+/**
+ * Every op's arguments and result in one schema: what the JSON Schema export and the generated
+ * Rust types read, since a call's `args` is checked against its op at run time.
+ */
+export const HostOps = z.strictObject(
+  Object.fromEntries(
+    Object.entries(operations).map(([op, { args, result }]) => [
+      op,
+      z.strictObject({ args, result }),
+    ]),
+  ),
+);

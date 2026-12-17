@@ -1,0 +1,440 @@
+{
+  "format": "stackforge.manifest/4",
+  "app": {
+    "id": "moreau.crm",
+    "version": "1.4.0",
+    "name": "CRM",
+    "summary": "Follow your contacts and your deals.",
+    "description": "Deals pipeline for Atelier Moreau, with reminders by email."
+  },
+  "interfaces": {
+    "web": true,
+    "api": true,
+    "mcp": true,
+    "cli": true
+  },
+  "modules": {
+    "contact": {},
+    "deal": {
+      "description": "The sales pipeline"
+    }
+  },
+  "access": {
+    "levels": {
+      "export": {
+        "label": "Export",
+        "description": "Download the pipeline as CSV"
+      }
+    },
+    "profiles": {
+      "sales": {
+        "label": "Sales",
+        "grants": [
+          "read",
+          "write"
+        ],
+        "default": true
+      },
+      "manager": {
+        "label": "Manager",
+        "grants": [
+          "read",
+          "write",
+          "delete",
+          "export",
+          "admin"
+        ],
+        "default": false
+      }
+    }
+  },
+  "actions": {
+    "contact.create": {
+      "module": "contact",
+      "description": "Add a contact",
+      "effect": "write",
+      "access": "write",
+      "input": "contact.create.input",
+      "output": "Contact",
+      "confirm": false,
+      "interfaces": [
+        "web",
+        "api",
+        "mcp"
+      ],
+      "cliArgs": [],
+      "emits": []
+    },
+    "deal.create": {
+      "module": "deal",
+      "description": "Open a deal",
+      "effect": "write",
+      "access": "write",
+      "input": "deal.create.input",
+      "output": "Deal",
+      "confirm": false,
+      "interfaces": [
+        "web",
+        "api",
+        "mcp",
+        "cli"
+      ],
+      "cliArgs": [
+        "title",
+        "amount"
+      ],
+      "emits": [
+        "deal.created"
+      ]
+    },
+    "deal.get": {
+      "module": "deal",
+      "description": "Read one deal",
+      "effect": "read",
+      "access": "read",
+      "input": "deal.get.input",
+      "output": "Deal",
+      "confirm": false,
+      "interfaces": [
+        "web",
+        "api",
+        "mcp"
+      ],
+      "cliArgs": [
+        "id"
+      ],
+      "emits": []
+    },
+    "deal.stage.move": {
+      "module": "deal",
+      "description": "Move a deal to another stage",
+      "effect": "write",
+      "access": "write",
+      "input": "deal.stage.move.input",
+      "output": "Deal",
+      "confirm": false,
+      "interfaces": [
+        "web",
+        "api",
+        "mcp"
+      ],
+      "cliArgs": [],
+      "rateLimit": {
+        "per": "person",
+        "max": 60,
+        "window": "1m"
+      },
+      "emits": [
+        "deal.moved"
+      ]
+    },
+    "deal.export": {
+      "module": "deal",
+      "description": "Export the pipeline as CSV",
+      "effect": "read",
+      "access": "export",
+      "input": "deal.export.input",
+      "confirm": false,
+      "interfaces": [
+        "web",
+        "cli"
+      ],
+      "cliArgs": [],
+      "emits": []
+    }
+  },
+  "pages": {
+    "pipeline": {
+      "module": "deal",
+      "title": "Pipeline",
+      "path": "/",
+      "access": "read"
+    },
+    "contacts": {
+      "module": "contact",
+      "title": "Contacts",
+      "path": "/contacts",
+      "access": "read"
+    }
+  },
+  "tables": {
+    "contacts": {
+      "module": "contact",
+      "row": "Contact"
+    },
+    "deals": {
+      "module": "deal",
+      "row": "Deal"
+    }
+  },
+  "jobs": {
+    "stale-deals": {
+      "module": "deal",
+      "cron": "0 8 * * 1-5",
+      "timezone": "Europe/Paris",
+      "description": "Remind owners of deals untouched for 14 days"
+    }
+  },
+  "events": {
+    "emits": {
+      "deal.created": {
+        "payload": "Deal"
+      },
+      "deal.moved": {
+        "payload": "Deal",
+        "description": "A deal changed stage"
+      }
+    },
+    "handlers": {
+      "notify-owner": {
+        "module": "deal",
+        "event": "deal.moved",
+        "mode": "queue"
+      }
+    }
+  },
+  "messages": {
+    "deal-reminder": {
+      "description": "A deal waits for its owner",
+      "channels": [
+        "in-app",
+        "email"
+      ],
+      "payload": "Deal"
+    }
+  },
+  "resources": {
+    "database": {
+      "why": "Contacts and deals"
+    },
+    "blob": {
+      "why": "Attachments of a deal",
+      "maxSize": "25MB",
+      "types": [
+        "application/pdf",
+        "image/*"
+      ]
+    },
+    "queue": {},
+    "schedules": {
+      "deal-followup": {
+        "why": "Reminds the owner of a deal at the time they picked"
+      }
+    },
+    "secrets": {
+      "PAPPERS_API_KEY": {
+        "why": "Company details from the SIREN"
+      }
+    },
+    "personSecrets": {},
+    "realtime": {
+      "pipeline": {
+        "access": "read",
+        "presence": false
+      }
+    }
+  },
+  "permissions": {
+    "notifications.in-app": {
+      "level": "standard"
+    },
+    "email.send": {
+      "level": "standard",
+      "why": "Reminds owners of deals untouched for 14 days."
+    },
+    "network.fetch": {
+      "level": "sensitive",
+      "why": "Fills company details from the SIREN.",
+      "targets": [
+        "api.pappers.fr"
+      ]
+    },
+    "directory.members.read": {
+      "level": "sensitive",
+      "why": "Lets you pick the owner of a deal among your colleagues."
+    },
+    "jobs.background": {
+      "level": "sensitive",
+      "why": "Sends the reminders every weekday morning."
+    },
+    "mcp.expose": {
+      "level": "sensitive",
+      "why": "Lets your assistant read and update deals."
+    }
+  },
+  "connectors": {},
+  "data": [],
+  "bridges": {
+    "provides": {
+      "deal-get": {
+        "action": "deal.get",
+        "version": "1.0.0",
+        "hash": "sha256:477b2071ce9f3f5abf405c9465b68c067a4fdcee55f9191d19c2037114bdc060",
+        "description": "Read a deal from another app"
+      }
+    },
+    "consumes": {}
+  },
+  "schemas": {
+    "Contact": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string",
+          "format": "email"
+        },
+        "siren": {
+          "type": "string",
+          "pattern": "^[0-9]{9}$"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "contact.create.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string",
+          "format": "email"
+        },
+        "siren": {
+          "type": "string",
+          "pattern": "^[0-9]{9}$"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "Deal": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "title": {
+          "type": "string"
+        },
+        "amount": {
+          "type": "number",
+          "minimum": 0
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "lead",
+            "won",
+            "lost"
+          ]
+        },
+        "contactId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "amount",
+        "stage",
+        "contactId"
+      ],
+      "additionalProperties": false
+    },
+    "deal.create.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "amount": {
+          "type": "number",
+          "minimum": 0
+        },
+        "contactId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "title",
+        "amount",
+        "contactId"
+      ],
+      "additionalProperties": false
+    },
+    "deal.get.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "deal.stage.move.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "lead",
+            "won",
+            "lost"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "stage"
+      ],
+      "additionalProperties": false
+    },
+    "deal.export.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "stage": {
+          "type": "string",
+          "enum": [
+            "lead",
+            "won",
+            "lost"
+          ]
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "_type": "https://in-toto.io/Statement/v1",
+  "subject": [
+    {
+      "name": "bundle.json",
+      "digest": {
+        "sha256": "0124a75b1b59c2782e7b7f8791584746ae1a56810a2f5582eb0a7e7d06ff6910"
+      }
+    }
+  ],
+  "predicateType": "https://github.com/forgeronsh/stackforge/attestation/release/v1",
+  "predicate": {
+    "app": {
+      "id": "moreau.crm",
+      "version": "1.4.0"
+    },
+    "distribution": "internal",
+    "owner": {
+      "kind": "organization",
+      "handle": "moreau"
+    },
+    "signedFor": "moreau",
+    "signer": {
+      "identity": "repo:atelier-moreau/crm:ref:refs/heads/main",
+      "via": "ci"
+    },
+    "manifest": {
+      "digest": "sha256:1af24aa9fc9b0262c1079448e80d8b7bcee1b7f368260dac788eaefb6d38b6cf",
+      "permissions": "sha256:b45bcc6e3af98cd9be664fd9003f4f66334858b79ed83175c51c8352c0ea3848"
+    },
+    "grants": []
+  }
+}

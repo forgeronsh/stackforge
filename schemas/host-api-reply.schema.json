@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "result": {}
+      },
+      "required": [
+        "ok",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": false
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "malformed_call",
+                "unknown_op",
+                "unauthenticated",
+                "resource_not_declared",
+                "permission_denied",
+                "data_agreement_missing",
+                "ticket_invalid",
+                "too_large",
+                "forbidden_statement",
+                "constraint_failed",
+                "sql_error",
+                "precondition_failed",
+                "rate_limited",
+                "timeout",
+                "unavailable",
+                "integrity_degraded",
+                "internal"
+              ]
+            },
+            "code": {
+              "type": "string",
+              "pattern": "^SF4\\d{3}$"
+            },
+            "message": {
+              "type": "string"
+            },
+            "retryable": {
+              "type": "boolean"
+            },
+            "permission": {
+              "type": "string"
+            },
+            "data_domain": {
+              "type": "string"
+            },
+            "retry_after": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "kind",
+            "code",
+            "message",
+            "retryable"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "ok",
+        "error"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

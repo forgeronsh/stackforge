@@ -1,0 +1,1 @@
+CREATE TABLE deals (id TEXT PRIMARY KEY, title TEXT NOT NULL, amount REAL NOT NULL, stage TEXT NOT NULL, contact_id TEXT NOT NULL REFERENCES contacts(id));

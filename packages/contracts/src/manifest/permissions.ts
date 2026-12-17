@@ -1,0 +1,88 @@
+// The permissions an app can ask for, and the level of each. The level belongs to the contract,
+// never to the app: an app repeats it in its manifest so that a signed manifest reads on its own,
+// and the build refuses a manifest whose level does not match this catalog.
+//
+// Three levels, from the Trust model:
+// - standard: signed at once, a grey line for the admin;
+// - sensitive: signed at once with a justification, shown in clear and approved at install;
+// - system: exceptional access, granted by Forgeron Cloud to one app identifier after review.
+//
+// Own resources (database, kv, blob, queue, secrets) are not permissions: declaring them in
+// `resources` is the request, and they are standard.
+
+export const PERMISSION_LEVELS = ["standard", "sensitive", "system"] as const;
+export type PermissionLevel = (typeof PERMISSION_LEVELS)[number];
+
+interface PermissionInfo {
+  level: PermissionLevel;
+  /** What the admin reads, in plain words. */
+  summary: string;
+  /** True when the permission names what it reaches in `targets` (hosts, channels). */
+  targets?: true;
+}
+
+export const PERMISSIONS = {
+  "notifications.in-app": {
+    level: "standard",
+    summary: "Notify people inside the workspace",
+  },
+  "actions.on-behalf": {
+    level: "standard",
+    summary: "Act on behalf of the person signed in, with their own access",
+  },
+  "email.send": { level: "sensitive", summary: "Send emails outside the workspace" },
+  "sms.send": { level: "sensitive", summary: "Send text messages" },
+  "chat.send": { level: "sensitive", summary: "Post to chat tools (Slack, Teams)" },
+  "network.fetch": {
+    level: "sensitive",
+    summary: "Call the listed external domains",
+    targets: true,
+  },
+  "directory.members.read": {
+    level: "sensitive",
+    summary: "See the other people of the workspace: name and email",
+  },
+  "directory.teams.read": {
+    level: "sensitive",
+    summary: "See the teams of the workspace and who is in them",
+  },
+  "ai.tokens": { level: "sensitive", summary: "Use AI models, counted in the workspace usage" },
+  "jobs.background": {
+    level: "sensitive",
+    summary: "Run tasks in the background and on a schedule",
+  },
+  "mcp.expose": { level: "sensitive", summary: "Offer its actions as tools to AI assistants" },
+  "bridges.consume": {
+    level: "sensitive",
+    summary: "Read or change data of another app through a declared bridge",
+  },
+  "connectors.use": {
+    level: "sensitive",
+    summary: "Reach an outside account (Google, Microsoft) on behalf of people",
+  },
+  "system.settings.write": { level: "system", summary: "Change the workspace settings" },
+  "system.members.manage": { level: "system", summary: "Manage members and teams" },
+  "system.roles.manage": { level: "system", summary: "Change who can use other apps" },
+  "system.usage.manage": { level: "system", summary: "Change usage limits and budgets" },
+  "system.apps.manage": { level: "system", summary: "Install, update and remove apps" },
+  "system.audit.read": { level: "system", summary: "Read the audit log" },
+  "system.auth.manage": { level: "system", summary: "Manage sign-in and single sign-on" },
+} as const satisfies Record<string, PermissionInfo>;
+
+export type KnownPermission = keyof typeof PERMISSIONS;
+
+/**
+ * Features Forgeron Cloud opens to one organization (early, premium, enterprise):
+ * `feature.<name>`. Always exceptional access, so always system.
+ */
+export const FEATURE_PREFIX = "feature.";
+
+/** The level of a permission, or undefined when the catalog does not know it. */
+export function permissionLevel(id: string): PermissionLevel | undefined {
+  if (id.startsWith(FEATURE_PREFIX) && id.length > FEATURE_PREFIX.length) return "system";
+  return Object.hasOwn(PERMISSIONS, id) ? PERMISSIONS[id as KnownPermission].level : undefined;
+}
+
+export function permissionNeedsTargets(id: string): boolean {
+  return Object.hasOwn(PERMISSIONS, id) && "targets" in PERMISSIONS[id as KnownPermission];
+}

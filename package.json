@@ -15,7 +15,9 @@
     "format:check": "oxfmt --check .",
     "test": "vitest run",
     "knip": "knip",
-    "deps": "depcruise packages --config .dependency-cruiser.cjs"
+    "deps": "depcruise packages --config .dependency-cruiser.cjs",
+    "contracts:schemas": "bun packages/contracts/scripts/schemas.ts",
+    "contracts:bundle-index": "bun packages/contracts/scripts/bundle-index.ts"
   },
   "devDependencies": {
     "@moonrepo/cli": "2.6.2",
