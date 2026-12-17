@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { basename, dirname, resolve as resolvePath } from "node:path";
 
 import { rolldown, type Plugin } from "rolldown";
 
@@ -100,19 +101,48 @@ export async function bundleOnce(options: BundleOptions): Promise<string[]> {
 /**
  * Rolldown no longer bundles CSS: an imported .css file becomes an empty module here, and in the
  * browser's bundle the files are joined, in the order the modules run, into one stylesheet beside
- * the entry (`app-<hash>.css`). `url()` is left as written: point it at a file of public/ by its
- * absolute path (`/logo.svg`).
+ * the entry (`app-<hash>.css`). A stylesheet's own `@import` of a file (relative, or a package's
+ * export) is inlined in its place, once. A relative `url()` (a font, an image a package ships) is
+ * copied beside the stylesheet under a hashed name; an absolute one (`/logo.svg`, a file of
+ * public/) or a `data:` or `http(s):` one is left as written.
  */
 function stylesheets(emit: boolean): Plugin {
   const sources = new Map<string, string>();
+  /** The files a stylesheet's url() points at, by placeholder, to name once they are emitted. */
+  const files = new Map<string, string>();
   return {
     name: "stackforge:stylesheets",
     async load(id) {
       if (!id.endsWith(".css")) return null;
-      if (emit) sources.set(id, await readFile(id, "utf8"));
+      if (!emit) return { code: "", moduleType: "js", moduleSideEffects: true };
+      const inlined = new Set<string>();
+      const expand = async (file: string): Promise<string> => {
+        if (inlined.has(file)) return "";
+        inlined.add(file);
+        // A file a package forgot to ship: the browser would get a 404 for it, so it is left out.
+        let text = await readFile(file, "utf8").catch(() => `/* ${basename(file)} is missing */`);
+        const imports = [...text.matchAll(/@import\s+(?:url\()?["']([^"']+)["']\)?\s*;/g)];
+        for (const match of imports) {
+          const target = match[1] ?? "";
+          if (/^(?:https?:)?\/\//.test(target)) continue;
+          const resolved = target.startsWith(".")
+            ? resolvePath(dirname(file), target)
+            : (await this.resolve(target, file))?.id;
+          const body = resolved ? await expand(resolved) : match[0];
+          text = text.replace(match[0], () => body);
+        }
+        return text.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/g, (whole, _quote, target: string) => {
+          if (/^(?:data:|https?:|\/|#|__sf_asset_)/.test(target)) return whole;
+          const path = resolvePath(dirname(file), target.split(/[?#]/)[0] ?? target);
+          const placeholder = `__sf_asset_${files.size}__`;
+          files.set(placeholder, path);
+          return `url("${placeholder}")`;
+        });
+      };
+      sources.set(id, await expand(id));
       return { code: "", moduleType: "js", moduleSideEffects: true };
     },
-    generateBundle(_options, bundle) {
+    async generateBundle(_options, bundle) {
       if (!emit || sources.size === 0) return;
       const entry = Object.values(bundle).find((file) => file.type === "chunk" && file.isEntry);
       // The modules' imports, depth first in source order: the order the browser would apply
@@ -128,7 +158,23 @@ function stylesheets(emit: boolean): Plugin {
       };
       if (entry?.type === "chunk" && entry.facadeModuleId) visit(entry.facadeModuleId);
       for (const id of [...sources.keys()].sort()) visit(id);
-      this.emitFile({ type: "asset", name: "app.css", source: css.join("\n") });
+      let source = css.join("\n");
+      const emitted = new Map<string, string>();
+      for (const [placeholder, path] of files) {
+        if (!source.includes(placeholder)) continue;
+        let name = emitted.get(path);
+        if (name === undefined) {
+          const ref = this.emitFile({
+            type: "asset",
+            name: basename(path),
+            source: await readFile(path),
+          });
+          name = this.getFileName(ref);
+          emitted.set(path, name);
+        }
+        source = source.replaceAll(placeholder, `./${name}`);
+      }
+      this.emitFile({ type: "asset", name: "app.css", source });
     },
   };
 }
