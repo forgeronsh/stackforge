@@ -9,4 +9,9 @@ pub mod host_http;
 pub mod manifest;
 pub mod serve;
 
+/// The host id in the tickets of a runtime that has no instance Identity yet (C9 `instance`).
+pub const LOCAL_HOST: &str = "local";
+/// The person every request of the Local Runtime acts for, until members reach it (C10).
+pub const LOCAL_PERSON: &str = "per_0000000000000000000000DEV0";
+
 pub use dev::{DEFAULT_PORT, DevConfig, DevError, DevEvent, DevHandle, LogStream, start};

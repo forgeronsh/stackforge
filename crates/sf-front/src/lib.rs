@@ -202,24 +202,33 @@ async fn forward(front: &Front, request: Request) -> Response<Body> {
     for name in names {
         parts.headers.remove(name);
     }
-    let Some(ticket) = front.tickets.issue(front.actor.clone()) else {
-        return status_page(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "No ticket could be issued.",
-        );
+    // Nobody signed in: the request goes without a ticket, and its calls act for nobody.
+    let ticket = match &front.actor {
+        Actor::None => None,
+        actor => {
+            let Some(ticket) = front.tickets.issue(actor.clone()) else {
+                return status_page(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "No ticket could be issued.",
+                );
+            };
+            Some(ticket)
+        }
     };
-    if let (Ok(t), Ok(r)) = (
-        HeaderValue::from_str(&ticket),
-        HeaderValue::from_str(&request_id()),
-    ) {
+    if let Some(t) = ticket
+        .as_deref()
+        .and_then(|t| HeaderValue::from_str(t).ok())
+    {
         parts.headers.insert(TICKET_HEADER, t);
+    }
+    if let Ok(r) = HeaderValue::from_str(&request_id()) {
         parts.headers.insert(REQUEST_ID_HEADER, r);
     }
     let request = Request::from_parts(parts, body);
     let lease = match front.upstream.acquire().await {
         Ok(lease) => lease,
         Err(error) => {
-            front.tickets.revoke(&ticket);
+            revoke(&front.tickets, ticket.as_deref());
             return status_page(
                 StatusCode::BAD_GATEWAY,
                 &format!("The app could not start ({error})."),
@@ -240,7 +249,7 @@ async fn forward(front: &Front, request: Request) -> Response<Body> {
             })
         }
         Err(error) => {
-            front.tickets.revoke(&ticket);
+            revoke(&front.tickets, ticket.as_deref());
             status_page(
                 StatusCode::BAD_GATEWAY,
                 &format!(
@@ -253,12 +262,18 @@ async fn forward(front: &Front, request: Request) -> Response<Body> {
 
 struct Revoke {
     tickets: Arc<dyn TicketIssuer>,
-    ticket: String,
+    ticket: Option<String>,
 }
 
 impl Drop for Revoke {
     fn drop(&mut self) {
-        self.tickets.revoke(&self.ticket);
+        revoke(&self.tickets, self.ticket.as_deref());
+    }
+}
+
+fn revoke(tickets: &Arc<dyn TicketIssuer>, ticket: Option<&str>) {
+    if let Some(ticket) = ticket {
+        tickets.revoke(ticket);
     }
 }
 

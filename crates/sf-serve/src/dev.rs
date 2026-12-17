@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use sf_core::host::{Actor, TicketIssuer};
-use sf_host::TicketBook;
+use sf_host::{Clock, SignedTickets};
 use sf_supervisor::{AppProcess, Launch, Stream};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
@@ -120,6 +120,8 @@ pub enum DevError {
     Runtime(std::io::Error),
     #[error("the Local Runtime has stopped")]
     Stopped,
+    #[error("the system has no randomness for the ticket key: {0}")]
+    Random(getrandom::Error),
 }
 
 pub(crate) type Sink = Arc<dyn Fn(DevEvent) + Send + Sync>;
@@ -272,7 +274,7 @@ struct Runtime {
     config: DevConfig,
     sink: Sink,
     paths: Paths,
-    tickets: Arc<TicketBook>,
+    tickets: Arc<SignedTickets>,
     url: String,
     front: Task<()>,
     /// Counts the reloads: the pages open in the browser reload when it changes.
@@ -286,7 +288,10 @@ impl Runtime {
     async fn boot(config: DevConfig, sink: Sink) -> Result<Self, DevError> {
         let paths = Paths::prepare(&config)?;
         let bundle = AppBundle::read(&config.bundle_dir)?;
-        let tickets = Arc::new(TicketBook::new());
+        let tickets = Arc::new(
+            SignedTickets::new(crate::LOCAL_HOST, bundle.id.clone(), Clock::System)
+                .map_err(DevError::Random)?,
+        );
         let listener = TcpListener::bind(("127.0.0.1", config.port))
             .await
             .map_err(|source| DevError::Port {
@@ -304,7 +309,7 @@ impl Runtime {
             upstream: Arc::new(paths.app_socket.clone()),
             // Always the folder, even before a first page: a rebuild may add it.
             assets: Some(config.bundle_dir.join("assets")),
-            actor: Actor::User("local-developer".into()),
+            actor: Actor::User(crate::LOCAL_PERSON.into()),
             tickets: Arc::clone(&tickets) as Arc<dyn TicketIssuer>,
             on_served: Box::new(move |s| {
                 front_sink(DevEvent::Served {

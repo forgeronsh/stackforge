@@ -8,9 +8,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use sf_core::host::Actor;
+use sf_core::host::{Actor, TicketIssuer};
 use sf_front::Upstream;
-use sf_host::{Clock, Host, HostEvent, Storage, TicketBook};
+use sf_host::{Clock, Host, HostEvent, SignedTickets, Storage, TicketBook};
 use sf_jobs::{CronJob, Jobs};
 use tokio::net::UnixListener;
 use tokio::task::JoinHandle as Task;
@@ -51,7 +51,7 @@ pub(crate) fn open_host(
     secrets: &BTreeMap<String, String>,
     data: &Path,
     host_socket: &Path,
-    tickets: &Arc<TicketBook>,
+    tickets: &Arc<SignedTickets>,
     sink: &Sink,
 ) -> Result<OpenHost, DevError> {
     let setup = bundle.setup(secrets);
@@ -162,7 +162,7 @@ pub(crate) async fn jobs_loop(
     jobs: Arc<Jobs>,
     crons: Vec<CronJob>,
     upstream: Arc<dyn Upstream>,
-    tickets: Arc<TicketBook>,
+    tickets: Arc<SignedTickets>,
     sink: Sink,
 ) {
     let clock = Clock::System;
@@ -277,8 +277,8 @@ async fn wake(upstream: &Arc<dyn Upstream>, sink: &Sink) -> Option<sf_front::Lea
     }
 }
 
-async fn fire(socket: &Path, tickets: &TicketBook, name: &str, mut body: Value) -> bool {
-    let Ok(ticket) = tickets.issue(Actor::Job(name.to_owned())) else {
+async fn fire(socket: &Path, tickets: &SignedTickets, name: &str, mut body: Value) -> bool {
+    let Some(ticket) = TicketIssuer::issue(tickets, Actor::Job(name.to_owned())) else {
         return false;
     };
     if let Some(map) = body.as_object_mut() {
@@ -292,13 +292,13 @@ async fn fire(socket: &Path, tickets: &TicketBook, name: &str, mut body: Value) 
 async fn deliver(
     jobs: &Jobs,
     socket: &Path,
-    tickets: &TicketBook,
+    tickets: &SignedTickets,
     sink: &Sink,
     queue: &str,
     messages: Vec<sf_jobs::Message>,
     now: &str,
 ) {
-    let Ok(ticket) = tickets.issue(Actor::Job(format!("queue:{queue}"))) else {
+    let Some(ticket) = TicketIssuer::issue(tickets, Actor::Job(format!("queue:{queue}"))) else {
         return;
     };
     let ids: Vec<String> = messages.iter().map(|m| m.id.clone()).collect();

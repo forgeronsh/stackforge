@@ -25,7 +25,9 @@ pub use audit::{AuditEvent, verify as verify_audit};
 pub use clock::Clock;
 pub use database::{Migration, MigrationError};
 pub use mail::{Attachment, CapturedMail, Mailbox, People, dev_sender};
-pub use tickets::TicketBook;
+pub use tickets::{
+    IssueError, JOB_TICKET_SECONDS, SignedTickets, TicketBook, TicketProblem, USER_TICKET_SECONDS,
+};
 
 /// How sure the host is of itself (Trust, Integrity).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
