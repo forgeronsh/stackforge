@@ -90,17 +90,107 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
 
 type Outcome<T> = { ok: true; result: T } | { ok: false; error: HostError };
 
+/** Where a database can go back to (see {@link DatabaseObject.restorePoint}). */
+export type RestorePoint = { kind: "bookmark"; bookmark: string } | { kind: "copy"; id: number };
+
 /** One database resource of one app: nothing but the app's own tables. */
 export class DatabaseObject extends DurableObject {
-  migrate(migrations: string[]): void {
+  /** Applies the migrations not applied yet, all or none; returns how many ran. */
+  migrate(migrations: string[]): number {
     const driver = durableSql(this.ctx.storage);
     // Applied once: a migration already in place is never run again.
     driver.exec("CREATE TABLE IF NOT EXISTS _sf_migration (n INTEGER PRIMARY KEY)");
     const done = Number(driver.exec("SELECT count(*) FROM _sf_migration").rows[0]?.[0] ?? 0);
-    AppDatabase.migrate(driver, migrations.slice(done));
-    migrations
-      .slice(done)
-      .forEach((_, i) => driver.exec("INSERT INTO _sf_migration (n) VALUES (?)", [done + i]));
+    const pending = migrations.slice(done);
+    this.ctx.storage.transactionSync(() => {
+      for (const [i, sql] of pending.entries()) {
+        driver.exec(sql);
+        driver.exec("INSERT INTO _sf_migration (n) VALUES (?)", [done + i]);
+      }
+    });
+    return pending.length;
+  }
+
+  /**
+   * A restore point of this database, before an install migrates it. On Cloudflare, a bookmark
+   * of point-in-time recovery (30 days); where the storage has none (workerd on a developer's
+   * machine), a copy of its tables inside the database itself.
+   */
+  async restorePoint(): Promise<RestorePoint> {
+    try {
+      return { kind: "bookmark", bookmark: await this.ctx.storage.getBookmarkForTime(Date.now()) };
+    } catch {
+      // workerd answers that its storage back-end does not implement point-in-time recovery.
+      return { kind: "copy", id: this.#copy() };
+    }
+  }
+
+  /** Puts the database back as it was at a restore point. */
+  async restore(point: RestorePoint): Promise<void> {
+    if (point.kind === "copy") return this.#putBack(point.id);
+    // The object restarts on the bookmark at its next request.
+    await this.ctx.storage.onNextSessionRestoreBookmark(point.bookmark);
+    this.ctx.abort();
+  }
+
+  #tables(): { type: string; name: string; sql: string }[] {
+    return Array.from(
+      this.ctx.storage.sql
+        .exec(
+          `SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL
+             AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE '_sf_rp%'
+           ORDER BY type = 'table' DESC, name`,
+        )
+        .raw(),
+      ([type, name, sql]) => ({ type: String(type), name: String(name), sql: String(sql) }),
+    );
+  }
+
+  #copy(): number {
+    const sql = this.ctx.storage.sql;
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS _sf_rp (id INTEGER NOT NULL, type TEXT NOT NULL, name TEXT NOT NULL, sql TEXT NOT NULL)",
+    );
+    const id = Number(
+      Array.from(sql.exec("SELECT coalesce(max(id), 0) + 1 FROM _sf_rp").raw())[0]?.[0],
+    );
+    this.ctx.storage.transactionSync(() => {
+      for (const t of this.#tables()) {
+        sql.exec(
+          "INSERT INTO _sf_rp (id, type, name, sql) VALUES (?, ?, ?, ?)",
+          id,
+          t.type,
+          t.name,
+          t.sql,
+        );
+        if (t.type === "table")
+          sql.exec(`CREATE TABLE "_sf_rp${id}_${t.name}" AS SELECT * FROM "${t.name}"`);
+      }
+    });
+    return id;
+  }
+
+  #putBack(id: number): void {
+    const sql = this.ctx.storage.sql;
+    const saved = Array.from(
+      sql
+        .exec(
+          "SELECT type, name, sql FROM _sf_rp WHERE id = ? ORDER BY type = 'table' DESC, name",
+          id,
+        )
+        .raw(),
+      ([type, name, text]) => ({ type: String(type), name: String(name), sql: String(text) }),
+    );
+    this.ctx.storage.transactionSync(() => {
+      for (const t of this.#tables()) if (t.type === "table") sql.exec(`DROP TABLE "${t.name}"`);
+      for (const t of this.#tables())
+        sql.exec(`DROP ${t.type.toUpperCase()} IF EXISTS "${t.name}"`);
+      for (const t of saved) {
+        sql.exec(t.sql);
+        if (t.type === "table")
+          sql.exec(`INSERT INTO "${t.name}" SELECT * FROM "_sf_rp${id}_${t.name}"`);
+      }
+    });
   }
 
   run(kind: "query" | "batch", payload: unknown, readOnly: boolean): Outcome<unknown> {
@@ -148,8 +238,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
     for (const statement of [CONFIG, TICKETS, AUDIT, MAIL]) ctx.storage.sql.exec(statement);
   }
 
-  /** Installs or replaces the configuration; migrates each database. */
-  async configure(config: AppHostConfig): Promise<void> {
+  /**
+   * Installs or replaces the configuration; migrates each database. Returns how many migrations
+   * ran in each.
+   */
+  async configure(config: AppHostConfig): Promise<Record<string, number>> {
     const sql = this.ctx.storage.sql;
     sql.exec(
       "INSERT OR REPLACE INTO sf_config (k, v) VALUES ('config', ?)",
@@ -163,14 +256,34 @@ export class AppHostObject extends DurableObject<HostBindings> {
         actor.kind,
         actor.id,
       );
+    const migrated: Record<string, number> = {};
     for (const [name, migrations] of Object.entries(config.migrations)) {
-      await this.#database(name).migrate(migrations);
+      migrated[name] = await this.#database(name).migrate(migrations);
     }
     this.#host = null;
     this.#open();
     // Crons seen for the first time start from now.
     this.#state?.planCrons(this.#now(), config.crons ?? []);
     await this.#arm();
+    return migrated;
+  }
+
+  /** A restore point of each database of the app, before an install migrates them. */
+  async restorePoint(names: string[]): Promise<Record<string, RestorePoint>> {
+    const points: Record<string, RestorePoint> = {};
+    for (const name of names) points[name] = await this.#database(name).restorePoint();
+    return points;
+  }
+
+  /** Puts each database back as it was at its restore point. */
+  async restore(points: Record<string, RestorePoint>): Promise<void> {
+    for (const [name, point] of Object.entries(points)) {
+      const restoring = this.#database(name).restore(point);
+      // A bookmark restore ends the database's session (ctx.abort): its call fails by design,
+      // and the next call opens the database on the bookmark. Not reproducible in workerd.
+      if (point.kind === "bookmark") await restoring.catch(() => undefined);
+      else await restoring;
+    }
   }
 
   /**

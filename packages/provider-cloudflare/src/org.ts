@@ -8,6 +8,21 @@
  * (C10): this object only starts the session once it is proven.
  */
 import { DurableObject } from "cloudflare:workers";
+import type { TrustRoot } from "@stackforge/contracts/trust";
+import {
+  InstallError,
+  Installer,
+  emptyInstallState,
+  sealedBuildRule,
+  type HistoryEntry,
+  type InstallRuntime,
+  type InstallState,
+  type Outcome,
+  type Release,
+  type Update,
+} from "@stackforge/host-core/install";
+
+import type { AppHostObject, HostBindings, RestorePoint } from "./hosts.ts";
 import {
   ALGORITHMS,
   fromBase64Url,
@@ -19,12 +34,17 @@ import {
   type StoredPasskey,
 } from "./passkey.ts";
 import {
+  ADMIN_TEAM,
   AppAccess,
+  BUILT_IN_TEAMS,
   DEFAULT_SESSION_POLICY,
   appSessionExpiry,
   checkSession,
   isTeamId,
+  minimalPlatform,
+  missingToGrant,
   parseSubject,
+  platformPermissionsOf,
   sha256,
   startSession,
   subjectsOf,
@@ -41,31 +61,54 @@ import {
   type Subject,
 } from "@stackforge/host-core";
 
+/**
+ * The directory has the tables of sf-members (crates/sf-members/src/store.rs), name for name and
+ * column for column, so a self-hosted server and Forgeron Cloud keep an Organization alike. The
+ * tables `sf_*` are the cloud's own: installed apps, their versions, passkeys and ceremonies.
+ */
 const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS sf_person (id TEXT PRIMARY KEY, name TEXT NOT NULL,
-    email TEXT NOT NULL UNIQUE, active INTEGER NOT NULL DEFAULT 1)`,
-  `CREATE TABLE IF NOT EXISTS sf_member (person TEXT NOT NULL, team TEXT NOT NULL,
-    PRIMARY KEY (person, team))`,
+  `CREATE TABLE IF NOT EXISTS person (id TEXT PRIMARY KEY, kind TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE, name TEXT, locale TEXT, time_zone TEXT,
+    disabled INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS team (id TEXT PRIMARY KEY, name TEXT NOT NULL,
+    built_in INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS team_member (
+    team TEXT NOT NULL REFERENCES team(id) ON DELETE CASCADE,
+    person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, PRIMARY KEY (team, person))`,
+  `CREATE TABLE IF NOT EXISTS team_grant (team TEXT PRIMARY KEY REFERENCES team(id) ON DELETE CASCADE,
+    permissions TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS app_access (app TEXT NOT NULL, subject TEXT NOT NULL,
+    grant_json TEXT NOT NULL, PRIMARY KEY (app, subject))`,
+  `CREATE TABLE IF NOT EXISTS invitation (id TEXT PRIMARY KEY, email TEXT NOT NULL,
+    teams TEXT NOT NULL, invited_by TEXT, token_sha256 TEXT NOT NULL UNIQUE,
+    created INTEGER NOT NULL, expires INTEGER NOT NULL, accepted INTEGER, accepted_by TEXT,
+    revoked INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS org_session (id TEXT PRIMARY KEY, token_sha256 TEXT NOT NULL UNIQUE,
+    person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, method TEXT NOT NULL,
+    authenticated_at INTEGER NOT NULL, created INTEGER NOT NULL, touched INTEGER NOT NULL,
+    expires INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS app_session (token_sha256 TEXT PRIMARY KEY,
+    org_session TEXT NOT NULL REFERENCES org_session(id) ON DELETE CASCADE, app TEXT NOT NULL,
+    expires INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS handshake_code (code_sha256 TEXT PRIMARY KEY,
+    org_session TEXT NOT NULL REFERENCES org_session(id) ON DELETE CASCADE, app TEXT NOT NULL,
+    expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS sign_in_code (email TEXT PRIMARY KEY, code_sha256 TEXT NOT NULL,
+    expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS sign_in_rate (email TEXT PRIMARY KEY, window_start INTEGER NOT NULL,
+    sent INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_app (app TEXT PRIMARY KEY, access TEXT NOT NULL,
     slug TEXT NOT NULL UNIQUE)`,
-  `CREATE TABLE IF NOT EXISTS sf_grant (app TEXT NOT NULL, subject TEXT NOT NULL,
-    grant_json TEXT NOT NULL, PRIMARY KEY (app, subject))`,
-  `CREATE TABLE IF NOT EXISTS sf_session (id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE,
-    person TEXT NOT NULL, created INTEGER NOT NULL, method TEXT NOT NULL,
-    assured_at INTEGER NOT NULL, touched INTEGER NOT NULL, expires INTEGER NOT NULL,
-    revoked INTEGER NOT NULL DEFAULT 0)`,
-  `CREATE TABLE IF NOT EXISTS sf_app_session (id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE,
-    parent TEXT NOT NULL, app TEXT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS sf_handoff (code TEXT PRIMARY KEY, parent TEXT NOT NULL,
-    app TEXT NOT NULL, expires INTEGER NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS sf_sign_in_code (email TEXT PRIMARY KEY, code TEXT NOT NULL,
-    expires INTEGER NOT NULL, attempts INTEGER NOT NULL, window INTEGER NOT NULL,
-    sent INTEGER NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS sf_passkey (id TEXT PRIMARY KEY, person TEXT NOT NULL,
-    alg INTEGER NOT NULL, jwk TEXT NOT NULL, counter INTEGER NOT NULL, created INTEGER NOT NULL,
-    used INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS sf_passkey (id TEXT PRIMARY KEY,
+    person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, alg INTEGER NOT NULL,
+    jwk TEXT NOT NULL, counter INTEGER NOT NULL, created INTEGER NOT NULL, used INTEGER)`,
   `CREATE TABLE IF NOT EXISTS sf_challenge (challenge TEXT PRIMARY KEY, purpose TEXT NOT NULL,
     session TEXT, expires INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sf_org_config (k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sf_install (app TEXT PRIMARY KEY, state TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sf_install_history (seq INTEGER PRIMARY KEY, app TEXT NOT NULL,
+    entry TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sf_app_code (app TEXT PRIMARY KEY, digest TEXT NOT NULL)`,
 ];
 
 /** A handshake code lives 30 seconds and is used once (C10). */
@@ -75,7 +118,15 @@ const HANDOFF_SECONDS = 30;
  * A code by mail: 6 digits, 10 minutes, burned after 5 wrong tries (C10, the same as the Rust
  * runtime); at most 5 sent to one address in an hour, so nobody floods a mailbox from here.
  */
-export const SIGN_IN_CODE = { digits: 6, seconds: 10 * 60, attempts: 5, perHour: 5 } as const;
+export const SIGN_IN_CODE = {
+  digits: 6,
+  seconds: 10 * 60,
+  attempts: 5,
+  perHour: 5,
+  window: 60 * 60,
+} as const;
+/** An invitation waits seven days (sf-core::access::invitation). */
+const INVITATION_SECONDS = 7 * 24 * 60 * 60;
 /** A passkey ceremony has 5 minutes to come back, once. */
 const CHALLENGE_SECONDS = 5 * 60;
 
@@ -90,6 +141,22 @@ export interface ResolvedPerson {
 }
 
 export type Refusal = SessionRefusal | "unknown_session" | "app_not_installed";
+
+/** Why an invitation cannot be accepted (sf-core::access::invitation). */
+export type InvitationRefusal = "already_accepted" | "revoked" | "expired" | "other_address";
+
+/** A person of the directory, as sf-members lists them. */
+export interface PersonRow {
+  id: string;
+  kind: "member" | "guest";
+  email: string;
+  name: string | null;
+  locale: string | null;
+  timeZone: string | null;
+  disabled: boolean;
+  /** Their team ids, sorted. */
+  teams: string[];
+}
 
 /** Why a sign-in did not open a session. */
 export type SignInRefusal = "wrong_code" | "unknown_passkey" | PasskeyRefusal;
@@ -123,17 +190,53 @@ export type Resolution = { ok: true; person: ResolvedPerson } | { ok: false; rea
 export interface InstalledApp {
   app: string;
   slug: string;
+  /** The bundle that serves (`sha256:` of its bundle.json); `null` before any install. */
+  digest: string | null;
 }
+
+/** What the Organization trusts, and who it is: set by Forgeron Cloud's control plane. */
+export interface OrganizationConfig {
+  /** Its handle: `moreau` serves `<app>.moreau.<domain>`. */
+  handle: string;
+  root: TrustRoot;
+  /** Revoked things as `<kind>:<subject>`. */
+  revoked?: string[];
+  developerMode?: boolean;
+}
+
+/** How an install request ended. */
+export type InstallResult =
+  | {
+      ok: true;
+      app: string;
+      outcome: "live" | "waiting-approval" | "already-live" | "skipped";
+      version?: string;
+      migrated?: string[];
+      added?: string[];
+    }
+  | { ok: false; code: string; message: string; details: string[] };
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
-export class OrgHostObject extends DurableObject {
-  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+export class OrgHostObject extends DurableObject<HostBindings> {
+  constructor(ctx: DurableObjectState, env: HostBindings) {
     super(ctx, env);
     for (const statement of SCHEMA) ctx.storage.sql.exec(statement);
+    for (const team of BUILT_IN_TEAMS) {
+      ctx.storage.sql.exec(
+        "INSERT OR IGNORE INTO team (id, name, built_in) VALUES (?, ?, 1)",
+        team.id,
+        team.name,
+      );
+      ctx.storage.sql.exec(
+        "INSERT OR IGNORE INTO team_grant (team, permissions) VALUES (?, ?)",
+        team.id,
+        JSON.stringify(team.permissions),
+      );
+    }
   }
 
-  #id(prefix: "per_" | "ses_"): string {
+  #id(prefix: "per_" | "ses_" | "inv_"): string {
     return `${prefix}${ulid(Date.now(), crypto.getRandomValues(new Uint8Array(10)))}`;
   }
 
@@ -141,84 +244,292 @@ export class OrgHostObject extends DurableObject {
     return Array.from(this.ctx.storage.sql.exec(query, ...params).raw());
   }
 
-  // --- people and teams ---
+  // --- people and teams (sf-members) ---
 
-  addPerson(person: { name: string; email: string }): string {
+  /** Adds a member (or a guest) and returns their `per_` id; an address has one person. */
+  addPerson(person: { name?: string | null; email: string; guest?: boolean }): string {
+    const email = normalizeEmail(person.email);
+    if (this.#personByEmail(email)) throw new Error(`email_taken: ${email} is already a person.`);
     const id = this.#id("per_");
     this.ctx.storage.sql.exec(
-      "INSERT INTO sf_person (id, name, email) VALUES (?, ?, ?)",
+      "INSERT INTO person (id, kind, email, name, created) VALUES (?, ?, ?, ?, ?)",
       id,
-      person.name,
-      person.email.trim().toLowerCase(),
+      person.guest ? "guest" : "member",
+      email,
+      person.name ?? null,
+      nowSeconds(),
     );
     return id;
   }
 
-  /** Disables or enables a person: a disabled person's sessions no longer let them in. */
+  #personByEmail(email: string): { id: string; name: string; disabled: boolean } | null {
+    const row = this.#rows("SELECT id, name, disabled FROM person WHERE email = ?", email)[0];
+    return row
+      ? { id: String(row[0]), name: String(row[1] ?? ""), disabled: Number(row[2]) === 1 }
+      : null;
+  }
+
+  /** A person with their teams, sorted; `null` when unknown. */
+  person(id: string): PersonRow | null {
+    const row = this.#rows(
+      "SELECT id, kind, email, name, locale, time_zone, disabled FROM person WHERE id = ?",
+      id,
+    )[0];
+    return row ? { ...personRow(row), teams: this.#teams(id) } : null;
+  }
+
+  /** Every person, by id, with their teams. */
+  people(): PersonRow[] {
+    return this.#rows(
+      "SELECT id, kind, email, name, locale, time_zone, disabled FROM person ORDER BY id",
+    ).map((row) => ({ ...personRow(row), teams: this.#teams(String(row[0])) }));
+  }
+
+  /**
+   * Disables or enables a person. Disabling ends every session they have, at once: enabling
+   * them again does not bring one back.
+   */
   setActive(person: string, active: boolean): void {
     this.ctx.storage.sql.exec(
-      "UPDATE sf_person SET active = ? WHERE id = ?",
-      active ? 1 : 0,
+      "UPDATE person SET disabled = ? WHERE id = ?",
+      active ? 0 : 1,
       person,
+    );
+    if (!active) this.endSessionsOf(person);
+  }
+
+  /** Creates a team, or renames it. */
+  putTeam(id: string, name: string): void {
+    if (!isTeamId(id)) throw new Error(`bad_team_id: \`${id}\` is not a team id.`);
+    this.ctx.storage.sql.exec(
+      "INSERT INTO team (id, name) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name",
+      id,
+      name,
     );
   }
 
+  /** Every team, by id. */
+  teams(): { id: string; name: string; builtIn: boolean }[] {
+    return this.#rows("SELECT id, name, built_in FROM team ORDER BY id").map((r) => ({
+      id: String(r[0]),
+      name: String(r[1]),
+      builtIn: Number(r[2]) === 1,
+    }));
+  }
+
+  #requireTeam(team: string): void {
+    if (this.#rows("SELECT 1 FROM team WHERE id = ?", team).length === 0)
+      throw new Error(`unknown_team: no team \`${team}\`.`);
+  }
+
   addToTeam(person: string, team: string): void {
-    if (!isTeamId(team)) throw new Error(`\`${team}\` is not a team id.`);
+    this.#requireTeam(team);
+    if (this.#rows("SELECT 1 FROM person WHERE id = ?", person).length === 0)
+      throw new Error(`unknown_person: no person \`${person}\`.`);
     this.ctx.storage.sql.exec(
-      "INSERT OR IGNORE INTO sf_member (person, team) VALUES (?, ?)",
-      person,
+      "INSERT OR IGNORE INTO team_member (team, person) VALUES (?, ?)",
       team,
+      person,
     );
   }
 
   removeFromTeam(person: string, team: string): void {
-    this.ctx.storage.sql.exec("DELETE FROM sf_member WHERE person = ? AND team = ?", person, team);
+    this.ctx.storage.sql.exec(
+      "DELETE FROM team_member WHERE team = ? AND person = ?",
+      team,
+      person,
+    );
   }
 
   #teams(person: string): string[] {
-    return this.#rows("SELECT team FROM sf_member WHERE person = ?", person).map((r) =>
-      String(r[0]),
+    return this.#rows("SELECT team FROM team_member WHERE person = ? ORDER BY team", person).map(
+      (r) => String(r[0]),
     );
+  }
+
+  // --- the platform: who administers the Organization ---
+
+  #teamPermissions(team: string): string[] {
+    const row = this.#rows("SELECT permissions FROM team_grant WHERE team = ?", team)[0];
+    return row ? (JSON.parse(String(row[0])) as string[]) : [];
+  }
+
+  /** A person's platform permissions, in catalog order; none when disabled or unknown. */
+  platformPermissions(person: string): string[] {
+    const row = this.#rows("SELECT disabled FROM person WHERE id = ?", person)[0];
+    if (!row || Number(row[0]) === 1) return [];
+    return platformPermissionsOf(this.#teams(person).flatMap((t) => this.#teamPermissions(t)));
+  }
+
+  /**
+   * Gives a team platform permissions, as `by`, who must hold every permission given or taken
+   * away (no escalation). The admin team cannot be changed. What is stored is the fewest grants
+   * that give the same.
+   */
+  setTeamPermissions(
+    by: string,
+    team: string,
+    permissions: string[],
+  ): { ok: true } | { ok: false; reason: "locked_team" } | { ok: false; missing: string[] } {
+    if (team === ADMIN_TEAM) return { ok: false, reason: "locked_team" };
+    this.#requireTeam(team);
+    const missing = missingToGrant(this.platformPermissions(by), [
+      ...permissions,
+      ...this.#teamPermissions(team),
+    ]);
+    if (missing.length > 0) return { ok: false, missing };
+    this.ctx.storage.sql.exec(
+      `INSERT INTO team_grant (team, permissions) VALUES (?, ?)
+       ON CONFLICT (team) DO UPDATE SET permissions = excluded.permissions`,
+      team,
+      JSON.stringify(minimalPlatform(permissions)),
+    );
+    return { ok: true };
+  }
+
+  // --- invitations: seven days, once, for the invited address only ---
+
+  /**
+   * Invites an address into teams: the token goes in the mail, once; only its sha256 is kept. A
+   * pending invitation of the same address is revoked.
+   */
+  invite(
+    email: string,
+    teams: string[],
+    invitedBy: string | null,
+  ): { id: string; token: string; email: string; expires: number } {
+    const address = normalizeEmail(email);
+    if (this.#personByEmail(address))
+      throw new Error(`email_taken: ${address} is already a person.`);
+    for (const team of teams) this.#requireTeam(team);
+    const now = nowSeconds();
+    this.ctx.storage.sql.exec(
+      "UPDATE invitation SET revoked = 1 WHERE email = ? AND accepted IS NULL",
+      address,
+    );
+    const id = this.#id("inv_");
+    const token = randomToken();
+    const expires = now + INVITATION_SECONDS;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO invitation (id, email, teams, invited_by, token_sha256, created, expires)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      id,
+      address,
+      JSON.stringify(teams),
+      invitedBy,
+      sha256(token),
+      now,
+      expires,
+    );
+    return { id, token, email: address, expires };
+  }
+
+  /** The address an invitation is for, while it can be accepted; `null` otherwise. */
+  invitation(token: string): { email: string } | null {
+    const found = this.#invitation(token);
+    return found && invitationRefusal(found, found.email, nowSeconds()) === null
+      ? { email: found.email }
+      : null;
+  }
+
+  #invitation(token: string): (Invitation & { id: string; teams: string[] }) | null {
+    const row = this.#rows(
+      `SELECT id, email, teams, expires, accepted, revoked FROM invitation
+       WHERE token_sha256 = ?`,
+      sha256(token),
+    )[0];
+    return row
+      ? {
+          id: String(row[0]),
+          email: String(row[1]),
+          teams: JSON.parse(String(row[2])) as string[],
+          expires: Number(row[3]),
+          accepted: row[4] !== null,
+          revoked: Number(row[5]) === 1,
+        }
+      : null;
+  }
+
+  /**
+   * Accepts an invitation for whoever proved `email`: the person is created in the invited
+   * teams that still exist, and a session opens for them. Holding the token proves the mailbox:
+   * it was only ever sent there.
+   */
+  acceptInvitation(
+    token: string,
+    email: string,
+    name: string | null,
+  ): Opened | { ok: false; reason: InvitationRefusal | "unknown_invitation" } {
+    const found = this.#invitation(token);
+    if (!found) return { ok: false, reason: "unknown_invitation" };
+    const now = nowSeconds();
+    const refusal = invitationRefusal(found, email, now);
+    if (refusal !== null) return { ok: false, reason: refusal };
+    const person = this.addPerson({ email: found.email, name });
+    for (const team of found.teams)
+      if (this.#rows("SELECT 1 FROM team WHERE id = ?", team).length > 0)
+        this.addToTeam(person, team);
+    this.ctx.storage.sql.exec(
+      "UPDATE invitation SET accepted = ?, accepted_by = ? WHERE id = ?",
+      now,
+      person,
+      found.id,
+    );
+    const opened = this.#open(person, "email_code");
+    return { ok: true, token: opened.token, expires: opened.expires };
   }
 
   // --- apps and grants ---
 
   /**
-   * An app is installed, or updated: its `access` from the manifest. The first time, the admin
-   * team gets every level and everyone the default profile; later the grants stay as written.
+   * An app is installed, or updated: its `access` from the manifest. While it has no grants,
+   * the admin team gets every level and everyone the default profile; later they stay as
+   * written.
    */
   installApp(app: string, access: unknown, address?: string | null): void {
     // Its address in the Organization: by default the app's name, `crm` for `moreau.crm`.
     const slug = address ?? app.slice(app.indexOf(".") + 1);
     if (!/^[a-z][a-z0-9-]{0,38}$/.test(slug)) throw new Error(`\`${slug}\` is not an address.`);
-    const sql = this.ctx.storage.sql;
-    const known = this.#rows("SELECT 1 FROM sf_app WHERE app = ?", app).length > 0;
-    sql.exec(
+    this.ctx.storage.sql.exec(
       "INSERT OR REPLACE INTO sf_app (app, access, slug) VALUES (?, ?, ?)",
       app,
       JSON.stringify(access ?? {}),
       slug,
     );
-    if (known) return;
+    if (this.#rows("SELECT 1 FROM app_access WHERE app = ? LIMIT 1", app).length > 0) return;
     for (const [subject, grant] of Object.entries(AppAccess.fromManifest(access).defaultGrants()))
       if (grant) this.setGrant(app, subject, grant);
   }
 
   /** The app at an address of the Organization (`<slug>.<org>.<domain>`). */
   appAt(slug: string): InstalledApp | null {
-    const row = this.#rows("SELECT app, slug FROM sf_app WHERE slug = ?", slug)[0];
-    return row ? { app: String(row[0]), slug: String(row[1]) } : null;
+    const row = this.#rows(
+      `SELECT a.app, a.slug, c.digest FROM sf_app a LEFT JOIN sf_app_code c ON c.app = a.app
+       WHERE a.slug = ?`,
+      slug,
+    )[0];
+    return row
+      ? {
+          app: String(row[0]),
+          slug: String(row[1]),
+          digest: row[2] === null ? null : String(row[2]),
+        }
+      : null;
   }
 
   /** What a subject is given in an app; `null` takes it away. */
   setGrant(app: string, subject: string, grant: Grant | null): void {
     if (parseSubject(subject) === null) throw new Error(`\`${subject}\` is not a subject.`);
     if (grant === null)
-      this.ctx.storage.sql.exec("DELETE FROM sf_grant WHERE app = ? AND subject = ?", app, subject);
+      this.ctx.storage.sql.exec(
+        "DELETE FROM app_access WHERE app = ? AND subject = ?",
+        app,
+        subject,
+      );
     else
       this.ctx.storage.sql.exec(
-        "INSERT OR REPLACE INTO sf_grant (app, subject, grant_json) VALUES (?, ?, ?)",
+        `INSERT INTO app_access (app, subject, grant_json) VALUES (?, ?, ?)
+         ON CONFLICT (app, subject) DO UPDATE SET grant_json = excluded.grant_json`,
         app,
         subject,
         JSON.stringify(grant),
@@ -230,7 +541,7 @@ export class OrgHostObject extends DurableObject {
     if (!row) return null;
     const grants: Grants = {};
     for (const [subject, grant] of this.#rows(
-      "SELECT subject, grant_json FROM sf_grant WHERE app = ?",
+      "SELECT subject, grant_json FROM app_access WHERE app = ?",
       app,
     ))
       grants[String(subject) as Subject] = JSON.parse(String(grant)) as Grant;
@@ -256,47 +567,62 @@ export class OrgHostObject extends DurableObject {
   }
 
   #open(person: string, method: Method): { session: string; token: string; expires: number } {
+    const row = this.#rows("SELECT disabled FROM person WHERE id = ?", person)[0];
+    if (!row || Number(row[0]) === 1)
+      throw new Error(`unknown_person: no active person \`${person}\`.`);
     const now = nowSeconds();
     const s = startSession(DEFAULT_SESSION_POLICY, method, now);
     const session = this.#id("ses_");
-    const token = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const token = randomToken();
     this.ctx.storage.sql.exec(
-      `INSERT INTO sf_session (id, token, person, created, method, assured_at, touched, expires)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO org_session (id, token_sha256, person, method, authenticated_at, created,
+         touched, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       session,
       sha256(token),
       person,
-      s.created,
       s.assurance.method,
       s.assurance.at,
+      s.created,
       s.touched,
       s.expires,
     );
     return { session, token, expires: s.expires };
   }
 
-  /** Signs out (by token) or ends a session (by id, an admin). */
+  /** Signs out (by token) or ends a session (by id, an admin): its app sessions go with it. */
   endSession(by: { token: string } | { session: string }): void {
-    if ("token" in by)
-      this.ctx.storage.sql.exec(
-        "UPDATE sf_session SET revoked = 1 WHERE token = ?",
-        sha256(by.token),
-      );
-    else this.ctx.storage.sql.exec("UPDATE sf_session SET revoked = 1 WHERE id = ?", by.session);
+    const id =
+      "token" in by
+        ? this.#rows("SELECT id FROM org_session WHERE token_sha256 = ?", sha256(by.token))[0]?.[0]
+        : by.session;
+    if (id === undefined) return;
+    this.ctx.storage.sql.exec("UPDATE org_session SET revoked = 1 WHERE id = ?", id);
+    this.ctx.storage.sql.exec("DELETE FROM app_session WHERE org_session = ?", id);
+  }
+
+  /** Ends every session of a person: removed, disabled, or "sign out everywhere". */
+  endSessionsOf(person: string): void {
+    this.ctx.storage.sql.exec(
+      `DELETE FROM app_session WHERE org_session IN
+         (SELECT id FROM org_session WHERE person = ?)`,
+      person,
+    );
+    this.ctx.storage.sql.exec("UPDATE org_session SET revoked = 1 WHERE person = ?", person);
   }
 
   /** The Organization session of a token, checked and touched; or why it does not hold. */
   #orgSession(
-    where: string,
+    where: "token_sha256" | "id",
     value: string,
   ): { id: string; person: string; s: OrgSession } | Refusal {
     const row = this.#rows(
-      `SELECT s.id, s.person, s.created, s.method, s.assured_at, s.touched, s.expires, s.revoked,
-         p.active FROM sf_session s JOIN sf_person p ON p.id = s.person WHERE s.${where} = ?`,
+      `SELECT s.id, s.person, s.created, s.method, s.authenticated_at, s.touched, s.expires,
+         s.revoked, p.disabled FROM org_session s JOIN person p ON p.id = s.person
+       WHERE s.${where} = ?`,
       value,
     )[0];
     if (!row) return "unknown_session";
-    const [id, person, created, method, assuredAt, touched, expires, revoked, active] = row;
+    const [id, person, created, method, assuredAt, touched, expires, revoked, disabled] = row;
     const session: OrgSession = {
       created: Number(created),
       assurance: { method: method as Method, at: Number(assuredAt) },
@@ -305,12 +631,12 @@ export class OrgHostObject extends DurableObject {
       revoked: Number(revoked) === 1,
     };
     const now = nowSeconds();
-    const refusal = checkSession(session, DEFAULT_SESSION_POLICY, Number(active) === 1, now);
+    const refusal = checkSession(session, DEFAULT_SESSION_POLICY, Number(disabled) === 0, now);
     if (refusal !== null) return refusal;
     const moved = touchSession(session, DEFAULT_SESSION_POLICY, now);
     if (moved !== null) {
       this.ctx.storage.sql.exec(
-        "UPDATE sf_session SET touched = ?, expires = ? WHERE id = ?",
+        "UPDATE org_session SET touched = ?, expires = ? WHERE id = ?",
         now,
         moved,
         id,
@@ -329,59 +655,65 @@ export class OrgHostObject extends DurableObject {
     orgToken: string,
     app: string,
   ): { ok: true; code: string } | { ok: false; reason: Refusal } {
-    const org = this.#orgSession("token", sha256(orgToken));
+    const org = this.#orgSession("token_sha256", sha256(orgToken));
     if (typeof org === "string") return { ok: false, reason: org };
     if (!this.#app(app)) return { ok: false, reason: "app_not_installed" };
-    const code = toBase64Url(crypto.getRandomValues(new Uint8Array(24)));
-    this.ctx.storage.sql.exec("DELETE FROM sf_handoff WHERE expires <= ?", nowSeconds());
+    const code = randomToken();
+    const now = nowSeconds();
+    this.ctx.storage.sql.exec("DELETE FROM handshake_code WHERE expires <= ?", now);
     this.ctx.storage.sql.exec(
-      "INSERT INTO sf_handoff (code, parent, app, expires) VALUES (?, ?, ?, ?)",
+      "INSERT INTO handshake_code (code_sha256, org_session, app, expires) VALUES (?, ?, ?, ?)",
       sha256(code),
       org.id,
       app,
-      nowSeconds() + HANDOFF_SECONDS,
+      now + HANDOFF_SECONDS,
     );
     return { ok: true, code };
   }
 
   /**
    * The app's address trades a handshake code for an app session: its token goes in the app's
-   * own cookie, and it ends with the Organization session it comes from.
+   * own cookie, and it ends with the Organization session it comes from, never later.
    */
   exchange(
     code: string,
     app: string,
   ): { ok: true; token: string; expires: number } | { ok: false; reason: Refusal } {
     const hash = sha256(code);
-    const row = this.#rows("SELECT parent, app, expires FROM sf_handoff WHERE code = ?", hash)[0];
-    this.ctx.storage.sql.exec("DELETE FROM sf_handoff WHERE code = ?", hash);
-    if (!row || String(row[1]) !== app || Number(row[2]) <= nowSeconds())
+    const row = this.#rows(
+      "SELECT org_session, app, expires, used FROM handshake_code WHERE code_sha256 = ?",
+      hash,
+    )[0];
+    if (!row || Number(row[3]) !== 0 || String(row[1]) !== app || Number(row[2]) <= nowSeconds())
       return { ok: false, reason: "unknown_session" };
+    this.ctx.storage.sql.exec("UPDATE handshake_code SET used = 1 WHERE code_sha256 = ?", hash);
     const org = this.#orgSession("id", String(row[0]));
     if (typeof org === "string") return { ok: false, reason: org };
-    const token = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const token = randomToken();
+    const expires = appSessionExpiry(org.s, DEFAULT_SESSION_POLICY);
     this.ctx.storage.sql.exec(
-      "INSERT INTO sf_app_session (id, token, parent, app) VALUES (?, ?, ?, ?)",
-      this.#id("ses_"),
+      "INSERT INTO app_session (token_sha256, org_session, app, expires) VALUES (?, ?, ?, ?)",
       sha256(token),
       org.id,
       app,
+      expires,
     );
-    return { ok: true, token, expires: appSessionExpiry(org.s, DEFAULT_SESSION_POLICY) };
+    return { ok: true, token, expires };
   }
 
   /**
    * Who an app session token is, in its app: its Organization session must still let the person
    * in (signed out, ended by an admin, or the person disabled ends every app session at once).
+   * The session the app sees is the Organization session's id, as sf-members gives it.
    */
   resolve(appToken: string, app: string): Resolution {
     const row = this.#rows(
-      "SELECT id, parent FROM sf_app_session WHERE token = ? AND app = ?",
+      "SELECT org_session, app, expires FROM app_session WHERE token_sha256 = ?",
       sha256(appToken),
-      app,
     )[0];
-    if (!row) return { ok: false, reason: "unknown_session" };
-    const org = this.#orgSession("id", String(row[1]));
+    if (!row || String(row[1]) !== app || Number(row[2]) <= nowSeconds())
+      return { ok: false, reason: "unknown_session" };
+    const org = this.#orgSession("id", String(row[0]));
     if (typeof org === "string") return { ok: false, reason: org };
     const found = this.#app(app);
     if (!found) return { ok: false, reason: "app_not_installed" };
@@ -390,11 +722,209 @@ export class OrgHostObject extends DurableObject {
       person: {
         kind: "user",
         id: org.person,
-        session: String(row[0]),
+        session: org.id,
         levels: found.access.levelsOf(subjectsOf(this.#teams(org.person)), found.grants),
         assurance: org.s.assurance,
       },
     };
+  }
+  // --- installing versions (C7): the same rules as sf-install ---
+
+  /** Who the Organization is and what it trusts. */
+  configureOrganization(config: OrganizationConfig): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_org_config (k, v) VALUES ('organization', ?)",
+      JSON.stringify(config),
+    );
+  }
+
+  #organization(): OrganizationConfig {
+    const row = this.#rows("SELECT v FROM sf_org_config WHERE k = 'organization'")[0];
+    if (!row) throw new InstallError("SF7009", "This Organization is not set up yet.");
+    return JSON.parse(String(row[0])) as OrganizationConfig;
+  }
+
+  /**
+   * Runs an install step on one app's state, one at a time: the state and its history are
+   * written together, and only when the step ends (a refusal changes nothing but the history).
+   */
+  async #installing(
+    app: string,
+    step: (installer: Installer, now: string) => Promise<Outcome | void>,
+  ): Promise<InstallResult> {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      let org: OrganizationConfig;
+      try {
+        org = this.#organization();
+      } catch (error) {
+        if (error instanceof InstallError)
+          return {
+            ok: false,
+            code: error.code,
+            message: "This Organization is not set up yet.",
+            details: [],
+          };
+        throw error;
+      }
+      const row = this.#rows("SELECT state FROM sf_install WHERE app = ?", app)[0];
+      const state = row ? (JSON.parse(String(row[0])) as InstallState) : emptyInstallState();
+      const builders = org.root.authorities.filter((a) => a.role === "release-ca").map((a) => a.id);
+      const installer = new Installer(
+        state,
+        this.#runtime(org.handle, app),
+        sealedBuildRule(builders),
+      );
+      const now = new Date(Date.now()).toISOString().replace(/\.\d{3}Z$/, "Z");
+      let outcome: Outcome | void;
+      try {
+        outcome = await step(installer, now);
+      } catch (error) {
+        this.#history(app, installer.history);
+        if (error instanceof InstallError)
+          return {
+            ok: false,
+            code: error.code,
+            message: error.message.replace(/^SF\d{4}: /, ""),
+            details: error.details,
+          };
+        throw error;
+      }
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO sf_install (app, state) VALUES (?, ?)",
+        app,
+        JSON.stringify(installer.state),
+      );
+      this.#history(app, installer.history);
+      const live = installer.state.current;
+      if (live) {
+        this.ctx.storage.sql.exec(
+          "INSERT OR REPLACE INTO sf_app_code (app, digest) VALUES (?, ?)",
+          app,
+          live.digest,
+        );
+        // Grants are made at the first install and kept after; the levels follow the version.
+        this.installApp(
+          app,
+          live.access,
+          this.#rows("SELECT slug FROM sf_app WHERE app = ?", app)[0]?.[0] as string | undefined,
+        );
+      }
+      const result: InstallResult = { ok: true, app, outcome: outcome ? outcome.kind : "live" };
+      if (outcome?.kind === "live")
+        Object.assign(result, { version: outcome.release.version, migrated: outcome.migrated });
+      if (outcome?.kind === "waiting-approval")
+        Object.assign(result, { version: outcome.release.version, added: outcome.added });
+      return result;
+    });
+  }
+
+  #history(app: string, entries: HistoryEntry[]): void {
+    for (const entry of entries)
+      this.ctx.storage.sql.exec(
+        "INSERT INTO sf_install_history (app, entry) VALUES (?, ?)",
+        app,
+        JSON.stringify(entry),
+      );
+  }
+
+  /** The App Host of one app, as the installer drives it. */
+  #runtime(org: string, app: string): InstallRuntime {
+    const host = (): DurableObjectStub<AppHostObject> =>
+      this.env.SF_APP_HOST.get(this.env.SF_APP_HOST.idFromName(`${org}/${app}`));
+    const databases = (release: Release) =>
+      release.resources.filter((r) => r.kind === "database").map((r) => r.name);
+    return {
+      // An app has one database at most, named `main` (C2).
+      restorePoint: async () => host().restorePoint(["main"]),
+      restore: async (point) => host().restore(point as Record<string, RestorePoint>),
+      serve: async (release) => {
+        const sqls = release.migrations.map((m) => m.sql);
+        const migrated = await host().configure({
+          setup: {
+            app: { id: release.appId, version: release.version },
+            hostVersion: "forgeron-cloud",
+            resources: release.resources.map((r) =>
+              r.kind === "database" ? { ...r, migrations: sqls } : r,
+            ),
+            agreements: [],
+            grants: Object.keys(release.permissions),
+            integrity: "official",
+          },
+          migrations: Object.fromEntries(databases(release).map((name) => [name, sqls])),
+          name: `${org}/${app}`,
+          crons: release.crons,
+        });
+        const ran = Math.max(0, ...Object.values(migrated));
+        return ran === 0 ? [] : release.migrations.slice(-ran).map((m) => m.name);
+      },
+    };
+  }
+
+  /**
+   * Receives a sealed bundle (its files, as the control plane fetched them by digest) with what
+   * its install package says, and installs it or keeps it waiting for an admin.
+   */
+  async install(
+    files: Record<string, Uint8Array<ArrayBuffer>>,
+    update: Update = {},
+  ): Promise<InstallResult> {
+    const map = new Map(Object.entries(files));
+    let app: string;
+    try {
+      const manifest = JSON.parse(new TextDecoder().decode(map.get("manifest.json"))) as {
+        app?: { id?: unknown };
+      };
+      app = String(manifest.app?.id ?? "");
+    } catch {
+      app = "";
+    }
+    if (!/^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(app))
+      return { ok: false, code: "SF6003", message: "manifest.json has no app.id.", details: [] };
+    const policy = () => {
+      const org = this.#organization();
+      return {
+        root: org.root,
+        revoked: new Set(org.revoked ?? []),
+        organization: org.handle,
+        developerMode: org.developerMode ?? false,
+      };
+    };
+    return this.#installing(app, (installer, now) => installer.receive(map, update, policy(), now));
+  }
+
+  /** An admin approves the version of `app` waiting for more access. */
+  approveInstall(app: string, by: string): Promise<InstallResult> {
+    return this.#installing(app, (installer, now) => installer.approve(by, now));
+  }
+
+  /** An admin refuses the version of `app` waiting for more access. */
+  declineInstall(app: string, by: string): Promise<InstallResult> {
+    return this.#installing(app, async (installer, now) => {
+      installer.decline(by, now);
+      return { kind: "skipped" };
+    });
+  }
+
+  /** Goes back to a kept version of `app` (C7 `rollback-request`). */
+  rollbackInstall(
+    app: string,
+    to: string,
+    restore: "code-only" | "before-migration" = "code-only",
+  ): Promise<InstallResult> {
+    return this.#installing(app, (installer, now) => installer.rollback(to, restore, now));
+  }
+
+  /** The versions of `app` this Organization keeps, and the one waiting. */
+  installState(app: string): InstallState | null {
+    const row = this.#rows("SELECT state FROM sf_install WHERE app = ?", app)[0];
+    return row ? (JSON.parse(String(row[0])) as InstallState) : null;
+  }
+
+  /** What happened to `app`'s versions, oldest first. */
+  installHistory(app: string): HistoryEntry[] {
+    return this.#rows("SELECT entry FROM sf_install_history WHERE app = ? ORDER BY seq", app).map(
+      (r) => JSON.parse(String(r[0])) as HistoryEntry,
+    );
   }
 
   // --- signing in (C10): a code by mail, a passkey ---
@@ -403,9 +933,9 @@ export class OrgHostObject extends DurableObject {
   whoIs(
     orgToken: string,
   ): { person: string; name: string; email: string; passkeys: number } | null {
-    const org = this.#orgSession("token", sha256(orgToken));
+    const org = this.#orgSession("token_sha256", sha256(orgToken));
     if (typeof org === "string") return null;
-    const row = this.#rows("SELECT name, email FROM sf_person WHERE id = ?", org.person)[0];
+    const row = this.#rows("SELECT name, email FROM person WHERE id = ?", org.person)[0];
     const passkeys = this.#rows("SELECT COUNT(*) FROM sf_passkey WHERE person = ?", org.person)[0];
     return {
       person: org.person,
@@ -421,63 +951,60 @@ export class OrgHostObject extends DurableObject {
    * never tells who is a member.
    */
   requestCode(email: string): { to: string; name: string; code: string } | null {
-    const address = email.trim().toLowerCase();
-    const person = this.#rows(
-      "SELECT name FROM sf_person WHERE email = ? AND active = 1",
-      address,
-    )[0];
-    if (!person) return null;
+    const person = this.#personByEmail(normalizeEmail(email));
+    if (!person || person.disabled) return null;
+    const address = normalizeEmail(email);
     const now = nowSeconds();
-    const previous = this.#rows(
-      "SELECT window, sent FROM sf_sign_in_code WHERE email = ?",
+    const rate = this.#rows(
+      "SELECT window_start, sent FROM sign_in_rate WHERE email = ?",
       address,
     )[0];
-    const fresh = !previous || now - Number(previous[0]) >= 3600;
-    const window = fresh ? now : Number(previous[0]);
-    const sent = fresh ? 1 : Number(previous[1]) + 1;
-    if (sent > SIGN_IN_CODE.perHour) return null;
-    const code = randomDigits(SIGN_IN_CODE.digits);
+    const current = rate && now < Number(rate[0]) + SIGN_IN_CODE.window;
+    const start = current ? Number(rate[0]) : now;
+    const sent = current ? Number(rate[1]) : 0;
+    if (sent >= SIGN_IN_CODE.perHour) return null;
     this.ctx.storage.sql.exec(
-      `INSERT OR REPLACE INTO sf_sign_in_code (email, code, expires, attempts, window, sent)
-       VALUES (?, ?, ?, 0, ?, ?)`,
+      `INSERT INTO sign_in_rate (email, window_start, sent) VALUES (?, ?, ?)
+       ON CONFLICT (email) DO UPDATE SET window_start = excluded.window_start, sent = excluded.sent`,
       address,
-      sha256(`${address}\n${code}`),
-      now + SIGN_IN_CODE.seconds,
-      window,
-      sent,
+      start,
+      sent + 1,
     );
-    return { to: address, name: String(person[0]), code };
+    const code = randomDigits(SIGN_IN_CODE.digits);
+    // A new code replaces the last one.
+    this.ctx.storage.sql.exec(
+      `INSERT INTO sign_in_code (email, code_sha256, expires, attempts) VALUES (?, ?, ?, 0)
+       ON CONFLICT (email) DO UPDATE SET code_sha256 = excluded.code_sha256,
+         expires = excluded.expires, attempts = 0`,
+      address,
+      sha256(code),
+      now + SIGN_IN_CODE.seconds,
+    );
+    return { to: address, name: person.name, code };
   }
 
   /** Signs in with the code sent by mail: right, in time, within 5 tries, once. */
   signInWithCode(email: string, code: string): Opened | { ok: false; reason: SignInRefusal } {
-    const address = email.trim().toLowerCase();
+    const address = normalizeEmail(email);
     const row = this.#rows(
-      "SELECT code, expires, attempts FROM sf_sign_in_code WHERE email = ?",
+      "SELECT code_sha256, expires, attempts FROM sign_in_code WHERE email = ?",
       address,
     )[0];
     const wrong = { ok: false as const, reason: "wrong_code" as const };
-    if (!row || Number(row[1]) <= nowSeconds() || Number(row[2]) >= SIGN_IN_CODE.attempts)
+    if (!row || Number(row[2]) >= SIGN_IN_CODE.attempts || nowSeconds() >= Number(row[1]))
       return wrong;
-    if (!sameText(String(row[0]), sha256(`${address}\n${code.trim()}`))) {
+    if (!sameText(String(row[0]), sha256(code.trim()))) {
       this.ctx.storage.sql.exec(
-        "UPDATE sf_sign_in_code SET attempts = attempts + 1 WHERE email = ?",
+        "UPDATE sign_in_code SET attempts = attempts + 1 WHERE email = ?",
         address,
       );
       return wrong;
     }
-    // Used: the code is gone, the hourly count stays.
-    this.ctx.storage.sql.exec(
-      "UPDATE sf_sign_in_code SET attempts = ?, expires = 0 WHERE email = ?",
-      SIGN_IN_CODE.attempts,
-      address,
-    );
-    const person = this.#rows(
-      "SELECT id FROM sf_person WHERE email = ? AND active = 1",
-      address,
-    )[0];
-    if (!person) return wrong;
-    const opened = this.#open(String(person[0]), "email_code");
+    // Used up: the code is gone; the hourly count stays in sign_in_rate.
+    this.ctx.storage.sql.exec("DELETE FROM sign_in_code WHERE email = ?", address);
+    const person = this.#personByEmail(address);
+    if (!person || person.disabled) return wrong;
+    const opened = this.#open(person.id, "email_code");
     return { ok: true, token: opened.token, expires: opened.expires };
   }
 
@@ -525,9 +1052,9 @@ export class OrgHostObject extends DurableObject {
 
   /** Options to add a passkey, for the person of an Organization session. */
   registerOptions(orgToken: string): PasskeyOptions | null {
-    const org = this.#orgSession("token", sha256(orgToken));
+    const org = this.#orgSession("token_sha256", sha256(orgToken));
     if (typeof org === "string") return null;
-    const row = this.#rows("SELECT name, email FROM sf_person WHERE id = ?", org.person)[0];
+    const row = this.#rows("SELECT name, email FROM person WHERE id = ?", org.person)[0];
     return {
       challenge: this.#challenge("register", org.id),
       user: {
@@ -548,7 +1075,7 @@ export class OrgHostObject extends DurableObject {
     credential: RegistrationResponse,
     at: RelyingParty,
   ): Promise<{ ok: true } | { ok: false; reason: SignInRefusal | Refusal }> {
-    const org = this.#orgSession("token", sha256(orgToken));
+    const org = this.#orgSession("token_sha256", sha256(orgToken));
     if (typeof org === "string") return { ok: false, reason: org };
     const taken = this.#redeem(credential?.response?.clientDataJSON ?? "", "register");
     if (!taken || taken.session !== org.id) return { ok: false, reason: "wrong_challenge" };
@@ -578,7 +1105,7 @@ export class OrgHostObject extends DurableObject {
     if (!taken) return { ok: false, reason: "wrong_challenge" };
     const row = this.#rows(
       `SELECT k.person, k.alg, k.jwk, k.counter FROM sf_passkey k
-       JOIN sf_person p ON p.id = k.person WHERE k.id = ? AND p.active = 1`,
+       JOIN person p ON p.id = k.person WHERE k.id = ? AND p.disabled = 0`,
       String(credential?.id ?? ""),
     )[0];
     if (!row) return { ok: false, reason: "unknown_passkey" };
@@ -605,12 +1132,12 @@ export class OrgHostObject extends DurableObject {
 
   /** Signs out from an app's address: its Organization session ends, so every app session. */
   signOutFromApp(appToken: string, app: string): void {
-    this.ctx.storage.sql.exec(
-      `UPDATE sf_session SET revoked = 1 WHERE id =
-         (SELECT parent FROM sf_app_session WHERE token = ? AND app = ?)`,
+    const row = this.#rows(
+      "SELECT org_session FROM app_session WHERE token_sha256 = ? AND app = ?",
       sha256(appToken),
       app,
-    );
+    )[0];
+    if (row) this.endSession({ session: String(row[0]) });
   }
 }
 
@@ -623,6 +1150,49 @@ function randomDigits(n: number): string {
     }
   }
   return out;
+}
+
+/** 32 random bytes in base64url: a session, app session, handshake or invitation token. */
+function randomToken(): string {
+  return toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+/** An address as the directory compares it: trimmed, lowercase (sf-core::access). */
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+function personRow(row: unknown[]): Omit<PersonRow, "teams"> {
+  const text = (v: unknown) => (v === null || v === undefined ? null : String(v));
+  return {
+    id: String(row[0]),
+    kind: row[1] === "guest" ? "guest" : "member",
+    email: String(row[2]),
+    name: text(row[3]),
+    locale: text(row[4]),
+    timeZone: text(row[5]),
+    disabled: Number(row[6]) === 1,
+  };
+}
+
+interface Invitation {
+  email: string;
+  expires: number;
+  accepted: boolean;
+  revoked: boolean;
+}
+
+/** Why the person who proved `email` at `now` may not accept an invitation; `null` when they may. */
+function invitationRefusal(
+  invitation: Invitation,
+  email: string,
+  now: number,
+): InvitationRefusal | null {
+  if (invitation.accepted) return "already_accepted";
+  if (invitation.revoked) return "revoked";
+  if (now >= invitation.expires) return "expired";
+  if (normalizeEmail(email) !== invitation.email) return "other_address";
+  return null;
 }
 
 /** Compares two digests without stopping at the first difference. */

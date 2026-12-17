@@ -4,7 +4,7 @@
  * page is served with a strict Content Security Policy: its one script and style carry a nonce.
  */
 
-const escape = (text: string): string =>
+export const escape = (text: string): string =>
   text.replace(
     /[&<>"']/g,
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c,
@@ -87,7 +87,13 @@ document.getElementById("passkey-add")?.addEventListener("click", async () => {
 });
 `;
 
-function page(title: string, body: string, go: Continue | null, nonce: string): string {
+export function page(
+  title: string,
+  body: string,
+  go: Continue | null,
+  nonce: string,
+  script: string = SCRIPT,
+): string {
   const data =
     go === null
       ? "{}"
@@ -99,7 +105,7 @@ function page(title: string, body: string, go: Continue | null, nonce: string): 
 <title>${escape(title)}</title><style nonce="${nonce}">${STYLE}</style></head>
 <body><main>${body}</main>
 <script type="application/json" id="continue">${data}</script>
-<script nonce="${nonce}">${SCRIPT}</script></body></html>`;
+<script nonce="${nonce}">${script}</script></body></html>`;
 }
 
 export interface Rendered {
@@ -175,6 +181,40 @@ export const signedInPage = (
 <p class="error" id="passkey-error" hidden></p>
 <form method="post" action="/sign-out"><button type="submit">Sign out</button></form>`,
     { app: null, return: "/" },
+    nonce,
+  ),
+});
+
+/** An invitation's link: the invited address, and a name to give. */
+export const invitePage = (
+  org: string,
+  invitation: { email: string; token: string },
+  nonce: string,
+): Rendered => ({
+  status: 200,
+  html: page(
+    "Join",
+    `<h1>Join ${escape(org)}</h1>
+<p>You are invited as ${escape(invitation.email)}.</p>
+<form method="post" action="/invite">
+<input type="hidden" name="token" value="${escape(invitation.token)}">
+<label for="name">Your name</label>
+<input id="name" name="name" autocomplete="name" maxlength="100" required autofocus>
+<button type="submit">Join</button></form>`,
+    null,
+    nonce,
+  ),
+});
+
+/** A link that is not, or no longer, an invitation: it reads the same whatever the reason. */
+export const inviteGonePage = (nonce: string): Rendered => ({
+  status: 410,
+  html: page(
+    "Invitation",
+    `<h1>This invitation cannot be used</h1>
+<p>It was already used, withdrawn, or is more than seven days old. Ask the person who invited you for a new one.</p>
+<a class="quiet" href="/">Sign in</a>`,
+    null,
     nonce,
   ),
 });

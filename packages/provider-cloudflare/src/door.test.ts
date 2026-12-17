@@ -334,3 +334,86 @@ describe("the sign-in address", () => {
     );
   });
 });
+
+describe("the directory of an Organization, as sf-members keeps it", () => {
+  it("has the built-in teams, and lets a team be given only what the giver holds", async () => {
+    expect(await org("teams")).toEqual(
+      expect.arrayContaining([
+        { id: "admin", name: "Admins", builtIn: true },
+        { id: "developer", name: "Developers", builtIn: true },
+      ]),
+    );
+    const ada = (await org("addPerson", { name: "Ada", email: "ada@acme.test" })) as string;
+    const dev = (await org("addPerson", { name: "Dev", email: "dev@acme.test" })) as string;
+    await org("addToTeam", ada, "admin");
+    await org("addToTeam", dev, "developer");
+    expect(await org("platformPermissions", dev)).toEqual([
+      "apps.read",
+      "apps.write",
+      "apps.publish",
+      "apps.data",
+      "access.read",
+      "marketplace.read",
+    ]);
+    await org("putTeam", "support", "Support");
+    // A developer cannot give what they do not hold; an admin can; nobody changes the admins.
+    expect(await org("setTeamPermissions", dev, "support", ["members.write"])).toEqual({
+      ok: false,
+      missing: ["members.read", "members.write"],
+    });
+    expect(
+      await org("setTeamPermissions", ada, "support", ["members.read", "members.write"]),
+    ).toEqual({ ok: true });
+    expect(await org("setTeamPermissions", ada, "admin", [])).toEqual({
+      ok: false,
+      reason: "locked_team",
+    });
+    const sam = (await org("addPerson", { name: "Sam", email: "sam@acme.test" })) as string;
+    await org("addToTeam", sam, "support");
+    expect(await org("platformPermissions", sam)).toEqual(["members.read", "members.write"]);
+    await org("setActive", sam, false);
+    expect(await org("platformPermissions", sam)).toEqual([]);
+    expect(await org("person", sam)).toMatchObject({ kind: "member", disabled: true });
+  });
+
+  it("invites an address by mail; the link makes the person, in the invited teams, once", async () => {
+    const ada = (await org("people")) as { id: string; email: string }[];
+    const by = ada.find((p) => p.email === "ada@acme.test")?.id ?? null;
+    await org("putTeam", "sales", "Sales");
+    // A second invitation of the same address withdraws the first.
+    const first = (await org("invite", "Zoe@Acme.test ", ["sales"], by)) as { token: string };
+    const invited = (await org("invite", "zoe@acme.test", ["sales"], by)) as {
+      token: string;
+      email: string;
+    };
+    expect(invited.email).toBe("zoe@acme.test");
+    expect((await at(`${SIGN_IN}/invite?token=${first.token}`)).status).toBe(410);
+
+    const page = await at(`${SIGN_IN}/invite?token=${invited.token}`);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("You are invited as zoe@acme.test.");
+    // From another site, nothing happens.
+    expect(
+      (await form("/invite", { token: invited.token, name: "Zoe" }, undefined, APP)).status,
+    ).toBe(403);
+    const joined = await form("/invite", { token: invited.token, name: "Zoe" });
+    expect(joined.status).toBe(200);
+    expect(await joined.text()).toContain("Welcome, Zoe");
+    const zoeCookie = setCookie(joined);
+    expect(await (await at(`${SIGN_IN}/`, { cookie: zoeCookie })).text()).toContain(
+      "Signed in as zoe@acme.test.",
+    );
+    const zoe = ((await org("people")) as { email: string; teams: string[]; name: string }[]).find(
+      (p) => p.email === "zoe@acme.test",
+    );
+    expect(zoe).toMatchObject({ name: "Zoe", teams: ["sales"] });
+
+    // Once only; and an address that is already a person cannot be invited.
+    expect((await form("/invite", { token: invited.token, name: "Eve" })).status).toBe(410);
+    const reply = await worker.fetch("/__test/org?org=acme", {
+      method: "POST",
+      body: JSON.stringify({ method: "invite", args: ["zoe@acme.test", [], by] }),
+    });
+    expect(reply.status).toBe(500);
+  });
+});

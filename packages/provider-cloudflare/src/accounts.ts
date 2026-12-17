@@ -1,0 +1,597 @@
+/**
+ * The developer accounts of Forgeron Cloud (P2-17), on one Durable Object: an account is made and
+ * opened with a passkey only, on `account.<domain>`; a workstation joins it by the device flow
+ * (RFC 8628) of `stackforge login`, and gets an Identity certificate (C9) for the key it made: 7
+ * days, renewed by the device itself while it is in use, revoked at `stackforge logout`.
+ *
+ * The device proves it holds its key at each step by an Ed25519 signature over a fixed message,
+ * so a stolen device code or a copied certificate is of no use without the key.
+ */
+import { DurableObject } from "cloudflare:workers";
+import {
+  issueIdentityCertificate,
+  type CertificateIssuer,
+  type Identity,
+} from "@stackforge/contracts/trust";
+import { sha256, toBase64Url, ulid } from "@stackforge/host-core";
+
+import {
+  ALGORITHMS,
+  fromBase64Url,
+  verifyAssertion,
+  verifyRegistration,
+  type AssertionResponse,
+  type PasskeyRefusal,
+  type RegistrationResponse,
+  type StoredPasskey,
+} from "./passkey.ts";
+import type { PasskeyOptions, RelyingParty } from "./org.ts";
+
+/** The identity-ca key, until the KMS of the signing service (P2-19) holds it. */
+export interface AccountBindings {
+  /** The authority's id in the Trust root. */
+  SF_IDENTITY_CA_ID: string;
+  /** Its Ed25519 private key, PKCS #8, base64. A secret of the platform worker. */
+  SF_IDENTITY_CA_KEY: string;
+}
+
+export const DEVICE_FLOW = {
+  /** How long a device code waits for its approval (RFC 8628 `expires_in`). */
+  seconds: 10 * 60,
+  /** How often the CLI may ask (`interval`); faster gets `slow_down`. */
+  interval: 5,
+  /** Wrong user codes one browser session may type. */
+  attempts: 20,
+} as const;
+
+/** An Identity certificate lives 7 days (C9, identity-ca). */
+export const CERTIFICATE_SECONDS = 7 * 24 * 60 * 60;
+/** A device unused this long renews no more: `stackforge login` again. */
+const IDLE_SECONDS = 30 * 24 * 60 * 60;
+/** How far a signed renewal or revocation may be from the service's clock. */
+const SKEW_SECONDS = 5 * 60;
+/** The browser session of `account.<domain>`. */
+const SESSION_SECONDS = 12 * 60 * 60;
+const CHALLENGE_SECONDS = 5 * 60;
+
+/** RFC 8628 §6.1: no vowels, no letters that read as others. */
+const USER_CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ";
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS account (id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL, created INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS account_passkey (id TEXT PRIMARY KEY,
+    account TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE, alg INTEGER NOT NULL,
+    jwk TEXT NOT NULL, counter INTEGER NOT NULL, created INTEGER NOT NULL, used INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS account_session (token_sha256 TEXT PRIMARY KEY,
+    account TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE, expires INTEGER NOT NULL,
+    wrong_codes INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS challenge (challenge TEXT PRIMARY KEY, purpose TEXT NOT NULL,
+    data TEXT, expires INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS device (id TEXT PRIMARY KEY,
+    account TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE, name TEXT NOT NULL,
+    public_key TEXT NOT NULL UNIQUE, created INTEGER NOT NULL, used INTEGER NOT NULL,
+    revoked INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS device_code (code_sha256 TEXT PRIMARY KEY,
+    user_code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, public_key TEXT NOT NULL,
+    expires INTEGER NOT NULL, polled INTEGER NOT NULL DEFAULT 0, account TEXT,
+    denied INTEGER NOT NULL DEFAULT 0)`,
+];
+
+export interface Account {
+  id: string;
+  handle: string;
+  name: string;
+}
+
+/** What the CLI receives: the certificate (DER, base64) and what it says. */
+export interface Issued {
+  ok: true;
+  certificate: string;
+  identity: Identity;
+}
+
+/** RFC 8628 §3.5, and why a device is refused. */
+export type DeviceRefusal =
+  | "authorization_pending"
+  | "slow_down"
+  | "access_denied"
+  | "expired_token"
+  | "invalid_grant"
+  | "bad_proof"
+  | "revoked"
+  | "idle";
+
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+const iso = (seconds: number) => new Date(seconds * 1000).toISOString().replace(".000Z", "Z");
+const toBase64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+const fromBase64 = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+/** The messages a device signs: a fixed prefix per purpose, so none stands for another. */
+export const deviceMessage = {
+  token: (deviceCode: string) => `stackforge-device-token\n${deviceCode}`,
+  renew: (device: string, at: string) => `stackforge-identity-renew\n${device}\n${at}`,
+  revoke: (device: string, at: string) => `stackforge-device-revoke\n${device}\n${at}`,
+};
+
+async function verifyDevice(publicKey: string, message: string, signature: string) {
+  const raw = fromBase64Url(publicKey);
+  const sig = fromBase64Url(signature);
+  if (!raw || raw.length !== 32 || !sig) return false;
+  try {
+    const key = await crypto.subtle.importKey(
+      "raw",
+      Uint8Array.from(raw),
+      { name: "Ed25519" },
+      false,
+      ["verify"],
+    );
+    return await crypto.subtle.verify(
+      { name: "Ed25519" },
+      key,
+      Uint8Array.from(sig),
+      new TextEncoder().encode(message),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** The identity-ca of the bindings, as a certificate issuer. */
+async function issuerFrom(env: AccountBindings): Promise<CertificateIssuer> {
+  const key = await crypto.subtle.importKey(
+    "pkcs8",
+    fromBase64(env.SF_IDENTITY_CA_KEY),
+    { name: "Ed25519" },
+    true,
+    ["sign"],
+  );
+  // The public half of an Ed25519 PKCS #8 key: its JWK `x`.
+  const jwk = (await crypto.subtle.exportKey("jwk", key)) as JsonWebKey;
+  const publicKey = fromBase64Url(jwk.x ?? "");
+  if (!publicKey) throw new Error("SF_IDENTITY_CA_KEY is not an Ed25519 key.");
+  return {
+    id: env.SF_IDENTITY_CA_ID,
+    publicKey,
+    sign: async (tbs) => new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, key, tbs)),
+  };
+}
+
+function userCode(): string {
+  let out = "";
+  while (out.length < 8)
+    for (const byte of crypto.getRandomValues(new Uint8Array(8)))
+      // 240 = 12 × 20: every letter as likely as the others.
+      if (byte < 240 && out.length < 8) out += USER_CODE_ALPHABET[byte % 20];
+  return out;
+}
+
+/** What a person types, as it is kept: the letters only, upper case. */
+const normalizeUserCode = (text: string) => text.toUpperCase().replace(/[^A-Z]/g, "");
+
+export class AccountsObject extends DurableObject<AccountBindings> {
+  #issuer: Promise<CertificateIssuer> | null = null;
+
+  constructor(ctx: DurableObjectState, env: AccountBindings) {
+    super(ctx, env);
+    for (const statement of SCHEMA) ctx.storage.sql.exec(statement);
+  }
+
+  #rows(query: string, ...params: unknown[]): unknown[][] {
+    return Array.from(this.ctx.storage.sql.exec(query, ...params).raw());
+  }
+
+  #id(prefix: "acct_" | "dev_"): string {
+    return `${prefix}${ulid(Date.now(), crypto.getRandomValues(new Uint8Array(10)))}`;
+  }
+
+  // --- passkey ceremonies ---
+
+  #challenge(purpose: "create" | "sign-in", data: unknown): string {
+    const challenge = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const now = nowSeconds();
+    this.ctx.storage.sql.exec("DELETE FROM challenge WHERE expires <= ?", now);
+    this.ctx.storage.sql.exec(
+      "INSERT INTO challenge (challenge, purpose, data, expires) VALUES (?, ?, ?, ?)",
+      sha256(challenge),
+      purpose,
+      JSON.stringify(data ?? null),
+      now + CHALLENGE_SECONDS,
+    );
+    return challenge;
+  }
+
+  #redeem(
+    clientDataJSON: string,
+    purpose: "create" | "sign-in",
+  ): { challenge: string; data: unknown } | null {
+    const raw = fromBase64Url(clientDataJSON);
+    if (!raw) return null;
+    let challenge: unknown;
+    try {
+      challenge = (JSON.parse(new TextDecoder().decode(raw)) as { challenge?: unknown }).challenge;
+    } catch {
+      return null;
+    }
+    if (typeof challenge !== "string") return null;
+    const hash = sha256(challenge);
+    const row = this.#rows(
+      "SELECT purpose, data, expires FROM challenge WHERE challenge = ?",
+      hash,
+    )[0];
+    this.ctx.storage.sql.exec("DELETE FROM challenge WHERE challenge = ?", hash);
+    if (!row || row[0] !== purpose || Number(row[2]) <= nowSeconds()) return null;
+    return { challenge, data: JSON.parse(String(row[1])) };
+  }
+
+  #session(account: string): { token: string; expires: number } {
+    const token = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const expires = nowSeconds() + SESSION_SECONDS;
+    this.ctx.storage.sql.exec(
+      "INSERT INTO account_session (token_sha256, account, expires) VALUES (?, ?, ?)",
+      sha256(token),
+      account,
+      expires,
+    );
+    return { token, expires };
+  }
+
+  /** Whether a handle can be taken: its form, and nobody holds it. */
+  handleFree(handle: string): boolean {
+    return (
+      /^[a-z][a-z0-9-]{0,38}$/.test(handle) &&
+      this.#rows("SELECT 1 FROM account WHERE handle = ?", handle).length === 0
+    );
+  }
+
+  /** Options to create an account: the handle is held for the ceremony, checked again at the end. */
+  createOptions(
+    handle: string,
+    name: string,
+  ): PasskeyOptions | { ok: false; reason: "handle_taken" | "bad_name" } {
+    const cleanName = name.trim();
+    if (cleanName === "" || cleanName.length > 120) return { ok: false, reason: "bad_name" };
+    if (!this.handleFree(handle)) return { ok: false, reason: "handle_taken" };
+    const account = this.#id("acct_");
+    return {
+      challenge: this.#challenge("create", { account, handle, name: cleanName }),
+      user: {
+        id: toBase64Url(new TextEncoder().encode(account)),
+        name: handle,
+        displayName: cleanName,
+      },
+      exclude: [],
+      algorithms: ALGORITHMS,
+    };
+  }
+
+  /** Creates the account with its first passkey, and opens a browser session. */
+  async createAccount(
+    credential: RegistrationResponse,
+    at: RelyingParty,
+  ): Promise<
+    | { ok: true; account: Account; token: string; expires: number }
+    | { ok: false; reason: PasskeyRefusal | "handle_taken" }
+  > {
+    const taken = this.#redeem(credential?.response?.clientDataJSON ?? "", "create");
+    if (!taken) return { ok: false, reason: "wrong_challenge" };
+    const checked = await verifyRegistration(credential, { ...at, challenge: taken.challenge });
+    if (!checked.ok) return checked;
+    const { account, handle, name } = taken.data as Account & { account: string };
+    if (!this.handleFree(handle)) return { ok: false, reason: "handle_taken" };
+    const { id, alg, jwk, counter } = checked.passkey;
+    if (this.#rows("SELECT 1 FROM account_passkey WHERE id = ?", id).length > 0)
+      return { ok: false, reason: "malformed" };
+    const now = nowSeconds();
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        "INSERT INTO account (id, handle, name, created) VALUES (?, ?, ?, ?)",
+        account,
+        handle,
+        name,
+        now,
+      );
+      this.ctx.storage.sql.exec(
+        "INSERT INTO account_passkey (id, account, alg, jwk, counter, created) VALUES (?, ?, ?, ?, ?, ?)",
+        id,
+        account,
+        alg,
+        JSON.stringify(jwk),
+        counter,
+        now,
+      );
+    });
+    return { ok: true, account: { id: account, handle, name }, ...this.#session(account) };
+  }
+
+  signInOptions(): PasskeyOptions {
+    return { challenge: this.#challenge("sign-in", null), algorithms: ALGORITHMS };
+  }
+
+  async signIn(
+    credential: AssertionResponse,
+    at: RelyingParty,
+  ): Promise<
+    | { ok: true; token: string; expires: number }
+    | { ok: false; reason: PasskeyRefusal | "unknown_passkey" }
+  > {
+    const taken = this.#redeem(credential?.response?.clientDataJSON ?? "", "sign-in");
+    if (!taken) return { ok: false, reason: "wrong_challenge" };
+    const row = this.#rows(
+      "SELECT account, alg, jwk, counter FROM account_passkey WHERE id = ?",
+      String(credential?.id ?? ""),
+    )[0];
+    if (!row) return { ok: false, reason: "unknown_passkey" };
+    const stored: StoredPasskey = {
+      id: String(credential.id),
+      alg: Number(row[1]) as StoredPasskey["alg"],
+      jwk: JSON.parse(String(row[2])) as JsonWebKey,
+      counter: Number(row[3]),
+    };
+    const checked = await verifyAssertion(credential, stored, {
+      ...at,
+      challenge: taken.challenge,
+    });
+    if (!checked.ok) return checked;
+    this.ctx.storage.sql.exec(
+      "UPDATE account_passkey SET counter = ?, used = ? WHERE id = ?",
+      checked.counter,
+      nowSeconds(),
+      stored.id,
+    );
+    return { ok: true, ...this.#session(String(row[0])) };
+  }
+
+  /** The account of a browser session; `null` when it does not hold. */
+  whoIs(
+    token: string,
+  ): (Account & { devices: { id: string; name: string; used: number }[] }) | null {
+    const row = this.#rows(
+      `SELECT a.id, a.handle, a.name FROM account_session s JOIN account a ON a.id = s.account
+       WHERE s.token_sha256 = ? AND s.expires > ?`,
+      sha256(token),
+      nowSeconds(),
+    )[0];
+    if (!row) return null;
+    const devices = this.#rows(
+      "SELECT id, name, used FROM device WHERE account = ? AND revoked IS NULL ORDER BY created",
+      row[0],
+    ).map((d) => ({ id: String(d[0]), name: String(d[1]), used: Number(d[2]) }));
+    return { id: String(row[0]), handle: String(row[1]), name: String(row[2]), devices };
+  }
+
+  signOut(token: string): void {
+    this.ctx.storage.sql.exec("DELETE FROM account_session WHERE token_sha256 = ?", sha256(token));
+  }
+
+  // --- the device flow (RFC 8628) ---
+
+  /**
+   * `stackforge login` asks for a code, with the public key it made and the device's name. The
+   * user code is what the person types in the browser; the device code stays in the CLI.
+   */
+  startDevice(input: {
+    name: string;
+    publicKey: string;
+  }):
+    | { ok: true; deviceCode: string; userCode: string; expiresIn: number; interval: number }
+    | { ok: false; reason: "bad_request" } {
+    const name = String(input?.name ?? "").trim();
+    const key = fromBase64Url(String(input?.publicKey ?? ""));
+    if (name === "" || name.length > 120 || !key || key.length !== 32)
+      return { ok: false, reason: "bad_request" };
+    const now = nowSeconds();
+    this.ctx.storage.sql.exec("DELETE FROM device_code WHERE expires <= ?", now);
+    const deviceCode = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+    let code = userCode();
+    while (this.#rows("SELECT 1 FROM device_code WHERE user_code = ?", code).length > 0)
+      code = userCode();
+    this.ctx.storage.sql.exec(
+      `INSERT INTO device_code (code_sha256, user_code, name, public_key, expires)
+       VALUES (?, ?, ?, ?, ?)`,
+      sha256(deviceCode),
+      code,
+      name,
+      toBase64Url(key),
+      now + DEVICE_FLOW.seconds,
+    );
+    return {
+      ok: true,
+      deviceCode,
+      userCode: code,
+      expiresIn: DEVICE_FLOW.seconds,
+      interval: DEVICE_FLOW.interval,
+    };
+  }
+
+  /** What the browser shows before the person approves: the device's name. */
+  deviceRequest(
+    token: string,
+    typed: string,
+  ):
+    | { ok: true; name: string; userCode: string }
+    | { ok: false; reason: "unknown_session" | "unknown_code" | "too_many" } {
+    const session = this.#rows(
+      "SELECT wrong_codes FROM account_session WHERE token_sha256 = ? AND expires > ?",
+      sha256(token),
+      nowSeconds(),
+    )[0];
+    if (!session) return { ok: false, reason: "unknown_session" };
+    if (Number(session[0]) >= DEVICE_FLOW.attempts) return { ok: false, reason: "too_many" };
+    const code = normalizeUserCode(typed);
+    const row = this.#rows(
+      "SELECT name FROM device_code WHERE user_code = ? AND expires > ? AND account IS NULL AND denied = 0",
+      code,
+      nowSeconds(),
+    )[0];
+    if (!row) {
+      this.ctx.storage.sql.exec(
+        "UPDATE account_session SET wrong_codes = wrong_codes + 1 WHERE token_sha256 = ?",
+        sha256(token),
+      );
+      return { ok: false, reason: "unknown_code" };
+    }
+    return { ok: true, name: String(row[0]), userCode: code };
+  }
+
+  /** The person approves (or denies) the device in their browser. */
+  answerDevice(token: string, typed: string, approve: boolean): { ok: boolean } {
+    const who = this.whoIs(token);
+    const found = this.deviceRequest(token, typed);
+    if (!who || !found.ok) return { ok: false };
+    this.ctx.storage.sql.exec(
+      "UPDATE device_code SET account = ?, denied = ? WHERE user_code = ?",
+      approve ? who.id : null,
+      approve ? 0 : 1,
+      found.userCode,
+    );
+    return { ok: true };
+  }
+
+  /**
+   * The CLI asks, every `interval` seconds, with its device code and a signature by its key.
+   * Once approved, the device is made and its first certificate issued, once.
+   */
+  async pollDevice(
+    deviceCode: string,
+    signature: string,
+  ): Promise<Issued | { ok: false; reason: DeviceRefusal }> {
+    const hash = sha256(String(deviceCode ?? ""));
+    const row = this.#rows(
+      "SELECT name, public_key, expires, polled, account, denied FROM device_code WHERE code_sha256 = ?",
+      hash,
+    )[0];
+    if (!row) return { ok: false, reason: "invalid_grant" };
+    const [name, publicKey, expires, polled, account, denied] = row;
+    const now = nowSeconds();
+    if (Number(expires) <= now) return { ok: false, reason: "expired_token" };
+    if (!(await verifyDevice(String(publicKey), deviceMessage.token(deviceCode), signature)))
+      return { ok: false, reason: "bad_proof" };
+    if (Number(denied) === 1) {
+      this.ctx.storage.sql.exec("DELETE FROM device_code WHERE code_sha256 = ?", hash);
+      return { ok: false, reason: "access_denied" };
+    }
+    if (account === null) {
+      const early = now - Number(polled) < DEVICE_FLOW.interval;
+      this.ctx.storage.sql.exec(
+        "UPDATE device_code SET polled = ? WHERE code_sha256 = ?",
+        now,
+        hash,
+      );
+      return { ok: false, reason: early ? "slow_down" : "authorization_pending" };
+    }
+    // Approved: the code is spent, the device is made.
+    this.ctx.storage.sql.exec("DELETE FROM device_code WHERE code_sha256 = ?", hash);
+    const device = this.#id("dev_");
+    this.ctx.storage.sql.exec(
+      "INSERT INTO device (id, account, name, public_key, created, used) VALUES (?, ?, ?, ?, ?, ?)",
+      device,
+      account,
+      name,
+      publicKey,
+      now,
+      now,
+    );
+    return this.#issue(device);
+  }
+
+  async #issue(device: string): Promise<Issued> {
+    const row = this.#rows(
+      `SELECT d.name, d.public_key, a.id, a.handle, a.name FROM device d
+       JOIN account a ON a.id = d.account WHERE d.id = ?`,
+      device,
+    )[0];
+    if (!row) throw new Error(`no device ${device}`);
+    const [deviceName, publicKey, account, handle, name] = row.map(String) as [
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
+    const now = nowSeconds();
+    const identity: Identity = {
+      format: "stackforge.identity/1",
+      subject: { kind: "person", account, handle, name, device: { id: device, name: deviceName } },
+      organizations: [],
+      issuedAt: iso(now),
+      expiresAt: iso(now + CERTIFICATE_SECONDS),
+    };
+    this.#issuer ??= issuerFrom(this.env);
+    const der = await issueIdentityCertificate({
+      identity,
+      publicKey: fromBase64Url(publicKey) ?? new Uint8Array(),
+      issuer: await this.#issuer,
+    });
+    return { ok: true, certificate: toBase64(der), identity };
+  }
+
+  /** A device still in use asks for its next certificate, signed by its key at `at` (RFC 3339). */
+  async renew(
+    device: string,
+    at: string,
+    signature: string,
+  ): Promise<Issued | { ok: false; reason: DeviceRefusal }> {
+    const checked = await this.#signedByDevice(
+      device,
+      at,
+      signature,
+      deviceMessage.renew(device, at),
+    );
+    if (!checked.ok) return checked;
+    this.ctx.storage.sql.exec("UPDATE device SET used = ? WHERE id = ?", nowSeconds(), device);
+    return this.#issue(device);
+  }
+
+  /** `stackforge logout`: the device revokes itself. */
+  async revokeDevice(
+    device: string,
+    at: string,
+    signature: string,
+  ): Promise<{ ok: true } | { ok: false; reason: DeviceRefusal }> {
+    const checked = await this.#signedByDevice(
+      device,
+      at,
+      signature,
+      deviceMessage.revoke(device, at),
+    );
+    if (!checked.ok && checked.reason !== "idle") return checked;
+    this.ctx.storage.sql.exec("UPDATE device SET revoked = ? WHERE id = ?", nowSeconds(), device);
+    return { ok: true };
+  }
+
+  /** An account revokes one of its devices from the browser. */
+  revokeFromAccount(token: string, device: string): { ok: boolean } {
+    const who = this.whoIs(token);
+    if (!who) return { ok: false };
+    this.ctx.storage.sql.exec(
+      "UPDATE device SET revoked = ? WHERE id = ? AND account = ? AND revoked IS NULL",
+      nowSeconds(),
+      device,
+      who.id,
+    );
+    return { ok: true };
+  }
+
+  async #signedByDevice(
+    device: string,
+    at: string,
+    signature: string,
+    message: string,
+  ): Promise<{ ok: true } | { ok: false; reason: DeviceRefusal }> {
+    const row = this.#rows(
+      "SELECT public_key, used, revoked FROM device WHERE id = ?",
+      String(device ?? ""),
+    )[0];
+    if (!row) return { ok: false, reason: "invalid_grant" };
+    const now = nowSeconds();
+    const when = Date.parse(String(at ?? "")) / 1000;
+    if (!Number.isFinite(when) || Math.abs(now - when) > SKEW_SECONDS)
+      return { ok: false, reason: "bad_proof" };
+    if (!(await verifyDevice(String(row[0]), message, signature)))
+      return { ok: false, reason: "bad_proof" };
+    if (row[2] !== null) return { ok: false, reason: "revoked" };
+    if (now - Number(row[1]) > IDLE_SECONDS) return { ok: false, reason: "idle" };
+    return { ok: true };
+  }
+}

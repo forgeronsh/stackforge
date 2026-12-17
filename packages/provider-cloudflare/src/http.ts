@@ -38,3 +38,33 @@ export const redirect = (location: string, headers: HeadersInit = {}, status = 3
 /** A POST of the platform comes from a page of the same address, never from another site. */
 export const sameOrigin = (request: Request, url: URL): boolean =>
   request.headers.get("origin") === url.origin;
+
+export const NO_STORE = { "cache-control": "no-store" };
+
+/** A page of the platform: never cached, never framed, one script and style by nonce. */
+export function html(
+  { status, html: body }: { status: number; html: string },
+  nonce: string,
+  headers: HeadersInit = {},
+) {
+  return new Response(body, {
+    status,
+    headers: {
+      ...NO_STORE,
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": [
+        "default-src 'none'",
+        `script-src 'nonce-${nonce}'`,
+        `style-src 'nonce-${nonce}'`,
+        "connect-src 'self'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+        "base-uri 'none'",
+      ].join("; "),
+      "x-frame-options": "DENY",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      ...headers,
+    },
+  });
+}
