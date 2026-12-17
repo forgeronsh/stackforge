@@ -652,7 +652,7 @@ fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
         .start_session(&ada, sf_core::access::Method::EmailCode, now() + 1)
         .unwrap();
     let account = request(&url, &hub, "GET", "/_sf/account", &hub_session, "");
-    assert_eq!(account.status, 200, "{}", account.body);
+    assert_eq!(account.status, 200);
     let account: Value = serde_json::from_str(&account.body).unwrap();
     let sessions = account["sessions"].as_array().unwrap();
     assert_eq!(sessions.len(), 2);
