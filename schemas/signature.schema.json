@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/SignatureEnvelope",
+  "$defs": {
+    "SignatureEnvelope": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string",
+          "const": "stackforge.signature/1"
+        },
+        "subject": {
+          "$ref": "#/$defs/Digest"
+        },
+        "signatures": {
+          "minItems": 1,
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SignatureEntry"
+          }
+        }
+      },
+      "required": [
+        "format",
+        "subject",
+        "signatures"
+      ],
+      "additionalProperties": false,
+      "description": "signature.json of a stackforge.bundle/1"
+    },
+    "Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "sha256:<64 lowercase hex>"
+    },
+    "SignatureEntry": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": [
+            "publisher",
+            "build",
+            "review"
+          ]
+        },
+        "mediaType": {
+          "type": "string",
+          "const": "application/vnd.dev.sigstore.bundle.v0.3+json"
+        },
+        "verificationMaterial": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "certificate": {
+                  "type": "object",
+                  "properties": {
+                    "rawBytes": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+                    }
+                  },
+                  "required": [
+                    "rawBytes"
+                  ],
+                  "additionalProperties": false
+                },
+                "tlogEntries": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/TlogEntry"
+                  }
+                }
+              },
+              "required": [
+                "certificate",
+                "tlogEntries"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "publicKey": {
+                  "type": "object",
+                  "properties": {
+                    "hint": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "hint"
+                  ],
+                  "additionalProperties": false
+                },
+                "tlogEntries": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/TlogEntry"
+                  }
+                }
+              },
+              "required": [
+                "publicKey",
+                "tlogEntries"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "dsseEnvelope": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+            },
+            "payloadType": {
+              "type": "string",
+              "const": "application/vnd.in-toto+json"
+            },
+            "signatures": {
+              "minItems": 1,
+              "maxItems": 1,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "sig": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+                  },
+                  "keyid": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "sig"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "payload",
+            "payloadType",
+            "signatures"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "role",
+        "mediaType",
+        "verificationMaterial",
+        "dsseEnvelope"
+      ],
+      "additionalProperties": false
+    },
+    "TlogEntry": {
+      "type": "object",
+      "properties": {
+        "logIndex": {
+          "type": "string",
+          "pattern": "^[0-9]+$"
+        },
+        "logId": {
+          "type": "object",
+          "properties": {
+            "keyId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+            }
+          },
+          "required": [
+            "keyId"
+          ],
+          "additionalProperties": {}
+        },
+        "integratedTime": {
+          "type": "string",
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "required": [
+        "logIndex",
+        "logId",
+        "integratedTime"
+      ],
+      "additionalProperties": {}
+    }
+  }
+}

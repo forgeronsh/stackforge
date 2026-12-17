@@ -5,9 +5,16 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./bundle": "./src/bundle/index.ts",
+    "./manifest": "./src/manifest/index.ts"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@stackforge/tsconfig": "workspace:*"
+    "@stackforge/tsconfig": "workspace:*",
+    "@types/node": "26.6.12",
+    "ajv": "8.20.0"
   }
 }

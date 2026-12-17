@@ -1,0 +1,71 @@
+{
+  "format": "stackforge.bundle/1",
+  "kind": "app",
+  "id": "moreau.crm",
+  "version": "1.4.0",
+  "build": {
+    "sdk": "0.1.0",
+    "builder": "0.1.0",
+    "sourceDateEpoch": 1797465600,
+    "lockfile": "sha256:8a2e4c6b0d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c",
+    "source": {
+      "repository": "https://github.com/atelier-moreau/crm",
+      "commit": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "dirty": false
+    }
+  },
+  "requires": {
+    "manifest": 4,
+    "host-api": 1
+  },
+  "entry": {
+    "worker": "worker/index.js"
+  },
+  "files": [
+    {
+      "path": "assets/assets/app-2b1c.css",
+      "size": 15,
+      "digest": "sha256:6d6068180a5c710c68c8ee0e290cb9b37b3450492d3f9e3ae46083deb152fbcf"
+    },
+    {
+      "path": "assets/index.html",
+      "size": 176,
+      "digest": "sha256:e946b2a7e6a636e23b8570fc109f635b8d0b14c1f2cc296c4743ce737f73da32"
+    },
+    {
+      "path": "manifest.json",
+      "size": 9058,
+      "digest": "sha256:93054a171882e84f56945b6005ff2e596d20cbb5cc02b3c9e7b2f8adaee71246"
+    },
+    {
+      "path": "migrations/001_contacts.sql",
+      "size": 89,
+      "digest": "sha256:341a6372d41b300d269959f13e673562fc64861c5b31cec21e7eaafee0279fb5"
+    },
+    {
+      "path": "migrations/20261203141500_deals.sql",
+      "size": 156,
+      "digest": "sha256:ccad230f478d7e1ec3079ffc3508c1b2f003c71628fac50ae6e56dec9d2d0504"
+    },
+    {
+      "path": "migrations/20261210110000_deal_owner.sql",
+      "size": 86,
+      "digest": "sha256:cf84d56846046272983229a590ef9b7b2d60f5622017ee3ac3b38e721d093bb8"
+    },
+    {
+      "path": "worker/chunks/deal-7f3a.js",
+      "size": 78,
+      "digest": "sha256:6b87e2c2ad91cbc69e4131eb798c6d80c2ab29b00066d435e53cc400ab1e7861"
+    },
+    {
+      "path": "worker/index.js",
+      "size": 128,
+      "digest": "sha256:db932e94e90d0d96436659533bb6078217df1946af81f30ce0b73c4b9befe8d6"
+    },
+    {
+      "path": "worker/index.js.map",
+      "size": 73,
+      "digest": "sha256:a54a84826e998c9e2829eefea1ac5a9455ebc22bfa48ffe687830ee7eefee1f5"
+    }
+  ]
+}

@@ -1,0 +1,941 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/Manifest",
+  "$defs": {
+    "Manifest": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string",
+          "const": "stackforge.manifest/4"
+        },
+        "app": {
+          "$ref": "#/$defs/AppInfo"
+        },
+        "interfaces": {
+          "type": "object",
+          "properties": {
+            "web": {
+              "type": "boolean"
+            },
+            "api": {
+              "type": "boolean"
+            },
+            "mcp": {
+              "type": "boolean"
+            },
+            "cli": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "web",
+            "api",
+            "mcp",
+            "cli"
+          ],
+          "additionalProperties": false
+        },
+        "modules": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Module"
+          }
+        },
+        "access": {
+          "$ref": "#/$defs/Access"
+        },
+        "actions": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/ActionName"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Action"
+          }
+        },
+        "pages": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Page"
+          }
+        },
+        "tables": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Table"
+          }
+        },
+        "jobs": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Job"
+          }
+        },
+        "events": {
+          "$ref": "#/$defs/Events"
+        },
+        "messages": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Message"
+          }
+        },
+        "resources": {
+          "$ref": "#/$defs/Resources"
+        },
+        "permissions": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/PermissionId"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/PermissionRequest"
+          }
+        },
+        "connectors": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Connector"
+          }
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DataAccess"
+          }
+        },
+        "bridges": {
+          "$ref": "#/$defs/Bridges"
+        },
+        "schemas": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/SchemaRef"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonSchemaObject"
+          }
+        }
+      },
+      "required": [
+        "format",
+        "app",
+        "interfaces",
+        "modules",
+        "access",
+        "actions",
+        "pages",
+        "tables",
+        "jobs",
+        "events",
+        "messages",
+        "resources",
+        "permissions",
+        "connectors",
+        "data",
+        "bridges",
+        "schemas"
+      ],
+      "additionalProperties": false,
+      "description": "manifest.json, stackforge.manifest/4"
+    },
+    "AppInfo": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/OwnedId"
+        },
+        "version": {
+          "$ref": "#/$defs/Semver"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "icon": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "OwnedId": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 80,
+      "pattern": "^[a-z][a-z0-9-]{0,38}(\\.[a-z][a-z0-9-]{0,38}){1,2}$",
+      "description": "<owner>.<name>, like moreau.crm"
+    },
+    "Semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$",
+      "description": "A semantic version, 1.4.0 or 2.0.0-beta.1"
+    },
+    "Module": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        }
+      },
+      "additionalProperties": false
+    },
+    "Access": {
+      "type": "object",
+      "properties": {
+        "levels": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/AccessLevel"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "profiles": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "grants": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/AccessLevel"
+                }
+              },
+              "default": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "label",
+              "grants",
+              "default"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "levels",
+        "profiles"
+      ],
+      "additionalProperties": false
+    },
+    "AccessLevel": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,39}$"
+    },
+    "ActionName": {
+      "type": "string",
+      "pattern": "^[a-z][a-zA-Z0-9-]*(\\.[a-z][a-zA-Z0-9-]*){1,2}$"
+    },
+    "Action": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,39}$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "effect": {
+          "type": "string",
+          "enum": [
+            "read",
+            "write"
+          ]
+        },
+        "access": {
+          "$ref": "#/$defs/AccessLevel"
+        },
+        "input": {
+          "$ref": "#/$defs/SchemaRef"
+        },
+        "output": {
+          "$ref": "#/$defs/SchemaRef"
+        },
+        "confirm": {
+          "type": "boolean"
+        },
+        "interfaces": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "web",
+              "api",
+              "mcp",
+              "cli"
+            ]
+          }
+        },
+        "cliArgs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "rateLimit": {
+          "type": "object",
+          "properties": {
+            "per": {
+              "type": "string",
+              "enum": [
+                "person",
+                "app"
+              ]
+            },
+            "max": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "window": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*[smhd]$"
+            }
+          },
+          "required": [
+            "per",
+            "max",
+            "window"
+          ],
+          "additionalProperties": false
+        },
+        "emits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EventName"
+          }
+        }
+      },
+      "required": [
+        "module",
+        "description",
+        "effect",
+        "access",
+        "input",
+        "confirm",
+        "interfaces",
+        "cliArgs",
+        "emits"
+      ],
+      "additionalProperties": false
+    },
+    "SchemaRef": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]*(\\.[A-Za-z0-9_-]+)*$",
+      "description": "The id of an entry of the manifest's schemas"
+    },
+    "EventName": {
+      "type": "string",
+      "pattern": "^[a-z][a-zA-Z0-9]*\\.[a-z][a-zA-Z0-9]*$"
+    },
+    "Page": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,39}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^\\/[A-Za-z0-9._~:@/-]*$"
+        },
+        "access": {
+          "$ref": "#/$defs/AccessLevel"
+        },
+        "params": {
+          "$ref": "#/$defs/SchemaRef"
+        }
+      },
+      "required": [
+        "module",
+        "title",
+        "path",
+        "access"
+      ],
+      "additionalProperties": false
+    },
+    "Table": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,39}$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "row": {
+          "$ref": "#/$defs/SchemaRef"
+        }
+      },
+      "required": [
+        "module",
+        "row"
+      ],
+      "additionalProperties": false
+    },
+    "Job": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,39}$"
+        },
+        "cron": {
+          "type": "string",
+          "pattern": "^(\\S+\\s+){4}\\S+$"
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "module",
+        "cron",
+        "timezone"
+      ],
+      "additionalProperties": false
+    },
+    "Events": {
+      "type": "object",
+      "properties": {
+        "emits": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/EventName"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "payload": {
+                "$ref": "#/$defs/SchemaRef"
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              }
+            },
+            "required": [
+              "payload"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "handlers": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "module": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              "event": {
+                "$ref": "#/$defs/EventName"
+              },
+              "from": {
+                "$ref": "#/$defs/OwnedId"
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "sync",
+                  "queue"
+                ]
+              }
+            },
+            "required": [
+              "module",
+              "event",
+              "mode"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "emits",
+        "handlers"
+      ],
+      "additionalProperties": false
+    },
+    "Message": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "channels": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "in-app",
+              "email",
+              "sms",
+              "chat"
+            ]
+          }
+        },
+        "payload": {
+          "$ref": "#/$defs/SchemaRef"
+        }
+      },
+      "required": [
+        "channels",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "Resources": {
+      "type": "object",
+      "properties": {
+        "database": {
+          "type": "object",
+          "properties": {
+            "why": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            }
+          },
+          "additionalProperties": false
+        },
+        "kv": {
+          "type": "object",
+          "properties": {
+            "why": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            }
+          },
+          "additionalProperties": false
+        },
+        "blob": {
+          "type": "object",
+          "properties": {
+            "why": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "maxSize": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*(KB|MB|GB)$"
+            },
+            "types": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "required": [
+            "maxSize",
+            "types"
+          ],
+          "additionalProperties": false
+        },
+        "queue": {
+          "type": "object",
+          "properties": {
+            "why": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            }
+          },
+          "additionalProperties": false
+        },
+        "secrets": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "why": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "personSecrets": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "help": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "why": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "kind": {
+                "type": "string",
+                "maxLength": 60,
+                "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9][a-z0-9-]*)*$"
+              }
+            },
+            "required": [
+              "label",
+              "why"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "realtime": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/RealtimeChannel"
+          }
+        }
+      },
+      "required": [
+        "secrets",
+        "personSecrets",
+        "realtime"
+      ],
+      "additionalProperties": false
+    },
+    "RealtimeChannel": {
+      "type": "object",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/AccessLevel"
+        },
+        "send": {
+          "$ref": "#/$defs/AccessLevel"
+        },
+        "presence": {
+          "type": "boolean"
+        },
+        "authorize": {
+          "$ref": "#/$defs/ActionName"
+        }
+      },
+      "required": [
+        "access",
+        "presence"
+      ],
+      "additionalProperties": false
+    },
+    "PermissionId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)+$"
+    },
+    "PermissionRequest": {
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "sensitive",
+            "system"
+          ]
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          }
+        }
+      },
+      "required": [
+        "level"
+      ],
+      "additionalProperties": false
+    },
+    "Connector": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "delegated",
+            "application"
+          ]
+        },
+        "scopes": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "type",
+        "mode",
+        "scopes",
+        "why"
+      ],
+      "additionalProperties": false
+    },
+    "DataAccess": {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "$ref": "#/$defs/OwnedId"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "read",
+            "write"
+          ]
+        },
+        "fields": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "domain",
+        "mode",
+        "fields",
+        "why"
+      ],
+      "additionalProperties": false
+    },
+    "Bridges": {
+      "type": "object",
+      "properties": {
+        "provides": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "action": {
+                "$ref": "#/$defs/ActionName"
+              },
+              "version": {
+                "$ref": "#/$defs/Semver"
+              },
+              "hash": {
+                "$ref": "#/$defs/Digest"
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              }
+            },
+            "required": [
+              "action",
+              "version",
+              "hash"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "consumes": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "app": {
+                "$ref": "#/$defs/OwnedId"
+              },
+              "operation": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              "major": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "hash": {
+                "$ref": "#/$defs/Digest"
+              }
+            },
+            "required": [
+              "app",
+              "operation",
+              "major",
+              "hash"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "provides",
+        "consumes"
+      ],
+      "additionalProperties": false
+    },
+    "Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "sha256:<64 lowercase hex>"
+    },
+    "JsonSchemaObject": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {}
+    }
+  }
+}

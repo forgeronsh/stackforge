@@ -1,0 +1,41 @@
+{
+  "format": "stackforge.bundle/1",
+  "kind": "app",
+  "id": "lea.notes",
+  "version": "1.0.0",
+  "build": {
+    "sdk": "0.1.0",
+    "builder": "0.1.0",
+    "sourceDateEpoch": 1797465600,
+    "lockfile": "sha256:3f1c9a0e5d2b7c4a6e8f0b1d3c5a7e9f1b3d5c7a9e1f3b5d7c9a1e3f5b7d9c1a"
+  },
+  "requires": {
+    "manifest": 4,
+    "host-api": 1
+  },
+  "entry": {
+    "worker": "worker/index.js"
+  },
+  "files": [
+    {
+      "path": "assets/index.html",
+      "size": 127,
+      "digest": "sha256:63bbe8d6cf10b52c3b5a79833d1ede3a5c2bc8d5ee2b471bb99fc00495910aa8"
+    },
+    {
+      "path": "manifest.json",
+      "size": 5066,
+      "digest": "sha256:b97355d34fb0817e919d4dae878f1d87e64fc710f27c090b2174cd19ecf0057b"
+    },
+    {
+      "path": "worker/../../etc/passwd",
+      "size": 104,
+      "digest": "sha256:db2b40cadd0eebdd7aff5894a86d09e7b52739050309674ce61398af0b4f9d24"
+    },
+    {
+      "path": "worker/index.js",
+      "size": 104,
+      "digest": "sha256:0628f0020fb074be50993c58195e8c2afbf42d9a41ad4e8ddb98e9d470e88644"
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "format": "stackforge.signature/1",
+  "subject": "sha256:5ad2641f135fc762f7b38177ec432bf57b01359e774f948f7af8b4c2df702d57",
+  "signatures": [
+    {
+      "role": "admin",
+      "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+      "verificationMaterial": {
+        "certificate": {
+          "rawBytes": "cGxhY2Vob2xkZXI6IHRoZSAxMC1taW51dGUgYnVpbGQgY2VydGlmaWNhdGUsIERFUg=="
+        },
+        "tlogEntries": [
+          {
+            "logIndex": "184467",
+            "logId": {
+              "keyId": "cGxhY2Vob2xkZXIgbG9nIGtleSBpZA=="
+            },
+            "integratedTime": "1797466000"
+          }
+        ]
+      },
+      "dsseEnvelope": {
+        "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJzdWJqZWN0IjpbeyJuYW1lIjoiYnVuZGxlLmpzb24iLCJkaWdlc3QiOnsic2hhMjU2IjoiNWFkMjY0MWYxMzVmYzc2MmY3YjM4MTc3ZWM0MzJiZjU3YjAxMzU5ZTc3NGY5NDhmN2FmOGI0YzJkZjcwMmQ1NyJ9fV0sInByZWRpY2F0ZVR5cGUiOiJodHRwczovL2dpdGh1Yi5jb20vZm9yZ2Vyb25zaC9zdGFja2ZvcmdlL2F0dGVzdGF0aW9uL3JlbGVhc2UvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoibW9yZWF1LmNybSIsInZlcnNpb24iOiIxLjQuMCJ9LCJkaXN0cmlidXRpb24iOiJpbnRlcm5hbCIsIm93bmVyIjp7ImtpbmQiOiJvcmdhbml6YXRpb24iLCJoYW5kbGUiOiJtb3JlYXUifSwic2lnbmVkRm9yIjoibW9yZWF1Iiwic2lnbmVyIjp7ImlkZW50aXR5IjoicmVwbzphdGVsaWVyLW1vcmVhdS9jcm06cmVmOnJlZnMvaGVhZHMvbWFpbiIsInZpYSI6ImNpIn0sIm1hbmlmZXN0Ijp7ImRpZ2VzdCI6InNoYTI1Njo5MzA1NGExNzE4ODJlODRmNTY5NDViNjAwNWZmMmU1OTZkMjBjYmI1Y2MwMmIzYzllN2IyZjhhZGFlZTcxMjQ2IiwicGVybWlzc2lvbnMiOiJzaGEyNTY6YjQ1YmNjNmUzYWY5OGNkOWJlNjY0ZmQ5MDAzZjRmNjYzMzQ4NThiNzllZDgzMTc1YzUxYzgzNTJjMGVhMzg0OCJ9LCJncmFudHMiOltdfX0=",
+        "payloadType": "application/vnd.in-toto+json",
+        "signatures": [
+          {
+            "sig": "cGxhY2Vob2xkZXIgc2lnbmF0dXJl"
+          }
+        ]
+      }
+    }
+  ]
+}

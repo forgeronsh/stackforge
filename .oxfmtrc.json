@@ -11,6 +11,8 @@
     "**/.wrangler/**",
     ".copier-answers.yml",
     "**/*.md",
-    "**/*.toml"
+    "**/*.toml",
+    "fixtures/**",
+    "schemas/**"
   ]
 }

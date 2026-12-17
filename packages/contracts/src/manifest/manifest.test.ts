@@ -1,0 +1,96 @@
+import { describe, expect, it } from "vitest";
+
+import { jsonCases } from "../testing.ts";
+import {
+  ManifestSchema,
+  ManifestShapeSchema,
+  PERMISSIONS,
+  bridgeOperationHash,
+  permissionLevel,
+  staleBridgeHashes,
+  type Manifest,
+} from "./index.ts";
+
+const valid = jsonCases("manifest/valid");
+
+describe("manifest", () => {
+  it("has the three reference manifests", () => {
+    expect(valid.map(([name]) => name)).toEqual(["crm", "invoices", "notes"]);
+  });
+
+  it.each(valid)("accepts %s", async (_, value) => {
+    const result = ManifestSchema.safeParse(value);
+    expect(result.error?.issues ?? []).toEqual([]);
+    expect(await staleBridgeHashes(ManifestShapeSchema.parse(value))).toEqual([]);
+  });
+
+  it.each(jsonCases("manifest/invalid"))("refuses the shape of %s", (_, value) => {
+    expect(ManifestShapeSchema.safeParse(value).success).toBe(false);
+  });
+
+  const expected: Record<string, string> = {
+    "duplicate-page-path": 'already used by "pipeline"',
+    "email-channel-without-permission": 'needs the permission "email.send"',
+    "mcp-without-permission": '"mcp.expose"',
+    "network-without-targets": "needs targets",
+    "reserved-page-path": "reserved path",
+    "sensitive-without-why": "say why",
+    "unknown-access-level": 'Access level "exporter"',
+    "unknown-permission": 'Unknown permission "files.everything"',
+    "unknown-schema-ref": 'Schema "DealView"',
+    "wrong-level": '"email.send" is sensitive, not standard',
+  };
+
+  it("covers every case of invalid-rules", () => {
+    expect(jsonCases("manifest/invalid-rules").map(([name]) => name)).toEqual(
+      Object.keys(expected).sort(),
+    );
+  });
+
+  it.each(jsonCases("manifest/invalid-rules"))("refuses %s by its rules", (name, value) => {
+    expect(ManifestShapeSchema.safeParse(value).success).toBe(true);
+    const result = ManifestSchema.safeParse(value);
+    expect(result.success).toBe(false);
+    const messages = result.success ? [] : result.error.issues.map((i) => i.message);
+    expect(messages.join("\n")).toContain(expected[name]);
+  });
+
+  it("detects a bridge whose schemas changed without a new hash", async () => {
+    const crm = structuredClone(valid.find(([n]) => n === "crm")?.[1]) as Manifest;
+    const deal = crm.schemas.Deal as { properties: Record<string, unknown> };
+    deal.properties.currency = { type: "string" };
+    expect(await staleBridgeHashes(crm)).toEqual(["deal-get"]);
+  });
+
+  it("keeps a bridge hash when only a description changes", async () => {
+    const input = { type: "object", properties: { id: { type: "string" } } };
+    expect(await bridgeOperationHash(input, undefined, 1)).toBe(
+      await bridgeOperationHash(
+        { properties: { id: { type: "string" } }, type: "object" },
+        null,
+        1,
+      ),
+    );
+    expect(await bridgeOperationHash(input, undefined, 2)).not.toBe(
+      await bridgeOperationHash(input, undefined, 1),
+    );
+  });
+});
+
+describe("permissions", () => {
+  it("gives every catalog entry a level", () => {
+    for (const id of Object.keys(PERMISSIONS)) expect(permissionLevel(id)).toBeDefined();
+  });
+
+  it("puts every system.* permission at the system level", () => {
+    for (const id of Object.keys(PERMISSIONS).filter((p) => p.startsWith("system."))) {
+      expect(permissionLevel(id)).toBe("system");
+    }
+  });
+
+  it("treats Forgeron features as exceptional access", () => {
+    expect(permissionLevel("feature.ai-early-agents")).toBe("system");
+    expect(permissionLevel("feature.")).toBeUndefined();
+    expect(permissionLevel("files.everything")).toBeUndefined();
+  });
+});
