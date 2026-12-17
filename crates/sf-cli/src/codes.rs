@@ -23,6 +23,8 @@ pub const INSTALL_FAILED: &str = "SF0009";
 pub const NO_PACKAGES: &str = "SF0010";
 /// A file cannot be read or written.
 pub const IO: &str = "SF0011";
+/// The Local Runtime could not start.
+pub const RUNTIME_FAILED: &str = "SF0012";
 /// The written bundle does not match its bundle.json (the build worker's code too).
 pub const BUNDLE_MISMATCH: &str = "SF2003";
 /// A definition read in the code was not found when the app ran (D4 comparison).
@@ -63,6 +65,7 @@ pub const TITLES: &[(&str, &str)] = &[
         "The Stackforge packages to install are not found",
     ),
     (IO, "A file cannot be read or written"),
+    (RUNTIME_FAILED, "The Local Runtime could not start"),
     (
         BUNDLE_MISMATCH,
         "The written bundle does not match its bundle.json",
