@@ -36,6 +36,12 @@ export const RecordingHeader = z.strictObject({
     .record(z.string(), z.strictObject({ kind: z.enum(["user", "job"]), id: z.string() }))
     .default({}),
   secrets: z.record(SecretName, z.string()).default({}),
+  /** Trust permissions the Organization granted the app (`email.send`): what guards the ops without resource. */
+  grants: z.array(z.string()).default([]),
+  /** People of the Organization a mail may name as `{ person }`, with the address the host knows. */
+  people: z
+    .record(z.string(), z.strictObject({ email: z.string(), name: z.string().optional() }))
+    .default({}),
   integrity: z.enum(["official", "community", "modified", "development"]).default("development"),
 });
 export type RecordingHeader = z.infer<typeof RecordingHeader>;

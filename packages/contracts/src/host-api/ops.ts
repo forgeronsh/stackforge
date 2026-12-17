@@ -30,6 +30,11 @@ export const limits = {
   call_timeout_ms: 30_000,
   /** A durable step's value, as JSON. */
   step_value_bytes: 1_048_576,
+  /** Mail: 50 addresses across to, cc and bcc (SES, Cloudflare, Resend, Postmark). */
+  email_recipients: 50,
+  /** A whole message, attachments decoded, under the smallest of the providers (Postmark). */
+  email_bytes: 10_485_760,
+  email_attachments: 10,
 } as const;
 
 const Statement = z.strictObject({
@@ -70,6 +75,29 @@ const QueueMessage = z.strictObject({
   delay_seconds: z.int().min(0).max(limits.queue_delay_seconds).optional(),
   /** Two sends with the same key within 24 hours enqueue one message. */
   dedup_key: z.string().max(128).optional(),
+});
+
+/** A plain address: no display name, no comment, one `@`. Checked again by the provider. */
+const EmailAddress = z
+  .string()
+  .max(254)
+  .regex(/^[^\s@<>()",;:]+@[^\s@<>()",;:]+$/);
+const Mailbox = z.strictObject({
+  email: EmailAddress,
+  name: z.string().min(1).max(128).optional(),
+});
+/**
+ * Who a mail goes to: an address, or a person of the Organization that the host resolves to
+ * the address it knows. An app writes to a member without reading anyone's address.
+ */
+const Recipient = z.union([Mailbox, z.strictObject({ person: z.string().min(1).max(128) })]);
+
+const Attachment = z.strictObject({
+  filename: z.string().min(1).max(255),
+  content_type: z.string().min(1).max(255),
+  content: Base64,
+  /** Set to show the file inside the HTML (`<img src="cid:logo">`) instead of attaching it. */
+  inline_id: z.string().min(1).max(128).optional(),
 });
 
 /**
@@ -267,16 +295,67 @@ export const operations = {
     args: z.strictObject({ run_id: RunId, step: StepName, value: z.json() }),
     result: z.strictObject({ stored: z.boolean() }),
   },
+  /**
+   * Sends a mail from the Organization's address (P2-07). No resource: the op is guarded by the
+   * Trust permission `email.send` the manifest asks for and the Organization grants. The host
+   * picks the sender; the app gives only the name shown. Delivery is asynchronous: `queued`
+   * once a provider took it, `captured` when a development host kept it instead of sending.
+   */
+  "email.send": {
+    kind: "email",
+    args: z
+      .strictObject({
+        to: z.array(Recipient).min(1).max(limits.email_recipients),
+        cc: z.array(Recipient).max(limits.email_recipients).optional(),
+        bcc: z.array(Recipient).max(limits.email_recipients).optional(),
+        reply_to: Mailbox.optional(),
+        /** The name shown beside the Organization's address; the app's name when absent. */
+        from_name: z.string().min(1).max(64).optional(),
+        subject: z.string().min(1).max(998),
+        /** At least one of the two. */
+        text: z.string().max(limits.email_bytes).optional(),
+        html: z.string().max(limits.email_bytes).optional(),
+        attachments: z.array(Attachment).max(limits.email_attachments).optional(),
+        /** A short label for the reports (`invitation`, `deal-reminder`): never a person's data. */
+        tag: z
+          .string()
+          .regex(/^[a-z][a-z0-9_.-]{0,63}$/)
+          .optional(),
+        /** Two sends with the same key within 24 hours send one mail. */
+        idempotency_key: z.string().min(1).max(256).optional(),
+      })
+      .refine((a) => a.text !== undefined || a.html !== undefined, {
+        message: "give text, html or both",
+      })
+      .refine(
+        (a) => a.to.length + (a.cc?.length ?? 0) + (a.bcc?.length ?? 0) <= limits.email_recipients,
+        { message: `at most ${limits.email_recipients} recipients across to, cc and bcc` },
+      ),
+    result: z.strictObject({
+      message_id: z.string(),
+      deduplicated: z.boolean(),
+      status: z.enum(["queued", "captured"]),
+    }),
+  },
 } as const;
+
+/** The ops guarded by a Trust permission instead of a declared resource, and that permission. */
+export const permissionOps = { "email.send": "email.send" } as const satisfies Partial<
+  Record<keyof typeof operations, string>
+>;
 
 export type OpName = keyof typeof operations;
 export const OpName = z.enum(Object.keys(operations) as [OpName, ...OpName[]]);
 export type OpArgs<O extends OpName> = z.input<(typeof operations)[O]["args"]>;
 export type OpResult<O extends OpName> = z.infer<(typeof operations)[O]["result"]>;
 
-/** The resource field of a call: a declared name, or a secret name for `secret.get`. */
+/** The resource field of a call: a declared name, a secret name for `secret.get`, null for an op without resource. */
 export const resourceSchemaFor = (op: OpName) =>
-  op === "host.hello" ? z.null() : op === "secret.get" ? SecretName : ResourceName;
+  op === "host.hello" || op in permissionOps
+    ? z.null()
+    : op === "secret.get"
+      ? SecretName
+      : ResourceName;
 
 /**
  * Every op's arguments and result in one schema: what the JSON Schema export and the generated

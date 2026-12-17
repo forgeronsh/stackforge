@@ -8,6 +8,7 @@ mod audit;
 mod check;
 mod clock;
 mod database;
+mod mail;
 mod store;
 mod tickets;
 
@@ -23,6 +24,7 @@ use sf_core::host::{
 pub use audit::{AuditEvent, verify as verify_audit};
 pub use clock::Clock;
 pub use database::{Migration, MigrationError};
+pub use mail::{Attachment, CapturedMail, Mailbox, People, dev_sender};
 pub use tickets::TicketBook;
 
 /// How sure the host is of itself (Trust, Integrity).
@@ -102,6 +104,11 @@ pub struct Setup {
     /// Data domains the organization signed an agreement for.
     pub agreements: Vec<String>,
     pub secrets: BTreeMap<String, String>,
+    /// Trust permissions the organization granted the app (`email.send`): what guards the ops
+    /// without resource.
+    pub grants: Vec<String>,
+    /// Who a mail may name as `{ person }`.
+    pub people: People,
     pub integrity: Integrity,
     pub clock: Clock,
 }
@@ -111,7 +118,8 @@ pub struct Setup {
 pub enum Storage {
     /// Nothing outlives the host: the recordings.
     Memory,
-    /// One folder: `host.sqlite` (kv, blob, ids, audit) and `db/<name>.sqlite`.
+    /// One folder: `host.sqlite` (kv, blob, ids, audit, mail), `db/<name>.sqlite` and
+    /// `mail/<id>.eml`.
     Folder(PathBuf),
 }
 
@@ -136,6 +144,8 @@ pub enum HostEvent {
     Migrated { database: String, name: String },
     /// A Trust decision written to the audit log.
     Audit(AuditEvent),
+    /// A mail the host kept instead of sending it.
+    Mail(Box<CapturedMail>),
 }
 
 /// The data host: answers host-api/1 calls. `Send + Sync`: calls may come from any thread.
@@ -145,6 +155,8 @@ pub struct Host {
     jobs: Option<Arc<dyn OpHandler>>,
     databases: BTreeMap<String, Mutex<database::Database>>,
     store: Mutex<store::Store>,
+    /// Where kept mails are written as `.eml` files, when the host has a folder.
+    mail_dir: Option<PathBuf>,
     listener: Option<Box<dyn Fn(HostEvent) + Send + Sync>>,
 }
 
@@ -160,6 +172,10 @@ impl Host {
         jobs: Option<Arc<dyn OpHandler>>,
     ) -> Result<(Self, Vec<HostEvent>), OpenError> {
         let mut events = Vec::new();
+        let mail_dir = match storage {
+            Storage::Memory => None,
+            Storage::Folder(dir) => Some(dir.join("mail")),
+        };
         let (store, db_dir) = match storage {
             Storage::Memory => (store::Store::memory()?, None),
             Storage::Folder(dir) => {
@@ -197,6 +213,7 @@ impl Host {
             jobs,
             databases,
             store: Mutex::new(store),
+            mail_dir,
             listener: None,
         };
         Ok((host, events))
@@ -218,6 +235,14 @@ impl Host {
     /// When the store cannot be read.
     pub fn audit(&self) -> Result<Vec<AuditEvent>, rusqlite::Error> {
         lock(&self.store).audit_events()
+    }
+
+    /// Every mail the host kept, oldest first, as [`CapturedMail::to_json`] writes it.
+    ///
+    /// # Errors
+    /// When the store cannot be read.
+    pub fn outbox(&self) -> Result<Vec<Value>, rusqlite::Error> {
+        lock(&self.store).mails()
     }
 
     /// Answers one call, given as its JSON body (`{ op, resource, args, ctx }`). Never fails:
@@ -260,7 +285,10 @@ impl Host {
             }
         }
         let Some(kind) = call.kind else {
-            return Ok(self.hello());
+            return match host::op_permission(&call.op) {
+                Some(permission) => self.permission_op(&call, &actor, permission),
+                None => Ok(self.hello()),
+            };
         };
         let Some(resource) = self
             .setup
@@ -323,6 +351,70 @@ impl Host {
             }
             other => other,
         }
+    }
+
+    /// An op guarded by a Trust permission instead of a resource (`email.send`): granted, an
+    /// unmodified host, then an audited sensitive access.
+    fn permission_op(&self, call: &check::Call, actor: &Actor, permission: &str) -> OpResult {
+        if !self.setup.grants.iter().any(|g| g == permission) {
+            let error = HostError::new(
+                ErrorKind::PermissionDenied,
+                format!("The permission `{permission}` is not granted to this app."),
+            )
+            .with_permission(permission);
+            return self.deny(call, actor, None, error);
+        }
+        if self.setup.integrity == Integrity::Modified {
+            let error = HostError::new(
+                ErrorKind::IntegrityDegraded,
+                "This installation was modified: sending is paused.",
+            );
+            return self.deny(call, actor, None, error);
+        }
+        self.record(call, "allow", None, actor, None, Some(permission));
+        self.send_mail(call, actor)
+    }
+
+    fn send_mail(&self, call: &check::Call, actor: &Actor) -> OpResult {
+        let now = self.setup.clock.now();
+        let draft = mail::draft(
+            &call.args,
+            &self.setup.people,
+            &self.setup.app_id,
+            now.clone(),
+            call.request_id.clone(),
+            actor.clone(),
+        )?;
+        let store = lock(&self.store);
+        if let Some(key) = &draft.idempotency_key {
+            let since = clock::add_seconds(&now, -86_400).unwrap_or_default();
+            if let Some(id) = store.mail_with_key(key, &since)? {
+                return Ok(json!({ "message_id": id, "deduplicated": true, "status": "captured" }));
+            }
+        }
+        let mut mail = draft.mail;
+        mail.message_id = store.next_id("eml");
+        store.save_mail(
+            &mail.message_id,
+            &now,
+            draft.idempotency_key.as_deref(),
+            &mail.to_json(),
+        )?;
+        drop(store);
+        if let Some(dir) = &self.mail_dir {
+            let path = dir.join(format!("{}.eml", mail.message_id));
+            // The mail is kept in the store whatever happens to the file: a full disk only
+            // costs the developer the copy they open with a mail reader.
+            if std::fs::create_dir_all(dir).is_ok() && std::fs::write(&path, mail.to_eml()).is_ok()
+            {
+                mail.path = Some(path);
+            }
+        }
+        let id = mail.message_id.clone();
+        if let Some(listener) = &self.listener {
+            listener(HostEvent::Mail(Box::new(mail)));
+        }
+        Ok(json!({ "message_id": id, "deduplicated": false, "status": "captured" }))
     }
 
     fn hello(&self) -> Value {

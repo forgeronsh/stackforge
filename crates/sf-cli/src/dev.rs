@@ -354,6 +354,24 @@ impl TermSink {
                     json!({ "kind": "host_call", "op": op, "resource": resource, "ok": ok, "code": code, "ms": ms }),
                 );
             }
+            DevEvent::Mail {
+                message_id,
+                to,
+                subject,
+                path,
+            } => {
+                let file = path.as_ref().map(|p| p.display().to_string());
+                self.term.log(
+                    &format!(
+                        "{} mail to {} {}{}",
+                        p.green("✉"),
+                        to.join(", "),
+                        p.bold(&format!("\"{subject}\"")),
+                        file.as_deref().map(|f| format!("\n  {}", p.dim(f))).unwrap_or_default()
+                    ),
+                    json!({ "kind": "mail", "message_id": message_id, "to": to, "subject": subject, "path": file }),
+                );
+            }
             DevEvent::Migrated { database, name } => self.term.log(
                 &format!("{} migration {} {}", p.green("+"), database, p.dim(&name)),
                 json!({ "kind": "migration", "database": database, "name": name }),

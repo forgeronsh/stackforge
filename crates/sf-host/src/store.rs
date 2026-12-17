@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS blob (resource TEXT NOT NULL, key TEXT NOT NULL, body
 CREATE TABLE IF NOT EXISTS counter (id INTEGER PRIMARY KEY CHECK (id = 0), value INTEGER NOT NULL);
 INSERT OR IGNORE INTO counter (id, value) VALUES (0, 0);
 CREATE TABLE IF NOT EXISTS audit (seq INTEGER PRIMARY KEY, event TEXT NOT NULL, hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS mail (id TEXT PRIMARY KEY, at TEXT NOT NULL, idempotency_key TEXT, mail TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS mail_key ON mail (idempotency_key, at);
 ";
 
 pub struct Store {
@@ -112,6 +114,42 @@ impl Store {
         let mut statement = self.conn.prepare("SELECT event FROM audit ORDER BY seq")?;
         let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
         rows.map(|r| r.map(|t| AuditEvent(serde_json::from_str(&t).unwrap_or(Value::Null))))
+            .collect()
+    }
+
+    /// The mail sent with this idempotency key at or after `since`, if any.
+    pub fn mail_with_key(&self, key: &str, since: &str) -> Result<Option<String>, HostError> {
+        self.conn
+            .query_row(
+                "SELECT id FROM mail WHERE idempotency_key = ?1 AND at >= ?2 ORDER BY at DESC LIMIT 1",
+                params![key, since],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| store_error(&e))
+    }
+
+    pub fn save_mail(
+        &self,
+        id: &str,
+        at: &str,
+        key: Option<&str>,
+        mail: &Value,
+    ) -> Result<(), HostError> {
+        self.conn
+            .execute(
+                "INSERT INTO mail (id, at, idempotency_key, mail) VALUES (?1, ?2, ?3, ?4)",
+                params![id, at, key, mail.to_string()],
+            )
+            .map(drop)
+            .map_err(|e| store_error(&e))
+    }
+
+    /// Every mail kept, oldest first, as [`crate::CapturedMail::to_json`] wrote it.
+    pub fn mails(&self) -> Result<Vec<Value>, rusqlite::Error> {
+        let mut statement = self.conn.prepare("SELECT mail FROM mail ORDER BY rowid")?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        rows.map(|r| r.map(|t| serde_json::from_str(&t).unwrap_or(Value::Null)))
             .collect()
     }
 

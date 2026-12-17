@@ -205,6 +205,8 @@ pub enum HostCallOp {
     StepGet,
     #[serde(rename = "step.put")]
     StepPut,
+    #[serde(rename = "email.send")]
+    EmailSend,
 }
 impl ::std::convert::TryFrom<&str> for HostCallOp {
     type Error = self::error::ConversionError;
@@ -242,6 +244,7 @@ impl ::std::fmt::Display for HostCallOp {
             Self::SecretGet => f.write_str("secret.get"),
             Self::StepGet => f.write_str("step.get"),
             Self::StepPut => f.write_str("step.put"),
+            Self::EmailSend => f.write_str("email.send"),
         }
     }
 }
@@ -268,6 +271,7 @@ impl ::std::str::FromStr for HostCallOp {
             "secret.get" => Ok(Self::SecretGet),
             "step.get" => Ok(Self::StepGet),
             "step.put" => Ok(Self::StepPut),
+            "email.send" => Ok(Self::EmailSend),
             _ => Err("invalid value".into()),
         }
     }

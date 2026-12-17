@@ -112,6 +112,46 @@ export interface Audit {
   record(event: string, details?: Record<string, unknown>): void;
 }
 
+/** An address (`"a@b.fr"`, `{ email, name }`), or a person of the Organization by id. */
+export type MailAddress = string | { email: string; name?: string } | { person: string };
+
+export interface MailAttachment {
+  filename: string;
+  /** Bytes, or text sent as UTF-8. */
+  content: Uint8Array | string;
+  contentType: string;
+  /** Shows the file inside the HTML (`<img src="cid:logo">`) instead of attaching it. */
+  inlineId?: string;
+}
+
+export interface Mail {
+  to: MailAddress | readonly MailAddress[];
+  cc?: MailAddress | readonly MailAddress[];
+  bcc?: MailAddress | readonly MailAddress[];
+  replyTo?: string | { email: string; name?: string };
+  /** The name shown beside the Organization's address; the app's name when absent. */
+  fromName?: string;
+  subject: string;
+  /** At least one of text and html. */
+  text?: string;
+  html?: string;
+  attachments?: readonly MailAttachment[];
+  /** A short label for the reports (`invitation`): never a person's data. */
+  tag?: string;
+  /** Two sends with the same key within 24 hours send one mail (a retried job). */
+  idempotencyKey?: string;
+}
+
+export interface Email {
+  /**
+   * Sends a mail from the Organization's address; needs `email.send` in app.ts. It leaves once
+   * the code's writes are saved: when the action or the job fails, nothing is sent. A query
+   * cannot send. In dev the mail is kept, not sent: `stackforge dev` shows it, testApp has it
+   * in `outbox.email`.
+   */
+  send(mail: Mail): Promise<void>;
+}
+
 export type Notify = <P>(
   personId: string,
   message: { readonly name: string; readonly __payload?: P },
@@ -132,6 +172,7 @@ export interface BaseContext {
   readonly db: Kysely<any>;
   readonly events: Events;
   readonly notify: Notify;
+  readonly email: Email;
   readonly timers: Timers;
   readonly secrets: Secrets;
   readonly http: Http;

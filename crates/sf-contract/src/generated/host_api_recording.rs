@@ -15,10 +15,17 @@ pub enum HostRecordingLine {
         agreements: ::std::vec::Vec<::std::string::String>,
         app: HostRecordingLineVariant0App,
         description: ::std::string::String,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        grants: ::std::vec::Vec<::std::string::String>,
         #[serde(default = "defaults::host_recording_line_variant0_integrity")]
         integrity: HostRecordingLineVariant0Integrity,
         name: ::std::string::String,
         now: ::chrono::DateTime<::chrono::offset::Utc>,
+        #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+        people: ::std::collections::HashMap<
+            ::std::string::String,
+            HostRecordingLineVariant0PeopleValue,
+        >,
         recording: HostRecordingLineVariant0Recording,
         resources: ::std::vec::Vec<HostRecordingLineVariant0ResourcesItem>,
         #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
@@ -114,6 +121,28 @@ impl ::std::str::FromStr for HostRecordingLineVariant0Integrity {
             _ => Err("invalid value".into()),
         }
     }
+}
+#[doc = "`HostRecordingLineVariant0PeopleValue`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0PeopleValue {
+    pub email: ::std::string::String,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub name: ::std::option::Option<::std::string::String>,
 }
 #[doc = "`HostRecordingLineVariant0Recording`"]
 #[derive(

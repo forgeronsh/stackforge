@@ -206,6 +206,9 @@ pub mod limits {
     pub const QUEUE_BATCH: usize = 100;
     pub const QUEUE_DELAY_SECONDS: i64 = 43_200;
     pub const STEP_VALUE_BYTES: usize = 1_048_576;
+    pub const EMAIL_RECIPIENTS: usize = 50;
+    pub const EMAIL_BYTES: usize = 10_485_760;
+    pub const EMAIL_ATTACHMENTS: usize = 10;
     pub const CALL_TIMEOUT_MS: u64 = 30_000;
 
     /// The limits as `host.hello` gives them, in the contract's names.
@@ -226,6 +229,9 @@ pub mod limits {
             "queue_delay_seconds": QUEUE_DELAY_SECONDS,
             "call_timeout_ms": CALL_TIMEOUT_MS,
             "step_value_bytes": STEP_VALUE_BYTES,
+            "email_recipients": EMAIL_RECIPIENTS,
+            "email_bytes": EMAIL_BYTES,
+            "email_attachments": EMAIL_ATTACHMENTS,
         })
     }
 }
@@ -272,7 +278,8 @@ impl ResourceKind {
     }
 }
 
-/// Every op of host-api/1, with the kind of resource it acts on (`None` for `host.hello`).
+/// Every op of host-api/1, with the kind of resource it acts on (`None` for `host.hello` and the
+/// ops guarded by a permission, whose resource is `null`).
 pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("host.hello", None),
     ("database.query", Some(ResourceKind::Database)),
@@ -293,7 +300,20 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("secret.get", Some(ResourceKind::Secret)),
     ("step.get", Some(ResourceKind::Job)),
     ("step.put", Some(ResourceKind::Job)),
+    ("email.send", None),
 ];
+
+/// The ops guarded by a Trust permission instead of a declared resource, with that permission.
+pub const PERMISSION_OPS: &[(&str, &str)] = &[("email.send", "email.send")];
+
+/// The Trust permission that guards an op without resource, if any.
+#[must_use]
+pub fn op_permission(op: &str) -> Option<&'static str> {
+    PERMISSION_OPS
+        .iter()
+        .find(|(name, _)| *name == op)
+        .map(|(_, permission)| *permission)
+}
 
 /// The resource kind of an op, or `None` when the op is not part of host-api/1.
 #[must_use]

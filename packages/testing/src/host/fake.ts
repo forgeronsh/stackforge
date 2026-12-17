@@ -6,6 +6,7 @@ import {
   hostError,
   limits,
   operations,
+  permissionOps,
   type AuditEvent,
   type HostReply,
   type OpName,
@@ -33,6 +34,32 @@ interface BlobEntry {
   etag: string;
 }
 
+export interface Mailbox {
+  email: string;
+  name?: string;
+}
+
+/** A mail a host kept instead of sending it: the development outbox. */
+export interface CapturedMail {
+  message_id: string;
+  at: string;
+  from: Mailbox;
+  to: Mailbox[];
+  cc: Mailbox[];
+  bcc: Mailbox[];
+  reply_to: Mailbox | null;
+  subject: string;
+  text: string | null;
+  html: string | null;
+  attachments: { filename: string; content_type: string; size: number; inline_id: string | null }[];
+  tag: string | null;
+  request_id: string | null;
+  actor: Actor;
+}
+
+/** The address a development host sends from; on Forgeron Cloud, the Organization's own. */
+export const devSender = (appId: string): string => `${appId}@apps.localhost`;
+
 /**
  * An in-memory host that answers host-api/1 calls exactly as the Rust host must: the same order
  * of checks, the same errors, the same audit. Tests of app code use it instead of a real host,
@@ -40,6 +67,9 @@ interface BlobEntry {
  */
 export class HostFake {
   readonly audit: AuditEvent[] = [];
+  /** Every mail sent, oldest first: a fake host never sends, it keeps them. */
+  readonly outbox: CapturedMail[] = [];
+  readonly #mailKeys = new Map<string, string>();
   readonly #header: Header;
   readonly #databases = new Map<string, FakeDatabase>();
   readonly #kv = new Map<string, Map<string, KvEntry>>();
@@ -48,9 +78,18 @@ export class HostFake {
   readonly #timers = new Map<string, { id: string; key: string | null }>();
   readonly #steps = new Map<string, unknown>();
   #counter = 0;
+  readonly #person: (id: string) => Mailbox | undefined;
 
-  constructor(header: z.input<typeof RecordingHeader>) {
+  /**
+   * `person` answers for the people the header does not list: testApp gives every person an
+   * address, so that an app's test needs no directory. The recordings list them all.
+   */
+  constructor(
+    header: z.input<typeof RecordingHeader>,
+    options: { person?: (id: string) => Mailbox | undefined } = {},
+  ) {
     this.#header = RecordingHeader.parse(header);
+    this.#person = options.person ?? (() => undefined);
     for (const resource of this.#header.resources) {
       if (resource.kind === "database")
         this.#databases.set(
@@ -96,6 +135,36 @@ export class HostFake {
       actor = known;
     }
     if (call.op === "host.hello") return ok(this.#hello());
+
+    // An op without resource is guarded by its Trust permission, and is a sensitive access.
+    const permission = (permissionOps as Record<string, string | undefined>)[call.op];
+    if (permission !== undefined) {
+      if (!this.#header.grants.includes(permission)) {
+        return deny(
+          fail(
+            "permission_denied",
+            `The permission \`${permission}\` is not granted to this app.`,
+            {
+              permission,
+            },
+          ),
+          actor,
+        );
+      }
+      if (this.#header.integrity === "modified") {
+        return deny(
+          fail("integrity_degraded", "This installation was modified: sending is paused."),
+          actor,
+        );
+      }
+      this.#record(call, "allow", null, actor, undefined, permission);
+      try {
+        return ok(this.#email(call, actor, operations["email.send"].args.parse(call.args)));
+      } catch (error) {
+        if (!(error instanceof Failure)) throw error;
+        return { ok: false, error: error.error };
+      }
+    }
 
     const kind = operations[call.op].kind;
     const resource = this.#header.resources.find(
@@ -428,6 +497,66 @@ export class HostFake {
     const id = this.#nextId("msg");
     if (dedup !== undefined) this.#dedup.set(`${queue}:${dedup}`, id);
     return { message_id: id, deduplicated: false };
+  }
+
+  #email(call: Call, actor: Actor, a: z.output<(typeof operations)["email.send"]["args"]>) {
+    const known =
+      a.idempotency_key === undefined ? undefined : this.#mailKeys.get(a.idempotency_key);
+    if (known !== undefined) return { message_id: known, deduplicated: true, status: "captured" };
+    const resolve = (r: (typeof a.to)[number]): Mailbox => {
+      if ("email" in r) return r;
+      const person = this.#header.people[r.person] ?? this.#person(r.person);
+      if (!person) {
+        throw new Failure(
+          hostError(
+            "precondition_failed",
+            `No person \`${r.person}\` with an address in this organization.`,
+          ),
+        );
+      }
+      return person;
+    };
+    const to = a.to.map(resolve);
+    const cc = (a.cc ?? []).map(resolve);
+    const bcc = (a.bcc ?? []).map(resolve);
+    const files = (a.attachments ?? []).map((f) => ({
+      ...f,
+      bytes: Buffer.from(f.content, "base64"),
+    }));
+    const size =
+      Buffer.byteLength(a.subject) +
+      Buffer.byteLength(a.text ?? "") +
+      Buffer.byteLength(a.html ?? "") +
+      files.reduce((sum, f) => sum + f.bytes.length, 0);
+    if (size > limits.email_bytes) {
+      throw new Failure(
+        hostError("too_large", `A mail holds at most ${limits.email_bytes} bytes.`),
+      );
+    }
+    const id = this.#nextId("eml");
+    if (a.idempotency_key !== undefined) this.#mailKeys.set(a.idempotency_key, id);
+    this.outbox.push({
+      message_id: id,
+      at: this.#header.now,
+      from: { email: devSender(this.#header.app.id), name: a.from_name ?? this.#header.app.id },
+      to,
+      cc,
+      bcc,
+      reply_to: a.reply_to ?? null,
+      subject: a.subject,
+      text: a.text ?? null,
+      html: a.html ?? null,
+      attachments: files.map((f) => ({
+        filename: f.filename,
+        content_type: f.content_type,
+        size: f.bytes.length,
+        inline_id: f.inline_id ?? null,
+      })),
+      tag: a.tag ?? null,
+      request_id: call.ctx?.request_id ?? null,
+      actor,
+    });
+    return { message_id: id, deduplicated: false, status: "captured" };
   }
 
   #nextId(prefix: string): string {

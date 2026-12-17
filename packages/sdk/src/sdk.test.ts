@@ -170,6 +170,102 @@ describe("actions and queries on the in-memory host", () => {
   });
 });
 
+describe("mail through the host (email.send)", () => {
+  const mailing = async () => {
+    const { action, query, z } = await import("./index.ts");
+    const quote = action(
+      {
+        name: "deals.sendQuote",
+        description: "Mails a quote, then fails when asked to.",
+        access: "write",
+        input: z.object({ to: z.string(), fail: z.boolean().default(false) }),
+      },
+      async ({ to, fail }, { email, notify }) => {
+        await email.send({
+          to,
+          cc: { person: "p_boss" },
+          subject: "Your quote",
+          html: "<p>Here it is.</p>",
+          attachments: [{ filename: "quote.txt", content: "120 EUR", contentType: "text/plain" }],
+          tag: "quote",
+        });
+        await notify("p_owner", crmModule.dealStale, { title: "Roof" });
+        if (fail) throw new Error("The quote could not be saved.");
+        return { sent: true };
+      },
+    );
+    const peek = query(
+      {
+        name: "deals.peekMail",
+        description: "Tries to mail from a query.",
+        access: "read",
+        input: z.object({}),
+      },
+      async (_i, { email }) => email.send({ to: "a@exemple.fr", subject: "s", text: "t" }),
+    );
+    return { quote, peek };
+  };
+
+  it("an action's mail is in the testApp outbox once the action succeeded", async () => {
+    const { quote, peek } = await mailing();
+    const app = testApp({
+      app: crm,
+      definitions: [crmModule, { quote, peek }],
+      people: { p_boss: { email: "boss@moreau.fr", name: "Boss" } },
+    });
+    await app.run(quote, { to: "client@exemple.fr" });
+    expect(app.outbox.email.map((m) => [m.to, m.message])).toEqual([
+      ["client@exemple.fr", "quote"],
+      ["p_owner@people.test", "deal-stale"],
+    ]);
+    const mail = app.outbox.email[0]!.content as {
+      cc: { email: string }[];
+      attachments: { size: number }[];
+    };
+    expect(mail.cc).toEqual([{ email: "boss@moreau.fr", name: "Boss" }]);
+    expect(mail.attachments[0]!.size).toBe(7);
+    // Each send passed Trust on the host, and the audit names the permission, not the content.
+    const sends = app.audit.filter((e) => e.op === "email.send");
+    expect(sends).toHaveLength(2);
+    expect(JSON.stringify(app.audit)).not.toContain("client@exemple.fr");
+  });
+
+  it("a failed action sends nothing", async () => {
+    const { quote, peek } = await mailing();
+    const app = testApp({ app: crm, definitions: [crmModule, { quote, peek }] });
+    await expect(app.run(quote, { to: "client@exemple.fr", fail: true })).rejects.toThrow(
+      "could not be saved",
+    );
+    expect(app.outbox.email).toHaveLength(0);
+  });
+
+  it("without email.send the call is refused with SF4005, and the refusal is audited", async () => {
+    const { quote, peek } = await mailing();
+    const app = testApp({
+      app: crm,
+      definitions: [crmModule, { quote, peek }],
+      grants: { except: ["email.send"] },
+    });
+    await expect(app.run(quote, { to: "client@exemple.fr" })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      details: { permission: "email.send", diagnostic: "SF4005" },
+    });
+    expect(app.outbox.email).toHaveLength(0);
+    expect(app.audit.find((e) => e.decision === "deny")).toMatchObject({
+      permission: "email.send",
+    });
+  });
+
+  it("refuses a mail from a query, and a wrong mail in the code that wrote it", async () => {
+    const { quote, peek } = await mailing();
+    const app = testApp({ app: crm, definitions: [crmModule, { quote, peek }] });
+    await expect(app.run(peek, {})).rejects.toThrow("A query cannot send mail");
+    await expect(app.run(quote, { to: "not an address" })).rejects.toMatchObject({
+      code: "INVALID_INPUT",
+    });
+  });
+});
+
 describe("jobs, timers, secrets and Trust permissions", () => {
   it("runs a job with durable steps and sends the message on every permitted channel", async () => {
     const app = mount();

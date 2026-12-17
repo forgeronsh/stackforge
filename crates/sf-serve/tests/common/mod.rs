@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use sf_core::host::{Actor, ResourceKind};
-use sf_host::{Clock, Host, Integrity, Migration, Resource, Setup, Storage, TicketBook};
+use sf_host::{
+    Clock, Host, Integrity, Mailbox, Migration, People, Resource, Setup, Storage, TicketBook,
+};
 use sf_jobs::Jobs;
 
 /// A host for a recording header (`fixtures/host-api`) or a guarantee's header.
@@ -63,6 +65,26 @@ pub fn host_for(header: &Value) -> Host {
                     .collect()
             })
             .unwrap_or_default(),
+        grants: header["grants"]
+            .as_array()
+            .map(|a| a.iter().map(|g| g.as_str().unwrap().to_owned()).collect())
+            .unwrap_or_default(),
+        people: People::Listed(
+            header["people"]
+                .as_object()
+                .map(|p| {
+                    p.iter()
+                        .map(|(id, m)| {
+                            let mailbox = Mailbox {
+                                email: m["email"].as_str().unwrap().to_owned(),
+                                name: m["name"].as_str().map(str::to_owned),
+                            };
+                            (id.clone(), mailbox)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        ),
         integrity: Integrity::parse(header["integrity"].as_str().unwrap_or("development")).unwrap(),
         clock: Clock::Fixed(header["now"].as_str().unwrap().to_owned()),
     };
