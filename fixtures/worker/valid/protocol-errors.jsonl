@@ -1,0 +1,26 @@
+{"recording":"worker/1","name":"protocol-errors","description":"Every way the shell can get the protocol wrong: each gives an error message, never a crash."}
+{"to_worker":"{\"type\":\"load\",\"id\":1,\"entry\":\"src/app.ts\",\"skeleton\":{\"analyzer\":{\"name\":\"sf-analyze\",\"version\":\"0.0.0\"},\"files\":[{\"path\":\"src/modules/tasks/actions/create-task.action.ts\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}],\"definitions\":[{\"kind\":\"action\",\"module\":\"tasks\",\"name\":\"create_task\",\"location\":{\"path\":\"src/modules/tasks/actions/create-task.action.ts\",\"line\":4,\"column\":14}},{\"kind\":\"action\",\"module\":\"tasks\",\"name\":\"complete_task\",\"location\":{\"path\":\"src/modules/tasks/actions/complete-task.action.ts\",\"line\":4,\"column\":14}},{\"kind\":\"query\",\"module\":\"tasks\",\"name\":\"list_tasks\",\"location\":{\"path\":\"src/modules/tasks/queries/list-tasks.query.ts\",\"line\":3,\"column\":14}},{\"kind\":\"table\",\"module\":\"tasks\",\"name\":\"tasks\",\"location\":{\"path\":\"src/modules/tasks/tables/tasks.table.ts\",\"line\":3,\"column\":14}}],\"resources\":[{\"kind\":\"database\",\"name\":\"main\"}],\"permissions\":[\"notifications.in-app\"]}}"}
+{"from_worker":{"type":"error","id":1,"error":{"kind":"out_of_order","code":"SF5002","message":"`load` before `hello`.","diagnostics":[]}}}
+{"to_worker":"{\"type\":\"invalidate\",\"paths\":[]}"}
+{"from_worker":{"type":"error","id":null,"error":{"kind":"out_of_order","code":"SF5002","message":"`invalidate` before `hello`.","diagnostics":[]}}}
+{"to_worker":"{\"type\":\"hello\",\"id\":2,\"protocol\":\"worker/2\",\"shell_version\":\"0.1.0\",\"project_root\":\"/w\",\"mode\":\"build\"}"}
+{"from_worker":{"type":"error","id":2,"error":{"kind":"protocol_mismatch","code":"SF5005","message":"This worker speaks worker/1, not worker/2.","diagnostics":[]}}}
+{"to_worker":"{\"type\":\"hello\",\"id\":3,\"protocol\":\"worker/1\",\"shell_version\":\"0.1.0\",\"project_root\":\"/work/moreau-tasks\",\"mode\":\"build\"}"}
+{"from_worker":{"type":"result","id":3,"result":{"protocol":"worker/1","worker_version":"0.0.0","runtime":{"name":"bun","version":"1.4.4"},"capabilities":["load","bundle","cancel","invalidate"]}}}
+{"to_worker":"{\"type\":\"hello\",\"id\":4,\"protocol\":\"worker/1\",\"shell_version\":\"0.1.0\",\"project_root\":\"/work/moreau-tasks\",\"mode\":\"build\"}"}
+{"from_worker":{"type":"error","id":4,"error":{"kind":"out_of_order","code":"SF5002","message":"`hello` was already received.","diagnostics":[]}}}
+{"to_worker":"{not json"}
+{"from_worker":{"type":"error","id":null,"error":{"kind":"malformed_line","code":"SF5003","message":"The line is not valid JSON.","diagnostics":[]}}}
+{"to_worker":"{\"id\":5}"}
+{"from_worker":{"type":"error","id":5,"error":{"kind":"invalid_message","code":"SF5004","message":"The message has no string `type`.","diagnostics":[]}}}
+{"to_worker":"{\"type\":\"compile\",\"id\":6}"}
+{"from_worker":{"type":"error","id":6,"error":{"kind":"unknown_message","code":"SF5001","message":"Unknown message type `compile`.","diagnostics":[]}}}
+{"to_worker":"{\"type\":\"bundle\",\"id\":7,\"out_dir\":\".stackforge/bundle\",\"mode\":\"production\"}"}
+{"from_worker":{"type":"error","id":7,"error":{"kind":"out_of_order","code":"SF5002","message":"`bundle` needs a successful `load` first.","diagnostics":[]}}}
+{"to_worker":"{\"type\":\"load\",\"id\":8,\"entry\":42}"}
+{"from_worker":{"type":"error","id":8,"error":{"kind":"invalid_message","code":"SF5004","message":"The `load` message is invalid at `entry`.","diagnostics":[]}}}
+{"to_worker":"{\"type\":\"shutdown\",\"id\":3}"}
+{"from_worker":{"type":"error","id":3,"error":{"kind":"duplicate_id","code":"SF5008","message":"The id 3 was already used in this session.","diagnostics":[]}}}
+{"to_worker":"{\"type\":\"shutdown\",\"id\":9,\"future_field\":true}"}
+{"from_worker":{"type":"result","id":9,"result":{}}}
+{"to_worker":"{\"type\":\"load\",\"id\":10,\"entry\":\"src/app.ts\",\"skeleton\":{\"analyzer\":{\"name\":\"sf-analyze\",\"version\":\"0.0.0\"},\"files\":[{\"path\":\"src/modules/tasks/actions/create-task.action.ts\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}],\"definitions\":[{\"kind\":\"action\",\"module\":\"tasks\",\"name\":\"create_task\",\"location\":{\"path\":\"src/modules/tasks/actions/create-task.action.ts\",\"line\":4,\"column\":14}},{\"kind\":\"action\",\"module\":\"tasks\",\"name\":\"complete_task\",\"location\":{\"path\":\"src/modules/tasks/actions/complete-task.action.ts\",\"line\":4,\"column\":14}},{\"kind\":\"query\",\"module\":\"tasks\",\"name\":\"list_tasks\",\"location\":{\"path\":\"src/modules/tasks/queries/list-tasks.query.ts\",\"line\":3,\"column\":14}},{\"kind\":\"table\",\"module\":\"tasks\",\"name\":\"tasks\",\"location\":{\"path\":\"src/modules/tasks/tables/tasks.table.ts\",\"line\":3,\"column\":14}}],\"resources\":[{\"kind\":\"database\",\"name\":\"main\"}],\"permissions\":[\"notifications.in-app\"]}}"}

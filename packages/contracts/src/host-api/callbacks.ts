@@ -1,0 +1,51 @@
+import { z } from "zod";
+
+import { Timestamp } from "./values.ts";
+
+/*
+ * The other direction: the host calls the app, on the app's own HTTP server, for what the
+ * app declared in its manifest (queue consumers, crons) or scheduled (timers). Each callback
+ * carries a ticket for the job, so the calls the app makes while handling it are audited as
+ * the job's.
+ */
+
+export const QueueDelivery = z.strictObject({
+  type: z.literal("queue.deliver"),
+  queue: z.string(),
+  ticket: z.string(),
+  messages: z
+    .array(
+      z.strictObject({
+        id: z.string(),
+        body: z.json(),
+        attempts: z.int().positive(),
+        enqueued_at: Timestamp,
+      }),
+    )
+    .min(1),
+});
+
+/** The app acknowledges each message, or asks for it again later. A message in neither list is retried. */
+export const QueueDeliveryReply = z.strictObject({
+  ack: z.array(z.string()),
+  retry: z.array(z.strictObject({ id: z.string(), delay_seconds: z.int().min(0).optional() })),
+});
+
+export const ScheduleFire = z.strictObject({
+  type: z.literal("schedule.fire"),
+  schedule: z.string(),
+  ticket: z.string(),
+  /** A cron from the manifest, or a timer set with `schedule.at`. */
+  source: z.enum(["cron", "timer"]),
+  timer_id: z.string().nullable(),
+  scheduled_at: Timestamp,
+  payload: z.json(),
+});
+
+export const ScheduleFireReply = z.strictObject({ ok: z.boolean() });
+
+/** The paths of the app's server where the host posts callbacks. */
+export const callbackPaths = {
+  "queue.deliver": "/__stackforge/host/queue",
+  "schedule.fire": "/__stackforge/host/schedule",
+} as const;

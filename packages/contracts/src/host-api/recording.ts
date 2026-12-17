@@ -1,0 +1,59 @@
+import { z } from "zod";
+
+import { HostReply } from "./envelope.ts";
+import { SecretName, Timestamp } from "./values.ts";
+
+/*
+ * A recording is a JSON Lines file of fixtures/host-api/: one header line that sets up the
+ * host (what the app declared, which agreements are signed, which tickets are valid, the clock),
+ * then one line per exchange. Any host, the Rust one or the in-memory fake, must replay it and
+ * give the same replies: that is the conformance test of host-api/1.
+ */
+
+export const RecordingHeader = z.strictObject({
+  recording: z.literal("host-api/1"),
+  name: z.string(),
+  description: z.string(),
+  /** The host's clock: every timestamp it writes derives from it, so replays are exact. */
+  now: Timestamp,
+  app: z.strictObject({ id: z.string(), version: z.string() }),
+  resources: z.array(
+    z.strictObject({
+      kind: z.enum(["database", "kv", "blob", "queue", "schedule", "secret"]),
+      name: z.string(),
+      /** A resource that holds data of a domain needs a signed agreement (Trust). */
+      data_domain: z.string().optional(),
+      /** What the app's manifest asks of that domain: `read` makes every write a `permission_denied`. */
+      data_mode: z.enum(["read", "write"]).optional(),
+      /** For a database: the SQL of the bundle's migrations, applied before the first call. */
+      migrations: z.array(z.string()).optional(),
+    }),
+  ),
+  /** Signed agreements of the organisation, by data domain. */
+  agreements: z.array(z.string()).default([]),
+  tickets: z
+    .record(z.string(), z.strictObject({ kind: z.enum(["user", "job"]), id: z.string() }))
+    .default({}),
+  secrets: z.record(SecretName, z.string()).default({}),
+  integrity: z.enum(["official", "community", "modified", "development"]).default("development"),
+});
+export type RecordingHeader = z.infer<typeof RecordingHeader>;
+
+export const RecordingExchange = z.strictObject({
+  /** Kept raw, not as a HostCall: a recording also holds the malformed calls a host must refuse. */
+  call: z.record(z.string(), z.unknown()),
+  reply: HostReply,
+  /** The audit events this call must add, compared on these fields only. */
+  audit: z
+    .array(
+      z.strictObject({
+        op: z.string(),
+        decision: z.enum(["allow", "deny"]),
+        reason: z.string().nullable(),
+        data_domain: z.string().nullable(),
+        actor_id: z.string().nullable(),
+      }),
+    )
+    .default([]),
+});
+export type RecordingExchange = z.infer<typeof RecordingExchange>;
