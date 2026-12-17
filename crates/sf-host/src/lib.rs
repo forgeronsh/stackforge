@@ -31,7 +31,7 @@ pub use clock::Clock;
 pub use database::{Migration, MigrationError};
 pub use instance::{InstanceKey, KeyError, verify_signature};
 pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
-pub use people::{Directory, People, Person, PersonKind};
+pub use people::{Directory, DirectoryReader, People, Person, PersonKind};
 pub use tickets::{
     IssueError, JOB_TICKET_SECONDS, SignedTickets, TicketBook, TicketProblem, USER_TICKET_SECONDS,
 };

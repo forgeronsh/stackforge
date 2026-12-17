@@ -36,6 +36,8 @@ pub const REQUEST_ID_HEADER: &str = "x-stackforge-request-id";
 /// Who the request acts for, as the app's code reads it (`ctx.person`): JSON
 /// `{ kind, id, levels, name?, teams?, locale?, time_zone? }`.
 pub const ACTOR_HEADER: &str = "x-stackforge-actor";
+/// The cookie of a member's session in one app (C10): host-only, never forwarded to the app.
+pub const SESSION_COOKIE: &str = "__Host-sf_session";
 /// The paths of the app's server where only the host posts (C4 callbacks).
 pub const CALLBACK_PREFIX: &str = "/__stackforge/host/";
 
@@ -80,6 +82,61 @@ impl Upstream for PathBuf {
     }
 }
 
+/// What a [`Gate`] decides for one request.
+pub enum Admission {
+    /// The request goes on to the app, for this actor, with this `x-stackforge-actor`.
+    Pass {
+        actor: Actor,
+        header: Option<String>,
+    },
+    /// The gate answers itself: a redirect to sign in, the end of a session handshake.
+    Answer(Response<Body>),
+}
+
+/// Who may reach an app (C10): reads the session cookie and decides before anything of the
+/// app answers, its static assets included. Without a gate, every request acts for
+/// [`Front::actor`].
+pub trait Gate: Send + Sync {
+    fn admit(&self, request: &Request) -> Admission;
+}
+
+/// A site of a server that is not an app (the sign-in of members).
+pub trait Site: Send + Sync {
+    fn answer(&self, request: Request) -> BoxFuture<'_, Response<Body>>;
+}
+
+/// The value of one cookie of a request.
+#[must_use]
+pub fn cookie(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(n, _)| *n == name)
+        .map(|(_, v)| v.to_owned())
+}
+
+/// Removes the cookies the front keeps for itself (`__Host-sf_*`): the app never sees them.
+fn strip_own_cookies(headers: &mut axum::http::HeaderMap) {
+    let kept: Vec<String> = headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .map(str::trim)
+        .filter(|pair| !pair.is_empty() && !pair.starts_with("__Host-sf_"))
+        .map(str::to_owned)
+        .collect();
+    headers.remove(header::COOKIE);
+    if !kept.is_empty()
+        && let Ok(value) = HeaderValue::from_str(&kept.join("; "))
+    {
+        headers.insert(header::COOKIE, value);
+    }
+}
+
 /// What the front door needs.
 pub struct Front {
     /// Where the app's socket comes from.
@@ -91,6 +148,8 @@ pub struct Front {
     /// The `x-stackforge-actor` of each request (the person, their teams and levels), read
     /// at each request so that a reload can change it. `None`: the header is not sent.
     pub actor_header: Option<Box<dyn Fn() -> Option<String> + Send + Sync>>,
+    /// Decides who each request acts for, in place of `actor` and `actor_header`.
+    pub gate: Option<Arc<dyn Gate>>,
     pub tickets: Arc<dyn TicketIssuer>,
     pub on_served: Box<dyn Fn(Served) + Send + Sync>,
     /// The Local Runtime's count of reloads: pages opened in dev reload when it changes.
@@ -108,12 +167,19 @@ pub struct Sites {
     /// to `notes`. `None` takes the first label of any address (`notes.localhost`).
     pub base_domain: Option<String>,
     pub apps: BTreeMap<String, Arc<Front>>,
+    /// Sites that are not apps, by their label (`sign-in`).
+    pub sites: BTreeMap<String, Arc<dyn Site>>,
 }
 
 impl Sites {
     /// The app an address names (the `Host` header, port allowed), if any.
     #[must_use]
     pub fn app_for(&self, host: &str) -> Option<&Arc<Front>> {
+        self.apps.get(self.label(host)?.as_str())
+    }
+
+    /// The first label of an address under the base domain.
+    fn label(&self, host: &str) -> Option<String> {
         let host = host.trim().trim_end_matches('.');
         let host = match host.rsplit_once(':') {
             Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
@@ -128,7 +194,7 @@ impl Sites {
             }
             None => host.split_once('.')?.0,
         };
-        self.apps.get(label)
+        Some(label.to_owned())
     }
 }
 
@@ -146,19 +212,36 @@ async fn route(State(sites): State<Arc<Sites>>, request: Request) -> Response<Bo
         .map(str::to_owned)
         .or_else(|| request.uri().authority().map(|a| a.as_str().to_owned()))
         .unwrap_or_default();
-    match sites.app_for(&host) {
-        Some(front) => handle(State(Arc::clone(front)), request).await,
-        None => status_page(StatusCode::NOT_FOUND, "No app at this address."),
+    let label = sites.label(&host).unwrap_or_default();
+    if let Some(front) = sites.apps.get(&label) {
+        return handle(State(Arc::clone(front)), request).await;
     }
+    if let Some(site) = sites.sites.get(&label) {
+        return site.answer(request).await;
+    }
+    status_page(StatusCode::NOT_FOUND, "No app at this address.")
 }
 
 async fn handle(State(front): State<Arc<Front>>, request: Request) -> Response<Body> {
     let started = Instant::now();
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
+    let admission = if path.starts_with(CALLBACK_PREFIX) {
+        None
+    } else {
+        Some(match &front.gate {
+            Some(gate) => gate.admit(&request),
+            None => Admission::Pass {
+                actor: front.actor.clone(),
+                header: front.actor_header.as_ref().and_then(|header| header()),
+            },
+        })
+    };
     let answer = assets::answer(front.assets.as_deref(), &method, &path, request.headers());
     let (response, asset) = if path.starts_with(CALLBACK_PREFIX) {
         (status_page(StatusCode::NOT_FOUND, "Not found."), false)
+    } else if let Some(Admission::Answer(response)) = admission {
+        (response, false)
     } else if let (Some(reloads), true) = (&front.live_reload, path == live::RELOAD_PATH) {
         (live::events(reloads.clone()), true)
     } else if let assets::Answer::File { path: file, .. } = answer {
@@ -167,8 +250,10 @@ async fn handle(State(front): State<Arc<Front>>, request: Request) -> Response<B
             assets::serve(&file, &path, &method, request.headers(), inject).await,
             true,
         )
+    } else if let Some(Admission::Pass { actor, header }) = admission {
+        (forward(&front, request, actor, header).await, false)
     } else {
-        (forward(&front, request).await, false)
+        (status_page(StatusCode::NOT_FOUND, "Not found."), false)
     };
     (front.on_served)(Served {
         method: method.to_string(),
@@ -197,8 +282,16 @@ fn request_id() -> String {
     format!("req_{hex}")
 }
 
-async fn forward(front: &Front, request: Request) -> Response<Body> {
+async fn forward(
+    front: &Front,
+    request: Request,
+    actor: Actor,
+    actor_header: Option<String>,
+) -> Response<Body> {
     let (mut parts, body) = request.into_parts();
+    if front.gate.is_some() {
+        strip_own_cookies(&mut parts.headers);
+    }
     let names: Vec<HeaderName> = parts
         .headers
         .keys()
@@ -209,7 +302,7 @@ async fn forward(front: &Front, request: Request) -> Response<Body> {
         parts.headers.remove(name);
     }
     // Nobody signed in: the request goes without a ticket, and its calls act for nobody.
-    let ticket = match &front.actor {
+    let ticket = match &actor {
         Actor::None => None,
         actor => {
             let Some(ticket) = front.tickets.issue(actor.clone()) else {
@@ -230,12 +323,7 @@ async fn forward(front: &Front, request: Request) -> Response<Body> {
     if let Ok(r) = HeaderValue::from_str(&request_id()) {
         parts.headers.insert(REQUEST_ID_HEADER, r);
     }
-    if let Some(actor) = front
-        .actor_header
-        .as_ref()
-        .and_then(|header| header())
-        .and_then(|json| HeaderValue::from_str(&json).ok())
-    {
+    if let Some(actor) = actor_header.and_then(|json| HeaderValue::from_str(&json).ok()) {
         parts.headers.insert(ACTOR_HEADER, actor);
     }
     let request = Request::from_parts(parts, body);
@@ -375,6 +463,7 @@ mod tests {
             assets: None,
             actor: Actor::None,
             actor_header: None,
+            gate: None,
             tickets: Arc::new(NoTickets),
             on_served: Box::new(|_| {}),
             live_reload: None,
@@ -385,7 +474,24 @@ mod tests {
         Sites {
             base_domain: base.map(str::to_owned),
             apps: BTreeMap::from([("notes".to_owned(), front()), ("tasks".to_owned(), front())]),
+            sites: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn reads_a_cookie_and_keeps_its_own_from_the_app() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.append(
+            header::COOKIE,
+            HeaderValue::from_static("a=1; __Host-sf_session=t0k"),
+        );
+        headers.append(header::COOKIE, HeaderValue::from_static("b=2"));
+        assert_eq!(cookie(&headers, SESSION_COOKIE).as_deref(), Some("t0k"));
+        assert_eq!(cookie(&headers, "b").as_deref(), Some("2"));
+        assert_eq!(cookie(&headers, "c"), None);
+        strip_own_cookies(&mut headers);
+        let left: Vec<_> = headers.get_all(header::COOKIE).iter().collect();
+        assert_eq!(left, vec![HeaderValue::from_static("a=1; b=2")]);
     }
 
     #[test]
