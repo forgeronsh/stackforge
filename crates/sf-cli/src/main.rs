@@ -17,6 +17,7 @@ mod pipeline;
 mod project;
 mod runtime;
 mod sandbox;
+mod serve;
 mod template;
 
 use std::process::ExitCode;
@@ -39,6 +40,7 @@ fn main() -> ExitCode {
         Command::Create(args) => create::run(&term, &args, cli.yes),
         Command::Dev(args) => dev::run(&term, &args, cli.verbose),
         Command::Build(args) => build::run(&term, &args),
+        Command::Serve(args) => serve::run(&term, &args),
         Command::Audit(AuditCommand::Export(args)) => audit::export(&term, &args),
         Command::Audit(AuditCommand::Verify(args)) => audit::verify(&term, &args),
         Command::Login(args) => identity::login(&term, &args),

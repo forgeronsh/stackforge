@@ -48,6 +48,8 @@ pub enum Command {
     Dev(DevArgs),
     /// Build a .sfb bundle, not sealed
     Build(BuildArgs),
+    /// Run an Organization on this computer: several apps, members who sign in
+    Serve(ServeArgs),
     /// Export the audit log, or check an export offline
     #[command(subcommand)]
     Audit(AuditCommand),
@@ -170,6 +172,33 @@ pub struct DevArgs {
     /// Act as a person of .stackforge/people.json, with the levels of their teams
     #[arg(long = "as", value_name = "PERSON")]
     pub as_person: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct ServeArgs {
+    /// The project folders of the apps, each at `<app>.<domain>`: catalog/notes catalog/admin
+    #[arg(required = true, value_name = "APP_DIR")]
+    pub apps: Vec<PathBuf>,
+
+    /// The address of the first admin, put in the admin team on the first start
+    #[arg(long, value_name = "EMAIL")]
+    pub admin: String,
+
+    /// The name of the Organization, in its pages and mails
+    #[arg(long, default_value = "My Organization")]
+    pub name: String,
+
+    /// The port of the front door (0 picks a free one)
+    #[arg(long, short, default_value_t = 4500)]
+    pub port: u16,
+
+    /// The domain the apps answer under; browsers send every `*.localhost` to this computer
+    #[arg(long, default_value = "localhost")]
+    pub domain: String,
+
+    /// Where the members, the apps' data and the mail are kept (default: .stackforge/serve)
+    #[arg(long, value_name = "DIR")]
+    pub state: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]

@@ -97,6 +97,8 @@ impl AppInfo {
 pub struct SentMail {
     pub to: String,
     pub subject: String,
+    /// Its text: sign-in codes and invitation links, which a local server shows in its log.
+    pub text: String,
     pub path: Option<PathBuf>,
 }
 
@@ -366,6 +368,7 @@ impl Org {
         (self.on_mail)(SentMail {
             to: to.to_owned(),
             subject: subject.to_owned(),
+            text: text.to_owned(),
             path: mail.path,
         });
     }
