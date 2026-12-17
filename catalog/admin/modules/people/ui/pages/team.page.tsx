@@ -1,0 +1,89 @@
+// One team: its people (add, take out). The role the team gets in each app is given on the
+// app's page (Apps, Access), where the app's roles are.
+import { Button, Card, CardContent, CardHeader, CardTitle, SelectMenu } from "@forgeron/ui";
+import { page } from "@stackforge/sdk";
+import { Link, useAction, useParams, useQuery } from "@stackforge/sdk/pages";
+import { useState } from "react";
+
+import { Loading, Shell, failure } from "../../../../shared/ui/shell.tsx";
+import type { setTeamMember } from "../../actions/set-team-member.action.ts";
+import type { listMembers } from "../../queries/list-members.query.ts";
+import type { listTeams } from "../../queries/list-teams.query.ts";
+
+function Team() {
+  const { id } = useParams<{ id: string }>();
+  const teams = useQuery<typeof listTeams>("people.teams", {});
+  const members = useQuery<typeof listMembers>("people.members", {});
+  const member = useAction<typeof setTeamMember>("people.setTeamMember");
+  const [adding, setAdding] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const team = teams.data?.teams.find((t) => t.id === id);
+  const people = members.data?.people ?? [];
+  const inTeam = people.filter((p) => team?.people.includes(p.id));
+  const others = people.filter((p) => !team?.people.includes(p.id) && !p.disabled);
+  const report = (e: unknown) => setError(failure(e));
+  return (
+    <Shell title={team?.name ?? id}>
+      <Loading error={teams.error} loading={teams.loading && !teams.data} />
+      {error ? <p className="ad-error">{error}</p> : null}
+      <div className="ad-stack">
+        <Card>
+          <CardHeader>
+            <CardTitle>People</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {inTeam.length === 0 ? <p className="ad-cell-dim">Nobody yet.</p> : null}
+            {inTeam.map((p) => (
+              <div key={p.id} className="ad-inline" style={{ justifyContent: "space-between" }}>
+                <span>
+                  {p.name ?? p.email} <span className="ad-cell-dim">{p.email}</span>
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={member.pending}
+                  onClick={() =>
+                    void member.run({ team: id, person: p.id, member: false }).catch(report)
+                  }
+                >
+                  Take out
+                </Button>
+              </div>
+            ))}
+            <div className="ad-inline" style={{ marginTop: 12 }}>
+              <SelectMenu
+                label="Add a person"
+                placeholder="Add a person"
+                options={others.map((p) => ({ value: p.id, label: p.name ?? p.email }))}
+                value={adding}
+                onChange={setAdding}
+              />
+              <Button
+                size="sm"
+                disabled={adding === null || member.pending}
+                onClick={() =>
+                  adding &&
+                  void member
+                    .run({ team: id, person: adding, member: true })
+                    .then(() => setAdding(null))
+                    .catch(report)
+                }
+              >
+                Add
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+        <p className="ad-cell-dim">
+          Give this team a role in an app from <Link to="/apps">Apps</Link>, on the app's Access
+          tab.
+        </p>
+      </div>
+    </Shell>
+  );
+}
+
+export const teamPage = page(
+  { name: "team", path: "/teams/:id", title: "Team", access: "read" },
+  Team,
+);

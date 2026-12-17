@@ -1,0 +1,35 @@
+// Administration: the system app of every Organization, sealed by Forgeron with the system
+// permissions no other app can get. Members and teams, which role of each app a team gets, the
+// versions of the apps (approve what a version asks for, decline, roll back), and the audit of
+// every app. The server checks the rights of the admin who acts too: a member who opens it with
+// fewer rights sees less and is refused the rest. Read without running it; the version is the
+// one of package.json.
+import { app } from "@stackforge/sdk";
+
+export default app({
+  id: "forgeron.admin",
+  name: "Administration",
+  summary:
+    "Invite members, make teams, give them roles in each app, approve versions, read the audit.",
+  modules: ["people", "apps", "audit"],
+  interfaces: ["web", "api"],
+  // No profile: only the admin team, which gets every level of every app, opens it.
+  permissions: {
+    "system.members.manage": {
+      level: "system",
+      why: "Invite people, turn them off, and make the teams they belong to.",
+    },
+    "system.roles.manage": {
+      level: "system",
+      why: "Give each team a role in each app of the Organization.",
+    },
+    "system.apps.manage": {
+      level: "system",
+      why: "Approve a version that asks for more, decline it, or roll an app back.",
+    },
+    "system.audit.read": {
+      level: "system",
+      why: "Show the audit log of every app, by member and by app.",
+    },
+  },
+});
