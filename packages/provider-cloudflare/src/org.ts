@@ -22,7 +22,16 @@ import {
   type Update,
 } from "@stackforge/host-core/install";
 
-import type { AppHostObject, HostBindings, RestorePoint } from "./hosts.ts";
+import {
+  BACKUP_DAYS,
+  backupKey,
+  nextBackupAt,
+  openBackup,
+  sealBackup,
+  type BackupStore,
+} from "./backup.ts";
+import { dumpTables, loadTables, type TableDump } from "./dump.ts";
+import type { AppData, AppHostObject, HostBindings, RestorePoint } from "./hosts.ts";
 import {
   ALGORITHMS,
   fromBase64Url,
@@ -218,8 +227,53 @@ export type InstallResult =
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
-export class OrgHostObject extends DurableObject<HostBindings> {
-  constructor(ctx: DurableObjectState, env: HostBindings) {
+/** The bindings of an Org Host: the hosts', and the secret its backups are sealed under. */
+export interface OrgBindings extends HostBindings {
+  /** 32 random bytes or more, base64: each Organization's key is derived from it (HKDF). */
+  SF_BACKUP_KEY?: string;
+}
+
+/**
+ * What a backup keeps of the Organization: the directory, its apps and their versions; never a
+ * session, a code nor a ceremony in progress, which a restore must not bring back to life.
+ */
+const DIRECTORY = new Set([
+  "person",
+  "team",
+  "team_member",
+  "team_grant",
+  "app_access",
+  "invitation",
+  "sf_app",
+  "sf_passkey",
+  "sf_org_config",
+  "sf_install",
+  "sf_install_history",
+  "sf_app_code",
+]);
+const backedUp = (table: string) => DIRECTORY.has(table);
+/** A restore keeps the install history as it is: like the audit, it is never rewound. */
+const restored = (table: string) => DIRECTORY.has(table) && table !== "sf_install_history";
+
+/** One backup, as sealed. */
+interface OrganizationBackup {
+  format: "stackforge-backup/1";
+  org: string;
+  at: string;
+  directory: TableDump;
+  apps: Record<string, AppData>;
+}
+
+/** When the key of a backup says it was taken (see backupKey); NaN for another key. */
+const takenAt = (key: string) =>
+  Date.parse(
+    (key.split("/").pop() ?? "")
+      .replace(/\.sfb$/, "")
+      .replace(/T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z$/, "T$1:$2:$3.$4Z"),
+  );
+
+export class OrgHostObject extends DurableObject<OrgBindings> {
+  constructor(ctx: DurableObjectState, env: OrgBindings) {
     super(ctx, env);
     for (const statement of SCHEMA) ctx.storage.sql.exec(statement);
     for (const team of BUILT_IN_TEAMS) {
@@ -730,12 +784,152 @@ export class OrgHostObject extends DurableObject<HostBindings> {
   }
   // --- installing versions (C7): the same rules as sf-install ---
 
-  /** Who the Organization is and what it trusts. */
-  configureOrganization(config: OrganizationConfig): void {
+  /** Who the Organization is and what it trusts; its nightly backup is planned from then. */
+  async configureOrganization(config: OrganizationConfig): Promise<void> {
     this.ctx.storage.sql.exec(
       "INSERT OR REPLACE INTO sf_org_config (k, v) VALUES ('organization', ?)",
       JSON.stringify(config),
     );
+    if (this.backupStore() !== null && (await this.ctx.storage.getAlarm()) === null)
+      await this.ctx.storage.setAlarm(nextBackupAt(config.handle, Date.now()));
+  }
+
+  // --- backups, restore and deletion (P2-18) ---
+
+  /**
+   * Where the backups go. The platform worker's subclass says (an R2 bucket on Cloudflare);
+   * without one, the Organization has no backup.
+   */
+  protected backupStore(): BackupStore | null {
+    return null;
+  }
+
+  #backups(): { store: BackupStore; secret: string; org: string } {
+    const store = this.backupStore();
+    const secret = this.env.SF_BACKUP_KEY;
+    if (store === null || secret === undefined)
+      throw new Error("Backups are not set up on this platform.");
+    return { store, secret, org: this.#organization().handle };
+  }
+
+  /** The apps that have a host: installed once, whatever their state now. */
+  #hostedApps(): string[] {
+    return this.#rows("SELECT app FROM sf_install UNION SELECT app FROM sf_app ORDER BY 1").map(
+      ([app]) => String(app),
+    );
+  }
+
+  #appHost(org: string, app: string): DurableObjectStub<AppHostObject> {
+    return this.env.SF_APP_HOST.get(this.env.SF_APP_HOST.idFromName(`${org}/${app}`));
+  }
+
+  /**
+   * Takes a backup now: the directory, then each app's data, sealed under this Organization's
+   * key. Backups older than 30 days are deleted. Returns the new backup's key.
+   */
+  async backup(): Promise<{ key: string; apps: number }> {
+    const { store, secret, org } = this.#backups();
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const now = Date.now();
+      const apps: Record<string, AppData> = {};
+      for (const app of this.#rows("SELECT app FROM sf_install").map(([a]) => String(a)))
+        apps[app] = await this.#appHost(org, app).exportData();
+      const backup: OrganizationBackup = {
+        format: "stackforge-backup/1",
+        org,
+        at: new Date(now).toISOString(),
+        directory: dumpTables(this.ctx.storage, backedUp),
+        apps,
+      };
+      const key = backupKey(org, now);
+      await store.put(key, await sealBackup(secret, org, backup));
+      const old = (await store.list(`${org}/`)).filter(
+        (k) => k !== key && now - takenAt(k) > BACKUP_DAYS * 86_400_000,
+      );
+      if (old.length > 0) await store.delete(old);
+      return { key, apps: Object.keys(apps).length };
+    });
+  }
+
+  /** The keys of this Organization's backups, oldest first. */
+  async listBackups(): Promise<string[]> {
+    const { store, org } = this.#backups();
+    return store.list(`${org}/`);
+  }
+
+  /**
+   * Puts the Organization back as a backup holds it: its people, teams, grants, apps and each
+   * app's data and version. Every session ends (people sign in again); the audit and the
+   * install history are kept as they are. An app installed since the backup is erased.
+   */
+  async restoreBackup(
+    key: string,
+  ): Promise<{ ok: true; apps: number } | { ok: false; reason: "unknown_backup" }> {
+    const { store, secret, org } = this.#backups();
+    // Another Organization's backup is not found here, whatever its key.
+    const bytes = key.startsWith(`${org}/`) ? await store.get(key) : null;
+    const backup = bytes === null ? null : await this.#unseal(secret, org, bytes);
+    if (backup === null) return { ok: false, reason: "unknown_backup" };
+    return this.ctx.blockConcurrencyWhile(async () => {
+      for (const app of this.#hostedApps())
+        if (!(app in backup.apps)) await this.#appHost(org, app).destroy();
+      for (const [app, data] of Object.entries(backup.apps))
+        await this.#appHost(org, app).importData(data);
+      loadTables(this.ctx.storage, backup.directory, restored);
+      for (const table of ["app_session", "handshake_code", "org_session", "sf_challenge"])
+        this.ctx.storage.sql.exec(`DELETE FROM ${table}`);
+      return { ok: true, apps: Object.keys(backup.apps).length };
+    });
+  }
+
+  async #unseal(
+    secret: string,
+    org: string,
+    bytes: Uint8Array<ArrayBuffer>,
+  ): Promise<OrganizationBackup | null> {
+    try {
+      const backup = (await openBackup(secret, org, bytes)) as OrganizationBackup;
+      return backup.format === "stackforge-backup/1" && backup.org === org ? backup : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Deletes the Organization for good: every app's host and databases, every backup, then this
+   * object's own storage. Nothing of it is left to restore.
+   */
+  async destroy(): Promise<void> {
+    const handle = this.#rows("SELECT v FROM sf_org_config WHERE k = 'organization'")[0];
+    const org = handle ? (JSON.parse(String(handle[0])) as OrganizationConfig).handle : null;
+    await this.ctx.blockConcurrencyWhile(async () => {
+      if (org !== null) {
+        for (const app of this.#hostedApps()) await this.#appHost(org, app).destroy();
+        const store = this.backupStore();
+        if (store !== null) {
+          const keys = await store.list(`${org}/`);
+          if (keys.length > 0) await store.delete(keys);
+        }
+      }
+      await this.ctx.storage.deleteAlarm();
+      await this.ctx.storage.deleteAll();
+      // An address that still reaches this object finds an empty Organization, not an error.
+      for (const statement of SCHEMA) this.ctx.storage.sql.exec(statement);
+    });
+  }
+
+  /** The nightly backup; on failure, another try in an hour. */
+  override async alarm(): Promise<void> {
+    let next: number;
+    try {
+      const { org } = this.#backups();
+      await this.backup();
+      next = nextBackupAt(org, Date.now());
+    } catch (error) {
+      console.error("backup failed", error instanceof Error ? error.message : error);
+      next = Date.now() + 3_600_000;
+    }
+    await this.ctx.storage.setAlarm(next);
   }
 
   #organization(): OrganizationConfig {
@@ -829,8 +1023,7 @@ export class OrgHostObject extends DurableObject<HostBindings> {
 
   /** The App Host of one app, as the installer drives it. */
   #runtime(org: string, app: string): InstallRuntime {
-    const host = (): DurableObjectStub<AppHostObject> =>
-      this.env.SF_APP_HOST.get(this.env.SF_APP_HOST.idFromName(`${org}/${app}`));
+    const host = () => this.#appHost(org, app);
     const databases = (release: Release) =>
       release.resources.filter((r) => r.kind === "database").map((r) => r.name);
     return {
