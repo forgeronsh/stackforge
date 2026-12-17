@@ -9,8 +9,10 @@
  */
 import {
   LABEL,
+  NO_STORE,
   ORG_COOKIE,
   cookie,
+  html,
   json,
   redirect,
   safeReturn,
@@ -29,7 +31,6 @@ import {
   signedOutPage,
   signInPage,
   type Continue,
-  type Rendered,
 } from "./sign-in-page.ts";
 
 /** What the sign-in needs of the front door. */
@@ -42,31 +43,6 @@ export interface SignInDoor {
 }
 
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}$/;
-
-const NO_STORE = { "cache-control": "no-store" };
-
-function html({ status, html: body }: Rendered, nonce: string, headers: HeadersInit = {}) {
-  return new Response(body, {
-    status,
-    headers: {
-      ...NO_STORE,
-      "content-type": "text/html; charset=utf-8",
-      "content-security-policy": [
-        "default-src 'none'",
-        `script-src 'nonce-${nonce}'`,
-        `style-src 'nonce-${nonce}'`,
-        "connect-src 'self'",
-        "form-action 'self'",
-        "frame-ancestors 'none'",
-        "base-uri 'none'",
-      ].join("; "),
-      "x-frame-options": "DENY",
-      "x-content-type-options": "nosniff",
-      "referrer-policy": "no-referrer",
-      ...headers,
-    },
-  });
-}
 
 const orgCookie = (token: string, expires: number) =>
   `${ORG_COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${Math.max(

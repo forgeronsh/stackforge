@@ -17,6 +17,7 @@ import {
 } from "../src/hosts.ts";
 
 import type { PlatformMail } from "../src/http.ts";
+import type { AccountsObject } from "../src/accounts.ts";
 import type { OrgHostObject, ResolvedPerson } from "../src/org.ts";
 
 /** The mails the platform sent, for the tests to read (`/__test/mail`). */
@@ -26,15 +27,21 @@ const served: (string | null)[] = [];
 
 export { DatabaseObject, HostCapability } from "../src/hosts.ts";
 export { OrgHostObject } from "../src/org.ts";
+export { AccountsObject } from "../src/accounts.ts";
 
 interface Env extends HostBindings {
   SF_ORG_HOST: DurableObjectNamespace<OrgHostObject>;
+  /** Only where a test runs the developer accounts. */
+  SF_ACCOUNTS?: DurableObjectNamespace<AccountsObject>;
   APP: string;
   LOADER: Parameters<typeof loadedCode>[0];
 }
 
 const codeOf = (env: Env): AppCode =>
   loadedCode(env.LOADER, "app@test", async () => JSON.parse(env.APP));
+
+const accountsOf = (ns: Env["SF_ACCOUNTS"]) =>
+  ns === undefined ? {} : { accounts: () => ns.get(ns.idFromName("accounts")) };
 
 export class AppHostObject extends BaseAppHost {
   protected override appCode(): AppCode {
@@ -54,6 +61,7 @@ export default {
       return frontDoor(new Request(address, request), {
         domain: "forgeron.test",
         orgHost: (org) => env.SF_ORG_HOST.get(env.SF_ORG_HOST.idFromName(org)),
+        ...accountsOf(env.SF_ACCOUNTS),
         appHost: (name) => env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(name)),
         // Every version runs the bundled test app; the digest says which one the Org Host chose.
         code: (_org, _app, digest) => {

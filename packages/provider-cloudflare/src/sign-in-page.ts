@@ -4,7 +4,7 @@
  * page is served with a strict Content Security Policy: its one script and style carry a nonce.
  */
 
-const escape = (text: string): string =>
+export const escape = (text: string): string =>
   text.replace(
     /[&<>"']/g,
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c,
@@ -87,7 +87,13 @@ document.getElementById("passkey-add")?.addEventListener("click", async () => {
 });
 `;
 
-function page(title: string, body: string, go: Continue | null, nonce: string): string {
+export function page(
+  title: string,
+  body: string,
+  go: Continue | null,
+  nonce: string,
+  script: string = SCRIPT,
+): string {
   const data =
     go === null
       ? "{}"
@@ -99,7 +105,7 @@ function page(title: string, body: string, go: Continue | null, nonce: string): 
 <title>${escape(title)}</title><style nonce="${nonce}">${STYLE}</style></head>
 <body><main>${body}</main>
 <script type="application/json" id="continue">${data}</script>
-<script nonce="${nonce}">${SCRIPT}</script></body></html>`;
+<script nonce="${nonce}">${script}</script></body></html>`;
 }
 
 export interface Rendered {
