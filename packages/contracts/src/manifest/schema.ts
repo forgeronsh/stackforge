@@ -1,0 +1,338 @@
+import { z } from "zod";
+
+import { DigestSchema, OwnedIdSchema, SemverSchema, TextSchema } from "../common.ts";
+
+// C2, `stackforge.manifest/4`: what an app exposes and asks for. The build writes it with every
+// default resolved, so a reader never applies one: every collection is present, empty or not.
+//
+// D4 (hybrid): everything but `schemas` is structure that sf-analyze reads from the source
+// without running it (names, access, resources, permissions). `schemas` holds the JSON Schemas
+// that come from running the Zod definitions; the rest of the manifest points at them by id.
+// Forgeron Cloud can therefore review a signed bundle without executing it.
+
+export const MANIFEST_FORMAT = "stackforge.manifest/4";
+
+export const BUILT_IN_ACCESS_LEVELS = ["read", "write", "delete", "admin"] as const;
+export const INTERFACES = ["web", "api", "mcp", "cli"] as const;
+export const MESSAGE_CHANNELS = ["in-app", "email", "sms", "chat"] as const;
+
+/** Paths of an app's pages that belong to the runtime. */
+export const RESERVED_PAGE_PATHS = ["/api", "/mcp", "/cli", "/_sf"] as const;
+
+const NameSchema = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
+
+/** A built-in access level or one the app declares in `access.levels`. */
+export const AccessLevelSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]{0,39}$/)
+  .meta({ id: "AccessLevel" });
+
+/** `module.verb` or `module.group.verb`: `deal.create`, `deal.stage.move`. */
+export const ActionNameSchema = z
+  .string()
+  .regex(/^[a-z][a-zA-Z0-9-]*(\.[a-z][a-zA-Z0-9-]*){1,2}$/)
+  .meta({ id: "ActionName" });
+
+/** `subject.pastVerb`: `deal.moved`. */
+export const EventNameSchema = z
+  .string()
+  .regex(/^[a-z][a-zA-Z0-9]*\.[a-z][a-zA-Z0-9]*$/)
+  .meta({ id: "EventName" });
+
+/** The id of an entry of `schemas`: `deal.create.input`, `Deal`. */
+export const SchemaRefSchema = z
+  .string()
+  .regex(/^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*$/)
+  .meta({ id: "SchemaRef", description: "The id of an entry of the manifest's schemas" });
+
+/** Dotted lowercase: `email.send`, `network.fetch`, `feature.ai-early-agents`. */
+export const PermissionIdSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+$/)
+  .meta({ id: "PermissionId" });
+
+const SecretNameSchema = z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/);
+const ChannelNameSchema = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
+const InterfaceSchema = z.enum(INTERFACES);
+
+export const AppInfoSchema = z
+  .strictObject({
+    id: OwnedIdSchema,
+    version: SemverSchema,
+    /** The name people see. */
+    name: z.string().min(1).max(60),
+    /** One sentence for the people who use the app, with no technical term. */
+    summary: TextSchema.optional(),
+    /** For admins: what the app does and why it needs what it asks for. */
+    description: TextSchema.optional(),
+    /** The icon, a path of the bundle under assets/. */
+    icon: z.string().optional(),
+  })
+  .meta({ id: "AppInfo" });
+
+export const ModuleSchema = z
+  .strictObject({ description: TextSchema.optional() })
+  .meta({ id: "Module" });
+
+export const ActionSchema = z
+  .strictObject({
+    module: NameSchema,
+    description: TextSchema,
+    /** read: served on GET, never changes data. write: POST, and the framework asks for tests. */
+    effect: z.enum(["read", "write"]),
+    access: AccessLevelSchema,
+    input: SchemaRefSchema,
+    output: SchemaRefSchema.optional(),
+    /** Ask the person to confirm before it runs (web, CLI, MCP clients that can). */
+    confirm: z.boolean(),
+    interfaces: z.array(InterfaceSchema),
+    /** Positional arguments of the CLI, in order, by input field name. */
+    cliArgs: z.array(z.string().min(1)),
+    rateLimit: z
+      .strictObject({
+        per: z.enum(["person", "app"]),
+        max: z.int().positive(),
+        /** A duration: 1m, 1h, 1d. */
+        window: z.string().regex(/^[1-9][0-9]*[smhd]$/),
+      })
+      .optional(),
+    /** Events this action may emit. */
+    emits: z.array(EventNameSchema),
+  })
+  .meta({ id: "Action" });
+
+export const PageSchema = z
+  .strictObject({
+    module: NameSchema,
+    title: z.string().min(1).max(80),
+    path: z.string().regex(/^\/[A-Za-z0-9._~:@/-]*$/),
+    access: AccessLevelSchema,
+    params: SchemaRefSchema.optional(),
+  })
+  .meta({ id: "Page" });
+
+export const TableSchema = z
+  .strictObject({
+    module: NameSchema,
+    description: TextSchema.optional(),
+    /** The schema of a row. */
+    row: SchemaRefSchema,
+  })
+  .meta({ id: "Table" });
+
+export const JobSchema = z
+  .strictObject({
+    module: NameSchema,
+    /** Five-field cron. */
+    cron: z.string().regex(/^(\S+\s+){4}\S+$/),
+    timezone: z.string().min(1).max(64),
+    description: TextSchema.optional(),
+  })
+  .meta({ id: "Job" });
+
+export const EventsSchema = z
+  .strictObject({
+    /** Events the app publishes, with the schema of their payload. */
+    emits: z.record(
+      EventNameSchema,
+      z.strictObject({ payload: SchemaRefSchema, description: TextSchema.optional() }),
+    ),
+    /** Handlers: sync runs inside the action that emitted, queue after it succeeded. */
+    handlers: z.record(
+      NameSchema,
+      z.strictObject({
+        module: NameSchema,
+        event: EventNameSchema,
+        /** Another app, when the event comes through a bridge. */
+        from: OwnedIdSchema.optional(),
+        mode: z.enum(["sync", "queue"]),
+      }),
+    ),
+  })
+  .meta({ id: "Events" });
+
+/** A message the app sends to people, on one or more channels. */
+export const MessageSchema = z
+  .strictObject({
+    description: TextSchema.optional(),
+    channels: z.array(z.enum(MESSAGE_CHANNELS)).min(1),
+    payload: SchemaRefSchema,
+  })
+  .meta({ id: "Message" });
+
+export const RealtimeChannelSchema = z
+  .strictObject({
+    /** Who may listen. */
+    access: AccessLevelSchema,
+    /** Who may send from a page; absent: only the app's actions publish. */
+    send: AccessLevelSchema.optional(),
+    presence: z.boolean(),
+    /** An action that decides, for one instance (`note:<id>`), whether the caller may join. */
+    authorize: ActionNameSchema.optional(),
+  })
+  .meta({ id: "RealtimeChannel" });
+
+export const AccessSchema = z
+  .strictObject({
+    /** Levels of the app's own, besides read, write, delete and admin. */
+    levels: z.record(
+      AccessLevelSchema,
+      z.strictObject({ label: z.string().min(1).max(60), description: TextSchema.optional() }),
+    ),
+    /**
+     * Profiles the app suggests to the workspace: named sets of levels. `default` marks the one
+     * everyone gets when the app is installed. The workspace decides who has which.
+     */
+    profiles: z.record(
+      NameSchema,
+      z.strictObject({
+        label: z.string().min(1).max(60),
+        grants: z.array(AccessLevelSchema).min(1),
+        default: z.boolean(),
+      }),
+    ),
+  })
+  .meta({ id: "Access" });
+
+const Why = { why: TextSchema.optional() };
+
+/** The app's own resources. Declaring one is asking for it; all are standard. */
+export const ResourcesSchema = z
+  .strictObject({
+    database: z.strictObject(Why).optional(),
+    kv: z.strictObject(Why).optional(),
+    blob: z
+      .strictObject({
+        ...Why,
+        /** Largest file, like 25MB. */
+        maxSize: z.string().regex(/^[1-9][0-9]*(KB|MB|GB)$/),
+        /** Accepted media types, `image/*` allowed. */
+        types: z.array(z.string().min(1)).min(1),
+      })
+      .optional(),
+    queue: z.strictObject(Why).optional(),
+    /**
+     * Named timers the app sets itself (`schedule.at` on "reminders"). Fixed crons are `jobs`.
+     * The host refuses a timer whose name is not declared.
+     */
+    schedules: z.record(NameSchema, z.strictObject(Why)),
+    /** Secrets the workspace admin sets for the app, by name. */
+    secrets: z.record(SecretNameSchema, z.strictObject(Why)),
+    /** Secrets each person gives the app (their own API key). */
+    personSecrets: z.record(
+      SecretNameSchema,
+      z.strictObject({
+        label: z.string().min(1).max(60),
+        help: TextSchema.optional(),
+        why: TextSchema,
+        /** What the value is (`odoo.api-key`), so a saved secret of the same kind is offered. */
+        kind: z
+          .string()
+          .regex(/^[a-z][a-z0-9]*(\.[a-z0-9][a-z0-9-]*)*$/)
+          .max(60)
+          .optional(),
+      }),
+    ),
+    realtime: z.record(ChannelNameSchema, RealtimeChannelSchema),
+  })
+  .meta({ id: "Resources" });
+
+export const PermissionRequestSchema = z
+  .strictObject({
+    /** Repeats the catalog's level, so the signed manifest reads on its own. */
+    level: z.enum(["standard", "sensitive", "system"]),
+    /** Shown to the admin. Required for sensitive and system. */
+    why: TextSchema.optional(),
+    /** What the permission reaches: hosts for network.fetch (`api.stripe.com`, `*.stripe.com`). */
+    targets: z.array(z.string().min(1).max(253)).optional(),
+  })
+  .meta({ id: "PermissionRequest" });
+
+/** An outside account reached on behalf of people (Google Workspace, Microsoft 365). */
+export const ConnectorSchema = z
+  .strictObject({
+    type: z.string().regex(/^[a-z][a-z0-9-]*$/),
+    mode: z.enum(["delegated", "application"]),
+    scopes: z.array(z.string().min(1)).min(1),
+    why: TextSchema,
+  })
+  .meta({ id: "Connector" });
+
+/**
+ * Access to a data domain an organization signed (`edicia.police`): the app is installed
+ * waiting until an owner of the domain approves it with their passkey, in the workspace.
+ */
+export const DataAccessSchema = z
+  .strictObject({
+    domain: OwnedIdSchema,
+    mode: z.enum(["read", "write"]),
+    fields: z.array(z.string().min(1).max(120)).min(1),
+    why: TextSchema,
+  })
+  .meta({ id: "DataAccess" });
+
+/**
+ * Bridges, versioned contracts between apps. The hash of an operation is the sha256 of the
+ * canonical JSON of its input and output schemas and its major version; a consumer records the
+ * hash it was built against, and the deploy plan refuses a release that breaks a consumer.
+ */
+export const BridgesSchema = z
+  .strictObject({
+    provides: z.record(
+      NameSchema,
+      z.strictObject({
+        action: ActionNameSchema,
+        version: SemverSchema,
+        hash: DigestSchema,
+        description: TextSchema.optional(),
+      }),
+    ),
+    consumes: z.record(
+      NameSchema,
+      z.strictObject({
+        app: OwnedIdSchema,
+        operation: NameSchema,
+        /** The major version consumed. */
+        major: z.int().min(0),
+        hash: DigestSchema,
+      }),
+    ),
+  })
+  .meta({ id: "Bridges" });
+
+/** A JSON Schema (draft 2020-12), as Zod 4 writes it. */
+const JsonSchemaObjectSchema = z.record(z.string(), z.unknown()).meta({ id: "JsonSchemaObject" });
+
+export const ManifestShapeSchema = z
+  .strictObject({
+    format: z.literal(MANIFEST_FORMAT),
+    app: AppInfoSchema,
+    /** Which ways in the app offers; an action lists the ones it uses among these. */
+    interfaces: z.strictObject({
+      web: z.boolean(),
+      api: z.boolean(),
+      mcp: z.boolean(),
+      cli: z.boolean(),
+    }),
+    modules: z.record(NameSchema, ModuleSchema),
+    access: AccessSchema,
+    actions: z.record(ActionNameSchema, ActionSchema),
+    pages: z.record(NameSchema, PageSchema),
+    tables: z.record(NameSchema, TableSchema),
+    jobs: z.record(NameSchema, JobSchema),
+    events: EventsSchema,
+    messages: z.record(NameSchema, MessageSchema),
+    resources: ResourcesSchema,
+    permissions: z.record(PermissionIdSchema, PermissionRequestSchema),
+    connectors: z.record(NameSchema, ConnectorSchema),
+    data: z.array(DataAccessSchema),
+    bridges: BridgesSchema,
+    /** The executed part (D4): JSON Schemas from the app's Zod definitions, by id. */
+    schemas: z.record(SchemaRefSchema, JsonSchemaObjectSchema),
+  })
+  .meta({ id: "Manifest", description: "manifest.json, stackforge.manifest/4" });
+
+export type Manifest = z.infer<typeof ManifestShapeSchema>;
+export type Action = z.infer<typeof ActionSchema>;
+export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
+export type DataAccess = z.infer<typeof DataAccessSchema>;
