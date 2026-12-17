@@ -146,6 +146,9 @@ describe("the real engine", () => {
       emits: ["task.created"],
     });
     expect(manifest.tables["tasks"]?.row).toBe("Task");
+    expect(manifest.schemas["Task"]).toMatchObject({
+      properties: { createdAt: { type: "string", format: "date-time" } },
+    });
     expect(manifest.events.emits["task.created"]?.payload).toBe("task.created.payload");
     expect(Object.keys(manifest.schemas).sort()).toEqual([
       "Task",
@@ -243,6 +246,33 @@ describe("the real engine", () => {
       code: "SF3005",
       location: { path: "modules/tasks/queries/list-tasks.query.ts", line: 1 },
     });
+  });
+
+  it("refuses an import that does not resolve (SF3005) instead of leaving it external", async () => {
+    const root = project();
+    const { hello, request } = start(root);
+    await hello();
+    const file = join(root, "modules/tasks/queries/list-tasks.query.ts");
+    writeFileSync(file, `import { nothing } from "no-such-package";\nexport const x = nothing;\n`);
+    const load = await request("load", { entry: "app.ts", skeleton: skeleton() });
+    expect(load.reply).toMatchObject({ type: "error", error: { kind: "failed" } });
+    expect(JSON.stringify(load.reply)).toContain("SF3005");
+    expect(JSON.stringify(load.reply)).toContain("no-such-package");
+  });
+
+  it("refuses a schema with no JSON form (SF3006)", async () => {
+    const root = project();
+    const { hello, request } = start(root);
+    await hello();
+    const file = join(root, "modules/tasks/events/task-created.event.ts");
+    writeFileSync(
+      file,
+      `import { event, z } from "@stackforge/sdk";\nexport const taskCreated = event({ name: "task.created", payload: z.object({ id: z.bigint() }) });\n`,
+    );
+    const load = await request("load", { entry: "app.ts", skeleton: skeleton() });
+    const codes = load.events.map((e) => JSON.stringify(e));
+    expect(codes.join()).toContain("SF3006");
+    expect(codes.join()).toContain("bigint has no JSON form");
   });
 
   it("sees a changed file after invalidate", async () => {

@@ -29,7 +29,7 @@ export class BundleError extends Error {
 
 /** One ES module with every import inlined (no code splitting): what the runtime loads. */
 export async function bundleOnce(options: BundleOptions): Promise<void> {
-  const warnings: string[] = [];
+  const unresolved: Diagnostic[] = [];
   let build;
   try {
     build = await rolldown({
@@ -38,7 +38,10 @@ export async function bundleOnce(options: BundleOptions): Promise<void> {
       platform: options.platform,
       logLevel: "warn",
       onLog: (_level, log) => {
-        warnings.push(log.message);
+        // Rolldown leaves an import it cannot resolve as external, with a warning: the runtime
+        // would then fail on it. The app is refused here instead.
+        if (log.code === "UNRESOLVED_IMPORT")
+          unresolved.push(...diagnosticsOf(log, options.projectRoot));
       },
       ...(options.platform === "neutral"
         ? {
@@ -61,10 +64,12 @@ export async function bundleOnce(options: BundleOptions): Promise<void> {
       codeSplitting: false,
     });
   } catch (error) {
+    if (error instanceof BundleError) throw error;
     throw new BundleError(diagnosticsOf(error, options.projectRoot));
   } finally {
     await build?.close();
   }
+  if (unresolved.length > 0) throw new BundleError(unresolved);
 }
 
 /** Rolldown's errors (one, or an aggregate under `errors`) as SF3005 diagnostics. */

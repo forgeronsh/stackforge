@@ -141,13 +141,22 @@ export function convertSchemas(
   const schemas: Record<string, Record<string, unknown>> = {};
   const diagnostics: Diagnostic[] = [];
   for (const entry of [...entries].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+    const refused = new Set<string>();
     try {
       const json = toJsonSchema(entry.schema as never, {
         target: "draft-2020-12",
         io: entry.io,
-        unrepresentable: "throw",
+        unrepresentable: "any",
+        override: (ctx: { zodSchema: unknown; jsonSchema: Record<string, unknown> }) => {
+          const type = zodType(ctx.zodSchema);
+          // A date travels as an ISO 8601 string in JSON, in every interface of the app.
+          if (type === "date")
+            Object.assign(ctx.jsonSchema, { type: "string", format: "date-time" });
+          else if (type !== undefined && UNREPRESENTABLE.has(type)) refused.add(type);
+        },
       });
       if (!isRecord(json)) throw new Error("the result is not an object");
+      if (refused.size > 0) throw new Error(`${[...refused].sort().join(", ")} has no JSON form`);
       schemas[entry.id] = json;
     } catch (error) {
       diagnostics.push({
@@ -158,6 +167,24 @@ export function convertSchemas(
     }
   }
   return { schemas, diagnostics };
+}
+
+/** Zod 4 types with no JSON Schema form; `date` is written as a date-time string instead. */
+const UNREPRESENTABLE = new Set([
+  "bigint",
+  "symbol",
+  "function",
+  "map",
+  "set",
+  "undefined",
+  "void",
+  "nan",
+  "custom",
+]);
+
+function zodType(schema: unknown): string | undefined {
+  const def = (schema as { _zod?: { def?: { type?: unknown } } } | null)?._zod?.def;
+  return typeof def?.type === "string" ? def.type : undefined;
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
