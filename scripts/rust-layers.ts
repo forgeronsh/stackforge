@@ -12,15 +12,17 @@ export const LAYERS: Readonly<Record<string, Layer>> = {
   "sf-core": "core",
   "sf-contract": "contract",
   "sf-diagnostics": "contract",
+  // The bundle format (C1) is a contract: the CLI writes it, the runtime reads it (sf-install).
+  "sf-bundle": "contract",
   "sf-term": "cli-intention",
   "sf-analyze": "cli-intention",
-  "sf-bundle": "cli-intention",
   "sf-worker": "cli-intention",
   "sf-host": "host-intention",
   "sf-jobs": "host-intention",
   "sf-supervisor": "host-intention",
   "sf-front": "host-intention",
   "sf-ai": "host-intention",
+  "sf-install": "host-intention",
   "sf-serve": "host",
   "sf-cli": "cli",
 };
