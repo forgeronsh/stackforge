@@ -126,7 +126,9 @@ module.exports = {
   ],
   options: {
     doNotFollow: { path: "(^|/)(node_modules|dist)/" },
-    exclude: "(^|/)(node_modules|dist|\\.wrangler)/",
+    // packages/*/fixtures/ are sample projects that tests copy and build (the build worker's
+    // stand-in apps): their imports resolve inside the copy, not in this repository.
+    exclude: "(^|/)(node_modules|dist|\\.wrangler)/|^packages/[^/]+/fixtures/",
     tsPreCompilationDeps: true,
     tsConfig: { fileName: "tsconfig.json" },
     enhancedResolveOptions: {

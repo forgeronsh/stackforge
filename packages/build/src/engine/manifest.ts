@@ -1,0 +1,280 @@
+import {
+  MANIFEST_FORMAT,
+  ManifestShapeSchema,
+  bridgeOperationHash,
+  manifestIssues,
+  type Manifest,
+} from "@stackforge/contracts/manifest";
+import type { Diagnostic } from "@stackforge/contracts/worker";
+
+import { isRecord, keyOf, type FoundDefinition } from "./definitions.ts";
+
+/**
+ * Writes manifest.json (C2, manifest 4). D4 hybrid: the Static Analyser reads the structure
+ * without running the app and hands it over in `skeleton.manifest`; the worker adds the one
+ * executed part, `schemas`. When the skeleton has no manifest (an older analyser, a test), the
+ * structure is rebuilt from the options the definitions ran with: the same literals.
+ */
+export interface ManifestInput {
+  /** `skeleton.manifest`: manifest 4 without `schemas`, defaults resolved. */
+  staticPart: Record<string, unknown> | undefined;
+  definitions: readonly FoundDefinition[];
+  schemas: Record<string, Record<string, unknown>>;
+  /** Schema ids of each definition by field, from `schemaEntries`. */
+  refs: Map<string, Record<string, string>>;
+  /** The project's package.json version, when the app does not say. */
+  version: string;
+}
+
+export async function buildManifest(
+  input: ManifestInput,
+): Promise<{ manifest: Manifest | null; diagnostics: Diagnostic[] }> {
+  const diagnostics: Diagnostic[] = [];
+  const base = input.staticPart
+    ? structuredClone(input.staticPart)
+    : await fromDefinitions(input, diagnostics);
+  const app = isRecord(base["app"]) ? base["app"] : {};
+  if (typeof app["version"] !== "string") app["version"] = input.version;
+  const candidate = { ...base, app, schemas: input.schemas };
+
+  const shape = ManifestShapeSchema.safeParse(candidate);
+  if (!shape.success) {
+    for (const issue of shape.error.issues.slice(0, 20)) {
+      diagnostics.push({
+        code: "SF2001",
+        severity: "error",
+        message: `manifest.json, at \`${issue.path.join(".") || "(root)"}\`: ${issue.message}`,
+      });
+    }
+    return { manifest: null, diagnostics };
+  }
+  const issues = manifestIssues(shape.data);
+  for (const issue of issues) {
+    const unknownSchema = issue.message.startsWith("Schema ");
+    diagnostics.push({
+      code: unknownSchema ? "SF3004" : "SF2002",
+      severity: "error",
+      message: `manifest.json, at \`${issue.path.join(".")}\`: ${issue.message}`,
+    });
+  }
+  return { manifest: issues.length === 0 ? shape.data : null, diagnostics };
+}
+
+/** The structure of the manifest, from the options of the executed definitions. */
+async function fromDefinitions(
+  input: ManifestInput,
+  diagnostics: Diagnostic[],
+): Promise<Record<string, unknown>> {
+  const defs = input.definitions;
+  const appDef = defs.find((d) => d.kind === "app");
+  const o = appDef?.options ?? {};
+  const interfaces = strings(o["interfaces"], ["web", "api"]);
+  const refsOf = (def: FoundDefinition) => input.refs.get(keyOf(def)) ?? {};
+  const named = <T>(kind: string, make: (def: FoundDefinition) => T, key = shortName) =>
+    Object.fromEntries(defs.filter((d) => d.kind === kind).map((d) => [key(d), make(d)]));
+
+  const modules: Record<string, unknown> = {};
+  for (const name of strings(o["modules"], [])) modules[name] = {};
+  for (const def of defs.filter((d) => d.kind === "module")) {
+    modules[def.name] = optional({ description: text(def.options["description"]) });
+  }
+
+  const actions: Record<string, unknown> = {};
+  const emitted = new Set<string>();
+  for (const def of defs.filter((d) => d.kind === "action" || d.kind === "query")) {
+    const refs = refsOf(def);
+    const emits = strings(def.options["emits"], []);
+    for (const event of emits) emitted.add(event);
+    actions[def.name] = optional({
+      module: def.module,
+      description: text(def.options["description"]) ?? def.name,
+      effect: def.kind === "query" ? "read" : "write",
+      access: text(def.options["access"]) ?? (def.kind === "query" ? "read" : "write"),
+      input: refs["input"],
+      output: refs["output"],
+      confirm: def.options["confirm"] === true,
+      interfaces: strings(def.options["interfaces"], interfaces),
+      cliArgs: strings(def.options["cliArgs"], []),
+      rateLimit: isRecord(def.options["rateLimit"]) ? def.options["rateLimit"] : undefined,
+      emits,
+    });
+  }
+
+  const eventEmits: Record<string, unknown> = {};
+  for (const def of defs.filter((d) => d.kind === "event")) {
+    eventEmits[def.name] = optional({
+      payload: refsOf(def)["payload"],
+      description: text(def.options["description"]),
+    });
+  }
+  for (const event of [...emitted].sort()) {
+    if (event in eventEmits) continue;
+    const id = `${event}.payload`;
+    input.schemas[id] ??= { $schema: "https://json-schema.org/draft/2020-12/schema" };
+    eventEmits[event] = { payload: id };
+    diagnostics.push({
+      code: "SF3007",
+      severity: "warning",
+      message: `The event \`${event}\` is emitted but has no \`event()\` declaration: its payload is written as any value.`,
+    });
+  }
+
+  const bridges = { provides: {} as Record<string, unknown>, consumes: {} };
+  for (const def of defs.filter((d) => d.kind === "bridge")) {
+    const major = typeof def.options["major"] === "number" ? def.options["major"] : 1;
+    const provides = isRecord(def.options["provides"]) ? def.options["provides"] : {};
+    for (const [name, op] of Object.entries(provides)) {
+      if (!isRecord(op) || typeof op["action"] !== "string") continue;
+      const action = actions[op["action"]];
+      if (!isRecord(action)) continue;
+      const hash = await bridgeOperationHash(
+        input.schemas[String(action["input"])],
+        action["output"] === undefined ? undefined : input.schemas[String(action["output"])],
+        major,
+      );
+      bridges.provides[name] = optional({
+        action: op["action"],
+        version: text(op["version"]) ?? `${major}.0.0`,
+        hash,
+        description: text(op["description"]),
+      });
+    }
+  }
+
+  const tables = named("table", (d) =>
+    optional({
+      module: d.module,
+      description: text(d.options["description"]),
+      row: refsOf(d)["row"],
+    }),
+  );
+  const schedules = named(
+    "schedule",
+    (d) => optional({ why: text(d.options["description"]) }),
+    (d) => d.name,
+  );
+
+  return {
+    format: MANIFEST_FORMAT,
+    app: optional({
+      id: o["id"],
+      version: text(o["version"]),
+      name: text(o["name"]) ?? String(o["id"] ?? "app"),
+      summary: text(o["summary"]),
+      description: text(o["description"]),
+      icon: text(o["icon"]),
+    }),
+    interfaces: {
+      web: interfaces.includes("web"),
+      api: interfaces.includes("api"),
+      mcp: interfaces.includes("mcp"),
+      cli: interfaces.includes("cli"),
+    },
+    modules,
+    access: accessOf(o["access"]),
+    actions,
+    pages: named("page", (d) =>
+      optional({
+        module: d.module,
+        title: text(d.options["title"]) ?? d.name,
+        path: text(d.options["path"]) ?? "/",
+        access: text(d.options["access"]) ?? "read",
+        params: refsOf(d)["params"],
+      }),
+    ),
+    tables,
+    jobs: named(
+      "job",
+      (d) =>
+        optional({
+          module: d.module,
+          cron: d.options["cron"],
+          timezone: text(d.options["timezone"]) ?? "UTC",
+          description: text(d.options["description"]),
+        }),
+      (d) => d.name,
+    ),
+    events: {
+      emits: eventEmits,
+      handlers: named(
+        "handler",
+        (d) =>
+          optional({
+            module: d.module,
+            event: d.options["event"],
+            from: text(d.options["from"]),
+            mode: d.options["mode"] === "sync" ? "sync" : "queue",
+          }),
+        (d) => d.name,
+      ),
+    },
+    messages: named(
+      "message",
+      (d) =>
+        optional({
+          description: text(d.options["description"]),
+          channels: strings(d.options["channels"], ["in-app"]),
+          payload: refsOf(d)["payload"],
+        }),
+      (d) => d.name,
+    ),
+    resources: {
+      ...(Object.keys(tables).length > 0 ? { database: {} } : {}),
+      schedules,
+      secrets: recordOf(o["secrets"]),
+      personSecrets: isRecord(o["personSecrets"]) ? o["personSecrets"] : {},
+      realtime: isRecord(o["realtime"]) ? o["realtime"] : {},
+    },
+    permissions: isRecord(o["permissions"]) ? o["permissions"] : {},
+    connectors: isRecord(o["connectors"]) ? o["connectors"] : {},
+    data: Array.isArray(o["data"]) ? o["data"] : [],
+    bridges,
+  };
+}
+
+/** `access` as app.ts writes it (`levels: { approve: "label" }`, profiles with `levels`). */
+function accessOf(value: unknown): Record<string, unknown> {
+  const access = isRecord(value) ? value : {};
+  const levels: Record<string, unknown> = {};
+  for (const [name, level] of Object.entries(isRecord(access["levels"]) ? access["levels"] : {})) {
+    levels[name] =
+      typeof level === "string"
+        ? { label: level }
+        : optional({
+            label: text(isRecord(level) ? level["label"] : undefined) ?? name,
+            description: text(isRecord(level) ? level["description"] : undefined),
+          });
+  }
+  const profiles: Record<string, unknown> = {};
+  const given = isRecord(access["profiles"]) ? access["profiles"] : {};
+  for (const [name, profile] of Object.entries(given)) {
+    const p = isRecord(profile) ? profile : {};
+    profiles[name] = {
+      label: text(p["label"]) ?? name.charAt(0).toUpperCase() + name.slice(1),
+      grants: strings(p["grants"] ?? p["levels"], ["read"]),
+      default: p["default"] === true,
+    };
+  }
+  return { levels, profiles };
+}
+
+/** A page key is a plain name: `deals.board` becomes `board`. */
+const shortName = (def: FoundDefinition): string => def.name.split(".").pop() ?? def.name;
+
+function recordOf(value: unknown): Record<string, unknown> {
+  if (Array.isArray(value)) return Object.fromEntries(value.map((name) => [String(name), {}]));
+  return isRecord(value) ? value : {};
+}
+
+function strings(value: unknown, fallback: string[]): string[] {
+  return Array.isArray(value) && value.every((v) => typeof v === "string") ? value : fallback;
+}
+
+function text(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+/** Drops the keys whose value is undefined: the manifest is read strictly. */
+function optional(record: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(record).filter(([, v]) => v !== undefined));
+}
