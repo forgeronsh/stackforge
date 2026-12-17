@@ -261,7 +261,7 @@ fn log_failure(term: &Term, root: &Path, finding: &Finding) {
 }
 
 /// `.env.local` at the project root: `KEY=value` lines for the app's secrets in dev.
-fn secrets(root: &Path) -> BTreeMap<String, String> {
+pub(crate) fn secrets(root: &Path) -> BTreeMap<String, String> {
     let Ok(text) = std::fs::read_to_string(root.join(".env.local")) else {
         return BTreeMap::new();
     };
