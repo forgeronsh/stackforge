@@ -18,4 +18,4 @@ export {
   type Resolution,
   type ResolvedPerson,
 } from "./org.ts";
-export { APP_COOKIE, ORG_COOKIE, frontDoor, type Door } from "./door.ts";
+export { APP_COOKIE, ORG_COOKIE, frontDoor, type Door, type PlatformMail } from "./door.ts";
