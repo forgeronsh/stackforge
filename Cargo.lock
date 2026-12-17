@@ -2295,11 +2295,13 @@ dependencies = [
 name = "sf-cli"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "clap",
  "ctrlc",
  "jsonschema",
  "notify",
  "notify-debouncer-full",
+ "rusqlite",
  "serde_json",
  "sf-analyze",
  "sf-bundle",
@@ -2307,10 +2309,12 @@ dependencies = [
  "sf-diagnostics",
  "sf-host",
  "sf-identity",
+ "sf-members",
  "sf-sandbox",
  "sf-serve",
  "sf-term",
  "sf-worker",
+ "sha2",
  "tempfile",
 ]
 
@@ -2469,10 +2473,14 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "base64",
+ "bytes",
  "chrono",
  "ed25519-dalek",
  "getrandom 0.4.4",
  "http-body-util",
+ "rusqlite",
+ "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "sf-bundle",
@@ -2484,8 +2492,10 @@ dependencies = [
  "sf-jobs",
  "sf-members",
  "sf-supervisor",
+ "sha2",
  "thiserror",
  "tokio",
+ "ureq",
 ]
 
 [[package]]

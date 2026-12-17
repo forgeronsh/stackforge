@@ -29,7 +29,11 @@ sf-term.workspace = true
 sf-worker.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 jsonschema.workspace = true
+rusqlite.workspace = true
+sf-members.workspace = true
+sha2.workspace = true
 tempfile.workspace = true
 
 [lints]
