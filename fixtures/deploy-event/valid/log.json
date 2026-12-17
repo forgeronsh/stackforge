@@ -1,0 +1,8 @@
+{
+  "seq": 8,
+  "at": "2026-12-17T09:00:16Z",
+  "type": "log",
+  "step": "build",
+  "stream": "stdout",
+  "line": "bundled 208 modules in 35 ms"
+}

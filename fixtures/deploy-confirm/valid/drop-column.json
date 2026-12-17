@@ -1,0 +1,5 @@
+{
+  "migrations": [
+    "20261217090000_drop_legacy_stage.sql"
+  ]
+}

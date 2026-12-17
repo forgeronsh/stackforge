@@ -1,0 +1,71 @@
+{
+  "id": "dep_01JFXAAAAAAAAAAAAAAAAAACRM",
+  "organization": "moreau",
+  "app": "moreau.crm",
+  "version": "1.5.0",
+  "kind": "deploy",
+  "state": "production",
+  "distribution": "internal",
+  "requestedBy": {
+    "identity": "acct_01JFXAAAAAAAAAAAAAAAAAAKEA/dev_01JFXAAAAAAAAAAAAAAAAAAMBP",
+    "via": "workstation"
+  },
+  "createdAt": "2026-12-17T09:00:00Z",
+  "updatedAt": "2026-12-17T09:00:21Z",
+  "missing": [],
+  "steps": [
+    {
+      "name": "upload",
+      "state": "done",
+      "startedAt": "2026-12-17T09:00:00Z",
+      "endedAt": "2026-12-17T09:00:04Z"
+    },
+    {
+      "name": "install-deps",
+      "state": "done",
+      "startedAt": "2026-12-17T09:00:05Z",
+      "endedAt": "2026-12-17T09:00:09Z"
+    },
+    {
+      "name": "analyze",
+      "state": "done",
+      "startedAt": "2026-12-17T09:00:10Z",
+      "endedAt": "2026-12-17T09:00:14Z"
+    },
+    {
+      "name": "build",
+      "state": "done",
+      "startedAt": "2026-12-17T09:00:15Z",
+      "endedAt": "2026-12-17T09:00:19Z"
+    },
+    {
+      "name": "seal",
+      "state": "running",
+      "startedAt": "2026-12-17T09:00:20Z"
+    },
+    {
+      "name": "check",
+      "state": "pending"
+    },
+    {
+      "name": "migrate",
+      "state": "pending"
+    },
+    {
+      "name": "install",
+      "state": "pending"
+    }
+  ],
+  "needs": {
+    "seal": {
+      "bundle": "sha256:5cdcb1172de674800915d70c4e93a426e128ae6c93be387c1eb10b4d71e07d2e",
+      "statement": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJzdWJqZWN0IjpbeyJuYW1lIjoiYnVuZGxlLmpzb24iLCJkaWdlc3QiOnsic2hhMjU2IjoiNWNkY2IxMTcyZGU2NzQ4MDA5MTVkNzBjNGU5M2E0MjZlMTI4YWU2YzkzYmUzODdjMWViMTBiNGQ3MWUwN2QyZSJ9fV0sInByZWRpY2F0ZVR5cGUiOiJodHRwczovL2dpdGh1Yi5jb20vZm9yZ2Vyb25zaC9zdGFja2ZvcmdlL2F0dGVzdGF0aW9uL3JlbGVhc2UvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoibW9yZWF1LmNybSIsInZlcnNpb24iOiIxLjUuMCJ9LCJkaXN0cmlidXRpb24iOiJpbnRlcm5hbCIsIm93bmVyIjp7ImtpbmQiOiJvcmdhbml6YXRpb24iLCJoYW5kbGUiOiJtb3JlYXUifSwic2lnbmVkRm9yIjoibW9yZWF1Iiwic2lnbmVyIjp7ImlkZW50aXR5IjoiYWNjdF8wMUpGWEFBQUFBQUFBQUFBQUFBQUFBQUtFQS9kZXZfMDFKRlhBQUFBQUFBQUFBQUFBQUFBQUFNQlAiLCJ2aWEiOiJ3b3Jrc3RhdGlvbiJ9LCJtYW5pZmVzdCI6eyJkaWdlc3QiOiJzaGEyNTY6NjJjNjZhN2E1ZGQ3MGMzMTQ2NjE4MDYzYzM0NGU1MzFlNmQ0YjU5ZTM3OTgwODQ0M2NlOTYyYjNhYmQ2M2M1YSIsInBlcm1pc3Npb25zIjoic2hhMjU2OjE0OGRlOWM1YTdhNDRkMTllNTZjZDlhZTFhNTU0YmY2Nzg0N2FmYjBjNThmNmUxMmZhMjlhYzdkZGZjYTk5NDAifSwiZ3JhbnRzIjpbXX19",
+      "expiresAt": "2026-12-17T09:10:21Z"
+    }
+  },
+  "bundle": {
+    "digest": "sha256:5cdcb1172de674800915d70c4e93a426e128ae6c93be387c1eb10b4d71e07d2e",
+    "size": 182340
+  },
+  "url": "https://cloud.forgeron.dev/moreau/apps/moreau.crm/deploys/dep_01JFXAAAAAAAAAAAAAAAAAACRM"
+}

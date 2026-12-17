@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/DeployConfirm",
+  "$defs": {
+    "DeployConfirm": {
+      "type": "object",
+      "properties": {
+        "migrations": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9]{14}_[a-z0-9_]+\\.sql$"
+          }
+        }
+      },
+      "required": [
+        "migrations"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,75 @@
+{
+  "format": "stackforge.trust-root/1",
+  "version": 3,
+  "issuedAt": "2026-12-17T09:00:00Z",
+  "expiresAt": "2027-06-17T09:00:00Z",
+  "authorities": [
+    {
+      "id": "forgeron-release-2026",
+      "role": "root-ca",
+      "key": {
+        "alg": "ed25519",
+        "spki": "MCowBQYDK2VwAyEAjWJrWI40MXe8iP+J+GILe0dAUoE5P3eR3In+dk+ymnw="
+      },
+      "validFrom": "2026-12-01T00:00:00Z"
+    },
+    {
+      "id": "forgeron-identity-2026",
+      "role": "identity-ca",
+      "key": {
+        "alg": "ed25519",
+        "spki": "MCowBQYDK2VwAyEAoINkqjzGiDm+yFaSxr8Arv8kRDxQleBheQWXAm1c2Lw="
+      },
+      "validFrom": "2026-12-01T00:00:00Z"
+    },
+    {
+      "id": "forgeron-review-2026",
+      "role": "review",
+      "key": {
+        "alg": "ed25519",
+        "spki": "MCowBQYDK2VwAyEAFuR7DN7l/Qhef6S9pSMqgGXYJljNekCz0TtQe1zYRp0="
+      },
+      "validFrom": "2026-12-01T00:00:00Z"
+    },
+    {
+      "id": "forgeron-revocation-2026",
+      "role": "revocation",
+      "key": {
+        "alg": "ed25519",
+        "spki": "MCowBQYDK2VwAyEAbGuBi21aE12oU4pSC4e6aMV4MWMsdQfhfZSuTHHFzF8="
+      },
+      "validFrom": "2026-12-01T00:00:00Z"
+    },
+    {
+      "id": "forgeron-runtime-2026",
+      "role": "runtime",
+      "key": {
+        "alg": "ed25519",
+        "spki": "MCowBQYDK2VwAyEAe5CZOlQZ05lA7vvMBsokYQCmhQkxIEGBctNBM3skleI="
+      },
+      "validFrom": "2026-12-01T00:00:00Z"
+    },
+    {
+      "id": "forgeron-tsa-2026",
+      "role": "timestamp",
+      "key": {
+        "alg": "ed25519",
+        "spki": "MCowBQYDK2VwAyEAPhJ6GKbpA9khC+RNgD0Azm3IYKn+IY7iEfy9uE5hHPI="
+      },
+      "validFrom": "2026-12-01T00:00:00Z",
+      "validUntil": "2027-12-01T00:00:00Z"
+    }
+  ],
+  "logs": [
+    {
+      "id": "forgeron-log-2026",
+      "kind": "rekor-v2",
+      "url": "https://log2026-1.trust.forgeron.cloud",
+      "key": {
+        "alg": "ed25519",
+        "spki": "MCowBQYDK2VwAyEAqe2l0FRnwj59kNPxJVv1a2prNjuGDrDCNlp2GDAu3f0="
+      },
+      "validFrom": "2026-12-01T00:00:00Z"
+    }
+  ]
+}

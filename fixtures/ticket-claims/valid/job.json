@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "host": "inst-moreau-1",
+  "app": "moreau.crm",
+  "rid": "run_nightly",
+  "actor": {
+    "kind": "job",
+    "name": "nightly-sync",
+    "run": "nightly-sync@2026-12-17T02:00:00Z",
+    "onBehalfOf": "per_01JFXAAAAAAAAAAAAAAACKAJRE"
+  },
+  "iat": 1797498000,
+  "exp": 1797501600
+}

@@ -50,7 +50,7 @@ export function generate(name: string): string {
   ];
   // typify compiles each pattern once and unwraps a regex it already checked: the only panic in
   // the generated code, and one that cannot happen.
-  if (code.includes(".unwrap()")) {
+  if (/\.\s*unwrap\s*\(\s*\)/.test(code)) {
     head.push(
       '#![expect(clippy::unwrap_used, reason = "typify unwraps the patterns it already checked")]',
     );

@@ -6,3 +6,10 @@
 # paths = ['''^tests/fixtures/''']
 [extend]
 useDefault = true
+
+[[allowlists]]
+description = "WebAuthn authenticatorData in the Trust fixtures: the public hash of the relying party and the flags of a passkey assertion, not a secret"
+condition = "AND"
+paths = ['''^fixtures/''']
+regexTarget = "line"
+regexes = ['''^\s*"authenticatorData": "[A-Za-z0-9_-]+",?$''']
