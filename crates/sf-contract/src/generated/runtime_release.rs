@@ -171,86 +171,44 @@ pub struct RuntimeRelease {
 )]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeReleaseArtifactsItem {
-    pub blake3: RuntimeReleaseArtifactsItemBlake3,
-    pub digest: Digest,
-    pub file: RuntimeReleaseArtifactsItemFile,
+    pub archive: RuntimeReleaseArtifactsItemArchive,
+    pub executable: RuntimeReleaseArtifactsItemExecutable,
     pub platform: Platform,
+}
+#[doc = "`RuntimeReleaseArtifactsItemArchive`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeReleaseArtifactsItemArchive {
+    pub digest: Digest,
+    pub file: RuntimeReleaseArtifactsItemArchiveFile,
     pub size: ::std::num::NonZeroU64,
 }
-#[doc = "`RuntimeReleaseArtifactsItemBlake3`"]
+#[doc = "`RuntimeReleaseArtifactsItemArchiveFile`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
-pub struct RuntimeReleaseArtifactsItemBlake3(::std::string::String);
-impl ::std::ops::Deref for RuntimeReleaseArtifactsItemBlake3 {
+pub struct RuntimeReleaseArtifactsItemArchiveFile(::std::string::String);
+impl ::std::ops::Deref for RuntimeReleaseArtifactsItemArchiveFile {
     type Target = ::std::string::String;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
-impl ::std::convert::From<RuntimeReleaseArtifactsItemBlake3> for ::std::string::String {
-    fn from(value: RuntimeReleaseArtifactsItemBlake3) -> Self {
+impl ::std::convert::From<RuntimeReleaseArtifactsItemArchiveFile> for ::std::string::String {
+    fn from(value: RuntimeReleaseArtifactsItemArchiveFile) -> Self {
         value.0
     }
 }
-impl ::std::convert::TryFrom<&str> for RuntimeReleaseArtifactsItemBlake3 {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
-            ::std::sync::LazyLock::new(|| {
-                ::regress::Regex::with_flags("^blake3:[0-9a-f]{64}$", "u").unwrap()
-            });
-        if PATTERN.find(value).is_none() {
-            return Err("doesn't match pattern \"^blake3:[0-9a-f]{64}$\"".into());
-        }
-        Ok(Self(value.to_string()))
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for RuntimeReleaseArtifactsItemBlake3 {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl ::std::fmt::Display for RuntimeReleaseArtifactsItemBlake3 {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
-impl ::std::str::FromStr for RuntimeReleaseArtifactsItemBlake3 {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
-impl<'de> ::serde::Deserialize<'de> for RuntimeReleaseArtifactsItemBlake3 {
-    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-    where
-        D: ::serde::Deserializer<'de>,
-    {
-        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
-            .map_err(|e: self::error::ConversionError| {
-                <D::Error as ::serde::de::Error>::custom(e.to_string())
-            })
-    }
-}
-#[doc = "`RuntimeReleaseArtifactsItemFile`"]
-#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(transparent)]
-pub struct RuntimeReleaseArtifactsItemFile(::std::string::String);
-impl ::std::ops::Deref for RuntimeReleaseArtifactsItemFile {
-    type Target = ::std::string::String;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-impl ::std::convert::From<RuntimeReleaseArtifactsItemFile> for ::std::string::String {
-    fn from(value: RuntimeReleaseArtifactsItemFile) -> Self {
-        value.0
-    }
-}
-impl ::std::convert::TryFrom<&str> for RuntimeReleaseArtifactsItemFile {
+impl ::std::convert::TryFrom<&str> for RuntimeReleaseArtifactsItemArchiveFile {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
@@ -263,7 +221,7 @@ impl ::std::convert::TryFrom<&str> for RuntimeReleaseArtifactsItemFile {
         Ok(Self(value.to_string()))
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for RuntimeReleaseArtifactsItemFile {
+impl ::std::convert::TryFrom<::std::string::String> for RuntimeReleaseArtifactsItemArchiveFile {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -271,18 +229,159 @@ impl ::std::convert::TryFrom<::std::string::String> for RuntimeReleaseArtifactsI
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl ::std::fmt::Display for RuntimeReleaseArtifactsItemFile {
+impl ::std::fmt::Display for RuntimeReleaseArtifactsItemArchiveFile {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         self.0.fmt(f)
     }
 }
-impl ::std::str::FromStr for RuntimeReleaseArtifactsItemFile {
+impl ::std::str::FromStr for RuntimeReleaseArtifactsItemArchiveFile {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value)
     }
 }
-impl<'de> ::serde::Deserialize<'de> for RuntimeReleaseArtifactsItemFile {
+impl<'de> ::serde::Deserialize<'de> for RuntimeReleaseArtifactsItemArchiveFile {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`RuntimeReleaseArtifactsItemExecutable`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeReleaseArtifactsItemExecutable {
+    pub blake3: RuntimeReleaseArtifactsItemExecutableBlake3,
+    pub digest: Digest,
+    pub path: RuntimeReleaseArtifactsItemExecutablePath,
+    pub size: ::std::num::NonZeroU64,
+}
+#[doc = "`RuntimeReleaseArtifactsItemExecutableBlake3`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct RuntimeReleaseArtifactsItemExecutableBlake3(::std::string::String);
+impl ::std::ops::Deref for RuntimeReleaseArtifactsItemExecutableBlake3 {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<RuntimeReleaseArtifactsItemExecutableBlake3> for ::std::string::String {
+    fn from(value: RuntimeReleaseArtifactsItemExecutableBlake3) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for RuntimeReleaseArtifactsItemExecutableBlake3 {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^blake3:[0-9a-f]{64}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^blake3:[0-9a-f]{64}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for RuntimeReleaseArtifactsItemExecutableBlake3
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for RuntimeReleaseArtifactsItemExecutableBlake3 {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for RuntimeReleaseArtifactsItemExecutableBlake3 {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for RuntimeReleaseArtifactsItemExecutableBlake3 {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`RuntimeReleaseArtifactsItemExecutablePath`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct RuntimeReleaseArtifactsItemExecutablePath(::std::string::String);
+impl ::std::ops::Deref for RuntimeReleaseArtifactsItemExecutablePath {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<RuntimeReleaseArtifactsItemExecutablePath> for ::std::string::String {
+    fn from(value: RuntimeReleaseArtifactsItemExecutablePath) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for RuntimeReleaseArtifactsItemExecutablePath {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags(
+                    "^[A-Za-z0-9][A-Za-z0-9._-]{0,119}(\\/[A-Za-z0-9][A-Za-z0-9._-]{0,119}){0,7}$",
+                    "u",
+                )
+                .unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err ("doesn't match pattern \"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}(\\/[A-Za-z0-9][A-Za-z0-9._-]{0,119}){0,7}$\"" . into ()) ;
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for RuntimeReleaseArtifactsItemExecutablePath {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for RuntimeReleaseArtifactsItemExecutablePath {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for RuntimeReleaseArtifactsItemExecutablePath {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for RuntimeReleaseArtifactsItemExecutablePath {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -377,8 +476,8 @@ pub struct RuntimeReleaseContracts {
     PartialOrd,
 )]
 pub enum RuntimeReleaseFormat {
-    #[serde(rename = "stackforge.runtime-release/1")]
-    StackforgeRuntimeRelease1,
+    #[serde(rename = "stackforge.runtime-release/2")]
+    StackforgeRuntimeRelease2,
 }
 impl ::std::convert::TryFrom<&str> for RuntimeReleaseFormat {
     type Error = self::error::ConversionError;
@@ -397,7 +496,7 @@ impl ::std::convert::TryFrom<::std::string::String> for RuntimeReleaseFormat {
 impl ::std::fmt::Display for RuntimeReleaseFormat {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
-            Self::StackforgeRuntimeRelease1 => f.write_str("stackforge.runtime-release/1"),
+            Self::StackforgeRuntimeRelease2 => f.write_str("stackforge.runtime-release/2"),
         }
     }
 }
@@ -405,7 +504,7 @@ impl ::std::str::FromStr for RuntimeReleaseFormat {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
-            "stackforge.runtime-release/1" => Ok(Self::StackforgeRuntimeRelease1),
+            "stackforge.runtime-release/2" => Ok(Self::StackforgeRuntimeRelease2),
             _ => Err("invalid value".into()),
         }
     }

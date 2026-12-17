@@ -195,7 +195,7 @@ impl SelfCheck {
 ///
 /// - no release, a release not signed by the runtime key, or none for this platform: community,
 ///   SF6012;
-/// - a signed release whose artifact for this platform does not match the file: modified,
+/// - a signed release whose executable for this platform does not match the file: modified,
 ///   SF6013;
 /// - otherwise official.
 #[must_use]
@@ -232,10 +232,13 @@ pub fn check_runtime(
     else {
         return SelfCheck::community(NOT_OFFICIAL);
     };
+    // Version 2: the executable once unpacked, not the archive it came in.
+    let expected = artifact.get("executable");
+    let field = |name: &str| expected.and_then(|e| e.get(name));
     let matches = fingerprint(exe).is_ok_and(|(size, sha, blake)| {
-        artifact.get("size").and_then(Value::as_u64) == Some(size)
-            && artifact.get("digest").and_then(Value::as_str) == Some(sha.as_str())
-            && artifact.get("blake3").and_then(Value::as_str) == Some(blake.as_str())
+        field("size").and_then(Value::as_u64) == Some(size)
+            && field("digest").and_then(Value::as_str) == Some(sha.as_str())
+            && field("blake3").and_then(Value::as_str) == Some(blake.as_str())
     });
     if matches {
         SelfCheck {

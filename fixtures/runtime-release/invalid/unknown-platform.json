@@ -1,29 +1,50 @@
 {
-  "format": "stackforge.runtime-release/1",
+  "format": "stackforge.runtime-release/2",
   "version": "0.4.0",
   "channel": "stable",
   "publishedAt": "2026-12-17T09:00:00Z",
   "artifacts": [
     {
       "platform": "freebsd-x64",
-      "file": "forgeron-runtime-0.4.0-linux-x64.tar.zst",
-      "size": 31457280,
-      "digest": "sha256:2cc29203eb8483cf10595a15013d5b2e6305a1472b38c933ef0cbaaa27989735",
-      "blake3": "blake3:9bb68f5bb83d68e8f612e09c2e7e37dba6462bdbdc5c18f54dabbdf131ed1bdd"
+      "archive": {
+        "file": "forgeron-runtime-0.4.0-linux-x64.tar.zst",
+        "size": 31457280,
+        "digest": "sha256:2cc29203eb8483cf10595a15013d5b2e6305a1472b38c933ef0cbaaa27989735"
+      },
+      "executable": {
+        "path": "forgeron-runtime-0.4.0/bin/stackforge",
+        "size": 94371847,
+        "digest": "sha256:11d4543e4dfe039b2561dd5d020a12c46b50d837a75141d29096524cc8106ab5",
+        "blake3": "blake3:3ddc31a0ecbbb2ff85feedd6e1776894f4113e2c862327563f4f9e7469550716"
+      }
     },
     {
       "platform": "linux-arm64",
-      "file": "forgeron-runtime-0.4.0-linux-arm64.tar.zst",
-      "size": 31457281,
-      "digest": "sha256:17d46d4991b2edd5e445342a72ba0cb7cf09e4849b5e98c16408ce11e05c7388",
-      "blake3": "blake3:9985ca38bc5778f270e245594b3974efbefb4d505013f61a7745e9dfd21f9add"
+      "archive": {
+        "file": "forgeron-runtime-0.4.0-linux-arm64.tar.zst",
+        "size": 31457281,
+        "digest": "sha256:17d46d4991b2edd5e445342a72ba0cb7cf09e4849b5e98c16408ce11e05c7388"
+      },
+      "executable": {
+        "path": "forgeron-runtime-0.4.0/bin/stackforge",
+        "size": 94371850,
+        "digest": "sha256:9288ef0f5c9fa00576cf4078477bda3690b2ba2bfaf554f4e9b5bf15beafc665",
+        "blake3": "blake3:5c96f1492b116ea3cc097b560950a10f2d04e2ac7fcf2121c96d75e992c65f35"
+      }
     },
     {
       "platform": "darwin-arm64",
-      "file": "forgeron-runtime-0.4.0-darwin-arm64.tar.zst",
-      "size": 31457282,
-      "digest": "sha256:1a349b12b50ad5b43740e0952adc33c7805ce06f091074be977624d09ed9d432",
-      "blake3": "blake3:b4efe0b38d6a1609de190b4e3d22fff97d5082258cdd063b7a81ec070ecd8fb5"
+      "archive": {
+        "file": "forgeron-runtime-0.4.0-darwin-arm64.tar.zst",
+        "size": 31457282,
+        "digest": "sha256:1a349b12b50ad5b43740e0952adc33c7805ce06f091074be977624d09ed9d432"
+      },
+      "executable": {
+        "path": "forgeron-runtime-0.4.0/bin/stackforge",
+        "size": 94371853,
+        "digest": "sha256:803156082b7c220185dc01e1e221cb8e90ed0553c560e261b7aa4b57dbc09337",
+        "blake3": "blake3:14d62903e842ec4b0cc9c28708a55628981291f7454e18ee1383fdddc4dc5424"
+      }
     }
   ],
   "contracts": {

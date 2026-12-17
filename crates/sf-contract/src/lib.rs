@@ -88,7 +88,7 @@ pub mod revocations;
 /// C7, going back to an earlier sealed version.
 #[path = "generated/rollback_request.rs"]
 pub mod rollback_request;
-/// C9, an official runtime release (`stackforge.runtime-release/1`).
+/// C9, an official runtime release (`stackforge.runtime-release/2`).
 #[path = "generated/runtime_release.rs"]
 pub mod runtime_release;
 /// The signature envelope of a bundle.

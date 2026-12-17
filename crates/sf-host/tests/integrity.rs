@@ -45,11 +45,15 @@ fn root(runtime: &SigningKey) -> Value {
 fn release(exe: &std::path::Path, signer: &SigningKey, keyid: &str) -> Value {
     let (size, digest, blake3) = fingerprint(exe).unwrap();
     let document = json!({
-        "format": "stackforge.runtime-release/1",
+        "format": "stackforge.runtime-release/2",
         "version": "0.4.0",
         "channel": "stable",
         "publishedAt": "2026-12-17T09:00:00Z",
-        "artifacts": [{ "platform": "linux-x64", "file": "stackforge", "size": size, "digest": digest, "blake3": blake3 }],
+        "artifacts": [{
+            "platform": "linux-x64",
+            "archive": { "file": "forgeron-runtime-0.4.0-linux-x64.tar.zst", "size": 1, "digest": format!("sha256:{}", "0".repeat(64)) },
+            "executable": { "path": "forgeron-runtime-0.4.0/bin/stackforge", "size": size, "digest": digest, "blake3": blake3 },
+        }],
         "contracts": { "bundle": [1], "manifest": [1], "host-api": [1] },
         "source": { "repository": "https://github.com/forgeronsh/stackforge", "commit": "0123456789abcdef0123456789abcdef01234567" },
     });
