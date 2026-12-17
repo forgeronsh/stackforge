@@ -1,0 +1,59 @@
+/**
+ * The builder's server, the only process of its container: `POST /build` takes the source as a
+ * gzipped tar and answers with the build's events, one JSON object per line; `GET /bundle` then
+ * gives the bundle. A container builds once: Forgeron Cloud starts a new one for every build.
+ */
+import { spawn } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createInterface } from "node:readline";
+
+import { BUNDLE, build, type Layout, type Run } from "./steps.ts";
+
+const layout: Layout = {
+  source: "/work/src",
+  out: "/work/out",
+  archive: "/work/source.tgz",
+  bun: process.env.STACKFORGE_BUN ?? process.execPath,
+  stackforge: "/usr/local/bin/stackforge",
+};
+
+const run: Run = (program, args, options) =>
+  new Promise((resolve) => {
+    const child = spawn(program, args, {
+      cwd: options.cwd,
+      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/work", ...options.env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    for (const stream of [child.stdout, child.stderr])
+      createInterface({ input: stream }).on("line", (text) => options.line?.(text));
+    child.on("error", () => resolve(127));
+    child.on("close", (code) => resolve(code ?? 1));
+  });
+
+let started = false;
+
+createServer((request, response) => {
+  void (async () => {
+    const path = new URL(request.url ?? "/", "http://builder").pathname;
+    if (path === "/bundle" && request.method === "GET") {
+      try {
+        response.writeHead(200).end(await readFile(`${layout.out}/${BUNDLE}`));
+      } catch {
+        response.writeHead(404).end("No bundle.");
+      }
+      return;
+    }
+    if (path !== "/build" || request.method !== "POST")
+      return void response.writeHead(404).end("Not found.");
+    if (started) return void response.writeHead(409).end("This container has built already.");
+    started = true;
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk as Buffer);
+    await mkdir(layout.source, { recursive: true });
+    await writeFile(layout.archive, Buffer.concat(chunks));
+    response.writeHead(200, { "content-type": "application/x-ndjson" });
+    await build(layout, run, (event) => response.write(`${JSON.stringify(event)}\n`));
+    response.end();
+  })();
+}).listen(8080);

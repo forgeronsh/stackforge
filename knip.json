@@ -14,7 +14,7 @@
       "ignoreDependencies": ["@stackforge/build"]
     },
     "packages/provider-cloudflare": {
-      "entry": ["test/worker.ts"],
+      "entry": ["test/worker.ts", "builder/main.ts"],
       "ignoreDependencies": ["cloudflare"]
     }
   },
