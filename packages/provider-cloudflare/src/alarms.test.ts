@@ -59,7 +59,11 @@ let worker: Workerd;
 beforeAll(async () => {
   worker = await startWorkerd({
     entry: fileURLToPath(new URL("../test/app-worker.ts", import.meta.url).href),
-    durableObjects: { SF_APP_HOST: "AppHostObject", SF_DATABASE: "DatabaseObject" },
+    durableObjects: {
+      SF_APP_HOST: "AppHostObject",
+      SF_DATABASE: "DatabaseObject",
+      SF_ORG_HOST: "OrgHostObject",
+    },
     text: { APP: await bundle({ "sf-entry": entryOf(["sf-app"]), "sf-app": APP }) },
     loaders: ["LOADER"],
   });
