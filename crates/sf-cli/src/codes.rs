@@ -33,6 +33,8 @@ pub const CLOUD_UNREACHABLE: &str = "SF0014";
 pub const CLOUD_REFUSED: &str = "SF0015";
 /// No Forgeron Cloud address is set.
 pub const NO_CLOUD_ADDRESS: &str = "SF0016";
+/// This system cannot confine the build: no Landlock, or too old.
+pub const NO_SANDBOX: &str = "SF0017";
 /// The written bundle does not match its bundle.json (the build worker's code too).
 pub const BUNDLE_MISMATCH: &str = "SF2003";
 /// A definition read in the code was not found when the app ran (D4 comparison).

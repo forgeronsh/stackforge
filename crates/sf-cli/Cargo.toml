@@ -23,6 +23,7 @@ sf-core.workspace = true
 sf-diagnostics.workspace = true
 sf-host.workspace = true
 sf-identity.workspace = true
+sf-sandbox.workspace = true
 sf-serve.workspace = true
 sf-term.workspace = true
 sf-worker.workspace = true

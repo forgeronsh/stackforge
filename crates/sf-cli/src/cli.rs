@@ -60,6 +60,22 @@ pub enum Command {
     /// Your Organizations on Forgeron Cloud
     #[command(subcommand)]
     Org(OrgCommand),
+    /// Run a program confined to some folders, without network (the cloud builder's)
+    #[command(hide = true)]
+    Sandbox(SandboxArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SandboxArgs {
+    /// A folder or file the program may read
+    #[arg(long, value_name = "PATH")]
+    pub read: Vec<std::path::PathBuf>,
+    /// A folder the program may write
+    #[arg(long, value_name = "PATH")]
+    pub write: Vec<std::path::PathBuf>,
+    /// The program and its arguments
+    #[arg(last = true, required = true)]
+    pub command: Vec<String>,
 }
 
 #[derive(Debug, Subcommand)]

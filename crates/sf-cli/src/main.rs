@@ -16,6 +16,7 @@ mod org;
 mod pipeline;
 mod project;
 mod runtime;
+mod sandbox;
 mod template;
 
 use std::process::ExitCode;
@@ -45,6 +46,7 @@ fn main() -> ExitCode {
         Command::Logout => identity::logout(&term),
         Command::Org(OrgCommand::Create(args)) => org::create(&term, &args),
         Command::Org(OrgCommand::List) => org::list(&term),
+        Command::Sandbox(args) => sandbox::run(&args),
     };
     let exit = match result {
         Ok(exit) => exit,

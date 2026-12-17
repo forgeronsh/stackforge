@@ -27,6 +27,7 @@ sf-ai = { path = "crates/sf-ai" }
 sf-migrate = { path = "crates/sf-migrate" }
 sf-install = { path = "crates/sf-install" }
 sf-identity = { path = "crates/sf-identity" }
+sf-sandbox = { path = "crates/sf-sandbox" }
 sf-serve = { path = "crates/sf-serve" }
 sf-cli = { path = "crates/sf-cli" }
 # External crates.
@@ -48,6 +49,7 @@ hyper = { version = "=1.13.1", features = ["client", "http1"] }
 hyper-util = { version = "=0.1.22", features = ["client-legacy", "http1", "tokio"] }
 jiff = "=1.1.1"
 keyring-core = "=1.1.0"
+landlock = "=0.4.8"
 json-serde = "=1.1.1"
 notify = "=9.0.0"
 notify-debouncer-full = "=0.8.0"
