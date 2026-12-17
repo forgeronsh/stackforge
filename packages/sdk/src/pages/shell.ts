@@ -23,6 +23,8 @@ export interface LauncherApp {
   name: string;
   summary: string | null;
   url: string;
+  /** Its mark, served by the address the page is on (`/_sf/icons/<id>`); none: its letter. */
+  icon?: string | null;
 }
 
 /** What the front door tells the bar. */
@@ -42,6 +44,8 @@ export interface Launcher {
   account: string | null;
   /** The path that signs out of every app. */
   signOut: string;
+  /** The Organization's one MCP address, and the name of its connector in an assistant. */
+  mcp?: { url: string; name: string } | null;
   apps: LauncherApp[];
 }
 
@@ -104,6 +108,7 @@ const CSS = `
 .sf-shell-tile:hover{background:var(--fill-1,#f0f0ed)}
 .sf-shell-tile[aria-current=page]{border-color:var(--line-2,#cbcbc5);background:var(--fill-1,#f0f0ed)}
 .sf-shell-mark{display:inline-grid;place-items:center;width:36px;height:36px;border-radius:var(--r3,8px);color:#fff;font-weight:600;font-size:15px;box-shadow:inset 0 -2px 0 rgba(0,0,0,.18)}
+.sf-shell-icon{display:block}
 .sf-shell-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sf-shell-empty{margin:8px 4px 12px;color:var(--ink-2,#55554e)}
 .sf-shell-home{display:flex;justify-content:center;align-items:center;width:100%;height:32px;margin-top:8px;border:1px solid var(--line-2,#cbcbc5);border-radius:var(--r2,5px);background:var(--surface,#fff);box-shadow:0 1px 0 var(--edge,#bdbdb6);text-decoration:none;font-weight:500}
@@ -152,9 +157,19 @@ function GridIcon(): ReactNode {
   );
 }
 
-/** The mark of an app: its first letter on its own colour. */
-export function AppMark(props: { app: Pick<LauncherApp, "id" | "name">; size?: number }) {
+/** The mark of an app: its icon, or its first letter on its own colour. */
+export function AppMark(props: { app: Pick<LauncherApp, "id" | "name" | "icon">; size?: number }) {
   const size = props.size ?? 36;
+  if (props.app.icon) {
+    return createElement("img", {
+      className: "sf-shell-icon",
+      src: props.app.icon,
+      alt: "",
+      width: size,
+      height: size,
+      style: { flex: "none", borderRadius: Math.round(size / 4.5) },
+    });
+  }
   return createElement(
     "span",
     {

@@ -497,6 +497,12 @@ fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
                 serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
             value["app"]["name"] = Value::from(*name);
             value["app"]["summary"] = Value::from(format!("The {name} of Acme."));
+            value["app"]["icon"] = Value::from("assets/icon.svg");
+            std::fs::write(
+                bundle.join("assets/icon.svg"),
+                format!("<svg xmlns=\"http://www.w3.org/2000/svg\"><title>{name}</title></svg>"),
+            )
+            .unwrap();
             std::fs::write(&manifest, value.to_string()).unwrap();
             AppConfig {
                 name: (*label).to_owned(),
@@ -610,6 +616,36 @@ fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
     assert_eq!(listed, ["Notes"]);
     assert_eq!(data["apps"][0]["url"], format!("http://{notes}/"));
     assert_eq!(data["apps"][0]["summary"], "The Notes of Acme.");
+    assert_eq!(data["apps"][0]["icon"], "/_sf/icons/notes");
+    assert_eq!(
+        data["mcp"]["url"],
+        format!("http://mcp.acme.localhost:{port}/mcp")
+    );
+    assert_eq!(data["mcp"]["name"], "acme");
+
+    // The marks of the apps she may open come from the address she is on; no other.
+    let mark = request(
+        &url,
+        &hub,
+        "GET",
+        "/_sf/icons/notes",
+        &format!("__Host-sf_session={hub_cookie}"),
+        "",
+    );
+    assert_eq!(mark.status, 200);
+    assert_eq!(mark.header("content-type"), Some("image/svg+xml"));
+    assert!(mark.body.contains("<title>Notes</title>"));
+    for other in ["tasks", "nowhere", "../notes"] {
+        let hidden = request(
+            &url,
+            &hub,
+            "GET",
+            &format!("/_sf/icons/{other}"),
+            &format!("__Host-sf_session={hub_cookie}"),
+            "",
+        );
+        assert_eq!(hidden.status, 404, "{other}");
+    }
 
     // The launcher opens Notes: redirects only, and Notes reads the same list with its cookie.
     let (statuses, page, notes_cookie) = follow(&url, &sign_in, &org_token, &notes, "/actor");

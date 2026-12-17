@@ -41,6 +41,8 @@ pub struct AppBundle {
     /// The name people see (`app.name`), and its one line (`app.summary`).
     pub name: String,
     pub summary: Option<String>,
+    /// Its mark (`app.icon`): a file of `assets/`, when the bundle has it.
+    pub icon: Option<PathBuf>,
     /// The module the launcher imports (`entry.worker`).
     pub entry: PathBuf,
     pub assets: Option<PathBuf>,
@@ -61,6 +63,23 @@ fn read_json(path: &Path) -> Result<Value, BundleError> {
         path: path.to_path_buf(),
         source,
     })
+}
+
+/// The file an `app.icon` names under the bundle's `assets/`: SVG, PNG or WebP, no way out of
+/// the folder.
+fn icon_file(dir: &Path, icon: &str) -> Option<PathBuf> {
+    let relative = icon.strip_prefix("assets/").unwrap_or(icon);
+    let safe = !relative.is_empty()
+        && !relative.contains('\\')
+        && relative
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..");
+    let kind = relative
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase());
+    let image = matches!(kind.as_deref(), Some("svg" | "png" | "webp"));
+    let file = dir.join("assets").join(relative);
+    (safe && image && file.is_file()).then_some(file)
 }
 
 fn names(value: Option<&Value>) -> Vec<String> {
@@ -174,11 +193,13 @@ impl AppBundle {
             .unwrap_or_default();
         let name = text("/app/name").unwrap_or_else(|| id.clone());
         let summary = text("/app/summary");
+        let icon = text("/app/icon").and_then(|icon| icon_file(dir, &icon));
         Ok(Self {
             id,
             version,
             name,
             summary,
+            icon,
             entry,
             assets,
             resources,
@@ -212,6 +233,32 @@ impl AppBundle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_icon_is_an_image_inside_assets() {
+        let dir = std::env::temp_dir().join(format!("sf-icon-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("assets/marks")).unwrap();
+        for name in ["icon.svg", "marks/m.PNG", "page.html"] {
+            std::fs::write(dir.join("assets").join(name), "x").unwrap();
+        }
+        std::fs::write(dir.join("secret.svg"), "x").unwrap();
+        assert_eq!(
+            icon_file(&dir, "assets/icon.svg"),
+            Some(dir.join("assets/icon.svg"))
+        );
+        assert!(icon_file(&dir, "icon.svg").is_some());
+        assert!(icon_file(&dir, "assets/marks/m.PNG").is_some());
+        for bad in [
+            "assets/page.html",
+            "assets/../secret.svg",
+            "assets/missing.svg",
+            "",
+            "assets/",
+        ] {
+            assert_eq!(icon_file(&dir, bad), None, "{bad}");
+        }
+        let _cleaned = std::fs::remove_dir_all(&dir).is_ok();
+    }
 
     #[test]
     fn reads_the_crm_fixture() {

@@ -7,6 +7,7 @@ export default app({
   id: "forgeron.hub",
   name: "Hub",
   summary: "Your apps and your account, in one place.",
+  icon: "assets/icon.svg",
   modules: ["home"],
   interfaces: ["web"],
   access: {

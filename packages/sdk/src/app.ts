@@ -30,6 +30,11 @@ export interface AppOptions {
   name: string;
   summary?: string;
   description?: string;
+  /**
+   * The mark of the app in the launcher and the hub: a file of `public/`, named as the bundle
+   * holds it (`assets/icon.svg` for `public/icon.svg`). SVG, PNG or WebP, square.
+   */
+  icon?: string;
   modules: string[];
   /** Ways in the app offers; default: web, api and cli. */
   interfaces?: Interface[];
