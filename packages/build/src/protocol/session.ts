@@ -140,6 +140,7 @@ export class WorkerSession {
           );
           return;
         }
+        this.#engine.hello?.(message);
         this.#phase = "ready";
         this.#result(message.id, {
           protocol: protocolVersion,

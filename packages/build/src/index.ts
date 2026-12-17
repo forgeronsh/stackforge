@@ -4,3 +4,5 @@ export { CancelToken, EngineFailure, type Engine, type EngineContext } from "./p
 export { fixtureEngine } from "./protocol/fixture-engine.ts";
 export { WorkerSession, type SessionInfo } from "./protocol/session.ts";
 export { serveStdio } from "./protocol/stdio.ts";
+export { createEngine, type RealEngineOptions } from "./engine/engine.ts";
+export { DEFINITION, definitionOf, type SdkDefinition } from "./engine/definitions.ts";

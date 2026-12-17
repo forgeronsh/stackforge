@@ -10,3 +10,7 @@ node_modules/
 .moon/docker/
 .wrangler/
 target/
+
+# Scratch projects of the build worker tests
+.tmp-bin-*/
+.stackforge/
