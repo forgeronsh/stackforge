@@ -27,7 +27,13 @@ function importsOnly(name, pkg, allowed, why) {
 module.exports = {
   forbidden: [
     { name: "no-cycles", severity: "error", from: {}, to: { circular: true } },
-    { name: "no-unresolved", severity: "error", from: {}, to: { couldNotResolve: true } },
+    {
+      // `cloudflare:*` modules are given by workerd itself.
+      name: "no-unresolved",
+      severity: "error",
+      from: {},
+      to: { couldNotResolve: true, pathNot: "^cloudflare:" },
+    },
     {
       // A package is a library: it never reaches into a deployable.
       name: "packages-do-not-import-apps",

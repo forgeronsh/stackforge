@@ -8,7 +8,9 @@ import { at, mismatches, substitute } from "./match.ts";
 import { GuaranteeGroup, headerFor, type Guarantee } from "./schema.ts";
 
 /** The folder of the host-api/1 guarantees, which the Rust runner reads too. */
-export const GUARANTEES_DIR = fileURLToPath(new URL("../guarantees/host-api/", import.meta.url));
+export const GUARANTEES_DIR = fileURLToPath(
+  new URL("../guarantees/host-api/", import.meta.url).href,
+);
 
 /** Every group of guarantees, in file order. */
 export function loadGroups(dir = GUARANTEES_DIR): GuaranteeGroup[] {
