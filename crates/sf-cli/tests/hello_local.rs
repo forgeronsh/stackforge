@@ -18,13 +18,6 @@ fn repo() -> PathBuf {
         .unwrap()
 }
 
-fn bun_available() -> bool {
-    Command::new("bun")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
-
 fn stackforge(dir: &Path, args: &[&str]) -> (i32, Vec<Value>) {
     let output = Command::new(BIN)
         .args(args)
@@ -56,10 +49,6 @@ fn end(events: &[Value]) -> &Value {
 
 #[test]
 fn create_and_build_the_hello_app() {
-    if !bun_available() {
-        eprintln!("hello_local: Bun is not installed, skipped");
-        return;
-    }
     let work = tempfile::tempdir().unwrap();
 
     // create

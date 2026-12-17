@@ -9,6 +9,10 @@ use crate::codes;
 use crate::failure::Failure;
 
 /// Bun: `STACKFORGE_BUN`, then `bun` on the PATH, then the places its installers use.
+///
+/// A proto shim comes last: it picks Bun's version from the `.prototools` of the folder it runs
+/// in, and fails in a folder that has none (a new project, a temporary folder). The binary proto
+/// installed is taken instead, the newest one.
 pub fn bun() -> Result<PathBuf, Failure> {
     if let Some(path) = std::env::var_os("STACKFORGE_BUN") {
         let path = PathBuf::from(path);
@@ -23,20 +27,33 @@ pub fn bun() -> Result<PathBuf, Failure> {
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from);
-    let usual = home
+    let proto = std::env::var_os("PROTO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|h| h.join(".proto")));
+    let candidates = on_path
         .iter()
-        .flat_map(|h| {
-            [
-                h.join(".bun/bin"),
-                h.join(".proto/shims"),
-                h.join(".proto/bin"),
-            ]
-        })
-        .collect::<Vec<_>>();
-    on_path
-        .iter()
-        .chain(usual.iter())
+        .chain(
+            home.iter()
+                .map(|h| h.join(".bun/bin"))
+                .collect::<Vec<_>>()
+                .iter(),
+        )
         .map(|dir| dir.join(name))
+        .collect::<Vec<_>>();
+    let (shims, binaries): (Vec<_>, Vec<_>) = candidates
+        .into_iter()
+        .partition(|c| proto.as_deref().is_some_and(|p| c.starts_with(p)));
+    let proto_installed = proto
+        .as_deref()
+        .and_then(|p| newest_installed(&p.join("tools/bun"), name));
+    let proto_shims = proto
+        .iter()
+        .flat_map(|p| [p.join("shims").join(name), p.join("bin").join(name)]);
+    binaries
+        .into_iter()
+        .chain(proto_installed)
+        .chain(shims)
+        .chain(proto_shims)
         .find(|candidate| is_executable(candidate))
         .ok_or_else(|| {
             Failure::new(
@@ -47,6 +64,49 @@ pub fn bun() -> Result<PathBuf, Failure> {
         })
 }
 
+/// `<tools>/<version>/bin/<name>` for the highest version proto installed.
+fn newest_installed(tools: &Path, name: &str) -> Option<PathBuf> {
+    std::fs::read_dir(tools)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let version = entry.file_name().to_string_lossy().into_owned();
+            let key = version_key(&version)?;
+            let binary = entry.path().join("bin").join(name);
+            binary.is_file().then_some((key, binary))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, binary)| binary)
+}
+
+fn version_key(version: &str) -> Option<Vec<u64>> {
+    version
+        .split('.')
+        .map(|part| part.parse().ok())
+        .collect::<Option<Vec<u64>>>()
+        .filter(|parts| !parts.is_empty())
+}
+
 fn is_executable(path: &Path) -> bool {
     path.is_file()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{newest_installed, version_key};
+
+    #[test]
+    fn takes_the_newest_binary_proto_installed() {
+        let tools = tempfile::tempdir().unwrap();
+        for version in ["1.4.4", "1.10.0", "1.9.9", "canary"] {
+            let bin = tools.path().join(version).join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("bun"), "").unwrap();
+        }
+        assert_eq!(
+            newest_installed(tools.path(), "bun"),
+            Some(tools.path().join("1.10.0/bin/bun"))
+        );
+        assert_eq!(version_key("canary"), None);
+    }
 }
