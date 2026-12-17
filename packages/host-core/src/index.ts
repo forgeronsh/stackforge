@@ -23,6 +23,8 @@ export {
   type HostDeps,
   type HostSetup,
   type Integrity,
+  type DirectorySource,
+  type ListedPerson,
   type Mailbox,
   type OutgoingMail,
   type Resource,

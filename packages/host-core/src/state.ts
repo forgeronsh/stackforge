@@ -26,6 +26,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sf_step (job TEXT NOT NULL, run_id TEXT NOT NULL, step TEXT NOT NULL,
     value TEXT NOT NULL, PRIMARY KEY (job, run_id, step))`,
   `CREATE TABLE IF NOT EXISTS sf_mail_key (key TEXT PRIMARY KEY, message_id TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sf_preference (person TEXT PRIMARY KEY, value TEXT NOT NULL)`,
 ];
 
 const bytesOf = (cell: SqlCell): Uint8Array =>
@@ -448,6 +449,26 @@ export class HostState {
 
   mailKey(key: string): string | null {
     return text(scalar(this.#sql.exec("SELECT message_id FROM sf_mail_key WHERE key = ?", [key])));
+  }
+
+  /** A person's preferences for this app, as canonical JSON. */
+  preferences(person: string): string | null {
+    const row = this.#sql.exec(`SELECT value FROM sf_preference WHERE person = ?`, [person])
+      .rows[0];
+    return row ? text(row[0] ?? null) : null;
+  }
+
+  /** `null` forgets them. */
+  setPreferences(person: string, value: string | null): void {
+    if (value === null) {
+      this.#sql.exec(`DELETE FROM sf_preference WHERE person = ?`, [person]);
+    } else {
+      this.#sql.exec(
+        `INSERT INTO sf_preference (person, value) VALUES (?, ?)
+         ON CONFLICT (person) DO UPDATE SET value = excluded.value`,
+        [person, value],
+      );
+    }
   }
 
   rememberMailKey(key: string, messageId: string): void {

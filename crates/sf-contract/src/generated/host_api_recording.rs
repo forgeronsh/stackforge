@@ -32,6 +32,9 @@ pub enum HostRecordingLine {
         secrets:
             ::std::collections::HashMap<HostRecordingLineVariant0SecretsKey, ::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+        teams:
+            ::std::collections::HashMap<::std::string::String, HostRecordingLineVariant0TeamsValue>,
+        #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
         tickets: ::std::collections::HashMap<
             ::std::string::String,
             HostRecordingLineVariant0TicketsValue,
@@ -136,13 +139,84 @@ impl ::std::str::FromStr for HostRecordingLineVariant0Integrity {
 )]
 #[serde(deny_unknown_fields)]
 pub struct HostRecordingLineVariant0PeopleValue {
+    #[serde(default)]
+    pub disabled: bool,
     pub email: ::std::string::String,
+    #[serde(default = "defaults::host_recording_line_variant0_people_value_kind")]
+    pub kind: HostRecordingLineVariant0PeopleValueKind,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub locale: ::std::option::Option<::std::string::String>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub name: ::std::option::Option<::std::string::String>,
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub teams: ::std::vec::Vec<::std::string::String>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub time_zone: ::std::option::Option<::std::string::String>,
+}
+#[doc = "`HostRecordingLineVariant0PeopleValueKind`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostRecordingLineVariant0PeopleValueKind {
+    #[serde(rename = "member")]
+    #[default]
+    Member,
+    #[serde(rename = "guest")]
+    Guest,
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0PeopleValueKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostRecordingLineVariant0PeopleValueKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0PeopleValueKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Member => f.write_str("member"),
+            Self::Guest => f.write_str("guest"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0PeopleValueKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "member" => Ok(Self::Member),
+            "guest" => Ok(Self::Guest),
+            _ => Err("invalid value".into()),
+        }
+    }
 }
 #[doc = "`HostRecordingLineVariant0Recording`"]
 #[derive(
@@ -403,6 +477,22 @@ impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0SecretsKey {
                 <D::Error as ::serde::de::Error>::custom(e.to_string())
             })
     }
+}
+#[doc = "`HostRecordingLineVariant0TeamsValue`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0TeamsValue {
+    pub name: ::std::string::String,
 }
 #[doc = "`HostRecordingLineVariant0TicketsValue`"]
 #[derive(
@@ -694,6 +784,8 @@ pub enum HostRecordingLineVariant1ReplyVariant1ErrorKind {
     Unavailable,
     #[serde(rename = "integrity_degraded")]
     IntegrityDegraded,
+    #[serde(rename = "person_unknown")]
+    PersonUnknown,
     #[serde(rename = "internal")]
     Internal,
 }
@@ -732,6 +824,7 @@ impl ::std::fmt::Display for HostRecordingLineVariant1ReplyVariant1ErrorKind {
             Self::Timeout => f.write_str("timeout"),
             Self::Unavailable => f.write_str("unavailable"),
             Self::IntegrityDegraded => f.write_str("integrity_degraded"),
+            Self::PersonUnknown => f.write_str("person_unknown"),
             Self::Internal => f.write_str("internal"),
         }
     }
@@ -756,6 +849,7 @@ impl ::std::str::FromStr for HostRecordingLineVariant1ReplyVariant1ErrorKind {
             "timeout" => Ok(Self::Timeout),
             "unavailable" => Ok(Self::Unavailable),
             "integrity_degraded" => Ok(Self::IntegrityDegraded),
+            "person_unknown" => Ok(Self::PersonUnknown),
             "internal" => Ok(Self::Internal),
             _ => Err("invalid value".into()),
         }
@@ -766,6 +860,10 @@ pub mod defaults {
     pub(super) fn host_recording_line_variant0_integrity()
     -> super::HostRecordingLineVariant0Integrity {
         super::HostRecordingLineVariant0Integrity::Development
+    }
+    pub(super) fn host_recording_line_variant0_people_value_kind()
+    -> super::HostRecordingLineVariant0PeopleValueKind {
+        super::HostRecordingLineVariant0PeopleValueKind::Member
     }
 }
 #[doc = " Error types."]

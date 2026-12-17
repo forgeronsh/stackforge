@@ -197,6 +197,24 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             ok(len(args, "attachments") <= limits::EMAIL_ATTACHMENTS)?;
             ok(args.get("text").is_some() || args.get("html").is_some())
         }
+        "people.get" => {
+            typed::<ops::HostOpsPeopleGetArgs>(args)?;
+            ok((1..=limits::PEOPLE_IDS).contains(&len(args, "ids")))
+        }
+        "people.search" => {
+            typed::<ops::HostOpsPeopleSearchArgs>(args)?;
+            ok(within(
+                int(args, "limit"),
+                1,
+                i64::try_from(limits::PEOPLE_SEARCH_LIMIT).unwrap_or(i64::MAX),
+            ))
+        }
+        "teams.list" => typed::<ops::HostOpsTeamsListArgs>(args),
+        "person.preferences.get" => typed::<ops::HostOpsPersonPreferencesGetArgs>(args),
+        "person.preferences.put" => {
+            typed::<ops::HostOpsPersonPreferencesPutArgs>(args)?;
+            ok(args.get("value").is_some())
+        }
         _ => Err(()),
     }
 }

@@ -27,6 +27,7 @@ pub enum ErrorKind {
     Timeout,
     Unavailable,
     IntegrityDegraded,
+    PersonUnknown,
     Internal,
 }
 
@@ -51,6 +52,7 @@ impl ErrorKind {
             Self::Timeout => "timeout",
             Self::Unavailable => "unavailable",
             Self::IntegrityDegraded => "integrity_degraded",
+            Self::PersonUnknown => "person_unknown",
             Self::Internal => "internal",
         }
     }
@@ -75,6 +77,7 @@ impl ErrorKind {
             Self::Timeout => "SF4014",
             Self::Unavailable => "SF4015",
             Self::IntegrityDegraded => "SF4016",
+            Self::PersonUnknown => "SF4018",
             Self::Internal => "SF4099",
         }
     }
@@ -89,7 +92,7 @@ impl ErrorKind {
             | Self::PermissionDenied
             | Self::DataAgreementMissing
             | Self::ForbiddenStatement => 403,
-            Self::UnknownOp => 404,
+            Self::UnknownOp | Self::PersonUnknown => 404,
             Self::ConstraintFailed => 409,
             Self::PreconditionFailed => 412,
             Self::TooLarge => 413,
@@ -209,6 +212,9 @@ pub mod limits {
     pub const EMAIL_RECIPIENTS: usize = 50;
     pub const EMAIL_BYTES: usize = 10_485_760;
     pub const EMAIL_ATTACHMENTS: usize = 10;
+    pub const PEOPLE_IDS: usize = 100;
+    pub const PEOPLE_SEARCH_LIMIT: u64 = 50;
+    pub const PREFERENCES_BYTES: usize = 65_536;
     pub const CALL_TIMEOUT_MS: u64 = 30_000;
 
     /// The limits as `host.hello` gives them, in the contract's names.
@@ -232,6 +238,9 @@ pub mod limits {
             "email_recipients": EMAIL_RECIPIENTS,
             "email_bytes": EMAIL_BYTES,
             "email_attachments": EMAIL_ATTACHMENTS,
+            "people_ids": PEOPLE_IDS,
+            "people_search_limit": PEOPLE_SEARCH_LIMIT,
+            "preferences_bytes": PREFERENCES_BYTES,
         })
     }
 }
@@ -301,10 +310,29 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("step.get", Some(ResourceKind::Job)),
     ("step.put", Some(ResourceKind::Job)),
     ("email.send", None),
+    ("people.get", None),
+    ("people.search", None),
+    ("teams.list", None),
+    ("person.preferences.get", None),
+    ("person.preferences.put", None),
 ];
 
 /// The ops guarded by a Trust permission instead of a declared resource, with that permission.
-pub const PERMISSION_OPS: &[(&str, &str)] = &[("email.send", "email.send")];
+pub const PERMISSION_OPS: &[(&str, &str)] = &[
+    ("email.send", "email.send"),
+    ("people.get", "directory.members.read"),
+    ("people.search", "directory.members.read"),
+    ("teams.list", "directory.teams.read"),
+];
+
+/// The ops of the person of the ticket (C10): no resource, no permission, a person's ticket.
+pub const PERSON_OPS: &[&str] = &["person.preferences.get", "person.preferences.put"];
+
+/// Whether an op belongs to the person of the ticket.
+#[must_use]
+pub fn is_person_op(op: &str) -> bool {
+    PERSON_OPS.contains(&op)
+}
 
 /// The Trust permission that guards an op without resource, if any.
 #[must_use]

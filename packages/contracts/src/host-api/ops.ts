@@ -35,6 +35,12 @@ export const limits = {
   /** A whole message, attachments decoded, under the smallest of the providers (Postmark). */
   email_bytes: 10_485_760,
   email_attachments: 10,
+  /** people.get: ids per call. */
+  people_ids: 100,
+  /** people.search: people per page. */
+  people_search_limit: 50,
+  /** A person's preferences for one app, as JSON. */
+  preferences_bytes: 65_536,
 } as const;
 
 const Statement = z.strictObject({
@@ -113,6 +119,26 @@ export const ResourceKind = z.enum([
   "secret",
   "job",
 ]);
+
+/** A person of the Organization: `per_<ULID>` on a server, any short id in tests and in dev. */
+const PersonId = z.string().min(1).max(128);
+/** A team: `admin`, `sales`. */
+const TeamId = z.string().regex(/^[a-z][a-z0-9-]{1,33}$/);
+
+/**
+ * A person as an app sees them (C10). `teams` only with `directory.teams.read`; never an
+ * address: mail a person with `email.send` and `{ person }`.
+ */
+const PersonView = z.strictObject({
+  id: PersonId,
+  kind: z.enum(["member", "guest"]),
+  name: z.string(),
+  /** A path on the app's own host (`/_sf/avatar/<id>`), or null. */
+  avatar: z.string().nullable(),
+  locale: z.string().nullable(),
+  time_zone: z.string().nullable(),
+  teams: z.array(TeamId).optional(),
+});
 
 const RunId = z.string().min(1).max(256);
 const StepName = z.string().min(1).max(128);
@@ -337,12 +363,60 @@ export const operations = {
       status: z.enum(["queued", "captured"]),
     }),
   },
+  /**
+   * The directory of the Organization (P2-13, C10), read under the Trust permission
+   * `directory.members.read`. Ids the directory does not know come back in `missing`.
+   */
+  "people.get": {
+    kind: "people",
+    args: z.strictObject({ ids: z.array(PersonId).min(1).max(limits.people_ids) }),
+    result: z.strictObject({ people: z.array(PersonView), missing: z.array(PersonId) }),
+  },
+  /** People whose name starts with a word of `query` (any case), by name; an empty query lists. */
+  "people.search": {
+    kind: "people",
+    args: z.strictObject({
+      query: z.string().max(128).default(""),
+      team: TeamId.optional(),
+      limit: z.int().min(1).max(limits.people_search_limit).default(20),
+    }),
+    result: z.strictObject({ people: z.array(PersonView) }),
+  },
+  /** The teams of the Organization, by id, under `directory.teams.read`. */
+  "teams.list": {
+    kind: "people",
+    args: z.strictObject({}),
+    result: z.strictObject({
+      teams: z.array(z.strictObject({ id: TeamId, name: z.string(), members: z.int() })),
+    }),
+  },
+  /**
+   * What the person of the ticket chose in this app (a view, a filter): no permission, since
+   * it belongs to the person, but a person's ticket. `null` until something is stored.
+   */
+  "person.preferences.get": {
+    kind: "person",
+    args: z.strictObject({}),
+    result: z.strictObject({ value: z.json() }),
+  },
+  "person.preferences.put": {
+    kind: "person",
+    /** Replaces the whole value; `null` forgets it. At most preferences_bytes as JSON. */
+    args: z.strictObject({ value: z.json() }),
+    result: z.strictObject({}),
+  },
 } as const;
 
 /** The ops guarded by a Trust permission instead of a declared resource, and that permission. */
-export const permissionOps = { "email.send": "email.send" } as const satisfies Partial<
-  Record<keyof typeof operations, string>
->;
+export const permissionOps = {
+  "email.send": "email.send",
+  "people.get": "directory.members.read",
+  "people.search": "directory.members.read",
+  "teams.list": "directory.teams.read",
+} as const satisfies Partial<Record<keyof typeof operations, string>>;
+
+/** The ops of the person of the ticket: no resource, no permission, a person's ticket. */
+export const personOps = ["person.preferences.get", "person.preferences.put"] as const;
 
 export type OpName = keyof typeof operations;
 export const OpName = z.enum(Object.keys(operations) as [OpName, ...OpName[]]);
@@ -351,7 +425,7 @@ export type OpResult<O extends OpName> = z.infer<(typeof operations)[O]["result"
 
 /** The resource field of a call: a declared name, a secret name for `secret.get`, null for an op without resource. */
 export const resourceSchemaFor = (op: OpName) =>
-  op === "host.hello" || op in permissionOps
+  op === "host.hello" || op in permissionOps || (personOps as readonly string[]).includes(op)
     ? z.null()
     : op === "secret.get"
       ? SecretName
