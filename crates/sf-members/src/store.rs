@@ -39,6 +39,10 @@ CREATE TABLE IF NOT EXISTS app_session (token_sha256 TEXT PRIMARY KEY, org_sessi
 CREATE TABLE IF NOT EXISTS handshake_code (code_sha256 TEXT PRIMARY KEY, org_session TEXT NOT NULL REFERENCES org_session(id) ON DELETE CASCADE, app TEXT NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sign_in_code (email TEXT PRIMARY KEY, code_sha256 TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sign_in_rate (email TEXT PRIMARY KEY, window_start INTEGER NOT NULL, sent INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS oauth_client (id TEXT PRIMARY KEY, name TEXT NOT NULL, redirect_uris TEXT NOT NULL, kind TEXT NOT NULL, created INTEGER NOT NULL, fetched INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS oauth_grant (id TEXT PRIMARY KEY, client TEXT NOT NULL, person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, resource TEXT NOT NULL, scope TEXT NOT NULL, method TEXT NOT NULL, authenticated_at INTEGER NOT NULL, created INTEGER NOT NULL, used INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS oauth_code (code_sha256 TEXT PRIMARY KEY, client TEXT NOT NULL, person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, redirect_uri TEXT NOT NULL, challenge TEXT NOT NULL, resource TEXT NOT NULL, scope TEXT NOT NULL, method TEXT NOT NULL, authenticated_at INTEGER NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, grant_id TEXT);
+CREATE TABLE IF NOT EXISTS oauth_token (token_sha256 TEXT PRIMARY KEY, grant_id TEXT NOT NULL REFERENCES oauth_grant(id) ON DELETE CASCADE, kind TEXT NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
 ";
 
 /// Why a code was not accepted.
@@ -81,6 +85,8 @@ pub enum MemberError {
     Escalation(Vec<&'static str>),
     #[error("the admin team always holds every permission")]
     LockedTeam,
+    #[error("OAuth: {}", .0.as_str())]
+    OAuth(crate::oauth::OAuthRefusal),
 }
 
 /// A person, as the store keeps them, with their teams.
@@ -124,7 +130,7 @@ pub struct AppSession {
 
 /// The members of one Organization.
 pub struct Members {
-    conn: Connection,
+    pub(crate) conn: Connection,
     policy: SessionPolicy,
 }
 

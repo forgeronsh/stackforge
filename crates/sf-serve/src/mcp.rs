@@ -1,0 +1,1142 @@
+//! The Organization's MCP address (P2-16): `mcp.<domain>/mcp`, one address for the tools of
+//! every app, each tool acting for the member with their levels in its app.
+//!
+//! - **Authorization**: the server is the OAuth 2.1 authorization server of its own MCP
+//!   address, as the MCP authorization specification (revision 2026-07-28) asks: protected
+//!   resource metadata (RFC 9728), server metadata (RFC 8414), clients known by their metadata
+//!   document (CIMD) or registered (RFC 7591, deprecated, kept for the clients that have nothing
+//!   else), PKCE S256, `resource` (RFC 8707), `iss` in the response (RFC 9207). The member signs
+//!   in at `sign-in.<domain>` as for any app, then agrees on a consent screen. Grants and tokens
+//!   live in `members.sqlite` ([`sf_members`]).
+//! - **Tools**: `tools/list` asks each app the member may open for its own list (the app filters
+//!   by the member's levels, as for its API) and names each tool `<app>_<tool>`, as Cloudflare's
+//!   MCP portals do: the app's label has no `_`, so the first `_` splits the name back.
+//!   `tools/call` goes to that app's `/mcp`, through its front, with the member's ticket and
+//!   levels.
+//! - **Audit**: each call is written to the audit log of the app it reached (`mcp.call`, the
+//!   tool as resource, the member as actor), in the chain of the app's host.
+//!
+//! Stateless, as revision 2026-07-28 is: one POST per request, JSON answers, no session.
+//! The 2025 revisions (`initialize` first) are answered too.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::extract::Request;
+use axum::http::{HeaderMap, HeaderValue, Method, Response, StatusCode, header};
+use axum::response::IntoResponse;
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use sf_core::host::Actor;
+use sf_front::{BoxFuture, Front, SESSION_COOKIE, Site, cookie};
+use sf_host::{Host, Note};
+use sf_members::{
+    Consent, MemberError, OAuthClient, OAuthRefusal, SessionInfo, client_from_document,
+    fingerprint, redirect_matches,
+};
+
+use crate::sign_in::{
+    Org, SESSION_PATH, SIGN_IN_LABEL, encode, escape, now, page, parse_form, redirect, safe_return,
+    session_cookie,
+};
+
+/// The label of the MCP address: `mcp.<domain>`.
+pub const MCP_LABEL: &str = "mcp";
+/// Its path: the canonical address of the MCP server is `<origin>/mcp`.
+pub const MCP_PATH: &str = "/mcp";
+/// The one scope: the member's apps, with the member's rights.
+pub const SCOPE: &str = "mcp";
+/// The revisions this address speaks, newest first.
+pub const PROTOCOL_VERSIONS: [&str; 4] = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"];
+/// The revision used with the apps behind (the SDK's stateless endpoint).
+const APP_PROTOCOL: &str = "2026-07-28";
+/// What the address answers a 2025 client that asks for a revision it does not know.
+const LEGACY_DEFAULT: &str = "2025-11-25";
+/// A client's metadata document is read again after a day.
+const DOCUMENT_TTL: i64 = 24 * 60 * 60;
+/// The largest MCP request, and the largest answer of an app.
+const BODY_BYTES: usize = 4 * 1024 * 1024;
+const APP_BODY_BYTES: usize = 16 * 1024 * 1024;
+const FORM_BYTES: usize = 16 * 1024;
+/// A tool name, as the Claude API takes it.
+const MAX_TOOL_NAME: usize = 64;
+
+/// Reads a client's metadata document (CIMD) from its `https` address.
+pub type ReadDocument = dyn Fn(&str) -> Result<Value, String> + Send + Sync;
+
+/// How the server reads client metadata documents. The default reads them over HTTPS, from
+/// public addresses only; tests give their own.
+#[derive(Clone)]
+pub struct ClientDocuments(pub Arc<ReadDocument>);
+
+impl Default for ClientDocuments {
+    fn default() -> Self {
+        Self(Arc::new(read_document))
+    }
+}
+
+impl fmt::Debug for ClientDocuments {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ClientDocuments")
+    }
+}
+
+/// One app behind the MCP address: its front (gate passed for the member), and its host for
+/// the audit (the live version's, which an update changes).
+#[derive(Clone)]
+pub(crate) struct McpApp {
+    pub front: Arc<Front>,
+    pub host: Arc<dyn Fn() -> Option<Arc<Host>> + Send + Sync>,
+}
+
+/// The MCP address of the Organization.
+pub(crate) struct McpSite {
+    pub org: Arc<Org>,
+    pub apps: BTreeMap<String, McpApp>,
+}
+
+impl Site for McpSite {
+    fn answer(&self, request: Request) -> BoxFuture<'_, Response<Body>> {
+        Box::pin(async move { self.serve(request).await })
+    }
+}
+
+// What the address publishes.
+
+impl McpSite {
+    fn issuer(&self) -> String {
+        self.org.origin(MCP_LABEL)
+    }
+
+    fn resource(&self) -> String {
+        format!("{}{MCP_PATH}", self.issuer())
+    }
+
+    fn resource_metadata_url(&self) -> String {
+        format!(
+            "{}/.well-known/oauth-protected-resource{MCP_PATH}",
+            self.issuer()
+        )
+    }
+
+    async fn serve(&self, request: Request) -> Response<Body> {
+        let method = request.method().clone();
+        let path = request.uri().path().to_owned();
+        if method == Method::OPTIONS {
+            return cors(StatusCode::NO_CONTENT.into_response());
+        }
+        match (method, path.as_str()) {
+            (Method::POST, MCP_PATH) => cors(self.mcp(request).await),
+            (_, MCP_PATH) => cors(
+                (
+                    StatusCode::METHOD_NOT_ALLOWED,
+                    [(header::ALLOW, "POST, OPTIONS")],
+                )
+                    .into_response(),
+            ),
+            (
+                Method::GET,
+                "/.well-known/oauth-protected-resource"
+                | "/.well-known/oauth-protected-resource/mcp",
+            ) => cors(json_response(
+                StatusCode::OK,
+                &json!({
+                    "resource": self.resource(),
+                    "authorization_servers": [self.issuer()],
+                    "scopes_supported": [SCOPE],
+                    "bearer_methods_supported": ["header"],
+                    "resource_name": format!("{} apps", self.org.org_name()),
+                }),
+            )),
+            (
+                Method::GET,
+                "/.well-known/oauth-authorization-server"
+                | "/.well-known/oauth-authorization-server/mcp"
+                | "/.well-known/openid-configuration"
+                | "/.well-known/openid-configuration/mcp",
+            ) => cors(json_response(StatusCode::OK, &self.server_metadata())),
+            (Method::POST, "/register") => cors(self.register(request).await),
+            (Method::GET, "/authorize") => {
+                let query = parse_form(request.uri().query().unwrap_or(""));
+                self.authorize(request.headers(), request.uri(), &query, false)
+                    .await
+            }
+            (Method::POST, "/authorize") => {
+                let (parts, body) = request.into_parts();
+                match read_body(body, FORM_BYTES).await {
+                    Some(body) => {
+                        let form = parse_form(std::str::from_utf8(&body).unwrap_or(""));
+                        self.authorize(&parts.headers, &parts.uri, &form, true)
+                            .await
+                    }
+                    None => page(StatusCode::PAYLOAD_TOO_LARGE, "Too large", ""),
+                }
+            }
+            (Method::POST, "/token") => cors(self.token(request).await),
+            (Method::POST, "/revoke") => cors(self.revoke(request).await),
+            (Method::GET, SESSION_PATH) => self.session_handshake(&request),
+            (Method::GET, "/") => self.home(),
+            _ => page(StatusCode::NOT_FOUND, "Not found", ""),
+        }
+    }
+
+    fn server_metadata(&self) -> Value {
+        let issuer = self.issuer();
+        json!({
+            "issuer": issuer,
+            "authorization_endpoint": format!("{issuer}/authorize"),
+            "token_endpoint": format!("{issuer}/token"),
+            "registration_endpoint": format!("{issuer}/register"),
+            "revocation_endpoint": format!("{issuer}/revoke"),
+            "scopes_supported": [SCOPE],
+            "response_types_supported": ["code"],
+            "response_modes_supported": ["query"],
+            "grant_types_supported": ["authorization_code", "refresh_token"],
+            "code_challenge_methods_supported": ["S256"],
+            "token_endpoint_auth_methods_supported": ["none"],
+            "revocation_endpoint_auth_methods_supported": ["none"],
+            "client_id_metadata_document_supported": true,
+            "authorization_response_iss_parameter_supported": true,
+        })
+    }
+
+    /// What a person who opens the address in a browser reads: how to connect Claude.
+    fn home(&self) -> Response<Body> {
+        let url = self.resource();
+        let name = self.org.org_name();
+        let label: String = name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        page(
+            StatusCode::OK,
+            &format!("{name}'s apps for Claude"),
+            &format!(
+                "<p>This is the MCP address of {}: <code>{}</code></p><p>Add it to Claude (Settings, Connectors, Add custom connector), or in a terminal:</p><pre>claude mcp add --transport http {} {}</pre><p>You sign in with your work account; Claude then sees and does what you can in your apps.</p>",
+                escape(name),
+                escape(&url),
+                escape(label.trim_matches('-')),
+                escape(&url)
+            ),
+        )
+    }
+}
+
+// Authorization.
+
+/// A refusal of the authorization endpoint that cannot go back to the client: shown.
+fn refused_page(text: &str) -> Response<Body> {
+    page(
+        StatusCode::BAD_REQUEST,
+        "This app cannot connect",
+        &format!("<p>{}</p>", escape(text)),
+    )
+}
+
+impl McpSite {
+    /// The person signed in on this address, from its own cookie.
+    fn signed_in(&self, headers: &HeaderMap) -> Option<(String, SessionInfo)> {
+        let token = cookie(headers, SESSION_COOKIE)?;
+        let info = self
+            .org
+            .members()
+            .app_session(&token, MCP_LABEL, now())
+            .ok()?;
+        Some((token, info))
+    }
+
+    /// The end of the sign-in handshake: the code from `sign-in.<domain>` becomes this
+    /// address's cookie.
+    fn session_handshake(&self, request: &Request) -> Response<Body> {
+        let query = parse_form(request.uri().query().unwrap_or(""));
+        let code = query.get("code").map_or("", String::as_str);
+        let back = safe_return(query.get("return").map(String::as_str));
+        let exchanged = self.org.members().exchange_code(code, MCP_LABEL, now());
+        match exchanged {
+            Ok(session) => {
+                let age = session.expires.saturating_sub(now()).max(0);
+                redirect(
+                    &back,
+                    Some(&session_cookie(SESSION_COOKIE, &session.token, age)),
+                )
+            }
+            Err(_) => page(
+                StatusCode::BAD_REQUEST,
+                "Sign-in link expired",
+                "<p>This link has expired: go back to your app and connect again.</p>",
+            ),
+        }
+    }
+
+    /// The client a `client_id` names: a document read (again, after a day), or a client
+    /// that registered.
+    async fn client(&self, id: &str) -> Result<OAuthClient, String> {
+        let known = self.org.members().client(id).map_err(|e| e.to_string())?;
+        if !id.starts_with("https://") {
+            return known.ok_or_else(|| "This app is not known to the server.".to_owned());
+        }
+        if let Some(client) = known.filter(|c| now().saturating_sub(c.fetched) < DOCUMENT_TTL) {
+            return Ok(client);
+        }
+        let read = Arc::clone(&self.org.client_documents().0);
+        let url = id.to_owned();
+        let document = tokio::task::spawn_blocking(move || read(&url))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("The app's description could not be read ({e})."))?;
+        let client = client_from_document(id, &document, now())
+            .map_err(|(_, why)| format!("The app's description is not valid: {why}."))?;
+        self.org
+            .members()
+            .remember_client(&client, now())
+            .map_err(|e| e.to_string())?;
+        Ok(client)
+    }
+
+    async fn authorize(
+        &self,
+        headers: &HeaderMap,
+        uri: &axum::http::Uri,
+        params: &BTreeMap<String, String>,
+        posted: bool,
+    ) -> Response<Body> {
+        let field = |name: &str| params.get(name).map_or("", String::as_str);
+        // Signed in first: nothing is read from elsewhere for someone who is not a member.
+        let Some((token, session)) = self.signed_in(headers) else {
+            if posted {
+                return page(
+                    StatusCode::UNAUTHORIZED,
+                    "Signed out",
+                    "<p>Your session has ended: go back to your app and connect again.</p>",
+                );
+            }
+            let back = uri.path_and_query().map_or("/", |p| p.as_str()).to_owned();
+            return redirect(
+                &format!(
+                    "{}/?app={MCP_LABEL}&return={}",
+                    self.org.origin(SIGN_IN_LABEL),
+                    encode(&back)
+                ),
+                None,
+            );
+        };
+        let client = match self.client(field("client_id")).await {
+            Ok(client) => client,
+            Err(why) => return refused_page(&why),
+        };
+        let redirect_uri = field("redirect_uri");
+        if !redirect_matches(&client.redirect_uris, redirect_uri) {
+            return refused_page("The app asked to go back to an address it did not declare.");
+        }
+        let back =
+            |error: &str| self.back_to_client(redirect_uri, field("state"), &[("error", error)]);
+        if field("response_type") != "code" {
+            return back("unsupported_response_type");
+        }
+        if field("code_challenge_method") != "S256" || field("code_challenge").len() != 43 {
+            return back("invalid_request");
+        }
+        let resource = self.resource();
+        let asked = field("resource").trim_end_matches('/');
+        if !asked.is_empty()
+            && !asked.eq_ignore_ascii_case(&resource)
+            && !asked.eq_ignore_ascii_case(&self.issuer())
+        {
+            return back("invalid_target");
+        }
+        let csrf = fingerprint(&format!("{token}\nmcp-consent"));
+        if !posted {
+            return self.consent_page(&client, params, &csrf);
+        }
+        if field("csrf") != csrf {
+            return refused_page("This form has expired: go back to your app and connect again.");
+        }
+        if field("decision") != "allow" {
+            return back("access_denied");
+        }
+        let code = self.org.members().authorization_code(
+            &Consent {
+                client: &client.id,
+                person: &session.person,
+                redirect_uri,
+                challenge: field("code_challenge"),
+                resource: &resource,
+                scope: SCOPE,
+                assurance: session.assurance,
+            },
+            now(),
+        );
+        match code {
+            Ok(code) => self.back_to_client(redirect_uri, field("state"), &[("code", &code)]),
+            Err(_) => back("server_error"),
+        }
+    }
+
+    /// Sends the browser back to the client with `params`, its `state` and this issuer.
+    fn back_to_client(
+        &self,
+        redirect_uri: &str,
+        state: &str,
+        params: &[(&str, &str)],
+    ) -> Response<Body> {
+        let mut to = redirect_uri.to_owned();
+        let mut sep = if to.contains('?') { '&' } else { '?' };
+        let issuer = self.issuer();
+        let state = (!state.is_empty()).then_some(("state", state));
+        for (name, value) in params
+            .iter()
+            .copied()
+            .chain(state)
+            .chain([("iss", issuer.as_str())])
+        {
+            to.push(sep);
+            to.push_str(name);
+            to.push('=');
+            to.push_str(&query_encode(value));
+            sep = '&';
+        }
+        redirect(&to, None)
+    }
+
+    fn consent_page(
+        &self,
+        client: &OAuthClient,
+        params: &BTreeMap<String, String>,
+        csrf: &str,
+    ) -> Response<Body> {
+        let apps = self.reachable();
+        let list = if apps.is_empty() {
+            "<p>You have no app it could use yet.</p>".to_owned()
+        } else {
+            format!(
+                "<ul>{}</ul>",
+                apps.iter()
+                    .map(|a| format!("<li>{}</li>", escape(a)))
+                    .collect::<String>()
+            )
+        };
+        let hidden: String = [
+            "client_id",
+            "redirect_uri",
+            "response_type",
+            "code_challenge",
+            "code_challenge_method",
+            "state",
+            "resource",
+            "scope",
+        ]
+        .iter()
+        .filter_map(|name| params.get(*name).map(|v| (name, v)))
+        .map(|(name, value)| {
+            format!(
+                "<input type=\"hidden\" name=\"{name}\" value=\"{}\">",
+                escape(value)
+            )
+        })
+        .collect();
+        let from = sf_members::address(&client.id)
+            .map(|a| a.host)
+            .unwrap_or_default();
+        let from = if from.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", escape(&from))
+        };
+        page(
+            StatusCode::OK,
+            &format!("Connect {}", client.name),
+            &format!(
+                "<p><strong>{}</strong>{from} asks to use your apps of {}, as you: it will see and do what you can, nothing more.</p>{list}<p>You can end this connection at any time.</p><form method=\"post\" action=\"/authorize\">{hidden}<input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><button name=\"decision\" value=\"allow\">Allow</button> <button name=\"decision\" value=\"deny\">Cancel</button></form>",
+                escape(&client.name),
+                escape(self.org.org_name()),
+            ),
+        )
+    }
+
+    async fn register(&self, request: Request) -> Response<Body> {
+        let Some(body) = read_body(request.into_body(), FORM_BYTES).await else {
+            return oauth_error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "invalid_client_metadata",
+                "too large",
+            );
+        };
+        let Ok(metadata) = serde_json::from_slice::<Value>(&body) else {
+            return oauth_error(
+                StatusCode::BAD_REQUEST,
+                "invalid_client_metadata",
+                "not JSON",
+            );
+        };
+        let registered = self.org.members().register_client(&metadata, now());
+        match registered {
+            Ok(Ok(client)) => json_response(
+                StatusCode::CREATED,
+                &json!({
+                    "client_id": client.id,
+                    "client_id_issued_at": client.fetched,
+                    "client_name": client.name,
+                    "redirect_uris": client.redirect_uris,
+                    "grant_types": ["authorization_code", "refresh_token"],
+                    "response_types": ["code"],
+                    "token_endpoint_auth_method": "none",
+                }),
+            ),
+            Ok(Err((refusal, why))) => oauth_error(StatusCode::BAD_REQUEST, refusal.as_str(), &why),
+            Err(_) => oauth_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", ""),
+        }
+    }
+
+    async fn token(&self, request: Request) -> Response<Body> {
+        let Some(body) = read_body(request.into_body(), FORM_BYTES).await else {
+            return oauth_error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "invalid_request",
+                "too large",
+            );
+        };
+        let form = parse_form(std::str::from_utf8(&body).unwrap_or(""));
+        let field = |name: &str| form.get(name).map_or("", String::as_str);
+        let resource = Some(field("resource").trim_end_matches('/'))
+            .filter(|r| !r.is_empty())
+            .map(|r| {
+                if r.eq_ignore_ascii_case(&self.issuer()) {
+                    self.resource()
+                } else {
+                    r.to_owned()
+                }
+            });
+        let client = field("client_id");
+        if client.is_empty() || self.org.members().client(client).ok().flatten().is_none() {
+            return oauth_error(StatusCode::UNAUTHORIZED, "invalid_client", "unknown client");
+        }
+        let members = self.org.members();
+        let tokens = match field("grant_type") {
+            "authorization_code" => members.redeem_code(
+                field("code"),
+                client,
+                field("redirect_uri"),
+                field("code_verifier"),
+                resource.as_deref(),
+                now(),
+            ),
+            "refresh_token" => {
+                members.refresh(field("refresh_token"), client, resource.as_deref(), now())
+            }
+            _ => {
+                return oauth_error(StatusCode::BAD_REQUEST, "unsupported_grant_type", "");
+            }
+        };
+        drop(members);
+        match tokens {
+            Ok(t) => json_response(
+                StatusCode::OK,
+                &json!({
+                    "access_token": t.access_token,
+                    "token_type": "Bearer",
+                    "expires_in": t.expires_in,
+                    "refresh_token": t.refresh_token,
+                    "scope": t.scope,
+                }),
+            ),
+            Err(MemberError::OAuth(refusal)) => {
+                oauth_error(StatusCode::BAD_REQUEST, refusal.as_str(), "")
+            }
+            Err(_) => oauth_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", ""),
+        }
+    }
+
+    async fn revoke(&self, request: Request) -> Response<Body> {
+        let Some(body) = read_body(request.into_body(), FORM_BYTES).await else {
+            return oauth_error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "invalid_request",
+                "too large",
+            );
+        };
+        let form = parse_form(std::str::from_utf8(&body).unwrap_or(""));
+        let token = form.get("token").map_or("", String::as_str);
+        match self.org.members().revoke_token(token) {
+            Ok(()) => StatusCode::OK.into_response(),
+            Err(_) => oauth_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", ""),
+        }
+    }
+}
+
+// The MCP server.
+
+/// A JSON-RPC answer.
+fn rpc_result(id: &Value, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+/// How a call through the address ended, for the audit.
+enum Outcome {
+    Ok,
+    ToolError,
+    Refused,
+    Failed,
+}
+
+impl McpSite {
+    /// The apps behind the address, by label. Each is asked: a member signed in opens every
+    /// app (the front door lets them in), and each app shows only the tools their levels allow,
+    /// as its API does.
+    fn reachable(&self) -> Vec<String> {
+        self.org
+            .app_labels()
+            .into_iter()
+            .filter(|label| self.apps.contains_key(label))
+            .collect()
+    }
+
+    fn unauthorized(&self, error: Option<&str>) -> Response<Body> {
+        let mut challenge = format!(
+            "Bearer resource_metadata=\"{}\", scope=\"{SCOPE}\"",
+            self.resource_metadata_url()
+        );
+        if let Some(error) = error {
+            challenge.push_str(&format!(", error=\"{error}\""));
+        }
+        let mut response = json_response(
+            StatusCode::UNAUTHORIZED,
+            &json!({ "error": error.unwrap_or("unauthorized") }),
+        );
+        if let Ok(value) = HeaderValue::from_str(&challenge) {
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, value);
+        }
+        response
+    }
+
+    async fn mcp(&self, request: Request) -> Response<Body> {
+        let bearer = request
+            .headers()
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| {
+                v.strip_prefix("Bearer ")
+                    .or_else(|| v.strip_prefix("bearer "))
+            })
+            .map(str::trim)
+            .map(str::to_owned);
+        let Some(token) = bearer else {
+            return self.unauthorized(None);
+        };
+        let checked = self.org.members().bearer(&token, &self.resource(), now());
+        let bearer = match checked {
+            Ok(bearer) => bearer,
+            Err(MemberError::OAuth(OAuthRefusal::InvalidToken)) => {
+                return self.unauthorized(Some("invalid_token"));
+            }
+            Err(_) => return json_response(StatusCode::INTERNAL_SERVER_ERROR, &json!({})),
+        };
+        let asked_version = request
+            .headers()
+            .get("mcp-protocol-version")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        if let Some(version) = &asked_version
+            && !PROTOCOL_VERSIONS.contains(&version.as_str())
+        {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                &rpc_error(
+                    &Value::Null,
+                    -32600,
+                    &format!("Unsupported protocol version {version}"),
+                ),
+            );
+        }
+        let Some(body) = read_body(request.into_body(), BODY_BYTES).await else {
+            return json_response(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                &rpc_error(&Value::Null, -32600, "Request too large"),
+            );
+        };
+        let Ok(message) = serde_json::from_slice::<Value>(&body) else {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                &rpc_error(&Value::Null, -32700, "Parse error"),
+            );
+        };
+        if !message.is_object() {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                &rpc_error(&Value::Null, -32600, "One JSON-RPC message per request"),
+            );
+        }
+        let Some(id) = message.get("id").cloned() else {
+            // A notification (`notifications/initialized`, a cancel): nothing to answer.
+            return StatusCode::ACCEPTED.into_response();
+        };
+        let method = message.get("method").and_then(Value::as_str).unwrap_or("");
+        let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
+        let caller = Caller {
+            person: bearer.person,
+            assurance: json!({ "method": bearer.assurance.method.as_str(), "at": bearer.assurance.at }),
+        };
+        let answer = match method {
+            "initialize" => {
+                let asked = params
+                    .get("protocolVersion")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let version = if PROTOCOL_VERSIONS.contains(&asked) {
+                    asked
+                } else {
+                    LEGACY_DEFAULT
+                };
+                rpc_result(
+                    &id,
+                    json!({
+                        "protocolVersion": version,
+                        "capabilities": { "tools": {} },
+                        "serverInfo": self.server_info(),
+                        "instructions": self.instructions(),
+                    }),
+                )
+            }
+            "server/discover" => rpc_result(
+                &id,
+                json!({
+                    "supportedVersions": PROTOCOL_VERSIONS,
+                    "capabilities": { "tools": {} },
+                    "serverInfo": self.server_info(),
+                    "instructions": self.instructions(),
+                }),
+            ),
+            "ping" => rpc_result(&id, json!({})),
+            "tools/list" => rpc_result(&id, json!({ "tools": self.tools(&caller).await })),
+            "tools/call" => self.call(&id, &params, &caller).await,
+            _ => rpc_error(&id, -32601, &format!("Method not found: {method}")),
+        };
+        json_response(StatusCode::OK, &answer)
+    }
+
+    fn server_info(&self) -> Value {
+        json!({
+            "name": "stackforge",
+            "title": format!("{} apps", self.org.org_name()),
+            "version": env!("CARGO_PKG_VERSION"),
+        })
+    }
+
+    fn instructions(&self) -> String {
+        let apps = self.reachable();
+        format!(
+            "The apps of {}: {}. Each tool is named <app>_<tool> and acts as the member, with their rights in that app.",
+            self.org.org_name(),
+            if apps.is_empty() {
+                "none".to_owned()
+            } else {
+                apps.join(", ")
+            }
+        )
+    }
+
+    /// One MCP request to an app, for the member; its JSON-RPC answer.
+    async fn ask_app(
+        &self,
+        app: &str,
+        caller: &Caller,
+        method: &str,
+        params: Value,
+        name: Option<&str>,
+        request_id: &str,
+    ) -> Result<Value, String> {
+        let target = self.apps.get(app).ok_or("no such app")?;
+        let mut params = if params.is_object() {
+            params
+        } else {
+            json!({})
+        };
+        if let Some(map) = params.as_object_mut() {
+            map.insert(
+                "_meta".to_owned(),
+                json!({
+                    "io.modelcontextprotocol/protocolVersion": APP_PROTOCOL,
+                    "io.modelcontextprotocol/clientInfo": { "name": "stackforge-mcp-address", "version": env!("CARGO_PKG_VERSION") },
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                }),
+            );
+        }
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        let mut builder = Request::post(MCP_PATH)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .header("mcp-protocol-version", APP_PROTOCOL)
+            .header("mcp-method", method);
+        if let Some(name) = name {
+            builder = builder.header("mcp-name", name);
+        }
+        let request = builder
+            .body(Body::from(body.to_string()))
+            .map_err(|e| e.to_string())?;
+        let header = self
+            .org
+            .actor_header(&caller.person, app, &caller.assurance);
+        let response = sf_front::forward(
+            &target.front,
+            request,
+            Actor::User(caller.person.clone()),
+            Some(header),
+            Some(request_id),
+        )
+        .await;
+        let status = response.status();
+        let bytes = read_body(response.into_body(), APP_BODY_BYTES)
+            .await
+            .ok_or("the app's answer is too large")?;
+        if status == StatusCode::NOT_FOUND {
+            return Err("the app offers no MCP".to_owned());
+        }
+        serde_json::from_slice::<Value>(&bytes)
+            .map_err(|_| format!("the app answered {status} without JSON"))
+    }
+
+    async fn tools(&self, caller: &Caller) -> Vec<Value> {
+        let apps = self.reachable();
+        let mut asks = tokio::task::JoinSet::new();
+        for (order, app) in apps.into_iter().enumerate() {
+            let me = McpSite {
+                org: Arc::clone(&self.org),
+                apps: self.apps.clone(),
+            };
+            let caller = caller.clone();
+            asks.spawn(async move {
+                let id = sf_front::request_id();
+                let answer = me
+                    .ask_app(&app, &caller, "tools/list", json!({}), None, &id)
+                    .await;
+                (order, app, answer)
+            });
+        }
+        let mut lists = Vec::new();
+        while let Some(done) = asks.join_next().await {
+            if let Ok(done) = done {
+                lists.push(done);
+            }
+        }
+        lists.sort_by_key(|(order, _, _)| *order);
+        let mut tools = Vec::new();
+        for (_, app, answer) in lists {
+            let Ok(answer) = answer else { continue };
+            let listed = answer
+                .pointer("/result/tools")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            for mut tool in listed {
+                let Some(name) = tool.get("name").and_then(Value::as_str) else {
+                    continue;
+                };
+                let full = format!("{app}_{name}");
+                if full.len() > MAX_TOOL_NAME {
+                    continue;
+                }
+                let description = tool
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let described = format!("[{app}] {description}");
+                if let Some(map) = tool.as_object_mut() {
+                    map.insert("name".to_owned(), Value::String(full));
+                    map.insert(
+                        "description".to_owned(),
+                        Value::String(described.trim_end().to_owned()),
+                    );
+                }
+                tools.push(tool);
+            }
+        }
+        tools
+    }
+
+    async fn call(&self, id: &Value, params: &Value, caller: &Caller) -> Value {
+        let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+        let unknown = || rpc_error(id, -32602, &format!("Unknown tool: {name}"));
+        let Some((app, tool)) = name.split_once('_') else {
+            return unknown();
+        };
+        if tool.is_empty() || !self.reachable().iter().any(|a| a == app) {
+            return unknown();
+        }
+        let request_id = sf_front::request_id();
+        let forwarded = match params.get("arguments") {
+            Some(arguments) => json!({ "name": tool, "arguments": arguments }),
+            None => json!({ "name": tool }),
+        };
+        let answer = self
+            .ask_app(
+                app,
+                caller,
+                "tools/call",
+                forwarded,
+                Some(tool),
+                &request_id,
+            )
+            .await;
+        let (outcome, reply) = match answer {
+            Ok(mut answer) => {
+                if let Some(map) = answer.as_object_mut() {
+                    map.insert("id".to_owned(), id.clone());
+                }
+                let outcome = if answer.get("error").is_some() {
+                    Outcome::Refused
+                } else if answer.pointer("/result/isError") == Some(&Value::Bool(true)) {
+                    Outcome::ToolError
+                } else {
+                    Outcome::Ok
+                };
+                (outcome, answer)
+            }
+            Err(why) => (
+                Outcome::Failed,
+                rpc_error(
+                    id,
+                    -32603,
+                    &format!("The app {app} could not answer: {why}"),
+                ),
+            ),
+        };
+        self.audit(app, tool, caller, &outcome, &request_id);
+        reply
+    }
+
+    /// Writes the call to the audit log of the app it reached.
+    fn audit(&self, app: &str, tool: &str, caller: &Caller, outcome: &Outcome, request_id: &str) {
+        let Some(host) = self.apps.get(app).and_then(|a| (a.host)()) else {
+            return;
+        };
+        let (decision, reason) = match outcome {
+            Outcome::Ok => ("allow", None),
+            Outcome::ToolError => ("allow", Some("tool_error")),
+            Outcome::Refused => ("deny", Some("refused")),
+            Outcome::Failed => ("allow", Some("app_unavailable")),
+        };
+        let actor = Actor::User(caller.person.clone());
+        let _written = host.note(&Note {
+            op: "mcp.call",
+            resource: Some(tool),
+            decision,
+            reason,
+            actor: &actor,
+            request_id: Some(request_id),
+            permission: Some("mcp.expose"),
+        });
+    }
+}
+
+/// Who calls through the address.
+#[derive(Clone)]
+struct Caller {
+    person: String,
+    assurance: Value,
+}
+
+// HTTP helpers.
+
+fn json_response(status: StatusCode, body: &Value) -> Response<Body> {
+    (
+        status,
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        body.to_string(),
+    )
+        .into_response()
+}
+
+fn oauth_error(status: StatusCode, error: &str, description: &str) -> Response<Body> {
+    let body = if description.is_empty() {
+        json!({ "error": error })
+    } else {
+        json!({ "error": error, "error_description": description })
+    };
+    json_response(status, &body)
+}
+
+/// Lets a client in a browser page call the address: bearer tokens, never cookies, cross it.
+fn cors(mut response: Response<Body>) -> Response<Body> {
+    let headers = response.headers_mut();
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET, POST, OPTIONS"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static(
+            "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name, last-event-id",
+        ),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static("www-authenticate, mcp-protocol-version"),
+    );
+    response
+}
+
+/// A body of at most `limit` bytes.
+async fn read_body(body: Body, limit: usize) -> Option<bytes::Bytes> {
+    let limited = http_body_util::Limited::new(body, limit);
+    Some(limited.collect().await.ok()?.to_bytes())
+}
+
+/// Percent-encodes a value for a query, every byte outside the unreserved set.
+fn query_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+// Client metadata documents.
+
+/// rustls with ring, as the CLI's client (sf-identity): see the reason there.
+#[expect(
+    deprecated,
+    reason = "ring has no post-quantum key exchange yet; aws-lc-rs is refused by the dependency review"
+)]
+fn crypto() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+/// Whether an address of the network is one the server must not be sent to by a document's
+/// URL: this machine, a private network, a link-local one.
+fn private(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.octets().first() == Some(&100)
+                    && (v4.octets().get(1).copied().unwrap_or(0) & 0xC0) == 64
+        }
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || (v6.segments().first().copied().unwrap_or(0) & 0xfe00) == 0xfc00
+                || (v6.segments().first().copied().unwrap_or(0) & 0xffc0) == 0xfe80
+                || v6
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| private(std::net::IpAddr::V4(v4)))
+        }
+    }
+}
+
+/// Reads a client metadata document over HTTPS: a public address only, no redirect, at most
+/// 64 KiB, in 5 seconds.
+fn read_document(url: &str) -> Result<Value, String> {
+    use std::net::ToSocketAddrs as _;
+    let parsed = sf_members::address(url).ok_or("not an address")?;
+    if parsed.scheme != "https" || parsed.rest.is_empty() || parsed.rest == "/" {
+        return Err("not an https address with a path".to_owned());
+    }
+    let port: u16 = parsed.port.and_then(|p| p.parse().ok()).unwrap_or(443);
+    let host = parsed.host.trim_start_matches('[').trim_end_matches(']');
+    let addresses: Vec<_> = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| format!("cannot resolve {host}: {e}"))?
+        .collect();
+    if addresses.is_empty() || addresses.iter().any(|a| private(a.ip())) {
+        return Err(format!("{host} is not a public address"));
+    }
+    let roots: Vec<_> = rustls_native_certs::load_native_certs()
+        .certs
+        .iter()
+        .map(|der| ureq::tls::Certificate::from_der(der.as_ref()).to_owned())
+        .collect();
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .unversioned_rustls_crypto_provider(crypto())
+        .root_certs(ureq::tls::RootCerts::Specific(Arc::new(roots)))
+        .build();
+    let agent = ureq::Agent::config_builder()
+        .tls_config(tls)
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(5)))
+        .user_agent(concat!("stackforge/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .new_agent();
+    let mut response = agent
+        .get(url)
+        .header("accept", "application/json")
+        .call()
+        .map_err(|e| e.to_string())?;
+    if response.status() != 200 {
+        return Err(format!("status {}", response.status()));
+    }
+    let text = response
+        .body_mut()
+        .with_config()
+        .limit(64 * 1024)
+        .read_to_string()
+        .map_err(|e| e.to_string())?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_addresses_are_refused() {
+        for ip in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "192.168.0.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:10.0.0.1",
+        ] {
+            assert!(private(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["1.1.1.1", "160.79.104.10", "2606:4700::1111"] {
+            assert!(!private(ip.parse().unwrap()), "{ip}");
+        }
+    }
+
+    #[test]
+    fn documents_are_read_from_public_https_addresses_only() {
+        assert!(read_document("http://example.com/client.json").is_err());
+        assert!(read_document("https://example.com").is_err());
+        assert!(read_document("https://127.0.0.1/client.json").is_err());
+        assert!(read_document("https://localhost/client.json").is_err());
+    }
+
+    #[test]
+    fn query_values_are_encoded() {
+        assert_eq!(query_encode("a b&c=d/é"), "a%20b%26c%3Dd%2F%C3%A9");
+    }
+}

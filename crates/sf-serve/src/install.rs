@@ -77,6 +77,8 @@ pub(crate) struct LiveApp {
     sink: Sink,
     stopped: Arc<dyn Fn(ServeEvent) + Send + Sync>,
     slot: RwLock<Option<Arc<Slot>>>,
+    /// The host of the version that serves.
+    host: RwLock<Option<Arc<sf_host::Host>>>,
     tasks: Mutex<Vec<Task<()>>>,
     installer: Mutex<Installer>,
     self_ref: Mutex<std::sync::Weak<LiveApp>>,
@@ -93,6 +95,11 @@ impl LiveApp {
 
     fn current_slot(&self) -> Option<Arc<Slot>> {
         self.slot.read().ok().and_then(|s| s.clone())
+    }
+
+    /// The host of the version that serves, for what the runtime writes to its audit log.
+    pub(crate) fn current_host(&self) -> Option<Arc<sf_host::Host>> {
+        self.host.read().ok().and_then(|h| h.clone())
     }
 
     /// The counters of the version that serves.
@@ -186,6 +193,9 @@ impl LiveApp {
         )
         .map_err(|e| e.to_string())?;
         self.integrity.adopt(&opened.host);
+        if let Ok(mut host) = self.host.write() {
+            *host = Some(Arc::clone(&opened.host));
+        }
         let launch = Launch {
             runtime: self.js_runtime.clone(),
             args: vec![
@@ -369,6 +379,7 @@ pub(crate) fn boot(b: &Boot<'_>) -> Result<(Arc<LiveApp>, Arc<Front>), DevError>
         sink: Arc::clone(&sink),
         stopped: Arc::clone(b.sink),
         slot: RwLock::new(None),
+        host: RwLock::new(None),
         tasks: Mutex::new(Vec::new()),
         installer: Mutex::new(installer),
         self_ref: Mutex::new(std::sync::Weak::new()),

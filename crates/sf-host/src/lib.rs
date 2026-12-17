@@ -106,6 +106,18 @@ impl Resource {
     }
 }
 
+/// A decision the runtime writes to an app's audit log itself ([`Host::note`]).
+pub struct Note<'a> {
+    pub op: &'a str,
+    pub resource: Option<&'a str>,
+    /// `allow` or `deny`.
+    pub decision: &'a str,
+    pub reason: Option<&'a str>,
+    pub actor: &'a Actor,
+    pub request_id: Option<&'a str>,
+    pub permission: Option<&'a str>,
+}
+
 /// What a host is set up with: the app, what it declared and what the organization granted.
 #[derive(Debug, Clone)]
 pub struct Setup {
@@ -310,6 +322,32 @@ impl Host {
     /// When the store cannot be read.
     pub fn audit(&self) -> Result<Vec<AuditEvent>, rusqlite::Error> {
         lock(&self.store).audit_events()
+    }
+
+    /// Writes a decision the runtime took for this app outside its host calls (a tool called
+    /// through the Organization's MCP address), in the same chain as the host's own.
+    ///
+    /// # Errors
+    /// When the store cannot be written.
+    pub fn note(&self, note: &Note<'_>) -> Result<AuditEvent, rusqlite::Error> {
+        let entry = audit::Entry {
+            at: self.setup.clock.now(),
+            app_id: &self.setup.app_id,
+            app_version: &self.setup.app_version,
+            op: note.op,
+            resource: note.resource,
+            decision: note.decision,
+            reason: note.reason,
+            actor: note.actor,
+            request_id: note.request_id,
+            data_domain: None,
+            permission: note.permission,
+        };
+        let event = lock(&self.store).append_audit(&entry)?;
+        if let Some(listener) = &self.listener {
+            listener(HostEvent::Audit(event.clone()));
+        }
+        Ok(event)
     }
 
     /// The audit log as an export: every event, oldest first, then the checkpoint that `key`
