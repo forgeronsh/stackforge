@@ -509,6 +509,8 @@ fn boot_app(
                 ms: s.ms,
             });
         }),
+        // A server's pages do not reload themselves: only `stackforge dev` rebuilds.
+        live_reload: None,
     });
     let jobs = tokio::spawn(app::jobs_loop(
         opened.jobs,

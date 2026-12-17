@@ -275,6 +275,8 @@ struct Runtime {
     tickets: Arc<TicketBook>,
     url: String,
     front: Task<()>,
+    /// Counts the reloads: the pages open in the browser reload when it changes.
+    reloads: tokio::sync::watch::Sender<u64>,
     session: Option<Session>,
     exited: mpsc::UnboundedReceiver<String>,
     exited_tx: mpsc::UnboundedSender<String>,
@@ -297,9 +299,11 @@ impl Runtime {
             .unwrap_or(config.port);
         let url = format!("http://127.0.0.1:{port}");
         let front_sink = Arc::clone(&sink);
+        let (reloads, reloads_rx) = tokio::sync::watch::channel(0_u64);
         let front = Arc::new(sf_front::Front {
             upstream: Arc::new(paths.app_socket.clone()),
-            assets: bundle.assets.clone(),
+            // Always the folder, even before a first page: a rebuild may add it.
+            assets: Some(config.bundle_dir.join("assets")),
             actor: Actor::User("local-developer".into()),
             tickets: Arc::clone(&tickets) as Arc<dyn TicketIssuer>,
             on_served: Box::new(move |s| {
@@ -310,6 +314,7 @@ impl Runtime {
                     ms: s.ms,
                 });
             }),
+            live_reload: Some(reloads_rx),
         });
         let front = tokio::spawn(async move {
             let _ended = axum::serve(listener, sf_front::router(front)).await;
@@ -322,6 +327,7 @@ impl Runtime {
             tickets,
             url,
             front,
+            reloads,
             session: None,
             exited,
             exited_tx,
@@ -366,7 +372,9 @@ impl Runtime {
     async fn reload(&mut self) -> Result<(), DevError> {
         let bundle = AppBundle::read(&self.config.bundle_dir)?;
         self.stop_session().await;
-        self.start_session(bundle).await
+        self.start_session(bundle).await?;
+        self.reloads.send_modify(|n| *n += 1);
+        Ok(())
     }
 
     async fn stop_session(&mut self) {

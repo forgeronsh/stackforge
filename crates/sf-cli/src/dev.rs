@@ -220,6 +220,10 @@ fn relevant(root: &Path, path: &Path) -> Option<String> {
         return None;
     }
     let text = relative.to_str()?.replace('\\', "/");
+    // public/ goes in the bundle as it is: any file there counts (images, fonts...).
+    if first == "public" {
+        return Some(text);
+    }
     let wanted = [".ts", ".tsx", ".js", ".json", ".sql", ".css", ".html"];
     wanted.iter().any(|ext| text.ends_with(ext)).then_some(text)
 }
@@ -406,6 +410,10 @@ mod tests {
             None
         );
         assert_eq!(relevant(root, Path::new("/p/notes.txt")), None);
+        assert_eq!(
+            relevant(root, Path::new("/p/public/logo.png")).as_deref(),
+            Some("public/logo.png")
+        );
     }
 
     #[test]

@@ -183,6 +183,11 @@ export const CODES = {
     severity: "warning",
     fixes: [],
   },
+  SF3009: {
+    title: "A file of public/ cannot go in the bundle",
+    severity: "error",
+    fixes: [],
+  },
   SF4001: { title: "The host refused a malformed call", severity: "error", fixes: [] },
   SF4002: { title: "The host does not know this operation", severity: "error", fixes: [] },
   SF4003: { title: "The call has no valid app token", severity: "error", fixes: [] },

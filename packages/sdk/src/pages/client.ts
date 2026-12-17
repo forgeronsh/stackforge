@@ -1,0 +1,82 @@
+/*
+ * How a page calls the app it belongs to: a query on GET /api/<name>?input=<json>, an action on
+ * POST /api/<name>, the same routes the CLI and the tests use. The reply is
+ * `{ ok: true, result }` or `{ ok: false, error: { code, message } }`; an error becomes an
+ * {@link ApiError} with the code, so a page can tell FORBIDDEN from INVALID_INPUT.
+ */
+
+/** What travels as JSON: a date arrives as its RFC 3339 text. */
+export type Wire<T> = T extends Date
+  ? string
+  : T extends ReadonlyArray<infer U>
+    ? Wire<U>[]
+    : T extends object
+      ? { [K in keyof T]: Wire<T[K]> }
+      : T;
+
+/** What a caller sends to an operation, from its type (`typeof listGreetings`). */
+export type InputOf<D> = D extends { readonly __input?: infer I } ? I : unknown;
+/** What a caller gets back from an operation, as JSON. */
+export type ResultOf<D> = D extends { readonly __result?: infer R } ? Wire<R> : unknown;
+
+export class ApiError extends Error {
+  readonly code: string;
+  readonly status: number;
+
+  constructor(code: string, message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+async function reply(response: Response): Promise<unknown> {
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    throw new ApiError(
+      "BAD_REPLY",
+      `The app answered ${response.status} without JSON.`,
+      response.status,
+    );
+  }
+  const record = (typeof body === "object" && body !== null ? body : {}) as {
+    ok?: unknown;
+    result?: unknown;
+    error?: { code?: unknown; message?: unknown };
+  };
+  if (record.ok === true) return record.result;
+  throw new ApiError(
+    typeof record.error?.code === "string" ? record.error.code : "ERROR",
+    typeof record.error?.message === "string" ? record.error.message : "The call failed.",
+    response.status,
+  );
+}
+
+/** Runs a query. `query<typeof listGreetings>("greetings.list", { limit: 5 })`. */
+export async function query<D = unknown>(
+  name: string,
+  input?: InputOf<D>,
+  init: { signal?: AbortSignal } = {},
+): Promise<ResultOf<D>> {
+  const search = input === undefined ? "" : `?input=${encodeURIComponent(JSON.stringify(input))}`;
+  const response = await fetch(`/api/${encodeURIComponent(name)}${search}`, {
+    headers: { accept: "application/json" },
+    credentials: "same-origin",
+    ...(init.signal ? { signal: init.signal } : {}),
+  });
+  return (await reply(response)) as ResultOf<D>;
+}
+
+/** Runs an action. `action<typeof sayHello>("greetings.sayHello", { name: "Ada" })`. */
+export async function action<D = unknown>(name: string, input?: InputOf<D>): Promise<ResultOf<D>> {
+  const response = await fetch(`/api/${encodeURIComponent(name)}`, {
+    method: "POST",
+    headers: { accept: "application/json", "content-type": "application/json" },
+    credentials: "same-origin",
+    body: JSON.stringify(input ?? {}),
+  });
+  return (await reply(response)) as ResultOf<D>;
+}

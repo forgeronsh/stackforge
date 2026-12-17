@@ -1,6 +1,7 @@
 //! Phase 1, "hello local", end to end with the real binary: `create` a project from the hello
 //! template, `build` it into a .sfb that matches the C1 and C2 JSON Schemas and bundle.json,
-//! then `dev` it in the Local Runtime and call an action and a query over HTTP.
+//! then `dev` it in the Local Runtime and call an action and a query over HTTP, open its page and
+//! see the page change after an edit.
 //!
 //! It needs Bun, the project's runtime, as the CI has: it never skips.
 
@@ -8,8 +9,10 @@
 
 mod common;
 
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::{DevProcess, end, http, mcp, repo, stackforge};
 use serde_json::Value;
@@ -62,6 +65,37 @@ fn create_build_and_dev_the_hello_app() {
         "manifest.json against its schema: {errors:#?}"
     );
     assert_eq!(done["digest"], sf_bundle::digest(&index).unwrap().as_str());
+
+    // the page: listed in the manifest, bundled for the browser under assets/ with public/
+    assert_eq!(manifest["pages"]["home"]["path"], "/", "{manifest:#}");
+    let names: Vec<&String> = files.keys().collect();
+    let pages_js = names
+        .iter()
+        .find(|n| n.starts_with("assets/_sf/pages/app-") && n.ends_with(".js"))
+        .unwrap_or_else(|| panic!("no pages module: {names:?}"));
+    assert!(
+        names
+            .iter()
+            .any(|n| n.starts_with("assets/_sf/pages/app-") && n.ends_with(".css")),
+        "{names:?}"
+    );
+    assert!(files.contains_key("assets/favicon.svg"), "{names:?}");
+    let index_html = String::from_utf8_lossy(&files["assets/index.html"]).into_owned();
+    assert!(
+        index_html.contains(&format!(
+            "src=\"/{}\"",
+            pages_js.trim_start_matches("assets/")
+        )),
+        "{index_html}"
+    );
+    assert!(
+        index_html.contains("id=\"sf-shell\"") && index_html.contains("id=\"sf-root\""),
+        "{index_html}"
+    );
+    assert!(
+        !String::from_utf8_lossy(&files["worker/index.js"]).contains("Who should we greet?"),
+        "ui/ stays out of the worker"
+    );
     assert_eq!(done["sealed"], false);
 
     // the same source builds the same bytes
@@ -108,5 +142,76 @@ fn create_build_and_dev_the_hello_app() {
         called["result"]["structuredContent"]["message"], "Hello, Grace!",
         "{called}"
     );
+
+    // the page: a page load gets index.html (with the dev reload script), its module is cached
+    let (head, page) = raw(&url, "/", &[("Sec-Fetch-Mode", "navigate")]);
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(page.contains("id=\"sf-root\""), "{page}");
+    assert!(page.contains("/__stackforge/dev/reload"), "{page}");
+    let script = script_of(&page);
+    let (head, module) = raw(&url, &script, &[]);
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("cache-control: public, max-age=31536000, immutable"),
+        "{head}"
+    );
+    assert!(
+        module.contains("Who should we greet?"),
+        "the page is in the module"
+    );
+    // a path no file has, opened in the browser: index.html, the page router decides
+    let (head, other) = raw(&url, "/greetings/42", &[("Accept", "text/html")]);
+    assert!(head.starts_with("HTTP/1.1 200") && other == page, "{head}");
+
+    // an edit of the page: rebuilt, reloaded, a new module is served
+    let file = project.join("modules/greetings/ui/pages/home.page.tsx");
+    let source = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        source.replace("<h1>Hello</h1>", "<h1>Hello again</h1>"),
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let changed = loop {
+        let (_, page) = raw(&url, "/", &[("Sec-Fetch-Mode", "navigate")]);
+        let now = script_of(&page);
+        if now != script {
+            break now;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the page was not rebuilt in time"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let (_, module) = raw(&url, &changed, &[]);
+    assert!(module.contains("Hello again"));
     dev.stop();
+}
+
+/// The `src` of the pages' module in index.html.
+fn script_of(page: &str) -> String {
+    let start = page.find("<script type=\"module\" src=\"").unwrap() + 27;
+    let end = page[start..].find('"').unwrap();
+    page[start..start + end].to_owned()
+}
+
+/// A GET with `Connection: close`: the head and the body as text.
+fn raw(base: &str, path: &str, headers: &[(&str, &str)]) -> (String, String) {
+    let authority = base.trim_start_matches("http://").to_owned();
+    let mut stream = TcpStream::connect(&authority).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let extra: String = headers
+        .iter()
+        .map(|(k, v)| format!("{k}: {v}\r\n"))
+        .collect();
+    let request =
+        format!("GET {path} HTTP/1.1\r\nHost: {authority}\r\n{extra}Connection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    let (head, body) = response.split_once("\r\n\r\n").unwrap();
+    (head.to_owned(), body.to_owned())
 }

@@ -3,14 +3,20 @@
 //! the app's calls act for), strips what a client may not set, and forwards over the app's Unix
 //! socket. It also carries the host's own callbacks to the app ([`post_json`]).
 //!
+//! What the browser gets from `assets/` and what goes to the app follows [`assets`], the same
+//! rules as the cloud runtime's static assets.
+//!
 //! One app ([`router`]) in the Local Runtime; several on a server ([`sites_router`]), chosen by
 //! the address the request came to (`notes.<org>`, `tasks.<org>`). The app's socket comes from
 //! an [`Upstream`]: a fixed path, or a supervisor that starts the app on demand and holds the
 //! request meanwhile.
 
+pub mod assets;
+pub mod live;
+
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
@@ -81,6 +87,8 @@ pub struct Front {
     pub actor: Actor,
     pub tickets: Arc<dyn TicketIssuer>,
     pub on_served: Box<dyn Fn(Served) + Send + Sync>,
+    /// The Local Runtime's count of reloads: pages opened in dev reload when it changes.
+    pub live_reload: Option<tokio::sync::watch::Receiver<u64>>,
 }
 
 /// The front as an axum router.
@@ -140,82 +148,30 @@ async fn route(State(sites): State<Arc<Sites>>, request: Request) -> Response<Bo
 
 async fn handle(State(front): State<Arc<Front>>, request: Request) -> Response<Body> {
     let started = Instant::now();
-    let method = request.method().to_string();
+    let method = request.method().clone();
     let path = request.uri().path().to_owned();
-    let (response, asset) = if let Some(file) = asset_for(&front, request.method(), &path) {
-        (serve_file(&file).await, true)
-    } else if path.starts_with(CALLBACK_PREFIX) {
+    let answer = assets::answer(front.assets.as_deref(), &method, &path, request.headers());
+    let (response, asset) = if path.starts_with(CALLBACK_PREFIX) {
         (status_page(StatusCode::NOT_FOUND, "Not found."), false)
+    } else if let (Some(reloads), true) = (&front.live_reload, path == live::RELOAD_PATH) {
+        (live::events(reloads.clone()), true)
+    } else if let assets::Answer::File { path: file, .. } = answer {
+        let inject = front.live_reload.as_ref().map(|_| live::RELOAD_SCRIPT);
+        (
+            assets::serve(&file, &path, &method, request.headers(), inject).await,
+            true,
+        )
     } else {
         (forward(&front, request).await, false)
     };
     (front.on_served)(Served {
-        method,
+        method: method.to_string(),
         path,
         status: response.status().as_u16(),
         ms: started.elapsed().as_secs_f64() * 1000.0,
         asset,
     });
     response
-}
-
-fn asset_for(front: &Front, method: &axum::http::Method, path: &str) -> Option<PathBuf> {
-    if method != axum::http::Method::GET && method != axum::http::Method::HEAD {
-        return None;
-    }
-    let root = front.assets.as_ref()?;
-    let relative = if path == "/" {
-        "index.html"
-    } else {
-        path.trim_start_matches('/')
-    };
-    let relative = Path::new(relative);
-    // Only plain names: no `..`, no root, no prefix.
-    if !relative
-        .components()
-        .all(|c| matches!(c, Component::Normal(_)))
-    {
-        return None;
-    }
-    let file = root.join(relative);
-    file.is_file().then_some(file)
-}
-
-async fn serve_file(file: &Path) -> Response<Body> {
-    match tokio::fs::read(file).await {
-        Ok(bytes) => {
-            let mut response = Response::new(Body::from(bytes));
-            if let Ok(value) = HeaderValue::from_str(content_type(file)) {
-                response.headers_mut().insert(header::CONTENT_TYPE, value);
-            }
-            response
-                .headers_mut()
-                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-            response
-        }
-        Err(_) => status_page(StatusCode::NOT_FOUND, "Not found."),
-    }
-}
-
-fn content_type(file: &Path) -> &'static str {
-    match file
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_default()
-    {
-        "html" => "text/html; charset=utf-8",
-        "css" => "text/css; charset=utf-8",
-        "js" | "mjs" => "text/javascript; charset=utf-8",
-        "json" | "map" => "application/json",
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "webp" => "image/webp",
-        "ico" => "image/x-icon",
-        "woff2" => "font/woff2",
-        "txt" => "text/plain; charset=utf-8",
-        _ => "application/octet-stream",
-    }
 }
 
 fn status_page(status: StatusCode, text: &str) -> Response<Body> {
@@ -391,6 +347,7 @@ mod tests {
             actor: Actor::None,
             tickets: Arc::new(NoTickets),
             on_served: Box::new(|_| {}),
+            live_reload: None,
         })
     }
 

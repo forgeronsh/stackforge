@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -21,6 +21,7 @@ import {
   type ToJsonSchema,
 } from "./definitions.ts";
 import { buildManifest } from "./manifest.ts";
+import { iconOf, indexHtml, PAGES_DIR, publicProblems } from "./pages.ts";
 import { BundleError, bundleOnce } from "./rolldown.ts";
 import { listFiles, swapInto, writeIndex } from "./write.ts";
 
@@ -47,6 +48,7 @@ const SOURCE_DIRS = ["modules", "bridges", "shared"];
 const SOURCE_FILE = /\.(ts|tsx|mts|js|jsx|mjs)$/;
 const TEST_FILE = /\.(test|spec)\.[a-z]+$/;
 const WORK_DIR = ".stackforge/build";
+const work = (root: string): string => join(root, WORK_DIR);
 
 /**
  * The real engine of worker/1: runs the app's definitions to get their Zod schemas (D4: the only
@@ -61,8 +63,6 @@ export function createEngine(options: RealEngineOptions): Engine {
   let loaded: Loaded | null = null;
   let loads = 0;
 
-  const work = () => join(root, WORK_DIR);
-
   return {
     hello(request: z.infer<typeof HelloRequest>) {
       root = resolve(request.project_root);
@@ -73,8 +73,8 @@ export function createEngine(options: RealEngineOptions): Engine {
       const files = await sourceFiles(root, request.entry, request.skeleton);
       progress(ctx, "bundle", `Bundling ${files.length} files to run them`);
       const n = (loads += 1);
-      const dir = join(work(), "load", String(n));
-      const input = join(work(), `load-entry-${n}.ts`);
+      const dir = join(work(root), "load", String(n));
+      const input = join(work(root), `load-entry-${n}.ts`);
       await mkdir(dir, { recursive: true });
       const viaSdk = hasSdk(root) || options.alias?.["@stackforge/sdk"] !== undefined;
       await writeFile(input, loadEntry(input, root, files, viaSdk));
@@ -111,7 +111,7 @@ export function createEngine(options: RealEngineOptions): Engine {
           },
         ]);
       } finally {
-        void pruneLoads(join(work(), "load"), n);
+        void pruneLoads(join(work(root), "load"), n);
       }
       if (typeof mod.toJSONSchema !== "function") {
         throw new EngineFailure("The app has no zod 4.", [
@@ -147,7 +147,7 @@ export function createEngine(options: RealEngineOptions): Engine {
       const tmp = `${outDir}.tmp-${process.pid}-${Date.now()}`;
       await rm(tmp, { recursive: true, force: true });
       try {
-        progress(ctx, "manifest", "Writing manifest.json", 0, 4);
+        progress(ctx, "manifest", "Writing manifest.json", 0, 5);
         const pkg = await readJson(join(root, "package.json"));
         const { manifest, diagnostics } = await buildManifest({
           staticPart: state.staticManifest,
@@ -166,9 +166,9 @@ export function createEngine(options: RealEngineOptions): Engine {
         }
         checkCancel(ctx);
 
-        progress(ctx, "bundle", "Bundling the code for the runtime", 1, 4);
-        const input = join(work(), "worker-entry.ts");
-        await mkdir(work(), { recursive: true });
+        progress(ctx, "bundle", "Bundling the code for the runtime", 1, 5);
+        const input = join(work(root), "worker-entry.ts");
+        await mkdir(work(root), { recursive: true });
         const kernel = hasWorkerExport(root);
         if (!kernel) {
           ctx.emit({
@@ -181,7 +181,9 @@ export function createEngine(options: RealEngineOptions): Engine {
             },
           });
         }
-        await writeFile(input, workerEntry(input, root, state.files, kernel));
+        // ui/ is the browser's code: the runtime never loads a page.
+        const serverFiles = state.files.filter((file) => !isUiFile(file));
+        await writeFile(input, workerEntry(input, root, serverFiles, kernel));
         try {
           await bundleOnce({
             projectRoot: root,
@@ -202,11 +204,15 @@ export function createEngine(options: RealEngineOptions): Engine {
         }
         checkCancel(ctx);
 
-        progress(ctx, "migrations", "Copying the migrations", 2, 4);
+        progress(ctx, "pages", "Bundling the pages and copying public/", 2, 5);
+        await writePages(root, tmp, state, manifest, request, options.alias);
+        checkCancel(ctx);
+
+        progress(ctx, "migrations", "Copying the migrations", 3, 5);
         await writeFile(join(tmp, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
         await copyMigrations(root, tmp);
 
-        progress(ctx, "write", "Writing bundle.json", 3, 4);
+        progress(ctx, "write", "Writing bundle.json", 4, 5);
         const index = await writeIndex(tmp, {
           id: manifest.app.id,
           version: manifest.app.version,
@@ -236,6 +242,96 @@ export function createEngine(options: RealEngineOptions): Engine {
       loaded = null;
     },
   };
+}
+
+/** `modules/<module>/ui/...`: pages and their components, bundled for the browser only. */
+const isUiFile = (file: string): boolean => /^modules\/[^/]+\/ui\//.test(file);
+
+/**
+ * The browser's part of the bundle, under assets/: the files of public/ as they are, then, when
+ * the app has pages, one module with every page (assets/_sf/pages/app-<hash>.js, a stylesheet
+ * beside it when the pages import CSS) and the index.html every page path is answered with.
+ */
+async function writePages(
+  root: string,
+  tmp: string,
+  state: Loaded,
+  manifest: { app: { name: string } },
+  request: { mode: string; sourcemap: boolean },
+  alias: Record<string, string> | undefined,
+): Promise<void> {
+  const assets = join(tmp, "assets");
+  const pageFiles = [
+    ...new Set(state.definitions.filter((d) => d.kind === "page").map((d) => d.file)),
+  ].sort();
+  const publicDir = join(root, "public");
+  let paths: string[] = [];
+  if (existsSync(publicDir)) {
+    // Hidden files (.DS_Store, .gitkeep) stay out, as C1 wants.
+    paths = (await listFiles(publicDir)).filter(
+      (p) => !p.split("/").some((s) => s.startsWith(".")),
+    );
+    const problems = publicProblems(paths, pageFiles.length > 0);
+    if (problems.length > 0) throw new EngineFailure("public/ cannot go in the bundle.", problems);
+    for (const path of paths) {
+      await mkdir(join(assets, path, ".."), { recursive: true });
+      await copyFile(join(publicDir, path), join(assets, path));
+    }
+  }
+  if (pageFiles.length === 0) return;
+  const input = join(work(root), "pages-entry.ts");
+  await writeFile(input, pagesEntry(input, root, pageFiles));
+  let written: string[];
+  try {
+    written = await bundleOnce({
+      projectRoot: root,
+      input,
+      outDir: join(assets, PAGES_DIR),
+      fileName: "app-[hash].js",
+      sourcemap: request.sourcemap,
+      minify: request.mode === "production",
+      platform: "browser",
+      define: {
+        "process.env.NODE_ENV": JSON.stringify(
+          request.mode === "production" ? "production" : "development",
+        ),
+      },
+      ...(alias ? { alias } : {}),
+    });
+  } catch (error) {
+    if (error instanceof BundleError)
+      throw new EngineFailure("The pages could not be bundled.", error.diagnostics);
+    throw error;
+  } finally {
+    await rm(input, { force: true });
+  }
+  const script = written.find((name) => name.endsWith(".js"));
+  if (!script) throw new Error("the pages bundle wrote no module");
+  const styles = written.filter((name) => name.endsWith(".css"));
+  await writeFile(
+    join(assets, "index.html"),
+    indexHtml({
+      title: manifest.app.name,
+      script: `/${PAGES_DIR}/${script}`,
+      styles: styles.map((name) => `/${PAGES_DIR}/${name}`),
+      ...(iconOf(paths) ? { icon: iconOf(paths) } : {}),
+    }),
+  );
+}
+
+/** The entry of the pages: every page the app declares, drawn by `mountPages`. */
+function pagesEntry(input: string, root: string, files: string[]): string {
+  const lines = files.map((f, i) => `import * as p${i} from ${importPath(input, root, f)};`);
+  return [
+    "// Generated by @stackforge/build: the module the browser loads.",
+    'import { mountPages } from "@stackforge/sdk/pages";',
+    ...lines,
+    'const DEFINITION = Symbol.for("stackforge.definition");',
+    `const found = [${files.map((_, i) => `p${i}`).join(", ")}].flatMap((m) => Object.values(m));`,
+    "const pages = found.filter((v) => v !== null && typeof v === 'object' && v[DEFINITION]?.kind === 'page');",
+    "mountPages({ pages });",
+    "",
+  ].join("\n");
 }
 
 function toLoaded(
