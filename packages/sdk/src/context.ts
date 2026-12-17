@@ -33,9 +33,48 @@ export interface Logger {
 export interface Person {
   readonly kind: "user" | "job" | "none";
   readonly id: string;
+  /** The name to show; null for a job or a request without a person. */
+  readonly name: string | null;
+  /** The teams of the person (`sales`); what decided their levels. */
+  readonly teams: readonly string[];
+  /** `fr-FR`, `Europe/Paris`: null when the person set none. */
+  readonly locale: string | null;
+  readonly timeZone: string | null;
   /** Access levels this person holds in the app: built-in (read, write, delete, admin) and the app's own. */
   readonly levels: readonly string[];
   has(level: string): boolean;
+  /**
+   * What the person chose in this app (a view, filters): JSON of 64 KiB at most, kept by the
+   * host for this person only. `get` gives null until something is stored; `put(null)` forgets.
+   */
+  readonly preferences: {
+    get<T = unknown>(): Promise<T | null>;
+    put(value: unknown): Promise<void>;
+  };
+}
+
+/** A person of the Organization as an app sees them: never an address (mail them with `{ person }`). */
+export interface DirectoryPerson {
+  readonly id: string;
+  readonly kind: "member" | "guest";
+  readonly name: string;
+  readonly avatar: string | null;
+  readonly locale: string | null;
+  readonly timeZone: string | null;
+  /** Present when app.ts asks for `directory.teams.read`. */
+  readonly teams?: readonly string[];
+}
+
+/** The people and teams of the Organization; needs `directory.members.read` in app.ts. */
+export interface Directory {
+  /** The people with these ids, in order; ids unknown or disabled are left out. */
+  get(ids: readonly string[]): Promise<DirectoryPerson[]>;
+  /** One person, or null. */
+  find(id: string): Promise<DirectoryPerson | null>;
+  /** People whose name has words starting with each word of `query`, by name (20, at most 50). */
+  search(query?: string, options?: { team?: string; limit?: number }): Promise<DirectoryPerson[]>;
+  /** Every team with its number of people; needs `directory.teams.read`. */
+  teams(): Promise<{ id: string; name: string; members: number }[]>;
 }
 
 export interface ListOptions<Row> {
@@ -173,6 +212,7 @@ export interface BaseContext {
   readonly events: Events;
   readonly notify: Notify;
   readonly email: Email;
+  readonly directory: Directory;
   readonly timers: Timers;
   readonly secrets: Secrets;
   readonly http: Http;

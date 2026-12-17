@@ -266,6 +266,157 @@ describe("mail through the host (email.send)", () => {
   });
 });
 
+describe("people of the organization (ctx.person, ctx.directory)", () => {
+  const people = {
+    per_camille: {
+      email: "camille@moreau.fr",
+      name: "Camille Moreau",
+      teams: ["sales"],
+      locale: "fr-FR",
+      time_zone: "Europe/Paris",
+    },
+    per_lea: { email: "lea@moreau.fr", name: "Léa Martin", teams: ["support"] },
+  };
+  const directoryApp = async (permissions: Record<string, { level: "sensitive"; why: string }>) => {
+    const { action, app, query, z } = await import("./index.ts");
+    const team = app({
+      id: "moreau.team",
+      name: "Team",
+      modules: ["team"],
+      access: {
+        levels: { approve: "Approve" },
+        profiles: {
+          viewer: { levels: ["read"], default: true },
+          sales: { levels: ["read", "write"] },
+        },
+      },
+      permissions,
+    });
+    const whoami = query(
+      { name: "team.whoami", description: "Who am I.", access: "read", input: z.object({}) },
+      async (_i, { person }) => ({
+        id: person.id,
+        name: person.name,
+        teams: person.teams,
+        levels: person.levels,
+        timeZone: person.timeZone,
+      }),
+    );
+    const colleagues = query(
+      {
+        name: "team.colleagues",
+        description: "Finds people.",
+        access: "read",
+        input: z.object({ q: z.string() }),
+      },
+      async ({ q }, { directory }) => ({
+        found: await directory.search(q),
+        one: await directory.find("per_lea"),
+        teams: await directory.teams(),
+      }),
+    );
+    const remember = action(
+      {
+        name: "team.remember",
+        description: "Keeps a view.",
+        access: "write",
+        input: z.object({ view: z.string() }),
+      },
+      async ({ view }, { person }) => {
+        await person.preferences.put({ view });
+        return person.preferences.get();
+      },
+    );
+    return { team, whoami, colleagues, remember };
+  };
+
+  it("a member's levels come from their teams and what the organization gave the app", async () => {
+    const { team, whoami, remember } = await directoryApp({});
+    const app = testApp({
+      app: team,
+      definitions: [{ whoami, remember }],
+      people,
+      access: {
+        everyone: { kind: "profile", profile: "viewer" },
+        "team:sales": { kind: "profile", profile: "sales" },
+      },
+    });
+    await expect(app.as({ member: "per_camille" }).run(whoami, {})).resolves.toEqual({
+      id: "per_camille",
+      name: "Camille Moreau",
+      teams: ["sales"],
+      levels: ["read", "write"],
+      timeZone: "Europe/Paris",
+    });
+    // Léa's team was given nothing: she reads with everyone, and cannot write.
+    const lea = app.as({ member: "per_lea" });
+    await expect(lea.run(whoami, {})).resolves.toMatchObject({ levels: ["read"] });
+    await expect(lea.run(remember, { view: "board" })).rejects.toThrow(
+      /needs the access level `write`/,
+    );
+    // Without `access`, the grants are those of the install: admins get every level.
+    const fresh = testApp({ app: team, definitions: [{ whoami }] });
+    await expect(fresh.as({ member: { teams: ["admin"] } }).run(whoami, {})).resolves.toMatchObject(
+      {
+        levels: ["admin", "approve", "delete", "read", "write"],
+      },
+    );
+  });
+
+  it("keeps a person's preferences on the host, for that person only", async () => {
+    const { team, remember } = await directoryApp({});
+    const app = testApp({ app: team, definitions: [{ remember }], people });
+    await expect(
+      app.as({ member: { id: "per_camille", teams: ["admin"] } }).run(remember, { view: "board" }),
+    ).resolves.toEqual({ view: "board" });
+  });
+
+  it("reads the directory when app.ts asks for it, never an address", async () => {
+    const asked = {
+      "directory.members.read": { level: "sensitive" as const, why: "Show who owns a deal." },
+      "directory.teams.read": { level: "sensitive" as const, why: "Filter by team." },
+    };
+    const { team, colleagues } = await directoryApp(asked);
+    const app = testApp({
+      app: team,
+      definitions: [{ colleagues }],
+      people,
+      teams: { sales: { name: "Sales" }, support: { name: "Support" } },
+    });
+    const result = (await app.run(colleagues, { q: "cam" })) as {
+      found: unknown[];
+      one: { name: string } | null;
+      teams: unknown[];
+    };
+    expect(result.found).toEqual([
+      {
+        id: "per_camille",
+        kind: "member",
+        name: "Camille Moreau",
+        avatar: null,
+        locale: "fr-FR",
+        timeZone: "Europe/Paris",
+        teams: ["sales"],
+      },
+    ]);
+    expect(result.one?.name).toBe("Léa Martin");
+    expect(result.teams).toEqual([
+      { id: "sales", name: "Sales", members: 1 },
+      { id: "support", name: "Support", members: 1 },
+    ]);
+    expect(JSON.stringify(result)).not.toContain("@moreau.fr");
+    expect(app.audit.filter((e) => e.op === "people.search")).toHaveLength(1);
+  });
+
+  it("refuses the directory when app.ts does not ask for it", async () => {
+    const { team, colleagues } = await directoryApp({});
+    const app = testApp({ app: team, definitions: [{ colleagues }], people });
+    await expect(app.run(colleagues, { q: "" })).rejects.toThrow(
+      /does not have the permission `directory.members.read`/,
+    );
+  });
+});
+
 describe("jobs, timers, secrets and Trust permissions", () => {
   it("runs a job with durable steps and sends the message on every permitted channel", async () => {
     const app = mount();

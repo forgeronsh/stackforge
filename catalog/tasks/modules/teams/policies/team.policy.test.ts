@@ -1,11 +1,12 @@
 import type { Person } from "@stackforge/sdk";
+import { testPerson } from "@stackforge/sdk/testing";
 import { expect, test } from "vitest";
 
 import { Team, type TeamRow } from "../domain/entities/team.entity.ts";
 import { teamPolicy } from "./team.policy.ts";
 
 const who = (id: string, levels: string[] = ["read", "write"]): { person: Person } => ({
-  person: { kind: "user", id, levels, has: (level) => levels.includes(level) },
+  person: testPerson(id, { levels }),
 });
 const team = (values: Partial<TeamRow> = {}): TeamRow =>
   Team.create({
