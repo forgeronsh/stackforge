@@ -47,4 +47,30 @@ export {
   type AwsCredentials,
   type Signer,
 } from "./kms.ts";
-export { sealBuild, type BuildSeal, type SealRefusal } from "./seal.ts";
+export {
+  sealBuild,
+  sealRecordedBuild,
+  type BuildSeal,
+  type RecordedBuild,
+  type SealRefusal,
+} from "./seal.ts";
+export {
+  DEVELOPMENT_DAYS,
+  containerRunner,
+  inspectBundle,
+  requestProblem,
+  type BuildEvent,
+  type BuildFailure,
+  type BuildRequest,
+  type BuildRunner,
+  type ContainerRunnerOptions,
+} from "./build.ts";
+export {
+  BuildObject,
+  SOURCE_BYTES,
+  type BuildState,
+  type BuildStatus,
+  type BuildsBindings,
+  type StartRefusal,
+} from "./builds.ts";
+export { crc32, readZip, type ZipLimits, type ZipProblem } from "./zip.ts";
