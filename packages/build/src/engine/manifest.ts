@@ -33,6 +33,7 @@ export async function buildManifest(
   const base = input.staticPart
     ? structuredClone(input.staticPart)
     : await fromDefinitions(input, diagnostics);
+  await fillBridgeHashes(base, input.schemas);
   const app = isRecord(base["app"]) ? base["app"] : {};
   if (typeof app["version"] !== "string") app["version"] = input.version;
   const candidate = { ...base, app, schemas: input.schemas };
@@ -132,7 +133,7 @@ async function fromDefinitions(
         action["output"] === undefined ? undefined : input.schemas[String(action["output"])],
         major,
       );
-      bridges.provides[name] = optional({
+      bridges.provides[kebab(name)] = optional({
         action: op["action"],
         version: text(op["version"]) ?? `${major}.0.0`,
         hash,
@@ -258,8 +259,42 @@ function accessOf(value: unknown): Record<string, unknown> {
   return { levels, profiles };
 }
 
-/** A page key is a plain name: `deals.board` becomes `board`. */
-const shortName = (def: FoundDefinition): string => def.name.split(".").pop() ?? def.name;
+/**
+ * A page key, as the Static Analyser writes it: the name with dots as dashes (`deals.board`
+ * becomes `deals-board`), since manifest keys are `^[a-z][a-z0-9-]*$`.
+ */
+const shortName = (def: FoundDefinition): string => kebab(def.name);
+
+/** `openDeal` and `deals.board` become `open-deal` and `deals-board`. */
+const kebab = (name: string): string =>
+  name
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .replace(/[._]/g, "-")
+    .toLowerCase();
+
+/**
+ * The hash of each provided bridge operation, from the executed schemas: the Static Analyser
+ * cannot know it. A consumed operation's hash comes from the provider, at deploy.
+ */
+async function fillBridgeHashes(
+  manifest: Record<string, unknown>,
+  schemas: Record<string, Record<string, unknown>>,
+): Promise<void> {
+  const bridges = isRecord(manifest["bridges"]) ? manifest["bridges"] : undefined;
+  const provides = isRecord(bridges?.["provides"]) ? bridges["provides"] : {};
+  const actions = isRecord(manifest["actions"]) ? manifest["actions"] : {};
+  for (const op of Object.values(provides)) {
+    if (!isRecord(op) || typeof op["hash"] === "string") continue;
+    const action = actions[String(op["action"])];
+    if (!isRecord(action)) continue;
+    const major = Number.parseInt(String(op["version"] ?? "1").split(".")[0] ?? "1", 10);
+    op["hash"] = await bridgeOperationHash(
+      schemas[String(action["input"])],
+      action["output"] === undefined ? undefined : schemas[String(action["output"])],
+      major,
+    );
+  }
+}
 
 function recordOf(value: unknown): Record<string, unknown> {
   if (Array.isArray(value)) return Object.fromEntries(value.map((name) => [String(name), {}]));
