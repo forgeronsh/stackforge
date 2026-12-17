@@ -1,4 +1,4 @@
-// The launcher of the Local Runtime (stackforge dev). The host writes this file into its state
+// The launcher of the Forgeron Runtime (stackforge dev, and each app of a server). The host writes this file into its state
 // folder and runs it with the project's own JavaScript runtime (Bun, or Node 22.18 and later):
 //   <runtime> launcher.mjs <entry module>
 // It imports the bundle's entry module, whose default export is `{ fetch(request, env, ctx) }`
@@ -27,7 +27,7 @@ const env = Object.freeze({
     url: process.env.STACKFORGE_HOST_URL,
     token: process.env.STACKFORGE_HOST_TOKEN,
   }),
-  dev: true,
+  dev: process.env.STACKFORGE_DEV === "1",
 });
 const ctx = {
   waitUntil(promise) {
@@ -36,7 +36,11 @@ const ctx = {
   passThroughOnException() {},
 };
 
+// The watchdog's probe: answered here, before the app, so that only a blocked event loop fails it.
+const PING = "/__stackforge/ping";
+
 async function handle(request) {
+  if (new URL(request.url).pathname === PING) return new Response("pong");
   try {
     const response = await app.fetch(request, env, ctx);
     return response instanceof Response ? response : new Response("No response", { status: 500 });

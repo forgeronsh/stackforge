@@ -14,5 +14,5 @@
       "ignoreDependencies": ["@stackforge/build"]
     }
   },
-  "ignore": ["fixtures/**", "packages/build/fixtures/**", "crates/**"]
+  "ignore": ["fixtures/**", "packages/build/fixtures/**", "crates/**", "npm/**"]
 }

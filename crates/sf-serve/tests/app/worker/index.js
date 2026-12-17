@@ -64,6 +64,11 @@ export default {
       }
       return json({ ok: true });
     }
+    if (url.pathname === "/pid") return json(process.pid);
+    if (url.pathname === "/block") {
+      // A stuck event loop, for the server's watchdog.
+      for (;;);
+    }
     if (url.pathname === "/notes" && request.method === "POST") {
       const { text } = await request.json();
       const insert = await call(

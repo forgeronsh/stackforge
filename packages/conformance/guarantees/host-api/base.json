@@ -1,0 +1,197 @@
+{
+  "suite": "host-api/1",
+  "group": "base",
+  "title": "Calls, errors and the hello every host answers the same way",
+  "header": {
+    "now": "2026-12-17T09:00:00Z",
+    "app": {
+      "id": "moreau.tasks",
+      "version": "1.4.0"
+    },
+    "resources": [
+      {
+        "kind": "kv",
+        "name": "cache"
+      }
+    ],
+    "tickets": {
+      "tkt_marie": {
+        "kind": "user",
+        "id": "usr_marie"
+      }
+    }
+  },
+  "guarantees": [
+    {
+      "id": "HA-BASE-01",
+      "title": "host.hello names the contract, the app and its resources",
+      "steps": [
+        {
+          "call": {
+            "op": "host.hello",
+            "resource": null,
+            "args": {}
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "api": "host-api/1",
+              "app": {
+                "id": "moreau.tasks",
+                "version": "1.4.0"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-BASE-02",
+      "title": "An op outside host-api/1 is unknown_op",
+      "steps": [
+        {
+          "call": {
+            "op": "kv.drop",
+            "resource": "cache",
+            "args": {}
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "unknown_op",
+              "code": "SF4002",
+              "retryable": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-BASE-03",
+      "title": "Missing or invalid arguments are malformed_call",
+      "steps": [
+        {
+          "call": {
+            "op": "kv.get",
+            "resource": "cache",
+            "args": {}
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-BASE-04",
+      "title": "An argument the op does not know is malformed_call, never ignored",
+      "steps": [
+        {
+          "call": {
+            "op": "kv.put",
+            "resource": "cache",
+            "args": {
+              "key": "a",
+              "value": "b",
+              "unknown_option": true
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-BASE-05",
+      "title": "A resource name outside the allowed form is malformed_call",
+      "steps": [
+        {
+          "call": {
+            "op": "kv.get",
+            "resource": "Main Cache",
+            "args": {
+              "key": "a"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-BASE-06",
+      "title": "An unknown ticket is ticket_invalid, and the refusal is audited",
+      "steps": [
+        {
+          "call": {
+            "op": "kv.get",
+            "resource": "cache",
+            "args": {
+              "key": "a"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_forged"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "ticket_invalid",
+              "code": "SF4007"
+            }
+          },
+          "audit": [
+            {
+              "op": "kv.get",
+              "decision": "deny",
+              "reason": "ticket_invalid",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-BASE-07",
+      "title": "A known ticket acts for its actor; ordinary data is not audited",
+      "steps": [
+        {
+          "call": {
+            "op": "kv.get",
+            "resource": "cache",
+            "args": {
+              "key": "a"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "value": null
+            }
+          },
+          "audit": []
+        }
+      ]
+    }
+  ]
+}

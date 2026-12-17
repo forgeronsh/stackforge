@@ -1,0 +1,285 @@
+{
+  "suite": "host-api/1",
+  "group": "blob",
+  "title": "Blob stores: objects, preconditions, ranges, listing",
+  "header": {
+    "now": "2026-12-17T09:00:00Z",
+    "app": {
+      "id": "moreau.tasks",
+      "version": "1.4.0"
+    },
+    "resources": [
+      {
+        "kind": "blob",
+        "name": "files"
+      }
+    ]
+  },
+  "guarantees": [
+    {
+      "id": "HA-BLOB-01",
+      "title": "A put gives the object's size, MD5 etag and metadata",
+      "steps": [
+        {
+          "call": {
+            "op": "blob.put",
+            "resource": "files",
+            "args": {
+              "key": "a.txt",
+              "body": "SW52b2ljZSAwMDE=",
+              "content_type": "text/plain",
+              "metadata": {
+                "client": "Moreau"
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "object": {
+                "key": "a.txt",
+                "size": 11,
+                "etag": "b7f1a35296e51f5e824c37bd74d6e329",
+                "content_type": "text/plain",
+                "metadata": {
+                  "client": "Moreau"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-BLOB-02",
+      "title": "if_none_match * refuses to overwrite with precondition_failed",
+      "steps": [
+        {
+          "call": {
+            "op": "blob.put",
+            "resource": "files",
+            "args": {
+              "key": "a.txt",
+              "body": "AAAA",
+              "if_none_match": "*"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "blob.put",
+            "resource": "files",
+            "args": {
+              "key": "a.txt",
+              "body": "AAAA",
+              "if_none_match": "*"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed",
+              "code": "SF4012"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-BLOB-03",
+      "title": "if_match with another etag is precondition_failed",
+      "steps": [
+        {
+          "call": {
+            "op": "blob.put",
+            "resource": "files",
+            "args": {
+              "key": "a.txt",
+              "body": "AAAA"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "blob.put",
+            "resource": "files",
+            "args": {
+              "key": "a.txt",
+              "body": "AAAA",
+              "if_match": "not-the-etag"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed",
+              "code": "SF4012"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-BLOB-04",
+      "title": "A range read gives those bytes only",
+      "steps": [
+        {
+          "call": {
+            "op": "blob.put",
+            "resource": "files",
+            "args": {
+              "key": "a.txt",
+              "body": "SW52b2ljZSAwMDE="
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "blob.get",
+            "resource": "files",
+            "args": {
+              "key": "a.txt",
+              "range": {
+                "offset": 8,
+                "length": 3
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "object": {
+                "size": 11
+              },
+              "body": "MDAx"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-BLOB-05",
+      "title": "A missing object reads as null",
+      "steps": [
+        {
+          "call": {
+            "op": "blob.get",
+            "resource": "files",
+            "args": {
+              "key": "missing.txt"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "object": null,
+              "body": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-BLOB-06",
+      "title": "A listing with a delimiter folds keys into prefixes",
+      "steps": [
+        {
+          "call": {
+            "op": "blob.put",
+            "resource": "files",
+            "args": {
+              "key": "logo.png",
+              "body": "AAAA"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "blob.put",
+            "resource": "files",
+            "args": {
+              "key": "invoices/1.txt",
+              "body": "AAAA"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "blob.list",
+            "resource": "files",
+            "args": {
+              "delimiter": "/"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "objects": [
+                {
+                  "key": "logo.png"
+                }
+              ],
+              "prefixes": ["invoices/"],
+              "cursor": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-BLOB-07",
+      "title": "A delete counts the objects that existed",
+      "steps": [
+        {
+          "call": {
+            "op": "blob.put",
+            "resource": "files",
+            "args": {
+              "key": "a.txt",
+              "body": "AAAA"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "blob.delete",
+            "resource": "files",
+            "args": {
+              "keys": ["a.txt", "missing.txt"]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "deleted": 1
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

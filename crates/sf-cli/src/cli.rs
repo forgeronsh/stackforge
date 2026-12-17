@@ -4,10 +4,17 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 
+/// The version `--version` shows: the release's, set by the Release workflow
+/// (`STACKFORGE_VERSION` at build time), else the crate's.
+pub const VERSION: &str = match option_env!("STACKFORGE_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 #[derive(Debug, Parser)]
 #[command(
     name = "stackforge",
-    version,
+    version = VERSION,
     about = "Create, run and build Stackforge apps",
     disable_help_subcommand = true,
     arg_required_else_help = true

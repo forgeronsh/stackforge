@@ -56,29 +56,123 @@ jobs:
             --title "v$VERSION" --generate-notes
           echo "tag_name=v$VERSION" >> "$GITHUB_OUTPUT"
 
-  # Publishing, once the project has something to publish (npm, crates.io, a binary…). It builds
-  # at the release's tag. The build is attested (SLSA provenance,
-  # `gh attestation verify <file> -R <owner>/<repo>`) and attached to the GitHub release.
-  #
-  # publish:
-  #   needs: release
-  #   runs-on: ubuntu-latest
-  #   timeout-minutes: 20
-  #   permissions:
-  #     contents: write      # attach the files to the release
-  #     id-token: write      # sign the attestation
-  #     attestations: write  # store it
-  #   steps:
-  #     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-  #       with:
-  #         ref: ${{ needs.release.outputs.tag_name }}
-  #         persist-credentials: false
-  #     - uses: ./.github/actions/setup
-  #     - run: ./scripts/build
-  #     - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-  #       with:
-  #         subject-path: dist/*
-  #     - env:
-  #         GH_TOKEN: ${{ github.token }}
-  #         TAG: ${{ needs.release.outputs.tag_name }}
-  #       run: gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY"
+  # The CLI (P1-06): a static binary per platform, attested (SLSA provenance, `gh attestation
+  # verify <file> -R forgeronsh/stackforge`) and attached to the release as
+  # stackforge-<platform>.tar.gz with its .sha256, then install.sh. The names carry no version,
+  # so releases/latest/download/<name> always points at the latest one.
+  binaries:
+    needs: release
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { platform: linux-x64, target: x86_64-unknown-linux-musl, runner: ubuntu-24.04 }
+          - { platform: linux-arm64, target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm }
+          - { platform: darwin-x64, target: x86_64-apple-darwin, runner: macos-15 }
+          - { platform: darwin-arm64, target: aarch64-apple-darwin, runner: macos-15 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    permissions:
+      contents: write # attach the files to the release
+      id-token: write # sign the attestation
+      attestations: write # store it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release.outputs.tag_name }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Build
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
+          TAG: ${{ needs.release.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$TARGET" == *-linux-musl ]]; then sudo apt-get install -y --no-install-recommends musl-tools; fi
+          rustup target add "$TARGET"
+          STACKFORGE_VERSION="${TAG#v}" cargo build --release --locked -p sf-cli --target "$TARGET"
+          bin="target/$TARGET/release/stackforge"
+          if [[ "$TARGET" != *-apple-darwin ]] || [[ "$(uname -m)" == arm64 && "$TARGET" == aarch64-* ]]; then
+            "$bin" --version | grep -qx "stackforge ${TAG#v}"
+          fi
+          mkdir -p dist && cp "$bin" dist/stackforge
+          archive="stackforge-$PLATFORM.tar.gz"
+          tar -C dist -czf "dist/$archive" stackforge
+          (cd dist && shasum -a 256 "$archive" > "$archive.sha256")
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/stackforge-${{ matrix.platform }}.tar.gz
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag_name }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          gh release upload "$TAG" "dist/stackforge-$PLATFORM.tar.gz" "dist/stackforge-$PLATFORM.tar.gz.sha256" \
+            --repo "$GITHUB_REPOSITORY" --clobber
+
+  # npm and Homebrew, from the archives of the release. Each step publishes only when the
+  # repository has what it needs, and is skipped otherwise:
+  # - npm: the variable NPM_SCOPE (the scope chosen for the packages, like @forgeronsh) and the
+  #   secret NPM_TOKEN; published with provenance, the platform packages before the wrapper.
+  # - Homebrew: the secret HOMEBREW_TAP_TOKEN, allowed to push to forgeronsh/homebrew-tap.
+  distribute:
+    needs: [release, binaries]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # install.sh on the release
+      id-token: write # npm provenance
+    env:
+      TAG: ${{ needs.release.outputs.tag_name }}
+      NPM_SCOPE: ${{ vars.NPM_SCOPE }}
+      HAS_NPM_TOKEN: ${{ secrets.NPM_TOKEN != '' }}
+      HAS_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release.outputs.tag_name }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Archives, install.sh, packages and formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          mkdir -p dist/archives dist/bins
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'stackforge-*.tar.gz*' --dir dist/archives
+          (cd dist/archives && sha256sum -c ./*.sha256)
+          for archive in dist/archives/stackforge-*.tar.gz; do
+            platform="$(basename "$archive" .tar.gz)"; platform="${platform#stackforge-}"
+            mkdir -p "dist/bins/$platform" && tar -xzf "$archive" -C "dist/bins/$platform"
+          done
+          gh release upload "$TAG" scripts/install.sh --repo "$GITHUB_REPOSITORY" --clobber
+          bun scripts/dist.ts brew --version "$version" --archives dist/archives --out dist/stackforge.rb
+          if [ -n "$NPM_SCOPE" ]; then
+            bun scripts/dist.ts npm --version "$version" --scope "$NPM_SCOPE" --bins dist/bins --out dist/npm > dist/npm-folders
+          fi
+      - name: Publish to npm
+        if: env.NPM_SCOPE != '' && env.HAS_NPM_TOKEN == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN}" > "$HOME/.npmrc"
+          while read -r folder; do
+            (cd "$folder" && npm publish --access public --provenance)
+          done < dist/npm-folders
+      - name: Publish the Homebrew formula
+        if: env.HAS_TAP_TOKEN == 'true'
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/forgeronsh/homebrew-tap.git" dist/tap
+          mkdir -p dist/tap/Formula && cp dist/stackforge.rb dist/tap/Formula/stackforge.rb
+          cd dist/tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/stackforge.rb
+          git commit -m "stackforge ${TAG#v}" && git push origin HEAD

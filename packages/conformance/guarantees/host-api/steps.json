@@ -1,0 +1,226 @@
+{
+  "suite": "host-api/1",
+  "group": "steps",
+  "title": "Durable steps of jobs: first write wins, scoped by job and run",
+  "header": {
+    "now": "2026-12-17T09:00:00Z",
+    "app": {
+      "id": "moreau.tasks",
+      "version": "1.4.0"
+    },
+    "resources": [
+      {
+        "kind": "job",
+        "name": "stale-deals"
+      },
+      {
+        "kind": "job",
+        "name": "deal-followup"
+      }
+    ]
+  },
+  "guarantees": [
+    {
+      "id": "HA-STEP-01",
+      "title": "An unknown step is not found",
+      "steps": [
+        {
+          "call": {
+            "op": "step.get",
+            "resource": "stale-deals",
+            "args": {
+              "run_id": "stale-deals@2026-12-17T08:00:00Z",
+              "step": "find"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "found": false,
+              "value": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-STEP-02",
+      "title": "The first write of a step wins",
+      "steps": [
+        {
+          "call": {
+            "op": "step.put",
+            "resource": "stale-deals",
+            "args": {
+              "run_id": "stale-deals@2026-12-17T08:00:00Z",
+              "step": "find",
+              "value": {
+                "deals": [12]
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "stored": true
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "step.put",
+            "resource": "stale-deals",
+            "args": {
+              "run_id": "stale-deals@2026-12-17T08:00:00Z",
+              "step": "find",
+              "value": {
+                "deals": []
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "stored": false
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "step.get",
+            "resource": "stale-deals",
+            "args": {
+              "run_id": "stale-deals@2026-12-17T08:00:00Z",
+              "step": "find"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "found": true,
+              "value": {
+                "deals": [12]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-STEP-03",
+      "title": "Steps are kept per run and per job",
+      "steps": [
+        {
+          "call": {
+            "op": "step.put",
+            "resource": "stale-deals",
+            "args": {
+              "run_id": "stale-deals@2026-12-17T08:00:00Z",
+              "step": "find",
+              "value": 1
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "step.get",
+            "resource": "stale-deals",
+            "args": {
+              "run_id": "stale-deals@2026-12-18T08:00:00Z",
+              "step": "find"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "found": false
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "step.get",
+            "resource": "deal-followup",
+            "args": {
+              "run_id": "stale-deals@2026-12-17T08:00:00Z",
+              "step": "find"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "found": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-STEP-04",
+      "title": "A null value is a stored value",
+      "steps": [
+        {
+          "call": {
+            "op": "step.put",
+            "resource": "deal-followup",
+            "args": {
+              "run_id": "tmr_1",
+              "step": "notified",
+              "value": null
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "stored": true
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "step.get",
+            "resource": "deal-followup",
+            "args": {
+              "run_id": "tmr_1",
+              "step": "notified"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "found": true,
+              "value": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-STEP-05",
+      "title": "An undeclared job is resource_not_declared",
+      "steps": [
+        {
+          "call": {
+            "op": "step.get",
+            "resource": "invoices",
+            "args": {
+              "run_id": "r1",
+              "step": "a"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "resource_not_declared",
+              "code": "SF4004"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 [package]
 name = "sf-front"
 version = "0.0.0"
-description = "The front door of the apps: static assets, tickets, forwarding to the app's socket."
+description = "The front door of the apps: routing by address, static assets, tickets, forwarding to the app's socket."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
