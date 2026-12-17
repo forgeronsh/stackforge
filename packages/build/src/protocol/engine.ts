@@ -1,5 +1,6 @@
 import type {
   BundleRequest,
+  HelloRequest,
   BundleResult,
   Diagnostic,
   LoadRequest,
@@ -49,6 +50,8 @@ export class EngineFailure extends Error {
 
 /** What actually loads and bundles an app. The protocol session drives it and owns the order. */
 export interface Engine {
+  /** Optional: told about the session's `hello` (project root, mode) before any load. */
+  hello?(request: z.infer<typeof HelloRequest>): void;
   load(
     request: z.infer<typeof LoadRequest>,
     ctx: EngineContext,
