@@ -31,7 +31,7 @@ Not published yet: the first release will offer
 
 ```bash
 curl -fsSL https://github.com/forgeronsh/stackforge/releases/latest/download/install.sh | sh
-npm install --global <scope>/stackforge   # the scope is being chosen
+npm install --global @forgeronsh/stackforge
 brew install forgeronsh/tap/stackforge
 ```
 

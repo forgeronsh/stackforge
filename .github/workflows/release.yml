@@ -114,7 +114,7 @@ jobs:
 
   # npm and Homebrew, from the archives of the release. Each step publishes only when the
   # repository has what it needs, and is skipped otherwise:
-  # - npm: the variable NPM_SCOPE (the scope chosen for the packages, like @forgeronsh) and the
+  # - npm: the variable NPM_SCOPE (@forgeronsh, the scope the owner chose) and the
   #   secret NPM_TOKEN; published with provenance, the platform packages before the wrapper.
   # - Homebrew: the secret HOMEBREW_TAP_TOKEN, allowed to push to forgeronsh/homebrew-tap.
   distribute:
