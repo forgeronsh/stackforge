@@ -32,7 +32,9 @@ export interface HostClientOptions {
 /** Splits an address into the HTTP origin to request and the Unix socket, if any. */
 export function hostAddress(url: string): { origin: string; unix?: string } {
   if (url.startsWith("unix:")) return { origin: "http://host", unix: url.slice("unix:".length) };
-  return { origin: url.replace(/\/+$/, "") };
+  let end = url.length;
+  while (end > 0 && url[end - 1] === "/") end -= 1;
+  return { origin: url.slice(0, end) };
 }
 
 export function hostClient(options: HostClientOptions): HostTransport {

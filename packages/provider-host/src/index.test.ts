@@ -66,6 +66,7 @@ describe("hostClient", () => {
 
   it("reads its address and token from the environment", () => {
     expect(hostAddress("http://127.0.0.1:4401/")).toEqual({ origin: "http://127.0.0.1:4401" });
+    expect(hostAddress("http://127.0.0.1:4401///")).toEqual({ origin: "http://127.0.0.1:4401" });
     expect(() => hostClientFromEnv({})).toThrow(/stackforge dev/);
     expect(
       hostClientFromEnv({ STACKFORGE_HOST_URL: "unix:/s", STACKFORGE_HOST_TOKEN: "t" }),
