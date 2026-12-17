@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/IntegrityVerdict",
+  "$defs": {
+    "IntegrityVerdict": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string",
+          "const": "stackforge.integrity-verdict/1"
+        },
+        "instance": {
+          "$ref": "#/$defs/InstanceId"
+        },
+        "nonce": {
+          "type": "string",
+          "minLength": 22,
+          "maxLength": 86,
+          "pattern": "^[A-Za-z0-9_-]*$"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "validUntil": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "official",
+            "modified",
+            "unknown"
+          ]
+        },
+        "reasons": {
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^SF6[0-9]{3}$"
+          }
+        },
+        "banner": {
+          "type": "boolean"
+        },
+        "restricted": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RestrictedFeature"
+          }
+        }
+      },
+      "required": [
+        "format",
+        "instance",
+        "nonce",
+        "at",
+        "validUntil",
+        "status",
+        "reasons",
+        "banner",
+        "restricted"
+      ],
+      "additionalProperties": false,
+      "description": "Forgeron Cloud's signed verdict on a server"
+    },
+    "InstanceId": {
+      "type": "string",
+      "pattern": "^inst_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "RestrictedFeature": {
+      "type": "string",
+      "enum": [
+        "clearance",
+        "marketplace",
+        "ai-gateway",
+        "early-features",
+        "support-access"
+      ]
+    }
+  }
+}

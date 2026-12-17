@@ -1,0 +1,28 @@
+{
+  "seq": 9,
+  "at": "2026-12-17T09:00:17Z",
+  "type": "diagnostics",
+  "step": "migrate",
+  "diagnostics": [
+    {
+      "id": "d1",
+      "code": "SF7006",
+      "rule": "SF7006",
+      "provider": "stackforge",
+      "central_rule": null,
+      "severity": "error",
+      "message": "Migration 20261217090000_drop_legacy_stage.sql drops column deals.legacy_stage",
+      "location": null,
+      "label": null,
+      "related": [],
+      "notes": [
+        {
+          "kind": "help",
+          "message": "Run stackforge deploy --confirm-migrations to accept it"
+        }
+      ],
+      "fixes": [],
+      "docs_url": "https://stackforge.dev/docs/errors/sf7006"
+    }
+  ]
+}

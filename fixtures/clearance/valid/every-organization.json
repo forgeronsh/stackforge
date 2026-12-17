@@ -1,0 +1,11 @@
+{
+  "format": "stackforge.clearance/1",
+  "id": "clr_01JFXAAAAAAAAAAAAAAPAYRMKK",
+  "app": "forgeron.admin",
+  "permissions": [
+    "system.settings.manage"
+  ],
+  "submission": "sub_01JFXAAAAAAAAAAAAAAPAYRMKK",
+  "outcome": "T-201",
+  "issuedAt": "2026-12-17T09:00:00Z"
+}

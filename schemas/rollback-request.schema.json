@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/RollbackRequest",
+  "$defs": {
+    "RollbackRequest": {
+      "type": "object",
+      "properties": {
+        "to": {
+          "$ref": "#/$defs/Semver"
+        },
+        "restore": {
+          "type": "string",
+          "enum": [
+            "none",
+            "before-migration"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "to",
+        "restore"
+      ],
+      "additionalProperties": false
+    },
+    "Semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$",
+      "description": "A semantic version, 1.4.0 or 2.0.0-beta.1"
+    }
+  }
+}

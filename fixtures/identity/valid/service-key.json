@@ -1,0 +1,17 @@
+{
+  "format": "stackforge.identity/1",
+  "subject": {
+    "kind": "service-key",
+    "id": "sk_01JFXAAAAAAAAAAAAAAADEPKMY",
+    "owner": "moreau",
+    "can": [
+      "deploy"
+    ],
+    "apps": [
+      "moreau.crm"
+    ]
+  },
+  "organizations": [],
+  "issuedAt": "2026-12-17T09:00:00Z",
+  "expiresAt": "2026-12-17T09:10:00Z"
+}
