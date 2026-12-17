@@ -6,6 +6,16 @@ import {
   ReviewStatementSchema,
   SignatureEnvelopeSchema,
 } from "./bundle/signature.ts";
+import {
+  ApiErrorSchema,
+  DeployConfirmSchema,
+  DeployEventSchema,
+  DeployRequestSchema,
+  DeploySchema,
+  DeploySealSchema,
+  InstallPackageSchema,
+  RollbackRequestSchema,
+} from "./deploy/schema.ts";
 import { DiagnosticsReport } from "./diagnostics/schema.ts";
 import { AuditEvent } from "./host-api/audit.ts";
 import {
@@ -18,6 +28,18 @@ import { HostCall, HostReply } from "./host-api/envelope.ts";
 import { HostOps } from "./host-api/ops.ts";
 import { RecordingExchange, RecordingHeader } from "./host-api/recording.ts";
 import { ManifestShapeSchema } from "./manifest/schema.ts";
+import {
+  ClearanceSchema,
+  CountersignSchema,
+  IdentitySchema,
+  IntegrityReportSchema,
+  IntegrityVerdictSchema,
+  RevocationsSchema,
+  RuntimeReleaseSchema,
+  TicketClaimsSchema,
+  TrustEnvelopeSchema,
+  TrustRootSchema,
+} from "./trust/schema.ts";
 import { ShellMessage, WorkerMessage } from "./worker/messages.ts";
 import { WorkerRecordingHeader, WorkerRecordingLine } from "./worker/recording.ts";
 
@@ -48,4 +70,22 @@ export const CONTRACT_SCHEMAS: Record<string, z.ZodType> = {
     .union([WorkerRecordingHeader, WorkerRecordingLine])
     .meta({ id: "WorkerRecordingLine" }),
   diagnostics: DiagnosticsReport,
+  "trust-root": TrustRootSchema,
+  "trust-envelope": TrustEnvelopeSchema,
+  identity: IdentitySchema,
+  countersign: CountersignSchema,
+  clearance: ClearanceSchema,
+  revocations: RevocationsSchema,
+  "ticket-claims": TicketClaimsSchema,
+  "runtime-release": RuntimeReleaseSchema,
+  "integrity-report": IntegrityReportSchema,
+  "integrity-verdict": IntegrityVerdictSchema,
+  "deploy-request": DeployRequestSchema,
+  deploy: DeploySchema,
+  "deploy-event": DeployEventSchema,
+  "deploy-seal": DeploySealSchema,
+  "deploy-confirm": DeployConfirmSchema,
+  "rollback-request": RollbackRequestSchema,
+  "install-package": InstallPackageSchema,
+  "api-error": ApiErrorSchema,
 };

@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/Clearance",
+  "$defs": {
+    "Clearance": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string",
+          "const": "stackforge.clearance/1"
+        },
+        "id": {
+          "$ref": "#/$defs/ClearanceId"
+        },
+        "app": {
+          "$ref": "#/$defs/OwnedId"
+        },
+        "organization": {
+          "$ref": "#/$defs/Handle"
+        },
+        "permissions": {
+          "minItems": 1,
+          "maxItems": 32,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(system|feature)\\.[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$"
+          }
+        },
+        "versions": {
+          "type": "object",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/Semver"
+            },
+            "until": {
+              "$ref": "#/$defs/Semver"
+            }
+          },
+          "required": [
+            "from"
+          ],
+          "additionalProperties": false
+        },
+        "submission": {
+          "$ref": "#/$defs/SubmissionId"
+        },
+        "outcome": {
+          "type": "string",
+          "pattern": "^T-2[0-9]{2}$"
+        },
+        "issuedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        }
+      },
+      "required": [
+        "format",
+        "id",
+        "app",
+        "permissions",
+        "submission",
+        "outcome",
+        "issuedAt"
+      ],
+      "additionalProperties": false,
+      "description": "Exceptional access granted by Forgeron to an app"
+    },
+    "ClearanceId": {
+      "type": "string",
+      "pattern": "^clr_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "OwnedId": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 80,
+      "pattern": "^[a-z][a-z0-9-]{0,38}(\\.[a-z][a-z0-9-]{0,38}){1,2}$",
+      "description": "<owner>.<name>, like moreau.crm"
+    },
+    "Handle": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,38}$",
+      "description": "A person's or an organization's handle, like moreau"
+    },
+    "Semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$",
+      "description": "A semantic version, 1.4.0 or 2.0.0-beta.1"
+    },
+    "SubmissionId": {
+      "type": "string",
+      "pattern": "^sub_[0-9A-HJKMNP-TV-Z]{26}$"
+    }
+  }
+}

@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/Countersign",
+  "$defs": {
+    "Countersign": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string",
+          "const": "stackforge.countersign/1"
+        },
+        "id": {
+          "$ref": "#/$defs/CountersignId"
+        },
+        "organization": {
+          "$ref": "#/$defs/Handle"
+        },
+        "member": {
+          "type": "object",
+          "properties": {
+            "account": {
+              "$ref": "#/$defs/AccountId"
+            },
+            "handle": {
+              "$ref": "#/$defs/Handle"
+            }
+          },
+          "required": [
+            "account",
+            "handle"
+          ],
+          "additionalProperties": false
+        },
+        "scopes": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "seal-for-organization",
+              "deploy",
+              "submit"
+            ]
+          }
+        },
+        "issuedBy": {
+          "type": "object",
+          "properties": {
+            "account": {
+              "$ref": "#/$defs/AccountId"
+            },
+            "credential": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          "required": [
+            "account",
+            "credential"
+          ],
+          "additionalProperties": false
+        },
+        "issuedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        }
+      },
+      "required": [
+        "format",
+        "id",
+        "organization",
+        "member",
+        "scopes",
+        "issuedBy",
+        "issuedAt"
+      ],
+      "additionalProperties": false,
+      "description": "An organization vouches for one of its developers"
+    },
+    "CountersignId": {
+      "type": "string",
+      "pattern": "^cs_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "Handle": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,38}$",
+      "description": "A person's or an organization's handle, like moreau"
+    },
+    "AccountId": {
+      "type": "string",
+      "pattern": "^acct_[0-9A-HJKMNP-TV-Z]{26}$"
+    }
+  }
+}

@@ -1,0 +1,330 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/Deploy",
+  "$defs": {
+    "Deploy": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DeployId"
+        },
+        "organization": {
+          "$ref": "#/$defs/Handle"
+        },
+        "app": {
+          "$ref": "#/$defs/OwnedId"
+        },
+        "version": {
+          "$ref": "#/$defs/Semver"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "deploy",
+            "rollback"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/DeployState"
+        },
+        "distribution": {
+          "type": "string",
+          "enum": [
+            "internal",
+            "catalog",
+            "development"
+          ]
+        },
+        "requestedBy": {
+          "type": "object",
+          "properties": {
+            "identity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "via": {
+              "type": "string",
+              "enum": [
+                "workstation",
+                "ci",
+                "service-key"
+              ]
+            }
+          },
+          "required": [
+            "identity",
+            "via"
+          ],
+          "additionalProperties": false
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Digest"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeployStep"
+          }
+        },
+        "needs": {
+          "$ref": "#/$defs/DeployNeeds"
+        },
+        "bundle": {
+          "type": "object",
+          "properties": {
+            "digest": {
+              "$ref": "#/$defs/Digest"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "digest",
+            "size"
+          ],
+          "additionalProperties": false
+        },
+        "submission": {
+          "type": "string",
+          "pattern": "^sub_[0-9A-HJKMNP-TV-Z]{26}$"
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "pattern": "^SF[0-9]{4}$"
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        "url": {
+          "type": "string",
+          "format": "uri"
+        }
+      },
+      "required": [
+        "id",
+        "organization",
+        "app",
+        "kind",
+        "state",
+        "distribution",
+        "requestedBy",
+        "createdAt",
+        "updatedAt",
+        "missing",
+        "steps",
+        "url"
+      ],
+      "additionalProperties": false,
+      "description": "A deploy in Forgeron Cloud"
+    },
+    "DeployId": {
+      "type": "string",
+      "pattern": "^dep_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "Handle": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,38}$",
+      "description": "A person's or an organization's handle, like moreau"
+    },
+    "OwnedId": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 80,
+      "pattern": "^[a-z][a-z0-9-]{0,38}(\\.[a-z][a-z0-9-]{0,38}){1,2}$",
+      "description": "<owner>.<name>, like moreau.crm"
+    },
+    "Semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$",
+      "description": "A semantic version, 1.4.0 or 2.0.0-beta.1"
+    },
+    "DeployState": {
+      "type": "string",
+      "enum": [
+        "uploading",
+        "queued",
+        "building",
+        "waiting-seal",
+        "waiting-confirmation",
+        "waiting-approval",
+        "installing",
+        "live",
+        "failed",
+        "cancelled",
+        "superseded"
+      ]
+    },
+    "Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "sha256:<64 lowercase hex>"
+    },
+    "DeployStep": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/DeployStepName"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "running",
+            "done",
+            "failed",
+            "skipped"
+          ]
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "endedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        }
+      },
+      "required": [
+        "name",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "DeployStepName": {
+      "type": "string",
+      "enum": [
+        "upload",
+        "install-deps",
+        "analyze",
+        "build",
+        "seal",
+        "check",
+        "migrate",
+        "install"
+      ]
+    },
+    "DeployNeeds": {
+      "type": "object",
+      "properties": {
+        "seal": {
+          "type": "object",
+          "properties": {
+            "bundle": {
+              "$ref": "#/$defs/Digest"
+            },
+            "statement": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+            },
+            "expiresAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            }
+          },
+          "required": [
+            "bundle",
+            "statement",
+            "expiresAt"
+          ],
+          "additionalProperties": false
+        },
+        "confirm": {
+          "type": "object",
+          "properties": {
+            "migrations": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[0-9]{14}_[a-z0-9_]+\\.sql$"
+                  },
+                  "destructive": {
+                    "type": "boolean"
+                  },
+                  "effects": {
+                    "maxItems": 32,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    }
+                  }
+                },
+                "required": [
+                  "name",
+                  "destructive",
+                  "effects"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "migrations"
+          ],
+          "additionalProperties": false
+        },
+        "approval": {
+          "type": "object",
+          "properties": {
+            "added": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "url": {
+              "type": "string",
+              "format": "uri"
+            }
+          },
+          "required": [
+            "added",
+            "url"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

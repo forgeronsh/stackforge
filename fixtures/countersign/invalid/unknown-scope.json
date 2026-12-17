@@ -1,0 +1,17 @@
+{
+  "format": "stackforge.countersign/1",
+  "id": "cs_01JFXAAAAAAAAAAAAAAAMMREAN",
+  "organization": "moreau",
+  "member": {
+    "account": "acct_01JFXAAAAAAAAAAAAAAAAAAKEA",
+    "handle": "lea"
+  },
+  "scopes": [
+    "admin"
+  ],
+  "issuedBy": {
+    "account": "acct_01JFXAAAAAAAAAAAAAAAAAPANK",
+    "credential": "pk_7f3c2a"
+  },
+  "issuedAt": "2026-12-17T09:00:00Z"
+}

@@ -1,0 +1,71 @@
+{
+  "id": "dep_01JFXAAAAAAAAAAAAAAAAAACRM",
+  "organization": "moreau",
+  "app": "moreau.crm",
+  "version": "1.5.0",
+  "kind": "deploy",
+  "state": "live",
+  "distribution": "internal",
+  "requestedBy": {
+    "identity": "acct_01JFXAAAAAAAAAAAAAAAAAAKEA/dev_01JFXAAAAAAAAAAAAAAAAAAMBP",
+    "via": "workstation"
+  },
+  "createdAt": "2026-12-17T09:00:00Z",
+  "updatedAt": "2026-12-17T09:00:21Z",
+  "missing": [],
+  "steps": [
+    {
+      "name": "upload",
+      "state": "done",
+      "startedAt": "2026-12-17T09:00:00Z",
+      "endedAt": "2026-12-17T09:01:00Z"
+    },
+    {
+      "name": "install-deps",
+      "state": "done",
+      "startedAt": "2026-12-17T09:00:00Z",
+      "endedAt": "2026-12-17T09:01:00Z"
+    },
+    {
+      "name": "analyze",
+      "state": "done",
+      "startedAt": "2026-12-17T09:00:00Z",
+      "endedAt": "2026-12-17T09:01:00Z"
+    },
+    {
+      "name": "build",
+      "state": "done",
+      "startedAt": "2026-12-17T09:00:00Z",
+      "endedAt": "2026-12-17T09:01:00Z"
+    },
+    {
+      "name": "seal",
+      "state": "done",
+      "startedAt": "2026-12-17T09:00:00Z",
+      "endedAt": "2026-12-17T09:01:00Z"
+    },
+    {
+      "name": "check",
+      "state": "done",
+      "startedAt": "2026-12-17T09:00:00Z",
+      "endedAt": "2026-12-17T09:01:00Z"
+    },
+    {
+      "name": "migrate",
+      "state": "done",
+      "startedAt": "2026-12-17T09:00:00Z",
+      "endedAt": "2026-12-17T09:01:00Z"
+    },
+    {
+      "name": "install",
+      "state": "done",
+      "startedAt": "2026-12-17T09:00:00Z",
+      "endedAt": "2026-12-17T09:01:00Z"
+    }
+  ],
+  "bundle": {
+    "digest": "sha256:5cdcb1172de674800915d70c4e93a426e128ae6c93be387c1eb10b4d71e07d2e",
+    "size": 182340
+  },
+  "url": "https://cloud.forgeron.dev/moreau/apps/moreau.crm/deploys/dep_01JFXAAAAAAAAAAAAAAAAAACRM"
+}

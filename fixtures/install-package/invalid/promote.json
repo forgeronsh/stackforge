@@ -1,0 +1,114 @@
+{
+  "format": "stackforge.install/1",
+  "seq": 57,
+  "organization": "moreau",
+  "reason": "promote",
+  "deploy": "dep_01JFXAAAAAAAAAAAAAAAAAACRM",
+  "bundle": {
+    "digest": "sha256:5cdcb1172de674800915d70c4e93a426e128ae6c93be387c1eb10b4d71e07d2e",
+    "size": 182340,
+    "url": "https://blobs.forgeron.dev/sha256:5cdcb1172de674800915d70c4e93a426e128ae6c93be387c1eb10b4d71e07d2e"
+  },
+  "signature": {
+    "format": "stackforge.signature/1",
+    "subject": "sha256:5cdcb1172de674800915d70c4e93a426e128ae6c93be387c1eb10b4d71e07d2e",
+    "signatures": [
+      {
+        "role": "publisher",
+        "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+        "verificationMaterial": {
+          "certificate": {
+            "rawBytes": "cGxhY2Vob2xkZXI6IHRoZSA3LWRheSBJZGVudGl0eSBjZXJ0aWZpY2F0ZSBvZiB0aGUgZGV2aWNlIGtleSwgREVS"
+          },
+          "tlogEntries": [
+            {
+              "logIndex": "184512",
+              "logId": {
+                "keyId": "g2/xhOe0Gx4Ty1/Yn6HemNu6uZ6dKRiRP/Q7hqXHwhM="
+              },
+              "integratedTime": "1797498022"
+            }
+          ]
+        },
+        "dsseEnvelope": {
+          "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJzdWJqZWN0IjpbeyJuYW1lIjoiYnVuZGxlLmpzb24iLCJkaWdlc3QiOnsic2hhMjU2IjoiNWNkY2IxMTcyZGU2NzQ4MDA5MTVkNzBjNGU5M2E0MjZlMTI4YWU2YzkzYmUzODdjMWViMTBiNGQ3MWUwN2QyZSJ9fV0sInByZWRpY2F0ZVR5cGUiOiJodHRwczovL2dpdGh1Yi5jb20vZm9yZ2Vyb25zaC9zdGFja2ZvcmdlL2F0dGVzdGF0aW9uL3JlbGVhc2UvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoibW9yZWF1LmNybSIsInZlcnNpb24iOiIxLjUuMCJ9LCJkaXN0cmlidXRpb24iOiJpbnRlcm5hbCIsIm93bmVyIjp7ImtpbmQiOiJvcmdhbml6YXRpb24iLCJoYW5kbGUiOiJtb3JlYXUifSwic2lnbmVkRm9yIjoibW9yZWF1Iiwic2lnbmVyIjp7ImlkZW50aXR5IjoiYWNjdF8wMUpGWEFBQUFBQUFBQUFBQUFBQUFBQUtFQS9kZXZfMDFKRlhBQUFBQUFBQUFBQUFBQUFBQUFNQlAiLCJ2aWEiOiJ3b3Jrc3RhdGlvbiJ9LCJtYW5pZmVzdCI6eyJkaWdlc3QiOiJzaGEyNTY6NjJjNjZhN2E1ZGQ3MGMzMTQ2NjE4MDYzYzM0NGU1MzFlNmQ0YjU5ZTM3OTgwODQ0M2NlOTYyYjNhYmQ2M2M1YSIsInBlcm1pc3Npb25zIjoic2hhMjU2OjE0OGRlOWM1YTdhNDRkMTllNTZjZDlhZTFhNTU0YmY2Nzg0N2FmYjBjNThmNmUxMmZhMjlhYzdkZGZjYTk5NDAifSwiZ3JhbnRzIjpbXX19",
+          "payloadType": "application/vnd.in-toto+json",
+          "signatures": [
+            {
+              "sig": "jvyd6B3vKe7NQ6Hy/uP2g56Z0JHKEs3ylpF4fqP/iSJSJbbir7bW5XCXSjCRU+1rJcHZSE36m6WU2MhaQIlQCQ==",
+              "keyid": "dev_01JFXAAAAAAAAAAAAAAAAAAMBP"
+            }
+          ]
+        }
+      },
+      {
+        "role": "build",
+        "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+        "verificationMaterial": {
+          "certificate": {
+            "rawBytes": "cGxhY2Vob2xkZXI6IHRoZSA3LWRheSBJZGVudGl0eSBjZXJ0aWZpY2F0ZSBvZiB0aGUgZGV2aWNlIGtleSwgREVS"
+          },
+          "tlogEntries": [
+            {
+              "logIndex": "184512",
+              "logId": {
+                "keyId": "g2/xhOe0Gx4Ty1/Yn6HemNu6uZ6dKRiRP/Q7hqXHwhM="
+              },
+              "integratedTime": "1797498022"
+            }
+          ]
+        },
+        "dsseEnvelope": {
+          "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJzdWJqZWN0IjpbeyJuYW1lIjoiYnVuZGxlLmpzb24iLCJkaWdlc3QiOnsic2hhMjU2IjoiNWNkY2IxMTcyZGU2NzQ4MDA5MTVkNzBjNGU5M2E0MjZlMTI4YWU2YzkzYmUzODdjMWViMTBiNGQ3MWUwN2QyZSJ9fV0sInByZWRpY2F0ZVR5cGUiOiJodHRwczovL2dpdGh1Yi5jb20vZm9yZ2Vyb25zaC9zdGFja2ZvcmdlL2F0dGVzdGF0aW9uL3JlbGVhc2UvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoibW9yZWF1LmNybSIsInZlcnNpb24iOiIxLjUuMCJ9LCJkaXN0cmlidXRpb24iOiJpbnRlcm5hbCIsIm93bmVyIjp7ImtpbmQiOiJvcmdhbml6YXRpb24iLCJoYW5kbGUiOiJtb3JlYXUifSwic2lnbmVkRm9yIjoibW9yZWF1Iiwic2lnbmVyIjp7ImlkZW50aXR5IjoiYWNjdF8wMUpGWEFBQUFBQUFBQUFBQUFBQUFBQUtFQS9kZXZfMDFKRlhBQUFBQUFBQUFBQUFBQUFBQUFNQlAiLCJ2aWEiOiJ3b3Jrc3RhdGlvbiJ9LCJtYW5pZmVzdCI6eyJkaWdlc3QiOiJzaGEyNTY6NjJjNjZhN2E1ZGQ3MGMzMTQ2NjE4MDYzYzM0NGU1MzFlNmQ0YjU5ZTM3OTgwODQ0M2NlOTYyYjNhYmQ2M2M1YSIsInBlcm1pc3Npb25zIjoic2hhMjU2OjE0OGRlOWM1YTdhNDRkMTllNTZjZDlhZTFhNTU0YmY2Nzg0N2FmYjBjNThmNmUxMmZhMjlhYzdkZGZjYTk5NDAifSwiZ3JhbnRzIjpbXX19",
+          "payloadType": "application/vnd.in-toto+json",
+          "signatures": [
+            {
+              "sig": "jvyd6B3vKe7NQ6Hy/uP2g56Z0JHKEs3ylpF4fqP/iSJSJbbir7bW5XCXSjCRU+1rJcHZSE36m6WU2MhaQIlQCQ==",
+              "keyid": "forgeron-release-2026"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "clearances": [
+    {
+      "payloadType": "application/vnd.stackforge.clearance+json",
+      "payload": "eyJmb3JtYXQiOiJzdGFja2ZvcmdlLmNsZWFyYW5jZS8xIiwiaWQiOiJjbHJfMDFKRlhBQUFBQUFBQUFBQUFBQVBBWVJNS0siLCJhcHAiOiJtb3JlYXUucGF5cm9sbCIsIm9yZ2FuaXphdGlvbiI6Im1vcmVhdSIsInBlcm1pc3Npb25zIjpbInN5c3RlbS51c2FnZS5tYW5hZ2UiLCJmZWF0dXJlLmFpLWdhdGV3YXkiXSwidmVyc2lvbnMiOnsiZnJvbSI6IjIuMC4wIn0sInN1Ym1pc3Npb24iOiJzdWJfMDFKRlhBQUFBQUFBQUFBQUFBQVBBWVJNS0siLCJvdXRjb21lIjoiVC0yMDEiLCJpc3N1ZWRBdCI6IjIwMjYtMTItMTdUMDk6MDA6MDBaIn0=",
+      "signatures": [
+        {
+          "keyid": "forgeron-review-2026",
+          "sig": "KbW3dEDDBZ3DcSbf+3sRvDxrHP5djL8kDQLo0SfXBBuuA232iR5J/iY9BKry1peSUIcX7+yUOriwKmFRvtYxAw=="
+        }
+      ]
+    }
+  ],
+  "countersigns": [
+    {
+      "payloadType": "application/vnd.stackforge.countersign+json",
+      "payload": "eyJmb3JtYXQiOiJzdGFja2ZvcmdlLmNvdW50ZXJzaWduLzEiLCJpZCI6ImNzXzAxSkZYQUFBQUFBQUFBQUFBQUFBTU1SRUFOIiwib3JnYW5pemF0aW9uIjoibW9yZWF1IiwibWVtYmVyIjp7ImFjY291bnQiOiJhY2N0XzAxSkZYQUFBQUFBQUFBQUFBQUFBQUFBS0VBIiwiaGFuZGxlIjoibGVhIn0sInNjb3BlcyI6WyJzZWFsLWZvci1vcmdhbml6YXRpb24iLCJkZXBsb3kiXSwiaXNzdWVkQnkiOnsiYWNjb3VudCI6ImFjY3RfMDFKRlhBQUFBQUFBQUFBQUFBQUFBQVBBTksiLCJjcmVkZW50aWFsIjoicGtfN2YzYzJhIn0sImlzc3VlZEF0IjoiMjAyNi0xMi0xN1QwOTowMDowMFoifQ==",
+      "signatures": [
+        {
+          "keyid": "pk_7f3c2a",
+          "sig": "rULSwkaShqnNv28izoKX/nemr6t//VSGg/QxWSTOJhjd3PZLYJiBBWRBlJnVGd0nBfF0MZnZkrZJY1pd4CXHCg==",
+          "webauthn": {
+            "authenticatorData": "NmtXj4ELGlSJdQLnUxDoaMT0_gWE289Fc-WusXgk7gMFAAAAKg",
+            "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiNVFSUlktQ2Z2QWtoZzZuaFNkQzgwR1VRemtKYkZ1SVlvOHpkdTI2Q2pPYyIsIm9yaWdpbiI6Imh0dHBzOi8vY2xvdWQuZm9yZ2Vyb24uZGV2In0"
+          }
+        },
+        {
+          "keyid": "forgeron-identity-2026",
+          "sig": "3YICGX8ILkvqWMjug+0SN6ityb7wm5eH2WYklMoy148+pkgcorhg9Y/OaPR7HvRRFmc3sMXBo7eWBxzgXYCbDA=="
+        }
+      ]
+    }
+  ],
+  "migrations": "sha256:327a3cd8bf075cc241b2b44f8d863d977d2e8f5a8846db6d3fe81eb6901c785b",
+  "approval": {
+    "account": "acct_01JFXAAAAAAAAAAAAAAAAAPANK",
+    "at": "2026-12-17T09:02:00Z"
+  },
+  "confirmedMigrations": [
+    "20261217090000_drop_legacy_stage.sql"
+  ]
+}

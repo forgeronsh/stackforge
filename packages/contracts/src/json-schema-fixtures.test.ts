@@ -42,6 +42,30 @@ const cases: [string, unknown[], unknown[]][] = [
     jsonCases("diagnostics/valid").map(([, v]) => v),
     jsonCases("diagnostics/invalid").map(([, v]) => v),
   ],
+  ...[
+    "trust-root",
+    "trust-envelope",
+    "identity",
+    "countersign",
+    "clearance",
+    "revocations",
+    "ticket-claims",
+    "runtime-release",
+    "integrity-report",
+    "integrity-verdict",
+    "deploy-request",
+    "deploy",
+    "deploy-event",
+    "deploy-seal",
+    "deploy-confirm",
+    "rollback-request",
+    "install-package",
+    "api-error",
+  ].map((name): [string, unknown[], unknown[]] => [
+    name,
+    jsonCases(`${name}/valid`).map(([, v]) => v),
+    jsonCases(`${name}/invalid`).map(([, v]) => v),
+  ]),
 ];
 
 describe.each(cases)("schemas/%s.schema.json", (name, valid, invalid) => {
@@ -56,6 +80,13 @@ describe.each(cases)("schemas/%s.schema.json", (name, valid, invalid) => {
 
   it("refuses every invalid fixture", () => {
     for (const value of invalid) expect(validate(value)).toBe(false);
+  });
+});
+
+describe.each(["trust-root", "deploy-request"])("schemas/%s.schema.json", (name) => {
+  it("accepts the shape of every invalid-rules case", () => {
+    const validate = validator(name);
+    for (const [, value] of jsonCases(`${name}/invalid-rules`)) expect(validate(value)).toBe(true);
   });
 });
 

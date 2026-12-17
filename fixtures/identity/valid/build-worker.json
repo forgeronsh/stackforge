@@ -1,0 +1,10 @@
+{
+  "format": "stackforge.identity/1",
+  "subject": {
+    "kind": "build-worker",
+    "build": "dep_01JFXAAAAAAAAAAAAAAAAAACRM"
+  },
+  "organizations": [],
+  "issuedAt": "2026-12-17T09:00:00Z",
+  "expiresAt": "2026-12-17T09:10:00Z"
+}

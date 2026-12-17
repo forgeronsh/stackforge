@@ -1,0 +1,13 @@
+{
+  "format": "stackforge.integrity-verdict/1",
+  "instance": "inst_01JFXAAAAAAAAAAAAAAAMMREAN",
+  "nonce": "eDd7UldXtJRCf4kBT5fXmSjzk40U61HiD7XeyYNOswQ",
+  "at": "2026-12-17T09:00:00Z",
+  "validUntil": "2026-12-18T09:00:00Z",
+  "status": "official",
+  "reasons": [
+    "SF4007"
+  ],
+  "banner": false,
+  "restricted": []
+}
