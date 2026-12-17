@@ -251,7 +251,7 @@ async fn handle(State(front): State<Arc<Front>>, request: Request) -> Response<B
             true,
         )
     } else if let Some(Admission::Pass { actor, header }) = admission {
-        (forward(&front, request, actor, header).await, false)
+        (forward(&front, request, actor, header, None).await, false)
     } else {
         (status_page(StatusCode::NOT_FOUND, "Not found."), false)
     };
@@ -274,7 +274,9 @@ fn status_page(status: StatusCode, text: &str) -> Response<Body> {
         .into_response()
 }
 
-fn request_id() -> String {
+/// A new request id, `req_` and 16 hex digits.
+#[must_use]
+pub fn request_id() -> String {
     let mut bytes = [0_u8; 8];
     // Without randomness the id is zeros: it only ties log lines together.
     let _filled = getrandom::fill(&mut bytes).is_ok();
@@ -282,11 +284,15 @@ fn request_id() -> String {
     format!("req_{hex}")
 }
 
-async fn forward(
+/// Sends a request to the app as `actor`, past its gate: with a ticket, the `x-stackforge-actor`
+/// header and the request id (a new one when `None`). The server's own sites use it (the MCP
+/// address of the Organization calls each app's `/mcp` for the member).
+pub async fn forward(
     front: &Front,
     request: Request,
     actor: Actor,
     actor_header: Option<String>,
+    request_id: Option<&str>,
 ) -> Response<Body> {
     let (mut parts, body) = request.into_parts();
     if front.gate.is_some() {
@@ -320,7 +326,8 @@ async fn forward(
     {
         parts.headers.insert(TICKET_HEADER, t);
     }
-    if let Ok(r) = HeaderValue::from_str(&request_id()) {
+    let id = request_id.map_or_else(self::request_id, str::to_owned);
+    if let Ok(r) = HeaderValue::from_str(&id) {
         parts.headers.insert(REQUEST_ID_HEADER, r);
     }
     if let Some(actor) = actor_header.and_then(|json| HeaderValue::from_str(&json).ok()) {

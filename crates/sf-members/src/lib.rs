@@ -6,8 +6,15 @@
 //!
 //! Times are seconds since the epoch, given by the caller, so that tests fix the clock.
 
+mod oauth;
 mod store;
 mod token;
+
+pub use oauth::{
+    ACCESS_TOKEN_TTL, Address, Bearer, ClientKind, Consent, McpConnection, OAUTH_CODE_TTL,
+    OAuthClient, OAuthRefusal, REFRESH_TOKEN_TTL, Tokens, address, client_from_document,
+    pkce_matches, redirect_matches, redirect_uri_allowed,
+};
 
 pub use store::{
     AppSession, CODE_WINDOW, CODES_PER_WINDOW, CodeRefusal, MemberError, Members, PersonRow,

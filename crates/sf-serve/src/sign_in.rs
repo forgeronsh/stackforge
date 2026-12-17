@@ -53,6 +53,9 @@ pub struct SignInConfig {
     pub policy: SessionPolicy,
     /// The name mails and pages show.
     pub org_name: String,
+    /// How the MCP address reads the metadata document of a client (`client_id` an https
+    /// address): over HTTPS by default.
+    pub client_documents: crate::mcp::ClientDocuments,
 }
 
 impl Default for SignInConfig {
@@ -62,6 +65,7 @@ impl Default for SignInConfig {
             port: None,
             policy: SessionPolicy::default(),
             org_name: "Organization".to_owned(),
+            client_documents: crate::mcp::ClientDocuments::default(),
         }
     }
 }
@@ -97,7 +101,7 @@ pub struct Org {
 }
 
 /// Seconds since the epoch.
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
@@ -144,12 +148,32 @@ impl Org {
         Ok(())
     }
 
-    fn access(&self, app: &str) -> Option<AppAccess> {
+    pub(crate) fn access(&self, app: &str) -> Option<AppAccess> {
         self.apps
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .get(app)
             .cloned()
+    }
+
+    /// The apps the server runs, by label.
+    pub(crate) fn app_labels(&self) -> Vec<String> {
+        self.apps
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    /// The name mails and pages show.
+    #[must_use]
+    pub fn org_name(&self) -> &str {
+        &self.config.org_name
+    }
+
+    pub(crate) fn client_documents(&self) -> &crate::mcp::ClientDocuments {
+        &self.config.client_documents
     }
 
     /// The port the server listens on, for the addresses it writes.
@@ -274,7 +298,12 @@ impl Org {
     }
 
     /// The `x-stackforge-actor` of a person in an app.
-    fn actor_header(&self, person: &str, app: &str, assurance: &serde_json::Value) -> String {
+    pub(crate) fn actor_header(
+        &self,
+        person: &str,
+        app: &str,
+        assurance: &serde_json::Value,
+    ) -> String {
         let access = self.access(app);
         let members = self.members();
         let row = members.person(person).ok().flatten();
@@ -296,8 +325,11 @@ impl Org {
 
     /// Sends the browser to an app with a one-time code, from a valid Organization session.
     fn handshake(&self, org_token: &str, app: &str, back: &str) -> Option<Response<Body>> {
-        // An app the server does not run gets no code.
-        self.access(app)?;
+        // An app the server does not run gets no code; the MCP address is no app, but signs
+        // in the same way.
+        if app != crate::mcp::MCP_LABEL {
+            self.access(app)?;
+        }
         let code = self.members().handshake_code(org_token, app, now()).ok()?;
         Some(redirect(
             &format!(
@@ -532,19 +564,19 @@ impl SignInSite {
     }
 }
 
-fn session_cookie(name: &str, value: &str, max_age: i64) -> String {
+pub(crate) fn session_cookie(name: &str, value: &str, max_age: i64) -> String {
     format!("{name}={value}; Path=/; Max-Age={max_age}; HttpOnly; Secure; SameSite=Lax")
 }
 
 /// A path of the same site to go back to: anything else goes to `/`.
-fn safe_return(back: Option<&str>) -> String {
+pub(crate) fn safe_return(back: Option<&str>) -> String {
     match back {
         Some(b) if b.starts_with('/') && !b.starts_with("//") && !b.contains('\\') => b.to_owned(),
         _ => "/".to_owned(),
     }
 }
 
-fn redirect(to: &str, cookie: Option<&str>) -> Response<Body> {
+pub(crate) fn redirect(to: &str, cookie: Option<&str>) -> Response<Body> {
     let mut response =
         (StatusCode::SEE_OTHER, [(header::CACHE_CONTROL, "no-store")]).into_response();
     if let Ok(location) = HeaderValue::from_str(to) {
@@ -556,7 +588,7 @@ fn redirect(to: &str, cookie: Option<&str>) -> Response<Body> {
     response
 }
 
-fn page(status: StatusCode, title: &str, body: &str) -> Response<Body> {
+pub(crate) fn page(status: StatusCode, title: &str, body: &str) -> Response<Body> {
     let html = format!(
         "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><meta name=\"referrer\" content=\"no-referrer\"><title>{}</title></head><body><main><h1>{}</h1>{body}</main></body></html>",
         escape(title),
@@ -639,7 +671,7 @@ fn invite_form(token: &str, message: Option<&str>) -> Response<Body> {
 }
 
 /// HTML text and attribute values.
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
@@ -655,7 +687,7 @@ fn escape(text: &str) -> String {
 }
 
 /// Percent-encodes a query value.
-fn encode(text: &str) -> String {
+pub(crate) fn encode(text: &str) -> String {
     let mut out = String::new();
     for b in text.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'/') {
@@ -668,7 +700,7 @@ fn encode(text: &str) -> String {
 }
 
 /// `application/x-www-form-urlencoded`, the form of queries and of HTML forms.
-fn parse_form(text: &str) -> BTreeMap<String, String> {
+pub(crate) fn parse_form(text: &str) -> BTreeMap<String, String> {
     text.split('&')
         .filter(|pair| !pair.is_empty())
         .map(|pair| {
@@ -704,7 +736,7 @@ fn decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-async fn read_form(request: Request) -> Option<BTreeMap<String, String>> {
+pub(crate) async fn read_form(request: Request) -> Option<BTreeMap<String, String>> {
     let limited = http_body_util::Limited::new(request.into_body(), FORM_BYTES);
     let bytes = limited.collect().await.ok()?.to_bytes();
     Some(parse_form(std::str::from_utf8(&bytes).ok()?))

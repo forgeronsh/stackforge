@@ -10,10 +10,13 @@ publish.workspace = true
 [dependencies]
 axum = { workspace = true, features = ["multipart"] }
 base64.workspace = true
+bytes.workspace = true
 chrono.workspace = true
 getrandom.workspace = true
 serde.workspace = true
 http-body-util.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
 serde_json.workspace = true
 sf-contract.workspace = true
 sf-core.workspace = true
@@ -25,10 +28,13 @@ sf-members.workspace = true
 sf-supervisor.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+ureq.workspace = true
 
 [dev-dependencies]
 sf-bundle.workspace = true
 ed25519-dalek.workspace = true
+rusqlite.workspace = true
+sha2.workspace = true
 
 [lints]
 workspace = true

@@ -12,7 +12,9 @@
 //!
 //! With [`ServeConfig::sign_in`], members sign in at `sign-in.<base domain>` and every request
 //! acts for its person, with their levels in the app ([`crate::sign_in`]); without it, requests
-//! act for no one. Not here yet: TLS (P2-18). Apps run on the server's Bun or Node.
+//! act for no one. With it too, `mcp.<base domain>/mcp` is the Organization's one MCP address
+//! for the tools of every app, each acting for the member ([`crate::mcp`]). Not here yet: TLS
+//! (P2-18). Apps run on the server's Bun or Node.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -35,6 +37,7 @@ use crate::app;
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::install::{self, InstallConfig, LiveApp};
 use crate::manifest::AppBundle;
+use crate::mcp::{MCP_LABEL, McpApp, McpSite};
 use crate::sign_in::{AppGate, Org, SIGN_IN_LABEL, SentMail, SignInConfig, SignInSite};
 
 /// One app of the server.
@@ -374,9 +377,10 @@ fn check(config: &ServeConfig) -> Result<(), ServeError> {
                 app.name
             )));
         }
-        if app.name == SIGN_IN_LABEL {
+        if app.name == SIGN_IN_LABEL || app.name == MCP_LABEL {
             return Err(ServeError::Config(format!(
-                "`{SIGN_IN_LABEL}` is the address of the sign-in, not of an app"
+                "`{}` is an address of the server (sign-in, MCP), not of an app",
+                app.name
             )));
         }
         if !seen.insert(app.name.as_str()) {
@@ -487,6 +491,9 @@ pub fn serve(
     }
 }
 
+/// The host of an app, as it is now (an installed app changes it at each version).
+type AppHost = Arc<dyn Fn() -> Option<Arc<sf_host::Host>> + Send + Sync>;
+
 /// The process of an app: fixed, or the version an installer made live (it changes).
 #[derive(Clone)]
 enum AppSlot {
@@ -542,6 +549,7 @@ impl Server {
         let mut apps = Vec::new();
         let mut fronts = BTreeMap::new();
         let mut installed = BTreeMap::new();
+        let mut mcp_apps = BTreeMap::new();
         for spec in &config.apps {
             let booted = if config.install.is_some() {
                 install::boot(&install::Boot {
@@ -557,6 +565,8 @@ impl Server {
                 })
                 .map(|(live, front)| {
                     installed.insert(spec.name.clone(), Arc::clone(&live));
+                    let current = Arc::clone(&live);
+                    let host: AppHost = Arc::new(move || current.current_host());
                     (
                         RunningApp {
                             name: spec.name.clone(),
@@ -564,6 +574,7 @@ impl Server {
                             tasks: Vec::new(),
                         },
                         front,
+                        host,
                     )
                 })
             } else {
@@ -581,7 +592,7 @@ impl Server {
                 app: spec.name.clone(),
                 source: Box::new(source),
             });
-            let (running, front) = match booted {
+            let (running, front, host) = match booted {
                 Ok(booted) => booted,
                 Err(error) => {
                     for app in apps {
@@ -590,6 +601,13 @@ impl Server {
                     return Err(error);
                 }
             };
+            mcp_apps.insert(
+                spec.name.clone(),
+                McpApp {
+                    front: Arc::clone(&front),
+                    host,
+                },
+            );
             fronts.insert(spec.name.clone(), front);
             apps.push(running);
         }
@@ -631,6 +649,11 @@ impl Server {
             org.listening_on(address.port());
             let site: Arc<dyn sf_front::Site> = Arc::new(SignInSite(Arc::clone(org)));
             sites.insert(SIGN_IN_LABEL.to_owned(), site);
+            let mcp: Arc<dyn sf_front::Site> = Arc::new(McpSite {
+                org: Arc::clone(org),
+                apps: mcp_apps,
+            });
+            sites.insert(MCP_LABEL.to_owned(), mcp);
         }
         let sites = Arc::new(Sites {
             base_domain: config.base_domain.clone(),
@@ -726,7 +749,7 @@ fn boot_app(
     launcher: &Path,
     integrity: &IntegrityWatch,
     sink: &Arc<dyn Fn(ServeEvent) + Send + Sync>,
-) -> Result<(RunningApp, Arc<Front>), DevError> {
+) -> Result<(RunningApp, Arc<Front>, AppHost), DevError> {
     let bundle = AppBundle::read(&spec.bundle_dir)?;
     let data = config.state_dir.join("apps").join(&spec.name).join("data");
     std::fs::create_dir_all(&data).map_err(|source| DevError::State {
@@ -820,6 +843,7 @@ fn boot_app(
         app_sink,
     ));
     let monitor = slot.spawn_monitor();
+    let host = Arc::clone(&opened.host);
     Ok((
         RunningApp {
             name: spec.name.clone(),
@@ -827,6 +851,7 @@ fn boot_app(
             tasks: vec![opened.server, jobs, monitor],
         },
         front,
+        Arc::new(move || Some(Arc::clone(&host))),
     ))
 }
 
