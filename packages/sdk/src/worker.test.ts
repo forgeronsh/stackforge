@@ -149,3 +149,44 @@ describe("createWorker serves the app over HTTP", () => {
     expect(await health.json()).toEqual({ ok: true, app: "moreau.crm" });
   });
 });
+
+describe("createWorker on Forgeron Cloud", () => {
+  it("sends every host call of a request through the capability in its props", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const { host } = serve();
+    const calls: unknown[] = [];
+    // No `connect` and no env.host: the platform's capability is the only way to the host.
+    const worker = createWorker({ definitions: [crmModule] });
+    const capability = {
+      call: async (call: unknown) => {
+        calls.push(call);
+        return host.call(call);
+      },
+    };
+    const opened = await worker.fetch(
+      post(
+        "/api/deals.open",
+        { title: "Roof", cents: 100 },
+        {
+          "x-stackforge-actor": JSON.stringify({
+            kind: "user",
+            id: "ada",
+            levels: ["read", "write"],
+          }),
+          "x-stackforge-ticket": "t_forged",
+        },
+      ),
+      {},
+      { props: { host: capability } },
+    );
+    expect(opened.status).toBe(200);
+    expect(calls.length).toBeGreaterThan(0);
+    // The ticket is the capability's to carry: a header the app received is never sent on.
+    expect(JSON.stringify(calls)).not.toContain("t_forged");
+
+    const outside = await createWorker({ definitions: [crmModule] }).fetch(
+      post("/api/deals.open", { title: "Roof", cents: 100 }),
+    );
+    expect(outside.status).toBe(503);
+  });
+});

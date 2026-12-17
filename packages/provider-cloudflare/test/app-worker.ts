@@ -1,0 +1,91 @@
+/**
+ * The platform worker of the app tests: the hosts, and a door that runs the bundled app (`APP`,
+ * its modules as JSON) through a Worker Loader with the capability of each request. The App
+ * Host reaches the same code for its timers and crons.
+ */
+import type { RecordingHeader } from "@stackforge/contracts/host-api";
+import type { CronJob } from "@stackforge/host-core";
+
+import { dispatch, loadedCode } from "../src/dispatch.ts";
+import {
+  AppHostObject as BaseAppHost,
+  configFromHeader,
+  type AppCode,
+  type CapabilityProps,
+  type HostBindings,
+} from "../src/hosts.ts";
+
+import type { OrgHostObject } from "../src/org.ts";
+
+export { DatabaseObject, HostCapability } from "../src/hosts.ts";
+export { OrgHostObject } from "../src/org.ts";
+
+interface Env extends HostBindings {
+  SF_ORG_HOST: DurableObjectNamespace<OrgHostObject>;
+  APP: string;
+  LOADER: Parameters<typeof loadedCode>[0];
+}
+
+const codeOf = (env: Env): AppCode =>
+  loadedCode(env.LOADER, "app@test", async () => JSON.parse(env.APP));
+
+export class AppHostObject extends BaseAppHost {
+  protected override appCode(): AppCode {
+    return codeOf(this.env as Env);
+  }
+}
+
+export default {
+  async fetch(
+    request: Request,
+    env: Env,
+    ctx: ExecutionContext & { exports: { HostCapability(o: { props: CapabilityProps }): unknown } },
+  ): Promise<Response> {
+    const url = new URL(request.url);
+    const hostName = url.searchParams.get("host") ?? "acme/hello";
+    const host = env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(hostName));
+    if (url.pathname === "/__test/open") {
+      const body = (await request.json()) as RecordingHeader & { crons?: CronJob[] };
+      await host.configure({ ...configFromHeader(body), name: hostName, crons: body.crons });
+      return Response.json({ ok: true });
+    }
+    if (url.pathname === "/__test/wake") return Response.json(await host.wake());
+    const org = env.SF_ORG_HOST.get(
+      env.SF_ORG_HOST.idFromName(url.searchParams.get("org") ?? "acme"),
+    );
+    if (url.pathname === "/__test/org") {
+      // The tests drive the Org Host by its RPC methods.
+      const { method, args } = (await request.json()) as { method: string; args: unknown[] };
+      const target = org as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+      return Response.json({ result: (await target[method]?.(...args)) ?? null });
+    }
+    let actor = { kind: "user" as const, id: "ada", levels: ["read", "write"] };
+    if (url.searchParams.has("org")) {
+      // Behind an Organization: who asks comes from the session cookie, nowhere else.
+      const token = /(?:^|;\s*)sf_session=([^;]+)/.exec(request.headers.get("cookie") ?? "")?.[1];
+      const resolved = token === undefined ? null : await org.resolve(token, "local.hello");
+      if (!resolved?.ok)
+        return Response.json(
+          {
+            ok: false,
+            error: { code: "UNAUTHENTICATED", reason: resolved?.reason ?? "no_session" },
+          },
+          { status: 401 },
+        );
+      actor = { kind: "user", id: resolved.person.id, levels: resolved.person.levels };
+    }
+    if (url.pathname === "/__test/audit") return Response.json(await host.audit());
+    const started = performance.now();
+    const response = await dispatch({
+      request,
+      host,
+      hostName,
+      capability: (props) => ctx.exports.HostCapability({ props }),
+      code: codeOf(env),
+      actor,
+    });
+    const headers = new Headers(response.headers);
+    headers.set("x-sf-ms", (performance.now() - started).toFixed(1));
+    return new Response(response.body, { status: response.status, headers });
+  },
+};

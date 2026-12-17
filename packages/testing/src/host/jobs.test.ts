@@ -1,0 +1,82 @@
+// The delivery side of host-core's timers and crons (what an App Host's alarm runs), on SQLite.
+import { HostState, MAX_TIMER_ATTEMPTS } from "@stackforge/host-core";
+import { describe, expect, it } from "vitest";
+
+import { memorySqlite } from "./sqlite.ts";
+
+function state() {
+  let n = 0;
+  return new HostState(memorySqlite(), {
+    now: () => "2027-01-10T10:00:00Z",
+    nextId: (prefix) => `${prefix}_${String((n += 1)).padStart(4, "0")}`,
+  });
+}
+
+describe("timers, as the host delivers them", () => {
+  it("hands over what is due, in time order, and hides it until done", () => {
+    const s = state();
+    s.scheduleAt("reminders", { run_at: "2027-01-10T10:00:30.500Z", payload: { input: 2 } });
+    s.scheduleAt("reminders", { run_at: "2027-01-10T10:00:10Z", payload: { input: 1 } });
+    s.scheduleAt("reminders", { run_at: "2027-01-10T11:00:00Z" });
+    expect(s.nextWake()).toBe("2027-01-10T10:00:10Z");
+    expect(s.dueTimers("2027-01-10T10:00:00Z")).toEqual([]);
+
+    const due = s.dueTimers("2027-01-10T10:01:00Z");
+    expect(due.map((t) => t.payload)).toEqual([{ input: 1 }, { input: 2 }]);
+    expect(due[0]).toMatchObject({ schedule: "reminders", id: "tmr_0002", attempts: 0 });
+    // Hidden while the app handles them.
+    expect(s.dueTimers("2027-01-10T10:01:00Z")).toEqual([]);
+    s.timerDone("tmr_0002");
+    // The other one failed: it comes back after its delay.
+    expect(s.dueTimers("2027-01-10T10:01:10Z").map((t) => [t.id, t.attempts])).toEqual([
+      ["tmr_0001", 1],
+    ]);
+  });
+
+  it("gives a timer up after the last attempt", () => {
+    const s = state();
+    s.scheduleAt("reminders", { run_at: "2027-01-10T10:00:00Z", key: "k" });
+    let at = Date.parse("2027-01-10T10:00:00Z");
+    for (let i = 0; i < MAX_TIMER_ATTEMPTS; i += 1) {
+      expect(s.dueTimers(new Date(at).toISOString())).toHaveLength(1);
+      at += 3_600_000;
+    }
+    expect(s.dueTimers(new Date(at).toISOString())).toEqual([]);
+    expect(s.nextWake()).toBeNull();
+  });
+});
+
+describe("crons, as the host fires them", () => {
+  const jobs = [{ name: "morning", cron: "0 8 * * *", timezone: "Europe/Paris" }];
+
+  it("starts from now, fires once, then moves to the next time", () => {
+    const s = state();
+    // 17 Dec, 06:00 UTC: the first time is 08:00 Paris, 07:00 UTC.
+    expect(s.dueCrons("2026-12-17T06:00:00Z", jobs)).toEqual([]);
+    expect(s.nextWake()).toBe("2026-12-17T07:00:00Z");
+    expect(s.dueCrons("2026-12-17T07:00:00Z", jobs)).toEqual([
+      { name: "morning", scheduledAt: "2026-12-17T07:00:00Z" },
+    ]);
+    expect(s.dueCrons("2026-12-17T07:00:00Z", jobs)).toEqual([]);
+    expect(s.nextWake()).toBe("2026-12-18T07:00:00Z");
+  });
+
+  it("collapses firings missed while asleep, and forgets a cron that left the manifest", () => {
+    const s = state();
+    s.dueCrons("2026-12-17T06:00:00Z", jobs);
+    expect(s.dueCrons("2026-12-20T12:00:00Z", jobs)).toEqual([
+      { name: "morning", scheduledAt: "2026-12-17T07:00:00Z" },
+    ]);
+    expect(s.nextWake()).toBe("2026-12-21T07:00:00Z");
+    expect(s.dueCrons("2026-12-20T12:00:00Z", [])).toEqual([]);
+    expect(s.nextWake()).toBeNull();
+  });
+
+  it("starts again from now when a cron changes", () => {
+    const s = state();
+    s.dueCrons("2026-12-17T06:00:00Z", jobs);
+    const evening = [{ name: "morning", cron: "0 20 * * *", timezone: "Europe/Paris" }];
+    expect(s.dueCrons("2026-12-17T08:00:00Z", evening)).toEqual([]);
+    expect(s.nextWake()).toBe("2026-12-17T19:00:00Z");
+  });
+});
