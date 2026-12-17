@@ -48,6 +48,38 @@ pub enum Command {
     Dev(DevArgs),
     /// Build a .sfb bundle, not sealed
     Build(BuildArgs),
+    /// Export the audit log, or check an export offline
+    #[command(subcommand)]
+    Audit(AuditCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AuditCommand {
+    /// Write the Local Runtime's audit log to a file, its head signed by the instance key
+    Export(AuditExportArgs),
+    /// Check an export offline: the chain whole, its head signed
+    Verify(AuditVerifyArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct AuditExportArgs {
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
+
+    /// Where to write the export (default: .stackforge/audit/<name>.ndjson)
+    #[arg(long, short)]
+    pub out: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct AuditVerifyArgs {
+    /// The export to check
+    pub file: PathBuf,
+
+    /// The instance's public key: the export must be signed by it
+    #[arg(long)]
+    pub key: Option<String>,
 }
 
 #[derive(Debug, Args)]

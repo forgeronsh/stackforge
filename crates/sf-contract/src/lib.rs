@@ -37,6 +37,9 @@ pub mod deploy_seal;
 /// C6, the diagnostics document (`stackforge.diagnostics/1`).
 #[path = "generated/diagnostics.rs"]
 pub mod diagnostics;
+/// C4, the signed head of an audit log, closing an export.
+#[path = "generated/host_api_audit_checkpoint.rs"]
+pub mod host_api_audit_checkpoint;
 /// C4, an audit event of the host (hash chained).
 #[path = "generated/host_api_audit_event.rs"]
 pub mod host_api_audit_event;

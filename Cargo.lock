@@ -1929,6 +1929,7 @@ dependencies = [
  "sf-bundle",
  "sf-core",
  "sf-diagnostics",
+ "sf-host",
  "sf-serve",
  "sf-term",
  "sf-worker",
@@ -1987,6 +1988,7 @@ name = "sf-host"
 version = "0.0.0"
 dependencies = [
  "base64",
+ "ed25519-dalek",
  "getrandom",
  "hmac",
  "jiff",
@@ -1997,6 +1999,7 @@ dependencies = [
  "sf-contract",
  "sf-core",
  "sha2",
+ "tempfile",
  "thiserror",
 ]
 
