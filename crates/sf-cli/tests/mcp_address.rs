@@ -11,7 +11,10 @@
 #![cfg(test)]
 #![cfg(unix)]
 
-#[expect(dead_code, reason = "this test uses the binary and the repository only")]
+#[expect(
+    dead_code,
+    reason = "this test uses the binary and the repository only"
+)]
 mod common;
 
 use std::collections::BTreeMap;
