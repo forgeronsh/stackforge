@@ -1,0 +1,1 @@
+ALTER TABLE "deals" ADD COLUMN "ownerId" TEXT NOT NULL;

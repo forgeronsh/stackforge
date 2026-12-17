@@ -1804,6 +1804,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sf-contract",
+ "sf-migrate",
  "sha2",
  "thiserror",
 ]
@@ -1911,6 +1912,14 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "sf-core",
+ "thiserror",
+]
+
+[[package]]
+name = "sf-migrate"
+version = "0.0.0"
+dependencies = [
+ "rusqlite",
  "thiserror",
 ]
 

@@ -39,6 +39,40 @@ fn the_crm_reads_clean() {
     assert_eq!(diagnostics, json!([]), "{diagnostics:#}");
     assert!(!analysis.has_errors());
     assert_eq!(analysis.files_checked, 23);
+    let names: Vec<&str> = analysis
+        .migrations
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["20261201000000_deals.sql", "20261210000000_deals_owner.sql"]
+    );
+    assert!(analysis.migrations.iter().all(|m| m.effects.is_empty()));
+}
+
+#[test]
+fn a_migration_is_shown_at_its_statement_and_a_declared_one_lists_what_goes() {
+    let analysis = analyze(&fixture("broken")).unwrap();
+    let drop = analysis
+        .diagnostics
+        .iter()
+        .map(|d| serde_json::to_value(d).unwrap())
+        .find(|d| d["code"] == "SF1030")
+        .unwrap();
+    assert_eq!(
+        drop["location"]["path"],
+        "migrations/20261202000000_drop_legacy.sql"
+    );
+    assert_eq!(drop["location"]["line"], 1);
+    assert_eq!(drop["location"]["column"], 1);
+    let declared = analysis
+        .migrations
+        .iter()
+        .find(|m| m.name == "20261209000000_drop_imports.sql")
+        .unwrap();
+    assert!(declared.needs_confirmation());
+    assert_eq!(declared.effects, ["drops table imports"]);
 }
 
 #[test]
@@ -234,7 +268,8 @@ fn the_broken_app_breaks_every_rule() {
     let expected: BTreeSet<String> = [
         "SF1001", "SF1002", "SF1003", "SF1004", "SF1005", "SF1006", "SF1007", "SF1008", "SF1009",
         "SF1010", "SF1011", "SF1012", "SF1013", "SF1014", "SF1015", "SF1016", "SF1017", "SF1019",
-        "SF1020", "SF1023", "SF1024", "SF1025", "SF1026", "SF1027", "SF1028",
+        "SF1020", "SF1023", "SF1024", "SF1025", "SF1026", "SF1027", "SF1028", "SF1029", "SF1030",
+        "SF1031", "SF1032", "SF1033", "SF1034", "SF1035", "SF1036", "SF1037", "SF1038",
     ]
     .into_iter()
     .map(str::to_owned)
