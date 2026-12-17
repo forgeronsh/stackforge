@@ -1,11 +1,12 @@
 import type { Person } from "@stackforge/sdk";
+import { testPerson } from "@stackforge/sdk/testing";
 import { expect, test } from "vitest";
 
 import type { NoteRow } from "../domain/entities/note.entity.ts";
 import { notePolicy } from "./note.policy.ts";
 
 const person = (id: string, levels: string[] = ["read", "write"]): { person: Person } => ({
-  person: { kind: "user", id, levels, has: (level) => levels.includes(level) },
+  person: testPerson(id, { levels }),
 });
 const note = (visibility: "team" | "private"): NoteRow => ({
   id: "nt_1",

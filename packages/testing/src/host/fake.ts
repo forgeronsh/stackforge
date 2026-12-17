@@ -45,6 +45,8 @@ export class HostFake {
   /** Every mail sent, oldest first: a fake host never sends, it keeps them. */
   readonly outbox: CapturedMail[] = [];
   readonly #host: Host;
+  /** Tickets issued by `ticket`, beside the header's. */
+  readonly #tickets = new Map<string, Actor>();
 
   /**
    * `person` answers for the people the header does not list: testApp gives every person an
@@ -88,7 +90,7 @@ export class HostFake {
         },
         now: () => h.now,
         nextId,
-        actor: (ticket) => h.tickets[ticket],
+        actor: (ticket) => h.tickets[ticket] ?? this.#tickets.get(ticket),
         secret: (name) => h.secrets[name],
         person,
         directory: () => ({ people: h.people, teams: h.teams }),
@@ -106,6 +108,16 @@ export class HostFake {
           }),
       },
     );
+  }
+
+  /**
+   * Issues a ticket for an actor, as a front door does for each request: the calls that carry
+   * it act for that person or job (testApp gives one to each call).
+   */
+  ticket(actor: { kind: "user" | "job"; id: string }): string {
+    const ticket = `tkt_${actor.kind}_${actor.id}`;
+    this.#tickets.set(ticket, actor);
+    return ticket;
   }
 
   /** Answers one call. Never rejects for a refusal: every failure is a HostReply. */

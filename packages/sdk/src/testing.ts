@@ -8,6 +8,7 @@ import { HostFake } from "@stackforge/testing";
 import type { z } from "zod";
 
 import type { AppOptions } from "./app.ts";
+import type { Person } from "./context.ts";
 import type { TableDefinition } from "./data.ts";
 import type { JobDefinition, ScheduleDefinition } from "./declarations.ts";
 import type { Branded } from "./definition.ts";
@@ -22,6 +23,7 @@ import {
   type LogEntry,
   type TrustRecord,
 } from "./runtime/engine.ts";
+import { AppAccess, subjectsOf, type Grants } from "@stackforge/host-core";
 import { HostSession, MAIN, type HostTransport } from "./runtime/host.ts";
 import { tableSql } from "./runtime/migrations.ts";
 import { Registry, type Source } from "./runtime/registry.ts";
@@ -39,14 +41,39 @@ export interface TestAppOptions {
   agreements?: string[];
   /** The start of the clock; default 2027-01-01T09:00:00Z. */
   now?: string;
-  /** Addresses of the people a mail names; default `<id>@people.test` for anyone. */
-  people?: Record<string, { email: string; name?: string }>;
+  /**
+   * The directory: what `ctx.directory` reads, and the address a mail naming `{ person }` goes
+   * to. A person not listed still has `<id>@people.test`.
+   */
+  people?: Record<string, TestDirectoryPerson>;
+  /** The teams of the directory, by id. */
+  teams?: Record<string, { name: string }>;
+  /**
+   * What the Organization gives each subject (`everyone`, `team:<id>`) in this app; default: as
+   * at install, the admin team every level and everyone the default profile.
+   */
+  access?: Grants;
+}
+
+export interface TestDirectoryPerson {
+  email: string;
+  name?: string;
+  kind?: "member" | "guest";
+  teams?: string[];
+  locale?: string;
+  time_zone?: string;
+  disabled?: boolean;
 }
 
 export interface TestPerson {
   profile?: string;
   id?: string;
   levels?: string[];
+  /**
+   * A member: an id of `people` (its name and teams are read there), or the teams themselves.
+   * The levels come from the teams and `access`, as the front door computes them.
+   */
+  member?: string | { id?: string; name?: string; teams?: string[] };
 }
 
 export type AuditEntry = AuditEvent | TrustRecord;
@@ -94,6 +121,35 @@ export interface TestApp {
 /** HostFake answers synchronously; host-api/1 clients await. */
 function fakeTransport(host: HostFake): HostTransport {
   return { call: async (call) => host.call(call) };
+}
+
+/**
+ * A person for a unit test of a policy or a pure function, without an app: `levels` default to
+ * read and write, preferences are kept in memory.
+ */
+export function testPerson(
+  id: string,
+  options: { levels?: readonly string[]; name?: string; teams?: readonly string[] } = {},
+): Person {
+  const levels = [...(options.levels ?? ["read", "write"])];
+  let stored: unknown = null;
+  return Object.freeze({
+    kind: "user" as const,
+    id,
+    name: options.name ?? id,
+    teams: [...(options.teams ?? [])],
+    locale: null,
+    timeZone: null,
+    levels,
+    has: (level: string) => levels.includes(level),
+    preferences: {
+      get: <T = unknown>() => Promise.resolve(stored as T | null),
+      put: (value: unknown) => {
+        stored = value ?? null;
+        return Promise.resolve();
+      },
+    },
+  });
 }
 
 export function testApp(options: TestAppOptions): TestApp {
@@ -145,6 +201,7 @@ export function testApp(options: TestAppOptions): TestApp {
       secrets: options.secrets ?? {},
       grants,
       people: options.people ?? {},
+      teams: options.teams ?? {},
     },
     {
       person: (id) => ({
@@ -183,6 +240,15 @@ export function testApp(options: TestAppOptions): TestApp {
     },
   });
 
+  const appAccess = new AppAccess(
+    Object.keys(registry.app.access?.levels ?? {}),
+    Object.entries(registry.app.access?.profiles ?? {}).map(([name, p]) => [
+      name,
+      { grants: p.levels, default: p.default === true },
+    ]),
+  );
+  const accessGrants = options.access ?? appAccess.defaultGrants();
+
   const tableOf = (table: string | TableDefinition) => {
     const name = typeof table === "string" ? table : table.name;
     const found = registry.tables.get(name);
@@ -192,9 +258,13 @@ export function testApp(options: TestAppOptions): TestApp {
   };
 
   const make = (person: Caller["person"]): TestApp => {
+    // Each call carries a ticket for its person, as the front door gives one per request.
+    const ticket =
+      person.kind === "none" ? undefined : host.ticket({ kind: person.kind, id: person.id });
     const caller = (): Caller => ({
       person,
       requestId: `req_${String((counter += 1)).padStart(4, "0")}`,
+      ...(ticket === undefined ? {} : { ticket }),
     });
     const self: TestApp = {
       host,
@@ -209,6 +279,20 @@ export function testApp(options: TestAppOptions): TestApp {
       },
       run: (definition, input) => engine.run(definition, input, caller()) as never,
       as: (who) => {
+        if (who.member !== undefined) {
+          const given = typeof who.member === "string" ? { id: who.member } : who.member;
+          const listed = given.id === undefined ? undefined : options.people?.[given.id];
+          const teams = given.teams ?? listed?.teams ?? [];
+          return make({
+            kind: "user",
+            id: given.id ?? `p_${teams.join("_") || "member"}`,
+            name: given.name ?? listed?.name ?? null,
+            teams,
+            locale: listed?.locale ?? null,
+            timeZone: listed?.time_zone ?? null,
+            levels: who.levels ?? appAccess.levelsOf(subjectsOf(teams), accessGrants),
+          });
+        }
         const levels =
           who.levels ??
           (who.profile === undefined ? registry.levels : registry.profileLevels(who.profile));
@@ -320,3 +404,4 @@ function value(field: string, schema: z.ZodType, n: number, now: Date, personId:
       return nullable ? null : undefined;
   }
 }
+export type { Grant, Grants } from "@stackforge/host-core";

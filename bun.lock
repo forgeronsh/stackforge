@@ -166,6 +166,7 @@
       "dependencies": {
         "@modelcontextprotocol/server": "2.5.0",
         "@stackforge/contracts": "workspace:*",
+        "@stackforge/host-core": "workspace:*",
         "@stackforge/testing": "workspace:*",
         "@types/react": "19.3.0",
         "@types/react-dom": "19.3.0",
