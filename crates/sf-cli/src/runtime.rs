@@ -64,7 +64,7 @@ pub fn bun() -> Result<PathBuf, Failure> {
         })
 }
 
-/// `<tools>/<version>/bin/<name>` for the highest version proto installed.
+/// `<tools>/<version>/<name>` (or `bin/<name>`) for the highest version proto installed.
 fn newest_installed(tools: &Path, name: &str) -> Option<PathBuf> {
     std::fs::read_dir(tools)
         .ok()?
@@ -72,8 +72,10 @@ fn newest_installed(tools: &Path, name: &str) -> Option<PathBuf> {
         .filter_map(|entry| {
             let version = entry.file_name().to_string_lossy().into_owned();
             let key = version_key(&version)?;
-            let binary = entry.path().join("bin").join(name);
-            binary.is_file().then_some((key, binary))
+            [entry.path().join(name), entry.path().join("bin").join(name)]
+                .into_iter()
+                .find(|binary| binary.is_file())
+                .map(|binary| (key, binary))
         })
         .max_by(|a, b| a.0.cmp(&b.0))
         .map(|(_, binary)| binary)
@@ -99,13 +101,13 @@ mod tests {
     fn takes_the_newest_binary_proto_installed() {
         let tools = tempfile::tempdir().unwrap();
         for version in ["1.4.4", "1.10.0", "1.9.9", "canary"] {
-            let bin = tools.path().join(version).join("bin");
-            std::fs::create_dir_all(&bin).unwrap();
-            std::fs::write(bin.join("bun"), "").unwrap();
+            let dir = tools.path().join(version);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("bun"), "").unwrap();
         }
         assert_eq!(
             newest_installed(tools.path(), "bun"),
-            Some(tools.path().join("1.10.0/bin/bun"))
+            Some(tools.path().join("1.10.0/bun"))
         );
         assert_eq!(version_key("canary"), None);
     }
