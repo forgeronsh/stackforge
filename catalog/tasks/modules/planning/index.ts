@@ -31,3 +31,7 @@ export const planningApi = publicApi("planning", ({ cycles, projects, milestones
     return rows.filter((c) => c.completedAt === null && c.startsAt <= clock.now());
   },
 }));
+
+/** The queries and actions pages of other modules call, as types. */
+export type { listCycles } from "./queries/list-cycles.query.ts";
+export type { listProjects } from "./queries/list-projects.query.ts";
