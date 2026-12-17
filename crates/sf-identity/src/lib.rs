@@ -18,6 +18,8 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signer as _, SigningKey};
 use serde::Deserialize;
+use serde_json::Value;
+use sha2::{Digest as _, Sha256};
 
 pub use client::Client;
 pub use sf_contract::identity::{Identity, IdentitySubject};
@@ -249,6 +251,38 @@ fn renew(
         Ok(issued) => save(&settings.home, issued, true),
         Err(reason) => Err(IdentityError::Refused(reason)),
     }
+}
+
+/// A call of the account service in the name of this device (`/v1/organizations/...`): the
+/// Identity is renewed first when it is due, then the method, path and body are signed with the
+/// device's key at this time. The answer, without its `ok`.
+///
+/// # Errors
+/// `NotSignedIn`, `Expired`, `Unreachable`, or `Refused` with the service's reason.
+pub fn signed_call(
+    settings: &Settings,
+    client: &Client,
+    path: &str,
+    body: &Value,
+    now: DateTime<Utc>,
+) -> Result<Value, IdentityError> {
+    let saved = current(settings, client, now)?;
+    let device = saved.device().ok_or(IdentityError::NotSignedIn)?;
+    let secret = settings.store.load()?.ok_or(IdentityError::NotSignedIn)?;
+    let key = SigningKey::from_bytes(&secret);
+    let raw = body.to_string();
+    let digest: String = Sha256::digest(raw.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let at = stamp(now);
+    let proof = signature(
+        &key,
+        &format!("stackforge-call\nPOST {path}\n{digest}\n{device}\n{at}"),
+    );
+    client
+        .signed(path, raw, &device, &at, &proof)?
+        .map_err(IdentityError::Refused)
 }
 
 /// `stackforge logout`: the device revokes itself (when the service can be reached), then the

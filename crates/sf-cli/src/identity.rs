@@ -35,7 +35,7 @@ fn home() -> Result<PathBuf, Failure> {
         })
 }
 
-fn settings() -> Result<(Settings, Client), Failure> {
+pub(crate) fn settings() -> Result<(Settings, Client), Failure> {
     let account_url = std::env::var(ACCOUNT_URL)
         .ok()
         .filter(|v| !v.is_empty())
@@ -59,7 +59,7 @@ fn settings() -> Result<(Settings, Client), Failure> {
     ))
 }
 
-fn failure(error: IdentityError) -> Failure {
+pub(crate) fn failure(error: IdentityError) -> Failure {
     let finding = match &error {
         IdentityError::NotSignedIn => Finding::error(
             codes::NOT_SIGNED_IN,
