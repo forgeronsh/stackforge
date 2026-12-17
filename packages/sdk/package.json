@@ -5,9 +5,18 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./worker": "./src/worker.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "dependencies": {
+    "@stackforge/contracts": "workspace:*",
+    "@stackforge/testing": "workspace:*",
+    "kysely": "0.29.9",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@stackforge/tsconfig": "workspace:*"
+    "@stackforge/tsconfig": "workspace:*",
+    "@types/node": "24.19.2"
   }
 }

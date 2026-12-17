@@ -1,0 +1,198 @@
+import { definitionOf, type Branded } from "./definition.ts";
+import { StackforgeError, isStackforgeError } from "./errors.ts";
+import { Engine, describe, type Caller, type Delivery, type Sinks } from "./runtime/engine.ts";
+import { httpTransport, type HostTransport } from "./runtime/host.ts";
+
+export type { HostCallInput, HostTransport } from "./runtime/host.ts";
+import type { Source } from "./runtime/registry.ts";
+
+/*
+ * The app's server. The entry of a bundle (worker/index.js, written by the build worker) is
+ * `export default createWorker({ definitions })`; the Local Runtime calls its fetch, as workerd
+ * would, with env = { host: { url, token }, dev }.
+ *
+ * - POST /api/<module.verb>: an action (or a query), the input as the JSON body.
+ * - GET /api/<module.verb>?input=<json>: a query.
+ *   Reply: { ok: true, result } or { ok: false, error: { code, message, ... } }, with the HTTP
+ *   status of the code.
+ * - POST /__stackforge/host/schedule and /queue: callbacks of the host (contract C4).
+ *
+ * The front door sets x-stackforge-request-id, x-stackforge-ticket and x-stackforge-actor
+ * (JSON { kind, id, levels }) and strips them from what a client sends. In dev, a request
+ * without an actor runs as the local admin, with every level.
+ */
+
+export interface WorkerEnv {
+  host?: { url: string; token: string };
+  dev?: boolean;
+}
+
+export interface WorkerOptions {
+  definitions: readonly (Branded | Source)[];
+  /** The host-api/1 client; default: the SDK's own client of env.host (Bun). */
+  connect?: (env: WorkerEnv) => HostTransport;
+}
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+const fail = (error: StackforgeError) => json(error.status, { ok: false, error: error.toJSON() });
+
+/** What runs without a host op of its own yet goes to stdout as JSON lines; deliveries stay readable in dev. */
+function consoleSinks(outbox: Delivery[]): Sinks {
+  const line = (kind: string, value: object) => console.log(JSON.stringify({ kind, ...value }));
+  return {
+    log: (entry) => line("log", entry),
+    trust: (record) => line("audit", record),
+    business: (record) => line("business_audit", record),
+    deliver: (delivery) => {
+      outbox.push(delivery);
+      if (outbox.length > 200) outbox.shift();
+      line("delivery", delivery);
+    },
+    emitted: () => {},
+  };
+}
+
+function actorOf(request: Request, levels: string[], dev: boolean): Caller["person"] {
+  const raw = request.headers.get("x-stackforge-actor");
+  if (raw !== null) {
+    try {
+      const actor = JSON.parse(raw) as { kind?: string; id?: string; levels?: string[] };
+      if (typeof actor.id === "string") {
+        return {
+          kind: actor.kind === "job" ? "job" : actor.kind === "none" ? "none" : "user",
+          id: actor.id,
+          levels: Array.isArray(actor.levels)
+            ? actor.levels.filter((l) => typeof l === "string")
+            : [],
+        };
+      }
+    } catch {
+      // A front door that sends something else is a bug; treat it as no actor.
+    }
+  }
+  return dev ? { kind: "user", id: "dev", levels } : { kind: "none", id: "anonymous", levels: [] };
+}
+
+export function createWorker(options: WorkerOptions) {
+  const outbox: Delivery[] = [];
+  let engine: Engine | undefined;
+  const engineFor = (env: WorkerEnv) => {
+    if (engine !== undefined) return engine;
+    const transport = options.connect?.(env) ?? (env.host ? httpTransport(env.host) : undefined);
+    if (transport === undefined) {
+      throw new StackforgeError(
+        "UNAVAILABLE",
+        "No host: env.host is missing and no `connect` was given.",
+      );
+    }
+    engine = new Engine({ sources: options.definitions, transport, sinks: consoleSinks(outbox) });
+    return engine;
+  };
+
+  return {
+    definitions: options.definitions.filter((d) => definitionOf(d) !== undefined),
+
+    async fetch(request: Request, env: WorkerEnv = {}): Promise<Response> {
+      const url = new URL(request.url);
+      const dev = env.dev === true;
+      try {
+        const app = engineFor(env);
+        const caller = (): Caller => {
+          const ticket = request.headers.get("x-stackforge-ticket");
+          return {
+            person: actorOf(request, app.registry.levels, dev),
+            requestId: request.headers.get("x-stackforge-request-id") ?? crypto.randomUUID(),
+            ...(ticket === null ? {} : { ticket }),
+          };
+        };
+
+        if (url.pathname.startsWith("/api/")) {
+          const name = decodeURIComponent(url.pathname.slice("/api/".length));
+          const definition = app.registry.operations.get(name);
+          if (definition === undefined)
+            throw new StackforgeError("NOT_FOUND", `No action or query named \`${name}\`.`);
+          let input: unknown;
+          if (request.method === "GET") {
+            if (definition.effect === "write") {
+              throw new StackforgeError(
+                "METHOD_NOT_ALLOWED",
+                `\`${name}\` is an action: call it with POST.`,
+              );
+            }
+            const raw = url.searchParams.get("input");
+            input = raw === null ? {} : parseJson(raw);
+          } else if (request.method === "POST") {
+            const text = await request.text();
+            input = text.trim() === "" ? {} : parseJson(text);
+          } else {
+            throw new StackforgeError(
+              "METHOD_NOT_ALLOWED",
+              "Use GET for a query, POST for an action.",
+            );
+          }
+          return json(200, { ok: true, result: await app.run(definition, input, caller()) });
+        }
+
+        if (url.pathname === "/__stackforge/host/schedule" && request.method === "POST") {
+          const fire = (await request.json()) as {
+            schedule: string;
+            ticket: string;
+            source: "cron" | "timer";
+            timer_id: string | null;
+            scheduled_at: string;
+            payload: { input?: unknown } | null;
+            run_id?: string;
+          };
+          const job: Caller = {
+            person: { kind: "job", id: fire.schedule, levels: [] },
+            requestId: request.headers.get("x-stackforge-request-id") ?? crypto.randomUUID(),
+            ticket: fire.ticket,
+          };
+          const run = {
+            runId: fire.run_id ?? fire.timer_id ?? `${fire.schedule}@${fire.scheduled_at}`,
+            scheduledAt: new Date(fire.scheduled_at),
+          };
+          if (fire.source === "cron") await app.runJob(fire.schedule, run, job);
+          else await app.runSchedule(fire.schedule, fire.payload?.input, run, job);
+          return json(200, { ok: true });
+        }
+
+        if (url.pathname === "/__stackforge/host/queue" && request.method === "POST") {
+          // No queue consumer yet: every message is acknowledged.
+          const delivery = (await request.json()) as { messages: { id: string }[] };
+          return json(200, { ack: delivery.messages.map((m) => m.id), retry: [] });
+        }
+
+        if (url.pathname === "/__stackforge/health") {
+          return json(200, { ok: true, app: app.registry.app.id });
+        }
+
+        if (dev && url.pathname === "/__stackforge/dev/outbox")
+          return json(200, { ok: true, result: outbox });
+
+        throw new StackforgeError("NOT_FOUND", `Nothing at ${url.pathname}.`);
+      } catch (error) {
+        if (isStackforgeError(error)) return fail(error);
+        console.log(
+          JSON.stringify({
+            kind: "log",
+            level: "error",
+            message: "Unhandled error.",
+            error: describe(error),
+          }),
+        );
+        return fail(new StackforgeError("INTERNAL", "Internal error."));
+      }
+    },
+  };
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new StackforgeError("INVALID_INPUT", "The input is not valid JSON.");
+  }
+}

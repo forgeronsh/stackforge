@@ -1,0 +1,157 @@
+import type { Kysely } from "kysely";
+
+/*
+ * What the code of an action, query, job or handler receives as its second argument. It is
+ * destructured (`{ greetings, clock, events }`): only the names read are built, and a name that
+ * is neither a built-in, a table nor a service of the app throws at once with a clear message.
+ * A client tied to a Trust permission (`mail` needs `email.send`) exists only when app.ts asks
+ * for the permission: the code says what it does, app.ts says why.
+ */
+
+export interface Clock {
+  now(): Date;
+  /** `now` minus `days` whole days. */
+  daysAgo(days: number): Date;
+  /** `now` plus `days` whole days. */
+  addDays(days: number): Date;
+}
+
+export interface Ids {
+  /** A new id, `<prefix>_<random>`: `ids.next("dl")` gives `dl_k3v9...`. */
+  next(prefix: string): string;
+}
+
+export type LogLevel = "debug" | "info" | "warn" | "error";
+export interface Logger {
+  debug(message: string, fields?: Record<string, unknown>): void;
+  info(message: string, fields?: Record<string, unknown>): void;
+  warn(message: string, fields?: Record<string, unknown>): void;
+  error(message: string, fields?: Record<string, unknown>): void;
+}
+
+/** Who the call acts for, as the host's front door said (never what the app claims). */
+export interface Person {
+  readonly kind: "user" | "job" | "none";
+  readonly id: string;
+  /** Access levels this person holds in the app: built-in (read, write, delete, admin) and the app's own. */
+  readonly levels: readonly string[];
+  has(level: string): boolean;
+}
+
+export interface ListOptions<Row> {
+  where?: Partial<Row>;
+  orderBy?: [keyof Row & string, "asc" | "desc"] | [string, "asc" | "desc"];
+  limit?: number;
+}
+
+/**
+ * A table of the app, under its name in the context. Reads go to the host at once; in an action,
+ * writes are kept and sent as one batch when the action returns (all apply or none), so an
+ * action never sees half of its own writes elsewhere.
+ */
+export interface TableRepo<Row extends { id: string }> {
+  /** The row, or NOT_FOUND. */
+  get(id: string): Promise<Row>;
+  /** The row, or null. */
+  find(id: string): Promise<Row | null>;
+  list(options?: ListOptions<Row>): Promise<Row[]>;
+  count(where?: Partial<Row>): Promise<number>;
+  insert(row: Row): Promise<Row>;
+  /** Replaces the row with the same id; changes nothing when no row has it. */
+  update(row: Row): Promise<Row>;
+  /** Insert or replace. */
+  save(row: Row): Promise<Row>;
+  delete(id: string): Promise<void>;
+}
+
+export interface Events {
+  /** Emits an event the definition declares in `emits`; handlers run as their `mode` says. */
+  emit(name: string, payload: unknown): void;
+}
+
+export interface Timers {
+  /** Arms a timer on a declared schedule; `key` keeps one timer per key (a second call moves it). */
+  set(
+    schedule: { readonly name: string },
+    at: Date,
+    input: unknown,
+    options?: { key?: string },
+  ): Promise<{ id: string; replaced: boolean }>;
+  cancel(
+    schedule: { readonly name: string },
+    by: { id: string } | { key: string },
+  ): Promise<boolean>;
+}
+
+export interface Secrets {
+  /** A secret the app declares in app.ts (`secrets: ["INSEE_API_KEY"]`), set by the admin. */
+  get(name: string): Promise<string>;
+}
+
+export interface Http {
+  /** fetch, limited to the hosts listed in app.ts under `network.fetch`. */
+  fetch(url: string | URL, init?: RequestInit): Promise<Response>;
+}
+
+export interface Kv {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, options?: { ttlSeconds?: number }): Promise<void>;
+  delete(key: string): Promise<boolean>;
+  list(prefix?: string): Promise<string[]>;
+}
+
+export interface Files {
+  get(key: string): Promise<Uint8Array | null>;
+  put(key: string, body: Uint8Array | string, options?: { contentType?: string }): Promise<void>;
+  delete(key: string): Promise<boolean>;
+  list(prefix?: string): Promise<string[]>;
+}
+
+export interface Audit {
+  /** A business event worth keeping (who approved a discount): kept with the person and the request. */
+  record(event: string, details?: Record<string, unknown>): void;
+}
+
+export type Notify = <P>(
+  personId: string,
+  message: { readonly name: string; readonly __payload?: P },
+  payload: P,
+) => Promise<void>;
+
+/** The built-ins of the context. */
+export interface BaseContext {
+  readonly clock: Clock;
+  readonly ids: Ids;
+  readonly logger: Logger;
+  readonly audit: Audit;
+  readonly person: Person;
+  readonly requestId: string;
+  /** Throws FORBIDDEN unless the policy rule (`"deal.move"`) allows `subject` for this person. */
+  authorize(rule: string, subject?: unknown): void;
+  /** Kysely on the app's database; in an action its writes join the batch. */
+  readonly db: Kysely<any>;
+  readonly events: Events;
+  readonly notify: Notify;
+  readonly timers: Timers;
+  readonly secrets: Secrets;
+  readonly http: Http;
+  readonly kv: Kv;
+  readonly files: Files;
+  /** The public API of the modules this one `uses`, by module name. */
+  readonly modules: Readonly<Record<string, any>>;
+}
+
+/** Tables and services of the app join the built-ins under their own names. */
+export type Context = BaseContext & { readonly [name: string]: any };
+
+/** What a job receives as its first argument. */
+export interface JobRun {
+  /** Stable across the retries of one firing: the key of its steps. */
+  readonly runId: string;
+  readonly scheduledAt: Date;
+  /**
+   * A durable step: on a retry, a step that already finished returns its saved result instead
+   * of running again. The id is a literal, or a literal prefix and an object id (`remind-${id}`).
+   */
+  step<T>(id: string, run: () => Promise<T> | T): Promise<T>;
+}

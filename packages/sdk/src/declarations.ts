@@ -1,0 +1,272 @@
+import type { z } from "zod";
+
+import type { Context, JobRun, Person } from "./context.ts";
+import { brand, splitOptions, type Branded } from "./definition.ts";
+
+/*
+ * The other declarations, all of the same shape: literal options first, code after. Each has its
+ * section in manifest 4 (jobs, resources.schedules, events, messages, pages, bridges).
+ */
+
+// Policies
+
+export type PolicyRule<T = any> = (who: { person: Person }, subject: T) => boolean;
+
+export type PolicyDefinition = Branded & {
+  readonly name: string;
+  readonly rules: Readonly<Record<string, PolicyRule>>;
+};
+
+/**
+ * The rights on an object, in one place: `policy("deal", { move: ({ person }, deal) => ... })`.
+ * Code calls them by literal name: `authorize("deal.move", deal)`.
+ */
+export function policy<R extends Record<string, PolicyRule>>(
+  name: string,
+  rules: R,
+): PolicyDefinition {
+  return brand(Object.freeze({ name, rules: Object.freeze({ ...rules }) }), {
+    kind: "policy",
+    name,
+    options: { name, rules: Object.keys(rules) },
+    schemas: {},
+  });
+}
+
+// Jobs and timers
+
+export interface JobOptions {
+  name: string;
+  /** Five-field cron. */
+  cron: string;
+  timezone: string;
+  description?: string;
+}
+
+export type JobDefinition = Branded & {
+  readonly name: string;
+  readonly options: Readonly<JobOptions>;
+  readonly run: (run: JobRun, ctx: Context) => Promise<void> | void;
+};
+
+/** A fixed cron (`jobs` of the manifest). Needs `jobs.background` in app.ts. */
+export function job(options: JobOptions, run: JobDefinition["run"]): JobDefinition {
+  return brand(Object.freeze({ name: options.name, options: Object.freeze({ ...options }), run }), {
+    kind: "job",
+    name: options.name,
+    options,
+    schemas: {},
+  });
+}
+
+export interface ScheduleOptions<I extends z.ZodType> {
+  name: string;
+  description?: string;
+  input: I;
+}
+
+export type ScheduleDefinition<I extends z.ZodType = z.ZodType> = Branded & {
+  readonly name: string;
+  readonly options: Readonly<ScheduleOptions<I>>;
+  readonly run: (input: z.output<I>, ctx: Context & { run: JobRun }) => Promise<void> | void;
+};
+
+/**
+ * A named timer, armed by code: `await timers.set(followUp, clock.addDays(3), { dealId })`.
+ * Needs `jobs.background` in app.ts.
+ */
+export function schedule<I extends z.ZodType>(
+  options: ScheduleOptions<I>,
+  run: ScheduleDefinition<I>["run"],
+): ScheduleDefinition<I> {
+  const { literal, schemas } = splitOptions({ ...options }, ["input"]);
+  return brand(Object.freeze({ name: options.name, options: Object.freeze({ ...options }), run }), {
+    kind: "schedule",
+    name: options.name,
+    options: literal,
+    schemas,
+  });
+}
+
+// Events
+
+export interface EventOptions<P extends z.ZodType> {
+  /** `subject.pastVerb`: `deal.moved`. */
+  name: string;
+  description?: string;
+  payload: P;
+}
+
+export type EventDefinition<P extends z.ZodType = z.ZodType> = Branded & {
+  readonly name: string;
+  readonly payload: P;
+};
+
+/** The schema of an event the app emits: `event({ name: "deal.moved", payload: z.object(...) })`. */
+export function event<P extends z.ZodType>(options: EventOptions<P>): EventDefinition<P> {
+  const { literal, schemas } = splitOptions({ ...options }, ["payload"]);
+  return brand(Object.freeze({ name: options.name, payload: options.payload }), {
+    kind: "event",
+    name: options.name,
+    options: literal,
+    schemas,
+  });
+}
+
+export interface HandlerOptions {
+  name: string;
+  event: string;
+  /** sync: inside the action that emits, in its batch. queue: after it succeeded. */
+  mode: "sync" | "queue";
+  /** Another app, when the event comes through a bridge. */
+  from?: string;
+}
+
+export type HandlerDefinition = Branded & {
+  readonly name: string;
+  readonly options: Readonly<HandlerOptions>;
+  readonly run: (payload: any, ctx: Context) => Promise<void> | void;
+};
+
+export function handler(options: HandlerOptions, run: HandlerDefinition["run"]): HandlerDefinition {
+  return brand(Object.freeze({ name: options.name, options: Object.freeze({ ...options }), run }), {
+    kind: "handler",
+    name: options.name,
+    options,
+    schemas: {},
+  });
+}
+
+// Messages
+
+export type Channel = "in-app" | "email" | "sms" | "chat";
+
+export interface Renders<P> {
+  email?: (payload: P) => { subject: string; body: unknown };
+  sms?: (payload: P) => { text: string };
+  chat?: (payload: P) => { text: string };
+  "in-app"?: (payload: P) => { title: string; body?: string; link?: string };
+}
+
+export type MessageDefinition<P extends z.ZodType = z.ZodType> = Branded & {
+  readonly name: string;
+  readonly payload: P;
+  readonly renders: Readonly<Renders<z.output<P>>>;
+  readonly channels: readonly Channel[];
+  readonly __payload?: z.input<P>;
+};
+
+/**
+ * A message written once, rendered per channel. The channels are the keys of `renders`; each
+ * needs its permission (email.send, sms.send, chat.send), except in-app.
+ */
+export function message<P extends z.ZodType>(
+  options: { name: string; description?: string; payload: P },
+  renders: Renders<z.output<P>>,
+): MessageDefinition<P> {
+  const { literal, schemas } = splitOptions({ ...options }, ["payload"]);
+  const channels = Object.keys(renders) as Channel[];
+  return brand(Object.freeze({ name: options.name, payload: options.payload, renders, channels }), {
+    kind: "message",
+    name: options.name,
+    options: { ...literal, channels },
+    schemas,
+  });
+}
+
+/** The Trust permission each channel needs; in-app needs none. */
+export const CHANNEL_PERMISSIONS: Readonly<Record<Channel, string | null>> = {
+  "in-app": null,
+  email: "email.send",
+  sms: "sms.send",
+  chat: "chat.send",
+};
+
+// Pages
+
+export interface PageOptions<P extends z.ZodType | undefined> {
+  name: string;
+  path: string;
+  title: string;
+  access: string;
+  params?: P;
+}
+
+export type PageDefinition = Branded & {
+  readonly name: string;
+  readonly options: Readonly<PageOptions<z.ZodType | undefined>>;
+  readonly component: unknown;
+};
+
+/** A page declares its path in code: no file-based routing. */
+export function page<P extends z.ZodType | undefined = undefined>(
+  options: PageOptions<P>,
+  component: unknown,
+): PageDefinition {
+  const { literal, schemas } = splitOptions({ ...options }, ["params"]);
+  return brand(
+    Object.freeze({ name: options.name, options: Object.freeze({ ...options }), component }),
+    {
+      kind: "page",
+      name: options.name,
+      options: literal,
+      schemas,
+    },
+  );
+}
+
+// Bridges
+
+export interface BridgeOptions {
+  /** The major version of the contract; consumers pin it. */
+  major: number;
+  /** Existing actions or events published under a stable name. No logic here. */
+  provides: Record<string, { action: string; version: string } | { event: string }>;
+}
+
+export type BridgeDefinition = Branded & Readonly<BridgeOptions>;
+
+/**
+ * What the app publishes for other apps. The build computes the hash of each operation (sha256
+ * of the canonical JSON of `{ input, output, major }`); a release that changes it breaks the
+ * consumers pinned to it.
+ */
+export function bridge(options: BridgeOptions): BridgeDefinition {
+  return brand(Object.freeze({ ...options }), {
+    kind: "bridge",
+    name: "bridge",
+    options,
+    schemas: {},
+  });
+}
+
+// Services and public APIs
+
+export type ServiceDefinition<T = unknown> = Branded & {
+  readonly name: string;
+  readonly create: (ctx: Context) => T;
+};
+
+/** A module's own service, under its name in the context of the module's code. */
+export function service<T>(name: string, create: (ctx: Context) => T): ServiceDefinition<T> {
+  return brand(Object.freeze({ name, create }), {
+    kind: "service",
+    name,
+    options: { name },
+    schemas: {},
+  });
+}
+
+/** What a module offers the modules that `use` it, in `index.ts`; found in `ctx.modules.<name>`. */
+export function publicApi<T>(
+  moduleName: string,
+  create: (ctx: Context) => T,
+): ServiceDefinition<T> {
+  return brand(Object.freeze({ name: moduleName, create }), {
+    kind: "public_api",
+    name: moduleName,
+    module: moduleName,
+    options: { module: moduleName },
+    schemas: {},
+  });
+}

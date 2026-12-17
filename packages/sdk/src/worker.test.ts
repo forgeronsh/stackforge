@@ -1,0 +1,127 @@
+import { HostFake } from "@stackforge/testing";
+import { describe, expect, it, vi } from "vitest";
+
+import * as crmModule from "./fixtures/crm.ts";
+import { tableSql } from "./index.ts";
+import { createWorker } from "./worker.ts";
+
+function serve() {
+  const host = new HostFake({
+    recording: "host-api/1",
+    name: "worker",
+    description: "The app's server on the in-memory host",
+    now: "2027-01-01T09:00:00Z",
+    app: { id: "moreau.crm", version: "1.0.0" },
+    resources: [
+      { kind: "database", name: "main", migrations: tableSql(crmModule.deals) },
+      { kind: "schedule", name: "remind-stale" },
+      { kind: "schedule", name: "deal-follow-up" },
+    ],
+    tickets: { t_ada: { kind: "user", id: "ada" }, t_job: { kind: "job", id: "remind-stale" } },
+  });
+  const worker = createWorker({
+    definitions: [crmModule],
+    connect: () => ({ call: async (call) => host.call(call) }),
+  });
+  return { host, worker };
+}
+
+const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+  new Request(`http://app${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+
+describe("createWorker serves the app over HTTP", () => {
+  it("runs an action on POST and a query on GET", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const { worker } = serve();
+    const opened = await worker.fetch(post("/api/deals.open", { title: "Roof", cents: 100 }), {
+      dev: true,
+    });
+    expect(opened.status).toBe(200);
+    const body = (await opened.json()) as { ok: boolean; result: { id: string; ownerId: string } };
+    expect(body.ok).toBe(true);
+    expect(body.result.ownerId).toBe("dev");
+
+    const input = encodeURIComponent(JSON.stringify({ stage: "lead" }));
+    const listed = await worker.fetch(new Request(`http://app/api/deals.list?input=${input}`), {
+      dev: true,
+    });
+    expect(((await listed.json()) as { result: unknown[] }).result).toHaveLength(1);
+  });
+
+  it("answers errors with their code and HTTP status", async () => {
+    const { worker } = serve();
+    const notFound = await worker.fetch(post("/api/deals.nope", {}), { dev: true });
+    expect(notFound.status).toBe(404);
+    const getAction = await worker.fetch(new Request("http://app/api/deals.open"), { dev: true });
+    expect(getAction.status).toBe(405);
+    const badJson = await worker.fetch(post("/api/deals.open", "{nope"), { dev: true });
+    expect(badJson.status).toBe(400);
+    const invalid = await worker.fetch(post("/api/deals.open", { title: 3 }), { dev: true });
+    expect(await invalid.json()).toMatchObject({ ok: false, error: { code: "INVALID_INPUT" } });
+  });
+
+  it("takes the person from the front door, never from the client", async () => {
+    const { worker } = serve();
+    const reader = {
+      "x-stackforge-actor": JSON.stringify({ kind: "user", id: "ada", levels: ["read"] }),
+    };
+    const refused = await worker.fetch(
+      post("/api/deals.open", { title: "Roof", cents: 1 }, reader),
+      {},
+    );
+    expect(refused.status).toBe(403);
+    const anonymous = await worker.fetch(post("/api/deals.open", { title: "Roof", cents: 1 }), {});
+    expect(anonymous.status).toBe(403);
+  });
+
+  it("passes the ticket and request id to the host", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const { worker } = serve();
+    const bad = await worker.fetch(
+      post("/api/deals.open", { title: "Roof", cents: 1 }, { "x-stackforge-ticket": "t_unknown" }),
+      { dev: true },
+    );
+    expect(await bad.json()).toMatchObject({
+      ok: false,
+      error: { code: "UNAUTHENTICATED", diagnostic: "SF4007" },
+    });
+  });
+
+  it("runs a cron when the host fires it", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const { worker } = serve();
+    const fired = await worker.fetch(
+      post("/__stackforge/host/schedule", {
+        type: "schedule.fire",
+        schedule: "remind-stale",
+        ticket: "t_job",
+        source: "cron",
+        timer_id: null,
+        scheduled_at: "2027-01-01T08:00:00Z",
+        payload: null,
+      }),
+      { dev: true },
+    );
+    expect(await fired.json()).toEqual({ ok: true });
+  });
+
+  it("acknowledges queue deliveries and answers health", async () => {
+    const { worker } = serve();
+    const queue = await worker.fetch(
+      post("/__stackforge/host/queue", {
+        type: "queue.deliver",
+        queue: "main",
+        ticket: "t_job",
+        messages: [{ id: "m1" }],
+      }),
+      {},
+    );
+    expect(await queue.json()).toEqual({ ack: ["m1"], retry: [] });
+    const health = await worker.fetch(new Request("http://app/__stackforge/health"), {});
+    expect(await health.json()).toEqual({ ok: true, app: "moreau.crm" });
+  });
+});

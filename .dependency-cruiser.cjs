@@ -42,10 +42,11 @@ module.exports = {
       to: { path: "^apps/([^/]+)/", pathNot: "^apps/$1/" },
     },
     {
-      // A catalog app is what an app author writes: it sees the SDK and nothing of the engine.
+      // A catalog app or an example is what an app author writes: it sees the SDK and nothing
+      // of the engine.
       name: "catalog-apps-use-only-the-sdk",
       severity: "error",
-      from: { path: "^catalog/" },
+      from: { path: "^(catalog|examples)/" },
       to: { path: "^packages/(?!sdk/)" },
     },
     importsOnly(
