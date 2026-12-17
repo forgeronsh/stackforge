@@ -5,7 +5,8 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./install": "./src/install/index.ts"
   },
   "dependencies": {
     "@stackforge/contracts": "workspace:*",
@@ -13,6 +14,6 @@
   },
   "devDependencies": {
     "@stackforge/tsconfig": "workspace:*",
-    "@types/node": "24.19.2"
+    "@types/node": "26.6.12"
   }
 }

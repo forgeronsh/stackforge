@@ -17,22 +17,31 @@ import {
 } from "../src/hosts.ts";
 
 import type { PlatformMail } from "../src/http.ts";
+import type { AccountsObject } from "../src/accounts.ts";
 import type { OrgHostObject, ResolvedPerson } from "../src/org.ts";
 
 /** The mails the platform sent, for the tests to read (`/__test/mail`). */
 const outbox: (PlatformMail & { org: string })[] = [];
+/** The bundle digest of each request the front door served (`/__test/served`). */
+const served: (string | null)[] = [];
 
 export { DatabaseObject, HostCapability } from "../src/hosts.ts";
 export { OrgHostObject } from "../src/org.ts";
+export { AccountsObject } from "../src/accounts.ts";
 
 interface Env extends HostBindings {
   SF_ORG_HOST: DurableObjectNamespace<OrgHostObject>;
+  /** Only where a test runs the developer accounts. */
+  SF_ACCOUNTS?: DurableObjectNamespace<AccountsObject>;
   APP: string;
   LOADER: Parameters<typeof loadedCode>[0];
 }
 
 const codeOf = (env: Env): AppCode =>
   loadedCode(env.LOADER, "app@test", async () => JSON.parse(env.APP));
+
+const accountsOf = (ns: Env["SF_ACCOUNTS"]) =>
+  ns === undefined ? {} : { accounts: () => ns.get(ns.idFromName("accounts")) };
 
 export class AppHostObject extends BaseAppHost {
   protected override appCode(): AppCode {
@@ -52,8 +61,13 @@ export default {
       return frontDoor(new Request(address, request), {
         domain: "forgeron.test",
         orgHost: (org) => env.SF_ORG_HOST.get(env.SF_ORG_HOST.idFromName(org)),
+        ...accountsOf(env.SF_ACCOUNTS),
         appHost: (name) => env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(name)),
-        code: () => codeOf(env),
+        // Every version runs the bundled test app; the digest says which one the Org Host chose.
+        code: (_org, _app, digest) => {
+          served.push(digest);
+          return codeOf(env);
+        },
         capability: (props) => ctx.exports.HostCapability({ props }),
         mail: async (org, message) => {
           outbox.push({ org, ...message });
@@ -67,6 +81,29 @@ export default {
       await host.configure({ ...configFromHeader(body), name: hostName, crons: body.crons });
       return Response.json({ ok: true });
     }
+    if (url.pathname === "/__test/install") {
+      // The control plane hands the Org Host a bundle it fetched by digest (base64 here).
+      const { files, update, call } = (await request.json()) as {
+        files?: Record<string, string>;
+        update?: Record<string, unknown>;
+        call?: { method: string; args: unknown[] };
+      };
+      const org = env.SF_ORG_HOST.get(
+        env.SF_ORG_HOST.idFromName(url.searchParams.get("org") ?? "acme"),
+      );
+      if (call) {
+        const target = org as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+        return Response.json((await target[call.method]?.(...call.args)) ?? null);
+      }
+      const bytes = Object.fromEntries(
+        Object.entries(files ?? {}).map(([path, b64]) => [
+          path,
+          Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)),
+        ]),
+      );
+      return Response.json(await org.install(bytes, update ?? {}));
+    }
+    if (url.pathname === "/__test/served") return Response.json(served.splice(0));
     if (url.pathname === "/__test/mail") return Response.json(outbox.splice(0));
     if (url.pathname === "/__test/wake") return Response.json(await host.wake());
     const org = env.SF_ORG_HOST.get(

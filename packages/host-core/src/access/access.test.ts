@@ -4,6 +4,14 @@ import parity from "../../../../fixtures/access/parity.json" with { type: "json"
 import { AppAccess, type Grant, type Grants } from "./app.ts";
 import { isId, ulid } from "./ids.ts";
 import {
+  BUILT_IN_TEAMS,
+  PLATFORM_PERMISSIONS,
+  expandPlatform,
+  minimalPlatform,
+  missingToGrant,
+  platformPermissionsOf,
+} from "./platform.ts";
+import {
   DEFAULT_SESSION_POLICY as policy,
   appSessionExpiry,
   checkSession,
@@ -79,6 +87,38 @@ describe("app access, as the old engine and sf-core::access decide", () => {
       "team:admin",
       "team:sales",
     ]);
+  });
+});
+
+describe("platform permissions, as sf-core::access::platform gives them", () => {
+  it("gives the answers of parity.json", () => {
+    expect(parity.platform.length).toBeGreaterThanOrEqual(100);
+    for (const [i, c] of parity.platform.entries()) {
+      const at = `platform case ${i}`;
+      expect({ at, expanded: expandPlatform(c.held) }).toEqual({ at, expanded: c.expanded });
+      expect({ at, missing: missingToGrant(c.held, c.wanted).sort() }).toEqual({
+        at,
+        missing: c.missing,
+      });
+      expect({ at, minimal: minimalPlatform(c.held).sort() }).toEqual({ at, minimal: c.minimal });
+    }
+  });
+
+  it("names only declared permissions, and gives a developer their reads", () => {
+    const names = new Set(PLATFORM_PERMISSIONS.map((p) => p.name));
+    expect(names.size).toBe(PLATFORM_PERMISSIONS.length);
+    for (const p of PLATFORM_PERMISSIONS)
+      for (const i of p.implies) expect(names.has(i)).toBe(true);
+    const developer = BUILT_IN_TEAMS.find((t) => t.id === "developer");
+    expect(platformPermissionsOf(developer?.permissions ?? [])).toEqual([
+      "apps.read",
+      "apps.write",
+      "apps.publish",
+      "apps.data",
+      "access.read",
+      "marketplace.read",
+    ]);
+    expect(platformPermissionsOf(["*"])).toHaveLength(PLATFORM_PERMISSIONS.length);
   });
 });
 

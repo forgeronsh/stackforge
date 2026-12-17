@@ -18,14 +18,15 @@ import {
   safeReturn,
   sameOrigin,
 } from "./http.ts";
+import { ACCOUNT, accountService, type AccountDoor } from "./account.ts";
 import { signIn, type SignInDoor } from "./sign-in.ts";
 
 export { APP_COOKIE, ORG_COOKIE, type PlatformMail } from "./http.ts";
 
-export interface Door extends SignInDoor {
+export interface Door extends SignInDoor, Partial<AccountDoor> {
   appHost(name: string): DurableObjectStub<AppHostObject>;
-  /** The code of an installed app. */
-  code(org: string, app: string): AppCode | Promise<AppCode>;
+  /** The code of an installed app: the bundle `digest` names, `null` before any install. */
+  code(org: string, app: string, digest: string | null): AppCode | Promise<AppCode>;
   capability(props: CapabilityProps): unknown;
 }
 
@@ -53,7 +54,11 @@ function addressOf(host: string, domain: string): { label: string; org: string }
 
 export async function frontDoor(request: Request, door: Door): Promise<Response> {
   const url = new URL(request.url);
-  const address = addressOf(url.hostname.toLowerCase(), door.domain);
+  const hostname = url.hostname.toLowerCase();
+  // The developer accounts of Forgeron Cloud, outside every Organization.
+  if (hostname === `${ACCOUNT}.${door.domain}` && door.accounts)
+    return accountService(request, url, { accounts: door.accounts });
+  const address = addressOf(hostname, door.domain);
   if (!address) return json(404, "NOT_FOUND", "Nothing is served at this address.");
   const org = door.orgHost(address.org);
 
@@ -110,7 +115,7 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
     host: door.appHost(hostName),
     hostName,
     capability: door.capability,
-    code: await door.code(address.org, installed.app),
+    code: await door.code(address.org, installed.app, installed.digest),
     person: resolved.person,
   });
 }

@@ -6,6 +6,7 @@ import type { MilestoneRow } from "./domain/entities/milestone.entity.ts";
 import type { ProjectRow } from "./domain/entities/project.entity.ts";
 
 export type { CycleRow } from "./domain/entities/cycle.entity.ts";
+export { ZonedDay } from "./domain/value-objects/zoned-day.vo.ts";
 export type { MilestoneRow } from "./domain/entities/milestone.entity.ts";
 export type { ProjectRow } from "./domain/entities/project.entity.ts";
 

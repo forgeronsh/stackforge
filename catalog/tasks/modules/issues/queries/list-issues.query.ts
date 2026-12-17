@@ -22,7 +22,7 @@ export const listIssues = query(
     }),
     output: z.array(Issue),
   },
-  async (input, { db, tracker, person, modules }) => {
+  async (input, { db, tracker, finder, person, modules }) => {
     const { teamId, creatorId, viewId, archived, trashed, orderBy, limit, ...conditions } = input;
     const teams = (await tracker.readableTeamIds()) as string[];
     const allowed = teamId === undefined ? teams : teams.filter((t) => t === teamId);
@@ -39,7 +39,7 @@ export const listIssues = query(
       .where("teamId", "in", allowed)
       .where("trashedAt", trashed ? "is not" : "is", null);
     if (!trashed) q = q.where("archivedAt", archived ? "is not" : "is", null);
-    for (const filter of filters) q = q.where(await tracker.matching(filter));
+    for (const filter of filters) q = q.where(await finder.matching(filter));
     switch (orderBy) {
       case "priority":
         // Urgent (1) first, no priority (0) last.

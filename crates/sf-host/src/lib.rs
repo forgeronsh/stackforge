@@ -8,6 +8,8 @@ mod audit;
 mod check;
 mod clock;
 mod database;
+mod instance;
+pub mod integrity;
 mod mail;
 mod people;
 mod store;
@@ -22,11 +24,15 @@ use sf_core::host::{
     self, Actor, ErrorKind, HostError, IdSource, OpHandler, OpResult, ResourceKind, Tickets,
 };
 
-pub use audit::{AuditEvent, verify as verify_audit};
+pub use audit::{
+    AuditEvent, Break, CHECKPOINT_FORMAT, ExportProblem, ExportSummary, verify as verify_audit,
+    verify_chain, verify_export,
+};
 pub use clock::Clock;
 pub use database::{Migration, MigrationError};
+pub use instance::{InstanceKey, KeyError, verify_signature};
 pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
-pub use people::{Directory, People, Person, PersonKind};
+pub use people::{Directory, DirectoryReader, People, Person, PersonKind};
 pub use tickets::{
     IssueError, JOB_TICKET_SECONDS, SignedTickets, TicketBook, TicketProblem, USER_TICKET_SECONDS,
 };
@@ -62,7 +68,9 @@ impl Integrity {
         })
     }
 
-    const fn banner(self) -> Option<&'static str> {
+    /// What every page shows at the top, when the host is not the official one.
+    #[must_use]
+    pub const fn banner(self) -> Option<&'static str> {
         match self {
             Self::Official => None,
             Self::Community => Some("Unofficial version of Stackforge, not verified by Forgeron."),
@@ -150,6 +158,9 @@ pub enum HostEvent {
     Audit(AuditEvent),
     /// A mail the host kept instead of sending it.
     Mail(Box<CapturedMail>),
+    /// The audit log read at start is not a whole chain (SF6014): someone changed the store.
+    /// An official or community host then counts as modified; a development host only warns.
+    AuditChainBroken { seq: usize },
 }
 
 /// The data host: answers host-api/1 calls. `Send + Sync`: calls may come from any thread.
@@ -162,6 +173,12 @@ pub struct Host {
     /// Where kept mails are written as `.eml` files, when the host has a folder.
     mail_dir: Option<PathBuf>,
     listener: Option<Box<dyn Fn(HostEvent) + Send + Sync>>,
+    /// For a development version (C9): past this time (RFC 3339), every call is refused.
+    expires_at: Option<String>,
+    /// Starts as the setup says, then follows the runtime's hourly self-check.
+    integrity: Mutex<Integrity>,
+    /// The audit chain was broken at start (SF6014).
+    chain_broken: bool,
 }
 
 impl Host {
@@ -191,6 +208,15 @@ impl Host {
                 (store::Store::file(&dir.join("host.sqlite"))?, Some(db_dir))
             }
         };
+        let mut setup = setup;
+        let chain = audit::verify_chain(&store.audit_events()?);
+        let chain_broken = chain.is_err();
+        if let Err(broken) = chain {
+            events.push(HostEvent::AuditChainBroken { seq: broken.at });
+            if matches!(setup.integrity, Integrity::Official | Integrity::Community) {
+                setup.integrity = Integrity::Modified;
+            }
+        }
         let mut databases = BTreeMap::new();
         for resource in &setup.resources {
             if resource.kind != ResourceKind::Database {
@@ -211,6 +237,7 @@ impl Host {
             }));
             databases.insert(resource.name.clone(), Mutex::new(db));
         }
+        let integrity = Mutex::new(setup.integrity);
         let host = Self {
             setup,
             tickets,
@@ -219,8 +246,32 @@ impl Host {
             store: Mutex::new(store),
             mail_dir,
             listener: None,
+            expires_at: None,
+            integrity,
+            chain_broken,
         };
         Ok((host, events))
+    }
+
+    /// How sure the host is of itself now (the banner of `host.hello`).
+    #[must_use]
+    pub fn integrity(&self) -> Integrity {
+        *lock(&self.integrity)
+    }
+
+    /// The runtime's self-check changed its verdict (Integrity v1): the banner and the pause of
+    /// sensitive data follow at the next call. A broken audit chain keeps the host modified.
+    pub fn set_integrity(&self, integrity: Integrity) {
+        let mut current = lock(&self.integrity);
+        if !(*current == Integrity::Modified && self.chain_broken) {
+            *current = integrity;
+        }
+    }
+
+    /// Makes this a development version that stops answering at `at` (RFC 3339): its calls are
+    /// then refused and audited, its data kept for the next version (C9, SF6009).
+    pub fn expire_at(&mut self, at: impl Into<String>) {
+        self.expires_at = Some(at.into());
     }
 
     /// Calls `listener` for each later event (audit entries).
@@ -239,6 +290,31 @@ impl Host {
     /// When the store cannot be read.
     pub fn audit(&self) -> Result<Vec<AuditEvent>, rusqlite::Error> {
         lock(&self.store).audit_events()
+    }
+
+    /// The audit log as an export: every event, oldest first, then the checkpoint that `key`
+    /// signs for host `host` (`stackforge audit export`; [`verify_export`] reads it back).
+    ///
+    /// # Errors
+    /// When the store cannot be read.
+    pub fn export_audit(
+        &self,
+        host: &str,
+        key: &InstanceKey,
+    ) -> Result<Vec<Value>, rusqlite::Error> {
+        let events = self.audit()?;
+        let checkpoint = audit::checkpoint(
+            &events,
+            host,
+            &self.setup.app_id,
+            &self.setup.clock.now(),
+            key,
+        );
+        Ok(events
+            .into_iter()
+            .map(|e| e.0)
+            .chain([checkpoint])
+            .collect())
     }
 
     /// Every mail the host kept, oldest first, as [`CapturedMail::to_json`] writes it.
@@ -271,6 +347,17 @@ impl Host {
         }
         let started = self.setup.clock.started();
         let call = check::parse(raw)?;
+        if let Some(at) = self
+            .expires_at
+            .as_ref()
+            .filter(|at| expired(at, &self.setup.clock.now()))
+        {
+            let error = HostError::new(
+                ErrorKind::PermissionDenied,
+                format!("This development version expired on {at} (SF6009): deploy it again."),
+            );
+            return self.deny(&call, &Actor::None, None, error);
+        }
         let mut actor = Actor::None;
         if let Some(ticket) = &call.ticket {
             match self.tickets.resolve(ticket) {
@@ -341,7 +428,7 @@ impl Host {
             return self.deny(&call, &actor, Some(resource), error);
         }
         let sensitive = resource.data_domain.is_some() || call.op == "secret.get";
-        if sensitive && self.setup.integrity == Integrity::Modified {
+        if sensitive && self.integrity() == Integrity::Modified {
             let error = HostError::new(
                 ErrorKind::IntegrityDegraded,
                 "This installation was modified: sensitive data is paused.",
@@ -384,7 +471,7 @@ impl Host {
             .with_permission(permission);
             return self.deny(call, actor, None, error);
         }
-        if self.setup.integrity == Integrity::Modified {
+        if self.integrity() == Integrity::Modified {
             let message = if call.op == "email.send" {
                 "This installation was modified: sending is paused."
             } else {
@@ -463,8 +550,8 @@ impl Host {
             "resources": resources,
             "limits": host::limits::as_json(),
             "integrity": {
-                "status": self.setup.integrity.as_str(),
-                "banner": self.setup.integrity.banner(),
+                "status": self.integrity().as_str(),
+                "banner": self.integrity().banner(),
             },
         })
     }
@@ -577,6 +664,18 @@ impl IdSource for Host {
     }
 }
 
+/// Whether `now` is at or past `expires_at` (both RFC 3339). A time that cannot be read counts as
+/// past: a development version never outlives a doubt.
+fn expired(expires_at: &str, now: &str) -> bool {
+    match (
+        expires_at.parse::<jiff::Timestamp>(),
+        now.parse::<jiff::Timestamp>(),
+    ) {
+        (Ok(end), Ok(now)) => now >= end,
+        _ => true,
+    }
+}
+
 fn internal(message: &str) -> HostError {
     HostError::new(ErrorKind::Internal, message)
 }
@@ -587,6 +686,32 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The audit log kept in a host folder (`Storage::Folder`) as an export, without opening the
+/// host: every event, then the checkpoint `key` signs. The host may be running: the store is
+/// SQLite in WAL mode.
+///
+/// # Errors
+/// When the folder holds no host store, or it cannot be read.
+pub fn export_audit_folder(
+    dir: &Path,
+    host: &str,
+    app_id: &str,
+    clock: &Clock,
+    key: &InstanceKey,
+) -> Result<Vec<Value>, rusqlite::Error> {
+    let path = dir.join("host.sqlite");
+    if !path.is_file() {
+        return Err(rusqlite::Error::InvalidPath(path));
+    }
+    let events = store::Store::file(&path)?.audit_events()?;
+    let checkpoint = audit::checkpoint(&events, host, app_id, &clock.now(), key);
+    Ok(events
+        .into_iter()
+        .map(|e| e.0)
+        .chain([checkpoint])
+        .collect())
 }
 
 /// Reads the `.sql` files of a bundle's `migrations/` folder, in name order.

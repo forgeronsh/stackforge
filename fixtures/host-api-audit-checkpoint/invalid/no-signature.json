@@ -1,0 +1,12 @@
+{
+  "app_id": "moreau.crm",
+  "at": "2026-12-17T09:00:00Z",
+  "format": "stackforge.audit-checkpoint/1",
+  "head": "sha256:5824dfbeba36c8bf4736b3f63d682685c66e2aa097c15f031e0932644f0e7c8f",
+  "host": "inst-moreau-1",
+  "key": {
+    "alg": "ed25519",
+    "public": "GX9rI-FshTLGq8g4-s1ep4m-DHaykgM0A5v6iz02jWE"
+  },
+  "size": 3
+}

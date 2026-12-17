@@ -1,0 +1,394 @@
+/**
+ * Installs, updates and rolls back an app's sealed bundles: the state machine of sf-install's
+ * `Installer`, for Forgeron Cloud's Organization Host. It keeps no file: the caller stores the
+ * state it hands back (one JSON value per app) and gives it a {@link InstallRuntime} that
+ * migrates the app's data and switches its code.
+ *
+ * - A version is never older than the live one, except through a declared rollback (TUF).
+ * - A version that asks for more access waits for an admin; the live one keeps serving.
+ * - Migrations only extend those that ran; a declared destructive one waits for its
+ *   confirmation. Going back over additions is a code switch that keeps every row (D-054);
+ *   over a confirmed destructive one, it needs the restore point taken before it.
+ * - Which migrations may run is the {@link MigrationRule}'s call: sf-install runs sf-migrate on
+ *   the server; in Forgeron Cloud the build already ran it, and its seal says so.
+ */
+import { compareSemver, type TrustEnvelope } from "@stackforge/contracts/trust";
+import { migrationsDigest } from "@stackforge/contracts/deploy";
+
+import {
+  addedAccess,
+  declaredDestructive,
+  parseRelease,
+  type DeclaredResource,
+  type Migration,
+} from "./release.ts";
+import { verifySeals, type Distribution, type InstallRefusal, type SealPolicy } from "./seal.ts";
+import type { CronJob } from "../state.ts";
+
+/** How many versions are kept, the live one included, ready for a rollback. */
+export const KEPT_RELEASES = 10;
+
+/** One version of the app, as the server keeps it. */
+export interface Release {
+  digest: string;
+  appId: string;
+  version: string;
+  distribution: Distribution;
+  sealedBy: string[];
+  expiresAt: string | null;
+  migrations: Migration[];
+  permissions: Record<string, unknown>;
+  bridges: unknown;
+  /** The manifest's `access` (levels, profiles): what the Organization Host grants from. */
+  access: unknown;
+  resources: DeclaredResource[];
+  crons: CronJob[];
+  receivedAt: string;
+  liveSince?: string;
+  /** Taken just before the first migration this version brought. */
+  restorePoint?: { before: string; takenAt: string; point: unknown };
+  /** The migrations it brought that were confirmed destructive. */
+  destructive: string[];
+}
+
+/** A version waiting for an admin because it asks for more access (C7, SF7007). */
+export interface Pending {
+  release: Release;
+  added: string[];
+  confirmed: string[];
+  seq?: number;
+}
+
+export interface InstallState {
+  current: Release | null;
+  /** Older versions, newest first. */
+  kept: Release[];
+  pending: Pending | null;
+  /** The migrations that ran on the data: after a rollback that kept the data, more than the
+   * live version knows, and a newer version must still extend them. */
+  applied: { name: string; digest: string }[];
+  /** The last install package applied, by its position in the organization's queue. */
+  lastSeq: number;
+}
+
+export const emptyInstallState = (): InstallState => ({
+  current: null,
+  kept: [],
+  pending: null,
+  applied: [],
+  lastSeq: 0,
+});
+
+/** The server's side of the app while the installer works. */
+export interface InstallRuntime {
+  /** A restore point of the app's data, as it is now. */
+  restorePoint(): Promise<unknown>;
+  /** Puts the app's data back as it was at `point`. */
+  restore(point: unknown): Promise<void>;
+  /**
+   * Serves `release`: applies its migrations not applied yet and switches the code to it.
+   * Throws a sentence for the person when a migration fails or the version cannot start.
+   */
+  serve(release: Release): Promise<string[]>;
+}
+
+/** What an install package asks, beside the bundle (C7, `install-package`). */
+export interface Update {
+  seq?: number;
+  /** The `migrations` digest the package announces; checked against the bundle when given. */
+  migrations?: string;
+  /** The admin who approved more access, when the package carries the approval. */
+  approval?: string;
+  /** The destructive migrations the developer confirmed. */
+  confirmed?: string[];
+  clearances?: TrustEnvelope[];
+}
+
+export type Outcome =
+  | { kind: "live"; release: Release; migrated: string[] }
+  | { kind: "waiting-approval"; release: Release; added: string[] }
+  | { kind: "already-live" }
+  | { kind: "skipped" };
+
+export interface HistoryEntry {
+  at: string;
+  action: string;
+  version: string;
+  [key: string]: unknown;
+}
+
+/**
+ * Which new migrations may run: a refusal, or the ones declared destructive (they wait for a
+ * confirmation).
+ */
+export type MigrationRule = (args: {
+  ran: Migration[];
+  pending: Migration[];
+  sealedBy: string[];
+}) => InstallRefusal | { destructive: string[] };
+
+/**
+ * Forgeron Cloud's rule: the build (sf-analyze, sf-migrate) refused any migration that breaks
+ * the rule of automatic updates before it sealed the version. So new migrations install only
+ * with a build seal by one of `builders` (the release-ca authorities of the root), and those
+ * marked destructive wait for their confirmation.
+ */
+export const sealedBuildRule =
+  (builders: readonly string[]): MigrationRule =>
+  ({ pending, sealedBy }) => {
+    if (pending.length > 0 && !sealedBy.some((id) => builders.includes(id)))
+      return {
+        code: "SF7009",
+        message:
+          "This version brings migrations no Forgeron build checked: deploy it through Forgeron Cloud.",
+      };
+    return { destructive: pending.filter((m) => declaredDestructive(m.sql)).map((m) => m.name) };
+  };
+
+export class InstallError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly details: string[] = [],
+  ) {
+    super(`${code}: ${message}`);
+  }
+}
+
+const fail = (code: string, message: string, details: string[] = []): never => {
+  throw new InstallError(code, message, details);
+};
+
+const sameRef = (a: { name: string; digest: string }, b: { name: string; digest: string }) =>
+  a.name === b.name && a.digest === b.digest;
+
+/** The migrations `next` adds to `base`, when it keeps every one of `base`, in order. */
+function extend(base: InstallState["applied"], next: Migration[]): Migration[] {
+  base.forEach((old, i) => {
+    const now = next[i];
+    if (now && sameRef(now, old)) return;
+    if (now?.name === old.name)
+      fail(
+        "SF7009",
+        `The migration ${old.name} changed after it ran: write a new migration instead.`,
+      );
+    fail(
+      "SF7009",
+      `The migration ${old.name} ran on this server but is missing from the new version.`,
+    );
+  });
+  return next.slice(base.length);
+}
+
+/** The versions of one app on a server. */
+export class Installer {
+  readonly history: HistoryEntry[] = [];
+
+  constructor(
+    readonly state: InstallState,
+    private readonly runtime: InstallRuntime,
+    private readonly rule: MigrationRule,
+  ) {}
+
+  #log(at: string, action: string, version: string, extra: Record<string, unknown> = {}) {
+    const entry: HistoryEntry = { at, action, version };
+    for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== null) entry[k] = v;
+    this.history.push(entry);
+  }
+
+  /** Receives a sealed bundle and installs it, or keeps it waiting for an admin. */
+  async receive(
+    files: ReadonlyMap<string, Uint8Array<ArrayBuffer>>,
+    update: Update,
+    policy: SealPolicy,
+    now: string,
+  ): Promise<Outcome> {
+    const s = this.state;
+    if (update.seq !== undefined && update.seq <= s.lastSeq) return { kind: "skipped" };
+    const parsed = await parseRelease(files);
+    if (!parsed.ok) return fail(parsed.code, parsed.message);
+    const p = parsed.release;
+    const sealed = await verifySeals(
+      p.digest,
+      files.get("signature.json") ?? null,
+      { appId: p.appId, version: p.version, permissions: Object.keys(p.permissions) },
+      update.clearances ?? [],
+      policy,
+      now,
+    );
+    if (!sealed.ok) return fail(sealed.code, sealed.message);
+    if (
+      update.migrations !== undefined &&
+      update.migrations !== (await migrationsDigest(p.migrations))
+    )
+      fail("SF7009", "The migrations of the bundle are not the ones the package announced.");
+    if (s.current) {
+      if (s.current.digest === p.digest) {
+        s.lastSeq = update.seq ?? s.lastSeq;
+        return { kind: "already-live" };
+      }
+      if (s.current.appId !== p.appId)
+        fail("SF7009", `This place runs ${s.current.appId}; ${p.appId} is another app.`);
+      if (compareSemver(p.version, s.current.version) <= 0)
+        fail(
+          "SF7009",
+          `${p.version} is not newer than the live ${s.current.version}: going back is a rollback.`,
+        );
+    }
+    const pending = extend(s.applied, p.migrations);
+    const ruled = this.rule({
+      ran: p.migrations.slice(0, p.migrations.length - pending.length),
+      pending,
+      sealedBy: sealed.sealedBy,
+    });
+    if ("code" in ruled) return fail(ruled.code, ruled.message);
+    const confirmed = update.confirmed ?? [];
+    const unconfirmed = ruled.destructive.filter((m) => !confirmed.includes(m));
+    if (unconfirmed.length > 0)
+      fail("SF7006", "A destructive migration needs your confirmation.", unconfirmed);
+    const release: Release = {
+      digest: p.digest,
+      appId: p.appId,
+      version: p.version,
+      distribution: sealed.distribution,
+      sealedBy: sealed.sealedBy,
+      expiresAt: sealed.expiresAt,
+      migrations: p.migrations,
+      permissions: p.permissions,
+      bridges: p.bridges,
+      access: p.manifest.access ?? null,
+      resources: p.resources,
+      crons: p.crons,
+      receivedAt: now,
+      destructive: ruled.destructive,
+    };
+    // The first install of an app is approved when the admin installs it.
+    const added = s.current ? addedAccess(s.current, release) : [];
+    if (added.length > 0 && update.approval === undefined) {
+      if (s.pending)
+        this.#log(now, "superseded", s.pending.release.version, {
+          digest: s.pending.release.digest,
+        });
+      s.pending = {
+        release,
+        added,
+        confirmed,
+        ...(update.seq === undefined ? {} : { seq: update.seq }),
+      };
+      s.lastSeq = update.seq ?? s.lastSeq;
+      this.#log(now, "waiting-approval", release.version, { digest: release.digest, added });
+      return { kind: "waiting-approval", release, added };
+    }
+    const outcome = await this.#activate(release, now, update.approval);
+    s.lastSeq = update.seq ?? s.lastSeq;
+    return outcome;
+  }
+
+  /** An admin approves the version waiting for more access: it installs now. */
+  async approve(by: string, now: string): Promise<Outcome> {
+    const pending = this.state.pending ?? fail("SF7009", "No version is waiting for an approval.");
+    const outcome = await this.#activate(pending.release, now, by);
+    this.state.pending = null;
+    return outcome;
+  }
+
+  /** An admin refuses the version waiting for more access: it is dropped. */
+  decline(by: string, now: string): void {
+    const pending = this.state.pending ?? fail("SF7009", "No version is waiting for an approval.");
+    this.state.pending = null;
+    this.#log(now, "declined", pending.release.version, { by });
+  }
+
+  /**
+   * Goes back to a kept version (by version or digest). If it expects an older schema over a
+   * destructive migration, only `before-migration` goes, by restoring the point taken before the
+   * first migration it lacks (SF7008 otherwise).
+   */
+  async rollback(
+    to: string,
+    restore: "code-only" | "before-migration",
+    now: string,
+  ): Promise<Outcome> {
+    const s = this.state;
+    const current = s.current ?? fail("SF7009", "No version is live: nothing to roll back.");
+    const position = s.kept.findIndex((r) => r.version === to || r.digest === to);
+    const target =
+      s.kept[position] ?? fail("SF7009", `The server does not keep the version ${to}.`);
+    const prefix = s.applied.slice(0, target.migrations.length);
+    if (
+      prefix.length !== target.migrations.length ||
+      !prefix.every((m, i) => sameRef(m, target.migrations[i]!))
+    )
+      fail(
+        "SF7009",
+        `${target.version} expects migrations the live data never had: it cannot come back.`,
+      );
+    const lost = s.applied.slice(target.migrations.length);
+    const everyone = [current, ...s.kept];
+    const destructive = lost
+      .filter((m) => everyone.some((r) => r.destructive.includes(m.name)))
+      .map((m) => m.name);
+    const restoreWanted = restore === "before-migration" && lost.length > 0;
+    if (!restoreWanted && destructive.length > 0)
+      fail(
+        "SF7008",
+        `${target.version} cannot run on what a destructive migration left: going back needs the data from before it, and what was written since is lost. Ask again with restore before-migration.`,
+        destructive.map((m) => `undoes ${m}`),
+      );
+    let point: unknown;
+    if (restoreWanted) {
+      const first = lost[0]!.name;
+      const owner =
+        everyone.find((r) => r.restorePoint?.before === first) ??
+        fail("SF7009", `No restore point from before ${first} is kept.`);
+      point = owner.restorePoint?.point;
+    }
+    try {
+      if (restoreWanted) await this.runtime.restore(point);
+      await this.runtime.serve(target);
+    } catch (error) {
+      // The data may already be the older one: serve the version that matches it best.
+      await this.runtime.serve(restoreWanted ? target : current).catch(() => []);
+      this.#log(now, "rollback-failed", target.version, { error: String(error) });
+      return fail("SF7009", `${target.version} could not start.`, [String(error)]);
+    }
+    const live: Release = { ...target, liveSince: now };
+    if (restoreWanted) s.applied = target.migrations.map(({ name, digest }) => ({ name, digest }));
+    s.kept.splice(position, 1);
+    s.kept.unshift(current);
+    s.current = live;
+    this.#log(now, "rollback", live.version, { digest: live.digest, restored: restoreWanted });
+    return { kind: "live", release: live, migrated: [] };
+  }
+
+  async #activate(release: Release, now: string, approvedBy?: string): Promise<Outcome> {
+    const s = this.state;
+    const firstNew = release.migrations[s.applied.length];
+    const next: Release = { ...release };
+    if (firstNew) {
+      const point = await this.runtime.restorePoint();
+      next.restorePoint = { before: firstNew.name, takenAt: now, point };
+    }
+    let migrated: string[];
+    try {
+      migrated = await this.runtime.serve(next);
+    } catch (error) {
+      if (next.restorePoint) await this.runtime.restore(next.restorePoint.point);
+      if (s.current) await this.runtime.serve(s.current).catch(() => []);
+      this.#log(now, "failed", next.version, { digest: next.digest, error: String(error) });
+      return fail(
+        "SF7009",
+        `${next.version} failed to install; the previous version still serves.`,
+        [String(error)],
+      );
+    }
+    next.liveSince = now;
+    if (s.current) s.kept.unshift(s.current);
+    s.kept = s.kept.slice(0, KEPT_RELEASES - 1);
+    s.applied = next.migrations.map(({ name, digest }) => ({ name, digest }));
+    s.current = next;
+    if (s.pending?.release.digest === next.digest) s.pending = null;
+    this.#log(now, "live", next.version, { digest: next.digest, migrated, approvedBy });
+    return { kind: "live", release: next, migrated };
+  }
+}

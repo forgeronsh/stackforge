@@ -89,6 +89,10 @@ const CONTRACTS: &[(&str, RoundTrip)] = &[
         round_trip::<sf_contract::diagnostics::DiagnosticsReport>,
     ),
     (
+        "host-api-audit-checkpoint",
+        round_trip::<sf_contract::host_api_audit_checkpoint::AuditCheckpoint>,
+    ),
+    (
         "host-api-audit-event",
         round_trip::<sf_contract::host_api_audit_event::AuditEvent>,
     ),

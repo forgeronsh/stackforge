@@ -6,12 +6,12 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use sf_core::host::{Actor, TicketIssuer};
+use sf_core::host::TicketIssuer;
 use sf_host::{Clock, SignedTickets};
 use sf_supervisor::{AppProcess, Launch, Stream};
 use tokio::net::TcpListener;
@@ -20,6 +20,7 @@ use tokio::task::JoinHandle as Task;
 
 use crate::app;
 use crate::manifest::{self, AppBundle};
+use crate::people::DevPeople;
 
 /// What `stackforge dev` gives the Local Runtime.
 #[derive(Debug, Clone)]
@@ -36,6 +37,9 @@ pub struct DevConfig {
     pub js_runtime: PathBuf,
     /// The app's secrets, by name (from the project's local files).
     pub secrets: BTreeMap<String, String>,
+    /// `--as`: a person of `.stackforge/people.json` every request acts for; the local
+    /// developer, an admin, when `None`.
+    pub as_person: Option<String>,
 }
 
 /// The default port of the front door.
@@ -110,6 +114,8 @@ pub enum DevError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error(transparent)]
+    People(#[from] crate::people::PeopleError),
     #[error(transparent)]
     Host(#[from] sf_host::OpenError),
     #[error(transparent)]
@@ -279,6 +285,8 @@ struct Runtime {
     front: Task<()>,
     /// Counts the reloads: the pages open in the browser reload when it changes.
     reloads: tokio::sync::watch::Sender<u64>,
+    /// The `x-stackforge-actor` the front sends, recomputed at each session.
+    actor_header: Arc<RwLock<String>>,
     session: Option<Session>,
     exited: mpsc::UnboundedReceiver<String>,
     exited_tx: mpsc::UnboundedSender<String>,
@@ -288,6 +296,9 @@ impl Runtime {
     async fn boot(config: DevConfig, sink: Sink) -> Result<Self, DevError> {
         let paths = Paths::prepare(&config)?;
         let bundle = AppBundle::read(&config.bundle_dir)?;
+        let people = DevPeople::read(&config.project_root)?;
+        let (actor, header) = people.actor(config.as_person.as_deref(), &bundle.access)?;
+        let actor_header = Arc::new(RwLock::new(header));
         let tickets = Arc::new(
             SignedTickets::new(crate::LOCAL_HOST, bundle.id.clone(), Clock::System)
                 .map_err(DevError::Random)?,
@@ -309,7 +320,18 @@ impl Runtime {
             upstream: Arc::new(paths.app_socket.clone()),
             // Always the folder, even before a first page: a rebuild may add it.
             assets: Some(config.bundle_dir.join("assets")),
-            actor: Actor::User(crate::LOCAL_PERSON.into()),
+            actor,
+            gate: None,
+            actor_header: Some({
+                let header = Arc::clone(&actor_header);
+                Box::new(move || {
+                    Some(
+                        header
+                            .read()
+                            .map_or_else(|e| e.into_inner().clone(), |h| h.clone()),
+                    )
+                })
+            }),
             tickets: Arc::clone(&tickets) as Arc<dyn TicketIssuer>,
             on_served: Box::new(move |s| {
                 front_sink(DevEvent::Served {
@@ -333,6 +355,7 @@ impl Runtime {
             url,
             front,
             reloads,
+            actor_header,
             session: None,
             exited,
             exited_tx,
@@ -397,9 +420,15 @@ impl Runtime {
 
     async fn start_session(&mut self, bundle: AppBundle) -> Result<(), DevError> {
         let crons = bundle.crons.clone();
+        // people.json and the app's levels may have changed since the last session.
+        let people = DevPeople::read(&self.config.project_root)?;
+        let (_, header) = people.actor(self.config.as_person.as_deref(), &bundle.access)?;
+        match self.actor_header.write() {
+            Ok(mut current) => *current = header,
+            Err(poisoned) => *poisoned.into_inner() = header,
+        }
         let opened = app::open_host(
-            &bundle,
-            &self.config.secrets,
+            bundle.setup(&self.config.secrets, people.people()),
             &self.paths.data,
             &self.paths.host_socket,
             &self.tickets,

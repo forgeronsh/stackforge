@@ -24,10 +24,10 @@ export const cycleProgress = query(
       capacity: z.number().nullable(),
     }),
   },
-  async ({ cycleId }, { tracker, snapshots, db, authorize }) => {
+  async ({ cycleId }, { tracker, progress, snapshots, db, authorize }) => {
     const cycle: CycleRow = await tracker.planning().cycle(cycleId);
     authorize("team.read", await tracker.teams().team(cycle.teamId));
-    const now = await tracker.measure(cycle);
+    const now = await progress.measure(cycle);
     const days: CycleSnapshotRow[] = (await snapshots.list({ where: { cycleId } })).sort(
       (a: CycleSnapshotRow, b: CycleSnapshotRow) => a.day.localeCompare(b.day),
     );

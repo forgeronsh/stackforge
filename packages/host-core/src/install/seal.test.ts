@@ -1,0 +1,72 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+import { TrustRootSchema, type TrustEnvelope } from "@stackforge/contracts/trust";
+import { describe, expect, it } from "vitest";
+
+import { verifySeals } from "./seal.ts";
+
+interface Case {
+  name: string;
+  digest: string;
+  signature: unknown;
+  asks: { appId: string; version: string; permissions: string[] };
+  clearances: TrustEnvelope[];
+  policy: { root: unknown; revoked: string[]; organization: string; developerMode: boolean };
+  now: string;
+  expected: { ok: unknown } | { refused: string };
+}
+
+const file = JSON.parse(
+  readFileSync(
+    fileURLToPath(new URL("../../../../fixtures/install/seal-parity.json", import.meta.url)),
+    "utf8",
+  ),
+) as { cases: Case[] };
+
+describe("seal checks at install, the same as sf-install", () => {
+  it.each(file.cases.map((c) => [c.name, c] as const))("%s", async (_, c) => {
+    const checked = await verifySeals(
+      c.digest,
+      c.signature === null ? null : new TextEncoder().encode(JSON.stringify(c.signature)),
+      c.asks,
+      c.clearances,
+      {
+        root: TrustRootSchema.parse(c.policy.root),
+        revoked: new Set(c.policy.revoked),
+        organization: c.policy.organization,
+        developerMode: c.policy.developerMode,
+      },
+      c.now,
+    );
+    expect(
+      checked.ok
+        ? {
+            ok: {
+              distribution: checked.distribution,
+              sealedBy: checked.sealedBy,
+              expiresAt: checked.expiresAt,
+            },
+          }
+        : { refused: checked.code },
+    ).toEqual(c.expected);
+  });
+
+  it("refuses bytes that are not a signature envelope", async () => {
+    const c = file.cases[0]!;
+    const checked = await verifySeals(
+      c.digest,
+      new TextEncoder().encode("{"),
+      c.asks,
+      [],
+      {
+        root: TrustRootSchema.parse(c.policy.root),
+        revoked: new Set(),
+        organization: c.policy.organization,
+        developerMode: false,
+      },
+      c.now,
+    );
+    expect(checked).toMatchObject({ ok: false, code: "SF6003" });
+  });
+});

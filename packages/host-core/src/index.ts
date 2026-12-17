@@ -49,6 +49,17 @@ export {
 } from "./access/app.ts";
 export { isId, ulid } from "./access/ids.ts";
 export {
+  ALL,
+  BUILT_IN_TEAMS,
+  PLATFORM_PERMISSIONS,
+  expandPlatform,
+  minimalPlatform,
+  missingToGrant,
+  platformPermissionsOf,
+  type BuiltInTeam,
+  type PlatformPermission,
+} from "./access/platform.ts";
+export {
   DEFAULT_SESSION_POLICY,
   appSessionExpiry,
   checkSession,

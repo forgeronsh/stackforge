@@ -7,7 +7,7 @@ export const updateTeam = action(
   {
     name: "teams.update",
     description:
-      "Change a team: name, key, description, colour, privacy, lead, default status or settings (triage, cycles, estimates, auto close and archive). Settings merge with the current ones.",
+      "Change a team: name, key, description, colour, privacy, lead, default status or settings (triage, cycles, estimates, SLA rules, auto close and archive). Settings merge with the current ones.",
     access: "write",
     input: TeamFields.partial().extend({
       teamId: z.string(),
@@ -19,6 +19,7 @@ export const updateTeam = action(
           triage: z.object({ enabled: z.boolean() }).partial().optional(),
           cycles: TeamSettings.shape.cycles.unwrap().partial().optional(),
           estimates: TeamSettings.shape.estimates.unwrap().partial().optional(),
+          sla: TeamSettings.shape.sla.unwrap().partial().optional(),
           autoCloseMonths: TeamSettings.shape.autoCloseMonths.optional(),
           autoArchiveMonths: TeamSettings.shape.autoArchiveMonths.optional(),
         })

@@ -1,0 +1,743 @@
+//! The sign-in of members on a server (P2-13, C10). The server is the Organization's own
+//! identity provider: people, teams and sessions live in its `members.sqlite` (sf-members).
+//!
+//! - `sign-in.<domain>` is the only place a person signs in: a code by mail, or an invitation's
+//!   link. It keeps the Organization session in its own cookie (`__Host-sf_org`).
+//! - Each app has its own cookie (`__Host-sf_session`), host-only, set by a handshake: an app
+//!   sends a person without a session to `sign-in.<domain>`, which sends them back to
+//!   `/_sf/session?code=` with a one-time code of 30 seconds. Signing in once opens every app.
+//! - The front door checks the cookie before anything of the app answers, gives the request the
+//!   person's actor and levels, and never forwards the cookie.
+//!
+//! Mail stays in the server's `outbox/` as `.eml` until a mail provider is wired (P2-18), as
+//! the mails of apps do. Passkeys and company sign-in come later.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use axum::body::Body;
+use axum::extract::Request;
+use axum::http::{HeaderValue, Method, Response, StatusCode, header};
+use axum::response::IntoResponse;
+use http_body_util::BodyExt;
+use serde_json::json;
+use sf_core::access::{AppAccess, Method as ProofMethod, SessionPolicy};
+use sf_core::host::Actor;
+use sf_front::{Admission, BoxFuture, Gate, SESSION_COOKIE, Site, cookie};
+use sf_host::{CapturedMail, Directory, Mailbox, Person, PersonKind};
+use sf_members::{MemberError, Members};
+
+use crate::people::ascii_json;
+
+/// The label of the sign-in site: `sign-in.<domain>`.
+pub const SIGN_IN_LABEL: &str = "sign-in";
+/// The cookie of the Organization session, on the sign-in site only.
+pub const ORG_COOKIE: &str = "__Host-sf_org";
+/// The paths an app's front answers itself.
+pub const SESSION_PATH: &str = "/_sf/session";
+pub const SIGN_OUT_PATH: &str = "/_sf/sign-out";
+/// The largest form the sign-in site reads.
+const FORM_BYTES: usize = 16 * 1024;
+
+/// How members sign in to a server.
+#[derive(Debug, Clone)]
+pub struct SignInConfig {
+    /// `https` in production. Browsers keep `__Host-` cookies over `http` only on `localhost`.
+    pub scheme: String,
+    /// The port in the addresses the server writes (links in mails, redirects); `None` uses the
+    /// port it listens on, none when that is the scheme's own.
+    pub port: Option<u16>,
+    pub policy: SessionPolicy,
+    /// The name mails and pages show.
+    pub org_name: String,
+}
+
+impl Default for SignInConfig {
+    fn default() -> Self {
+        Self {
+            scheme: "https".to_owned(),
+            port: None,
+            policy: SessionPolicy::default(),
+            org_name: "Organization".to_owned(),
+        }
+    }
+}
+
+/// A mail the sign-in sent, for the server's logs.
+#[derive(Debug, Clone)]
+pub struct SentMail {
+    pub to: String,
+    pub subject: String,
+    pub path: Option<PathBuf>,
+}
+
+/// Why the members store could not open.
+#[derive(Debug, thiserror::Error)]
+pub enum SignInError {
+    #[error(transparent)]
+    Members(#[from] MemberError),
+    #[error("the server has no base domain: sign-in needs one (sign-in.<domain>)")]
+    NoDomain,
+}
+
+/// The members of the Organization and how they sign in: one per server.
+pub struct Org {
+    members: Mutex<Members>,
+    config: SignInConfig,
+    domain: String,
+    /// `:port` or empty, known once the server listens.
+    port: OnceLock<String>,
+    /// The access of each app: given at boot, or by an installed version when it starts.
+    apps: RwLock<BTreeMap<String, AppAccess>>,
+    outbox: PathBuf,
+    on_mail: Box<dyn Fn(SentMail) + Send + Sync>,
+}
+
+/// Seconds since the epoch.
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+impl Org {
+    /// Opens `<state>/members.sqlite`; each app gets its default grants on its first install.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn open(
+        state_dir: &Path,
+        domain: &str,
+        config: SignInConfig,
+        apps: BTreeMap<String, AppAccess>,
+        on_mail: impl Fn(SentMail) + Send + Sync + 'static,
+    ) -> Result<Self, SignInError> {
+        let members = Members::file(&state_dir.join("members.sqlite"), config.policy)?;
+        for (name, access) in &apps {
+            members.install_app(name, access)?;
+        }
+        Ok(Self {
+            members: Mutex::new(members),
+            config,
+            domain: domain.trim_end_matches('.').to_ascii_lowercase(),
+            port: OnceLock::new(),
+            apps: RwLock::new(apps),
+            outbox: state_dir.join("outbox"),
+            on_mail: Box::new(on_mail),
+        })
+    }
+
+    /// The access an app's running version declares: its default grants on its first install.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn register_app(&self, name: &str, access: AppAccess) -> Result<(), MemberError> {
+        self.members().install_app(name, &access)?;
+        self.apps
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(name.to_owned(), access);
+        Ok(())
+    }
+
+    fn access(&self, app: &str) -> Option<AppAccess> {
+        self.apps
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(app)
+            .cloned()
+    }
+
+    /// The port the server listens on, for the addresses it writes.
+    pub fn listening_on(&self, port: u16) {
+        let port = self.config.port.unwrap_or(port);
+        let default = matches!(
+            (self.config.scheme.as_str(), port),
+            ("https", 443) | ("http", 80)
+        );
+        let _set = self.port.set(if default {
+            String::new()
+        } else {
+            format!(":{port}")
+        });
+    }
+
+    /// The members store. A poisoned lock still holds a consistent store: SQLite commits
+    /// each statement.
+    pub fn members(&self) -> MutexGuard<'_, Members> {
+        self.members.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `scheme://<label>.<domain>[:port]`.
+    #[must_use]
+    pub fn origin(&self, label: &str) -> String {
+        format!(
+            "{}://{label}.{}{}",
+            self.config.scheme,
+            self.domain,
+            self.port.get().map_or("", String::as_str)
+        )
+    }
+
+    /// Invites an address into teams: mails the link, and returns it.
+    ///
+    /// # Errors
+    /// When the address is already a person's, a team is unknown, or the store fails.
+    pub fn invite(
+        &self,
+        email: &str,
+        teams: &[&str],
+        invited_by: Option<&str>,
+    ) -> Result<String, MemberError> {
+        let (_id, token) = self.members().invite(email, teams, invited_by, now())?;
+        let link = format!("{}/invite?token={token}", self.origin(SIGN_IN_LABEL));
+        let org = &self.config.org_name;
+        self.mail(
+            email,
+            &format!("You are invited to {org}"),
+            &format!(
+                "You are invited to join {org}.\n\nOpen this link within 7 days to accept:\n{link}\n\nIf you did not expect this invitation, ignore this mail.\n"
+            ),
+        );
+        Ok(link)
+    }
+
+    /// The directory as apps read it (`people.*`, `teams.list`, mail to `{ person }`).
+    #[must_use]
+    pub fn directory(&self) -> Directory {
+        let members = self.members();
+        let mut directory = Directory::default();
+        if let Ok(teams) = members.teams() {
+            directory.teams = teams.into_iter().collect();
+        }
+        if let Ok(people) = members.people() {
+            for p in people {
+                let person = Person {
+                    mailbox: Mailbox {
+                        email: p.email,
+                        name: p.name,
+                    },
+                    kind: PersonKind::parse(&p.kind).unwrap_or(PersonKind::Member),
+                    teams: p.teams,
+                    locale: p.locale,
+                    time_zone: p.time_zone,
+                    disabled: p.disabled,
+                };
+                directory.people.insert(p.id, person);
+            }
+        }
+        directory
+    }
+
+    fn mail(&self, to: &str, subject: &str, text: &str) {
+        let mut id = [0_u8; 8];
+        let _filled = getrandom::fill(&mut id).is_ok();
+        let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
+        let mut mail = CapturedMail {
+            message_id: format!("eml_sign_in_{hex}"),
+            at: now().to_string(),
+            from: Mailbox {
+                email: format!("no-reply@{}", self.domain),
+                name: Some(self.config.org_name.clone()),
+            },
+            to: vec![Mailbox {
+                email: to.to_owned(),
+                name: None,
+            }],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            reply_to: None,
+            subject: subject.to_owned(),
+            text: Some(text.to_owned()),
+            html: None,
+            attachments: Vec::new(),
+            tag: Some("sign-in".to_owned()),
+            request_id: None,
+            actor: Actor::None,
+            path: None,
+        };
+        let path = self.outbox.join(format!("{}.eml", mail.message_id));
+        if std::fs::create_dir_all(&self.outbox).is_ok()
+            && std::fs::write(&path, mail.to_eml()).is_ok()
+        {
+            mail.path = Some(path);
+        }
+        (self.on_mail)(SentMail {
+            to: to.to_owned(),
+            subject: subject.to_owned(),
+            path: mail.path,
+        });
+    }
+
+    /// The `x-stackforge-actor` of a person in an app.
+    fn actor_header(&self, person: &str, app: &str, assurance: &serde_json::Value) -> String {
+        let access = self.access(app);
+        let members = self.members();
+        let row = members.person(person).ok().flatten();
+        let levels = access
+            .and_then(|access| members.levels(person, app, &access).ok())
+            .unwrap_or_default();
+        let header = json!({
+            "kind": "user",
+            "id": person,
+            "name": row.as_ref().and_then(|r| r.name.clone()).unwrap_or_else(|| person.to_owned()),
+            "teams": row.as_ref().map(|r| r.teams.clone()).unwrap_or_default(),
+            "locale": row.as_ref().and_then(|r| r.locale.clone()),
+            "time_zone": row.as_ref().and_then(|r| r.time_zone.clone()),
+            "levels": levels,
+            "assurance": assurance,
+        });
+        ascii_json(&header)
+    }
+
+    /// Sends the browser to an app with a one-time code, from a valid Organization session.
+    fn handshake(&self, org_token: &str, app: &str, back: &str) -> Option<Response<Body>> {
+        // An app the server does not run gets no code.
+        self.access(app)?;
+        let code = self.members().handshake_code(org_token, app, now()).ok()?;
+        Some(redirect(
+            &format!(
+                "{}{SESSION_PATH}?code={code}&return={}",
+                self.origin(app),
+                encode(back)
+            ),
+            None,
+        ))
+    }
+}
+
+/// The gate of one app.
+pub struct AppGate {
+    pub app: String,
+    pub org: Arc<Org>,
+}
+
+impl Gate for AppGate {
+    fn admit(&self, request: &Request) -> Admission {
+        let org = &self.org;
+        let path = request.uri().path();
+        let query = parse_form(request.uri().query().unwrap_or(""));
+        if path == SESSION_PATH {
+            let code = query.get("code").map_or("", String::as_str);
+            let back = safe_return(query.get("return").map(String::as_str));
+            return Admission::Answer(match org.members().exchange_code(code, &self.app, now()) {
+                Ok(session) => {
+                    let age = session.expires.saturating_sub(now()).max(0);
+                    redirect(
+                        &back,
+                        Some(&session_cookie(SESSION_COOKIE, &session.token, age)),
+                    )
+                }
+                Err(_) => page(
+                    StatusCode::BAD_REQUEST,
+                    "Sign-in link expired",
+                    &format!(
+                        "<p>This link has expired. <a href=\"{}\">Open the app again</a>.</p>",
+                        escape(&back)
+                    ),
+                ),
+            });
+        }
+        let token = cookie(request.headers(), SESSION_COOKIE);
+        let session = token
+            .as_deref()
+            .and_then(|t| org.members().app_session(t, &self.app, now()).ok());
+        if path == SIGN_OUT_PATH {
+            if let Some(info) = &session {
+                let _revoked = org.members().revoke_session(&info.session);
+            }
+            return Admission::Answer(redirect(
+                &format!("{}/signed-out", org.origin(SIGN_IN_LABEL)),
+                Some(&session_cookie(SESSION_COOKIE, "", 0)),
+            ));
+        }
+        match session {
+            Some(info) => {
+                let assurance = json!({
+                    "method": info.assurance.method.as_str(),
+                    "at": info.assurance.at,
+                });
+                let header = org.actor_header(&info.person, &self.app, &assurance);
+                Admission::Pass {
+                    actor: Actor::User(info.person),
+                    header: Some(header),
+                }
+            }
+            None if request.method() == Method::GET || request.method() == Method::HEAD => {
+                let back = request
+                    .uri()
+                    .path_and_query()
+                    .map_or("/", |p| p.as_str())
+                    .to_owned();
+                Admission::Answer(redirect(
+                    &format!(
+                        "{}/?app={}&return={}",
+                        org.origin(SIGN_IN_LABEL),
+                        encode(&self.app),
+                        encode(&back)
+                    ),
+                    None,
+                ))
+            }
+            None => Admission::Answer(page(
+                StatusCode::UNAUTHORIZED,
+                "Signed out",
+                "<p>Your session has ended: sign in again.</p>",
+            )),
+        }
+    }
+}
+
+/// The sign-in site.
+pub struct SignInSite(pub Arc<Org>);
+
+impl Site for SignInSite {
+    fn answer(&self, request: Request) -> BoxFuture<'_, Response<Body>> {
+        Box::pin(async move { self.serve(request).await })
+    }
+}
+
+impl SignInSite {
+    async fn serve(&self, request: Request) -> Response<Body> {
+        let org = &self.0;
+        let method = request.method().clone();
+        let path = request.uri().path().to_owned();
+        let query = parse_form(request.uri().query().unwrap_or(""));
+        let org_token = cookie(request.headers(), ORG_COOKIE);
+        let form = if method == Method::POST {
+            match read_form(request).await {
+                Some(form) => form,
+                None => return page(StatusCode::PAYLOAD_TOO_LARGE, "Too large", ""),
+            }
+        } else {
+            BTreeMap::new()
+        };
+        let field = |name: &str| {
+            form.get(name)
+                .or_else(|| query.get(name))
+                .map_or("", String::as_str)
+                .to_owned()
+        };
+        let app = field("app");
+        let back = safe_return(Some(&field("return")));
+        let signed_in = org_token
+            .as_deref()
+            .filter(|t| org.members().session(t, now()).is_ok());
+        match (method, path.as_str()) {
+            (Method::GET, "/") => {
+                if let Some(token) = signed_in {
+                    return org.handshake(token, &app, &back).unwrap_or_else(|| {
+                        page(StatusCode::OK, "Signed in", "<p>You are signed in.</p>")
+                    });
+                }
+                email_form(org, &app, &back, None)
+            }
+            (Method::POST, "/code") => {
+                let email = field("email");
+                let code = org.members().sign_in_code(&email, now());
+                if let Ok(Some(code)) = code {
+                    org.mail(
+                        &email,
+                        &format!("Your sign-in code for {}", org.config.org_name),
+                        &format!(
+                            "Your sign-in code: {code}\n\nIt works once, for 10 minutes. If you did not ask for it, ignore this mail.\n"
+                        ),
+                    );
+                }
+                // The same page whether the address is someone's or not.
+                code_form(&email, &app, &back, None)
+            }
+            (Method::POST, "/verify") => {
+                let email = field("email");
+                let checked = org
+                    .members()
+                    .check_sign_in_code(&email, &field("code"), now());
+                match checked {
+                    Ok(person) => self.signed_in(&person, &app, &back),
+                    Err(MemberError::Code(_)) => code_form(
+                        &email,
+                        &app,
+                        &back,
+                        Some("This code is not valid. Check the last mail, or ask for a new code."),
+                    ),
+                    Err(_) => error_page(),
+                }
+            }
+            (Method::GET, "/invite") => invite_form(&field("token"), None),
+            (Method::POST, "/invite") => {
+                let token = field("token");
+                let name = field("name");
+                let name = name.trim();
+                let accepted = org.members().accept_invitation(
+                    &token,
+                    &field("email"),
+                    (!name.is_empty()).then_some(name),
+                    now(),
+                );
+                match accepted {
+                    Ok(person) => self.signed_in(&person, &app, &back),
+                    Err(MemberError::Invitation(_) | MemberError::InvitationUnknown) => {
+                        invite_form(
+                            &token,
+                            Some(
+                                "This invitation cannot be accepted: it has expired, was used, or was sent to another address.",
+                            ),
+                        )
+                    }
+                    Err(MemberError::EmailTaken(_)) => email_form(
+                        org,
+                        &app,
+                        &back,
+                        Some("This address already has an account: sign in."),
+                    ),
+                    Err(_) => error_page(),
+                }
+            }
+            (Method::POST, "/sign-out") => {
+                if let Some(info) = signed_in.and_then(|t| org.members().session(t, now()).ok()) {
+                    let _revoked = org.members().revoke_session(&info.session);
+                }
+                redirect("/signed-out", Some(&session_cookie(ORG_COOKIE, "", 0)))
+            }
+            (Method::GET, "/signed-out") => page(
+                StatusCode::OK,
+                "Signed out",
+                "<p>You are signed out of every app.</p><p><a href=\"/\">Sign in again</a></p>",
+            ),
+            _ => page(StatusCode::NOT_FOUND, "Not found", ""),
+        }
+    }
+
+    /// Starts the Organization session, sets its cookie, and goes on to the app.
+    fn signed_in(&self, person: &str, app: &str, back: &str) -> Response<Body> {
+        let org = &self.0;
+        let Ok((_id, token)) = org
+            .members()
+            .start_session(person, ProofMethod::EmailCode, now())
+        else {
+            return error_page();
+        };
+        let cookie = session_cookie(ORG_COOKIE, &token, org.config.policy.idle);
+        let mut response = org
+            .handshake(&token, app, back)
+            .unwrap_or_else(|| page(StatusCode::OK, "Signed in", "<p>You are signed in.</p>"));
+        if let Ok(value) = HeaderValue::from_str(&cookie) {
+            response.headers_mut().append(header::SET_COOKIE, value);
+        }
+        response
+    }
+}
+
+fn session_cookie(name: &str, value: &str, max_age: i64) -> String {
+    format!("{name}={value}; Path=/; Max-Age={max_age}; HttpOnly; Secure; SameSite=Lax")
+}
+
+/// A path of the same site to go back to: anything else goes to `/`.
+fn safe_return(back: Option<&str>) -> String {
+    match back {
+        Some(b) if b.starts_with('/') && !b.starts_with("//") && !b.contains('\\') => b.to_owned(),
+        _ => "/".to_owned(),
+    }
+}
+
+fn redirect(to: &str, cookie: Option<&str>) -> Response<Body> {
+    let mut response =
+        (StatusCode::SEE_OTHER, [(header::CACHE_CONTROL, "no-store")]).into_response();
+    if let Ok(location) = HeaderValue::from_str(to) {
+        response.headers_mut().insert(header::LOCATION, location);
+    }
+    if let Some(value) = cookie.and_then(|c| HeaderValue::from_str(c).ok()) {
+        response.headers_mut().append(header::SET_COOKIE, value);
+    }
+    response
+}
+
+fn page(status: StatusCode, title: &str, body: &str) -> Response<Body> {
+    let html = format!(
+        "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><meta name=\"referrer\" content=\"no-referrer\"><title>{}</title></head><body><main><h1>{}</h1>{body}</main></body></html>",
+        escape(title),
+        escape(title)
+    );
+    (
+        status,
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_FRAME_OPTIONS, "DENY"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; form-action 'self'; frame-ancestors 'none'",
+            ),
+        ],
+        html,
+    )
+        .into_response()
+}
+
+fn error_page() -> Response<Body> {
+    page(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Something went wrong",
+        "<p>Try again in a moment.</p>",
+    )
+}
+
+fn hidden(app: &str, back: &str) -> String {
+    format!(
+        "<input type=\"hidden\" name=\"app\" value=\"{}\"><input type=\"hidden\" name=\"return\" value=\"{}\">",
+        escape(app),
+        escape(back)
+    )
+}
+
+fn notice(message: Option<&str>) -> String {
+    message.map_or_else(String::new, |m| {
+        format!("<p role=\"alert\">{}</p>", escape(m))
+    })
+}
+
+fn email_form(org: &Org, app: &str, back: &str, message: Option<&str>) -> Response<Body> {
+    page(
+        StatusCode::OK,
+        &format!("Sign in to {}", org.config.org_name),
+        &format!(
+            "{}<form method=\"post\" action=\"/code\"><label>Work email <input type=\"email\" name=\"email\" autocomplete=\"username\" required autofocus></label>{}<button>Send me a code</button></form>",
+            notice(message),
+            hidden(app, back)
+        ),
+    )
+}
+
+fn code_form(email: &str, app: &str, back: &str, message: Option<&str>) -> Response<Body> {
+    page(
+        StatusCode::OK,
+        "Check your mail",
+        &format!(
+            "{}<p>If {} has an account, a code is on its way.</p><form method=\"post\" action=\"/verify\"><input type=\"hidden\" name=\"email\" value=\"{}\"><label>Code <input name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" pattern=\"[0-9]{{6}}\" required autofocus></label>{}<button>Sign in</button></form>",
+            notice(message),
+            escape(email),
+            escape(email),
+            hidden(app, back)
+        ),
+    )
+}
+
+fn invite_form(token: &str, message: Option<&str>) -> Response<Body> {
+    page(
+        StatusCode::OK,
+        "Accept the invitation",
+        &format!(
+            "{}<form method=\"post\" action=\"/invite\"><input type=\"hidden\" name=\"token\" value=\"{}\"><label>The address this invitation was sent to <input type=\"email\" name=\"email\" required autofocus></label><label>Your name <input name=\"name\" autocomplete=\"name\"></label><button>Join</button></form>",
+            notice(message),
+            escape(token)
+        ),
+    )
+}
+
+/// HTML text and attribute values.
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Percent-encodes a query value.
+fn encode(text: &str) -> String {
+    let mut out = String::new();
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'/') {
+            out.push(char::from(b));
+        } else {
+            let _written = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+/// `application/x-www-form-urlencoded`, the form of queries and of HTML forms.
+fn parse_form(text: &str) -> BTreeMap<String, String> {
+    text.split('&')
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+            (decode(k), decode(v))
+        })
+        .collect()
+}
+
+fn decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while let Some(&b) = bytes.get(i) {
+        match b {
+            b'+' => out.push(b' '),
+            b'%' => {
+                let hex = bytes
+                    .get(i + 1..i + 3)
+                    .and_then(|h| std::str::from_utf8(h).ok())
+                    .and_then(|h| u8::from_str_radix(h, 16).ok());
+                if let Some(value) = hex {
+                    out.push(value);
+                    i += 2;
+                } else {
+                    out.push(b'%');
+                }
+            }
+            _ => out.push(b),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+async fn read_form(request: Request) -> Option<BTreeMap<String, String>> {
+    let limited = http_body_util::Limited::new(request.into_body(), FORM_BYTES);
+    let bytes = limited.collect().await.ok()?.to_bytes();
+    Some(parse_form(std::str::from_utf8(&bytes).ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forms_decode_and_values_encode() {
+        let form = parse_form("email=ada%40b.c&name=Ada+L%C3%A9a&return=%2Fx%3Fa%3D1&bad=%zz");
+        assert_eq!(form["email"], "ada@b.c");
+        assert_eq!(form["name"], "Ada Léa");
+        assert_eq!(form["return"], "/x?a=1");
+        assert_eq!(form["bad"], "%zz");
+        assert_eq!(decode(&encode("/x?a=1&b=é")), "/x?a=1&b=é");
+    }
+
+    #[test]
+    fn only_paths_of_the_same_site_are_returned_to() {
+        assert_eq!(safe_return(Some("/tasks/1?x=2")), "/tasks/1?x=2");
+        assert_eq!(safe_return(Some("//evil.example")), "/");
+        assert_eq!(safe_return(Some("https://evil.example")), "/");
+        assert_eq!(safe_return(Some("/\\evil.example")), "/");
+        assert_eq!(safe_return(None), "/");
+    }
+
+    #[test]
+    fn escapes_what_a_page_echoes() {
+        assert_eq!(
+            escape("<a href=\"x\">'&"),
+            "&lt;a href=&quot;x&quot;&gt;&#39;&amp;"
+        );
+    }
+}

@@ -4,6 +4,7 @@
 //! the Static Analyser (sf-analyze), the build worker (sf-worker), the bundle (sf-bundle) and the
 //! Local Runtime (sf-serve).
 
+mod audit;
 mod build;
 mod cli;
 mod codes;
@@ -21,7 +22,7 @@ use clap::Parser;
 use sf_core::exit::Exit;
 use sf_term::{Mode, Term};
 
-use crate::cli::{Cli, Command};
+use crate::cli::{AuditCommand, Cli, Command};
 use crate::failure::Failure;
 
 fn main() -> ExitCode {
@@ -35,6 +36,8 @@ fn main() -> ExitCode {
         Command::Create(args) => create::run(&term, &args, cli.yes),
         Command::Dev(args) => dev::run(&term, &args, cli.verbose),
         Command::Build(args) => build::run(&term, &args),
+        Command::Audit(AuditCommand::Export(args)) => audit::export(&term, &args),
+        Command::Audit(AuditCommand::Verify(args)) => audit::verify(&term, &args),
     };
     let exit = match result {
         Ok(exit) => exit,
