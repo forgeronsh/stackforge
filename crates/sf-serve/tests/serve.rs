@@ -269,7 +269,10 @@ fn the_watchdog_kills_a_blocked_app() {
     // The request that blocks the app fails once the watchdog kills it.
     let (status, _) = request(&url, "notes.acme.test", "GET", "/block", None);
     assert!(status == 0 || status >= 500, "{status}");
-    assert_eq!(stopped(&events, "notes", &StopReason::Watchdog), 1);
+    // The connection drops as the process dies, a moment before the stop is told.
+    eventually("the watchdog's kill", || {
+        stopped(&events, "notes", &StopReason::Watchdog) == 1
+    });
 
     // The other app was not touched, and the blocked one comes back on the next request.
     assert_eq!(handle.metrics()[1].slot.starts, 1);
