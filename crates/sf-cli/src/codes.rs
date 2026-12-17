@@ -25,6 +25,14 @@ pub const NO_PACKAGES: &str = "SF0010";
 pub const IO: &str = "SF0011";
 /// The Local Runtime could not start.
 pub const RUNTIME_FAILED: &str = "SF0012";
+/// This computer is not signed in to Forgeron Cloud.
+pub const NOT_SIGNED_IN: &str = "SF0013";
+/// Forgeron Cloud cannot be reached.
+pub const CLOUD_UNREACHABLE: &str = "SF0014";
+/// Forgeron Cloud refused to sign this computer in, or to renew its Identity.
+pub const CLOUD_REFUSED: &str = "SF0015";
+/// No Forgeron Cloud address is set.
+pub const NO_CLOUD_ADDRESS: &str = "SF0016";
 /// The written bundle does not match its bundle.json (the build worker's code too).
 pub const BUNDLE_MISMATCH: &str = "SF2003";
 /// A definition read in the code was not found when the app ran (D4 comparison).
@@ -68,6 +76,16 @@ pub const TITLES: &[(&str, &str)] = &[
     ),
     (IO, "A file cannot be read or written"),
     (RUNTIME_FAILED, "The Local Runtime could not start"),
+    (
+        NOT_SIGNED_IN,
+        "This computer is not signed in to Forgeron Cloud",
+    ),
+    (CLOUD_UNREACHABLE, "Forgeron Cloud cannot be reached"),
+    (
+        CLOUD_REFUSED,
+        "Forgeron Cloud refused to sign this computer in or to renew its Identity",
+    ),
+    (NO_CLOUD_ADDRESS, "No Forgeron Cloud address is set"),
     (
         BUNDLE_MISMATCH,
         "The written bundle does not match its bundle.json",

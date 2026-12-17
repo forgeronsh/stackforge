@@ -11,6 +11,7 @@ mod codes;
 mod create;
 mod dev;
 mod failure;
+mod identity;
 mod pipeline;
 mod project;
 mod runtime;
@@ -38,6 +39,9 @@ fn main() -> ExitCode {
         Command::Build(args) => build::run(&term, &args),
         Command::Audit(AuditCommand::Export(args)) => audit::export(&term, &args),
         Command::Audit(AuditCommand::Verify(args)) => audit::verify(&term, &args),
+        Command::Login(args) => identity::login(&term, &args),
+        Command::Whoami => identity::whoami(&term),
+        Command::Logout => identity::logout(&term),
     };
     let exit = match result {
         Ok(exit) => exit,

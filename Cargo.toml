@@ -26,9 +26,11 @@ sf-front = { path = "crates/sf-front" }
 sf-ai = { path = "crates/sf-ai" }
 sf-migrate = { path = "crates/sf-migrate" }
 sf-install = { path = "crates/sf-install" }
+sf-identity = { path = "crates/sf-identity" }
 sf-serve = { path = "crates/sf-serve" }
 sf-cli = { path = "crates/sf-cli" }
 # External crates.
+apple-native-keyring-store = { version = "=1.0.3", default-features = false, features = ["keychain"] }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio", "json"] }
 base64 = "=0.23.1"
 blake3 = "=1.8.9"
@@ -45,6 +47,7 @@ http-body-util = "=0.1.5"
 hyper = { version = "=1.13.1", features = ["client", "http1"] }
 hyper-util = { version = "=0.1.22", features = ["client-legacy", "http1", "tokio"] }
 jiff = "=1.1.1"
+keyring-core = "=1.1.0"
 json-serde = "=1.1.1"
 notify = "=9.0.0"
 notify-debouncer-full = "=0.8.0"
@@ -58,6 +61,11 @@ oxc_syntax = "=0.163.0"
 jsonschema = { version = "=0.66.1", default-features = false }
 md-5 = "=0.11.0"
 regress = "=0.12.0"
+# TLS for the CLI's calls to Forgeron Cloud: rustls with ring (Apache-2.0 AND ISC), the
+# system's roots read by rustls-native-certs (not webpki-roots nor rustls-platform-verifier,
+# which bring in the CA list under CDLA-Permissive-2.0).
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "=0.8.5"
 rusqlite = { version = "=0.44.0", features = ["bundled", "hooks"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
@@ -65,6 +73,8 @@ sha2 = "=0.11.3"
 tempfile = "=3.27.0"
 thiserror = "=2.0.21"
 tokio = { version = "=1.54.2", features = ["rt-multi-thread", "net", "io-util", "process", "sync", "time", "macros", "fs"] }
+ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider", "json"] }
+windows-native-keyring-store = "=1.1.0"
 zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]

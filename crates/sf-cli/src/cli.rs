@@ -51,6 +51,19 @@ pub enum Command {
     /// Export the audit log, or check an export offline
     #[command(subcommand)]
     Audit(AuditCommand),
+    /// Sign this computer in to your Forgeron Cloud account
+    Login(LoginArgs),
+    /// Show the Identity of this computer, renewed when it is due
+    Whoami,
+    /// Sign this computer out: its key is forgotten
+    Logout,
+}
+
+#[derive(Debug, Args)]
+pub struct LoginArgs {
+    /// The name this computer gets in your account (default: its host name)
+    #[arg(long)]
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
