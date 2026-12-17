@@ -33,6 +33,9 @@ use sf_core::host::{Actor, TicketIssuer};
 /// The headers the front sets on a forwarded request. A client's own are removed.
 pub const TICKET_HEADER: &str = "x-stackforge-ticket";
 pub const REQUEST_ID_HEADER: &str = "x-stackforge-request-id";
+/// Who the request acts for, as the app's code reads it (`ctx.person`): JSON
+/// `{ kind, id, levels, name?, teams?, locale?, time_zone? }`.
+pub const ACTOR_HEADER: &str = "x-stackforge-actor";
 /// The paths of the app's server where only the host posts (C4 callbacks).
 pub const CALLBACK_PREFIX: &str = "/__stackforge/host/";
 
@@ -85,6 +88,9 @@ pub struct Front {
     pub assets: Option<PathBuf>,
     /// Who the requests act for. In the Local Runtime: the local developer.
     pub actor: Actor,
+    /// The `x-stackforge-actor` of each request (the person, their teams and levels), read
+    /// at each request so that a reload can change it. `None`: the header is not sent.
+    pub actor_header: Option<Box<dyn Fn() -> Option<String> + Send + Sync>>,
     pub tickets: Arc<dyn TicketIssuer>,
     pub on_served: Box<dyn Fn(Served) + Send + Sync>,
     /// The Local Runtime's count of reloads: pages opened in dev reload when it changes.
@@ -224,6 +230,14 @@ async fn forward(front: &Front, request: Request) -> Response<Body> {
     if let Ok(r) = HeaderValue::from_str(&request_id()) {
         parts.headers.insert(REQUEST_ID_HEADER, r);
     }
+    if let Some(actor) = front
+        .actor_header
+        .as_ref()
+        .and_then(|header| header())
+        .and_then(|json| HeaderValue::from_str(&json).ok())
+    {
+        parts.headers.insert(ACTOR_HEADER, actor);
+    }
     let request = Request::from_parts(parts, body);
     let lease = match front.upstream.acquire().await {
         Ok(lease) => lease,
@@ -360,6 +374,7 @@ mod tests {
             upstream: Arc::new(PathBuf::from("/nowhere")),
             assets: None,
             actor: Actor::None,
+            actor_header: None,
             tickets: Arc::new(NoTickets),
             on_served: Box::new(|_| {}),
             live_reload: None,

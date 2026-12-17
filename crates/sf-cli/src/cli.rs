@@ -81,6 +81,10 @@ pub struct DevArgs {
     /// The project folder, if not the current one
     #[arg(long, short = 'C')]
     pub dir: Option<PathBuf>,
+
+    /// Act as a person of .stackforge/people.json, with the levels of their teams
+    #[arg(long = "as", value_name = "PERSON")]
+    pub as_person: Option<String>,
 }
 
 #[derive(Debug, Args)]

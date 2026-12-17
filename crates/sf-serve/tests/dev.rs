@@ -101,6 +101,7 @@ fn runs_an_app_end_to_end() {
         js_runtime: std::env::var_os("STACKFORGE_TEST_JS")
             .map_or_else(|| "bun".into(), PathBuf::from),
         secrets: BTreeMap::from([("NOTES_KEY".to_owned(), "local-value".to_owned())]),
+        as_person: None,
     };
     let handle = match sf_serve::start(config, move |event| seen.lock().unwrap().push(event)) {
         Ok(handle) => handle,
@@ -156,6 +157,10 @@ fn runs_an_app_end_to_end() {
 
     // Secrets and the Trust refusals, audited.
     assert_eq!(get_json(&url, "/secret"), json!(11));
+    // Without --as, the front door says the local developer holds every level of the app.
+    let actor = get_json(&url, "/actor");
+    assert_eq!(actor["id"], sf_serve::LOCAL_PERSON, "{actor}");
+    assert_eq!(actor["levels"], json!(["read", "write", "delete", "admin"]));
     assert_eq!(get_json(&url, "/forbidden"), json!("resource_not_declared"));
     assert_eq!(get_json(&url, "/forged"), json!("ticket_invalid"));
     let audited = |reason: &str| {
