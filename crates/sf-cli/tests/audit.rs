@@ -80,6 +80,21 @@ fn exports_the_dev_log_and_verifies_it_offline() {
 
     let (ok, events) = stackforge(root, &["audit", "verify", &out, "--key", &key]);
     assert!(ok, "{events:?}");
+    // A key that starts with `-` is still a value (base64url keys do, one time in 64).
+    let (ok, events) = stackforge(
+        root,
+        &[
+            "audit",
+            "verify",
+            &out,
+            "--key",
+            "-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        ],
+    );
+    assert!(!ok);
+    assert_eq!(end(&events)["code"], "SF6014", "{events:?}");
+    let (ok, events) = stackforge(root, &["audit", "verify", &out, "--key", &key]);
+    assert!(ok, "{events:?}");
     assert_eq!(end(&events)["events"], 2);
 
     // One event changed after the export: refused with SF6014.
