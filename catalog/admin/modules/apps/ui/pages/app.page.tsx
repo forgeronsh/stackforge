@@ -54,7 +54,6 @@ function Access(props: { app: AppView }) {
             <span>{subjectLabel(subject, names)}</span>
             <SelectMenu
               label={`Role of ${subjectLabel(subject, names)}`}
-              variant="chip"
               options={roleOptions(props.app)}
               value={
                 grant === null ? "none" : grant.kind === "profile" ? grant.profile : grant.kind

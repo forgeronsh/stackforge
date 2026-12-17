@@ -109,7 +109,8 @@ function Members() {
               header: "Name",
               render: (p) => (
                 <span>
-                  {p.name ?? p.email} <span className="ad-cell-dim">{p.email}</span>
+                  {p.name ?? p.email}{" "}
+                  {p.name ? <span className="ad-cell-dim">{p.email}</span> : null}
                 </span>
               ),
             },
