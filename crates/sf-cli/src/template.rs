@@ -29,6 +29,7 @@ pub fn names() -> Vec<&'static str> {
 pub fn hint(name: &str) -> &'static str {
     match name {
         "hello" => "one module: an action, a query, a table",
+        "notes" => "the reference app: tags, trash, a policy, profiles, a nightly job",
         _ => "",
     }
 }

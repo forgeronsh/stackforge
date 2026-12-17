@@ -4,6 +4,7 @@ projects:
   globs:
     - "packages/*"
     - "examples/*"
+    - "catalog/*"
 
 vcs:
   client: "git"
