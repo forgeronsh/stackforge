@@ -53,6 +53,11 @@ export interface TestAppOptions {
    * at install, the admin team every level and everyone the default profile.
    */
   access?: Grants;
+  /**
+   * The Organization that answers `ctx.admin` (an `OrgFake` of `@stackforge/testing`); absent,
+   * the Administration ops are unavailable, as on a server without members.
+   */
+  org?: { admin(op: string, args: unknown, by: string): unknown };
 }
 
 export interface TestDirectoryPerson {
@@ -208,6 +213,7 @@ export function testApp(options: TestAppOptions): TestApp {
         email: `${id.toLowerCase().replace(/[^a-z0-9._-]/g, "-")}@people.test`,
         name: id,
       }),
+      ...(options.org === undefined ? {} : { admin: options.org.admin }),
     },
   );
   // Mail goes through the host: the testApp outbox reads what the host kept.

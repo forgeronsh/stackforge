@@ -10,7 +10,7 @@ mod store;
 mod token;
 
 pub use store::{
-    AppSession, CODE_WINDOW, CODES_PER_WINDOW, CodeRefusal, MemberError, Members, PersonRow,
-    SIGN_IN_CODE_TTL, SessionInfo,
+    AppSession, CODE_WINDOW, CODES_PER_WINDOW, CodeRefusal, MemberError, Members,
+    PendingInvitation, PersonRow, SIGN_IN_CODE_TTL, SessionInfo,
 };
 pub use token::{fingerprint, new_token};

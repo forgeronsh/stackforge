@@ -202,6 +202,25 @@ where
         .collect()
 }
 
+/// The platform permission the admin of a ticket must hold for an Administration op (P2-14):
+/// the app's system permission lets it ask, the person's own rights decide. `None` for an op
+/// that is not one.
+#[must_use]
+pub fn admin_op_permission(op: &str) -> Option<&'static str> {
+    Some(match op {
+        "admin.members.list" | "admin.teams.list" => "members.read",
+        "admin.members.invite" | "admin.members.set_disabled" => "members.write",
+        "admin.teams.put" | "admin.teams.set_member" => "teams.write",
+        "admin.apps.list" => "access.read",
+        "admin.apps.set_access" => "access.write",
+        "admin.apps.versions" => "apps.read",
+        "admin.apps.approve" | "admin.apps.decline" => "apps.approve",
+        "admin.apps.rollback" => "apps.publish",
+        "admin.audit.search" => "audit.read",
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,5 +257,19 @@ mod tests {
             ]
         );
         assert!(is_built_in_team("admin") && !is_built_in_team("sales"));
+    }
+
+    #[test]
+    fn every_admin_op_needs_a_permission_of_the_catalog() {
+        for (op, _) in crate::host::PERMISSION_OPS {
+            if crate::host::is_admin_op(op) {
+                let needed = admin_op_permission(op);
+                assert!(
+                    needed.is_some_and(|n| catalog().permissions().iter().any(|p| p.name == n)),
+                    "{op}"
+                );
+            }
+        }
+        assert_eq!(admin_op_permission("people.get"), None);
     }
 }

@@ -31,6 +31,7 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle as Task;
 
+use crate::admin::{AdminApp, OrgAdmin};
 use crate::app;
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::install::{self, InstallConfig, LiveApp};
@@ -539,6 +540,21 @@ impl Server {
         let check = tokio::task::block_in_place(|| self_check(config.trust.as_ref()));
         report_integrity(&sink, &check);
         let watch = IntegrityWatch::new(check.status);
+        // The Administration ops reach the members and the other apps through it.
+        let admin = org.as_ref().map(|org| {
+            OrgAdmin::new(
+                Arc::clone(org),
+                &config.state_dir,
+                config
+                    .apps
+                    .iter()
+                    .map(|spec| AdminApp {
+                        label: spec.name.clone(),
+                        bundle_dir: spec.bundle_dir.clone(),
+                    })
+                    .collect(),
+            )
+        });
         let mut apps = Vec::new();
         let mut fronts = BTreeMap::new();
         let mut installed = BTreeMap::new();
@@ -554,6 +570,7 @@ impl Server {
                     integrity: &watch,
                     sink: &sink,
                     org: org.as_ref(),
+                    admin: admin.as_ref(),
                 })
                 .map(|(live, front)| {
                     installed.insert(spec.name.clone(), Arc::clone(&live));
@@ -571,6 +588,7 @@ impl Server {
                     &config,
                     spec,
                     org.as_ref(),
+                    admin.as_ref(),
                     &sockets,
                     &launcher,
                     &watch,
@@ -592,6 +610,9 @@ impl Server {
             };
             fronts.insert(spec.name.clone(), front);
             apps.push(running);
+        }
+        if let Some(admin) = &admin {
+            admin.set_installed(installed.clone());
         }
         let mut admin = None;
         if let Some(install) = &config.install {
@@ -718,10 +739,15 @@ async fn stop_app(app: RunningApp) {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the parts of the server one app is booted with"
+)]
 fn boot_app(
     config: &ServeConfig,
     spec: &AppConfig,
     org: Option<&Arc<Org>>,
+    admin: Option<&Arc<OrgAdmin>>,
     sockets: &Path,
     launcher: &Path,
     integrity: &IntegrityWatch,
@@ -754,7 +780,15 @@ fn boot_app(
     });
     let mut setup = bundle.setup(&spec.secrets, people);
     setup.integrity = integrity.current();
-    let opened = app::open_host(setup, None, &data, &host_socket, &tickets, &app_sink)?;
+    let opened = app::open_host(
+        setup,
+        None,
+        &data,
+        &host_socket,
+        &tickets,
+        &app_sink,
+        admin.map(|a| a.for_app(&spec.name)),
+    )?;
     integrity.adopt(&opened.host);
     let launch = Launch {
         runtime: config.js_runtime.clone(),

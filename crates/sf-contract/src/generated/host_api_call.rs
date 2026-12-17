@@ -217,6 +217,32 @@ pub enum HostCallOp {
     PersonPreferencesGet,
     #[serde(rename = "person.preferences.put")]
     PersonPreferencesPut,
+    #[serde(rename = "admin.members.list")]
+    AdminMembersList,
+    #[serde(rename = "admin.members.invite")]
+    AdminMembersInvite,
+    #[serde(rename = "admin.members.set_disabled")]
+    AdminMembersSetDisabled,
+    #[serde(rename = "admin.teams.list")]
+    AdminTeamsList,
+    #[serde(rename = "admin.teams.put")]
+    AdminTeamsPut,
+    #[serde(rename = "admin.teams.set_member")]
+    AdminTeamsSetMember,
+    #[serde(rename = "admin.apps.list")]
+    AdminAppsList,
+    #[serde(rename = "admin.apps.set_access")]
+    AdminAppsSetAccess,
+    #[serde(rename = "admin.apps.versions")]
+    AdminAppsVersions,
+    #[serde(rename = "admin.apps.approve")]
+    AdminAppsApprove,
+    #[serde(rename = "admin.apps.decline")]
+    AdminAppsDecline,
+    #[serde(rename = "admin.apps.rollback")]
+    AdminAppsRollback,
+    #[serde(rename = "admin.audit.search")]
+    AdminAuditSearch,
 }
 impl ::std::convert::TryFrom<&str> for HostCallOp {
     type Error = self::error::ConversionError;
@@ -260,6 +286,19 @@ impl ::std::fmt::Display for HostCallOp {
             Self::TeamsList => f.write_str("teams.list"),
             Self::PersonPreferencesGet => f.write_str("person.preferences.get"),
             Self::PersonPreferencesPut => f.write_str("person.preferences.put"),
+            Self::AdminMembersList => f.write_str("admin.members.list"),
+            Self::AdminMembersInvite => f.write_str("admin.members.invite"),
+            Self::AdminMembersSetDisabled => f.write_str("admin.members.set_disabled"),
+            Self::AdminTeamsList => f.write_str("admin.teams.list"),
+            Self::AdminTeamsPut => f.write_str("admin.teams.put"),
+            Self::AdminTeamsSetMember => f.write_str("admin.teams.set_member"),
+            Self::AdminAppsList => f.write_str("admin.apps.list"),
+            Self::AdminAppsSetAccess => f.write_str("admin.apps.set_access"),
+            Self::AdminAppsVersions => f.write_str("admin.apps.versions"),
+            Self::AdminAppsApprove => f.write_str("admin.apps.approve"),
+            Self::AdminAppsDecline => f.write_str("admin.apps.decline"),
+            Self::AdminAppsRollback => f.write_str("admin.apps.rollback"),
+            Self::AdminAuditSearch => f.write_str("admin.audit.search"),
         }
     }
 }
@@ -292,6 +331,19 @@ impl ::std::str::FromStr for HostCallOp {
             "teams.list" => Ok(Self::TeamsList),
             "person.preferences.get" => Ok(Self::PersonPreferencesGet),
             "person.preferences.put" => Ok(Self::PersonPreferencesPut),
+            "admin.members.list" => Ok(Self::AdminMembersList),
+            "admin.members.invite" => Ok(Self::AdminMembersInvite),
+            "admin.members.set_disabled" => Ok(Self::AdminMembersSetDisabled),
+            "admin.teams.list" => Ok(Self::AdminTeamsList),
+            "admin.teams.put" => Ok(Self::AdminTeamsPut),
+            "admin.teams.set_member" => Ok(Self::AdminTeamsSetMember),
+            "admin.apps.list" => Ok(Self::AdminAppsList),
+            "admin.apps.set_access" => Ok(Self::AdminAppsSetAccess),
+            "admin.apps.versions" => Ok(Self::AdminAppsVersions),
+            "admin.apps.approve" => Ok(Self::AdminAppsApprove),
+            "admin.apps.decline" => Ok(Self::AdminAppsDecline),
+            "admin.apps.rollback" => Ok(Self::AdminAppsRollback),
+            "admin.audit.search" => Ok(Self::AdminAuditSearch),
             _ => Err("invalid value".into()),
         }
     }

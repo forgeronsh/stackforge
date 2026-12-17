@@ -434,6 +434,7 @@ impl Runtime {
             &self.paths.host_socket,
             &self.tickets,
             &self.sink,
+            None,
         )?;
         let host_server = opened.server;
         let jobs = opened.jobs;

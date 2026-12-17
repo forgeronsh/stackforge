@@ -54,6 +54,7 @@ pub(crate) fn open_host(
     host_socket: &Path,
     tickets: &Arc<SignedTickets>,
     sink: &Sink,
+    admin: Option<Arc<dyn sf_host::Admin>>,
 ) -> Result<OpenHost, DevError> {
     let jobs = Arc::new(tokio::task::block_in_place(|| {
         Jobs::file(&data.join("jobs.sqlite"))
@@ -79,6 +80,9 @@ pub(crate) fn open_host(
     }
     if let Some(at) = expires_at {
         host.expire_at(at);
+    }
+    if let Some(admin) = admin {
+        host.serve_admin(admin);
     }
     let audit_sink = Arc::clone(sink);
     host.on_event(move |event| match event {

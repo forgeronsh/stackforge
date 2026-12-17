@@ -179,6 +179,19 @@ pub struct Host {
     integrity: Mutex<Integrity>,
     /// The audit chain was broken at start (SF6014).
     chain_broken: bool,
+    /// Who answers the Administration ops (P2-14); `None`: they are unavailable here.
+    admin: Option<Arc<dyn Admin>>,
+}
+
+/// The server side of the Administration ops (`admin.*`, P2-14): the host has checked the
+/// app's system permission, the integrity and the person of the ticket, and audited the call;
+/// the server checks that person's own rights and acts.
+pub trait Admin: Send + Sync {
+    /// Answers `op` (already checked against its schema) as the person `by`.
+    ///
+    /// # Errors
+    /// The refusal to send back to the app.
+    fn call(&self, op: &str, args: &Value, by: &str) -> OpResult;
 }
 
 impl Host {
@@ -249,6 +262,7 @@ impl Host {
             expires_at: None,
             integrity,
             chain_broken,
+            admin: None,
         };
         Ok((host, events))
     }
@@ -272,6 +286,12 @@ impl Host {
     /// then refused and audited, its data kept for the next version (C9, SF6009).
     pub fn expire_at(&mut self, at: impl Into<String>) {
         self.expires_at = Some(at.into());
+    }
+
+    /// Lets this host answer the Administration ops through `admin`. Only an app granted the
+    /// system permissions reaches it.
+    pub fn serve_admin(&mut self, admin: Arc<dyn Admin>) {
+        self.admin = Some(admin);
     }
 
     /// Calls `listener` for each later event (audit entries).
@@ -480,6 +500,9 @@ impl Host {
             let error = HostError::new(ErrorKind::IntegrityDegraded, message);
             return self.deny(call, actor, None, error);
         }
+        if host::is_admin_op(&call.op) {
+            return self.admin_op(call, actor, permission);
+        }
         self.record(call, "allow", None, actor, None, Some(permission));
         let with_teams = self
             .setup
@@ -491,6 +514,39 @@ impl Host {
             "people.search" => Ok(people::search(&self.setup.people, &call.args, with_teams)),
             "teams.list" => Ok(people::teams(&self.setup.people)),
             _ => self.send_mail(call, actor),
+        }
+    }
+
+    /// An Administration op: the ticket of a person, audited with what it acts on (an app, a
+    /// team, a person; never an address), then the server's answer.
+    fn admin_op(&self, call: &check::Call, actor: &Actor, permission: &str) -> OpResult {
+        let person = match self.setup.people.person_of(actor) {
+            Ok(person) => person,
+            Err(error) => return self.deny(call, actor, None, error),
+        };
+        let target = ["app", "team", "person"]
+            .iter()
+            .find_map(|key| call.args.get(*key).and_then(Value::as_str))
+            .map(str::to_owned);
+        let audited = check::Call {
+            resource: target,
+            ..call.clone()
+        };
+        let Some(admin) = &self.admin else {
+            let error = HostError::new(
+                ErrorKind::Unavailable,
+                "This server does not run an Organization: there is nothing to administer.",
+            );
+            return self.deny(&audited, actor, None, error);
+        };
+        match admin.call(&call.op, &call.args, &person) {
+            Err(error) if error.kind == ErrorKind::PermissionDenied => {
+                self.deny(&audited, actor, None, error)
+            }
+            other => {
+                self.record(&audited, "allow", None, actor, None, Some(permission));
+                other
+            }
         }
     }
 
@@ -712,6 +768,19 @@ pub fn export_audit_folder(
         .map(|e| e.0)
         .chain([checkpoint])
         .collect())
+}
+
+/// The audit log of the host whose state is in `dir`, oldest first; empty when it never ran.
+/// The host may be running: the store is SQLite in WAL mode.
+///
+/// # Errors
+/// When the store cannot be read.
+pub fn read_audit_folder(dir: &Path) -> Result<Vec<AuditEvent>, rusqlite::Error> {
+    let path = dir.join("host.sqlite");
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    store::Store::file(&path)?.audit_events()
 }
 
 /// Reads the `.sql` files of a bundle's `migrations/` folder, in name order.

@@ -96,6 +96,17 @@ pub struct PersonRow {
     pub teams: Vec<String>,
 }
 
+/// An invitation still waiting for its person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingInvitation {
+    pub id: String,
+    pub email: String,
+    pub teams: Vec<String>,
+    pub invited_by: Option<String>,
+    /// Seconds since the epoch.
+    pub expires: i64,
+}
+
 /// Who a valid session lets in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionInfo {
@@ -572,6 +583,26 @@ impl Members {
         Ok((id, token))
     }
 
+    /// The invitations not accepted, revoked nor expired at `now`, oldest first.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn invitations(&self, now: i64) -> Result<Vec<PendingInvitation>, MemberError> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, email, teams, invited_by, expires FROM invitation WHERE accepted IS NULL AND revoked = 0 AND expires > ?1 ORDER BY created, id",
+        )?;
+        let rows = statement.query_map(params![now], |row| {
+            Ok(PendingInvitation {
+                id: row.get(0)?,
+                email: row.get(1)?,
+                teams: strings(&row.get::<_, String>(2)?),
+                invited_by: row.get(3)?,
+                expires: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Accepts an invitation by its token, for whoever proved `email`: creates the person in
     /// the invited teams.
     ///
@@ -981,6 +1012,23 @@ mod tests {
             m.accept_invitation("forged", "a@b.c", None, T0),
             Err(MemberError::InvitationUnknown)
         ));
+    }
+
+    #[test]
+    fn pending_invitations_leave_out_the_accepted_the_revoked_and_the_expired() {
+        let m = members();
+        m.put_team("sales", "Sales").unwrap();
+        let (accepted, token) = m.invite("a@b.c", &[], None, T0).unwrap();
+        m.accept_invitation(&token, "a@b.c", None, T0).unwrap();
+        let _revoked = m.invite("b@b.c", &[], None, T0).unwrap();
+        let (kept, _) = m.invite("b@b.c", &["sales"], Some("per_x"), T0).unwrap();
+        let pending = m.invitations(T0 + 60).unwrap();
+        assert_eq!(pending.len(), 1, "{pending:?}");
+        assert_eq!(pending[0].id, kept);
+        assert_ne!(pending[0].id, accepted);
+        assert_eq!(pending[0].teams, ["sales"]);
+        assert_eq!(pending[0].invited_by.as_deref(), Some("per_x"));
+        assert!(m.invitations(pending[0].expires).unwrap().is_empty());
     }
 
     #[test]

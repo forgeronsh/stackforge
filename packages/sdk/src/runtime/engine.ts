@@ -1,4 +1,4 @@
-import { operations } from "@stackforge/contracts/host-api";
+import { operations, permissionOps } from "@stackforge/contracts/host-api";
 
 import type { Context, DirectoryPerson, JobRun, Mail, MailAddress, Person } from "../context.ts";
 
@@ -428,6 +428,41 @@ export class Engine {
                 teams: { id: string; name: string; members: number }[];
               }>("teams.list", null, {})
             ).teams;
+          },
+        };
+      },
+      admin: () => {
+        const call = async (op: string, args: Record<string, unknown> = {}) => {
+          const permission = (permissionOps as Record<string, string>)[op] ?? op;
+          this.#require(permission, op, scope.caller);
+          return scope.session.call(op, null, args);
+        };
+        return {
+          members: {
+            list: () => call("admin.members.list"),
+            invite: (email: string, teams: readonly string[] = []) =>
+              call("admin.members.invite", { email, teams: [...teams] }),
+            setDisabled: (person: string, disabled: boolean) =>
+              call("admin.members.set_disabled", { person, disabled }),
+          },
+          teams: {
+            list: () => call("admin.teams.list"),
+            put: (id: string, name: string) => call("admin.teams.put", { id, name }),
+            setMember: (team: string, person: string, member: boolean) =>
+              call("admin.teams.set_member", { team, person, member }),
+          },
+          apps: {
+            list: () => call("admin.apps.list"),
+            setAccess: (app: string, subject: string, grant: unknown) =>
+              call("admin.apps.set_access", { app, subject, grant }),
+            versions: (app: string) => call("admin.apps.versions", { app }),
+            approve: (app: string) => call("admin.apps.approve", { app }),
+            decline: (app: string) => call("admin.apps.decline", { app }),
+            rollback: (app: string, to: string, restore = "code-only") =>
+              call("admin.apps.rollback", { app, to, restore }),
+          },
+          audit: {
+            search: (filter: Record<string, unknown> = {}) => call("admin.audit.search", filter),
           },
         };
       },

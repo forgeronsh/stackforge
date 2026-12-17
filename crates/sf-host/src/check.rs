@@ -210,6 +210,19 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             ))
         }
         "teams.list" => typed::<ops::HostOpsTeamsListArgs>(args),
+        "admin.members.list" => typed::<ops::HostOpsAdminMembersListArgs>(args),
+        "admin.members.invite" => typed::<ops::HostOpsAdminMembersInviteArgs>(args),
+        "admin.members.set_disabled" => typed::<ops::HostOpsAdminMembersSetDisabledArgs>(args),
+        "admin.teams.list" => typed::<ops::HostOpsAdminTeamsListArgs>(args),
+        "admin.teams.put" => typed::<ops::HostOpsAdminTeamsPutArgs>(args),
+        "admin.teams.set_member" => typed::<ops::HostOpsAdminTeamsSetMemberArgs>(args),
+        "admin.apps.list" => typed::<ops::HostOpsAdminAppsListArgs>(args),
+        "admin.apps.set_access" => typed::<ops::HostOpsAdminAppsSetAccessArgs>(args),
+        "admin.apps.versions" => typed::<ops::HostOpsAdminAppsVersionsArgs>(args),
+        "admin.apps.approve" => typed::<ops::HostOpsAdminAppsApproveArgs>(args),
+        "admin.apps.decline" => typed::<ops::HostOpsAdminAppsDeclineArgs>(args),
+        "admin.apps.rollback" => typed::<ops::HostOpsAdminAppsRollbackArgs>(args),
+        "admin.audit.search" => typed::<ops::HostOpsAdminAuditSearchArgs>(args),
         "person.preferences.get" => typed::<ops::HostOpsPersonPreferencesGetArgs>(args),
         "person.preferences.put" => {
             typed::<ops::HostOpsPersonPreferencesPutArgs>(args)?;

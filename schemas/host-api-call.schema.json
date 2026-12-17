@@ -32,7 +32,20 @@
             "people.search",
             "teams.list",
             "person.preferences.get",
-            "person.preferences.put"
+            "person.preferences.put",
+            "admin.members.list",
+            "admin.members.invite",
+            "admin.members.set_disabled",
+            "admin.teams.list",
+            "admin.teams.put",
+            "admin.teams.set_member",
+            "admin.apps.list",
+            "admin.apps.set_access",
+            "admin.apps.versions",
+            "admin.apps.approve",
+            "admin.apps.decline",
+            "admin.apps.rollback",
+            "admin.audit.search"
           ]
         },
         "resource": {
