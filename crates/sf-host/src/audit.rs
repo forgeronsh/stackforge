@@ -63,31 +63,176 @@ pub fn chain(entry: &Entry<'_>, seq: u64, prev_hash: Option<&str>) -> AuditEvent
 /// Checks a chain: each event's hash is right and names the one before it.
 #[must_use]
 pub fn verify(events: &[AuditEvent]) -> bool {
+    verify_chain(events).is_ok()
+}
+
+/// Where a chain breaks: the position of the first event that is not what the chain says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Break {
+    pub at: usize,
+}
+
+/// Checks a chain from its first event: numbered from 0 with no gap, each hash right and naming
+/// the one before it.
+///
+/// # Errors
+/// The first event that breaks it.
+pub fn verify_chain(events: &[AuditEvent]) -> Result<(), Break> {
     let mut prev: Option<String> = None;
-    for event in events {
+    for (at, event) in events.iter().enumerate() {
+        let broken = Break { at };
         let mut body = event.0.clone();
-        let Some(map) = body.as_object_mut() else {
-            return false;
-        };
+        let map = body.as_object_mut().ok_or(broken)?;
         let Some(Value::String(hash)) = map.remove("hash") else {
-            return false;
+            return Err(broken);
         };
+        if map.get("seq").and_then(Value::as_u64) != u64::try_from(at).ok() {
+            return Err(broken);
+        }
         if map
             .get("prev_hash")
             .and_then(Value::as_str)
             .map(str::to_owned)
             != prev
         {
-            return false;
+            return Err(broken);
         }
         if format!(
             "sha256:{}",
             crate::hex(&Sha256::digest(canonical_json(&body).as_bytes()))
         ) != hash
         {
-            return false;
+            return Err(broken);
         }
         prev = Some(hash);
     }
-    true
+    Ok(())
+}
+
+/// The format of an audit checkpoint (`host-api-audit-checkpoint`).
+pub const CHECKPOINT_FORMAT: &str = "stackforge.audit-checkpoint/1";
+
+/// The signed head of `events`, at `at`, by the instance key.
+#[must_use]
+pub fn checkpoint(
+    events: &[AuditEvent],
+    host: &str,
+    app_id: &str,
+    at: &str,
+    key: &crate::InstanceKey,
+) -> Value {
+    let mut body = json!({
+        "format": CHECKPOINT_FORMAT,
+        "host": host,
+        "app_id": app_id,
+        "size": events.len(),
+        "head": events.last().and_then(AuditEvent::hash),
+        "at": at,
+        "key": { "alg": "ed25519", "public": key.public() },
+    });
+    let signature = key.sign(canonical_json(&body).as_bytes());
+    if let Some(map) = body.as_object_mut() {
+        map.insert("signature".into(), Value::String(signature));
+    }
+    body
+}
+
+/// What is wrong with an export.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ExportProblem {
+    #[error("line {0} is not JSON")]
+    NotJson(usize),
+    #[error("the export does not end with a checkpoint")]
+    NoCheckpoint,
+    #[error("the checkpoint does not follow the contract: {0}")]
+    BadCheckpoint(String),
+    #[error("the chain breaks at line {0}")]
+    Chain(usize),
+    #[error("the checkpoint covers {expected} events, the export holds {found}")]
+    Size { expected: u64, found: usize },
+    #[error("the last event is not the head the checkpoint signed")]
+    Head,
+    #[error("the checkpoint's signature is not valid")]
+    Signature,
+    #[error("the checkpoint is signed by another key than the one expected")]
+    Key,
+}
+
+/// What a valid export says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportSummary {
+    pub host: String,
+    pub app_id: String,
+    pub size: u64,
+    pub head: Option<String>,
+    pub at: String,
+    /// The public key that signed the checkpoint.
+    pub key: String,
+}
+
+/// Checks an export offline (`stackforge audit verify`): every line an event, the chain whole from
+/// `seq` 0, the last line a checkpoint that meets the chain's end and is signed by its key, and,
+/// when `expected_key` is given, that this key is the instance's.
+///
+/// # Errors
+/// The first problem found.
+pub fn verify_export(
+    text: &str,
+    expected_key: Option<&str>,
+) -> Result<ExportSummary, ExportProblem> {
+    let mut lines: Vec<(usize, Value)> = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let value = serde_json::from_str(line).map_err(|_| ExportProblem::NotJson(index + 1))?;
+        lines.push((index + 1, value));
+    }
+    let (_, last) = lines.pop().ok_or(ExportProblem::NoCheckpoint)?;
+    if last.get("format").and_then(Value::as_str) != Some(CHECKPOINT_FORMAT) {
+        return Err(ExportProblem::NoCheckpoint);
+    }
+    let checkpoint: sf_contract::host_api_audit_checkpoint::AuditCheckpoint =
+        serde_json::from_value(last.clone())
+            .map_err(|e| ExportProblem::BadCheckpoint(e.to_string()))?;
+    // Who signed, before what they signed: a forged head says nothing about the chain.
+    let public = checkpoint.key.public.to_string();
+    let mut body = last;
+    let signature = body
+        .as_object_mut()
+        .and_then(|m| m.remove("signature"))
+        .and_then(|s| s.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    if !crate::instance::verify_signature(&public, canonical_json(&body).as_bytes(), &signature) {
+        return Err(ExportProblem::Signature);
+    }
+    if expected_key.is_some_and(|k| k != public) {
+        return Err(ExportProblem::Key);
+    }
+    let events: Vec<AuditEvent> = lines.iter().map(|(_, v)| AuditEvent(v.clone())).collect();
+    verify_chain(&events)
+        .map_err(|b| ExportProblem::Chain(lines.get(b.at).map_or(b.at + 1, |(line, _)| *line)))?;
+    let size = u64::try_from(checkpoint.size).unwrap_or(u64::MAX);
+    if u64::try_from(events.len()).ok() != Some(size) {
+        return Err(ExportProblem::Size {
+            expected: size,
+            found: events.len(),
+        });
+    }
+    let head = checkpoint.head.as_ref().map(|h| h.to_string());
+    if events.last().and_then(AuditEvent::hash) != head.as_deref() {
+        return Err(ExportProblem::Head);
+    }
+    Ok(ExportSummary {
+        host: checkpoint.host.to_string(),
+        app_id: checkpoint.app_id,
+        size,
+        head,
+        at: body
+            .get("at")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        key: public,
+    })
 }

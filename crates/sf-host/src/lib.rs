@@ -8,6 +8,7 @@ mod audit;
 mod check;
 mod clock;
 mod database;
+mod instance;
 mod mail;
 mod people;
 mod store;
@@ -22,9 +23,13 @@ use sf_core::host::{
     self, Actor, ErrorKind, HostError, IdSource, OpHandler, OpResult, ResourceKind, Tickets,
 };
 
-pub use audit::{AuditEvent, verify as verify_audit};
+pub use audit::{
+    AuditEvent, Break, CHECKPOINT_FORMAT, ExportProblem, ExportSummary, verify as verify_audit,
+    verify_chain, verify_export,
+};
 pub use clock::Clock;
 pub use database::{Migration, MigrationError};
+pub use instance::{InstanceKey, KeyError, verify_signature};
 pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
 pub use people::{Directory, People, Person, PersonKind};
 pub use tickets::{
@@ -150,6 +155,9 @@ pub enum HostEvent {
     Audit(AuditEvent),
     /// A mail the host kept instead of sending it.
     Mail(Box<CapturedMail>),
+    /// The audit log read at start is not a whole chain (SF6014): someone changed the store.
+    /// An official or community host then counts as modified; a development host only warns.
+    AuditChainBroken { seq: usize },
 }
 
 /// The data host: answers host-api/1 calls. `Send + Sync`: calls may come from any thread.
@@ -191,6 +199,13 @@ impl Host {
                 (store::Store::file(&dir.join("host.sqlite"))?, Some(db_dir))
             }
         };
+        let mut setup = setup;
+        if let Err(broken) = audit::verify_chain(&store.audit_events()?) {
+            events.push(HostEvent::AuditChainBroken { seq: broken.at });
+            if matches!(setup.integrity, Integrity::Official | Integrity::Community) {
+                setup.integrity = Integrity::Modified;
+            }
+        }
         let mut databases = BTreeMap::new();
         for resource in &setup.resources {
             if resource.kind != ResourceKind::Database {
@@ -239,6 +254,31 @@ impl Host {
     /// When the store cannot be read.
     pub fn audit(&self) -> Result<Vec<AuditEvent>, rusqlite::Error> {
         lock(&self.store).audit_events()
+    }
+
+    /// The audit log as an export: every event, oldest first, then the checkpoint that `key`
+    /// signs for host `host` (`stackforge audit export`; [`verify_export`] reads it back).
+    ///
+    /// # Errors
+    /// When the store cannot be read.
+    pub fn export_audit(
+        &self,
+        host: &str,
+        key: &InstanceKey,
+    ) -> Result<Vec<Value>, rusqlite::Error> {
+        let events = self.audit()?;
+        let checkpoint = audit::checkpoint(
+            &events,
+            host,
+            &self.setup.app_id,
+            &self.setup.clock.now(),
+            key,
+        );
+        Ok(events
+            .into_iter()
+            .map(|e| e.0)
+            .chain([checkpoint])
+            .collect())
     }
 
     /// Every mail the host kept, oldest first, as [`CapturedMail::to_json`] writes it.
@@ -587,6 +627,32 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The audit log kept in a host folder (`Storage::Folder`) as an export, without opening the
+/// host: every event, then the checkpoint `key` signs. The host may be running: the store is
+/// SQLite in WAL mode.
+///
+/// # Errors
+/// When the folder holds no host store, or it cannot be read.
+pub fn export_audit_folder(
+    dir: &Path,
+    host: &str,
+    app_id: &str,
+    clock: &Clock,
+    key: &InstanceKey,
+) -> Result<Vec<Value>, rusqlite::Error> {
+    let path = dir.join("host.sqlite");
+    if !path.is_file() {
+        return Err(rusqlite::Error::InvalidPath(path));
+    }
+    let events = store::Store::file(&path)?.audit_events()?;
+    let checkpoint = audit::checkpoint(&events, host, app_id, &clock.now(), key);
+    Ok(events
+        .into_iter()
+        .map(|e| e.0)
+        .chain([checkpoint])
+        .collect())
 }
 
 /// Reads the `.sql` files of a bundle's `migrations/` folder, in name order.

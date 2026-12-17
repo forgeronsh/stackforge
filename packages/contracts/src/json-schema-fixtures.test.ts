@@ -61,6 +61,7 @@ const cases: [string, unknown[], unknown[]][] = [
     "rollback-request",
     "install-package",
     "api-error",
+    "host-api-audit-checkpoint",
   ].map((name): [string, unknown[], unknown[]] => [
     name,
     jsonCases(`${name}/valid`).map(([, v]) => v),

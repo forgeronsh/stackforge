@@ -1,5 +1,5 @@
 /** C4, host-api/1: the API the host gives app code (wave 1 of C3). */
-export { AuditEvent } from "./audit.ts";
+export { AUDIT_CHECKPOINT_FORMAT, AuditCheckpoint, AuditEvent } from "./audit.ts";
 export {
   QueueDelivery,
   QueueDeliveryReply,
