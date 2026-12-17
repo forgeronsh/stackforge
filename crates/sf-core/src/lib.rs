@@ -1,5 +1,9 @@
 //! The domain of Stackforge: projects, phases, error codes. No I/O.
 
+pub mod exit;
+pub mod project;
+pub mod time;
+
 /// The version of Stackforge this build carries.
 #[must_use]
 pub const fn version() -> &'static str {
