@@ -11,7 +11,24 @@ mod common;
 use std::process::Command;
 use std::time::Duration;
 
-use common::{DevProcess, end, http, stackforge};
+use common::{DevProcess, end, http, repo, stackforge};
+
+/// `PROTO_<TOOL>_VERSION` for each tool of the repository's .prototools (bun, node...).
+fn pinned_tools() -> Vec<(String, String)> {
+    let tools = std::fs::read_to_string(repo().join(".prototools")).unwrap();
+    tools
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let (name, value) = l.split_once('=')?;
+            let version = value.split('"').nth(1)?;
+            Some((
+                format!("PROTO_{}_VERSION", name.trim().to_uppercase()),
+                version.to_owned(),
+            ))
+        })
+        .collect()
+}
 
 #[test]
 fn create_test_build_and_dev_the_notes_app() {
@@ -32,10 +49,12 @@ fn create_test_build_and_dev_the_notes_app() {
     assert_eq!(end(&events)["app"], "local.team-notes");
     let project = work.path().join("team-notes");
 
-    // The app's own tests pass in the new project, outside the repository.
+    // The app's own tests pass in the new project, outside the repository. A proto shim of Bun
+    // or Node finds no version outside a folder with .prototools: give them the repository's.
     let tests = Command::new("bun")
         .args(["run", "test"])
         .current_dir(&project)
+        .envs(pinned_tools())
         .output()
         .unwrap();
     assert!(
