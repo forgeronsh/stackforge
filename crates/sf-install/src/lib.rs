@@ -7,10 +7,13 @@
 //!   renamed. A switch cut short is finished backwards when the installer opens again.
 //! - Before the first migration of a version, a restore point of the app's databases is taken
 //!   (`VACUUM INTO`). A failed migration puts it back and the old version keeps serving; a
-//!   rollback to an older schema restores it only when asked (C7, SF7008).
+//!   rollback restores it only when asked (C7, SF7008).
 //! - A version that asks for more access waits for an admin; the live one keeps serving.
 //! - A version is never older than the live one, except through a declared rollback (the
 //!   anti-rollback rule of TUF).
+//! - Migrations follow the rule of automatic updates (sf-migrate): they only add, so going back
+//!   is a code switch that keeps every row; a migration declared destructive waits for its
+//!   confirmation, and going back over it needs the restore point.
 //!
 //! The installer does not run the app: the server hands it a [`Runtime`] that stops the app
 //! and opens its data on a given version (applying that version's migrations).
@@ -18,7 +21,6 @@
 mod data;
 mod installer;
 mod release;
-pub mod rules;
 pub mod seal;
 pub mod semver;
 
@@ -27,7 +29,6 @@ pub use installer::{
     Update,
 };
 pub use release::{MigrationRef, migrations_digest};
-pub use rules::{MigrationRule, ObviousDestruction};
 pub use seal::{Distribution, Policy, Verified};
 
 /// Why the installer refused, with the code of C7 or C9 (`SF6003`, `SF7008`…).

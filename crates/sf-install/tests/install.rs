@@ -14,7 +14,7 @@ use ed25519_dalek::{Signer as _, SigningKey};
 use serde_json::{Value, json};
 use sf_bundle::Files;
 use sf_install::seal::{ed25519_spki, pre_auth_encoding};
-use sf_install::{Installer, ObviousDestruction, Outcome, Policy, Rollback, Runtime, Update};
+use sf_install::{Installer, Outcome, Policy, Rollback, Runtime, Update};
 
 const APP: &str = "moreau.notes";
 const ORG: &str = "moreau";
@@ -260,7 +260,7 @@ fn server() -> Server {
 }
 
 fn installer(s: &Server) -> Installer {
-    Installer::open(&s.root, &s.db_dir, Box::new(ObviousDestruction), now()).unwrap()
+    Installer::open(&s.root, &s.db_dir, now()).unwrap()
 }
 
 const NOTES: (&str, &str) = (
@@ -537,23 +537,65 @@ fn rollback_comes_back_to_the_version_before_with_its_data() {
         )
         .unwrap();
 
-    // Going back to 1.0.0 needs its schema: the data from before the tags migration.
-    let refused = inst
-        .rollback("1.0.0", Rollback::CodeOnly, &mut rt, now())
-        .unwrap_err();
-    assert_eq!(refused.code, "SF7008");
-    assert_eq!(refused.details, ["undoes 20261210090000_tags.sql"]);
-    assert_eq!(
-        rt.running_version().as_deref(),
-        Some("2.0.0"),
-        "a refused rollback changes nothing"
-    );
-
+    // The tags migration only added: 1.0.0 still runs on the new schema, so going back is a
+    // code switch that keeps every row.
     let back = inst
-        .rollback("1.0.0", Rollback::BeforeMigration, &mut rt, now())
+        .rollback("1.0.0", Rollback::CodeOnly, &mut rt, now())
         .unwrap();
     assert_eq!(live_version(&back), "1.0.0");
     assert_eq!(rt.running_version().as_deref(), Some("1.0.0"));
+    let count = |rt: &FakeRuntime| -> i64 {
+        rt.conn()
+            .query_row("SELECT count(*) FROM notes", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(count(&rt), 2, "nothing written since the update is lost");
+    assert_eq!(
+        inst.state().applied.len(),
+        2,
+        "the data keeps the tags migration"
+    );
+
+    // Forward again: a newer version must extend what ran; the tags migration is not run twice.
+    let v21 = Version {
+        version: "2.1.0",
+        migrations: &[NOTES, TAGS],
+        permissions: v1().permissions,
+    };
+    let again = inst
+        .receive(
+            &sealed(&s.bundles, &v21),
+            &Update::default(),
+            &policy(false),
+            &mut rt,
+            now(),
+        )
+        .unwrap();
+    assert!(matches!(&again, Outcome::Live { migrated, .. } if migrated.is_empty()));
+    let without_tags = Version {
+        version: "2.2.0",
+        migrations: &[NOTES],
+        permissions: v1().permissions,
+    };
+    let refused = inst
+        .receive(
+            &sealed(&s.bundles, &without_tags),
+            &Update::default(),
+            &policy(false),
+            &mut rt,
+            now(),
+        )
+        .unwrap_err();
+    assert!(
+        refused.message.contains("missing from the new version"),
+        "{refused:?}"
+    );
+
+    // Asked for, the restore point brings the data back to before the tags migration.
+    let restored = inst
+        .rollback("1.0.0", Rollback::BeforeMigration, &mut rt, now())
+        .unwrap();
+    assert_eq!(live_version(&restored), "1.0.0");
     let rows: Vec<String> = {
         let conn = rt.conn();
         let mut q = conn.prepare("SELECT id FROM notes ORDER BY id").unwrap();
@@ -576,29 +618,7 @@ fn rollback_comes_back_to_the_version_before_with_its_data() {
         )
         .unwrap();
     assert_eq!(columns, 0);
-    assert_eq!(
-        inst.state().kept.first().map(|r| r.version.as_str()),
-        Some("2.0.0")
-    );
-
-    // Forward again: 2.0.0 is kept, but an update must be newer than the live version.
-    let v21 = Version {
-        version: "2.1.0",
-        migrations: &[NOTES, TAGS],
-        permissions: v1().permissions,
-    };
-    let again = inst
-        .receive(
-            &sealed(&s.bundles, &v21),
-            &Update::default(),
-            &policy(false),
-            &mut rt,
-            now(),
-        )
-        .unwrap();
-    assert!(
-        matches!(&again, Outcome::Live { migrated, .. } if migrated == &["20261210090000_tags.sql"])
-    );
+    assert_eq!(inst.state().applied.len(), 1);
 }
 
 #[test]
@@ -761,7 +781,7 @@ fn updates_never_go_back_nor_rewrite_a_migration() {
 }
 
 #[test]
-fn a_destructive_migration_needs_its_confirmation() {
+fn a_destructive_migration_needs_its_mark_and_confirmation() {
     let s = server();
     let mut inst = installer(&s);
     let mut rt = FakeRuntime::new(&s.db_dir);
@@ -773,6 +793,11 @@ fn a_destructive_migration_needs_its_confirmation() {
         now(),
     )
     .unwrap();
+    rt.conn()
+        .execute("INSERT INTO notes VALUES ('n1', 'x')", [])
+        .unwrap();
+
+    // Not declared: the rule of automatic updates refuses it (SF1030, drops a column).
     const DROP: (&str, &str) = (
         "20261217090000_drop_body.sql",
         "ALTER TABLE notes DROP COLUMN body",
@@ -782,17 +807,39 @@ fn a_destructive_migration_needs_its_confirmation() {
         migrations: &[NOTES, DROP],
         permissions: v1().permissions,
     };
-    let path = sealed(&s.bundles, &v2);
+    let refused = inst
+        .receive(
+            &sealed(&s.bundles, &v2),
+            &Update::default(),
+            &policy(false),
+            &mut rt,
+            now(),
+        )
+        .unwrap_err();
+    assert_eq!(refused.code, "SF1030", "{refused:?}");
+
+    // Declared destructive: waits for its confirmation, then installs.
+    const MARKED: (&str, &str) = (
+        "20261217090000_drop_body.sql",
+        "-- stackforge: destructive the body moves to blobs\nALTER TABLE notes DROP COLUMN body",
+    );
+    let v3 = Version {
+        version: "3.0.0",
+        migrations: &[NOTES, MARKED],
+        permissions: v1().permissions,
+    };
+    let path = sealed(&s.bundles, &v3);
     let refused = inst
         .receive(&path, &Update::default(), &policy(false), &mut rt, now())
         .unwrap_err();
     assert_eq!(refused.code, "SF7006");
-    assert_eq!(
-        refused.details,
-        ["20261217090000_drop_body.sql: deletes the column body"]
+    assert_eq!(refused.details.len(), 1);
+    assert!(
+        refused.details[0].starts_with("20261217090000_drop_body.sql: "),
+        "{refused:?}"
     );
     let confirmed = Update {
-        confirmed: vec![DROP.0.into()],
+        confirmed: vec![MARKED.0.into()],
         ..Update::default()
     };
     assert_eq!(
@@ -801,8 +848,22 @@ fn a_destructive_migration_needs_its_confirmation() {
                 .receive(&path, &confirmed, &policy(false), &mut rt, now())
                 .unwrap()
         ),
-        "2.0.0"
+        "3.0.0"
     );
+
+    // 1.0.0 reads the dropped column: going back needs the restore point.
+    let refused = inst
+        .rollback("1.0.0", Rollback::CodeOnly, &mut rt, now())
+        .unwrap_err();
+    assert_eq!(refused.code, "SF7008");
+    assert_eq!(refused.details, ["undoes 20261217090000_drop_body.sql"]);
+    inst.rollback("1.0.0", Rollback::BeforeMigration, &mut rt, now())
+        .unwrap();
+    let body: String = rt
+        .conn()
+        .query_row("SELECT body FROM notes WHERE id = 'n1'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(body, "x");
 }
 
 #[test]

@@ -1986,6 +1986,7 @@ dependencies = [
  "serde_json",
  "sf-bundle",
  "sf-contract",
+ "sf-migrate",
  "sha2",
  "tempfile",
  "thiserror",

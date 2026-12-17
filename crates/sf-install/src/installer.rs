@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 use sf_contract::trust_envelope::TrustEnvelope;
 
 use crate::release::{self, MigrationRef};
-use crate::rules::MigrationRule;
 use crate::seal::{self, Asks, Distribution, Policy};
 use crate::semver;
 use crate::{Refusal, data};
@@ -70,6 +69,10 @@ pub struct Release {
     pub live_since: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restore_point: Option<RestorePoint>,
+    /// The migrations it brought that were confirmed destructive: going back over them needs
+    /// the restore point, since the older code may not run on what they left.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub destructive: Vec<String>,
 }
 
 impl Release {
@@ -108,6 +111,10 @@ pub struct State {
     /// Older versions, newest first, ready for a rollback.
     pub kept: Vec<Release>,
     pub pending: Option<Pending>,
+    /// The migrations that ran on the data. After a rollback that kept the data, more than the
+    /// live version knows: a newer version must still extend them.
+    #[serde(default)]
+    pub applied: Vec<MigrationRef>,
     /// The last install package applied, by its position in the organization's queue.
     pub last_seq: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -121,6 +128,7 @@ impl Default for State {
             current: None,
             kept: Vec::new(),
             pending: None,
+            applied: Vec::new(),
             last_seq: 0,
             switching: None,
         }
@@ -177,7 +185,6 @@ pub struct Installer {
     root: PathBuf,
     db_dir: PathBuf,
     state: State,
-    rule: Box<dyn MigrationRule>,
 }
 
 fn now_text(now: DateTime<Utc>) -> String {
@@ -190,12 +197,7 @@ impl Installer {
     ///
     /// # Errors
     /// When the folders cannot be made or `state.json` is unreadable.
-    pub fn open(
-        root: &Path,
-        db_dir: &Path,
-        rule: Box<dyn MigrationRule>,
-        now: DateTime<Utc>,
-    ) -> Result<Self, Refusal> {
+    pub fn open(root: &Path, db_dir: &Path, now: DateTime<Utc>) -> Result<Self, Refusal> {
         for dir in ["releases", "restore"] {
             fs::create_dir_all(root.join(dir))
                 .map_err(|e| Refusal::io("create the install folder", &e))?;
@@ -212,7 +214,6 @@ impl Installer {
             root: root.to_path_buf(),
             db_dir: db_dir.to_path_buf(),
             state,
-            rule,
         };
         if let Some(switching) = installer.state.switching.take() {
             if !switching.rollback {
@@ -320,31 +321,12 @@ impl Installer {
                 ));
             }
         }
-        let base: &[MigrationRef] = self
-            .state
-            .current
-            .as_ref()
-            .map_or(&[], |c| c.migrations.as_slice());
-        let new = extends(base, &parsed.migrations)?;
-        let mut destructive = Vec::new();
-        for migration in new {
-            let sql = files
-                .get(&format!("migrations/{}", migration.name))
-                .map(|b| String::from_utf8_lossy(b).into_owned())
-                .unwrap_or_default();
-            if update.confirmed.contains(&migration.name) {
-                continue;
-            }
-            for reason in self.rule.destructive(&migration.name, &sql) {
-                destructive.push(format!("{}: {reason}", migration.name));
-            }
-        }
-        if !destructive.is_empty() {
-            let mut refusal =
-                Refusal::new("SF7006", "A destructive migration needs your confirmation.");
-            refusal.details = destructive;
-            return Err(refusal);
-        }
+        let destructive = check_migrations(
+            &self.state.applied,
+            &parsed.migrations,
+            &files,
+            &update.confirmed,
+        )?;
         let release = Release {
             digest: parsed.digest.clone(),
             app_id: parsed.app_id.clone(),
@@ -362,6 +344,7 @@ impl Installer {
             received_at: now_text(now),
             live_since: None,
             restore_point: None,
+            destructive,
         };
         self.unpack(&release, &files)?;
         let added = match &self.state.current {
@@ -483,7 +466,8 @@ impl Installer {
             .get(position)
             .cloned()
             .ok_or_else(|| Refusal::new("SF7009", "The version vanished."))?;
-        if !current.migrations.starts_with(&target.migrations) {
+        let applied = self.state.applied.clone();
+        if !applied.starts_with(&target.migrations) {
             return Err(Refusal::new(
                 "SF7009",
                 format!(
@@ -492,15 +476,36 @@ impl Installer {
                 ),
             ));
         }
-        let lost: Vec<&MigrationRef> = current
-            .migrations
+        let lost: Vec<&MigrationRef> = applied
             .get(target.migrations.len()..)
             .unwrap_or_default()
             .iter()
             .collect();
+        // Migrations that only add leave a schema the older code still runs on (D-054): going
+        // back is a code switch. Over a confirmed destructive one, only the restore point goes.
+        let destructive: Vec<&str> = lost
+            .iter()
+            .filter(|m| {
+                std::iter::once(&current)
+                    .chain(self.state.kept.iter())
+                    .any(|r| r.destructive.contains(&m.name))
+            })
+            .map(|m| m.name.as_str())
+            .collect();
+        let restore_wanted = restore == Rollback::BeforeMigration && !lost.is_empty();
+        if !restore_wanted && !destructive.is_empty() {
+            let mut refusal = Refusal::new(
+                "SF7008",
+                format!(
+                    "{} cannot run on what a destructive migration left: going back needs the data from before it, and what was written since is lost. Ask again with restore before-migration.",
+                    target.version
+                ),
+            );
+            refusal.details = destructive.iter().map(|m| format!("undoes {m}")).collect();
+            return Err(refusal);
+        }
         let point = match lost.first() {
-            None => None,
-            Some(first) => {
+            Some(first) if restore_wanted => {
                 let owner = std::iter::once(&current)
                     .chain(self.state.kept.iter())
                     .find(|r| {
@@ -514,24 +519,9 @@ impl Installer {
                             format!("No restore point from before {} is kept.", first.name),
                         )
                     })?;
-                let taken = owner
-                    .restore_point
-                    .as_ref()
-                    .map(|p| p.taken_at.clone())
-                    .unwrap_or_default();
-                if restore != Rollback::BeforeMigration {
-                    let mut refusal = Refusal::new(
-                        "SF7008",
-                        format!(
-                            "Going back to {} needs the data from {taken}: what was written since is lost. Ask again with restore before-migration.",
-                            target.version
-                        ),
-                    );
-                    refusal.details = lost.iter().map(|m| format!("undoes {}", m.name)).collect();
-                    return Err(refusal);
-                }
                 Some(self.point_dir(owner))
             }
+            _ => None,
         };
         self.state.switching = Some(Switching {
             to: target.key().to_owned(),
@@ -565,6 +555,9 @@ impl Installer {
         }
         let mut live = target;
         live.live_since = Some(now_text(now));
+        if point.is_some() {
+            self.state.applied.clone_from(&live.migrations);
+        }
         self.state.kept.remove(position);
         self.state.kept.insert(0, current);
         self.state.current = Some(live.clone());
@@ -590,11 +583,7 @@ impl Installer {
         now: DateTime<Utc>,
         approved_by: Option<&str>,
     ) -> Result<Outcome, Refusal> {
-        let base_len = self
-            .state
-            .current
-            .as_ref()
-            .map_or(0, |c| c.migrations.len());
+        let base_len = self.state.applied.len();
         let first_new = release.migrations.get(base_len).map(|m| m.name.clone());
         self.state.switching = Some(Switching {
             to: release.key().to_owned(),
@@ -623,6 +612,7 @@ impl Installer {
                 if let Some(old) = self.state.current.take() {
                     self.state.kept.insert(0, old);
                 }
+                self.state.applied.clone_from(&release.migrations);
                 self.state.current = Some(release.clone());
                 self.state.switching = None;
                 if self
@@ -796,4 +786,72 @@ fn extends<'a>(
         }
     }
     Ok(next.get(base.len()..).unwrap_or_default())
+}
+
+/// Checks the migrations a version brings against the ones that ran (sf-migrate, the rule of
+/// automatic updates): a migration that breaks the rule refuses the version (SF1029 to SF1035);
+/// one declared destructive needs its confirmation (SF7006). Returns the confirmed destructive
+/// ones.
+fn check_migrations(
+    applied: &[MigrationRef],
+    next: &[MigrationRef],
+    files: &sf_bundle::Files,
+    confirmed: &[String],
+) -> Result<Vec<String>, Refusal> {
+    let new = extends(applied, next)?;
+    let texts: Vec<(String, String)> = next
+        .iter()
+        .map(|m| {
+            let sql = files
+                .get(&format!("migrations/{}", m.name))
+                .map(|b| String::from_utf8_lossy(b).into_owned())
+                .unwrap_or_default();
+            (m.name.clone(), sql)
+        })
+        .collect();
+    let (ran, pending) = texts.split_at(next.len().saturating_sub(new.len()));
+    let report =
+        sf_migrate::check_update(&as_migrations(ran), &as_migrations(pending)).map_err(|e| {
+            Refusal::new("SF7009", "The migrations could not be checked.").detail(e.to_string())
+        })?;
+    if report.verdict() == sf_migrate::Verdict::Refused {
+        let errors: Vec<(&str, &sf_migrate::Finding)> = report
+            .files
+            .iter()
+            .flat_map(|f| f.findings.iter().map(move |x| (f.name.as_str(), x)))
+            .filter(|(_, x)| sf_migrate::codes::is_error(x.code))
+            .collect();
+        let code = errors.first().map_or("SF7009", |(_, x)| x.code);
+        let mut refusal = Refusal::new(
+            code,
+            "A migration of this version would break the data the previous version reads.",
+        );
+        refusal.details = errors
+            .iter()
+            .map(|(name, x)| format!("{name}: {}", x.message))
+            .collect();
+        return Err(refusal);
+    }
+    let mut destructive = Vec::new();
+    let mut unconfirmed = Vec::new();
+    for file in report.files.iter().filter(|f| f.needs_confirmation()) {
+        if confirmed.contains(&file.name) {
+            destructive.push(file.name.clone());
+        } else {
+            unconfirmed.push(format!("{}: {}", file.name, file.effects.join(", ")));
+        }
+    }
+    if !unconfirmed.is_empty() {
+        let mut refusal =
+            Refusal::new("SF7006", "A destructive migration needs your confirmation.");
+        refusal.details = unconfirmed;
+        return Err(refusal);
+    }
+    Ok(destructive)
+}
+
+fn as_migrations(list: &[(String, String)]) -> Vec<sf_migrate::Migration<'_>> {
+    list.iter()
+        .map(|(name, sql)| sf_migrate::Migration { name, sql })
+        .collect()
 }
