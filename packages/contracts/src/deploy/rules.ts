@@ -1,3 +1,4 @@
+import { canonicalDigest } from "../canonical.ts";
 import type { DeployRequest, DeployState } from "./schema.ts";
 
 // Rules of C7 that a JSON Schema cannot hold: the CLI checks them before sending, Forgeron Cloud
@@ -47,4 +48,28 @@ export const DEPLOY_TRANSITIONS: Record<DeployState, readonly DeployState[]> = {
 
 export function canMove(from: DeployState, to: DeployState): boolean {
   return DEPLOY_TRANSITIONS[from].includes(to);
+}
+
+/** A migration of a bundle: its file name under `migrations/` and its digest in bundle.json. */
+export interface MigrationRef {
+  name: string;
+  digest: string;
+}
+
+/**
+ * The `migrations` digest of an install package: the canonical JSON digest of the list
+ * `[{ name, digest }]`, in order. The server (sf-install) computes the same from the bundle and
+ * refuses a package that announces another schema.
+ */
+export function migrationsDigest(migrations: readonly MigrationRef[]): Promise<string> {
+  return canonicalDigest(migrations.map(({ name, digest }) => ({ name, digest })));
+}
+
+/** The migrations of a bundle, from its bundle.json `files`, in path order. */
+export function bundleMigrations(
+  files: readonly { path: string; digest: string }[],
+): MigrationRef[] {
+  return files
+    .filter((f) => f.path.startsWith("migrations/"))
+    .map((f) => ({ name: f.path.slice("migrations/".length), digest: f.digest }));
 }

@@ -24,6 +24,7 @@ sf-supervisor = { path = "crates/sf-supervisor" }
 sf-front = { path = "crates/sf-front" }
 sf-ai = { path = "crates/sf-ai" }
 sf-migrate = { path = "crates/sf-migrate" }
+sf-install = { path = "crates/sf-install" }
 sf-serve = { path = "crates/sf-serve" }
 sf-cli = { path = "crates/sf-cli" }
 # External crates.
@@ -34,6 +35,7 @@ chrono = { version = "=0.4.46", default-features = false, features = ["serde", "
 clap = { version = "=4.6.10", features = ["derive", "env"] }
 cliclack = "=0.5.8"
 ctrlc = "=3.5.4"
+ed25519-dalek = "=3.0.0"
 getrandom = "=0.4.4"
 http-body = "=1.1.0"
 http-body-util = "=0.1.5"
