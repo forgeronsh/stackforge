@@ -1,0 +1,65 @@
+{
+  "schema": "stackforge.diagnostics/1",
+  "tool": {
+    "name": "stackforge",
+    "version": "0.0.0"
+  },
+  "ok": false,
+  "exit": 1,
+  "summary": {
+    "errors": 1,
+    "warnings": 0,
+    "infos": 1,
+    "files_with_findings": 1,
+    "files_checked": 0,
+    "fixable": {
+      "safe": 0,
+      "unsafe": 0
+    },
+    "duration_ms": 42
+  },
+  "diagnostics": [
+    {
+      "id": "stackforge:SF0001",
+      "code": "SF0001",
+      "rule": "SF0001",
+      "provider": "stackforge",
+      "central_rule": null,
+      "severity": "error",
+      "message": "No stackforge.config.ts in /work/app or above it",
+      "location": null,
+      "label": null,
+      "related": [],
+      "notes": [
+        {
+          "kind": "help",
+          "message": "Run `stackforge create` to start a project, or run the command from inside one."
+        }
+      ],
+      "fixes": [],
+      "docs_url": "https://stackforge.dev/docs/errors/sf0001"
+    },
+    {
+      "id": "tsc:TS6133:modules/billing/legacy.ts",
+      "code": null,
+      "rule": "TS6133",
+      "provider": "tsc",
+      "central_rule": null,
+      "severity": "info",
+      "message": "This file is never imported",
+      "location": {
+        "path": "modules/billing/legacy.ts",
+        "line": null,
+        "column": null,
+        "end_line": null,
+        "end_column": null
+      },
+      "label": null,
+      "related": [],
+      "notes": [],
+      "fixes": [],
+      "docs_url": null
+    }
+  ],
+  "next": ["stackforge fix SF1003 --apply move"]
+}

@@ -1,0 +1,89 @@
+{
+  "schema": "stackforge.diagnostics/1",
+  "tool": {
+    "name": "stackforge",
+    "version": "0.0.0"
+  },
+  "ok": false,
+  "exit": 256,
+  "summary": {
+    "errors": 1,
+    "warnings": 0,
+    "infos": 0,
+    "files_with_findings": 1,
+    "files_checked": 12,
+    "fixable": {
+      "safe": 1,
+      "unsafe": 0
+    },
+    "duration_ms": 42
+  },
+  "diagnostics": [
+    {
+      "id": "stackforge:SF1003:modules/billing/invoice.ts:12:14",
+      "code": "SF1003",
+      "rule": "SF1003",
+      "provider": "stackforge",
+      "central_rule": null,
+      "severity": "error",
+      "message": "The action `sendInvoice` is defined outside the actions/ folder of module `billing`",
+      "location": {
+        "path": "modules/billing/invoice.ts",
+        "line": 12,
+        "column": 14,
+        "end_line": 12,
+        "end_column": 25
+      },
+      "label": "defined here",
+      "related": [
+        {
+          "location": {
+            "path": "modules/billing/module.ts",
+            "line": 3,
+            "column": 1,
+            "end_line": 3,
+            "end_column": 40
+          },
+          "message": "module `billing` is declared here"
+        }
+      ],
+      "notes": [
+        {
+          "kind": "note",
+          "message": "Actions are found by their folder: an action outside actions/ is not registered."
+        },
+        {
+          "kind": "help",
+          "message": "Move the action to modules/billing/actions/send-invoice.action.ts."
+        }
+      ],
+      "fixes": [
+        {
+          "name": "move",
+          "safe": true,
+          "summary": "Move `sendInvoice` to modules/billing/actions/send-invoice.action.ts",
+          "edits": [
+            {
+              "path": "modules/billing/invoice.ts",
+              "line": 12,
+              "column": 1,
+              "end_line": 30,
+              "end_column": 1,
+              "text": ""
+            },
+            {
+              "path": "modules/billing/actions/send-invoice.action.ts",
+              "line": 1,
+              "column": 1,
+              "end_line": 1,
+              "end_column": 1,
+              "text": "export const sendInvoice = action({\n  // ...\n});\n"
+            }
+          ]
+        }
+      ],
+      "docs_url": "https://stackforge.dev/docs/errors/sf1003"
+    }
+  ],
+  "next": ["stackforge fix SF1003 --apply move"]
+}

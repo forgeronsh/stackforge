@@ -1,0 +1,64 @@
+{
+  "schema": "stackforge.diagnostics/1",
+  "tool": {
+    "name": "stackforge",
+    "version": "0.0.0"
+  },
+  "ok": true,
+  "exit": 0,
+  "summary": {
+    "errors": 0,
+    "warnings": 1,
+    "infos": 0,
+    "files_with_findings": 1,
+    "files_checked": 12,
+    "fixable": {
+      "safe": 0,
+      "unsafe": 1
+    },
+    "duration_ms": 42,
+    "cached": true
+  },
+  "diagnostics": [
+    {
+      "id": "oxlint:eslint(no-debugger):modules/billing/ui/invoice.page.tsx:8:3",
+      "code": null,
+      "rule": "eslint(no-debugger)",
+      "provider": "oxlint",
+      "central_rule": "no-debugger",
+      "severity": "warning",
+      "message": "`debugger` statement is not allowed",
+      "location": {
+        "path": "modules/billing/ui/invoice.page.tsx",
+        "line": 8,
+        "column": 3,
+        "end_line": 8,
+        "end_column": 12
+      },
+      "label": null,
+      "related": [],
+      "notes": [],
+      "fixes": [
+        {
+          "name": "remove-debugger",
+          "safe": false,
+          "summary": "Remove the debugger statement",
+          "edits": [
+            {
+              "path": "modules/billing/ui/invoice.page.tsx",
+              "line": 8,
+              "column": 3,
+              "end_line": 8,
+              "end_column": 12,
+              "text": ""
+            }
+          ]
+        }
+      ],
+      "docs_url": "https://oxc.rs/docs/guide/usage/linter/rules/eslint/no-debugger.html",
+      "tags": ["unnecessary"]
+    }
+  ],
+  "next": [],
+  "host": "ci"
+}

@@ -6,6 +6,7 @@ import {
   ReviewStatementSchema,
   SignatureEnvelopeSchema,
 } from "./bundle/signature.ts";
+import { DiagnosticsReport } from "./diagnostics/schema.ts";
 import { ManifestShapeSchema } from "./manifest/schema.ts";
 
 /**
@@ -18,4 +19,5 @@ export const CONTRACT_SCHEMAS: Record<string, z.ZodType> = {
   "release-statement": ReleaseStatementSchema,
   "review-statement": ReviewStatementSchema,
   manifest: ManifestShapeSchema,
+  diagnostics: DiagnosticsReport,
 };

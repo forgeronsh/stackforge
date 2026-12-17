@@ -1,0 +1,23 @@
+{
+  "schema": "stackforge.diagnostics/1",
+  "tool": {
+    "name": "stackforge",
+    "version": "0.0.0"
+  },
+  "ok": true,
+  "exit": 0,
+  "summary": {
+    "errors": 0,
+    "warnings": 0,
+    "infos": 0,
+    "files_with_findings": 0,
+    "files_checked": 12,
+    "fixable": {
+      "safe": 0,
+      "unsafe": 0
+    },
+    "duration_ms": 42
+  },
+  "diagnostics": [],
+  "next": []
+}
