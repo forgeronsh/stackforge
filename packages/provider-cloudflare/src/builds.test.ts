@@ -14,6 +14,7 @@ import { root } from "../test/bundle.ts";
 import { trustRoot } from "../test/sealed.ts";
 import { writeZip, type ZipEntry } from "../test/zip.ts";
 import { startWorkerd, type Workerd } from "./testing.ts";
+import { checkpointBody, leafHash, treeRoot, verifyInclusion } from "./tlog.ts";
 
 let worker: Workerd;
 
@@ -37,8 +38,9 @@ beforeAll(async () => {
       SF_ORG_HOST: "OrgHostObject",
       SF_BACKUP_BUCKET: "BackupBucket",
       SF_BUILD: "BuildObject",
+      SF_LOG: "LogObject",
     },
-    text: { APP: "{}", SF_TEST_BUILD_KEY: BUILD_KEY },
+    text: { APP: "{}", SF_TEST_BUILD_KEY: BUILD_KEY, SF_LOG_KEY: BUILD_KEY },
     loaders: ["LOADER"],
   });
 }, 60_000);
@@ -107,9 +109,29 @@ describe("the Builds service", () => {
     // Nothing to install before the seal.
     expect(await call("b-ok", "files")).toBeNull();
 
-    expect(await call("b-ok", "seal")).toMatchObject({ ok: true });
+    const sealed = (await call("b-ok", "seal")) as { ok: true; seal: unknown; logIndex: number };
+    expect(sealed).toMatchObject({ ok: true, logIndex: 0 });
     expect(await call("b-ok", "seal")).toEqual({ ok: false, reason: "not_built" });
-    expect(await call("b-ok", "status")).toMatchObject({ state: "sealed" });
+    expect(await call("b-ok", "status")).toMatchObject({ state: "sealed", logIndex: 0 });
+
+    // Anyone can find the seal in the public log, under a signed checkpoint.
+    const checkpoint = await (await worker.fetch("/__test/log/checkpoint")).text();
+    const [body = "", noteLine = ""] = checkpoint.split("\n\n");
+    const [origin, size, logRoot] = body.split("\n");
+    expect([origin, size]).toEqual(["log.forgeron.test/builds", "1"]);
+    expect(noteLine).toMatch(/^\u2014 log\.forgeron\.test\/builds [A-Za-z0-9+/=]+\n$/);
+    const entry = new TextEncoder().encode(JSON.stringify(sealed.seal));
+    const leaf = await leafHash(entry);
+    const rootBytes = Uint8Array.from(atob(logRoot ?? ""), (c) => c.charCodeAt(0));
+    expect(await verifyInclusion(leaf, 0, 1, [], rootBytes)).toBe(true);
+    expect(`${body}\n`).toBe(
+      checkpointBody("log.forgeron.test/builds", 1, await treeRoot(1, () => leaf)),
+    );
+    const tile = new Uint8Array(
+      await (await worker.fetch("/__test/log/tile/entries/000.p/1")).arrayBuffer(),
+    );
+    expect(tile.slice(2)).toEqual(entry);
+    expect((await worker.fetch("/__test/log/tile/entries/000")).status).toBe(404);
 
     const files = (await call("b-ok", "files")) as Record<string, string>;
     expect(Object.keys(files).sort()).toEqual([

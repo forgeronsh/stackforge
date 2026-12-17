@@ -45,6 +45,8 @@ export interface BuildStatus {
   /** `sha256:` of the bundle's bundle.json, once built. */
   digest: string | null;
   failure: { reason: BuildFailure | "builder_error"; detail?: string } | null;
+  /** The seal's index in the public log, once sealed. */
+  logIndex: number | null;
   events: number;
 }
 
@@ -65,7 +67,7 @@ export class BuildObject extends DurableObject<BuildsBindings> {
     super(ctx, env);
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS build (one INTEGER PRIMARY KEY CHECK (one = 1),
       id TEXT NOT NULL, state TEXT NOT NULL, request TEXT NOT NULL, created_at TEXT NOT NULL,
-      finished_at TEXT, digest TEXT, statement TEXT, seal TEXT, failure TEXT)`);
+      finished_at TEXT, digest TEXT, statement TEXT, seal TEXT, log_index INTEGER, failure TEXT)`);
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS build_event (seq INTEGER PRIMARY KEY,
       at TEXT NOT NULL, body TEXT NOT NULL)`);
   }
@@ -86,7 +88,7 @@ export class BuildObject extends DurableObject<BuildsBindings> {
 
   #row(): Record<string, unknown> | null {
     const cursor = this.ctx.storage.sql.exec(
-      "SELECT id, state, request, created_at, finished_at, digest, statement, seal, failure FROM build",
+      "SELECT id, state, request, created_at, finished_at, digest, statement, seal, log_index, failure FROM build",
     );
     return (cursor.toArray()[0] as Record<string, unknown> | undefined) ?? null;
   }
@@ -209,6 +211,7 @@ export class BuildObject extends DurableObject<BuildsBindings> {
       digest: row.digest === null ? null : String(row.digest),
       failure:
         row.failure === null ? null : (JSON.parse(String(row.failure)) as BuildStatus["failure"]),
+      logIndex: row.log_index === null ? null : Number(row.log_index),
       events,
     };
   }
@@ -242,10 +245,11 @@ export class BuildObject extends DurableObject<BuildsBindings> {
 
   /**
    * Keeps the build seal the Seal Worker made, once: it must be a build seal of the statement
-   * recorded here, word for word.
+   * recorded here, word for word. `logIndex` is where the public log holds it.
    */
   attachSeal(
     seal: BuildSeal,
+    logIndex?: number,
   ): { ok: true } | { ok: false; reason: "not_built" | "other_statement" } {
     const row = this.#row();
     if (row === null || row.state !== "built" || row.statement === null)
@@ -265,6 +269,8 @@ export class BuildObject extends DurableObject<BuildsBindings> {
     if (seal.role !== "build" || sealed !== recorded)
       return { ok: false, reason: "other_statement" };
     this.#set({ state: "sealed", seal: JSON.stringify(seal) });
+    if (logIndex !== undefined)
+      this.ctx.storage.sql.exec("UPDATE build SET log_index = ?", logIndex);
     return { ok: true };
   }
 

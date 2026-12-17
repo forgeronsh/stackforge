@@ -70,22 +70,43 @@ export async function sealBuild(
 export interface RecordedBuild {
   /** The build as the Builds service recorded it; `null` when there is no such build. */
   record(): Promise<{ state: string; digest: string | null; statement: unknown } | null>;
-  attachSeal(seal: BuildSeal): Promise<{ ok: true } | { ok: false; reason: string }>;
+  attachSeal(
+    seal: BuildSeal,
+    logIndex?: number,
+  ): Promise<{ ok: true } | { ok: false; reason: string }>;
+}
+
+/** The public log, where the Seal Worker writes each seal before giving it out. */
+export interface SealLog {
+  append(
+    entry: Uint8Array<ArrayBuffer>,
+  ): Promise<{ ok: true; index: number; size: number } | { ok: false; reason: string }>;
 }
 
 /**
  * The Seal Worker's one job: seal a build the Builds service recorded as built, with the digest
- * and statement it recorded, never ones the caller gives. A build is sealed once.
+ * and statement it recorded, never ones the caller gives. The seal goes into the public log
+ * first, then to the build; a build is sealed once.
  */
 export async function sealRecordedBuild(
   build: RecordedBuild,
   signer: Signer,
-): Promise<{ ok: true; seal: BuildSeal } | { ok: false; reason: SealRefusal | "not_built" }> {
+  log?: SealLog,
+): Promise<
+  | { ok: true; seal: BuildSeal; logIndex: number | null }
+  | { ok: false; reason: SealRefusal | "not_built" | "not_logged" }
+> {
   const record = await build.record();
   if (record === null || record.state !== "built" || record.digest === null)
     return { ok: false, reason: "not_built" };
   const sealed = await sealBuild(record.digest, record.statement, signer);
   if (!sealed.ok) return sealed;
-  const attached = await build.attachSeal(sealed.seal);
-  return attached.ok ? sealed : { ok: false, reason: "not_built" };
+  let logIndex: number | null = null;
+  if (log !== undefined) {
+    const logged = await log.append(new TextEncoder().encode(JSON.stringify(sealed.seal)));
+    if (!logged.ok) return { ok: false, reason: "not_logged" };
+    logIndex = logged.index;
+  }
+  const attached = await build.attachSeal(sealed.seal, logIndex ?? undefined);
+  return attached.ok ? { ...sealed, logIndex } : { ok: false, reason: "not_built" };
 }

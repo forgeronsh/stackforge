@@ -52,6 +52,7 @@ export {
   sealRecordedBuild,
   type BuildSeal,
   type RecordedBuild,
+  type SealLog,
   type SealRefusal,
 } from "./seal.ts";
 export {
@@ -73,4 +74,19 @@ export {
   type BuildsBindings,
   type StartRefusal,
 } from "./builds.ts";
+export { LOG_ENTRY_BYTES, LogObject, type CheckpointKey, type LogBindings } from "./log.ts";
+export {
+  checkpointBody,
+  consistencyProof,
+  inclusionProof,
+  leafHash,
+  noteKeyId,
+  signedNote,
+  tilePath,
+  treeRoot,
+  verifyConsistency,
+  verifyInclusion,
+  type Hash,
+  type NodeReader,
+} from "./tlog.ts";
 export { crc32, readZip, type ZipLimits, type ZipProblem } from "./zip.ts";
