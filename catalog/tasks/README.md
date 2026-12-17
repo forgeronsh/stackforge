@@ -6,9 +6,10 @@ not only software ones. It grows module by module; this is what exists today.
 | Module | What it holds |
 | --- | --- |
 | `teams` | teams and their members, the workflow statuses of each team (seven families: triage, backlog, unstarted, started, completed, canceled, duplicate), labels and label groups, settings (triage, cycles, estimates, auto close and archive) |
-| `issues` | issues with keys like OPS-142 (a key is taken once; an old key still opens the issue after a move or a new team key), sub-issues, blocks/related/duplicate links, comments with replies and mentions, history, manual order, selection changes, archive and trash |
+| `issues` | issues with keys like OPS-142 (a key is taken once; an old key still opens the issue after a move or a new team key), sub-issues, blocks/related/duplicate links, comments with replies and mentions, history, manual order, selection changes, archive and trash; triage (accept, decline with a reason, snooze, the queue) |
+| `inbox` | one line per person for what matters on the issues they follow: assigned, taken off, mentioned, commented, status changed, priority raised; read, clear, snooze |
 
-Coming next: triage and the inbox, cycles, projects and initiatives, views, SLAs and recurring
+Coming next: cycles, projects and initiatives, views, SLAs and recurring
 issues.
 
 Profiles: Viewer (read), Member (read, write, delete; the default), Admin (all, and creates
