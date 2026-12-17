@@ -2030,6 +2030,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sf-members"
+version = "0.0.0"
+dependencies = [
+ "base64",
+ "getrandom",
+ "rusqlite",
+ "serde_json",
+ "sf-core",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "sf-migrate"
 version = "0.0.0"
 dependencies = [
