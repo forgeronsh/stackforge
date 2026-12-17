@@ -1,0 +1,46 @@
+{
+  "format": "stackforge.deploy-request/1",
+  "organization": "moreau",
+  "app": "moreau.crm",
+  "from": {
+    "kind": "source",
+    "files": [
+      {
+        "path": "package.json",
+        "size": 2,
+        "digest": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+      },
+      {
+        "path": "modules/deals/tables.ts",
+        "size": 6,
+        "digest": "sha256:d98a034f5cb8a0e3f07d5d8b5dc3c43723ea8d8b95199e18a82c52e072eca4dd"
+      },
+      {
+        "path": "modules/deals/actions.ts",
+        "size": 7,
+        "digest": "sha256:2b0dcdd40016096b852d9d5b79de2ad570249dc8e4d4ebe4fa4ab81e2aa9af35"
+      },
+      {
+        "path": "bun.lock",
+        "size": 4,
+        "digest": "sha256:0c030586945fe504b604ecc2e875c38ede400cd5cd73da9730302162e6b02c6f"
+      },
+      {
+        "path": "app.ts",
+        "size": 18,
+        "digest": "sha256:e0f410b23cbddf47afd0a99d557b80cc9ce6b9ac362329a3bdcbebe3c5ebb12e"
+      }
+    ],
+    "lockfile": "bun.lock",
+    "git": {
+      "repository": "github.com/atelier-moreau/crm",
+      "commit": "c4f6a5444066327700c027e2f30f63e6290e17df",
+      "dirty": false
+    },
+    "distribution": "internal"
+  },
+  "message": "Pipeline view by stage",
+  "cli": {
+    "version": "0.4.0"
+  }
+}

@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/TicketClaims",
+  "$defs": {
+    "TicketClaims": {
+      "type": "object",
+      "properties": {
+        "v": {
+          "type": "integer",
+          "const": 1
+        },
+        "host": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "app": {
+          "$ref": "#/$defs/OwnedId"
+        },
+        "rid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "actor": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "user"
+                },
+                "person": {
+                  "type": "string",
+                  "pattern": "^per_[0-9A-HJKMNP-TV-Z]{26}$"
+                },
+                "session": {
+                  "type": "string",
+                  "pattern": "^ses_[0-9A-HJKMNP-TV-Z]{26}$"
+                },
+                "access": {
+                  "maxItems": 64,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "assurance": {
+                  "type": "object",
+                  "properties": {
+                    "method": {
+                      "type": "string",
+                      "enum": [
+                        "passkey",
+                        "email_code",
+                        "company"
+                      ]
+                    },
+                    "at": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "method",
+                    "at"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "kind",
+                "person",
+                "session",
+                "access",
+                "assurance"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "job"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "run": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "onBehalfOf": {
+                  "type": "string",
+                  "pattern": "^per_[0-9A-HJKMNP-TV-Z]{26}$"
+                }
+              },
+              "required": [
+                "kind",
+                "name",
+                "run"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "iat": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "exp": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "v",
+        "host",
+        "app",
+        "rid",
+        "actor",
+        "iat",
+        "exp"
+      ],
+      "additionalProperties": false,
+      "description": "What a host ticket (sft1) says"
+    },
+    "OwnedId": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 80,
+      "pattern": "^[a-z][a-z0-9-]{0,38}(\\.[a-z][a-z0-9-]{0,38}){1,2}$",
+      "description": "<owner>.<name>, like moreau.crm"
+    }
+  }
+}

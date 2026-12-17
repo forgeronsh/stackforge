@@ -1,0 +1,21 @@
+{
+  "format": "stackforge.identity/1",
+  "subject": {
+    "kind": "person",
+    "account": "acct_01JFXAAAAAAAAAAAAAAAAAAKEA",
+    "handle": "lea",
+    "name": "Léa Martin",
+    "device": {
+      "id": "dev_01JFXAAAAAAAAAAAAAAAAAAMBP",
+      "name": "MacBook de Léa"
+    }
+  },
+  "organizations": [
+    {
+      "handle": "moreau",
+      "countersign": "cs_01JFXAAAAAAAAAAAAAAAMMREAN"
+    }
+  ],
+  "issuedAt": "2026-12-17T09:00:00Z",
+  "expiresAt": "2026-12-24T09:00:00Z"
+}

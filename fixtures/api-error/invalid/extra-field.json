@@ -1,0 +1,9 @@
+{
+  "error": {
+    "code": "SF7003",
+    "status": 409,
+    "message": "2 files listed for the deploy were never uploaded.",
+    "retryable": true,
+    "stack": "at upload (deploy.ts:12)"
+  }
+}

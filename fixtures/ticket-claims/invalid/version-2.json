@@ -1,0 +1,21 @@
+{
+  "v": 2,
+  "host": "inst-moreau-1",
+  "app": "moreau.crm",
+  "rid": "req_8f2c",
+  "actor": {
+    "kind": "user",
+    "person": "per_01JFXAAAAAAAAAAAAAAACKAJRE",
+    "session": "ses_01JFXAAAAAAAAAAAAAAACKAJRE",
+    "access": [
+      "write",
+      "sales"
+    ],
+    "assurance": {
+      "method": "passkey",
+      "at": 1797493800
+    }
+  },
+  "iat": 1797498000,
+  "exp": 1797498900
+}
