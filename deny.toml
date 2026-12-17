@@ -31,3 +31,11 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+
+[advisories]
+ignore = [
+    # chrono is declared unmaintained (no fix, no vulnerability). It is only the type typify gives
+    # a `date-time` field of the generated contracts (sf-contract), read and written as a string,
+    # with no date arithmetic. Remove this line when the generated types move to jiff.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained, not vulnerable; generated serde types only, move to jiff planned" },
+]
