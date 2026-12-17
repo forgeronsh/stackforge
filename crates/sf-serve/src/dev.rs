@@ -10,16 +10,15 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use sf_core::host::{Actor, TicketIssuer};
-use sf_host::{Clock, Host, HostEvent, Storage, TicketBook};
-use sf_jobs::{CronJob, Jobs};
+use sf_host::TicketBook;
 use sf_supervisor::{AppProcess, Launch, Stream};
-use tokio::net::{TcpListener, UnixListener};
+use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle as Task;
 
-use crate::host_http::{self, HostHttp};
+use crate::app;
 use crate::manifest::{self, AppBundle};
 
 /// What `stackforge dev` gives the Local Runtime.
@@ -116,7 +115,7 @@ pub enum DevError {
     Stopped,
 }
 
-type Sink = Arc<dyn Fn(DevEvent) + Send + Sync>;
+pub(crate) type Sink = Arc<dyn Fn(DevEvent) + Send + Sync>;
 
 enum Command {
     Reload(Option<PathBuf>, oneshot::Sender<Result<(), DevError>>),
@@ -242,19 +241,7 @@ impl Paths {
             })
         };
         mkdir(&data)?;
-        // A Unix socket path holds about 100 bytes: a deep project gets its sockets in the
-        // temporary folder, under a name of its own.
-        let mut sockets = state.join("run");
-        if sockets.as_os_str().len() > 80 {
-            let digest = sockets
-                .as_os_str()
-                .to_string_lossy()
-                .bytes()
-                .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-                    (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-                });
-            sockets = std::env::temp_dir().join(format!("stackforge-{digest:016x}"));
-        }
+        let sockets = app::socket_dir(&state);
         mkdir(&sockets)?;
         let launcher = sf_supervisor::write_launcher(&state)?;
         Ok(Self {
@@ -304,7 +291,7 @@ impl Runtime {
         let url = format!("http://127.0.0.1:{port}");
         let front_sink = Arc::clone(&sink);
         let front = Arc::new(sf_front::Front {
-            upstream: paths.app_socket.clone(),
+            upstream: Arc::new(paths.app_socket.clone()),
             assets: bundle.assets.clone(),
             actor: Actor::User("local-developer".into()),
             tickets: Arc::clone(&tickets) as Arc<dyn TicketIssuer>,
@@ -389,71 +376,23 @@ impl Runtime {
     }
 
     async fn start_session(&mut self, bundle: AppBundle) -> Result<(), DevError> {
-        let setup = bundle.setup(&self.config.secrets);
         let crons = bundle.crons.clone();
-        let jobs = Arc::new(tokio::task::block_in_place(|| {
-            Jobs::file(&self.paths.data.join("jobs.sqlite"))
-        })?);
-        let (mut host, events) = tokio::task::block_in_place(|| {
-            Host::open(
-                setup,
-                &Storage::Folder(self.paths.data.clone()),
-                Arc::clone(&self.tickets) as Arc<dyn sf_core::host::Tickets>,
-                Some(Arc::clone(&jobs) as Arc<dyn sf_core::host::OpHandler>),
-            )
-        })?;
-        for event in events {
-            if let HostEvent::Migrated { database, name } = event {
-                (self.sink)(DevEvent::Migrated { database, name });
-            }
-        }
-        let audit_sink = Arc::clone(&self.sink);
-        host.on_event(move |event| {
-            if let HostEvent::Audit(event) = event {
-                audit_sink(DevEvent::Audit { event: event.0 });
-            }
-        });
-        let host = Arc::new(host);
-        let token = TicketBook::new()
-            .issue(Actor::None)
-            .unwrap_or_else(|_| "tkt_dev".into())
-            .replacen("tkt_", "sfh_", 1);
-
-        let _removed = std::fs::remove_file(&self.paths.host_socket);
-        let listener =
-            UnixListener::bind(&self.paths.host_socket).map_err(|source| DevError::Socket {
-                path: self.paths.host_socket.clone(),
-                source,
-            })?;
-        restrict(&self.paths.host_socket);
-        let call_sink = Arc::clone(&self.sink);
-        let state = Arc::new(HostHttp {
-            host: Arc::clone(&host),
-            token: token.clone(),
-            on_call: Box::new(move |a| {
-                call_sink(DevEvent::HostCall {
-                    op: a.op,
-                    resource: a.resource,
-                    code: a.code,
-                    ms: a.ms,
-                });
-            }),
-        });
-        let host_server = tokio::spawn(async move {
-            let _ended = axum::serve(listener, host_http::router(state)).await;
-        });
-
-        let mut env = BTreeMap::new();
-        env.insert(
-            "STACKFORGE_HOST_URL".into(),
-            format!("unix:{}", self.paths.host_socket.display()),
+        let opened = app::open_host(
+            &bundle,
+            &self.config.secrets,
+            &self.paths.data,
+            &self.paths.host_socket,
+            &self.tickets,
+            &self.sink,
+        )?;
+        let host_server = opened.server;
+        let jobs = opened.jobs;
+        let env = app::app_env(
+            &self.paths.host_socket,
+            opened.token,
+            &self.paths.app_socket,
+            true,
         );
-        env.insert("STACKFORGE_HOST_TOKEN".into(), token);
-        env.insert(
-            "STACKFORGE_APP_URL".into(),
-            format!("unix:{}", self.paths.app_socket.display()),
-        );
-        env.insert("STACKFORGE_DEV".into(), "1".into());
         let launch = Launch {
             runtime: self.config.js_runtime.clone(),
             args: vec![
@@ -487,10 +426,10 @@ impl Runtime {
             ms: started.elapsed().as_secs_f64() * 1000.0,
         });
 
-        let jobs_loop = tokio::spawn(jobs_loop(
+        let jobs_loop = tokio::spawn(app::jobs_loop(
             jobs,
             crons,
-            self.paths.app_socket.clone(),
+            Arc::new(self.paths.app_socket.clone()),
             Arc::clone(&self.tickets),
             Arc::clone(&self.sink),
         ));
@@ -513,179 +452,5 @@ impl Runtime {
             app: Some(app),
         });
         Ok(())
-    }
-}
-
-#[cfg(unix)]
-fn restrict(path: &Path) {
-    use std::os::unix::fs::PermissionsExt as _;
-    let _set = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-}
-
-#[cfg(not(unix))]
-fn restrict(_path: &Path) {}
-
-/// Calls the app back for what is due: queue deliveries, timers and crons, each with a ticket
-/// of its own, so that the calls the app makes while handling it act for the job.
-async fn jobs_loop(
-    jobs: Arc<Jobs>,
-    crons: Vec<CronJob>,
-    socket: PathBuf,
-    tickets: Arc<TicketBook>,
-    sink: Sink,
-) {
-    let clock = Clock::System;
-    let mut cron_error_told = false;
-    loop {
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        let now = clock.now();
-        match tokio::task::block_in_place(|| jobs.lease_messages(&now, 100)) {
-            Ok(batches) => {
-                for (queue, messages) in batches {
-                    deliver(&jobs, &socket, &tickets, &sink, &queue, messages, &now).await;
-                }
-            }
-            Err(error) => sink(DevEvent::Warning {
-                message: error.to_string(),
-            }),
-        }
-        match tokio::task::block_in_place(|| jobs.due_timers(&now)) {
-            Ok(timers) => {
-                for timer in timers {
-                    let body = json!({
-                        "type": "schedule.fire",
-                        "schedule": timer.schedule,
-                        "source": "timer",
-                        "timer_id": timer.id,
-                        "run_id": timer.id,
-                        "scheduled_at": timer.run_at,
-                        "payload": timer.payload,
-                    });
-                    let ok = fire(&socket, &tickets, &timer.schedule, body).await;
-                    if ok {
-                        let _done = tokio::task::block_in_place(|| jobs.timer_done(&timer.id));
-                    }
-                    sink(DevEvent::Fired {
-                        source: "timer",
-                        name: timer.schedule,
-                        run_id: timer.id,
-                        ok,
-                    });
-                }
-            }
-            Err(error) => sink(DevEvent::Warning {
-                message: error.to_string(),
-            }),
-        }
-        match tokio::task::block_in_place(|| jobs.due_crons(&now, &crons)) {
-            Ok(fires) => {
-                for cron in fires {
-                    let run_id = format!("{}@{}", cron.name, cron.scheduled_at);
-                    let body = json!({
-                        "type": "schedule.fire",
-                        "schedule": cron.name,
-                        "source": "cron",
-                        "timer_id": null,
-                        "run_id": run_id,
-                        "scheduled_at": cron.scheduled_at,
-                        "payload": null,
-                    });
-                    let ok = fire(&socket, &tickets, &cron.name, body).await;
-                    sink(DevEvent::Fired {
-                        source: "cron",
-                        name: cron.name,
-                        run_id,
-                        ok,
-                    });
-                }
-            }
-            Err(error) if !cron_error_told => {
-                cron_error_told = true;
-                sink(DevEvent::Warning {
-                    message: error.to_string(),
-                });
-            }
-            Err(_) => {}
-        }
-    }
-}
-
-async fn fire(socket: &Path, tickets: &TicketBook, name: &str, mut body: Value) -> bool {
-    let Ok(ticket) = tickets.issue(Actor::Job(name.to_owned())) else {
-        return false;
-    };
-    if let Some(map) = body.as_object_mut() {
-        map.insert("ticket".into(), json!(ticket));
-    }
-    let reply = sf_front::post_json(socket, "/__stackforge/host/schedule", &body).await;
-    tickets.revoke(&ticket);
-    matches!(reply, Ok((200, ref value)) if value.get("ok") == Some(&json!(true)))
-}
-
-async fn deliver(
-    jobs: &Jobs,
-    socket: &Path,
-    tickets: &TicketBook,
-    sink: &Sink,
-    queue: &str,
-    messages: Vec<sf_jobs::Message>,
-    now: &str,
-) {
-    let Ok(ticket) = tickets.issue(Actor::Job(format!("queue:{queue}"))) else {
-        return;
-    };
-    let ids: Vec<String> = messages.iter().map(|m| m.id.clone()).collect();
-    let body = json!({
-        "type": "queue.deliver",
-        "queue": queue,
-        "ticket": ticket,
-        "messages": messages.iter().map(|m| json!({
-            "id": m.id, "body": m.body, "attempts": m.attempts, "enqueued_at": m.enqueued_at,
-        })).collect::<Vec<_>>(),
-    });
-    let reply = sf_front::post_json(socket, "/__stackforge/host/queue", &body).await;
-    tickets.revoke(&ticket);
-    let (acked, retried) = match reply {
-        Ok((200, value)) => {
-            let acked: Vec<String> = value
-                .get("ack")
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let retried: Vec<(String, i64)> = value
-                .get("retry")
-                .and_then(Value::as_array)
-                .map(|r| {
-                    r.iter()
-                        .filter_map(|e| {
-                            Some((
-                                e.get("id")?.as_str()?.to_owned(),
-                                e.get("delay_seconds").and_then(Value::as_i64).unwrap_or(0),
-                            ))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            (acked, retried)
-        }
-        _ => (Vec::new(), Vec::new()),
-    };
-    let _acked = tokio::task::block_in_place(|| jobs.ack(&acked));
-    for (id, delay) in &retried {
-        let _retried = tokio::task::block_in_place(|| jobs.retry(id, *delay, now));
-    }
-    for id in ids {
-        let ok = acked.contains(&id);
-        sink(DevEvent::Fired {
-            source: "queue",
-            name: queue.to_owned(),
-            run_id: id,
-            ok,
-        });
     }
 }

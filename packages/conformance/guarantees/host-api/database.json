@@ -1,0 +1,311 @@
+{
+  "suite": "host-api/1",
+  "group": "database",
+  "title": "SQL databases: migrations, queries, batches, refusals",
+  "header": {
+    "now": "2026-12-17T09:00:00Z",
+    "app": {
+      "id": "moreau.tasks",
+      "version": "1.4.0"
+    },
+    "resources": [
+      {
+        "kind": "database",
+        "name": "main",
+        "migrations": [
+          "CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL UNIQUE, done INTEGER NOT NULL DEFAULT 0)"
+        ]
+      }
+    ]
+  },
+  "guarantees": [
+    {
+      "id": "HA-DB-01",
+      "title": "Migrations are applied before the first call",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT count(*) AS n FROM tasks"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "columns": ["n"],
+              "rows": [[0]]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-DB-02",
+      "title": "A write reports its changes and the last row id",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO tasks (title) VALUES (?)",
+              "params": ["Call the supplier"]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "columns": [],
+              "rows": [],
+              "meta": {
+                "changes": 1,
+                "last_row_id": 1,
+                "rows_written": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-DB-03",
+      "title": "A read gives columns and rows in order",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO tasks (title) VALUES (?)",
+              "params": ["a"]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO tasks (title) VALUES (?)",
+              "params": ["b"]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT id, title FROM tasks ORDER BY id"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "columns": ["id", "title"],
+              "rows": [
+                [1, "a"],
+                [2, "b"]
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-DB-04",
+      "title": "A batch is all or nothing",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO tasks (title) VALUES (?)",
+              "params": ["a"]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "UPDATE tasks SET done = 1 WHERE id = ?",
+                  "params": [1]
+                },
+                {
+                  "sql": "INSERT INTO tasks (title) VALUES (?)",
+                  "params": ["a"]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "constraint_failed",
+              "code": "SF4010"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT done FROM tasks WHERE id = 1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [[0]]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-DB-05",
+      "title": "A batch that succeeds gives one result per statement",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO tasks (title) VALUES (?)",
+              "params": ["a"]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "UPDATE tasks SET done = 1 WHERE id = ?",
+                  "params": [1]
+                },
+                {
+                  "sql": "SELECT done FROM tasks"
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": [
+                {
+                  "meta": {
+                    "changes": 1
+                  }
+                },
+                {
+                  "rows": [[1]]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-DB-06",
+      "title": "A schema change outside a migration is forbidden_statement",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "DROP TABLE tasks"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "forbidden_statement",
+              "code": "SF4009"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-DB-07",
+      "title": "A failing statement is sql_error",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT * FROM missing_table"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "sql_error",
+              "code": "SF4011"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-DB-08",
+      "title": "Too many parameters is malformed_call",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT ?",
+              "params": [
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+                23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43,
+                44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64,
+                65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85,
+                86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100
+              ]
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

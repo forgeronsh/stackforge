@@ -7,78 +7,15 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use serde_json::{Value, json};
-use sf_core::host::{Actor, ResourceKind, reply_json};
-use sf_host::{Clock, Host, Integrity, Migration, Resource, Setup, Storage, TicketBook};
-use sf_jobs::Jobs;
+use sf_core::host::reply_json;
+
+mod common;
+use common::host_for;
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/host-api/valid")
-}
-
-fn host_for(header: &Value) -> Host {
-    let resources = header["resources"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| {
-            let mut resource = Resource::new(
-                ResourceKind::parse(r["kind"].as_str().unwrap()).unwrap(),
-                r["name"].as_str().unwrap(),
-            );
-            resource.data_domain = r["data_domain"].as_str().map(str::to_owned);
-            resource.read_only = r["data_mode"].as_str() == Some("read");
-            resource.migrations = r["migrations"]
-                .as_array()
-                .map(|m| {
-                    m.iter()
-                        .enumerate()
-                        .map(|(i, sql)| Migration {
-                            name: format!("{i:04}"),
-                            sql: sql.as_str().unwrap().to_owned(),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            resource
-        })
-        .collect();
-    let tickets = header["tickets"].as_object().cloned().unwrap_or_default();
-    let tickets = TicketBook::with(tickets.into_iter().map(|(ticket, actor)| {
-        let id = actor["id"].as_str().unwrap().to_owned();
-        let actor = if actor["kind"] == "user" {
-            Actor::User(id)
-        } else {
-            Actor::Job(id)
-        };
-        (ticket, actor)
-    }));
-    let setup = Setup {
-        app_id: header["app"]["id"].as_str().unwrap().to_owned(),
-        app_version: header["app"]["version"].as_str().unwrap().to_owned(),
-        host_version: "0.0.0".to_owned(),
-        resources,
-        agreements: header["agreements"]
-            .as_array()
-            .map(|a| a.iter().map(|d| d.as_str().unwrap().to_owned()).collect())
-            .unwrap_or_default(),
-        secrets: header["secrets"]
-            .as_object()
-            .map(|s| {
-                s.iter()
-                    .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned()))
-                    .collect()
-            })
-            .unwrap_or_default(),
-        integrity: Integrity::parse(header["integrity"].as_str().unwrap_or("development")).unwrap(),
-        clock: Clock::Fixed(header["now"].as_str().unwrap().to_owned()),
-    };
-    let jobs = Arc::new(Jobs::memory().unwrap());
-    Host::open(setup, &Storage::Memory, Arc::new(tickets), Some(jobs))
-        .unwrap()
-        .0
 }
 
 /// What is compared: the reply without its message, and without the host's own version.
