@@ -12,6 +12,8 @@ export const LAYERS: Readonly<Record<string, Layer>> = {
   "sf-core": "core",
   "sf-contract": "contract",
   "sf-diagnostics": "contract",
+  // The migration rules: the build (sf-analyze) and the installers run the same check.
+  "sf-migrate": "contract",
   // The bundle format (C1) is a contract: the CLI writes it, the runtime reads it (sf-install).
   "sf-bundle": "contract",
   "sf-term": "cli-intention",

@@ -56,11 +56,15 @@ const cases: Case[] = [
     files: { [`packages/contracts/src/${F}.ts`]: `import "${to("sdk")}";\n` },
   },
   {
+    rule: "host-core-sees-only-contracts",
+    files: { [`packages/host-core/src/${F}.ts`]: `import "${to("sdk")}";\n` },
+  },
+  {
     rule: "sdk-sees-only-contracts",
     files: { [`packages/sdk/src/${F}.ts`]: `import "${to("kernel")}";\n` },
   },
   {
-    rule: "testing-sees-only-contracts",
+    rule: "testing-sees-contracts-and-host-core",
     files: { [`packages/testing/src/${F}.ts`]: `import "${to("sdk")}";\n` },
   },
   {
@@ -68,7 +72,7 @@ const cases: Case[] = [
     files: { [`packages/bridges/src/${F}.ts`]: `import "${to("socle")}";\n` },
   },
   {
-    rule: "providers-see-only-contracts",
+    rule: "providers-see-contracts-and-host-core",
     files: { [`packages/provider-host/src/${F}.ts`]: `import "${to("kernel")}";\n` },
   },
   {

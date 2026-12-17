@@ -144,6 +144,56 @@ export const CODES = {
     severity: "error",
     fixes: [],
   },
+  SF1029: {
+    title: "A migration does not apply on the schema the earlier ones built",
+    severity: "error",
+    fixes: [],
+  },
+  SF1030: {
+    title: "A migration drops a table or a column the previous version has",
+    severity: "error",
+    fixes: [],
+  },
+  SF1031: {
+    title: "A migration renames or removes what the previous version reads",
+    severity: "error",
+    fixes: [],
+  },
+  SF1032: {
+    title: "A migration deletes or overwrites rows the previous version wrote",
+    severity: "error",
+    fixes: [],
+  },
+  SF1033: {
+    title: "A migration adds a NOT NULL column without a default to an existing table",
+    severity: "error",
+    fixes: [],
+  },
+  SF1034: {
+    title: "A migration adds a unique index to an existing table",
+    severity: "error",
+    fixes: [],
+  },
+  SF1035: {
+    title: "A migration runs a statement the host runs itself",
+    severity: "error",
+    fixes: [],
+  },
+  SF1036: {
+    title: "A migration drops an index or a trigger the previous version has",
+    severity: "warning",
+    fixes: [],
+  },
+  SF1037: {
+    title: "A migration adds a trigger to an existing table",
+    severity: "warning",
+    fixes: [],
+  },
+  SF1038: {
+    title: "A migration is declared destructive: the update waits for a confirmation",
+    severity: "warning",
+    fixes: [],
+  },
   SF2001: { title: "The manifest does not match its JSON Schema", severity: "error", fixes: [] },
   SF2002: {
     title: "The manifest breaks a rule across its fields",

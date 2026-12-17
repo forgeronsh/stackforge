@@ -21,11 +21,13 @@ mod catalog;
 pub mod codes;
 mod diagnostic;
 mod files;
+mod migrations;
 mod parse;
 mod project;
 mod value;
 
 pub use project::MANIFEST_FORMAT;
+pub use sf_migrate::{FileCheck as MigrationCheck, Verdict as MigrationVerdict};
 
 /// The analyzer's name in the skeleton.
 pub const ANALYZER_NAME: &str = "sf-analyze";
@@ -54,6 +56,9 @@ pub struct Analysis {
     pub diagnostics: Vec<Diagnostic>,
     /// How many source files were read.
     pub files_checked: usize,
+    /// What each migration of `migrations/` does to an instance, in order: the `effects` of a
+    /// destructive one go to C7's confirmation.
+    pub migrations: Vec<MigrationCheck>,
 }
 
 impl Analysis {
@@ -76,20 +81,26 @@ pub enum AnalyzeError {
         #[source]
         source: std::io::Error,
     },
+    /// SQLite could not open the in-memory database the migrations are checked on.
+    #[error(transparent)]
+    Migrations(#[from] sf_migrate::CheckError),
     /// The skeleton does not fit the worker/1 types: a bug of this crate.
     #[error("the skeleton does not match worker/1: {0}")]
     Skeleton(#[from] serde_json::Error),
 }
 
-/// Reads the project at `project_root`: app.ts, package.json, modules/, bridges/ and shared/.
+/// Reads the project at `project_root`: app.ts, package.json, modules/, bridges/, shared/ and
+/// the `.sql` files of migrations/.
 pub fn analyze(project_root: &Path) -> Result<Analysis, AnalyzeError> {
     let files = files::read_project(project_root)?;
     analyze_sources(&files)
 }
 
-/// Reads the given files, with no I/O.
+/// Reads the given files, with no I/O (the migrations run on an in-memory SQLite).
 pub fn analyze_sources(files: &[SourceFile]) -> Result<Analysis, AnalyzeError> {
-    let out = project::analyze(files);
+    let mut out = project::analyze(files);
+    let (migration_findings, migrations) = migrations::check(&migrations::of(files))?;
+    out.findings.extend(migration_findings);
     let texts = files
         .iter()
         .map(|f| (f.path.as_str(), f.text.as_str()))
@@ -106,5 +117,6 @@ pub fn analyze_sources(files: &[SourceFile]) -> Result<Analysis, AnalyzeError> {
         manifest: out.manifest,
         diagnostics,
         files_checked,
+        migrations,
     })
 }
