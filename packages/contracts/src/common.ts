@@ -25,8 +25,8 @@ export const DigestSchema = z
 
 /**
  * An identifier owned by a person or an organization: `<owner>.<name>`, `moreau.crm`,
- * `lea.todo`, `forgeron.admin`. The owner prefix is reserved in Forgeron Cloud; a workspace
- * refuses an app whose prefix belongs to someone else. Used for apps and data domains.
+ * `lea.todo`, `forgeron.admin`. The owner prefix is reserved in Forgeron Cloud; an organization's
+ * server refuses an app whose prefix belongs to someone else. Used for apps and data domains.
  */
 export const OwnedIdSchema = z
   .string()

@@ -1011,7 +1011,7 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
                 "SF1026",
                 app.path,
                 request.range,
-                format!("\"{id}\" needs `level: \"{expected}\"`: the signed manifest repeats the catalog's level"),
+                format!("\"{id}\" needs `level: \"{expected}\"`: the sealed manifest repeats the catalog's level"),
             )),
         }
         if expected != "standard" && request.get("why").is_none() {

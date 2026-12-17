@@ -88,7 +88,7 @@ describe("permissions", () => {
     }
   });
 
-  it("treats Forgeron features as exceptional access", () => {
+  it("treats Forgeron features as a Clearance", () => {
     expect(permissionLevel("feature.ai-early-agents")).toBe("system");
     expect(permissionLevel("feature.")).toBeUndefined();
     expect(permissionLevel("files.everything")).toBeUndefined();

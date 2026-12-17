@@ -30,7 +30,7 @@ export const RecordingHeader = z.strictObject({
       migrations: z.array(z.string()).optional(),
     }),
   ),
-  /** Signed agreements of the organisation, by data domain. */
+  /** Signed agreements of the organization, by data domain (Enclave). */
   agreements: z.array(z.string()).default([]),
   tickets: z
     .record(z.string(), z.strictObject({ kind: z.enum(["user", "job"]), id: z.string() }))

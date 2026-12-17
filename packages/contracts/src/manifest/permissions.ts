@@ -1,11 +1,11 @@
 // The permissions an app can ask for, and the level of each. The level belongs to the contract,
-// never to the app: an app repeats it in its manifest so that a signed manifest reads on its own,
+// never to the app: an app repeats it in its manifest so that a sealed manifest reads on its own,
 // and the build refuses a manifest whose level does not match this catalog.
 //
 // Three levels, from the Trust model:
-// - standard: signed at once, a grey line for the admin;
-// - sensitive: signed at once with a justification, shown in clear and approved at install;
-// - system: exceptional access, granted by Forgeron Cloud to one app identifier after review.
+// - standard: sealed at once, a grey line for the admin;
+// - sensitive: sealed at once with a justification, shown in clear and approved at install;
+// - system: Clearance, granted by Forgeron Cloud to one app identifier after review.
 //
 // Own resources (database, kv, blob, queue, secrets) are not permissions: declaring them in
 // `resources` is the request, and they are standard.
@@ -24,13 +24,13 @@ interface PermissionInfo {
 export const PERMISSIONS = {
   "notifications.in-app": {
     level: "standard",
-    summary: "Notify people inside the workspace",
+    summary: "Notify people inside the organization",
   },
   "actions.on-behalf": {
     level: "standard",
     summary: "Act on behalf of the person signed in, with their own access",
   },
-  "email.send": { level: "sensitive", summary: "Send emails outside the workspace" },
+  "email.send": { level: "sensitive", summary: "Send emails outside the organization" },
   "sms.send": { level: "sensitive", summary: "Send text messages" },
   "chat.send": { level: "sensitive", summary: "Post to chat tools (Slack, Teams)" },
   "network.fetch": {
@@ -40,13 +40,13 @@ export const PERMISSIONS = {
   },
   "directory.members.read": {
     level: "sensitive",
-    summary: "See the other people of the workspace: name and email",
+    summary: "See the other people of the organization: name and email",
   },
   "directory.teams.read": {
     level: "sensitive",
-    summary: "See the teams of the workspace and who is in them",
+    summary: "See the teams of the organization and who is in them",
   },
-  "ai.tokens": { level: "sensitive", summary: "Use AI models, counted in the workspace usage" },
+  "ai.tokens": { level: "sensitive", summary: "Use AI models, counted in the organization usage" },
   "jobs.background": {
     level: "sensitive",
     summary: "Run tasks in the background and on a schedule",
@@ -60,7 +60,7 @@ export const PERMISSIONS = {
     level: "sensitive",
     summary: "Reach an outside account (Google, Microsoft) on behalf of people",
   },
-  "system.settings.write": { level: "system", summary: "Change the workspace settings" },
+  "system.settings.write": { level: "system", summary: "Change the organization settings" },
   "system.members.manage": { level: "system", summary: "Manage members and teams" },
   "system.roles.manage": { level: "system", summary: "Change who can use other apps" },
   "system.usage.manage": { level: "system", summary: "Change usage limits and budgets" },
@@ -73,7 +73,7 @@ export type KnownPermission = keyof typeof PERMISSIONS;
 
 /**
  * Features Forgeron Cloud opens to one organization (early, premium, enterprise):
- * `feature.<name>`. Always exceptional access, so always system.
+ * `feature.<name>`. Always a Clearance, so always system.
  */
 export const FEATURE_PREFIX = "feature.";
 

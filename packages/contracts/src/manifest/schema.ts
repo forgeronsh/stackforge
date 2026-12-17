@@ -8,7 +8,7 @@ import { DigestSchema, OwnedIdSchema, SemverSchema, TextSchema } from "../common
 // D4 (hybrid): everything but `schemas` is structure that sf-analyze reads from the source
 // without running it (names, access, resources, permissions). `schemas` holds the JSON Schemas
 // that come from running the Zod definitions; the rest of the manifest points at them by id.
-// Forgeron Cloud can therefore review a signed bundle without executing it.
+// Forgeron Cloud can therefore review a sealed bundle without executing it.
 
 export const MANIFEST_FORMAT = "stackforge.manifest/4";
 
@@ -180,8 +180,8 @@ export const AccessSchema = z
       z.strictObject({ label: z.string().min(1).max(60), description: TextSchema.optional() }),
     ),
     /**
-     * Profiles the app suggests to the workspace: named sets of levels. `default` marks the one
-     * everyone gets when the app is installed. The workspace decides who has which.
+     * Profiles the app suggests to the organization: named sets of levels. `default` marks the one
+     * everyone gets when the app is installed. The organization decides who has which.
      */
     profiles: z.record(
       NameSchema,
@@ -216,7 +216,7 @@ export const ResourcesSchema = z
      * The host refuses a timer whose name is not declared.
      */
     schedules: z.record(NameSchema, z.strictObject(Why)),
-    /** Secrets the workspace admin sets for the app, by name. */
+    /** Secrets the organization admin sets for the app, by name. */
     secrets: z.record(SecretNameSchema, z.strictObject(Why)),
     /** Secrets each person gives the app (their own API key). */
     personSecrets: z.record(
@@ -239,7 +239,7 @@ export const ResourcesSchema = z
 
 export const PermissionRequestSchema = z
   .strictObject({
-    /** Repeats the catalog's level, so the signed manifest reads on its own. */
+    /** Repeats the catalog's level, so the sealed manifest reads on its own. */
     level: z.enum(["standard", "sensitive", "system"]),
     /** Shown to the admin. Required for sensitive and system. */
     why: TextSchema.optional(),
@@ -259,8 +259,8 @@ export const ConnectorSchema = z
   .meta({ id: "Connector" });
 
 /**
- * Access to a data domain an organization signed (`edicia.police`): the app is installed
- * waiting until an owner of the domain approves it with their passkey, in the workspace.
+ * Access to a data domain (an Enclave) an organization signed for (`edicia.police`): the app is installed
+ * waiting until an owner of the domain approves it with their passkey, in the organization.
  */
 export const DataAccessSchema = z
   .strictObject({
