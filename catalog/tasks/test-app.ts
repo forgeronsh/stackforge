@@ -11,6 +11,7 @@ import { snoozeNotification } from "./modules/inbox/actions/snooze-notification.
 import { notifications } from "./modules/inbox/data/tables/notifications.table.ts";
 import { onIssueCommented } from "./modules/inbox/handlers/on-issue-commented.handler.ts";
 import { onIssueCreated } from "./modules/inbox/handlers/on-issue-created.handler.ts";
+import { onIssueSlaAtRisk } from "./modules/inbox/handlers/on-issue-sla-at-risk.handler.ts";
 import { onIssueUpdated } from "./modules/inbox/handlers/on-issue-updated.handler.ts";
 import { listInbox } from "./modules/inbox/queries/list-inbox.query.ts";
 import { deliver } from "./modules/inbox/services/deliver.service.ts";
@@ -37,11 +38,14 @@ import { relations } from "./modules/issues/data/tables/relations.table.ts";
 import { snapshots } from "./modules/issues/data/tables/snapshots.table.ts";
 import { issueCommented } from "./modules/issues/events/issue-commented.event.ts";
 import { issueCreated } from "./modules/issues/events/issue-created.event.ts";
+import { issueSlaAtRisk } from "./modules/issues/events/issue-sla-at-risk.event.ts";
 import { issueUpdated } from "./modules/issues/events/issue-updated.event.ts";
 import { clearMilestone } from "./modules/issues/handlers/clear-milestone.handler.ts";
 import { rekeyTeamIssues } from "./modules/issues/handlers/rekey-team-issues.handler.ts";
 import { rollOverCycle } from "./modules/issues/handlers/roll-over-cycle.handler.ts";
 import { snapshotCycles } from "./modules/issues/jobs/snapshot-cycles.job.ts";
+import { tidyIssues } from "./modules/issues/jobs/tidy-issues.job.ts";
+import { watchSlas } from "./modules/issues/jobs/watch-slas.job.ts";
 import { commentPolicy } from "./modules/issues/policies/comment.policy.ts";
 import { cycleProgress } from "./modules/issues/queries/cycle-progress.query.ts";
 import { getIssue } from "./modules/issues/queries/get-issue.query.ts";
@@ -50,6 +54,7 @@ import { listIssues } from "./modules/issues/queries/list-issues.query.ts";
 import { projectProgress } from "./modules/issues/queries/project-progress.query.ts";
 import { today } from "./modules/issues/queries/today.query.ts";
 import { triageQueue } from "./modules/issues/queries/triage-queue.query.ts";
+import { finder } from "./modules/issues/services/finder.service.ts";
 import { tracker } from "./modules/issues/services/tracker.service.ts";
 import { addMilestone } from "./modules/planning/actions/add-milestone.action.ts";
 import { createProject } from "./modules/planning/actions/create-project.action.ts";
@@ -108,6 +113,7 @@ const definitions = [
   notifications,
   onIssueCommented,
   onIssueCreated,
+  onIssueSlaAtRisk,
   onIssueUpdated,
   listInbox,
   deliver,
@@ -134,11 +140,14 @@ const definitions = [
   snapshots,
   issueCommented,
   issueCreated,
+  issueSlaAtRisk,
   issueUpdated,
   clearMilestone,
   rekeyTeamIssues,
   rollOverCycle,
   snapshotCycles,
+  tidyIssues,
+  watchSlas,
   commentPolicy,
   cycleProgress,
   getIssue,
@@ -147,6 +156,7 @@ const definitions = [
   projectProgress,
   today,
   triageQueue,
+  finder,
   tracker,
   addMilestone,
   createProject,

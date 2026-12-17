@@ -8,7 +8,7 @@ import type { TeamRow } from "./domain/entities/team.entity.ts";
 
 export type { LabelRow } from "./domain/entities/label.entity.ts";
 export type { StatusFamilyValue, StatusRow } from "./domain/entities/status.entity.ts";
-export type { TeamRow, TeamSettingsValue } from "./domain/entities/team.entity.ts";
+export type { SlaRuleValue, TeamRow, TeamSettingsValue } from "./domain/entities/team.entity.ts";
 export { CLOSED_FAMILIES, StatusFamily } from "./domain/entities/status.entity.ts";
 
 export const teamsApi = publicApi("teams", ({ teams, statuses, labels }) => ({

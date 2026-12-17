@@ -1,6 +1,7 @@
 import { entity, z } from "@stackforge/sdk";
 
 export const NotificationKind = z.enum([
+  "slaAtRisk",
   "assigned",
   "unassigned",
   "mentioned",
@@ -34,6 +35,7 @@ const make = (values: z.input<typeof NotificationSchema>): NotificationRow =>
 
 /** One per change and person: the most telling kind wins (a mention over a comment). */
 const WEIGHT: Record<NotificationKindValue, number> = {
+  slaAtRisk: 7,
   assigned: 6,
   mentioned: 5,
   unassigned: 4,

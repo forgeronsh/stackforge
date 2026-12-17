@@ -4,10 +4,10 @@ import { domainError, service, type Context } from "@stackforge/sdk";
 
 import type { CycleRow, MilestoneRow, ProjectRow } from "../../planning/index.ts";
 import type { LabelRow, StatusRow, TeamRow } from "../../teams/index.ts";
-import type { IssueConditionsValue } from "../../views/index.ts";
 import { HistoryEntry, type HistoryEntryRow } from "../domain/entities/history-entry.entity.ts";
 import { Issue, type Change, type IssueRow } from "../domain/entities/issue.entity.ts";
 import { Estimate } from "../domain/value-objects/estimate.vo.ts";
+import { ServiceLevel } from "../domain/value-objects/service-level.vo.ts";
 import { IssueKey } from "../domain/value-objects/issue-key.vo.ts";
 
 /** Gap left between two issues placed one after the other. */
@@ -104,73 +104,6 @@ export const tracker = service("tracker", (ctx: Context) => {
       const team = await teams().team(issue.teamId);
       authorize("team.file", team);
       return { issue, team };
-    },
-    /**
-     * The SQL condition of a filter: every condition met, and one of the `any` groups when
-     * there are some. "me" is already resolved; "none" means no value; cycle "current" is the
-     * running cycle of each team.
-     */
-    async matching(filter: IssueConditionsValue & { any?: IssueConditionsValue[] }) {
-      const wantsCurrent = [filter, ...(filter.any ?? [])].some((c) =>
-        c.cycleIds?.includes("current"),
-      );
-      const current: string[] = [];
-      if (wantsCurrent) {
-        for (const teamId of await self.readableTeamIds()) {
-          const cycle = await planning().current(teamId);
-          if (cycle) current.push(cycle.id);
-        }
-      }
-      const now = clock.now().getTime();
-      const anyOf = (eb: any, column: string, values: string[], extra: string[] = []) => {
-        const plain = values.filter((v) => v !== "none" && !extra.includes(v));
-        return eb.or([
-          ...(plain.length ? [eb(column, "in", plain)] : []),
-          ...(values.includes("none") ? [eb(column, "is", null)] : []),
-        ]);
-      };
-      // Ids are generated words ([a-z0-9_]), so the quoted id is enough inside a JSON array.
-      const holds = (eb: any, column: string, id: string) => eb(column, "like", `%"${id}"%`);
-      const conditions = (eb: any, c: IssueConditionsValue) => {
-        const all: unknown[] = [];
-        if (c.teamIds) all.push(eb("teamId", "in", c.teamIds));
-        if (c.families) all.push(eb("family", "in", c.families));
-        if (c.statusIds) all.push(eb("statusId", "in", c.statusIds));
-        if (c.assigneeIds) all.push(anyOf(eb, "assigneeId", c.assigneeIds));
-        if (c.creatorIds) all.push(eb("creatorId", "in", c.creatorIds));
-        if (c.subscriberId) all.push(holds(eb, "subscriberIds", c.subscriberId));
-        if (c.labelIds) all.push(eb.or(c.labelIds.map((id) => holds(eb, "labelIds", id))));
-        if (c.allLabelIds) all.push(eb.and(c.allLabelIds.map((id) => holds(eb, "labelIds", id))));
-        if (c.priorities) all.push(eb("priority", "in", c.priorities));
-        if (c.projectIds) all.push(anyOf(eb, "projectId", c.projectIds));
-        if (c.milestoneIds) all.push(anyOf(eb, "milestoneId", c.milestoneIds));
-        if (c.cycleIds) {
-          const ids = c.cycleIds.includes("current") ? [...c.cycleIds, ...current] : c.cycleIds;
-          all.push(anyOf(eb, "cycleId", ids, ["current"]));
-        }
-        if (c.parentId) all.push(eb("parentId", "=", c.parentId));
-        if (c.topLevel) all.push(eb("parentId", "is", null));
-        if (c.dueBefore) all.push(eb("dueDate", "<=", c.dueBefore));
-        if (c.dueAfter) all.push(eb("dueDate", ">=", c.dueAfter));
-        if (c.staleDays) {
-          const since = new Date(now - c.staleDays * 86_400_000).toISOString();
-          all.push(eb("updatedAt", "<=", since));
-        }
-        if (c.search) {
-          const words = c.search.toLowerCase();
-          const has = (column: string) =>
-            eb(eb.fn("instr", [eb.fn("lower", [eb.ref(column)]), eb.val(words)]), ">", 0);
-          all.push(eb.or([has("title"), has("description"), eb("key", "=", words.toUpperCase())]));
-        }
-        return eb.and(all);
-      };
-      return (eb: any) => {
-        const { any, ...top } = filter;
-        return eb.and([
-          conditions(eb, top),
-          ...(any ? [eb.or(any.map((g) => conditions(eb, g)))] : []),
-        ]);
-      };
     },
     /** Ids of the teams the person can read. */
     async readableTeamIds(): Promise<string[]> {
@@ -301,7 +234,37 @@ export const tracker = service("tracker", (ctx: Context) => {
       );
     },
     /** Saves a changed issue: history, a new assignee following it, the event for the inbox. */
-    async save(before: IssueRow, after: IssueRow, kind: HistoryEntryRow["kind"] = "updated") {
+    /**
+     * The SLA of an issue after a change of priority, labels or due date, when its team has
+     * SLAs on: the first rule that fits starts (or keeps) the clock; a due date or no rule
+     * takes the SLA away. A closed issue keeps its outcome.
+     */
+    async serviceLevel(team: TeamRow | null, before: IssueRow | null, next: IssueRow) {
+      const moved =
+        before === null ||
+        before.priority !== next.priority ||
+        before.dueDate !== next.dueDate ||
+        JSON.stringify(before.labelIds) !== JSON.stringify(next.labelIds);
+      if (!moved || Issue.isClosed(next)) return next;
+      const owner = team ?? (await teams().team(next.teamId));
+      const { sla } = owner.settings;
+      const rule = sla.enabled ? ServiceLevel.ruleFor(next, sla.rules) : null;
+      if (next.dueDate !== null || rule === null)
+        return next.sla && next.sla.outcome === null ? Issue.create({ ...next, sla: null }) : next;
+      const startedAt = next.sla?.outcome === null ? next.sla.startedAt : clock.now();
+      return Issue.create({
+        ...next,
+        sla: {
+          startedAt,
+          breachesAt: ServiceLevel.deadline(next, rule, startedAt, owner.settings.timezone),
+          kind: rule.hours !== null ? "hours" : "businessDays",
+          outcome: null,
+          notifiedAt: null,
+        },
+      });
+    },
+    async save(before: IssueRow, changed: IssueRow, kind: HistoryEntryRow["kind"] = "updated") {
+      const after = await self.serviceLevel(null, before, changed);
       const changes = Issue.diff(before, after);
       if (changes.length === 0 && kind === "updated") return before;
       const watched =

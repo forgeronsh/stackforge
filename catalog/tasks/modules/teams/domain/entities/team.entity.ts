@@ -7,6 +7,27 @@ import { TeamKey } from "../value-objects/team-key.vo.ts";
 export const EstimateScale = z.enum(["none", "exponential", "fibonacci", "linear", "tshirt"]);
 
 /**
+ * A service level: issues of this priority (and label, when given) are resolved within so many
+ * hours of calendar time, or so many business days (Monday to Friday) in the team's time zone.
+ */
+export const SlaRule = z
+  .object({
+    priority: z.int().min(1).max(4),
+    labelId: z.string().nullable().default(null),
+    hours: z
+      .int()
+      .min(1)
+      .max(24 * 90)
+      .nullable()
+      .default(null),
+    businessDays: z.int().min(1).max(60).nullable().default(null),
+  })
+  .refine((r) => (r.hours === null) !== (r.businessDays === null), {
+    message: "An SLA rule counts hours or business days, one of the two.",
+  });
+export type SlaRuleValue = z.output<typeof SlaRule>;
+
+/**
  * How a team works. Kept as one JSON column: a setting added later comes with its default, so
  * the rows written before still read, and no migration rewrites the table.
  */
@@ -31,6 +52,19 @@ export const TeamSettings = z.object({
     .prefault({}),
   estimates: z
     .object({ scale: EstimateScale.default("fibonacci"), allowZero: z.boolean().default(false) })
+    .prefault({}),
+  /** Service levels, as Linear sets them by default: urgent within 24 hours, high within a week. */
+  sla: z
+    .object({
+      enabled: z.boolean().default(false),
+      rules: z
+        .array(SlaRule)
+        .max(20)
+        .default([
+          { priority: 1, labelId: null, hours: 24, businessDays: null },
+          { priority: 2, labelId: null, hours: 168, businessDays: null },
+        ]),
+    })
     .prefault({}),
   /** Closes the issues nobody updated for this many months, into a canceled status; null: never. */
   autoCloseMonths: z.int().min(1).max(12).nullable().default(null),

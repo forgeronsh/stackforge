@@ -46,7 +46,13 @@ test("editing keeps the rest, drops repeated labels and refuses a trashed issue"
 });
 
 test("a due date replaces the SLA", () => {
-  const sla = { startedAt: now, breachesAt: now, kind: "hours" as const, outcome: null };
+  const sla = {
+    startedAt: now,
+    breachesAt: now,
+    kind: "hours" as const,
+    outcome: null,
+    notifiedAt: null,
+  };
   expect(Issue.edit(issue({ sla }), { dueDate: "2027-01-10" }).sla).toBeNull();
 });
 
@@ -68,6 +74,7 @@ test("closing settles the SLA on time or late, reopening clears the outcome", ()
     breachesAt: new Date("2027-01-05T09:00:00Z"),
     kind: "hours" as const,
     outcome: null,
+    notifiedAt: null,
   };
   const onTime = Issue.setStatus(issue({ sla }), { id: "st_done", family: "completed" }, now);
   expect(onTime.sla?.outcome).toBe("achieved");
