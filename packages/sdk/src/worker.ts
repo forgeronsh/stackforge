@@ -21,7 +21,7 @@ import type { Source } from "./runtime/registry.ts";
  * - POST /__stackforge/host/schedule and /queue: callbacks of the host (contract C4).
  *
  * The front door sets x-stackforge-request-id, x-stackforge-ticket and x-stackforge-actor
- * (JSON { kind, id, levels }) and strips them from what a client sends. In dev, a request
+ * (JSON { kind, id, levels, name?, teams?, locale?, time_zone? }) and strips them from what a client sends. In dev, a request
  * without an actor runs as the local admin, with every level.
  *
  * On Forgeron Cloud the platform calls fetch(request, env, ctx) with ctx.props.host: host-api/1
@@ -90,14 +90,19 @@ function actorOf(request: Request, levels: string[], dev: boolean): Caller["pers
   const raw = request.headers.get("x-stackforge-actor");
   if (raw !== null) {
     try {
-      const actor = JSON.parse(raw) as { kind?: string; id?: string; levels?: string[] };
+      const actor = JSON.parse(raw) as Record<string, unknown>;
+      const strings = (v: unknown) =>
+        Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+      const text = (v: unknown) => (typeof v === "string" ? v : null);
       if (typeof actor.id === "string") {
         return {
           kind: actor.kind === "job" ? "job" : actor.kind === "none" ? "none" : "user",
           id: actor.id,
-          levels: Array.isArray(actor.levels)
-            ? actor.levels.filter((l) => typeof l === "string")
-            : [],
+          levels: strings(actor.levels),
+          name: text(actor.name),
+          teams: strings(actor.teams),
+          locale: text(actor.locale),
+          timeZone: text(actor.time_zone),
         };
       }
     } catch {

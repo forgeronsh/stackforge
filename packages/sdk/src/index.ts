@@ -20,6 +20,8 @@ export type {
   BaseContext,
   Clock,
   Context,
+  Directory,
+  DirectoryPerson,
   Email,
   Events,
   Files,
