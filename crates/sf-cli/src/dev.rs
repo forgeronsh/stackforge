@@ -68,6 +68,7 @@ pub fn run(term: &Term, args: &DevArgs, verbose: bool) -> Result<Exit, Failure> 
         port: args.port,
         js_runtime: bun.clone(),
         secrets: secrets(&project.root),
+        as_person: args.as_person.clone(),
     };
     let handle = match sf_serve::dev::start(config, move |event| sink_term.event(event)) {
         Ok(handle) => handle,

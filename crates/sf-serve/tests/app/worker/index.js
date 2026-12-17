@@ -121,6 +121,9 @@ export default {
       );
       return json(refused.error.kind);
     }
+    if (url.pathname === "/actor") {
+      return json(JSON.parse(request.headers.get("x-stackforge-actor") ?? "null"));
+    }
     if (url.pathname === "/secret") {
       const secret = await call(env, "secret.get", "NOTES_KEY", {}, ctx);
       return json(secret.ok ? secret.result.value.length : secret.error.kind);

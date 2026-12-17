@@ -461,6 +461,7 @@ fn boot_app(
     let opened = app::open_host(
         &bundle,
         &spec.secrets,
+        sf_host::People::Local,
         &data,
         &host_socket,
         &tickets,
@@ -503,6 +504,7 @@ fn boot_app(
         upstream: Arc::clone(&upstream),
         assets: bundle.assets.clone(),
         actor: Actor::None,
+        actor_header: None,
         tickets: Arc::clone(&tickets) as Arc<dyn TicketIssuer>,
         on_served: Box::new(move |s| {
             served_sink(DevEvent::Served {

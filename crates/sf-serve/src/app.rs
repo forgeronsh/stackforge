@@ -49,12 +49,13 @@ pub(crate) struct OpenHost {
 pub(crate) fn open_host(
     bundle: &AppBundle,
     secrets: &BTreeMap<String, String>,
+    people: sf_host::People,
     data: &Path,
     host_socket: &Path,
     tickets: &Arc<SignedTickets>,
     sink: &Sink,
 ) -> Result<OpenHost, DevError> {
-    let setup = bundle.setup(secrets);
+    let setup = bundle.setup(secrets, people);
     let jobs = Arc::new(tokio::task::block_in_place(|| {
         Jobs::file(&data.join("jobs.sqlite"))
     })?);

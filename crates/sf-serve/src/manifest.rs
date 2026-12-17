@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+use sf_core::access::AppAccess;
 use sf_core::host::ResourceKind;
 use sf_host::{Clock, Integrity, Migration, People, Resource, Setup};
 use sf_jobs::CronJob;
@@ -44,6 +45,8 @@ pub struct AppBundle {
     pub crons: Vec<CronJob>,
     /// The Trust permissions the manifest asks for (`email.send`), by id.
     pub permissions: Vec<String>,
+    /// The access levels and profiles the app declares (`access`).
+    pub access: AppAccess,
 }
 
 fn read_json(path: &Path) -> Result<Value, BundleError> {
@@ -162,6 +165,10 @@ impl AppBundle {
         }
         let assets = Some(dir.join("assets")).filter(|a| a.is_dir());
         let permissions = names(manifest.get("permissions"));
+        let access = manifest
+            .get("access")
+            .map(AppAccess::from_manifest)
+            .unwrap_or_default();
         Ok(Self {
             id,
             version,
@@ -170,14 +177,16 @@ impl AppBundle {
             resources,
             crons,
             permissions,
+            access,
         })
     }
 
     /// The host's setup for this bundle in the Local Runtime: a development host, no data
     /// domain bound (there is no organization on a developer's machine), every permission the
-    /// manifest asks for granted, and mails kept on the machine.
+    /// manifest asks for granted, and mails kept on the machine. `people`: the project's
+    /// `.stackforge/people.json`, or anyone.
     #[must_use]
-    pub fn setup(&self, secrets: &BTreeMap<String, String>) -> Setup {
+    pub fn setup(&self, secrets: &BTreeMap<String, String>, people: People) -> Setup {
         Setup {
             app_id: self.id.clone(),
             app_version: self.version.clone(),
@@ -186,7 +195,7 @@ impl AppBundle {
             agreements: Vec::new(),
             secrets: secrets.clone(),
             grants: self.permissions.clone(),
-            people: People::Local,
+            people,
             integrity: Integrity::Development,
             clock: Clock::System,
         }
