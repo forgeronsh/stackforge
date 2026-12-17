@@ -4,7 +4,7 @@
     "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
     "verificationMaterial": {
       "certificate": {
-        "rawBytes": "cGxhY2Vob2xkZXI6IHRoZSA3LWRheSBJZGVudGl0eSBjZXJ0aWZpY2F0ZSBvZiB0aGUgZGV2aWNlIGtleSwgREVS"
+        "rawBytes": "cGxhY2Vob2xkZXI6IElkZW50aXR5IGNlcnRpZmljYXRlIG9mIHRoZSBkZXZpY2Uga2V5LCBERVIsIHZhbGlkIDcgZGF5cw=="
       },
       "tlogEntries": [
         {
