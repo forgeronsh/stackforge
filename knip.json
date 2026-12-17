@@ -7,5 +7,5 @@
       "entry": ["scripts/*.ts"]
     }
   },
-  "ignore": ["fixtures/**"]
+  "ignore": ["fixtures/**", "crates/*/tests/fixtures/**"]
 }

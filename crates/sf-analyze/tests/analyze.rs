@@ -1,0 +1,348 @@
+//! The Static Analyser on two apps: `crm`, the module of the framework doc v2 (D-040) written
+//! out in full, which must read clean; `broken`, which breaks every rule once.
+
+#![expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "test helpers outside #[test] functions"
+)]
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+use sf_analyze::{Analysis, SourceFile, analyze, analyze_sources};
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
+fn codes(analysis: &Analysis) -> Vec<String> {
+    analysis
+        .diagnostics
+        .iter()
+        .map(|d| {
+            serde_json::to_value(d).unwrap()["code"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn the_crm_reads_clean() {
+    let analysis = analyze(&fixture("crm")).unwrap();
+    let diagnostics = serde_json::to_value(&analysis.diagnostics).unwrap();
+    assert_eq!(diagnostics, json!([]), "{diagnostics:#}");
+    assert!(!analysis.has_errors());
+    assert_eq!(analysis.files_checked, 23);
+}
+
+#[test]
+fn the_skeleton_lists_definitions_as_the_worker_compares_them() {
+    let analysis = analyze(&fixture("crm")).unwrap();
+    let skeleton = serde_json::to_value(&analysis.skeleton).unwrap();
+    assert_eq!(skeleton["analyzer"]["name"], "sf-analyze");
+    let defs: BTreeSet<(String, String, String)> = skeleton["definitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| {
+            let s = |k: &str| d[k].as_str().unwrap().to_owned();
+            (s("kind"), s("module"), s("name"))
+        })
+        .collect();
+    let expected: BTreeSet<(String, String, String)> = [
+        ("action", "deals", "deals.move"),
+        ("query", "deals", "deals.list"),
+        ("table", "deals", "deals"),
+        ("table", "companies", "companies"),
+        ("table", "invoices", "invoices"),
+        ("entity", "deals", "Deal"),
+        ("entity", "companies", "Company"),
+        ("value_object", "deals", "Amount"),
+        ("value_object", "deals", "DealStage"),
+        ("value_object", "app", "CompanyId"),
+        ("value_object", "app", "PersonId"),
+        ("event", "deals", "deal.moved"),
+        ("job", "deals", "remind-stale"),
+        ("schedule", "deals", "deal-follow-up"),
+        ("page", "deals", "deals.board"),
+        ("bridge", "app", "crmBridge"),
+    ]
+    .into_iter()
+    .map(|(k, m, n)| (k.to_owned(), m.to_owned(), n.to_owned()))
+    .collect();
+    assert_eq!(defs, expected);
+
+    let move_deal = skeleton["definitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["name"] == "deals.move")
+        .unwrap();
+    assert_eq!(
+        move_deal["location"],
+        json!({ "path": "modules/deals/actions/move-deal.action.ts", "line": 5, "column": 25 })
+    );
+    let files = skeleton["files"].as_array().unwrap();
+    assert!(
+        files
+            .iter()
+            .all(|f| f["sha256"].as_str().unwrap().len() == 64)
+    );
+    assert!(
+        files
+            .iter()
+            .all(|f| !f["path"].as_str().unwrap().contains(".test."))
+    );
+    assert_eq!(
+        skeleton["permissions"],
+        json!([
+            "email.send",
+            "chat.send",
+            "notifications.in-app",
+            "jobs.background",
+            "mcp.expose",
+            "network.fetch"
+        ])
+    );
+    assert!(skeleton["manifest"].get("schemas").is_none());
+}
+
+#[test]
+fn the_manifest_reads_the_literals_and_resolves_the_defaults() {
+    let m = analyze(&fixture("crm")).unwrap().manifest;
+    assert_eq!(m["format"], "stackforge.manifest/4");
+    assert_eq!(
+        m["app"],
+        json!({ "id": "moreau.crm", "version": "1.2.0", "name": "CRM", "summary": "Follow your deals from first call to signed contract." })
+    );
+    assert_eq!(
+        m["interfaces"],
+        json!({ "web": true, "api": true, "mcp": true, "cli": false })
+    );
+    assert_eq!(
+        m["actions"]["deals.move"],
+        json!({
+            "module": "deals",
+            "description": "Move a deal to another stage of the pipeline.",
+            "effect": "write",
+            "access": "write",
+            "input": "deals.move.input",
+            "output": "Deal",
+            "confirm": false,
+            "interfaces": ["web", "api", "mcp"],
+            "cliArgs": ["dealId", "to"],
+            "emits": ["deal.moved"],
+        })
+    );
+    assert_eq!(m["actions"]["deals.list"]["effect"], "read");
+    assert_eq!(m["actions"]["deals.list"]["output"], "deals.list.output");
+    assert_eq!(m["tables"]["deals"]["row"], "Deal");
+    assert_eq!(m["tables"]["companies"]["row"], "Company");
+    assert_eq!(m["tables"]["invoices"]["row"], "invoices.row");
+    assert_eq!(
+        m["pages"]["deals-board"],
+        json!({ "module": "deals", "title": "Deals", "path": "/deals", "access": "read" })
+    );
+    assert_eq!(m["jobs"]["remind-stale"]["timezone"], "Europe/Paris");
+    assert_eq!(
+        m["events"]["emits"]["deal.moved"]["payload"],
+        "deal.moved.payload"
+    );
+    assert_eq!(
+        m["events"]["handlers"]["create-invoice-draft"],
+        json!({ "module": "invoices", "event": "deal.moved", "mode": "queue" })
+    );
+    assert_eq!(
+        m["messages"]["deal-stale"]["channels"],
+        json!(["in-app", "email", "chat"])
+    );
+    assert_eq!(
+        m["access"]["levels"],
+        json!({ "approve": { "label": "Approve discounts above 15%" } })
+    );
+    assert_eq!(
+        m["access"]["profiles"]["sales"],
+        json!({ "label": "Sales", "grants": ["read", "write"], "default": true })
+    );
+    assert_eq!(m["resources"]["secrets"], json!({ "INSEE_API_KEY": {} }));
+    assert_eq!(m["resources"]["database"], json!({}));
+    assert_eq!(
+        m["bridges"]["provides"]["move-deal"],
+        json!({ "action": "deals.move", "version": "1.3.0" })
+    );
+    assert_eq!(
+        m["modules"]["companies"],
+        json!({ "description": "The companies deals are signed with." })
+    );
+}
+
+/// Fills what the build worker adds (schemas by id, bridge hashes) and checks the manifest
+/// against its JSON Schema: the static part is the manifest, short of the executed part.
+#[test]
+fn the_manifest_matches_its_json_schema_once_the_worker_part_is_filled() {
+    let mut m = analyze(&fixture("crm")).unwrap().manifest;
+    let mut refs = BTreeSet::new();
+    for a in m["actions"].as_object().unwrap().values() {
+        refs.insert(a["input"].as_str().unwrap().to_owned());
+        if let Some(o) = a["output"].as_str() {
+            refs.insert(o.to_owned());
+        }
+    }
+    for t in m["tables"].as_object().unwrap().values() {
+        refs.insert(t["row"].as_str().unwrap().to_owned());
+    }
+    for e in m["events"]["emits"].as_object().unwrap().values() {
+        refs.insert(e["payload"].as_str().unwrap().to_owned());
+    }
+    for msg in m["messages"].as_object().unwrap().values() {
+        refs.insert(msg["payload"].as_str().unwrap().to_owned());
+    }
+    m["schemas"] = refs
+        .into_iter()
+        .map(|r| (r, json!({ "type": "object" })))
+        .collect();
+    for p in m["bridges"]["provides"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+    {
+        p["hash"] = json!(format!("sha256:{}", "0".repeat(64)));
+    }
+    let schema_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/manifest.schema.json");
+    let schema: Value =
+        serde_json::from_str(&std::fs::read_to_string(schema_path).unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let errors: Vec<String> = validator
+        .iter_errors(&m)
+        .map(|e| format!("{} at {}", e, e.instance_path()))
+        .collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
+#[test]
+fn the_broken_app_breaks_every_rule() {
+    let analysis = analyze(&fixture("broken")).unwrap();
+    assert!(analysis.has_errors());
+    let found: BTreeSet<String> = codes(&analysis).into_iter().collect();
+    let expected: BTreeSet<String> = [
+        "SF1001", "SF1002", "SF1003", "SF1004", "SF1005", "SF1006", "SF1007", "SF1008", "SF1009",
+        "SF1010", "SF1011", "SF1012", "SF1013", "SF1014", "SF1015", "SF1016", "SF1017", "SF1019",
+        "SF1020", "SF1023", "SF1024", "SF1025", "SF1026", "SF1027", "SF1028",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    assert_eq!(found, expected);
+    // A file with five actions and no test is told once.
+    let misc = analysis
+        .diagnostics
+        .iter()
+        .map(|d| serde_json::to_value(d).unwrap())
+        .filter(|d| {
+            d["code"] == "SF1001" && d["location"]["path"] == "modules/deals/actions/misc.action.ts"
+        })
+        .count();
+    assert_eq!(misc, 1);
+}
+
+#[test]
+fn a_computed_name_is_shown_where_it_is() {
+    let analysis = analyze(&fixture("broken")).unwrap();
+    let d = analysis
+        .diagnostics
+        .iter()
+        .map(|d| serde_json::to_value(d).unwrap())
+        .find(|d| d["code"] == "SF1013" && d["message"].as_str().unwrap().contains("`name`"))
+        .unwrap();
+    assert_eq!(d["severity"], "error");
+    assert_eq!(d["provider"], "stackforge");
+    assert_eq!(d["docs_url"], "https://stackforge.dev/docs/errors/sf1013");
+    assert_eq!(
+        d["location"],
+        json!({ "path": "modules/deals/actions/archive-deal.action.ts", "line": 9, "column": 11, "end_line": 9, "end_column": 26 })
+    );
+    assert_eq!(
+        d["label"],
+        "a template with expressions: computed when the app runs, cannot be read before"
+    );
+}
+
+#[test]
+fn a_missing_permission_comes_with_its_line_for_app_ts() {
+    let analysis = analyze(&fixture("broken")).unwrap();
+    let d = analysis
+        .diagnostics
+        .iter()
+        .map(|d| serde_json::to_value(d).unwrap())
+        .find(|d| {
+            d["code"] == "SF1020" && d["message"].as_str().unwrap().contains("jobs.background")
+        })
+        .unwrap();
+    let fix = &d["fixes"][0];
+    assert_eq!(fix["name"], "add-permission");
+    assert_eq!(fix["safe"], false);
+    assert_eq!(
+        fix["edits"][0],
+        json!({
+            "path": "app.ts", "line": 8, "column": 17, "end_line": 8, "end_column": 17,
+            "text": "\n    \"jobs.background\": { level: \"sensitive\", why: \"TODO: say why\" },",
+        })
+    );
+}
+
+#[test]
+fn no_app_ts_is_an_error_without_a_place() {
+    let files = vec![SourceFile {
+        path: "modules/deals/module.ts".to_owned(),
+        text: "import { module } from \"@stackforge/sdk\";\nexport default module({ name: \"deals\" });\n".to_owned(),
+    }];
+    let analysis = analyze_sources(&files).unwrap();
+    let d = serde_json::to_value(&analysis.diagnostics).unwrap();
+    assert_eq!(d[0]["code"], "SF1022");
+    assert_eq!(d[0]["location"], Value::Null);
+}
+
+#[test]
+fn a_local_literal_constant_is_read_and_aliases_are_followed() {
+    let files = vec![
+        SourceFile {
+            path: "app.ts".to_owned(),
+            text: "import { app } from \"@stackforge/sdk\";\nexport default app({ id: \"a.b\", name: \"A\", modules: [\"deals\"] });\n".to_owned(),
+        },
+        SourceFile {
+            path: "modules/deals/module.ts".to_owned(),
+            text: "import { module } from \"@stackforge/sdk\";\nexport default module({ name: \"deals\" });\n".to_owned(),
+        },
+        SourceFile {
+            path: "modules/deals/queries/list.query.ts".to_owned(),
+            text: "import { query as q, z } from \"@stackforge/sdk\";\nconst NAME = \"deals.list\";\nexport const list = q({ name: NAME, description: `List deals.`, access: \"read\", input: z.object({}) } as const, async () => []);\n".to_owned(),
+        },
+    ];
+    let analysis = analyze_sources(&files).unwrap();
+    assert_eq!(
+        serde_json::to_value(&analysis.diagnostics).unwrap(),
+        json!([])
+    );
+    assert_eq!(
+        analysis.manifest["actions"]["deals.list"]["description"],
+        "List deals."
+    );
+}
+
+#[test]
+fn the_same_files_give_the_same_result() {
+    let a = analyze(&fixture("broken")).unwrap();
+    let b = analyze(&fixture("broken")).unwrap();
+    assert_eq!(
+        serde_json::to_value(&a.diagnostics).unwrap(),
+        serde_json::to_value(&b.diagnostics).unwrap()
+    );
+    assert_eq!(a.manifest, b.manifest);
+}
