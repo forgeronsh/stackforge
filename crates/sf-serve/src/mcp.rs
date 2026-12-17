@@ -355,7 +355,7 @@ impl McpSite {
         }
         let csrf = fingerprint(&format!("{token}\nmcp-consent"));
         if !posted {
-            return self.consent_page(&client, params, &csrf);
+            return self.consent_page(&client, &session.person, params, &csrf);
         }
         if field("csrf") != csrf {
             return refused_page("This form has expired: go back to your app and connect again.");
@@ -410,10 +410,11 @@ impl McpSite {
     fn consent_page(
         &self,
         client: &OAuthClient,
+        person: &str,
         params: &BTreeMap<String, String>,
         csrf: &str,
     ) -> Response<Body> {
-        let apps = self.reachable();
+        let apps = self.reachable(person);
         let list = if apps.is_empty() {
             "<p>You have no app it could use yet.</p>".to_owned()
         } else {
@@ -588,18 +589,20 @@ enum Outcome {
     Ok,
     ToolError,
     Refused,
+    /// The member may not open the app: the call never reached it.
+    NoAccess,
     Failed,
 }
 
 impl McpSite {
-    /// The apps behind the address, by label. Each is asked: a member signed in opens every
-    /// app (the front door lets them in), and each app shows only the tools their levels allow,
-    /// as its API does.
-    fn reachable(&self) -> Vec<String> {
+    /// The apps behind the address a person may open, by label: the launcher's rule (at least
+    /// one level in the app). Each app then shows only the tools their levels allow, as its API
+    /// does.
+    fn reachable(&self, person: &str) -> Vec<String> {
         self.org
             .app_labels()
             .into_iter()
-            .filter(|label| self.apps.contains_key(label))
+            .filter(|label| self.apps.contains_key(label) && self.org.opens(person, label))
             .collect()
     }
 
@@ -707,7 +710,7 @@ impl McpSite {
                         "protocolVersion": version,
                         "capabilities": { "tools": {} },
                         "serverInfo": self.server_info(),
-                        "instructions": self.instructions(),
+                        "instructions": self.instructions(&caller.person),
                     }),
                 )
             }
@@ -717,7 +720,7 @@ impl McpSite {
                     "supportedVersions": PROTOCOL_VERSIONS,
                     "capabilities": { "tools": {} },
                     "serverInfo": self.server_info(),
-                    "instructions": self.instructions(),
+                    "instructions": self.instructions(&caller.person),
                 }),
             ),
             "ping" => rpc_result(&id, json!({})),
@@ -736,10 +739,10 @@ impl McpSite {
         })
     }
 
-    fn instructions(&self) -> String {
-        let apps = self.reachable();
+    fn instructions(&self, person: &str) -> String {
+        let apps = self.reachable(person);
         format!(
-            "The apps of {}: {}. Each tool is named <app>_<tool> and acts as the member, with their rights in that app.",
+            "The apps of {} the member can open: {}. Each tool is named <app>_<tool> and acts as the member, with their rights in that app.",
             self.org.org_name(),
             if apps.is_empty() {
                 "none".to_owned()
@@ -810,7 +813,7 @@ impl McpSite {
     }
 
     async fn tools(&self, caller: &Caller) -> Vec<Value> {
-        let apps = self.reachable();
+        let apps = self.reachable(&caller.person);
         let mut asks = tokio::task::JoinSet::new();
         for (order, app) in apps.into_iter().enumerate() {
             let me = McpSite {
@@ -873,10 +876,14 @@ impl McpSite {
         let Some((app, tool)) = name.split_once('_') else {
             return unknown();
         };
-        if tool.is_empty() || !self.reachable().iter().any(|a| a == app) {
+        if tool.is_empty() || !self.apps.contains_key(app) {
             return unknown();
         }
         let request_id = sf_front::request_id();
+        if !self.reachable(&caller.person).iter().any(|a| a == app) {
+            self.audit(app, tool, caller, &Outcome::NoAccess, &request_id);
+            return unknown();
+        }
         let forwarded = match params.get("arguments") {
             Some(arguments) => json!({ "name": tool, "arguments": arguments }),
             None => json!({ "name": tool }),
@@ -927,6 +934,7 @@ impl McpSite {
             Outcome::Ok => ("allow", None),
             Outcome::ToolError => ("allow", Some("tool_error")),
             Outcome::Refused => ("deny", Some("refused")),
+            Outcome::NoAccess => ("deny", Some("no_access")),
             Outcome::Failed => ("allow", Some("app_unavailable")),
         };
         let actor = Actor::User(caller.person.clone());

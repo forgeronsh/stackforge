@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use serde_json::{Value, json};
-use sf_core::access::Method;
+use sf_core::access::{Grant, Method, Subject};
 use sf_serve::mcp::ClientDocuments;
 use sf_serve::serve::{AppConfig, ServeConfig, quick_policy, serve};
 use sf_serve::sign_in::SignInConfig;
@@ -445,6 +445,13 @@ fn one_address_for_every_app_with_the_members_rights_and_an_audit() {
         .add_person("bob@acme.test", Some("Bob"), false, 0)
         .unwrap();
     members().add_to_team("admin", &bob).unwrap();
+    // The test app declares no profile: everyone is given a level by hand, else no one but
+    // admins opens it.
+    for app in ["notes", "tasks"] {
+        members()
+            .set_app_grant(app, &Subject::Everyone, &Grant::Custom(vec!["read".into()]))
+            .unwrap();
+    }
 
     // A client without a token learns where to get one.
     let bare = mcp(&org, "", "tools/list", json!({}));
