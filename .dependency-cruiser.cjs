@@ -1,13 +1,14 @@
 // Import rules between the projects of the monorepo (P0-08). A new rule says why in a comment,
 // and has its failing case in scripts/deps-selftest.ts, which fails while a rule has none.
 //
-// The layers, from the bottom: contracts (the Zod source of every contract), then sdk, testing,
-// bridges and the providers, then kernel, then socle. build reads definitions through the sdk;
+// The layers, from the bottom: contracts (the Zod source of every contract), then host-core
+// (host-api/1 in TypeScript), then sdk, testing, bridges and the providers, then kernel, then
+// socle. build reads definitions through the sdk;
 // rules stands alone. Rust and TypeScript never import each other: they meet in schemas/ and
 // fixtures/ only. A package's own tests may import more (`testing`, `node:*`) than its code.
 
 // What runs in the isolate (workerd, Cloudflare): no Node or Bun module there.
-const ISOLATE = "^packages/(contracts|sdk|kernel|socle|bridges|provider-[^/]+)/src/";
+const ISOLATE = "^packages/(contracts|host-core|sdk|kernel|socle|bridges|provider-[^/]+)/src/";
 // A test file, or a package's test helpers (`src/testing.ts`), which only its tests import.
 const TEST = "\\.test\\.ts$|/src/testing\\.ts$";
 
@@ -26,7 +27,13 @@ function importsOnly(name, pkg, allowed, why) {
 module.exports = {
   forbidden: [
     { name: "no-cycles", severity: "error", from: {}, to: { circular: true } },
-    { name: "no-unresolved", severity: "error", from: {}, to: { couldNotResolve: true } },
+    {
+      // `cloudflare:*` modules are given by workerd itself.
+      name: "no-unresolved",
+      severity: "error",
+      from: {},
+      to: { couldNotResolve: true, pathNot: "^cloudflare:" },
+    },
     {
       // A package is a library: it never reaches into a deployable.
       name: "packages-do-not-import-apps",
@@ -55,12 +62,18 @@ module.exports = {
       [],
       "Every part reads the contracts; they read nothing of ours, so a contract never drags a part along.",
     ),
+    importsOnly(
+      "host-core-sees-only-contracts",
+      "host-core",
+      ["contracts"],
+      "The host code that the fake and the cloud share stands on the contracts alone.",
+    ),
     importsOnly("sdk-sees-only-contracts", "sdk", ["contracts"], "The author's API stays thin."),
     importsOnly(
-      "testing-sees-only-contracts",
+      "testing-sees-contracts-and-host-core",
       "testing",
-      ["contracts"],
-      "Fakes stand on the contracts alone.",
+      ["contracts", "host-core"],
+      "Fakes stand on the contracts and on the host code the cloud runs.",
     ),
     importsOnly(
       "bridges-see-only-contracts",
@@ -69,9 +82,9 @@ module.exports = {
       "Bridges are contracts between apps.",
     ),
     importsOnly(
-      "providers-see-only-contracts",
+      "providers-see-contracts-and-host-core",
       "provider-[^/]+",
-      ["contracts"],
+      ["contracts", "host-core"],
       "A provider translates a contract to one infrastructure, nothing more.",
     ),
     importsOnly(

@@ -9,6 +9,8 @@ use crate::{AnalyzeError, SourceFile};
 const APP_FOLDERS: &[&str] = &["modules", "bridges", "shared"];
 /// Files at the root the analysis reads.
 const ROOT_FILES: &[&str] = &["app.ts", "package.json"];
+/// The folder of the SQL migrations: its `.sql` files, not its subfolders.
+pub const MIGRATIONS: &str = "migrations";
 /// Folders never read, wherever they are.
 const SKIPPED: &[&str] = &["node_modules", "dist", ".stackforge", ".git"];
 
@@ -29,6 +31,10 @@ pub fn read_project(root: &Path) -> Result<Vec<SourceFile>, AnalyzeError> {
         if dir.is_dir() {
             walk(&dir, folder, &mut files)?;
         }
+    }
+    let migrations = root.join(MIGRATIONS);
+    if migrations.is_dir() {
+        read_migrations(&migrations, &mut files)?;
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(files)
@@ -58,6 +64,24 @@ fn walk(dir: &Path, rel: &str, files: &mut Vec<SourceFile>) -> Result<(), Analyz
             walk(&path, &child, files)?;
         } else if kind.is_file() && (name.ends_with(".ts") || name.ends_with(".tsx")) {
             files.push(read(&path, child)?);
+        }
+    }
+    Ok(())
+}
+
+fn read_migrations(dir: &Path, files: &mut Vec<SourceFile>) -> Result<(), AnalyzeError> {
+    let entries = fs::read_dir(dir).map_err(|source| AnalyzeError::Read {
+        path: dir.to_path_buf(),
+        source,
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|source| AnalyzeError::Read {
+            path: dir.to_path_buf(),
+            source,
+        })?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".sql") && entry.path().is_file() {
+            files.push(read(&entry.path(), format!("{MIGRATIONS}/{name}"))?);
         }
     }
     Ok(())

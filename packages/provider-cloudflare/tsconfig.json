@@ -1,1 +1,5 @@
-{ "extends": "@stackforge/tsconfig/base.json", "include": ["src"] }
+{
+  "extends": "@stackforge/tsconfig/base.json",
+  "compilerOptions": { "types": ["@cloudflare/workers-types", "node"] },
+  "include": ["src", "test"]
+}

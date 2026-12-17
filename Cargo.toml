@@ -23,6 +23,7 @@ sf-jobs = { path = "crates/sf-jobs" }
 sf-supervisor = { path = "crates/sf-supervisor" }
 sf-front = { path = "crates/sf-front" }
 sf-ai = { path = "crates/sf-ai" }
+sf-migrate = { path = "crates/sf-migrate" }
 sf-serve = { path = "crates/sf-serve" }
 sf-cli = { path = "crates/sf-cli" }
 # External crates.
