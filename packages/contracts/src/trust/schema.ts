@@ -16,7 +16,7 @@ export const IDENTITY_FORMAT = "stackforge.identity/1";
 export const COUNTERSIGN_FORMAT = "stackforge.countersign/1";
 export const CLEARANCE_FORMAT = "stackforge.clearance/1";
 export const REVOCATIONS_FORMAT = "stackforge.revocations/1";
-export const RUNTIME_RELEASE_FORMAT = "stackforge.runtime-release/1";
+export const RUNTIME_RELEASE_FORMAT = "stackforge.runtime-release/2";
 export const INTEGRITY_REPORT_FORMAT = "stackforge.integrity-report/1";
 export const INTEGRITY_VERDICT_FORMAT = "stackforge.integrity-verdict/1";
 
@@ -385,8 +385,10 @@ export const PlatformSchema = z
   .meta({ id: "Platform" });
 
 /**
- * An official runtime release: a TUF target signed by the runtime key. The runtime checks its
- * own binary against `artifacts` at start and every hour, offline.
+ * An official runtime release: a TUF target signed by the runtime key. Each artifact names the
+ * archive that is downloaded and the executable inside it: the runtime checks its own binary
+ * against `executable` at start and every hour, offline (version 2: version 1 only had the
+ * archive's digest, which a running binary cannot compare itself with).
  */
 export const RuntimeReleaseSchema = z
   .strictObject({
@@ -398,11 +400,23 @@ export const RuntimeReleaseSchema = z
       .array(
         z.strictObject({
           platform: PlatformSchema,
-          file: z.string().regex(/^[A-Za-z0-9._-]{1,120}$/),
-          size: z.int().min(1),
-          digest: DigestSchema,
-          /** BLAKE3 of the same bytes, for the hourly self-check (7 ms for 30 MB). */
-          blake3: z.string().regex(/^blake3:[0-9a-f]{64}$/),
+          /** What is downloaded and unpacked. */
+          archive: z.strictObject({
+            file: z.string().regex(/^[A-Za-z0-9._-]{1,120}$/),
+            size: z.int().min(1),
+            digest: DigestSchema,
+          }),
+          /** The runtime's executable once unpacked. */
+          executable: z.strictObject({
+            /** Its path inside the archive; a segment starts with a letter or digit (no `..`). */
+            path: z
+              .string()
+              .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}(\/[A-Za-z0-9][A-Za-z0-9._-]{0,119}){0,7}$/),
+            size: z.int().min(1),
+            digest: DigestSchema,
+            /** BLAKE3 of the same bytes, for the hourly self-check (7 ms for 30 MB). */
+            blake3: z.string().regex(/^blake3:[0-9a-f]{64}$/),
+          }),
         }),
       )
       .min(1)

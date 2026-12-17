@@ -7,7 +7,7 @@
       "properties": {
         "format": {
           "type": "string",
-          "const": "stackforge.runtime-release/1"
+          "const": "stackforge.runtime-release/2"
         },
         "version": {
           "$ref": "#/$defs/Semver"
@@ -34,29 +34,62 @@
               "platform": {
                 "$ref": "#/$defs/Platform"
               },
-              "file": {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9._-]{1,120}$"
+              "archive": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._-]{1,120}$"
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "digest": {
+                    "$ref": "#/$defs/Digest"
+                  }
+                },
+                "required": [
+                  "file",
+                  "size",
+                  "digest"
+                ],
+                "additionalProperties": false
               },
-              "size": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 9007199254740991
-              },
-              "digest": {
-                "$ref": "#/$defs/Digest"
-              },
-              "blake3": {
-                "type": "string",
-                "pattern": "^blake3:[0-9a-f]{64}$"
+              "executable": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,119}(\\/[A-Za-z0-9][A-Za-z0-9._-]{0,119}){0,7}$"
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "digest": {
+                    "$ref": "#/$defs/Digest"
+                  },
+                  "blake3": {
+                    "type": "string",
+                    "pattern": "^blake3:[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "path",
+                  "size",
+                  "digest",
+                  "blake3"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
               "platform",
-              "file",
-              "size",
-              "digest",
-              "blake3"
+              "archive",
+              "executable"
             ],
             "additionalProperties": false
           }

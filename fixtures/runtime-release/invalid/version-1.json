@@ -1,0 +1,44 @@
+{
+  "format": "stackforge.runtime-release/1",
+  "version": "0.4.0",
+  "channel": "stable",
+  "publishedAt": "2026-12-17T09:00:00Z",
+  "artifacts": [
+    {
+      "platform": "linux-x64",
+      "file": "forgeron-runtime-0.4.0-linux-x64.tar.zst",
+      "size": 31457280,
+      "digest": "sha256:2cc29203eb8483cf10595a15013d5b2e6305a1472b38c933ef0cbaaa27989735",
+      "blake3": "blake3:3ddc31a0ecbbb2ff85feedd6e1776894f4113e2c862327563f4f9e7469550716"
+    },
+    {
+      "platform": "linux-arm64",
+      "file": "forgeron-runtime-0.4.0-linux-arm64.tar.zst",
+      "size": 31457281,
+      "digest": "sha256:17d46d4991b2edd5e445342a72ba0cb7cf09e4849b5e98c16408ce11e05c7388",
+      "blake3": "blake3:5c96f1492b116ea3cc097b560950a10f2d04e2ac7fcf2121c96d75e992c65f35"
+    },
+    {
+      "platform": "darwin-arm64",
+      "file": "forgeron-runtime-0.4.0-darwin-arm64.tar.zst",
+      "size": 31457282,
+      "digest": "sha256:1a349b12b50ad5b43740e0952adc33c7805ce06f091074be977624d09ed9d432",
+      "blake3": "blake3:14d62903e842ec4b0cc9c28708a55628981291f7454e18ee1383fdddc4dc5424"
+    }
+  ],
+  "contracts": {
+    "bundle": [
+      1
+    ],
+    "manifest": [
+      4
+    ],
+    "host-api": [
+      1
+    ]
+  },
+  "source": {
+    "repository": "https://github.com/forgeronsh/stackforge",
+    "commit": "70dd5065c786e69a182fe18744e5f5b223b17302"
+  }
+}
