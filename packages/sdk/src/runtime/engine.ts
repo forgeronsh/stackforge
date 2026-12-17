@@ -134,7 +134,8 @@ export class Engine {
         `\`${name}\` needs the access level \`${options.access}\`.`,
       );
     }
-    const parsed = options.input.safeParse(input ?? {});
+    // JSON has no Date: an ISO string arrives where the schema wants one (as the JSON Schema says).
+    const parsed = options.input.safeParse(decode(input ?? {}, options.input));
     if (!parsed.success) {
       throw new StackforgeError("INVALID_INPUT", `Invalid input for \`${name}\`.`, {
         issues: parsed.error.issues.map((i) => ({

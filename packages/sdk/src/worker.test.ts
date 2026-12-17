@@ -52,6 +52,28 @@ describe("createWorker serves the app over HTTP", () => {
     expect(((await listed.json()) as { result: unknown[] }).result).toHaveLength(1);
   });
 
+  it("accepts a date as an ISO string in the input", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const { action, z } = await import("./index.ts");
+    const echo = action(
+      {
+        name: "deals.echoDate",
+        description: "Gives back a date.",
+        access: "read",
+        input: z.object({ at: z.date() }),
+      },
+      ({ at }) => at.getUTCFullYear(),
+    );
+    const worker = createWorker({
+      definitions: [crmModule, echo],
+      connect: () => ({ call: async () => ({ ok: true, result: null }) }),
+    });
+    const reply = await worker.fetch(post("/api/deals.echoDate", { at: "2027-03-01T10:00:00Z" }), {
+      dev: true,
+    });
+    expect(await reply.json()).toEqual({ ok: true, result: 2027 });
+  });
+
   it("answers errors with their code and HTTP status", async () => {
     const { worker } = serve();
     const notFound = await worker.fetch(post("/api/deals.nope", {}), { dev: true });
