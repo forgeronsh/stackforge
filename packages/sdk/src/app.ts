@@ -1,0 +1,97 @@
+import { brand, type Branded } from "./definition.ts";
+
+/*
+ * app.ts: what the app is and what it asks for. Everything is a literal: the Static Analyser
+ * reads it without running it, and it becomes the sections app, access, permissions, data,
+ * connectors and resources of manifest 4. The level of a permission belongs to the catalog
+ * (`permissions.ts` of the contracts); the app repeats it so the signed manifest reads alone.
+ */
+
+export type Interface = "web" | "api" | "mcp" | "cli";
+
+export interface PermissionRequest {
+  level: "standard" | "sensitive" | "system";
+  /** Shown to the admin who installs the app. Required for sensitive and system. */
+  why?: string;
+  /** What the permission reaches: hosts for `network.fetch`. */
+  targets?: string[];
+}
+
+export interface DataRequest {
+  domain: string;
+  mode: "read" | "write";
+  fields: string[];
+  why: string;
+}
+
+export interface AppOptions {
+  /** `<owner>.<name>`, like `moreau.crm`. */
+  id: string;
+  name: string;
+  summary?: string;
+  description?: string;
+  modules: string[];
+  /** Ways in the app offers; default: web, api and cli. */
+  interfaces?: Interface[];
+  access?: {
+    /** The app's own levels besides read, write, delete and admin: name to label. */
+    levels?: Record<string, string>;
+    profiles?: Record<string, { label?: string; levels: string[]; default?: boolean }>;
+  };
+  permissions?: Record<string, PermissionRequest>;
+  data?: DataRequest[];
+  connectors?: Record<
+    string,
+    { type: string; mode: "delegated" | "application"; scopes: string[]; why: string }
+  >;
+  /** Secrets the admin sets, by name, like environment variables. */
+  secrets?: string[] | Record<string, { why?: string }>;
+  personSecrets?: Record<string, { label: string; why: string; help?: string; kind?: string }>;
+  /** Own resources beyond the database, which tables imply: kv, files (blob), queue. */
+  resources?: {
+    kv?: { why?: string };
+    blob?: { why?: string; maxSize: string; types: string[] };
+    queue?: { why?: string };
+  };
+}
+
+export type AppDefinition = Readonly<AppOptions> & Branded;
+
+/** `export default app({ ... })` in app.ts. */
+export function app<const O extends AppOptions>(options: O): Readonly<O> & Branded {
+  return brand(Object.freeze({ ...options }), {
+    kind: "app",
+    name: options.id,
+    options,
+    schemas: {},
+  });
+}
+
+export interface ModuleOptions {
+  name: string;
+  description?: string;
+  /** The only modules whose public API (`index.ts`) this one can reach. */
+  uses?: string[];
+}
+
+/** `export default module({ name: "deals", uses: ["companies"] })` in module.ts. */
+export function module<const O extends ModuleOptions>(options: O): Readonly<O> & Branded {
+  return brand(Object.freeze({ ...options }), {
+    kind: "module",
+    name: options.name,
+    module: options.name,
+    options,
+    schemas: {},
+  });
+}
+
+/** The permissions an app definition grants, by id. */
+export function requestedPermissions(definition: AppOptions): string[] {
+  return Object.keys(definition.permissions ?? {});
+}
+
+/** The secret names an app definition declares. */
+export function declaredSecrets(definition: AppOptions): string[] {
+  const secrets = definition.secrets ?? [];
+  return Array.isArray(secrets) ? [...secrets] : Object.keys(secrets);
+}

@@ -1,0 +1,46 @@
+import type { z } from "zod";
+
+import type { TableDefinition } from "../data.ts";
+import { shapeOf, storageOf, unwrap } from "./codec.ts";
+
+/*
+ * The SQL of a table, from its row schema: what `stackforge db diff` writes into migrations/ and
+ * what testApp applies to the in-memory host. Column names are the field names, as the code
+ * queries them (`orderBy("updatedAt")`).
+ */
+
+const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
+
+export function tableSql(definition: TableDefinition): string[] {
+  const shape = shapeOf(definition.row);
+  if (!shape || !("id" in shape)) {
+    throw new TypeError(
+      `The row of table \`${definition.name}\` must be an object with an \`id\`.`,
+    );
+  }
+  const columns = Object.entries(shape).map(([field, schema]) => column(field, schema));
+  for (const extra of ["createdAt", "updatedAt", "createdBy"]) {
+    if (!(extra in shape))
+      columns.push(`${quote(extra)} TEXT${extra === "createdBy" ? "" : " NOT NULL"}`);
+  }
+  const statements = [`CREATE TABLE ${quote(definition.name)} (\n  ${columns.join(",\n  ")}\n)`];
+  for (const index of definition.indexes) {
+    const name = `${definition.name}_${index.join("_")}`;
+    statements.push(
+      `CREATE INDEX ${quote(name)} ON ${quote(definition.name)} (${index.map(quote).join(", ")})`,
+    );
+  }
+  return statements;
+}
+
+function column(field: string, schema: z.ZodType): string {
+  const storage = storageOf(schema);
+  const type = storage === "JSON" ? "TEXT" : storage;
+  if (field === "id") return `${quote(field)} ${type} PRIMARY KEY NOT NULL`;
+  return `${quote(field)} ${type}${unwrap(schema).nullable ? "" : " NOT NULL"}`;
+}
+
+/** Every statement of the app's tables, in order, as one migration file. */
+export function migrationSql(tables: readonly TableDefinition[]): string {
+  return `${tables.flatMap((t) => tableSql(t)).join(";\n\n")};\n`;
+}
