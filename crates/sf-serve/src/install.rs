@@ -28,7 +28,7 @@ use axum::routing::{get, post};
 use serde_json::{Value, json};
 use sf_core::host::Actor;
 use sf_front::{BoxFuture, Front, Lease, Upstream};
-use sf_host::TicketBook;
+use sf_host::{Clock, SignedTickets};
 use sf_install::{Installer, Outcome, Policy, Refusal, Rollback, Runtime, Update};
 use sf_supervisor::Launch;
 use sf_supervisor::slot::{Policy as SlotPolicy, Slot, SlotEvent, SlotMetrics, StopReason};
@@ -68,7 +68,7 @@ pub(crate) struct LiveApp {
     launcher: PathBuf,
     js_runtime: PathBuf,
     slot_policy: SlotPolicy,
-    tickets: Arc<TicketBook>,
+    tickets: Arc<SignedTickets>,
     sink: Sink,
     stopped: Arc<dyn Fn(ServeEvent) + Send + Sync>,
     slot: RwLock<Option<Arc<Slot>>>,
@@ -284,6 +284,16 @@ pub(crate) fn boot(b: &Boot<'_>) -> Result<(Arc<LiveApp>, Arc<Front>), DevError>
         });
     });
     let current = installer.current_dir();
+    // Tickets of one app are worth nothing in another. A place keeps one app (the installer
+    // refuses another): its id once installed, the place's name before.
+    let app_id = installer
+        .state()
+        .current
+        .as_ref()
+        .map_or_else(|| b.spec.name.clone(), |r| r.app_id.clone());
+    let tickets = Arc::new(
+        SignedTickets::new(crate::LOCAL_HOST, app_id, Clock::System).map_err(DevError::Random)?,
+    );
     let live = Arc::new(LiveApp {
         name: b.spec.name.clone(),
         secrets: b.spec.secrets.clone(),
@@ -294,7 +304,7 @@ pub(crate) fn boot(b: &Boot<'_>) -> Result<(Arc<LiveApp>, Arc<Front>), DevError>
         launcher: b.launcher.to_path_buf(),
         js_runtime: b.js_runtime.to_path_buf(),
         slot_policy: b.slot_policy.clone(),
-        tickets: Arc::new(TicketBook::new()),
+        tickets,
         sink: Arc::clone(&sink),
         stopped: Arc::clone(b.sink),
         slot: RwLock::new(None),
