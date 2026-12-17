@@ -222,7 +222,7 @@ impl Host {
 
     /// Answers one call, given as its JSON body (`{ op, resource, args, ctx }`). Never fails:
     /// every refusal is a reply. `authenticated` says whether the HTTP layer accepted the app's
-    /// token; it is checked after the call's form, in the order of the contract.
+    /// token; it is checked first, before the call is read, in the order of the contract.
     pub fn call(&self, raw: &Value, authenticated: bool) -> OpResult {
         self.call_with(raw, authenticated, false)
     }
@@ -234,14 +234,14 @@ impl Host {
     }
 
     fn call_with(&self, raw: &Value, authenticated: bool, streamed: bool) -> OpResult {
-        let started = self.setup.clock.started();
-        let call = check::parse(raw)?;
         if !authenticated {
             return Err(HostError::new(
                 ErrorKind::Unauthenticated,
                 "The app token is missing or invalid.",
             ));
         }
+        let started = self.setup.clock.started();
+        let call = check::parse(raw)?;
         let mut actor = Actor::None;
         if let Some(ticket) = &call.ticket {
             match self.tickets.resolve(ticket) {

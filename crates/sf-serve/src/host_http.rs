@@ -68,7 +68,8 @@ fn json_reply(result: &OpResult) -> Response {
 }
 
 /// Runs a call on the host without holding the async runtime: SQLite work blocks.
-async fn run(state: &Arc<HostHttp>, raw: Value, auth: bool, streamed: bool) -> OpResult {
+/// Only called once the token is accepted.
+async fn run(state: &Arc<HostHttp>, raw: Value, streamed: bool) -> OpResult {
     let started = Instant::now();
     let host = Arc::clone(&state.host);
     let op = raw
@@ -82,9 +83,9 @@ async fn run(state: &Arc<HostHttp>, raw: Value, auth: bool, streamed: bool) -> O
         .map(str::to_owned);
     let result = tokio::task::block_in_place(move || {
         if streamed {
-            host.call_streamed(&raw, auth)
+            host.call_streamed(&raw, true)
         } else {
-            host.call(&raw, auth)
+            host.call(&raw, true)
         }
     });
     (state.on_call)(Answered {
@@ -102,7 +103,10 @@ async fn call(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let auth = authenticated(&state, &headers);
+    // The token is checked before the body is read: an unauthenticated caller gets nothing parsed.
+    if !authenticated(&state, &headers) {
+        return json_reply(&Err(unauthenticated()));
+    }
     let mut raw = match serde_json::from_slice::<Value>(&body) {
         Ok(Value::Object(map)) => map,
         _ => {
@@ -121,7 +125,7 @@ async fn call(
         return json_reply(&Err(error));
     }
     raw.insert("op".into(), Value::String(op));
-    let result = run(&state, Value::Object(raw), auth, false).await;
+    let result = run(&state, Value::Object(raw), false).await;
     json_reply(&result)
 }
 
@@ -203,7 +207,9 @@ async fn blob(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let auth = authenticated(&state, &headers);
+    if !authenticated(&state, &headers) {
+        return json_reply(&Err(unauthenticated()));
+    }
     let mut raw = Map::new();
     raw.insert("resource".into(), json!(resource));
     if let Some(ctx) = ctx_from(&headers) {
@@ -249,7 +255,7 @@ async fn blob(
     };
     raw.insert("op".into(), json!(op));
     raw.insert("args".into(), args);
-    let result = run(&state, Value::Object(raw), auth, method == Method::PUT).await;
+    let result = run(&state, Value::Object(raw), method == Method::PUT).await;
     let value = match result {
         Ok(value) => value,
         Err(error) => return json_reply(&Err(error)),
@@ -275,4 +281,11 @@ async fn blob(
         }
         _ => json_reply(&Ok(value)),
     }
+}
+
+fn unauthenticated() -> HostError {
+    HostError::new(
+        ErrorKind::Unauthenticated,
+        "The app token is missing or invalid.",
+    )
 }

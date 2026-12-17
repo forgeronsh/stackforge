@@ -182,6 +182,19 @@ fn runs_an_app_end_to_end() {
     );
     assert_eq!(get_json(&url, "/notes"), json!([[1, "first"]]));
 
+    // Without the app's token, the host answers before reading the body.
+    let socket = root.join(".stackforge/dev/run/host.sock");
+    let mut stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+    write!(
+        stream,
+        "POST /host-api/1/kv.get HTTP/1.1\r\nHost: host\r\nConnection: close\r\nContent-Length: 8\r\n\r\nnot json"
+    )
+    .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 401"), "{response}");
+    assert!(response.contains("\"unauthenticated\""), "{response}");
+
     handle.shutdown();
     assert!(request_fails(&url));
     std::fs::remove_dir_all(&root).unwrap();

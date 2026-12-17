@@ -148,7 +148,7 @@ fn every_recording_replays_against_the_rust_host() {
 }
 
 #[test]
-fn an_unauthenticated_call_is_refused_after_its_form() {
+fn an_unauthenticated_call_is_refused_before_its_form_is_read() {
     let header = json!({"app":{"id":"a.b","version":"1.0.0"},"resources":[{"kind":"kv","name":"cache"}],"now":"2026-12-17T09:00:00Z"});
     let host = host_for(&header);
     let reply = reply_json(&host.call(
@@ -158,5 +158,5 @@ fn an_unauthenticated_call_is_refused_after_its_form() {
     assert_eq!(reply["error"]["kind"], "unauthenticated");
     let reply =
         reply_json(&host.call(&json!({"op":"kv.nope","resource":"cache","args":{}}), false));
-    assert_eq!(reply["error"]["kind"], "unknown_op");
+    assert_eq!(reply["error"]["kind"], "unauthenticated");
 }
