@@ -70,6 +70,28 @@ impl Default for SignInConfig {
     }
 }
 
+/// An app of the server, as the sign-in and the launcher know it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppInfo {
+    pub access: AppAccess,
+    /// The name people see (`app.name`).
+    pub name: String,
+    /// One sentence for the people who use it (`app.summary`).
+    pub summary: Option<String>,
+}
+
+impl AppInfo {
+    /// What a bundle declares.
+    #[must_use]
+    pub fn of(bundle: &crate::manifest::AppBundle) -> Self {
+        Self {
+            access: bundle.access.clone(),
+            name: bundle.name.clone(),
+            summary: bundle.summary.clone(),
+        }
+    }
+}
+
 /// A mail the sign-in sent, for the server's logs.
 #[derive(Debug, Clone)]
 pub struct SentMail {
@@ -94,8 +116,8 @@ pub struct Org {
     domain: String,
     /// `:port` or empty, known once the server listens.
     port: OnceLock<String>,
-    /// The access of each app: given at boot, or by an installed version when it starts.
-    apps: RwLock<BTreeMap<String, AppAccess>>,
+    /// Each app, by its label: given at boot, or by an installed version when it starts.
+    apps: RwLock<BTreeMap<String, AppInfo>>,
     outbox: PathBuf,
     on_mail: Box<dyn Fn(SentMail) + Send + Sync>,
 }
@@ -117,12 +139,12 @@ impl Org {
         state_dir: &Path,
         domain: &str,
         config: SignInConfig,
-        apps: BTreeMap<String, AppAccess>,
+        apps: BTreeMap<String, AppInfo>,
         on_mail: impl Fn(SentMail) + Send + Sync + 'static,
     ) -> Result<Self, SignInError> {
         let members = Members::file(&state_dir.join("members.sqlite"), config.policy)?;
-        for (name, access) in &apps {
-            members.install_app(name, access)?;
+        for (name, info) in &apps {
+            members.install_app(name, &info.access)?;
         }
         Ok(Self {
             members: Mutex::new(members),
@@ -135,16 +157,17 @@ impl Org {
         })
     }
 
-    /// The access an app's running version declares: its default grants on its first install.
+    /// What an app's running version declares: its access gives the default grants on its
+    /// first install; its name shows in the launcher.
     ///
     /// # Errors
     /// When the store fails.
-    pub fn register_app(&self, name: &str, access: AppAccess) -> Result<(), MemberError> {
-        self.members().install_app(name, &access)?;
+    pub fn register_app(&self, name: &str, info: AppInfo) -> Result<(), MemberError> {
+        self.members().install_app(name, &info.access)?;
         self.apps
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(name.to_owned(), access);
+            .insert(name.to_owned(), info);
         Ok(())
     }
 
@@ -153,7 +176,57 @@ impl Org {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .get(app)
-            .cloned()
+            .map(|info| info.access.clone())
+    }
+
+    /// Every app the server runs, by label.
+    pub(crate) fn apps(&self) -> BTreeMap<String, AppInfo> {
+        self.apps
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Whether a person holds at least one access level in an app: the launcher lists it, and
+    /// its pages open.
+    #[must_use]
+    pub fn opens(&self, person: &str, app: &str) -> bool {
+        self.access(app).is_some_and(|access| {
+            self.members()
+                .levels(person, app, &access)
+                .is_ok_and(|levels| !levels.is_empty())
+        })
+    }
+
+    /// The page of an app a person was given no access to.
+    fn no_access_page(&self, app: &str) -> Response<Body> {
+        let name = self
+            .apps()
+            .get(app)
+            .map_or_else(|| app.to_owned(), |info| info.name.clone());
+        let back = crate::hub::HUB_LABEL;
+        let hub = (app != back && self.apps().contains_key(back)).then(|| {
+            format!(
+                "<p><a href=\"{}/\">Back to the hub</a></p>",
+                escape(&self.origin(back))
+            )
+        });
+        page(
+            StatusCode::FORBIDDEN,
+            &format!("No access to {name}"),
+            &format!(
+                "<p>None of your teams was given {}. Ask an admin of {} for it.</p>{}",
+                escape(&name),
+                escape(&self.config.org_name),
+                hub.unwrap_or_default()
+            ),
+        )
+    }
+
+    /// The name people see for the Organization.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.config.org_name
     }
 
     /// The apps the server runs, by label.
@@ -378,6 +451,15 @@ impl Gate for AppGate {
         let session = token
             .as_deref()
             .and_then(|t| org.members().app_session(t, &self.app, now()).ok());
+        if crate::hub::is_own_path(path) {
+            return Admission::Answer(crate::hub::answer(
+                org,
+                &self.app,
+                session.as_ref(),
+                request,
+                now(),
+            ));
+        }
         if path == SIGN_OUT_PATH {
             if let Some(info) = &session {
                 let _revoked = org.members().revoke_session(&info.session);
@@ -388,6 +470,12 @@ impl Gate for AppGate {
             ));
         }
         match session {
+            Some(info)
+                if sf_front::assets::is_navigation(request.method(), request.headers())
+                    && !org.opens(&info.person, &self.app) =>
+            {
+                Admission::Answer(org.no_access_page(&self.app))
+            }
             Some(info) => {
                 let assurance = json!({
                     "method": info.assurance.method.as_str(),
@@ -429,7 +517,27 @@ pub struct SignInSite(pub Arc<Org>);
 
 impl Site for SignInSite {
     fn answer(&self, request: Request) -> BoxFuture<'_, Response<Body>> {
-        Box::pin(async move { self.serve(request).await })
+        Box::pin(async move {
+            let mut response = self.serve(request).await;
+            // A form posted here ends in a redirect to an app's address, and browsers hold
+            // `form-action` to the redirect's target too: the apps of the domain are allowed.
+            let csp = response
+                .headers()
+                .get(header::CONTENT_SECURITY_POLICY)
+                .and_then(|v| v.to_str().ok())
+                .map(|v| {
+                    v.replace(
+                        "form-action 'self'",
+                        &format!("form-action 'self' {}", self.0.origin("*")),
+                    )
+                });
+            if let Some(value) = csp.and_then(|v| HeaderValue::from_str(&v).ok()) {
+                response
+                    .headers_mut()
+                    .insert(header::CONTENT_SECURITY_POLICY, value);
+            }
+            response
+        })
     }
 }
 

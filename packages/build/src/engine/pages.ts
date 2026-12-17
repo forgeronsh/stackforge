@@ -43,7 +43,7 @@ const escapeHtml = (text: string): string =>
 
 /**
  * The document every page path is answered with. `#sf-shell` is the place of the shared shell
- * (the thin bar and the launcher, drawn by the runtime); `#sf-root` is where the page goes.
+ * (the thin bar and the launcher, drawn by `mountPages` with the runtime's data); `#sf-root` is where the page goes.
  */
 export function indexHtml(options: {
   title: string;
