@@ -205,6 +205,31 @@ export const CODES = {
     severity: "error",
     fixes: [],
   },
+  SF2004: {
+    title: "An action or a query of the previous version is gone",
+    severity: "warning",
+    fixes: [],
+  },
+  SF2005: {
+    title: "An action no longer takes what the previous version took",
+    severity: "warning",
+    fixes: [],
+  },
+  SF2006: {
+    title: "An action or an event gives less than the previous version gave",
+    severity: "warning",
+    fixes: [],
+  },
+  SF2007: {
+    title: "An event of the previous version is no longer emitted",
+    severity: "warning",
+    fixes: [],
+  },
+  SF2008: {
+    title: "A Bridge operation is gone or changed without a new major version",
+    severity: "warning",
+    fixes: [],
+  },
   SF3001: { title: "A definition file failed to load", severity: "error", fixes: [] },
   SF3002: {
     title: "A definition read in the code was not found when the app ran",

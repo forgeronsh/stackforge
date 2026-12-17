@@ -25,6 +25,7 @@ use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::{Batch, Connection, fallible_iterator::FallibleIterator};
 
 pub mod codes;
+pub mod contracts;
 
 /// The comment that marks a migration as destructive on purpose.
 pub const DESTRUCTIVE_MARK: &str = "-- stackforge: destructive";
