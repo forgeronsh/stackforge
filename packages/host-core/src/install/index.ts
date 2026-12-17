@@ -12,3 +12,27 @@ export {
   type SealPolicy,
   type Sealed,
 } from "./seal.ts";
+export {
+  DESTRUCTIVE_MARK,
+  addedAccess,
+  declaredDestructive,
+  parseRelease,
+  type DeclaredResource,
+  type Migration,
+  type Parsed,
+} from "./release.ts";
+export {
+  InstallError,
+  Installer,
+  KEPT_RELEASES,
+  emptyInstallState,
+  sealedBuildRule,
+  type HistoryEntry,
+  type InstallRuntime,
+  type InstallState,
+  type MigrationRule,
+  type Outcome,
+  type Pending,
+  type Release,
+  type Update,
+} from "./installer.ts";
