@@ -30,6 +30,7 @@ sf-cli = { path = "crates/sf-cli" }
 # External crates.
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio", "json"] }
 base64 = "=0.23.1"
+blake3 = "=1.8.9"
 bytes = "=1.12.2"
 chrono = { version = "=0.4.46", default-features = false, features = ["serde", "std"] }
 clap = { version = "=4.6.10", features = ["derive", "env"] }

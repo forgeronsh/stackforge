@@ -17,7 +17,6 @@ use tokio::task::JoinHandle as Task;
 
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::host_http::{self, HostHttp};
-use crate::manifest::AppBundle;
 
 /// The folder of the sockets under `state`. A Unix socket path holds about 100 bytes: a deep
 /// state folder gets its sockets in the temporary folder, under a name of its own.
@@ -39,6 +38,8 @@ pub(crate) fn socket_dir(state: &Path) -> PathBuf {
 /// An app's host, open and served.
 pub(crate) struct OpenHost {
     pub jobs: Arc<Jobs>,
+    /// The host itself, for the runtime's self-check to update its integrity.
+    pub host: Arc<Host>,
     /// The HTTP binding on the host socket.
     pub server: Task<()>,
     /// The token the app's process sends (`authorization: Bearer`).
@@ -47,15 +48,12 @@ pub(crate) struct OpenHost {
 
 /// Opens the app's data (migrations applied) and serves host-api/1 on `host_socket`.
 pub(crate) fn open_host(
-    bundle: &AppBundle,
-    secrets: &BTreeMap<String, String>,
-    people: sf_host::People,
+    setup: sf_host::Setup,
     data: &Path,
     host_socket: &Path,
     tickets: &Arc<SignedTickets>,
     sink: &Sink,
 ) -> Result<OpenHost, DevError> {
-    let setup = bundle.setup(secrets, people);
     let jobs = Arc::new(tokio::task::block_in_place(|| {
         Jobs::file(&data.join("jobs.sqlite"))
     })?);
@@ -109,7 +107,7 @@ pub(crate) fn open_host(
     restrict(host_socket);
     let call_sink = Arc::clone(sink);
     let state = Arc::new(HostHttp {
-        host,
+        host: Arc::clone(&host),
         token: token.clone(),
         on_call: Box::new(move |a| {
             call_sink(DevEvent::HostCall {
@@ -125,6 +123,7 @@ pub(crate) fn open_host(
     });
     Ok(OpenHost {
         jobs,
+        host,
         server,
         token,
     })

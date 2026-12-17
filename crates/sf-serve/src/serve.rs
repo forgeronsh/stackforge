@@ -59,6 +59,41 @@ pub struct ServeConfig {
     /// When apps start, sleep and are killed: `idle_stop: None` keeps them running, for a
     /// server with memory to spare.
     pub policy: Policy,
+    /// The trust root and the official release the runtime checks itself against (Integrity
+    /// v1); `None`: a runtime built from source, "community".
+    pub trust: Option<TrustFiles>,
+}
+
+/// Where the runtime finds what its self-check believes (C9).
+#[derive(Debug, Clone)]
+pub struct TrustFiles {
+    /// The trust root (`stackforge.trust-root/1`).
+    pub root: PathBuf,
+    /// The official release, a TrustEnvelope of a `runtime-release` signed by the runtime key.
+    pub runtime_release: PathBuf,
+}
+
+/// How often the runtime checks itself again.
+pub const SELF_CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+
+/// The runtime's self-check: its own executable against the official release (C9).
+#[must_use]
+pub fn self_check(trust: Option<&TrustFiles>) -> sf_host::integrity::SelfCheck {
+    let read = |path: &Path| {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+    };
+    let root = trust.and_then(|t| read(&t.root));
+    let release = trust.and_then(|t| read(&t.runtime_release));
+    let exe = std::env::current_exe().unwrap_or_default();
+    sf_host::integrity::check_runtime(
+        &exe,
+        release.as_ref(),
+        root.as_ref(),
+        sf_host::integrity::platform(),
+        &sf_host::Clock::System.now(),
+    )
 }
 
 /// What happened, for the server's logs.
@@ -70,6 +105,13 @@ pub enum ServeEvent {
     App { app: String, event: DevEvent },
     /// An app's process stopped: idle, killed by the watchdog, exited or shut down.
     AppStopped { app: String, reason: StopReason },
+    /// The runtime checked itself (at start, then every hour when the verdict changes):
+    /// `official`, `community` or `modified`, with the codes that say why.
+    Integrity {
+        status: String,
+        reasons: Vec<String>,
+        banner: Option<String>,
+    },
 }
 
 /// Why the server could not start.
@@ -336,6 +378,7 @@ pub fn serve(
 struct RunningApp {
     name: String,
     slot: Arc<Slot>,
+    host: Arc<sf_host::Host>,
     tasks: Vec<Task<()>>,
 }
 
@@ -343,6 +386,7 @@ struct Server {
     url: String,
     apps: Vec<RunningApp>,
     front: Task<()>,
+    integrity: Task<()>,
 }
 
 impl Server {
@@ -363,15 +407,17 @@ impl Server {
                 path: config.state_dir.clone(),
                 source: std::io::Error::other(e.to_string()),
             })?;
+        let check = tokio::task::block_in_place(|| self_check(config.trust.as_ref()));
+        report_integrity(&sink, &check);
         let mut apps = Vec::new();
         let mut fronts = BTreeMap::new();
         for spec in &config.apps {
-            let booted = boot_app(&config, spec, &sockets, &launcher, &sink).map_err(|source| {
-                ServeError::App {
+            let booted = boot_app(&config, spec, &sockets, &launcher, check.status, &sink).map_err(
+                |source| ServeError::App {
                     app: spec.name.clone(),
                     source: Box::new(source),
-                }
-            });
+                },
+            );
             let (running, front) = match booted {
                 Ok(booted) => booted,
                 Err(error) => {
@@ -412,13 +458,62 @@ impl Server {
             }
         }
         sink(ServeEvent::Listening { url: url.clone() });
-        Ok(Self { url, apps, front })
+        let integrity = tokio::spawn(recheck(
+            config.trust.clone(),
+            apps.iter().map(|a| Arc::clone(&a.host)).collect(),
+            check.status,
+            Arc::clone(&sink),
+        ));
+        Ok(Self {
+            url,
+            apps,
+            front,
+            integrity,
+        })
     }
 
     async fn shutdown(self) {
+        self.integrity.abort();
         self.front.abort();
         for app in self.apps {
             stop_app(app).await;
+        }
+    }
+}
+
+fn report_integrity(
+    sink: &Arc<dyn Fn(ServeEvent) + Send + Sync>,
+    check: &sf_host::integrity::SelfCheck,
+) {
+    sink(ServeEvent::Integrity {
+        status: check.status.as_str().to_owned(),
+        reasons: check.reasons.iter().map(|r| (*r).to_owned()).collect(),
+        banner: check.status.banner().map(str::to_owned),
+    });
+}
+
+/// Checks the runtime again every hour; a new verdict reaches every host at once.
+async fn recheck(
+    trust: Option<TrustFiles>,
+    hosts: Vec<Arc<sf_host::Host>>,
+    mut status: sf_host::Integrity,
+    sink: Arc<dyn Fn(ServeEvent) + Send + Sync>,
+) {
+    let mut every = tokio::time::interval(SELF_CHECK_EVERY);
+    every.tick().await;
+    loop {
+        every.tick().await;
+        let trust = trust.clone();
+        let Ok(check) = tokio::task::spawn_blocking(move || self_check(trust.as_ref())).await
+        else {
+            continue;
+        };
+        if check.status != status {
+            status = check.status;
+            for host in &hosts {
+                host.set_integrity(status);
+            }
+            report_integrity(&sink, &check);
         }
     }
 }
@@ -435,6 +530,7 @@ fn boot_app(
     spec: &AppConfig,
     sockets: &Path,
     launcher: &Path,
+    integrity: sf_host::Integrity,
     sink: &Arc<dyn Fn(ServeEvent) + Send + Sync>,
 ) -> Result<(RunningApp, Arc<Front>), DevError> {
     let bundle = AppBundle::read(&spec.bundle_dir)?;
@@ -458,15 +554,9 @@ fn boot_app(
         SignedTickets::new(crate::LOCAL_HOST, bundle.id.clone(), Clock::System)
             .map_err(DevError::Random)?,
     );
-    let opened = app::open_host(
-        &bundle,
-        &spec.secrets,
-        sf_host::People::Local,
-        &data,
-        &host_socket,
-        &tickets,
-        &app_sink,
-    )?;
+    let mut setup = bundle.setup(&spec.secrets, sf_host::People::Local);
+    setup.integrity = integrity;
+    let opened = app::open_host(setup, &data, &host_socket, &tickets, &app_sink)?;
     let launch = Launch {
         runtime: config.js_runtime.clone(),
         args: vec![
@@ -529,6 +619,7 @@ fn boot_app(
         RunningApp {
             name: spec.name.clone(),
             slot,
+            host: opened.host,
             tasks: vec![opened.server, jobs, monitor],
         },
         front,

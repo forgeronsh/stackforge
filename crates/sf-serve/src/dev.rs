@@ -427,9 +427,7 @@ impl Runtime {
             Err(poisoned) => *poisoned.into_inner() = header,
         }
         let opened = app::open_host(
-            &bundle,
-            &self.config.secrets,
-            people.people(),
+            bundle.setup(&self.config.secrets, people.people()),
             &self.paths.data,
             &self.paths.host_socket,
             &self.tickets,

@@ -153,7 +153,7 @@ fn a_store_changed_outside_the_host_is_seen_at_start() {
             .any(|e| matches!(e, HostEvent::AuditChainBroken { seq: 1 })),
         "{events:?}"
     );
-    assert_eq!(host.setup().integrity, Integrity::Modified);
+    assert_eq!(host.integrity(), Integrity::Modified);
 
     // A development host only warns.
     let (host, _) = Host::open(
@@ -163,7 +163,7 @@ fn a_store_changed_outside_the_host_is_seen_at_start() {
         None,
     )
     .unwrap();
-    assert_eq!(host.setup().integrity, Integrity::Development);
+    assert_eq!(host.integrity(), Integrity::Development);
 
     // The export of the folder still says so offline.
     let key = InstanceKey::from_bytes(KEY);
