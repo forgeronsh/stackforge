@@ -25,6 +25,7 @@ export function renderContractSchemas(): Record<string, string> {
     Object.entries(CONTRACT_SCHEMAS).map(([name, schema]) => {
       const json = z.toJSONSchema(schema, {
         target: "draft-2020-12",
+        io: "input",
         unrepresentable: "throw",
         override: integerConstants,
       });

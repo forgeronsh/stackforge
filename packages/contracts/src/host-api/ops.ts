@@ -1,0 +1,257 @@
+import { z } from "zod";
+
+import { Base64, Metadata, ResourceName, SecretName, SqlValue, Timestamp } from "./values.ts";
+
+/*
+ * The operations of host-api/1, wave 1 of C3: database, kv, blob, queue, schedule, secret.
+ * Each op names its resource kind, its arguments and its result. Arguments are strict: a host
+ * refuses an argument it does not know rather than ignore it, since ignoring one (a condition,
+ * a TTL) would silently change what the call does. A later minor version adds only optional
+ * arguments.
+ */
+
+export const limits = {
+  /** D1 allows 100 bound parameters and statements of 100 KB. */
+  sql_params: 100,
+  sql_bytes: 100_000,
+  batch_statements: 100,
+  /** Workers KV: keys of 512 bytes. Values stay under 1 MiB so every target can hold them. */
+  kv_key_bytes: 512,
+  kv_value_bytes: 1_048_576,
+  kv_list_limit: 1000,
+  /** A blob sent inside JSON (the recording form); the HTTP binding streams up to blob_bytes. */
+  blob_json_bytes: 8_388_608,
+  blob_bytes: 104_857_600,
+  blob_key_bytes: 1024,
+  /** Queues: messages of 128 KB, batches of 100. */
+  queue_message_bytes: 131_072,
+  queue_batch: 100,
+  queue_delay_seconds: 43_200,
+  call_timeout_ms: 30_000,
+} as const;
+
+const Statement = z.strictObject({
+  sql: z.string().min(1).max(limits.sql_bytes),
+  params: z.array(SqlValue).max(limits.sql_params).default([]),
+});
+
+const QueryMeta = z.strictObject({
+  changes: z.int().nonnegative(),
+  last_row_id: z.union([z.int(), z.null()]),
+  rows_read: z.int().nonnegative(),
+  rows_written: z.int().nonnegative(),
+  duration_ms: z.number().nonnegative(),
+});
+
+/** Rows come as arrays in the order of `columns`: half the bytes of objects, and no lost duplicate names. */
+const QueryResult = z.strictObject({
+  columns: z.array(z.string()),
+  rows: z.array(z.array(SqlValue)),
+  meta: QueryMeta,
+});
+
+const KvKey = z.string().min(1).max(limits.kv_key_bytes);
+const Encoding = z.enum(["utf8", "base64"]);
+const BlobKey = z.string().min(1).max(limits.blob_key_bytes);
+
+const BlobObject = z.strictObject({
+  key: BlobKey,
+  size: z.int().nonnegative(),
+  etag: z.string(),
+  content_type: z.string().nullable(),
+  uploaded_at: Timestamp,
+  metadata: Metadata,
+});
+
+const QueueMessage = z.strictObject({
+  body: z.json(),
+  delay_seconds: z.int().min(0).max(limits.queue_delay_seconds).optional(),
+  /** Two sends with the same key within 24 hours enqueue one message. */
+  dedup_key: z.string().max(128).optional(),
+});
+
+/** One entry per op: the resource kind it acts on, its arguments, its result. */
+export const operations = {
+  "host.hello": {
+    kind: "host",
+    args: z.strictObject({}),
+    result: z.strictObject({
+      api: z.literal("host-api/1"),
+      host_version: z.string(),
+      app: z.strictObject({ id: z.string(), version: z.string() }),
+      resources: z.array(
+        z.strictObject({
+          kind: z.enum(["database", "kv", "blob", "queue", "schedule", "secret"]),
+          name: z.string(),
+        }),
+      ),
+      limits: z.record(z.string(), z.number()),
+      /** What the host knows of its own integrity (Trust): `official` runs every op. */
+      integrity: z.strictObject({
+        status: z.enum(["official", "community", "modified", "development"]),
+        banner: z.string().nullable(),
+      }),
+    }),
+  },
+  "database.query": {
+    kind: "database",
+    args: Statement,
+    result: QueryResult,
+  },
+  "database.batch": {
+    kind: "database",
+    /** Every statement in one transaction: all apply or none (D1 batch). */
+    args: z.strictObject({ statements: z.array(Statement).min(1).max(limits.batch_statements) }),
+    result: z.strictObject({ results: z.array(QueryResult) }),
+  },
+  "kv.get": {
+    kind: "kv",
+    args: z.strictObject({ key: KvKey, encoding: Encoding.default("utf8") }),
+    result: z.strictObject({
+      value: z.string().nullable(),
+      metadata: Metadata.nullable(),
+      expires_at: Timestamp.nullable(),
+    }),
+  },
+  "kv.put": {
+    kind: "kv",
+    args: z
+      .strictObject({
+        key: KvKey,
+        value: z.string(),
+        encoding: Encoding.default("utf8"),
+        /** At least 60 seconds, as Workers KV. Give one of the two, or neither. */
+        ttl_seconds: z.int().min(60).optional(),
+        expires_at: Timestamp.optional(),
+        metadata: Metadata.optional(),
+      })
+      .refine((a) => a.ttl_seconds === undefined || a.expires_at === undefined, {
+        message: "give ttl_seconds or expires_at, not both",
+      }),
+    result: z.strictObject({}),
+  },
+  "kv.delete": {
+    kind: "kv",
+    args: z.strictObject({ key: KvKey }),
+    result: z.strictObject({ deleted: z.boolean() }),
+  },
+  "kv.list": {
+    kind: "kv",
+    args: z.strictObject({
+      prefix: z.string().default(""),
+      cursor: z.string().nullable().default(null),
+      limit: z.int().min(1).max(limits.kv_list_limit).default(limits.kv_list_limit),
+    }),
+    result: z.strictObject({
+      keys: z.array(
+        z.strictObject({
+          key: z.string(),
+          metadata: Metadata.nullable(),
+          expires_at: Timestamp.nullable(),
+        }),
+      ),
+      /** Null once the list is complete. */
+      cursor: z.string().nullable(),
+    }),
+  },
+  "blob.head": {
+    kind: "blob",
+    args: z.strictObject({ key: BlobKey }),
+    result: z.strictObject({ object: BlobObject.nullable() }),
+  },
+  "blob.get": {
+    kind: "blob",
+    args: z.strictObject({
+      key: BlobKey,
+      range: z
+        .strictObject({ offset: z.int().nonnegative(), length: z.int().positive().optional() })
+        .optional(),
+    }),
+    result: z.strictObject({ object: BlobObject.nullable(), body: Base64.nullable() }),
+  },
+  "blob.put": {
+    kind: "blob",
+    args: z.strictObject({
+      key: BlobKey,
+      body: Base64,
+      content_type: z.string().optional(),
+      metadata: Metadata.optional(),
+      /** Refuse with `precondition_failed` unless the current etag matches (`*`: must not exist). */
+      if_match: z.string().optional(),
+      if_none_match: z.literal("*").optional(),
+    }),
+    result: z.strictObject({ object: BlobObject }),
+  },
+  "blob.delete": {
+    kind: "blob",
+    args: z.strictObject({ keys: z.array(BlobKey).min(1).max(1000) }),
+    result: z.strictObject({ deleted: z.int().nonnegative() }),
+  },
+  "blob.list": {
+    kind: "blob",
+    args: z.strictObject({
+      prefix: z.string().default(""),
+      delimiter: z.string().optional(),
+      cursor: z.string().nullable().default(null),
+      limit: z.int().min(1).max(1000).default(1000),
+    }),
+    result: z.strictObject({
+      objects: z.array(BlobObject),
+      prefixes: z.array(z.string()),
+      cursor: z.string().nullable(),
+    }),
+  },
+  "queue.send": {
+    kind: "queue",
+    args: QueueMessage,
+    result: z.strictObject({ message_id: z.string(), deduplicated: z.boolean() }),
+  },
+  "queue.send_batch": {
+    kind: "queue",
+    args: z.strictObject({ messages: z.array(QueueMessage).min(1).max(limits.queue_batch) }),
+    result: z.strictObject({ message_ids: z.array(z.string()) }),
+  },
+  "schedule.at": {
+    kind: "schedule",
+    /** A one-off timer on a declared schedule; crons are declared in the manifest and fired by the host. */
+    args: z.strictObject({
+      run_at: Timestamp,
+      payload: z.json().default(null),
+      /** One timer per key: a second `at` with the same key moves it. */
+      key: z.string().max(256).optional(),
+    }),
+    result: z.strictObject({ id: z.string(), replaced: z.boolean() }),
+  },
+  "schedule.cancel": {
+    kind: "schedule",
+    args: z.union([z.strictObject({ id: z.string() }), z.strictObject({ key: z.string() })]),
+    result: z.strictObject({ cancelled: z.boolean() }),
+  },
+  "secret.get": {
+    kind: "secret",
+    args: z.strictObject({}),
+    result: z.strictObject({ value: z.string() }),
+  },
+} as const;
+
+export type OpName = keyof typeof operations;
+export const OpName = z.enum(Object.keys(operations) as [OpName, ...OpName[]]);
+export type OpArgs<O extends OpName> = z.input<(typeof operations)[O]["args"]>;
+export type OpResult<O extends OpName> = z.infer<(typeof operations)[O]["result"]>;
+
+/** The resource field of a call: a declared name, or a secret name for `secret.get`. */
+export const resourceSchemaFor = (op: OpName) =>
+  op === "host.hello" ? z.null() : op === "secret.get" ? SecretName : ResourceName;
+
+/**
+ * Every op's arguments and result in one schema: what the JSON Schema export and the generated
+ * Rust types read, since a call's `args` is checked against its op at run time.
+ */
+export const HostOps = z.strictObject(
+  Object.fromEntries(
+    Object.entries(operations).map(([op, { args, result }]) => [
+      op,
+      z.strictObject({ args, result }),
+    ]),
+  ),
+);

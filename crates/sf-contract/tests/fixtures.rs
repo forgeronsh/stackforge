@@ -28,6 +28,34 @@ const CONTRACTS: &[(&str, RoundTrip)] = &[
         "diagnostics",
         round_trip::<sf_contract::diagnostics::DiagnosticsReport>,
     ),
+    (
+        "host-api-audit-event",
+        round_trip::<sf_contract::host_api_audit_event::AuditEvent>,
+    ),
+    (
+        "host-api-call",
+        round_trip::<sf_contract::host_api_call::HostCall>,
+    ),
+    (
+        "host-api-callback-replies",
+        round_trip::<sf_contract::host_api_callback_replies::HostCallbackReply>,
+    ),
+    (
+        "host-api-callbacks",
+        round_trip::<sf_contract::host_api_callbacks::HostCallback>,
+    ),
+    (
+        "host-api-ops",
+        round_trip::<sf_contract::host_api_ops::HostOps>,
+    ),
+    (
+        "host-api-recording",
+        round_trip::<sf_contract::host_api_recording::HostRecordingLine>,
+    ),
+    (
+        "host-api-reply",
+        round_trip::<sf_contract::host_api_reply::HostReply>,
+    ),
     ("manifest", round_trip::<sf_contract::manifest::Manifest>),
     (
         "release-statement",
@@ -41,6 +69,34 @@ const CONTRACTS: &[(&str, RoundTrip)] = &[
         "signature",
         round_trip::<sf_contract::signature::SignatureEnvelope>,
     ),
+    (
+        "worker-message",
+        round_trip::<sf_contract::worker_message::WorkerMessage>,
+    ),
+    (
+        "worker-recording",
+        round_trip::<sf_contract::worker_recording::WorkerRecordingLine>,
+    ),
+    (
+        "worker-shell-message",
+        round_trip::<sf_contract::worker_shell_message::ShellMessage>,
+    ),
+];
+
+/// The recordings of C4 and C5 (`fixtures/<folder>/valid/*.jsonl`): each line is a document of
+/// the recording's contract, and parts of it are documents of other contracts. A recording
+/// leaves defaults out, so a line comes back with its defaults added (`contains`).
+type Parts = fn(&Value) -> Vec<Value>;
+
+const RECORDINGS: &[(&str, &str, Parts)] = &[
+    ("host-api", "host-api-recording", |line| vec![line.clone()]),
+    ("host-api", "host-api-reply", |line| {
+        line.get("reply").into_iter().cloned().collect()
+    }),
+    ("worker", "worker-recording", |line| vec![line.clone()]),
+    ("worker", "worker-message", |line| {
+        line.get("from_worker").into_iter().cloned().collect()
+    }),
 ];
 
 /// The file of a contract inside a bundle folder (`fixtures/bundle/valid/<name>/`): a bundle
@@ -187,4 +243,82 @@ fn invalid_fixtures_are_refused() {
         TYPE_GAPS.len(),
         "a TYPE_GAPS entry names no fixture"
     );
+}
+
+/// The lines of the `.jsonl` files of a folder, with their label, sorted by file.
+fn jsonl_lines(dir: &Path) -> Vec<(String, Value)> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
+        .collect();
+    files.sort();
+    let mut lines = Vec::new();
+    for path in files {
+        let text = fs::read_to_string(&path).unwrap();
+        for (n, line) in text
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| !l.trim().is_empty())
+        {
+            let value: Value = serde_json::from_str(line).unwrap();
+            lines.push((format!("{}:{}", label(&path), n + 1), value));
+        }
+    }
+    lines
+}
+
+/// `big` holds everything `small` holds, unchanged; an object of `big` may have more keys: a
+/// recording leaves out the fields that have a default, and the Rust types write the default.
+/// The other way, typify leaves out a defaulted list or map that is empty.
+fn contains(big: &Value, small: &Value) -> bool {
+    match (big, small) {
+        (Value::Object(b), Value::Object(s)) => s.iter().all(|(k, v)| match b.get(k) {
+            Some(bv) => contains(bv, v),
+            None => is_empty_default(v),
+        }),
+        (Value::Array(b), Value::Array(s)) => {
+            b.len() == s.len() && b.iter().zip(s).all(|(bv, sv)| contains(bv, sv))
+        }
+        _ => big == small,
+    }
+}
+
+fn is_empty_default(value: &Value) -> bool {
+    value.as_array().is_some_and(Vec::is_empty) || value.as_object().is_some_and(|o| o.is_empty())
+}
+
+#[test]
+fn recordings_pass_and_come_back_unchanged() {
+    for (folder, name, parts) in RECORDINGS {
+        let schema = validator(name);
+        let (_, round_trip) = CONTRACTS.iter().find(|(n, _)| n == name).unwrap();
+        let mut read = 0;
+        for (id, line) in jsonl_lines(&root().join(format!("fixtures/{folder}/valid"))) {
+            for original in parts(&line) {
+                let errors: Vec<String> = schema
+                    .iter_errors(&original)
+                    .map(|e| e.to_string())
+                    .collect();
+                assert!(
+                    errors.is_empty(),
+                    "{id} ({name}): schema refuses it: {errors:?}"
+                );
+                let back = round_trip(&original.to_string())
+                    .unwrap_or_else(|e| panic!("{id} ({name}): {e}"));
+                assert!(
+                    contains(&back, &original),
+                    "{id} ({name}): changed on the way through Rust:\n{back}\n{original}"
+                );
+                assert!(
+                    schema.is_valid(&back),
+                    "{id} ({name}): what Rust writes is refused"
+                );
+                read += 1;
+            }
+        }
+        assert!(read > 0, "{name}: no line read in fixtures/{folder}/valid");
+    }
 }

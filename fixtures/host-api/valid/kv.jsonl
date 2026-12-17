@@ -1,0 +1,12 @@
+{"recording":"host-api/1","name":"kv","description":"Read, write with metadata and TTL, binary values, paged list, delete.","now":"2026-12-17T09:00:00Z","app":{"id":"moreau.tasks","version":"1.4.0"},"resources":[{"kind":"kv","name":"cache"}]}
+{"call":{"op":"kv.get","resource":"cache","args":{"key":"user:42"}},"reply":{"ok":true,"result":{"value":null,"metadata":null,"expires_at":null}}}
+{"call":{"op":"kv.put","resource":"cache","args":{"key":"user:42","value":"{\"name\":\"Marie\"}","metadata":{"kind":"profile"},"ttl_seconds":3600}},"reply":{"ok":true,"result":{}}}
+{"call":{"op":"kv.put","resource":"cache","args":{"key":"user:43","value":"AAEC","encoding":"base64"}},"reply":{"ok":true,"result":{}}}
+{"call":{"op":"kv.put","resource":"cache","args":{"key":"team:1","value":"ops"}},"reply":{"ok":true,"result":{}}}
+{"call":{"op":"kv.get","resource":"cache","args":{"key":"user:42"}},"reply":{"ok":true,"result":{"value":"{\"name\":\"Marie\"}","metadata":{"kind":"profile"},"expires_at":"2026-12-17T10:00:00Z"}}}
+{"call":{"op":"kv.get","resource":"cache","args":{"key":"user:43","encoding":"base64"}},"reply":{"ok":true,"result":{"value":"AAEC","metadata":null,"expires_at":null}}}
+{"call":{"op":"kv.list","resource":"cache","args":{"prefix":"user:","limit":1}},"reply":{"ok":true,"result":{"keys":[{"key":"user:42","metadata":{"kind":"profile"},"expires_at":"2026-12-17T10:00:00Z"}],"cursor":"dXNlcjo0Mg"}}}
+{"call":{"op":"kv.list","resource":"cache","args":{"prefix":"user:","limit":1,"cursor":"dXNlcjo0Mg"}},"reply":{"ok":true,"result":{"keys":[{"key":"user:43","metadata":null,"expires_at":null}],"cursor":null}}}
+{"call":{"op":"kv.put","resource":"cache","args":{"key":"user:44","value":"x","ttl_seconds":10}},"reply":{"ok":false,"error":{"kind":"malformed_call","code":"SF4001","message":"Invalid call to kv.put at args.ttl_seconds.","retryable":false}}}
+{"call":{"op":"kv.delete","resource":"cache","args":{"key":"user:43"}},"reply":{"ok":true,"result":{"deleted":true}}}
+{"call":{"op":"kv.delete","resource":"cache","args":{"key":"user:43"}},"reply":{"ok":true,"result":{"deleted":false}}}

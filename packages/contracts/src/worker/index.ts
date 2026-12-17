@@ -1,0 +1,27 @@
+/** C5, worker/1: the JSON Lines protocol between the Rust shell and the TypeScript build worker. */
+export {
+  BundleRequest,
+  BundleResult,
+  CancelNotice,
+  DefinitionKind,
+  DefinitionRef,
+  Diagnostic,
+  HelloRequest,
+  HelloResult,
+  InvalidateNotice,
+  LoadRequest,
+  LoadResult,
+  LoadedDefinition,
+  ShellMessage,
+  ShutdownRequest,
+  Skeleton,
+  WorkerError,
+  WorkerErrorKind,
+  WorkerEvent,
+  WorkerMessage,
+  protocolVersion,
+  resultSchemas,
+  shellMessageTypes,
+  workerErrors,
+} from "./messages.ts";
+export { WorkerRecordingHeader, WorkerRecordingLine } from "./recording.ts";

@@ -1,0 +1,302 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/HostRecordingLine",
+  "$defs": {
+    "HostRecordingLine": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "recording": {
+              "type": "string",
+              "const": "host-api/1"
+            },
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "now": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            },
+            "app": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "version"
+              ],
+              "additionalProperties": false
+            },
+            "resources": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "database",
+                      "kv",
+                      "blob",
+                      "queue",
+                      "schedule",
+                      "secret"
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "data_domain": {
+                    "type": "string"
+                  },
+                  "data_mode": {
+                    "type": "string",
+                    "enum": [
+                      "read",
+                      "write"
+                    ]
+                  },
+                  "migrations": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "agreements": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "tickets": {
+              "default": {},
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "user",
+                      "job"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "secrets": {
+              "default": {},
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9_]{0,127}$"
+              },
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "integrity": {
+              "default": "development",
+              "type": "string",
+              "enum": [
+                "official",
+                "community",
+                "modified",
+                "development"
+              ]
+            }
+          },
+          "required": [
+            "recording",
+            "name",
+            "description",
+            "now",
+            "app",
+            "resources"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "call": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            },
+            "reply": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok",
+                    "result"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": false
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "malformed_call",
+                            "unknown_op",
+                            "unauthenticated",
+                            "resource_not_declared",
+                            "permission_denied",
+                            "data_agreement_missing",
+                            "ticket_invalid",
+                            "too_large",
+                            "forbidden_statement",
+                            "constraint_failed",
+                            "sql_error",
+                            "precondition_failed",
+                            "rate_limited",
+                            "timeout",
+                            "unavailable",
+                            "integrity_degraded",
+                            "internal"
+                          ]
+                        },
+                        "code": {
+                          "type": "string",
+                          "pattern": "^SF4\\d{3}$"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "retryable": {
+                          "type": "boolean"
+                        },
+                        "permission": {
+                          "type": "string"
+                        },
+                        "data_domain": {
+                          "type": "string"
+                        },
+                        "retry_after": {
+                          "type": "number",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "code",
+                        "message",
+                        "retryable"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "audit": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string"
+                  },
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "allow",
+                      "deny"
+                    ]
+                  },
+                  "reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "data_domain": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "actor_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "op",
+                  "decision",
+                  "reason",
+                  "data_domain",
+                  "actor_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "call",
+            "reply"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

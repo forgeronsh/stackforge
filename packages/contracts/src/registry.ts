@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 
 import { BundleSchema } from "./bundle/schema.ts";
 import {
@@ -7,7 +7,19 @@ import {
   SignatureEnvelopeSchema,
 } from "./bundle/signature.ts";
 import { DiagnosticsReport } from "./diagnostics/schema.ts";
+import { AuditEvent } from "./host-api/audit.ts";
+import {
+  QueueDelivery,
+  QueueDeliveryReply,
+  ScheduleFire,
+  ScheduleFireReply,
+} from "./host-api/callbacks.ts";
+import { HostCall, HostReply } from "./host-api/envelope.ts";
+import { HostOps } from "./host-api/ops.ts";
+import { RecordingExchange, RecordingHeader } from "./host-api/recording.ts";
 import { ManifestShapeSchema } from "./manifest/schema.ts";
+import { ShellMessage, WorkerMessage } from "./worker/messages.ts";
+import { WorkerRecordingHeader, WorkerRecordingLine } from "./worker/recording.ts";
 
 /**
  * Every contract with a committed JSON Schema: `schemas/<name>.schema.json` is written from the
@@ -19,5 +31,21 @@ export const CONTRACT_SCHEMAS: Record<string, z.ZodType> = {
   "release-statement": ReleaseStatementSchema,
   "review-statement": ReviewStatementSchema,
   manifest: ManifestShapeSchema,
+  "host-api-call": HostCall.meta({ id: "HostCall" }),
+  "host-api-reply": HostReply.meta({ id: "HostReply" }),
+  "host-api-ops": HostOps.meta({ id: "HostOps" }),
+  "host-api-callbacks": z.union([QueueDelivery, ScheduleFire]).meta({ id: "HostCallback" }),
+  "host-api-callback-replies": z
+    .union([QueueDeliveryReply, ScheduleFireReply])
+    .meta({ id: "HostCallbackReply" }),
+  "host-api-audit-event": AuditEvent.meta({ id: "AuditEvent" }),
+  "host-api-recording": z
+    .union([RecordingHeader, RecordingExchange])
+    .meta({ id: "HostRecordingLine" }),
+  "worker-shell-message": ShellMessage.meta({ id: "ShellMessage" }),
+  "worker-message": WorkerMessage.meta({ id: "WorkerMessage" }),
+  "worker-recording": z
+    .union([WorkerRecordingHeader, WorkerRecordingLine])
+    .meta({ id: "WorkerRecordingLine" }),
   diagnostics: DiagnosticsReport,
 };

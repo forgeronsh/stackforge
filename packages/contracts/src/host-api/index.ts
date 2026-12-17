@@ -1,0 +1,15 @@
+/** C4, host-api/1: the API the host gives app code (wave 1 of C3). */
+export { AuditEvent } from "./audit.ts";
+export {
+  QueueDelivery,
+  QueueDeliveryReply,
+  ScheduleFire,
+  ScheduleFireReply,
+  callbackPaths,
+} from "./callbacks.ts";
+export { CallContext, HostCall, HostReply, parseResult } from "./envelope.ts";
+export { HostError, HostErrorKind, hostError, hostErrors } from "./errors.ts";
+export { hostApiBasePath, hostEnv } from "./http.ts";
+export { HostOps, OpName, limits, operations, type OpArgs, type OpResult } from "./ops.ts";
+export { RecordingExchange, RecordingHeader } from "./recording.ts";
+export { Base64, Metadata, ResourceName, SecretName, SqlValue, Timestamp } from "./values.ts";

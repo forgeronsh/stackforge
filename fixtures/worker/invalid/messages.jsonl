@@ -1,0 +1,8 @@
+{"type":"hello","id":0,"protocol":"worker/1","shell_version":"0.1.0","project_root":"/w","mode":"build"}
+{"type":"hello","id":1,"protocol":"worker/1","shell_version":"0.1.0","project_root":"/w","mode":"serve"}
+{"type":"load","id":2,"entry":"src/app.ts"}
+{"type":"load","id":2,"entry":"src/app.ts","skeleton":{"analyzer":{"name":"sf-analyze","version":"0"},"files":[],"definitions":[{"kind":"widget","module":"m","name":"n","location":{"path":"a.ts","line":1,"column":1}}],"resources":[],"permissions":[]}}
+{"type":"bundle","id":3,"out_dir":".stackforge/bundle","mode":"staging"}
+{"type":"cancel","target":"3"}
+{"type":"invalidate","paths":"src/app.ts"}
+{"type":"shutdown","id":1.5}

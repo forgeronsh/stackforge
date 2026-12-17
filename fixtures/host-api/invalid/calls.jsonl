@@ -1,0 +1,11 @@
+{"op":"kv.get","resource":"cache"}
+{"op":"kv.get","resource":"cache","args":{"key":""}}
+{"op":"kv.get","resource":"cache","args":{"key":"a"},"extra":1}
+{"op":"database.query","resource":"main","args":{"sql":"SELECT ?","params":[{"$date":"2026-12-17"}]}}
+{"op":"database.query","resource":"main","args":{"sql":"SELECT ?","params":[{"$bigint":"12.5"}]}}
+{"op":"secret.get","resource":"stripe_key","args":{}}
+{"op":"host.hello","resource":"main","args":{}}
+{"op":"blob.put","resource":"files","args":{"key":"a","body":"not base64!"}}
+{"op":"schedule.at","resource":"reminders","args":{"run_at":"tomorrow"}}
+{"op":"queue.send","resource":"jobs","args":{"body":{},"delay_seconds":-1}}
+{"op":"database.query","resource":"main","args":{"sql":"SELECT 1"},"ctx":{"request_id":""}}
