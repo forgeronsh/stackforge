@@ -1,0 +1,158 @@
+{
+  "schema": "codebase.diagnostics/v1",
+  "tool": {
+    "name": "codebase",
+    "version": "0.0.0"
+  },
+  "ok": true,
+  "exit": 0,
+  "summary": {
+    "errors": 0,
+    "warnings": 3,
+    "infos": 0,
+    "files_with_findings": 1,
+    "files_checked": 0,
+    "files_unknown": true,
+    "fixable": {
+      "safe": 3,
+      "unsafe": 0
+    },
+    "duration_ms": 731,
+    "providers": [
+      {
+        "name": "clippy",
+        "findings": 3
+      }
+    ]
+  },
+  "diagnostics": [
+    {
+      "id": "clippy:clippy::useless_vec:src/main.rs:3:13",
+      "rule": "clippy::useless_vec",
+      "central_rule": null,
+      "severity": "warning",
+      "message": "useless use of `vec!`",
+      "provider": "clippy",
+      "location": {
+        "path": "src/main.rs",
+        "line": 3,
+        "column": 13,
+        "end_line": 3,
+        "end_column": 26
+      },
+      "fix": {
+        "safe": true,
+        "summary": "you can use an array directly",
+        "edits": [
+          {
+            "path": "src/main.rs",
+            "line": 3,
+            "column": 13,
+            "end_line": 3,
+            "end_column": 26,
+            "text": "[1, 2, 3]"
+          }
+        ]
+      }
+    },
+    {
+      "id": "clippy:clippy::len_zero:src/main.rs:4:8",
+      "rule": "clippy::len_zero",
+      "central_rule": null,
+      "severity": "warning",
+      "message": "length comparison to zero",
+      "provider": "clippy",
+      "location": {
+        "path": "src/main.rs",
+        "line": 4,
+        "column": 8,
+        "end_line": 4,
+        "end_column": 20
+      },
+      "fix": {
+        "safe": true,
+        "summary": "using `is_empty` is clearer and more explicit",
+        "edits": [
+          {
+            "path": "src/main.rs",
+            "line": 4,
+            "column": 8,
+            "end_line": 4,
+            "end_column": 20,
+            "text": "v.is_empty()"
+          }
+        ]
+      }
+    },
+    {
+      "id": "clippy:clippy::needless_return:src/main.rs:5:5",
+      "rule": "clippy::needless_return",
+      "central_rule": null,
+      "severity": "warning",
+      "message": "unneeded `return` statement",
+      "provider": "clippy",
+      "location": {
+        "path": "src/main.rs",
+        "line": 5,
+        "column": 5,
+        "end_line": 5,
+        "end_column": 11
+      },
+      "fix": {
+        "safe": true,
+        "summary": "remove `return`",
+        "edits": [
+          {
+            "path": "src/main.rs",
+            "line": 4,
+            "column": 43,
+            "end_line": 5,
+            "end_column": 11,
+            "text": ""
+          },
+          {
+            "path": "src/main.rs",
+            "line": 5,
+            "column": 11,
+            "end_line": 5,
+            "end_column": 12,
+            "text": ""
+          }
+        ]
+      }
+    }
+  ],
+  "uncovered": [
+    {
+      "path": ".codebase/adapters/clippy.toml",
+      "file_type": "toml"
+    },
+    {
+      "path": ".codebase/config.toml",
+      "file_type": "toml"
+    },
+    {
+      "path": "Cargo.lock",
+      "file_type": "unknown"
+    },
+    {
+      "path": "Cargo.toml",
+      "file_type": "toml"
+    }
+  ],
+  "failed": [],
+  "skipped": [],
+  "batched": [],
+  "rule_map": {
+    "not_covered": [
+      {
+        "provider": "clippy",
+        "tool_version": null,
+        "reason": "version_unknown"
+      }
+    ],
+    "unknown_rules": []
+  },
+  "fix_passes": 0,
+  "next": []
+}

@@ -37,6 +37,11 @@ const cases: [string, unknown[], unknown[]][] = [
     jsonCases("signature/invalid").map(([, v]) => v),
   ],
   ["release-statement", jsonCases("release-statement/valid").map(([, v]) => v), []],
+  [
+    "diagnostics",
+    jsonCases("diagnostics/valid").map(([, v]) => v),
+    jsonCases("diagnostics/invalid").map(([, v]) => v),
+  ],
 ];
 
 describe.each(cases)("schemas/%s.schema.json", (name, valid, invalid) => {

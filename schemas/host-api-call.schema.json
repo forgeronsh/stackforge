@@ -1,60 +1,65 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "type": "object",
-  "properties": {
-    "op": {
-      "type": "string",
-      "enum": [
-        "host.hello",
-        "database.query",
-        "database.batch",
-        "kv.get",
-        "kv.put",
-        "kv.delete",
-        "kv.list",
-        "blob.head",
-        "blob.get",
-        "blob.put",
-        "blob.delete",
-        "blob.list",
-        "queue.send",
-        "queue.send_batch",
-        "schedule.at",
-        "schedule.cancel",
-        "secret.get"
-      ]
-    },
-    "resource": {
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "args": {},
-    "ctx": {
+  "$ref": "#/$defs/HostCall",
+  "$defs": {
+    "HostCall": {
       "type": "object",
       "properties": {
-        "request_id": {
+        "op": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 128
+          "enum": [
+            "host.hello",
+            "database.query",
+            "database.batch",
+            "kv.get",
+            "kv.put",
+            "kv.delete",
+            "kv.list",
+            "blob.head",
+            "blob.get",
+            "blob.put",
+            "blob.delete",
+            "blob.list",
+            "queue.send",
+            "queue.send_batch",
+            "schedule.at",
+            "schedule.cancel",
+            "secret.get"
+          ]
         },
-        "ticket": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096
+        "resource": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "args": {},
+        "ctx": {
+          "type": "object",
+          "properties": {
+            "request_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "ticket": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "request_id"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
-        "request_id"
+        "op",
+        "resource",
+        "args"
       ],
       "additionalProperties": false
     }
-  },
-  "required": [
-    "op",
-    "resource",
-    "args"
-  ],
-  "additionalProperties": false
+  }
 }

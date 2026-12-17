@@ -6,6 +6,7 @@ import {
   ReviewStatementSchema,
   SignatureEnvelopeSchema,
 } from "./bundle/signature.ts";
+import { DiagnosticsReport } from "./diagnostics/schema.ts";
 import { AuditEvent } from "./host-api/audit.ts";
 import {
   QueueDelivery,
@@ -30,14 +31,21 @@ export const CONTRACT_SCHEMAS: Record<string, z.ZodType> = {
   "release-statement": ReleaseStatementSchema,
   "review-statement": ReviewStatementSchema,
   manifest: ManifestShapeSchema,
-  "host-api-call": HostCall,
-  "host-api-reply": HostReply,
-  "host-api-ops": HostOps,
-  "host-api-callbacks": z.union([QueueDelivery, ScheduleFire]),
-  "host-api-callback-replies": z.union([QueueDeliveryReply, ScheduleFireReply]),
-  "host-api-audit-event": AuditEvent,
-  "host-api-recording": z.union([RecordingHeader, RecordingExchange]),
-  "worker-shell-message": ShellMessage,
-  "worker-message": WorkerMessage,
-  "worker-recording": z.union([WorkerRecordingHeader, WorkerRecordingLine]),
+  "host-api-call": HostCall.meta({ id: "HostCall" }),
+  "host-api-reply": HostReply.meta({ id: "HostReply" }),
+  "host-api-ops": HostOps.meta({ id: "HostOps" }),
+  "host-api-callbacks": z.union([QueueDelivery, ScheduleFire]).meta({ id: "HostCallback" }),
+  "host-api-callback-replies": z
+    .union([QueueDeliveryReply, ScheduleFireReply])
+    .meta({ id: "HostCallbackReply" }),
+  "host-api-audit-event": AuditEvent.meta({ id: "AuditEvent" }),
+  "host-api-recording": z
+    .union([RecordingHeader, RecordingExchange])
+    .meta({ id: "HostRecordingLine" }),
+  "worker-shell-message": ShellMessage.meta({ id: "ShellMessage" }),
+  "worker-message": WorkerMessage.meta({ id: "WorkerMessage" }),
+  "worker-recording": z
+    .union([WorkerRecordingHeader, WorkerRecordingLine])
+    .meta({ id: "WorkerRecordingLine" }),
+  diagnostics: DiagnosticsReport,
 };

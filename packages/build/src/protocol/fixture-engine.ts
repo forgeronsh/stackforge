@@ -18,7 +18,7 @@ export const fixtureEngine: Engine = {
     if (request.entry === "src/broken.ts") {
       throw new EngineFailure("The app could not be loaded.", [
         {
-          code: "SF3003",
+          code: "SF3001",
           severity: "error",
           message: "Loading the app threw: TypeError: z.object is not a function.",
           location: {

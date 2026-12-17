@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 
+import { isCode } from "./diagnostics/codes.ts";
+import { hostErrors } from "./host-api/errors.ts";
 import { FIXTURES } from "./testing.ts";
+import { workerErrors } from "./worker/messages.ts";
 
 // The recordings of C4 and C5, read through the committed JSON Schemas alone: what the Rust host
 // and the Rust shell will check them with.
@@ -53,5 +56,14 @@ describe("C4 and C5 recordings match the committed JSON Schemas", () => {
     };
     expect(check(workerRecording, line)).toEqual(pass);
     expect(check(workerMessage, message)).toEqual(pass);
+  });
+});
+
+describe("host and worker codes", () => {
+  it.each([
+    ...Object.values(hostErrors).map((entry) => entry.code),
+    ...Object.values(workerErrors),
+  ])("%s is in the codes registry", (code) => {
+    expect(isCode(code)).toBe(true);
   });
 });

@@ -1,112 +1,117 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "type": "object",
-  "properties": {
-    "seq": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 9007199254740991
-    },
-    "at": {
-      "type": "string",
-      "format": "date-time",
-      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-    },
-    "app_id": {
-      "type": "string"
-    },
-    "app_version": {
-      "type": "string"
-    },
-    "op": {
-      "type": "string"
-    },
-    "resource": {
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "decision": {
-      "type": "string",
-      "enum": [
-        "allow",
-        "deny"
-      ]
-    },
-    "reason": {
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "actor": {
+  "$ref": "#/$defs/AuditEvent",
+  "$defs": {
+    "AuditEvent": {
       "type": "object",
       "properties": {
-        "kind": {
-          "type": "string",
-          "enum": [
-            "user",
-            "job",
-            "none"
-          ]
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         },
-        "id": {
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "app_id": {
+          "type": "string"
+        },
+        "app_version": {
+          "type": "string"
+        },
+        "op": {
+          "type": "string"
+        },
+        "resource": {
           "type": [
             "string",
             "null"
           ]
+        },
+        "decision": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "deny"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "user",
+                "job",
+                "none"
+              ]
+            },
+            "id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data_domain": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permission": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prev_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hash": {
+          "type": "string"
         }
       },
       "required": [
-        "kind",
-        "id"
+        "seq",
+        "at",
+        "app_id",
+        "app_version",
+        "op",
+        "resource",
+        "decision",
+        "reason",
+        "actor",
+        "request_id",
+        "data_domain",
+        "permission",
+        "prev_hash",
+        "hash"
       ],
       "additionalProperties": false
-    },
-    "request_id": {
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "data_domain": {
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "permission": {
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "prev_hash": {
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "hash": {
-      "type": "string"
     }
-  },
-  "required": [
-    "seq",
-    "at",
-    "app_id",
-    "app_version",
-    "op",
-    "resource",
-    "decision",
-    "reason",
-    "actor",
-    "request_id",
-    "data_domain",
-    "permission",
-    "prev_hash",
-    "hash"
-  ],
-  "additionalProperties": false
+  }
 }

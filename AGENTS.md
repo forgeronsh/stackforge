@@ -23,7 +23,9 @@ Run `./scripts/check` before every commit: the CI runs the same script, and the 
 - Bun is the package manager and runs the scripts; moon runs the tasks of each project (`moon.yml`). Versions are pinned in `.prototools` and the root `package.json`, exactly, with no `^` or `~`.
 - `packages/*` are libraries, never compiled, named `@stackforge/<folder>`: `exports` points at `src/*.ts`. `packages/contracts` is the source of every contract (Zod): the JSON Schemas and the Rust types of `sf-contract` are generated from it.
 - A new package: a `package.json` (`"private": true`, `workspace:*` for the packages it imports), a `moon.yml`, a `tsconfig.json` that extends `@stackforge/tsconfig/base.json`.
-- A package imports only what its `package.json` declares (Bun's isolated install enforces it). Import rules are in `.dependency-cruiser.cjs`.
+- A package imports only what its `package.json` declares (Bun's isolated install enforces it). Import rules are in `.dependency-cruiser.cjs`; each has its failing case in `scripts/deps-selftest.ts` (`bun run deps:selftest`), which fails while a rule has none.
+- A contract changes in Zod (`packages/contracts`), then `bun run contracts:schemas` (the JSON Schemas of `schemas/`) and `bun run contracts:rust` (the Rust types of `crates/sf-contract/src/generated/`, by the pinned tool cargo-typify 0.11.0: `cargo install cargo-typify --version 0.11.0 --locked`): CI fails when either is stale. Its fixtures go in `fixtures/<contract>/{valid,invalid}/`; both languages read them.
+- Diagnostics follow `stackforge.diagnostics/1` (`packages/contracts/src/diagnostics`); a new code goes in its `codes.ts` with the producer that emits it.
 - Tests sit next to the code: `src/**/*.test.ts`, run by vitest.
 - After a change: `bun run format` (oxfmt). `bun run check` is the whole check: types, lint, format, tests, knip, import rules.
 
@@ -32,5 +34,6 @@ Run `./scripts/check` before every commit: the CI runs the same script, and the 
 - A Cargo workspace: one crate per folder of `crates/`, the toolchain pinned in `rust-toolchain.toml` (rustup reads it), dependencies pinned exactly (`=1.2.3`) in `[workspace.dependencies]`.
 - No `unsafe`, `unwrap`, `expect`, `panic` or indexing in library code: the workspace lints say so (tests are allowed them in `clippy.toml`). `#[expect(lint, reason = "...")]`, never `#[allow]`.
 - A crate's folder is its package name: `crates/sf-<role>` (`sf-core` the domain, no I/O; `sf-cli` the binary `stackforge`, no logic of its own). One crate depends on another through `[workspace.dependencies]` (`path`). Crates are not published (`publish = false`).
+- The layers of the crates are in `scripts/rust-layers.ts` (`bun run layers`): a new crate gets its line there. `sf-core` does no I/O: `crates/sf-core/clippy.toml` refuses files, network, processes, environment, clock and printing.
 - Libraries use thiserror, binaries anyhow.
 - `cargo fmt` what you touched; `scripts/lint` runs `cargo fmt --check` and `cargo clippy -- -D warnings`, and `cargo deny check` (licences, sources) when cargo-deny is installed.

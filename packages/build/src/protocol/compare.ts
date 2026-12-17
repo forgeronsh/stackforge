@@ -31,7 +31,7 @@ export function compareDefinitions(statics: StaticDefinition[], runtime: Ref[]):
     }
     onlyStatic.push(refOf(def));
     diagnostics.push({
-      code: "SF3001",
+      code: "SF3002",
       severity: "error",
       message: `The ${def.kind} \`${def.name}\` of module \`${def.module}\` is written in the code but does not exist when the app runs.`,
       location: {
@@ -46,7 +46,7 @@ export function compareDefinitions(statics: StaticDefinition[], runtime: Ref[]):
   const onlyRuntime = [...seen.values()].map(refOf);
   for (const ref of onlyRuntime) {
     diagnostics.push({
-      code: "SF3002",
+      code: "SF3003",
       severity: "error",
       message: `The ${ref.kind} \`${ref.name}\` of module \`${ref.module}\` exists when the app runs but cannot be read from the code: define it at module scope with a literal name.`,
       location: null,

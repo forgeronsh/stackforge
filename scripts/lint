@@ -16,6 +16,9 @@ bun run format:check
 bun run typecheck
 bun run knip
 bun run deps
+# Each import rule and the Rust layers have a failing case that must bite (P0-08).
+bun run deps:selftest
+bun run layers
 
 cargo fmt --all --check
 if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
@@ -32,4 +35,6 @@ if command -v cargo-deny >/dev/null 2>&1; then
 else
   echo "lint: cargo-deny is not installed, licences and sources not checked (CI checks them)"
 fi
+# The Rust types of sf-contract are generated from schemas/: fail when they are stale (P0-06).
+bun run contracts:rust --check
 echo "lint: ok"
