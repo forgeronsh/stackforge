@@ -42,14 +42,14 @@ describe("host-api/1 recordings replay against the in-memory host", () => {
     );
   });
 
-  it.each(recordings)("%s", (name) => {
+  it.each(recordings)("%s", async (name) => {
     const [first, ...rest] = lines(join(fixtures, "valid", name));
     const host = new HostFake(RecordingHeader.parse(first));
     for (const [index, raw] of rest.entries()) {
       const exchange = RecordingExchange.parse(raw);
       const expected = HostReply.parse(exchange.reply);
       const before = host.audit.length;
-      const reply = host.call(exchange.call);
+      const reply = await host.call(exchange.call);
       expect(withoutMessage(reply), `${name}, exchange ${index + 1}`).toEqual(
         withoutMessage(expected),
       );
@@ -68,10 +68,10 @@ describe("host-api/1 recordings replay against the in-memory host", () => {
     }
   });
 
-  it("chains audit events by hash", () => {
+  it("chains audit events by hash", async () => {
     const [first, ...rest] = lines(join(fixtures, "valid", "trust.jsonl"));
     const host = new HostFake(RecordingHeader.parse(first));
-    for (const raw of rest) host.call(RecordingExchange.parse(raw).call);
+    for (const raw of rest) await host.call(RecordingExchange.parse(raw).call);
     expect(host.audit.length).toBeGreaterThan(2);
     for (const [index, event] of host.audit.entries()) {
       expect(event.prev_hash).toBe(index === 0 ? null : host.audit[index - 1]?.hash);

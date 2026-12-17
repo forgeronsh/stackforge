@@ -1,0 +1,341 @@
+/**
+ * The host's own state for one app (kv, blobs, queue deduplication, timers, durable steps, mail
+ * keys), in SQLite tables of the host, never in a database the app can query.
+ */
+import { hostError, limits } from "@stackforge/contracts/host-api";
+
+import { byteLength, fromBase64, fromUtf8, toBase64, toBase64Url, utf8 } from "./bytes.ts";
+import { Failure } from "./database.ts";
+import { md5Hex } from "./digest.ts";
+import { scalar, type SqlCell, type SqlDriver } from "./driver.ts";
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS sf_kv (resource TEXT NOT NULL, key TEXT NOT NULL, value BLOB NOT NULL,
+    metadata TEXT, expires_at TEXT, PRIMARY KEY (resource, key))`,
+  `CREATE TABLE IF NOT EXISTS sf_blob (resource TEXT NOT NULL, key TEXT NOT NULL, body BLOB NOT NULL,
+    content_type TEXT, metadata TEXT NOT NULL, uploaded_at TEXT NOT NULL, etag TEXT NOT NULL,
+    PRIMARY KEY (resource, key))`,
+  `CREATE TABLE IF NOT EXISTS sf_queue (id TEXT PRIMARY KEY, queue TEXT NOT NULL, body TEXT NOT NULL,
+    dedup_key TEXT, deliver_at TEXT NOT NULL, UNIQUE (queue, dedup_key))`,
+  `CREATE TABLE IF NOT EXISTS sf_timer (resource TEXT NOT NULL, slot TEXT NOT NULL, id TEXT NOT NULL,
+    key TEXT, run_at TEXT NOT NULL, payload TEXT, PRIMARY KEY (resource, slot))`,
+  `CREATE TABLE IF NOT EXISTS sf_step (job TEXT NOT NULL, run_id TEXT NOT NULL, step TEXT NOT NULL,
+    value TEXT NOT NULL, PRIMARY KEY (job, run_id, step))`,
+  `CREATE TABLE IF NOT EXISTS sf_mail_key (key TEXT PRIMARY KEY, message_id TEXT NOT NULL)`,
+];
+
+const bytesOf = (cell: SqlCell): Uint8Array =>
+  cell instanceof Uint8Array ? cell : new Uint8Array();
+const text = (cell: SqlCell): string | null => (cell === null ? null : String(cell));
+const json = <T>(cell: SqlCell): T | null =>
+  cell === null ? null : (JSON.parse(String(cell)) as T);
+
+/** Seconds added to an ISO timestamp, written without milliseconds as the contract writes them. */
+const plusSeconds = (at: string, seconds: number): string =>
+  new Date(Date.parse(at) + seconds * 1000).toISOString().replace(".000Z", "Z");
+
+export interface StateClock {
+  now(): string;
+  nextId(prefix: string): string;
+}
+
+export class HostState {
+  readonly #sql: SqlDriver;
+  readonly #clock: StateClock;
+  constructor(sql: SqlDriver, clock: StateClock) {
+    this.#sql = sql;
+    this.#clock = clock;
+    for (const statement of SCHEMA) sql.exec(statement);
+  }
+
+  // --- kv ---
+
+  kv(op: string, resource: string, a: Record<string, unknown>): unknown {
+    const now = this.#clock.now();
+    const live = "(expires_at IS NULL OR expires_at > ?)";
+    if (op === "kv.get") {
+      const row = this.#sql.exec(
+        `SELECT value, metadata, expires_at FROM sf_kv WHERE resource = ? AND key = ? AND ${live}`,
+        [resource, a.key as string, now],
+      ).rows[0];
+      if (!row) return { value: null, metadata: null, expires_at: null };
+      const value = bytesOf(row[0] ?? null);
+      return {
+        value: a.encoding === "base64" ? toBase64(value) : fromUtf8(value),
+        metadata: json(row[1] ?? null),
+        expires_at: text(row[2] ?? null),
+      };
+    }
+    if (op === "kv.put") {
+      const value =
+        a.encoding === "base64" ? fromBase64(a.value as string) : utf8(a.value as string);
+      if (value.length > limits.kv_value_bytes)
+        throw new Failure(
+          hostError("too_large", `A kv value holds at most ${limits.kv_value_bytes} bytes.`),
+        );
+      const expires =
+        a.ttl_seconds !== undefined
+          ? plusSeconds(now, a.ttl_seconds as number)
+          : ((a.expires_at as string | undefined) ?? null);
+      this.#sql.exec(
+        `INSERT OR REPLACE INTO sf_kv (resource, key, value, metadata, expires_at) VALUES (?, ?, ?, ?, ?)`,
+        [
+          resource,
+          a.key as string,
+          value,
+          a.metadata === undefined ? null : JSON.stringify(a.metadata),
+          expires,
+        ],
+      );
+      return {};
+    }
+    if (op === "kv.delete") {
+      this.#sql.exec("DELETE FROM sf_kv WHERE resource = ? AND key = ?", [
+        resource,
+        a.key as string,
+      ]);
+      return { deleted: Number(scalar(this.#sql.exec("SELECT changes()"))) > 0 };
+    }
+    // kv.list: keys after the cursor, in byte order, one more to know if a page follows.
+    const after = a.cursor === null ? null : fromUtf8(fromBase64(a.cursor as string));
+    const limit = a.limit as number;
+    const rows = this.#sql.exec(
+      `SELECT key, metadata, expires_at FROM sf_kv
+       WHERE resource = ? AND substr(key, 1, length(?)) = ? AND ${live} ${after === null ? "" : "AND key > ?"}
+       ORDER BY key LIMIT ?`,
+      [
+        resource,
+        a.prefix as string,
+        a.prefix as string,
+        now,
+        ...(after === null ? [] : [after]),
+        limit + 1,
+      ],
+    ).rows;
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    return {
+      keys: page.map((row) => ({
+        key: String(row[0]),
+        metadata: json(row[1] ?? null),
+        expires_at: text(row[2] ?? null),
+      })),
+      cursor: rows.length > limit && last ? toBase64Url(utf8(String(last[0]))) : null,
+    };
+  }
+
+  // --- blobs ---
+
+  blob(op: string, resource: string, a: Record<string, unknown>): unknown {
+    const key = a.key as string;
+    const columns = "key, body, content_type, metadata, uploaded_at, etag";
+    const describe = (row: SqlCell[]) => ({
+      key: String(row[0]),
+      size: bytesOf(row[1] ?? null).length,
+      etag: String(row[5]),
+      content_type: text(row[2] ?? null),
+      uploaded_at: String(row[4]),
+      metadata: json<Record<string, string>>(row[3] ?? null) ?? {},
+    });
+    const find = (k: string) =>
+      this.#sql.exec(`SELECT ${columns} FROM sf_blob WHERE resource = ? AND key = ?`, [resource, k])
+        .rows[0];
+    if (op === "blob.head") {
+      const row = find(key);
+      return { object: row ? describe(row) : null };
+    }
+    if (op === "blob.get") {
+      const row = find(key);
+      if (!row) return { object: null, body: null };
+      const body = bytesOf(row[1] ?? null);
+      const range = a.range as { offset: number; length?: number } | undefined;
+      const part = range
+        ? body.subarray(
+            range.offset,
+            range.length === undefined ? undefined : range.offset + range.length,
+          )
+        : body;
+      return { object: describe(row), body: toBase64(part) };
+    }
+    if (op === "blob.put") {
+      const current = find(key);
+      if (a.if_none_match === "*" && current)
+        throw new Failure(hostError("precondition_failed", `The blob \`${key}\` already exists.`));
+      if (a.if_match !== undefined && (current ? String(current[5]) : undefined) !== a.if_match) {
+        throw new Failure(
+          hostError(
+            "precondition_failed",
+            `The blob \`${key}\` does not have the etag given in if_match.`,
+          ),
+        );
+      }
+      const body = fromBase64(a.body as string);
+      if (body.length > limits.blob_json_bytes)
+        throw new Failure(
+          hostError("too_large", "Send blobs this large through the streaming HTTP binding."),
+        );
+      const row: SqlCell[] = [
+        key,
+        body,
+        (a.content_type as string | undefined) ?? null,
+        JSON.stringify((a.metadata as Record<string, string> | undefined) ?? {}),
+        this.#clock.now(),
+        md5Hex(body),
+      ];
+      this.#sql.exec(
+        `INSERT OR REPLACE INTO sf_blob (resource, ${columns}) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [resource, ...(row as never[])],
+      );
+      return { object: describe(row) };
+    }
+    if (op === "blob.delete") {
+      let deleted = 0;
+      for (const k of a.keys as string[]) {
+        this.#sql.exec("DELETE FROM sf_blob WHERE resource = ? AND key = ?", [resource, k]);
+        deleted += Number(scalar(this.#sql.exec("SELECT changes()")));
+      }
+      return { deleted };
+    }
+    // blob.list, with an optional delimiter that folds keys into common prefixes.
+    const prefix = a.prefix as string;
+    const delimiter = a.delimiter as string | undefined;
+    const after = a.cursor === null ? null : fromUtf8(fromBase64(a.cursor as string));
+    const rows = this.#sql.exec(
+      `SELECT ${columns} FROM sf_blob
+       WHERE resource = ? AND substr(key, 1, length(?)) = ? ${after === null ? "" : "AND key > ?"}
+       ORDER BY key`,
+      [resource, prefix, prefix, ...(after === null ? [] : [after])],
+    ).rows;
+    const objects: ReturnType<typeof describe>[] = [];
+    const prefixes = new Set<string>();
+    let last: string | null = null;
+    let more = false;
+    for (const row of rows) {
+      if (objects.length + prefixes.size >= (a.limit as number)) {
+        more = true;
+        break;
+      }
+      const k = String(row[0]);
+      const rest = k.slice(prefix.length);
+      const cut = delimiter ? rest.indexOf(delimiter) : -1;
+      if (delimiter && cut >= 0) prefixes.add(prefix + rest.slice(0, cut + delimiter.length));
+      else objects.push(describe(row));
+      last = k;
+    }
+    return {
+      objects,
+      prefixes: [...prefixes],
+      cursor: more && last !== null ? toBase64Url(utf8(last)) : null,
+    };
+  }
+
+  // --- queues ---
+
+  send(queue: string, m: Record<string, unknown>): { message_id: string; deduplicated: boolean } {
+    const body = JSON.stringify(m.body);
+    if (body.length > limits.queue_message_bytes) {
+      throw new Failure(
+        hostError(
+          "too_large",
+          `A queue message holds at most ${limits.queue_message_bytes} bytes.`,
+        ),
+      );
+    }
+    const dedup = (m.dedup_key as string | undefined) ?? null;
+    if (dedup !== null) {
+      const known = scalar(
+        this.#sql.exec("SELECT id FROM sf_queue WHERE queue = ? AND dedup_key = ?", [queue, dedup]),
+      );
+      if (known !== null) return { message_id: String(known), deduplicated: true };
+    }
+    const id = this.#clock.nextId("msg");
+    this.#sql.exec(
+      "INSERT INTO sf_queue (id, queue, body, dedup_key, deliver_at) VALUES (?, ?, ?, ?, ?)",
+      [id, queue, body, dedup, plusSeconds(this.#clock.now(), (m.delay_seconds as number) ?? 0)],
+    );
+    return { message_id: id, deduplicated: false };
+  }
+
+  // --- timers ---
+
+  scheduleAt(resource: string, a: Record<string, unknown>): { id: string; replaced: boolean } {
+    const key = (a.key as string | undefined) ?? null;
+    const id = this.#clock.nextId("tmr");
+    // A timer without key has a slot of its own, named after its id.
+    const slot = key ?? `#${id}`;
+    const replaced =
+      key !== null &&
+      scalar(
+        this.#sql.exec("SELECT 1 FROM sf_timer WHERE resource = ? AND slot = ?", [resource, slot]),
+      ) !== null;
+    this.#sql.exec(
+      `INSERT OR REPLACE INTO sf_timer (resource, slot, id, key, run_at, payload) VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        resource,
+        slot,
+        id,
+        key,
+        a.run_at as string,
+        a.payload === undefined ? null : JSON.stringify(a.payload),
+      ],
+    );
+    return { id, replaced };
+  }
+
+  scheduleCancel(resource: string, a: Record<string, unknown>): { cancelled: boolean } {
+    const by = a.id !== undefined ? "id" : "key";
+    this.#sql.exec(`DELETE FROM sf_timer WHERE resource = ? AND ${by} = ?`, [
+      resource,
+      (a.id ?? a.key) as string,
+    ]);
+    return { cancelled: Number(scalar(this.#sql.exec("SELECT changes()"))) > 0 };
+  }
+
+  /** The earliest timer, for the host to set its alarm. */
+  nextTimer(): string | null {
+    return text(scalar(this.#sql.exec("SELECT min(run_at) FROM sf_timer")));
+  }
+
+  // --- durable steps ---
+
+  stepGet(job: string, a: Record<string, unknown>): { found: boolean; value: unknown } {
+    const value = scalar(
+      this.#sql.exec("SELECT value FROM sf_step WHERE job = ? AND run_id = ? AND step = ?", [
+        job,
+        a.run_id as string,
+        a.step as string,
+      ]),
+    );
+    return value === null ? { found: false, value: null } : { found: true, value: json(value) };
+  }
+
+  stepPut(job: string, a: Record<string, unknown>): { stored: boolean } {
+    const value = JSON.stringify(a.value);
+    if (byteLength(value) > limits.step_value_bytes) {
+      throw new Failure(
+        hostError("too_large", `A step value holds at most ${limits.step_value_bytes} bytes.`),
+      );
+    }
+    // The first write wins: a step replayed after a crash keeps the value it had.
+    this.#sql.exec("INSERT OR IGNORE INTO sf_step (job, run_id, step, value) VALUES (?, ?, ?, ?)", [
+      job,
+      a.run_id as string,
+      a.step as string,
+      value,
+    ]);
+    return { stored: Number(scalar(this.#sql.exec("SELECT changes()"))) > 0 };
+  }
+
+  // --- mail idempotency ---
+
+  mailKey(key: string): string | null {
+    return text(scalar(this.#sql.exec("SELECT message_id FROM sf_mail_key WHERE key = ?", [key])));
+  }
+
+  rememberMailKey(key: string, messageId: string): void {
+    this.#sql.exec("INSERT OR IGNORE INTO sf_mail_key (key, message_id) VALUES (?, ?)", [
+      key,
+      messageId,
+    ]);
+  }
+}
