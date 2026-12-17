@@ -1,0 +1,14 @@
+/**
+ * Installing a sealed version on a server, in TypeScript: what Forgeron Cloud's Organization Host
+ * runs, with the same rules as sf-install. A subpath of its own: it needs the trust contracts
+ * (Web Crypto types), which host-api/1 does not.
+ */
+export {
+  verifySeals,
+  type Asks,
+  type Distribution,
+  type InstallRefusal,
+  type SealCheck,
+  type SealPolicy,
+  type Sealed,
+} from "./seal.ts";
