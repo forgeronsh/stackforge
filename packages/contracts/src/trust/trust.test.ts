@@ -1,0 +1,233 @@
+import { describe, expect, it } from "vitest";
+
+import type { ReleasePredicate } from "../bundle/signature.ts";
+import { CONTRACT_SCHEMAS } from "../registry.ts";
+import { jsonCases } from "../testing.ts";
+import {
+  clearanceProblems,
+  compareSemver,
+  countersignProblems,
+  revocationsStale,
+  revokedSet,
+  trustRootProblems,
+} from "./rules.ts";
+import {
+  ClearanceSchema,
+  CountersignSchema,
+  RevocationsSchema,
+  TrustEnvelopeSchema,
+  TrustRootSchema,
+} from "./schema.ts";
+import { importTicketKey, issueTicket, verifyTicket } from "./ticket.ts";
+import { verifyTrustEnvelope } from "./verify.ts";
+
+const TRUST = [
+  "trust-root",
+  "trust-envelope",
+  "identity",
+  "countersign",
+  "clearance",
+  "revocations",
+  "ticket-claims",
+  "runtime-release",
+  "integrity-report",
+  "integrity-verdict",
+];
+
+describe.each(TRUST)("C9 %s fixtures through Zod", (name) => {
+  const schema = CONTRACT_SCHEMAS[name]!;
+  it.each(jsonCases(`${name}/valid`))("accepts valid/%s", (_, value) => {
+    expect(schema.safeParse(value).error?.issues ?? []).toEqual([]);
+  });
+  it.each(jsonCases(`${name}/invalid`))("refuses invalid/%s", (_, value) => {
+    expect(schema.safeParse(value).success).toBe(false);
+  });
+});
+
+describe("trust root rules", () => {
+  it("finds no problem in the valid roots", () => {
+    for (const [, value] of jsonCases("trust-root/valid"))
+      expect(trustRootProblems(TrustRootSchema.parse(value))).toEqual([]);
+  });
+  it.each([
+    ["duplicate-authority", "duplicate_authority"],
+    ["missing-review", "missing_forgeron_role"],
+  ])("invalid-rules/%s gives %s", (file, problem) => {
+    const value = Object.fromEntries(jsonCases("trust-root/invalid-rules"))[file];
+    expect(trustRootProblems(TrustRootSchema.parse(value))).toContain(problem);
+  });
+});
+
+describe("signed fixtures", () => {
+  const root = TrustRootSchema.parse(Object.fromEntries(jsonCases("trust-root/valid")).forgeron);
+  const envelopes = Object.fromEntries(jsonCases("trust-envelope/valid"));
+  const now = "2026-12-18T00:00:00Z";
+
+  it("verifies the Clearance by the review key", async () => {
+    const result = await verifyTrustEnvelope(TrustEnvelopeSchema.parse(envelopes.clearance), root, {
+      roles: ["review"],
+      now,
+    });
+    expect(result.ok && result.by).toBe("forgeron-review-2026");
+    expect(result.ok && ClearanceSchema.parse(result.payload).app).toBe("moreau.payroll");
+  });
+
+  it("verifies the Countersign by identity-ca, the passkey signature kept beside it", async () => {
+    const envelope = TrustEnvelopeSchema.parse(envelopes.countersign);
+    expect(envelope.signatures[0]!.webauthn).toBeDefined();
+    const result = await verifyTrustEnvelope(envelope, root, { roles: ["identity-ca"], now });
+    expect(result.ok && CountersignSchema.parse(result.payload).organization).toBe("moreau");
+  });
+
+  it("refuses a Clearance checked against the wrong role, a changed payload or a past key", async () => {
+    const envelope = TrustEnvelopeSchema.parse(envelopes.clearance);
+    expect(await verifyTrustEnvelope(envelope, root, { roles: ["identity-ca"], now })).toEqual({
+      ok: false,
+      problem: "no_trusted_signature",
+    });
+    const changed = {
+      ...envelope,
+      payload: btoa(atob(envelope.payload).replace("T-201", "T-202")),
+    };
+    expect(await verifyTrustEnvelope(changed, root, { roles: ["review"], now })).toEqual({
+      ok: false,
+      problem: "no_trusted_signature",
+    });
+    expect(
+      await verifyTrustEnvelope(envelope, root, { roles: ["review"], now: "2026-11-01T00:00:00Z" }),
+    ).toEqual({ ok: false, problem: "authority_not_valid_now" });
+  });
+});
+
+describe("compareSemver", () => {
+  it.each([
+    ["1.0.0", "1.0.0", 0],
+    ["1.0.0", "2.0.0", -1],
+    ["1.10.0", "1.9.9", 1],
+    ["1.0.0-beta.2", "1.0.0", -1],
+    ["1.0.0-beta.2", "1.0.0-beta.10", -1],
+    ["1.0.0-alpha", "1.0.0-alpha.1", -1],
+    ["1.0.0+build.5", "1.0.0", 0],
+  ])("%s against %s is %i", (a, b, expected) => {
+    expect(compareSemver(a, b)).toBe(expected);
+  });
+});
+
+describe("Clearance", () => {
+  const clearance = ClearanceSchema.parse(
+    Object.fromEntries(jsonCases("clearance/valid"))["organization-bound"],
+  );
+  const release: Pick<ReleasePredicate, "app" | "signedFor"> = {
+    app: { id: "moreau.payroll", version: "2.1.0" },
+    signedFor: "moreau",
+  };
+  const context = {
+    permission: "system.usage.manage",
+    organization: "moreau",
+    now: "2026-12-18T00:00:00Z",
+    revoked: new Set<string>(),
+  };
+
+  it("applies to a release signed for its organization, in its server", () => {
+    expect(clearanceProblems(clearance, release, context)).toEqual([]);
+  });
+  it("does not apply in another organization's server", () => {
+    expect(clearanceProblems(clearance, release, { ...context, organization: "dupont" })).toEqual([
+      "clearance_other_organization",
+    ]);
+  });
+  it("does not apply to a release that is not signed for the organization", () => {
+    expect(clearanceProblems(clearance, { ...release, signedFor: undefined }, context)).toEqual([
+      "clearance_other_organization",
+    ]);
+  });
+  it("does not cover an earlier version, another permission or a revoked grant", () => {
+    expect(
+      clearanceProblems(
+        clearance,
+        { ...release, app: { id: "moreau.payroll", version: "1.9.0" } },
+        {
+          ...context,
+          permission: "system.settings.manage",
+          revoked: new Set([`clearance:${clearance.id}`]),
+        },
+      ),
+    ).toEqual(["clearance_revoked", "clearance_version_outside", "clearance_permission_missing"]);
+  });
+});
+
+describe("Countersign", () => {
+  const countersign = CountersignSchema.parse(jsonCases("countersign/valid")[0]![1]);
+  const context = {
+    account: countersign.member.account,
+    organization: "moreau",
+    scope: "seal-for-organization" as const,
+    now: "2026-12-18T00:00:00Z",
+    revoked: new Set<string>(),
+  };
+  it("lets the member seal for the organization", () => {
+    expect(countersignProblems(countersign, context)).toEqual([]);
+  });
+  it("does not let them submit, nor anyone else use it", () => {
+    expect(
+      countersignProblems(countersign, { ...context, scope: "submit", account: "acct_x" }),
+    ).toEqual(["countersign_other_member", "countersign_scope_missing"]);
+  });
+});
+
+describe("revocations", () => {
+  const list = RevocationsSchema.parse(jsonCases("revocations/valid")[0]![1]);
+  it("indexes entries by kind and subject", () => {
+    expect(revokedSet(list).has(`bundle:${list.entries[2]!.subject}`)).toBe(true);
+  });
+  it("is stale 30 days after nextUpdate, not before", () => {
+    expect(revocationsStale(list, "2027-01-16T00:00:00Z")).toBe(false);
+    expect(revocationsStale(list, "2027-01-18T00:00:00Z")).toBe(true);
+  });
+});
+
+describe("host ticket sft1", () => {
+  const raw = new Uint8Array(32).fill(7);
+  const claims = jsonCases("ticket-claims/valid").map(([, v]) => v)[1] as never;
+
+  it("round-trips and gives back the claims", async () => {
+    const key = await importTicketKey(raw);
+    const ticket = await issueTicket(claims, key);
+    expect(ticket).toMatch(/^sft1\./);
+    const result = await verifyTicket(ticket, key, { app: "moreau.crm", now: 1797498100 });
+    expect(result).toEqual({ ok: true, claims });
+  });
+
+  it("refuses a forged, expired, early or foreign ticket", async () => {
+    const key = await importTicketKey(raw);
+    const other = await importTicketKey(new Uint8Array(32).fill(8));
+    const ticket = await issueTicket(claims, key);
+    const at = { app: "moreau.crm", now: 1797498100 };
+    expect(await verifyTicket(ticket, other, at)).toEqual({ ok: false, problem: "bad_mac" });
+    expect(await verifyTicket(`${ticket.slice(0, -2)}AA`, key, at)).toEqual({
+      ok: false,
+      problem: "bad_mac",
+    });
+    expect(await verifyTicket(ticket, key, { ...at, now: 1797502000 })).toEqual({
+      ok: false,
+      problem: "expired",
+    });
+    expect(await verifyTicket(ticket, key, { ...at, now: 1797490000 })).toEqual({
+      ok: false,
+      problem: "not_yet_valid",
+    });
+    expect(await verifyTicket(ticket, key, { ...at, app: "moreau.hr" })).toEqual({
+      ok: false,
+      problem: "wrong_app",
+    });
+    expect(await verifyTicket("Bearer abc", key, at)).toEqual({ ok: false, problem: "malformed" });
+  });
+
+  it("refuses to issue a request ticket longer than 15 minutes", async () => {
+    const key = await importTicketKey(raw);
+    const [, user] = jsonCases("ticket-claims/valid").find(([n]) => n === "user")!;
+    await expect(
+      issueTicket({ ...(user as object), exp: 1797498000 + 3600 } as never, key),
+    ).rejects.toThrow(/at most 900 s/);
+  });
+});

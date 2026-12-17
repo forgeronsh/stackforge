@@ -23,6 +23,66 @@ fn round_trip<T: serde::de::DeserializeOwned + serde::Serialize>(
 
 /// Every contract with a schema: its name (schema file and fixtures folder) and its root type.
 const CONTRACTS: &[(&str, RoundTrip)] = &[
+    ("api-error", round_trip::<sf_contract::api_error::ApiError>),
+    ("clearance", round_trip::<sf_contract::clearance::Clearance>),
+    (
+        "countersign",
+        round_trip::<sf_contract::countersign::Countersign>,
+    ),
+    ("deploy", round_trip::<sf_contract::deploy::Deploy>),
+    (
+        "deploy-confirm",
+        round_trip::<sf_contract::deploy_confirm::DeployConfirm>,
+    ),
+    (
+        "deploy-event",
+        round_trip::<sf_contract::deploy_event::DeployEvent>,
+    ),
+    (
+        "deploy-request",
+        round_trip::<sf_contract::deploy_request::DeployRequest>,
+    ),
+    (
+        "deploy-seal",
+        round_trip::<sf_contract::deploy_seal::DeploySeal>,
+    ),
+    ("identity", round_trip::<sf_contract::identity::Identity>),
+    (
+        "install-package",
+        round_trip::<sf_contract::install_package::InstallPackage>,
+    ),
+    (
+        "integrity-report",
+        round_trip::<sf_contract::integrity_report::IntegrityReport>,
+    ),
+    (
+        "integrity-verdict",
+        round_trip::<sf_contract::integrity_verdict::IntegrityVerdict>,
+    ),
+    (
+        "revocations",
+        round_trip::<sf_contract::revocations::Revocations>,
+    ),
+    (
+        "rollback-request",
+        round_trip::<sf_contract::rollback_request::RollbackRequest>,
+    ),
+    (
+        "runtime-release",
+        round_trip::<sf_contract::runtime_release::RuntimeRelease>,
+    ),
+    (
+        "ticket-claims",
+        round_trip::<sf_contract::ticket_claims::TicketClaims>,
+    ),
+    (
+        "trust-envelope",
+        round_trip::<sf_contract::trust_envelope::TrustEnvelope>,
+    ),
+    (
+        "trust-root",
+        round_trip::<sf_contract::trust_root::TrustRoot>,
+    ),
     ("bundle", round_trip::<sf_contract::bundle::Bundle>),
     (
         "diagnostics",

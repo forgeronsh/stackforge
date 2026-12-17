@@ -1,0 +1,73 @@
+{
+  "id": "dep_01JFXAAAAAAAAAAAAAAAAAACRM",
+  "organization": "moreau",
+  "app": "moreau.crm",
+  "version": "1.5.0",
+  "kind": "deploy",
+  "state": "waiting-approval",
+  "distribution": "internal",
+  "requestedBy": {
+    "identity": "acct_01JFXAAAAAAAAAAAAAAAAAAKEA/dev_01JFXAAAAAAAAAAAAAAAAAAMBP",
+    "via": "workstation"
+  },
+  "createdAt": "2026-12-17T09:00:00Z",
+  "updatedAt": "2026-12-17T09:00:21Z",
+  "missing": [],
+  "steps": [
+    {
+      "name": "upload",
+      "state": "done",
+      "startedAt": "2026-12-17T09:00:00Z",
+      "endedAt": "2026-12-17T09:00:04Z"
+    },
+    {
+      "name": "install-deps",
+      "state": "done",
+      "startedAt": "2026-12-17T09:00:05Z",
+      "endedAt": "2026-12-17T09:00:09Z"
+    },
+    {
+      "name": "analyze",
+      "state": "done",
+      "startedAt": "2026-12-17T09:00:10Z",
+      "endedAt": "2026-12-17T09:00:14Z"
+    },
+    {
+      "name": "build",
+      "state": "done",
+      "startedAt": "2026-12-17T09:00:15Z",
+      "endedAt": "2026-12-17T09:00:19Z"
+    },
+    {
+      "name": "seal",
+      "state": "running",
+      "startedAt": "2026-12-17T09:00:20Z"
+    },
+    {
+      "name": "check",
+      "state": "pending"
+    },
+    {
+      "name": "migrate",
+      "state": "pending"
+    },
+    {
+      "name": "install",
+      "state": "pending"
+    }
+  ],
+  "needs": {
+    "approval": {
+      "added": [
+        "email.send",
+        "enclave moreau.hr (read)"
+      ],
+      "url": "https://moreau.forgeron.app/admin/updates/moreau.crm"
+    }
+  },
+  "bundle": {
+    "digest": "sha256:5cdcb1172de674800915d70c4e93a426e128ae6c93be387c1eb10b4d71e07d2e",
+    "size": 182340
+  },
+  "url": "https://cloud.forgeron.dev/moreau/apps/moreau.crm/deploys/dep_01JFXAAAAAAAAAAAAAAAAAACRM"
+}

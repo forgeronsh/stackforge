@@ -1,0 +1,19 @@
+{
+  "format": "stackforge.trust-root/1",
+  "version": 1,
+  "issuedAt": "2026-12-17T09:00:00Z",
+  "expiresAt": "2027-12-17T09:00:00Z",
+  "authorities": [
+    {
+      "id": "moreau-root",
+      "role": "organization",
+      "owner": "moreau",
+      "key": {
+        "alg": "ed25519",
+        "spki": "MCowBQYDK2VwAyEAKUZ+5JLe9w5xYFQzikW8zbQ99mBNjSnyhOIuEj0Zu1M="
+      },
+      "validFrom": "2026-12-17T09:00:00Z"
+    }
+  ],
+  "logs": []
+}

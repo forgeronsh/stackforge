@@ -46,7 +46,8 @@ export async function bundleOnce(options: BundleOptions): Promise<void> {
       ...(options.platform === "neutral"
         ? {
             resolve: {
-              conditionNames: ["worker", "import", "module", "default"],
+              // The app runs where workerd runs: a package's workerd build first (no node:*).
+              conditionNames: ["workerd", "worker", "import", "module", "default"],
               mainFields: ["module", "main"],
               ...(options.alias ? { alias: options.alias } : {}),
             },

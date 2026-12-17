@@ -1,0 +1,38 @@
+{
+  "format": "stackforge.integrity-report/1",
+  "instance": {
+    "id": "inst_01JFXAAAAAAAAAAAAAAAMMREAN",
+    "organization": "moreau",
+    "hosting": "self-hosted"
+  },
+  "nonce": "eDd7UldXtJRCf4kBT5fXmSjzk40U61HiD7XeyYNOswQ",
+  "at": "2026-12-17T09:00:00Z",
+  "runtime": {
+    "version": "0.4.0",
+    "platform": "linux-x64",
+    "digest": "sha256:2cc29203eb8483cf10595a15013d5b2e6305a1472b38c933ef0cbaaa27989735",
+    "selfCheck": "passed"
+  },
+  "trust": {
+    "rootVersion": 3,
+    "revocationsSequence": 42
+  },
+  "apps": [
+    {
+      "id": "moreau.crm",
+      "version": "1.4.0",
+      "bundle": "sha256:9261ceef0b969e70ac20f1510f07a1e0d8db05f20c75161a2ef43b4eba27a7aa",
+      "seal": "unknown"
+    },
+    {
+      "id": "lea.notes",
+      "version": "0.2.0",
+      "bundle": "sha256:ab5aa97074c454a0632057e704220d9a6678fbf773a0a5806fc09b8173b07309",
+      "seal": "development"
+    }
+  ],
+  "audit": {
+    "seq": 18234,
+    "hash": "sha256:7e4dbd4e469d35a0375dc8c0a6489471615e1bc299f13e09f3616f5528a530e5"
+  }
+}

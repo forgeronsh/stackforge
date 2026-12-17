@@ -11,7 +11,7 @@ mod common;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use common::{DevProcess, end, http, repo, stackforge};
+use common::{DevProcess, end, http, mcp, repo, stackforge};
 use serde_json::Value;
 
 fn schema(name: &str) -> jsonschema::Validator {
@@ -88,5 +88,25 @@ fn create_build_and_dev_the_hello_app() {
     let listed = http(&url, "GET", "/api/greetings.list", None);
     assert_eq!(listed["ok"], true, "{listed}");
     assert!(listed.to_string().contains("Ada"), "{listed}");
+
+    // MCP: the same app, as tools for Claude (revision 2026-07-28, one POST per request)
+    let tools = mcp(&url, "tools/list", r#"{}"#, None);
+    let names: Vec<&str> = tools["result"]["tools"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{tools}"))
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(names, ["greetings_list", "greetings_sayHello"], "{tools}");
+    let called = mcp(
+        &url,
+        "tools/call",
+        r#"{"name":"greetings_sayHello","arguments":{"name":"Grace"}}"#,
+        Some("greetings_sayHello"),
+    );
+    assert_eq!(
+        called["result"]["structuredContent"]["message"], "Hello, Grace!",
+        "{called}"
+    );
     dev.stop();
 }

@@ -11,7 +11,7 @@ mod common;
 use std::process::Command;
 use std::time::Duration;
 
-use common::{DevProcess, end, http, repo, stackforge};
+use common::{DevProcess, end, http, mcp, repo, stackforge};
 
 /// `PROTO_<TOOL>_VERSION` for each tool of the repository's .prototools (bun, node...).
 fn pinned_tools() -> Vec<(String, String)> {
@@ -107,5 +107,22 @@ fn create_test_build_and_dev_the_notes_app() {
     assert_eq!(deleted["result"]["deleted"], true, "{deleted}");
     let tags = http(&url, "GET", "/api/notes.tags?input=%7B%7D", None);
     assert_eq!(tags["result"], serde_json::json!([]), "{tags}");
+
+    // MCP: an assistant sees the notes as tools and writes one.
+    let tools = mcp(&url, "tools/list", "{}", None);
+    let names = tools["result"]["tools"].to_string();
+    for tool in ["notes_create", "notes_list", "notes_trash", "notes_tags"] {
+        assert!(names.contains(tool), "{tool}: {tools}");
+    }
+    let called = mcp(
+        &url,
+        "tools/call",
+        r#"{"name":"notes_create","arguments":{"title":"From Claude"}}"#,
+        Some("notes_create"),
+    );
+    assert_eq!(
+        called["result"]["structuredContent"]["title"], "From Claude",
+        "{called}"
+    );
     dev.stop();
 }

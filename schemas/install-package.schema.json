@@ -1,0 +1,409 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/InstallPackage",
+  "$defs": {
+    "InstallPackage": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string",
+          "const": "stackforge.install/1"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "organization": {
+          "$ref": "#/$defs/Handle"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "deploy",
+            "rollback",
+            "update"
+          ]
+        },
+        "deploy": {
+          "$ref": "#/$defs/DeployId"
+        },
+        "bundle": {
+          "type": "object",
+          "properties": {
+            "digest": {
+              "$ref": "#/$defs/Digest"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "url": {
+              "type": "string",
+              "format": "uri"
+            }
+          },
+          "required": [
+            "digest",
+            "size"
+          ],
+          "additionalProperties": false
+        },
+        "signature": {
+          "$ref": "#/$defs/SignatureEnvelope"
+        },
+        "clearances": {
+          "maxItems": 32,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TrustEnvelope"
+          }
+        },
+        "countersigns": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TrustEnvelope"
+          }
+        },
+        "migrations": {
+          "$ref": "#/$defs/Digest"
+        },
+        "restore": {
+          "type": "object",
+          "properties": {
+            "before": {
+              "type": "string",
+              "pattern": "^[0-9]{14}_[a-z0-9_]+\\.sql$"
+            }
+          },
+          "required": [
+            "before"
+          ],
+          "additionalProperties": false
+        },
+        "approval": {
+          "type": "object",
+          "properties": {
+            "account": {
+              "type": "string",
+              "pattern": "^acct_[0-9A-HJKMNP-TV-Z]{26}$"
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            }
+          },
+          "required": [
+            "account",
+            "at"
+          ],
+          "additionalProperties": false
+        },
+        "confirmedMigrations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9]{14}_[a-z0-9_]+\\.sql$"
+          }
+        }
+      },
+      "required": [
+        "format",
+        "seq",
+        "organization",
+        "reason",
+        "bundle",
+        "signature",
+        "clearances",
+        "countersigns",
+        "migrations",
+        "confirmedMigrations"
+      ],
+      "additionalProperties": false,
+      "description": "A sealed version handed to an organization's server"
+    },
+    "Handle": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,38}$",
+      "description": "A person's or an organization's handle, like moreau"
+    },
+    "DeployId": {
+      "type": "string",
+      "pattern": "^dep_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "sha256:<64 lowercase hex>"
+    },
+    "SignatureEnvelope": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string",
+          "const": "stackforge.signature/1"
+        },
+        "subject": {
+          "$ref": "#/$defs/Digest"
+        },
+        "signatures": {
+          "minItems": 1,
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SignatureEntry"
+          }
+        }
+      },
+      "required": [
+        "format",
+        "subject",
+        "signatures"
+      ],
+      "additionalProperties": false,
+      "description": "signature.json of a stackforge.bundle/1"
+    },
+    "SignatureEntry": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": [
+            "publisher",
+            "build",
+            "review"
+          ]
+        },
+        "mediaType": {
+          "type": "string",
+          "const": "application/vnd.dev.sigstore.bundle.v0.3+json"
+        },
+        "verificationMaterial": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "certificate": {
+                  "type": "object",
+                  "properties": {
+                    "rawBytes": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+                    }
+                  },
+                  "required": [
+                    "rawBytes"
+                  ],
+                  "additionalProperties": false
+                },
+                "tlogEntries": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/TlogEntry"
+                  }
+                }
+              },
+              "required": [
+                "certificate",
+                "tlogEntries"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "publicKey": {
+                  "type": "object",
+                  "properties": {
+                    "hint": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "hint"
+                  ],
+                  "additionalProperties": false
+                },
+                "tlogEntries": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/TlogEntry"
+                  }
+                }
+              },
+              "required": [
+                "publicKey",
+                "tlogEntries"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "dsseEnvelope": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+            },
+            "payloadType": {
+              "type": "string",
+              "const": "application/vnd.in-toto+json"
+            },
+            "signatures": {
+              "minItems": 1,
+              "maxItems": 1,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "sig": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+                  },
+                  "keyid": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "sig"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "payload",
+            "payloadType",
+            "signatures"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "role",
+        "mediaType",
+        "verificationMaterial",
+        "dsseEnvelope"
+      ],
+      "additionalProperties": false
+    },
+    "TlogEntry": {
+      "type": "object",
+      "properties": {
+        "logIndex": {
+          "type": "string",
+          "pattern": "^[0-9]+$"
+        },
+        "logId": {
+          "type": "object",
+          "properties": {
+            "keyId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+            }
+          },
+          "required": [
+            "keyId"
+          ],
+          "additionalProperties": {}
+        },
+        "integratedTime": {
+          "type": "string",
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "required": [
+        "logIndex",
+        "logId",
+        "integratedTime"
+      ],
+      "additionalProperties": {}
+    },
+    "TrustEnvelope": {
+      "type": "object",
+      "properties": {
+        "payloadType": {
+          "type": "string",
+          "enum": [
+            "application/vnd.stackforge.countersign+json",
+            "application/vnd.stackforge.clearance+json",
+            "application/vnd.stackforge.revocations+json",
+            "application/vnd.stackforge.runtime-release+json",
+            "application/vnd.stackforge.integrity-report+json",
+            "application/vnd.stackforge.integrity-verdict+json",
+            "application/vnd.stackforge.trust-root+json"
+          ]
+        },
+        "payload": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+        },
+        "signatures": {
+          "minItems": 1,
+          "maxItems": 4,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TrustSignature"
+          }
+        }
+      },
+      "required": [
+        "payloadType",
+        "payload",
+        "signatures"
+      ],
+      "additionalProperties": false,
+      "description": "A signed Trust document (DSSE)"
+    },
+    "TrustSignature": {
+      "type": "object",
+      "properties": {
+        "keyid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "sig": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+        },
+        "certificate": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+        },
+        "webauthn": {
+          "type": "object",
+          "properties": {
+            "authenticatorData": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]*$"
+            },
+            "clientDataJSON": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]*$"
+            }
+          },
+          "required": [
+            "authenticatorData",
+            "clientDataJSON"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "keyid",
+        "sig"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

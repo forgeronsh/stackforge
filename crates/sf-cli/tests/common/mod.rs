@@ -106,8 +106,38 @@ impl DevProcess {
     }
 }
 
+/// One MCP request at `/mcp`: the metadata in `_meta`, mirrored in the headers.
+pub fn mcp(base: &str, method: &str, params: &str, name: Option<&str>) -> Value {
+    let mut params: Value = serde_json::from_str(params).unwrap();
+    params["_meta"] = serde_json::json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": { "name": "e2e", "version": "1.0.0" },
+        "io.modelcontextprotocol/clientCapabilities": {}
+    });
+    let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+    let mut headers = vec![
+        ("Accept", "application/json, text/event-stream"),
+        ("MCP-Protocol-Version", "2026-07-28"),
+        ("Mcp-Method", method),
+    ];
+    if let Some(name) = name {
+        headers.push(("Mcp-Name", name));
+    }
+    send(base, "POST", "/mcp", Some(&body.to_string()), &headers)
+}
+
 /// A tiny HTTP/1.1 client: one request, `Connection: close`, the JSON body back.
 pub fn http(base: &str, method: &str, path: &str, body: Option<&str>) -> Value {
+    send(base, method, path, body, &[])
+}
+
+fn send(
+    base: &str,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+    headers: &[(&str, &str)],
+) -> Value {
     let authority = base
         .trim_start_matches("http://")
         .split('/')
@@ -119,8 +149,12 @@ pub fn http(base: &str, method: &str, path: &str, body: Option<&str>) -> Value {
         .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     let body = body.unwrap_or("");
+    let extra: String = headers
+        .iter()
+        .map(|(k, v)| format!("{k}: {v}\r\n"))
+        .collect();
     let request = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(request.as_bytes()).unwrap();

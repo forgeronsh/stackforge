@@ -1,0 +1,54 @@
+{
+  "id": "dep_01JFXAAAAAAAAAAAAAAAAAACRM",
+  "organization": "moreau",
+  "app": "moreau.crm",
+  "kind": "deploy",
+  "state": "uploading",
+  "distribution": "internal",
+  "requestedBy": {
+    "identity": "acct_01JFXAAAAAAAAAAAAAAAAAAKEA/dev_01JFXAAAAAAAAAAAAAAAAAAMBP",
+    "via": "workstation"
+  },
+  "createdAt": "2026-12-17T09:00:00Z",
+  "updatedAt": "2026-12-17T09:00:21Z",
+  "missing": [
+    "sha256:2b0dcdd40016096b852d9d5b79de2ad570249dc8e4d4ebe4fa4ab81e2aa9af35",
+    "sha256:d98a034f5cb8a0e3f07d5d8b5dc3c43723ea8d8b95199e18a82c52e072eca4dd"
+  ],
+  "steps": [
+    {
+      "name": "upload",
+      "state": "running",
+      "startedAt": "2026-12-17T09:00:00Z"
+    },
+    {
+      "name": "install-deps",
+      "state": "pending"
+    },
+    {
+      "name": "analyze",
+      "state": "pending"
+    },
+    {
+      "name": "build",
+      "state": "pending"
+    },
+    {
+      "name": "seal",
+      "state": "pending"
+    },
+    {
+      "name": "check",
+      "state": "pending"
+    },
+    {
+      "name": "migrate",
+      "state": "pending"
+    },
+    {
+      "name": "install",
+      "state": "pending"
+    }
+  ],
+  "url": "https://cloud.forgeron.dev/moreau/apps/moreau.crm/deploys/dep_01JFXAAAAAAAAAAAAAAAAAACRM"
+}

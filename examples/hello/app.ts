@@ -7,5 +7,8 @@ export default app({
   name: "Hello",
   summary: "Say hello and remember who was greeted.",
   modules: ["greetings"],
-  interfaces: ["web", "api", "cli"],
+  interfaces: ["web", "api", "mcp", "cli"],
+  permissions: {
+    "mcp.expose": { level: "sensitive", why: "Let Claude greet people and read who was greeted." },
+  },
 });

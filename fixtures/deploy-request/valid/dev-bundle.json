@@ -1,0 +1,16 @@
+{
+  "format": "stackforge.deploy-request/1",
+  "organization": "moreau",
+  "app": "lea.notes",
+  "from": {
+    "kind": "bundle",
+    "bundle": {
+      "digest": "sha256:ab5aa97074c454a0632057e704220d9a6678fbf773a0a5806fc09b8173b07309",
+      "size": 48213
+    },
+    "distribution": "development"
+  },
+  "cli": {
+    "version": "0.4.0"
+  }
+}
