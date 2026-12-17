@@ -21,3 +21,7 @@ export const viewsApi = publicApi("views", (ctx) => ({
     return IssueFilter.resolve(view.filter, ctx.person.id);
   },
 }));
+
+/** The queries and actions pages of other modules call, as types. */
+export type { saveView } from "./actions/save-view.action.ts";
+export type { listViews } from "./queries/list-views.query.ts";

@@ -28,3 +28,7 @@ export const teamsApi = publicApi("teams", ({ teams, statuses, labels }) => ({
     return found.filter((l): l is LabelRow => l !== null);
   },
 }));
+
+/** The queries pages of other modules call, as types (nothing of the server reaches them). */
+export type { getTeam } from "./queries/get-team.query.ts";
+export type { listTeams } from "./queries/list-teams.query.ts";
