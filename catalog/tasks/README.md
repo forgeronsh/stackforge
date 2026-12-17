@@ -1,0 +1,25 @@
+# tasks
+
+The issue tracker of the catalog, in the spirit of Linear and made for every team of a company,
+not only software ones. It grows module by module; this is what exists today.
+
+| Module | What it holds |
+| --- | --- |
+| `teams` | teams and their members, the workflow statuses of each team (seven families: triage, backlog, unstarted, started, completed, canceled, duplicate), labels and label groups, settings (triage, cycles, estimates, auto close and archive) |
+
+Coming next: issues (keys like OPS-142, sub-issues, relations, comments, history), triage and the
+inbox, cycles, projects and initiatives, views, SLAs and recurring issues.
+
+Profiles: Viewer (read), Member (read, write, delete; the default), Admin (all, and creates
+teams). A team's lead and the admins manage its workflow and settings; a private team is seen by
+its members and the admins only.
+
+Every migration adds and never removes: one file per step in `migrations/`, never changed once
+merged, so an installed app updates itself without losing data.
+
+Every declaration has its test next to it, on `testApp` (`test-app.ts` mounts the modules).
+
+```sh
+curl -X POST localhost:4400/api/teams.create -d '{"key":"OPS","name":"Operations"}'
+curl 'localhost:4400/api/teams.get?input={"team":"OPS"}'
+```

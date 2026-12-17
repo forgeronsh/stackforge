@@ -23,7 +23,36 @@ import type { Source } from "./runtime/registry.ts";
  * The front door sets x-stackforge-request-id, x-stackforge-ticket and x-stackforge-actor
  * (JSON { kind, id, levels }) and strips them from what a client sends. In dev, a request
  * without an actor runs as the local admin, with every level.
+ *
+ * On Forgeron Cloud the platform calls fetch(request, env, ctx) with ctx.props.host: host-api/1
+ * for this request only, an RPC stub that holds the ticket. It serves every host call of the
+ * request; the ticket never reaches the app.
  */
+
+/** What the platform puts in the props of one request on Forgeron Cloud. */
+interface CloudProps {
+  host?: { call(call: unknown): Promise<unknown> };
+}
+
+/** A transport that has no host: outside a request on Forgeron Cloud, nothing reaches one. */
+const noHost: HostTransport = {
+  call: async () => ({
+    ok: false,
+    error: {
+      kind: "unavailable",
+      code: "SF4015",
+      message: "No host outside a request.",
+      retryable: true,
+    },
+  }),
+};
+
+function capabilityOf(ctx: unknown): HostTransport | undefined {
+  const props = (ctx as { props?: CloudProps } | undefined)?.props;
+  const host = props?.host;
+  if (host === undefined || typeof host.call !== "function") return undefined;
+  return { call: (call) => host.call(call) as ReturnType<HostTransport["call"]> };
+}
 
 export interface WorkerEnv {
   host?: { url: string; token: string };
@@ -83,9 +112,11 @@ export function createWorker(options: WorkerOptions) {
   const sinks = consoleSinks(outbox);
   let engine: Engine | undefined;
   let mcp: ReturnType<typeof mcpEndpoint> | undefined;
-  const engineFor = (env: WorkerEnv) => {
+  const engineFor = (env: WorkerEnv, capability: HostTransport | undefined) => {
     if (engine !== undefined) return engine;
-    const transport = options.connect?.(env) ?? (env.host ? httpTransport(env.host) : undefined);
+    const transport =
+      options.connect?.(env) ??
+      (env.host ? httpTransport(env.host) : capability === undefined ? undefined : noHost);
     if (transport === undefined) {
       throw new StackforgeError(
         "UNAVAILABLE",
@@ -99,17 +130,19 @@ export function createWorker(options: WorkerOptions) {
   return {
     definitions: options.definitions.filter((d) => definitionOf(d) !== undefined),
 
-    async fetch(request: Request, env: WorkerEnv = {}): Promise<Response> {
+    async fetch(request: Request, env: WorkerEnv = {}, ctx?: unknown): Promise<Response> {
       const url = new URL(request.url);
       const dev = env.dev === true;
+      const capability = capabilityOf(ctx);
       try {
-        const app = engineFor(env);
+        const app = engineFor(env, capability);
         const callerOf = (from: Request): Caller => {
           const ticket = from.headers.get("x-stackforge-ticket");
           return {
             person: actorOf(from, app.registry.levels, dev),
             requestId: from.headers.get("x-stackforge-request-id") ?? crypto.randomUUID(),
-            ...(ticket === null ? {} : { ticket }),
+            ...(ticket === null || capability !== undefined ? {} : { ticket }),
+            ...(capability === undefined ? {} : { transport: capability }),
           };
         };
         const caller = () => callerOf(request);
@@ -178,7 +211,7 @@ export function createWorker(options: WorkerOptions) {
           const job: Caller = {
             person: { kind: "job", id: fire.schedule, levels: [] },
             requestId: request.headers.get("x-stackforge-request-id") ?? crypto.randomUUID(),
-            ticket: fire.ticket,
+            ...(capability === undefined ? { ticket: fire.ticket } : { transport: capability }),
           };
           const run = {
             runId: fire.run_id ?? fire.timer_id ?? `${fire.schedule}@${fire.scheduled_at}`,

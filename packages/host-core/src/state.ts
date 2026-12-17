@@ -6,6 +6,7 @@ import { hostError, limits } from "@stackforge/contracts/host-api";
 
 import { byteLength, fromBase64, fromUtf8, toBase64, toBase64Url, utf8 } from "./bytes.ts";
 import { Failure } from "./database.ts";
+import { Cron } from "./cron.ts";
 import { md5Hex } from "./digest.ts";
 import { scalar, type SqlCell, type SqlDriver } from "./driver.ts";
 
@@ -18,7 +19,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sf_queue (id TEXT PRIMARY KEY, queue TEXT NOT NULL, body TEXT NOT NULL,
     dedup_key TEXT, deliver_at TEXT NOT NULL, UNIQUE (queue, dedup_key))`,
   `CREATE TABLE IF NOT EXISTS sf_timer (resource TEXT NOT NULL, slot TEXT NOT NULL, id TEXT NOT NULL,
-    key TEXT, run_at TEXT NOT NULL, payload TEXT, PRIMARY KEY (resource, slot))`,
+    key TEXT, run_at TEXT NOT NULL, payload TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (resource, slot))`,
+  `CREATE TABLE IF NOT EXISTS sf_cron (name TEXT PRIMARY KEY, next_at TEXT NOT NULL,
+    expression TEXT NOT NULL, timezone TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_step (job TEXT NOT NULL, run_id TEXT NOT NULL, step TEXT NOT NULL,
     value TEXT NOT NULL, PRIMARY KEY (job, run_id, step))`,
   `CREATE TABLE IF NOT EXISTS sf_mail_key (key TEXT PRIMARY KEY, message_id TEXT NOT NULL)`,
@@ -33,6 +37,37 @@ const json = <T>(cell: SqlCell): T | null =>
 /** Seconds added to an ISO timestamp, written without milliseconds as the contract writes them. */
 const plusSeconds = (at: string, seconds: number): string =>
   new Date(Date.parse(at) + seconds * 1000).toISOString().replace(".000Z", "Z");
+
+/** A timer is given up after this many attempts (as sf-jobs does). */
+export const MAX_TIMER_ATTEMPTS = 5;
+
+/** A timer whose time has come, as the host hands it to the app. */
+export interface DueTimer {
+  schedule: string;
+  id: string;
+  runAt: string;
+  payload: unknown;
+  attempts: number;
+}
+
+/** A cron of the manifest (`jobs`), as the host fires it. */
+export interface CronJob {
+  name: string;
+  cron: string;
+  timezone: string;
+}
+
+/** A cron firing that is due: its run id is `<name>@<scheduledAt>`. */
+export interface CronFire {
+  name: string;
+  scheduledAt: string;
+}
+
+/** The next firing of a cron strictly after `now`, or "" when there is none within 5 years. */
+function nextFire(job: CronJob, now: string): string {
+  const at = Cron.parse(job.cron).nextAfter(new Date(now), job.timezone);
+  return at === null ? "" : at.toISOString().replace(".000Z", "Z");
+}
 
 export interface StateClock {
   now(): string;
@@ -291,9 +326,92 @@ export class HostState {
     return { cancelled: Number(scalar(this.#sql.exec("SELECT changes()"))) > 0 };
   }
 
-  /** The earliest timer, for the host to set its alarm. */
-  nextTimer(): string | null {
-    return text(scalar(this.#sql.exec("SELECT min(run_at) FROM sf_timer")));
+  /** The earliest timer or cron, for the host to set its alarm. */
+  nextWake(): string | null {
+    return text(
+      scalar(
+        this.#sql.exec(
+          "SELECT min(at) FROM (SELECT min(run_at) AS at FROM sf_timer UNION ALL SELECT min(next_at) FROM sf_cron WHERE next_at <> '')",
+        ),
+      ),
+    );
+  }
+
+  /**
+   * The timers whose time has come. Each stays until {@link HostState.timerDone}: until then it
+   * is hidden for a growing delay, so one that fails comes back, {@link MAX_TIMER_ATTEMPTS} times.
+   */
+  dueTimers(now: string): DueTimer[] {
+    this.#sql.exec("DELETE FROM sf_timer WHERE attempts >= ?", [MAX_TIMER_ATTEMPTS]);
+    const due = this.#sql
+      .exec(
+        "SELECT resource, id, run_at, payload, attempts FROM sf_timer WHERE julianday(run_at) <= julianday(?) ORDER BY julianday(run_at), id",
+        [now],
+      )
+      .rows.map(([schedule, id, runAt, payload, attempts]) => ({
+        schedule: String(schedule),
+        id: String(id),
+        runAt: String(runAt),
+        payload: json<unknown>(payload ?? null),
+        attempts: Number(attempts),
+      }));
+    for (const timer of due) {
+      const backoff = 10 * 2 ** Math.min(Math.max(timer.attempts, 0), 10);
+      this.#sql.exec("UPDATE sf_timer SET attempts = attempts + 1, run_at = ? WHERE id = ?", [
+        plusSeconds(now, backoff),
+        timer.id,
+      ]);
+    }
+    return due;
+  }
+
+  /** The app handled a timer. */
+  timerDone(id: string): void {
+    this.#sql.exec("DELETE FROM sf_timer WHERE id = ?", [id]);
+  }
+
+  /**
+   * Keeps the crons of the manifest: one seen for the first time, or changed, starts from `now`
+   * (no firing from before is made up); one no longer there is forgotten. Nothing fires here.
+   */
+  planCrons(now: string, jobs: CronJob[]): void {
+    const names = jobs.map((j) => j.name);
+    for (const row of this.#sql.exec("SELECT name FROM sf_cron").rows) {
+      if (!names.includes(String(row[0])))
+        this.#sql.exec("DELETE FROM sf_cron WHERE name = ?", [row[0] ?? null]);
+    }
+    for (const job of jobs) {
+      const known = this.#sql.exec("SELECT expression, timezone FROM sf_cron WHERE name = ?", [
+        job.name,
+      ]).rows[0];
+      if (known && known[0] === job.cron && known[1] === job.timezone) continue;
+      this.#sql.exec(
+        "INSERT OR REPLACE INTO sf_cron (name, next_at, expression, timezone) VALUES (?, ?, ?, ?)",
+        [job.name, nextFire(job, now), job.cron, job.timezone],
+      );
+    }
+  }
+
+  /**
+   * The cron firings that are due, each cron moved to its next time: firings missed while the
+   * host slept collapse into one.
+   */
+  dueCrons(now: string, jobs: CronJob[]): CronFire[] {
+    this.planCrons(now, jobs);
+    const due: CronFire[] = [];
+    for (const job of jobs) {
+      const nextAt = text(
+        scalar(this.#sql.exec("SELECT next_at FROM sf_cron WHERE name = ?", [job.name])),
+      );
+      if (nextAt && Date.parse(nextAt) <= Date.parse(now)) {
+        due.push({ name: job.name, scheduledAt: nextAt });
+        this.#sql.exec("UPDATE sf_cron SET next_at = ? WHERE name = ?", [
+          nextFire(job, now),
+          job.name,
+        ]);
+      }
+    }
+    return due;
   }
 
   // --- durable steps ---

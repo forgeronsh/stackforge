@@ -1,5 +1,6 @@
-//! The domain of Stackforge: projects, phases, error codes. No I/O.
+//! The domain of Stackforge: projects, phases, error codes, access. No I/O.
 
+pub mod access;
 pub mod exit;
 pub mod project;
 pub mod time;
