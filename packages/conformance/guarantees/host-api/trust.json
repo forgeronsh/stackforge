@@ -1,0 +1,337 @@
+{
+  "suite": "host-api/1",
+  "group": "trust",
+  "title": "Trust: declared resources, data domains, integrity, the audit chain",
+  "header": {
+    "now": "2026-12-17T09:00:00Z",
+    "app": {
+      "id": "moreau.tasks",
+      "version": "1.4.0"
+    },
+    "resources": [
+      {
+        "kind": "database",
+        "name": "cases",
+        "data_domain": "edicia.police",
+        "data_mode": "read",
+        "migrations": [
+          "CREATE TABLE cases (id INTEGER PRIMARY KEY, ref TEXT)",
+          "INSERT INTO cases (ref) VALUES ('PV-2026-118')"
+        ]
+      },
+      {
+        "kind": "kv",
+        "name": "cache"
+      },
+      {
+        "kind": "secret",
+        "name": "STRIPE_KEY"
+      }
+    ],
+    "agreements": ["edicia.police"],
+    "tickets": {
+      "tkt_marie": {
+        "kind": "user",
+        "id": "usr_marie"
+      }
+    },
+    "secrets": {
+      "STRIPE_KEY": "sk_test_conformance_value"
+    }
+  },
+  "guarantees": [
+    {
+      "id": "HA-TRUST-01",
+      "title": "An undeclared resource is refused, with the permission it would need, and audited",
+      "steps": [
+        {
+          "call": {
+            "op": "kv.get",
+            "resource": "other",
+            "args": {
+              "key": "x"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "resource_not_declared",
+              "code": "SF4004",
+              "permission": "kv:other"
+            }
+          },
+          "audit": [
+            {
+              "op": "kv.get",
+              "decision": "deny",
+              "reason": "resource_not_declared",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-TRUST-02",
+      "title": "Data of a domain is served under a signed agreement and a ticket, and audited for the actor",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "cases",
+            "args": {
+              "sql": "SELECT ref FROM cases"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [["PV-2026-118"]]
+            }
+          },
+          "audit": [
+            {
+              "op": "database.query",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": "edicia.police",
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-TRUST-03",
+      "title": "Data of a domain without a ticket is ticket_invalid",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "cases",
+            "args": {
+              "sql": "SELECT ref FROM cases"
+            },
+            "ctx": {
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "ticket_invalid",
+              "code": "SF4007"
+            }
+          },
+          "audit": [
+            {
+              "op": "database.query",
+              "decision": "deny",
+              "reason": "ticket_invalid",
+              "data_domain": "edicia.police",
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-TRUST-04",
+      "title": "A domain granted for reading refuses writes with permission_denied, after auditing the access",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "cases",
+            "args": {
+              "sql": "UPDATE cases SET ref = ?",
+              "params": ["x"]
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005"
+            }
+          },
+          "audit": [
+            {
+              "op": "database.query",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": "edicia.police",
+              "actor_id": "usr_marie"
+            },
+            {
+              "op": "database.query",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": "edicia.police",
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-TRUST-05",
+      "title": "Without a signed agreement the domain is data_agreement_missing",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "cases",
+            "args": {
+              "sql": "SELECT ref FROM cases"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "data_agreement_missing",
+              "code": "SF4006"
+            }
+          },
+          "audit": [
+            {
+              "op": "database.query",
+              "decision": "deny",
+              "reason": "data_agreement_missing",
+              "data_domain": "edicia.police",
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ],
+      "header": {
+        "agreements": []
+      }
+    },
+    {
+      "id": "HA-TRUST-06",
+      "title": "A modified installation pauses domains and secrets, not ordinary data",
+      "steps": [
+        {
+          "call": {
+            "op": "kv.get",
+            "resource": "cache",
+            "args": {
+              "key": "x"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "value": null
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "cases",
+            "args": {
+              "sql": "SELECT ref FROM cases"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "integrity_degraded",
+              "code": "SF4016"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "secret.get",
+            "resource": "STRIPE_KEY",
+            "args": {}
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "integrity_degraded",
+              "code": "SF4016"
+            }
+          }
+        }
+      ],
+      "header": {
+        "integrity": "modified"
+      }
+    },
+    {
+      "id": "HA-TRUST-07",
+      "title": "Audit events are chained by hash",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "cases",
+            "args": {
+              "sql": "SELECT ref FROM cases"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "cases",
+            "args": {
+              "sql": "SELECT ref FROM cases"
+            },
+            "ctx": {
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "ticket_invalid",
+              "code": "SF4007"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "secret.get",
+            "resource": "STRIPE_KEY",
+            "args": {}
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          },
+          "audit_chain": true
+        }
+      ]
+    }
+  ]
+}

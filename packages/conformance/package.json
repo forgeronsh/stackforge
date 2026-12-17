@@ -7,7 +7,13 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "dependencies": {
+    "@stackforge/contracts": "workspace:*",
+    "zod": "4.6.7"
+  },
   "devDependencies": {
-    "@stackforge/tsconfig": "workspace:*"
+    "@stackforge/testing": "workspace:*",
+    "@stackforge/tsconfig": "workspace:*",
+    "@types/node": "24.19.2"
   }
 }

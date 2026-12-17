@@ -1,0 +1,316 @@
+{
+  "suite": "host-api/1",
+  "group": "kv",
+  "title": "Key-value stores: values, metadata, expiry, listing",
+  "header": {
+    "now": "2026-12-17T09:00:00Z",
+    "app": {
+      "id": "moreau.tasks",
+      "version": "1.4.0"
+    },
+    "resources": [
+      {
+        "kind": "kv",
+        "name": "cache"
+      }
+    ]
+  },
+  "guarantees": [
+    {
+      "id": "HA-KV-01",
+      "title": "A missing key reads as null",
+      "steps": [
+        {
+          "call": {
+            "op": "kv.get",
+            "resource": "cache",
+            "args": {
+              "key": "user:42"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "value": null,
+              "metadata": null,
+              "expires_at": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-KV-02",
+      "title": "A value comes back with its metadata and the expiry its TTL gives",
+      "steps": [
+        {
+          "call": {
+            "op": "kv.put",
+            "resource": "cache",
+            "args": {
+              "key": "user:42",
+              "value": "Marie",
+              "metadata": {
+                "kind": "profile"
+              },
+              "ttl_seconds": 3600
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "kv.get",
+            "resource": "cache",
+            "args": {
+              "key": "user:42"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "value": "Marie",
+              "metadata": {
+                "kind": "profile"
+              },
+              "expires_at": "2026-12-17T10:00:00Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-KV-03",
+      "title": "Bytes round-trip through base64",
+      "steps": [
+        {
+          "call": {
+            "op": "kv.put",
+            "resource": "cache",
+            "args": {
+              "key": "b",
+              "value": "AAEC",
+              "encoding": "base64"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "kv.get",
+            "resource": "cache",
+            "args": {
+              "key": "b",
+              "encoding": "base64"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "value": "AAEC"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-KV-04",
+      "title": "A listing pages by cursor, by prefix, in key order",
+      "steps": [
+        {
+          "call": {
+            "op": "kv.put",
+            "resource": "cache",
+            "args": {
+              "key": "user:1",
+              "value": "x"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "kv.put",
+            "resource": "cache",
+            "args": {
+              "key": "user:2",
+              "value": "y"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "kv.put",
+            "resource": "cache",
+            "args": {
+              "key": "team:1",
+              "value": "z"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "kv.list",
+            "resource": "cache",
+            "args": {
+              "prefix": "user:",
+              "limit": 1
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "keys": [
+                {
+                  "key": "user:1"
+                }
+              ],
+              "cursor": "<string>"
+            }
+          },
+          "save": {
+            "cursor": "/result/cursor"
+          }
+        },
+        {
+          "call": {
+            "op": "kv.list",
+            "resource": "cache",
+            "args": {
+              "prefix": "user:",
+              "limit": 1,
+              "cursor": "$cursor"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "keys": [
+                {
+                  "key": "user:2"
+                }
+              ],
+              "cursor": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-KV-05",
+      "title": "A TTL under 60 seconds is malformed_call",
+      "steps": [
+        {
+          "call": {
+            "op": "kv.put",
+            "resource": "cache",
+            "args": {
+              "key": "a",
+              "value": "x",
+              "ttl_seconds": 10
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-KV-06",
+      "title": "A TTL and an expiry together are malformed_call",
+      "steps": [
+        {
+          "call": {
+            "op": "kv.put",
+            "resource": "cache",
+            "args": {
+              "key": "a",
+              "value": "b",
+              "ttl_seconds": 120,
+              "expires_at": "2026-12-18T00:00:00Z"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-KV-07",
+      "title": "A delete says whether the key existed",
+      "steps": [
+        {
+          "call": {
+            "op": "kv.put",
+            "resource": "cache",
+            "args": {
+              "key": "a",
+              "value": "x"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "kv.delete",
+            "resource": "cache",
+            "args": {
+              "key": "a"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "deleted": true
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "kv.delete",
+            "resource": "cache",
+            "args": {
+              "key": "a"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "deleted": false
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

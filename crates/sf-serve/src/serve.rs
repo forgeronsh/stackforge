@@ -1,0 +1,542 @@
+//! The serve profile: the Forgeron Runtime of a self-hosted server (a VPS, an Organization's own
+//! machine), the same host as `stackforge dev` with several apps. Forgeron Cloud runs apps on
+//! its own platform instead; the conformance suite holds every runtime to the same host-api/1.
+//!
+//! Each app keeps its own data, host socket, tickets and jobs, always open; its process starts
+//! on the first request (or job), stops once idle and is killed by the watchdog when it stops
+//! answering (sf-supervisor's [`Slot`]). The front door routes each request by
+//! its address: `notes.<base domain>` to `notes`.
+//!
+//! Not here yet: TLS and installing sealed bundles (P2-11, P2-18), the sign-in of members
+//! (P2-13: requests act for no one until then). Apps run on the server's Bun or Node.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use sf_core::host::{Actor, TicketIssuer};
+use sf_front::{BoxFuture, Front, Lease, Sites, Upstream};
+use sf_host::TicketBook;
+use sf_supervisor::Launch;
+use sf_supervisor::slot::{Policy, Slot, SlotEvent, SlotMetrics, StopReason};
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle as Task;
+
+use crate::app;
+use crate::dev::{DevError, DevEvent, Sink};
+use crate::manifest::AppBundle;
+
+/// One app of the server.
+#[derive(Debug, Clone)]
+pub struct AppConfig {
+    /// The first label of its address (`notes` for `notes.<base domain>`): lowercase letters,
+    /// digits and `-`.
+    pub name: String,
+    /// Its folder Bundle (C1).
+    pub bundle_dir: PathBuf,
+    pub secrets: BTreeMap<String, String>,
+    /// Started with the server and never stopped for idleness.
+    pub always_on: bool,
+}
+
+/// What a server runs.
+#[derive(Debug, Clone)]
+pub struct ServeConfig {
+    pub apps: Vec<AppConfig>,
+    /// Data (`apps/<name>/data`), sockets and the launcher.
+    pub state_dir: PathBuf,
+    /// The front door's address; port 0 picks a free one.
+    pub listen: SocketAddr,
+    /// The domain the apps live under; `None` routes on the first label of any address.
+    pub base_domain: Option<String>,
+    /// The JavaScript runtime that runs the apps (`bun`, or `node` 22.18 and later).
+    pub js_runtime: PathBuf,
+    /// When apps start, sleep and are killed: `idle_stop: None` keeps them running, for a
+    /// server with memory to spare.
+    pub policy: Policy,
+}
+
+/// What happened, for the server's logs.
+#[derive(Debug, Clone)]
+pub enum ServeEvent {
+    /// The front door listens.
+    Listening { url: String },
+    /// Something about one app; the same events as the Local Runtime.
+    App { app: String, event: DevEvent },
+    /// An app's process stopped: idle, killed by the watchdog, exited or shut down.
+    AppStopped { app: String, reason: StopReason },
+}
+
+/// Why the server could not start.
+#[derive(Debug, thiserror::Error)]
+pub enum ServeError {
+    #[error("invalid configuration: {0}")]
+    Config(String),
+    #[error("app `{app}`: {source}")]
+    App { app: String, source: Box<DevError> },
+    #[error("cannot prepare the state folder {path}: {source}")]
+    State {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("cannot listen on {address}: {source}")]
+    Listen {
+        address: SocketAddr,
+        source: std::io::Error,
+    },
+    #[error("cannot start the runtime: {0}")]
+    Runtime(std::io::Error),
+    #[error("the server has stopped")]
+    Stopped,
+}
+
+/// The counters of one app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppMetrics {
+    pub app: String,
+    pub slot: SlotMetrics,
+}
+
+/// A running server.
+pub struct ServeHandle {
+    url: String,
+    slots: Vec<(String, Arc<Slot>)>,
+    shutdown: Option<oneshot::Sender<oneshot::Sender<()>>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl ServeHandle {
+    /// The front door, `http://<address>:<port>`.
+    #[must_use]
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// The counters of every app, by name.
+    #[must_use]
+    pub fn metrics(&self) -> Vec<AppMetrics> {
+        self.slots
+            .iter()
+            .map(|(app, slot)| AppMetrics {
+                app: app.clone(),
+                slot: slot.metrics(),
+            })
+            .collect()
+    }
+
+    /// The same counters in the Prometheus text format, for a scraper.
+    #[must_use]
+    pub fn metrics_text(&self) -> String {
+        metrics_text(&self.metrics())
+    }
+
+    /// Stops every app and the front door.
+    pub fn shutdown(mut self) {
+        self.stop();
+    }
+
+    fn stop(&mut self) {
+        if let Some(shutdown) = self.shutdown.take() {
+            let (reply, done) = oneshot::channel();
+            if shutdown.send(reply).is_ok() {
+                let _stopped = done.blocking_recv();
+            }
+        }
+        if let Some(thread) = self.thread.take() {
+            let _joined = thread.join();
+        }
+    }
+}
+
+impl Drop for ServeHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Renders counters in the Prometheus text format.
+#[must_use]
+pub fn metrics_text(apps: &[AppMetrics]) -> String {
+    type Read = fn(&SlotMetrics) -> u64;
+    let series: [(&str, &str, &str, Read); 9] = [
+        (
+            "stackforge_app_running",
+            "gauge",
+            "1 while the app's process runs",
+            |m| u64::from(m.running),
+        ),
+        (
+            "stackforge_app_starts_total",
+            "counter",
+            "Processes started",
+            |m| m.starts,
+        ),
+        (
+            "stackforge_app_start_failures_total",
+            "counter",
+            "Starts that failed",
+            |m| m.start_failures,
+        ),
+        (
+            "stackforge_app_idle_stops_total",
+            "counter",
+            "Stops for idleness",
+            |m| m.idle_stops,
+        ),
+        (
+            "stackforge_app_watchdog_kills_total",
+            "counter",
+            "Kills by the watchdog",
+            |m| m.watchdog_kills,
+        ),
+        (
+            "stackforge_app_exits_total",
+            "counter",
+            "Processes that exited by themselves",
+            |m| m.exits,
+        ),
+        (
+            "stackforge_app_leases_total",
+            "counter",
+            "Requests and job wake-ups",
+            |m| m.leases,
+        ),
+        (
+            "stackforge_app_in_flight",
+            "gauge",
+            "Requests and jobs in progress",
+            |m| m.in_flight as u64,
+        ),
+        (
+            "stackforge_app_last_start_ms",
+            "gauge",
+            "Duration of the last start",
+            |m| m.last_start_ms,
+        ),
+    ];
+    let mut text = String::new();
+    for (name, kind, help, read) in series {
+        let _ok = writeln!(text, "# HELP {name} {help}.\n# TYPE {name} {kind}");
+        for app in apps {
+            let _ok = writeln!(text, "{name}{{app=\"{}\"}} {}", app.app, read(&app.slot));
+        }
+    }
+    text
+}
+
+/// Sends a request to a [`Slot`], starting the app when it sleeps.
+struct SlotUpstream(Arc<Slot>);
+
+impl Upstream for SlotUpstream {
+    fn acquire(&self) -> BoxFuture<'_, Result<Lease, String>> {
+        Box::pin(async move {
+            let lease = self.0.acquire().await.map_err(|e| e.to_string())?;
+            Ok(Lease {
+                socket: lease.socket().to_path_buf(),
+                guard: Some(Box::new(lease)),
+            })
+        })
+    }
+}
+
+fn check(config: &ServeConfig) -> Result<(), ServeError> {
+    if config.apps.is_empty() {
+        return Err(ServeError::Config("no app to serve".into()));
+    }
+    let mut seen = BTreeSet::new();
+    for app in &config.apps {
+        let valid = !app.name.is_empty()
+            && app.name.len() <= 63
+            && !app.name.starts_with('-')
+            && !app.name.ends_with('-')
+            && app
+                .name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        if !valid {
+            return Err(ServeError::Config(format!(
+                "`{}` is not an address label (lowercase letters, digits and `-`)",
+                app.name
+            )));
+        }
+        if !seen.insert(app.name.as_str()) {
+            return Err(ServeError::Config(format!(
+                "two apps are named `{}`",
+                app.name
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Starts the server and returns once the front door listens; the apps start on demand
+/// (`always_on` ones before it returns).
+///
+/// # Errors
+/// When the configuration, a bundle, the state folder or the address fails.
+pub fn serve(
+    config: ServeConfig,
+    sink: impl Fn(ServeEvent) + Send + Sync + 'static,
+) -> Result<ServeHandle, ServeError> {
+    check(&config)?;
+    let sink: Arc<dyn Fn(ServeEvent) + Send + Sync> = Arc::new(sink);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .thread_name("stackforge-serve")
+        .build()
+        .map_err(ServeError::Runtime)?;
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<oneshot::Sender<()>>();
+    let thread = std::thread::Builder::new()
+        .name("stackforge-serve".into())
+        .spawn(move || {
+            runtime.block_on(async move {
+                match Server::boot(config, Arc::clone(&sink)).await {
+                    Ok(server) => {
+                        let slots = server
+                            .apps
+                            .iter()
+                            .map(|a| (a.name.clone(), Arc::clone(&a.slot)));
+                        let _sent = started_tx.send(Ok((server.url.clone(), slots.collect())));
+                        if let Ok(reply) = shutdown_rx.await {
+                            server.shutdown().await;
+                            let _sent = reply.send(());
+                        } else {
+                            server.shutdown().await;
+                        }
+                    }
+                    Err(error) => {
+                        let _sent = started_tx.send(Err(error));
+                    }
+                }
+            });
+        })
+        .map_err(ServeError::Runtime)?;
+    match started_rx.recv() {
+        Ok(Ok((url, slots))) => Ok(ServeHandle {
+            url,
+            slots,
+            shutdown: Some(shutdown_tx),
+            thread: Some(thread),
+        }),
+        Ok(Err(error)) => {
+            let _joined = thread.join();
+            Err(error)
+        }
+        Err(_) => Err(ServeError::Stopped),
+    }
+}
+
+struct RunningApp {
+    name: String,
+    slot: Arc<Slot>,
+    tasks: Vec<Task<()>>,
+}
+
+struct Server {
+    url: String,
+    apps: Vec<RunningApp>,
+    front: Task<()>,
+}
+
+impl Server {
+    async fn boot(
+        config: ServeConfig,
+        sink: Arc<dyn Fn(ServeEvent) + Send + Sync>,
+    ) -> Result<Self, ServeError> {
+        let mkdir = |path: &Path| {
+            std::fs::create_dir_all(path).map_err(|source| ServeError::State {
+                path: path.to_path_buf(),
+                source,
+            })
+        };
+        let sockets = app::socket_dir(&config.state_dir);
+        mkdir(&sockets)?;
+        let launcher =
+            sf_supervisor::write_launcher(&config.state_dir).map_err(|e| ServeError::State {
+                path: config.state_dir.clone(),
+                source: std::io::Error::other(e.to_string()),
+            })?;
+        let mut apps = Vec::new();
+        let mut fronts = BTreeMap::new();
+        for spec in &config.apps {
+            let booted = boot_app(&config, spec, &sockets, &launcher, &sink).map_err(|source| {
+                ServeError::App {
+                    app: spec.name.clone(),
+                    source: Box::new(source),
+                }
+            });
+            let (running, front) = match booted {
+                Ok(booted) => booted,
+                Err(error) => {
+                    for app in apps {
+                        stop_app(app).await;
+                    }
+                    return Err(error);
+                }
+            };
+            fronts.insert(spec.name.clone(), front);
+            apps.push(running);
+        }
+        let listener = match TcpListener::bind(config.listen).await {
+            Ok(listener) => listener,
+            Err(source) => {
+                for app in apps {
+                    stop_app(app).await;
+                }
+                return Err(ServeError::Listen {
+                    address: config.listen,
+                    source,
+                });
+            }
+        };
+        let address = listener.local_addr().unwrap_or(config.listen);
+        let url = format!("http://{address}");
+        let sites = Arc::new(Sites {
+            base_domain: config.base_domain.clone(),
+            apps: fronts,
+        });
+        let front = tokio::spawn(async move {
+            let _ended = axum::serve(listener, sf_front::sites_router(sites)).await;
+        });
+        for (spec, app) in config.apps.iter().zip(&apps) {
+            if spec.always_on {
+                // Started now; the lease is let go at once, and the policy never stops it.
+                let _started = app.slot.acquire().await;
+            }
+        }
+        sink(ServeEvent::Listening { url: url.clone() });
+        Ok(Self { url, apps, front })
+    }
+
+    async fn shutdown(self) {
+        self.front.abort();
+        for app in self.apps {
+            stop_app(app).await;
+        }
+    }
+}
+
+async fn stop_app(app: RunningApp) {
+    for task in &app.tasks {
+        task.abort();
+    }
+    app.slot.stop(StopReason::Shutdown).await;
+}
+
+fn boot_app(
+    config: &ServeConfig,
+    spec: &AppConfig,
+    sockets: &Path,
+    launcher: &Path,
+    sink: &Arc<dyn Fn(ServeEvent) + Send + Sync>,
+) -> Result<(RunningApp, Arc<Front>), DevError> {
+    let bundle = AppBundle::read(&spec.bundle_dir)?;
+    let data = config.state_dir.join("apps").join(&spec.name).join("data");
+    std::fs::create_dir_all(&data).map_err(|source| DevError::State {
+        path: data.clone(),
+        source,
+    })?;
+    let host_socket = sockets.join(format!("{}.host.sock", spec.name));
+    let app_socket = sockets.join(format!("{}.app.sock", spec.name));
+    let name = spec.name.clone();
+    let outer = Arc::clone(sink);
+    let app_sink: Sink = Arc::new(move |event| {
+        outer(ServeEvent::App {
+            app: name.clone(),
+            event,
+        });
+    });
+    // Tickets of one app are worth nothing in another.
+    let tickets = Arc::new(TicketBook::new());
+    let opened = app::open_host(
+        &bundle,
+        &spec.secrets,
+        &data,
+        &host_socket,
+        &tickets,
+        &app_sink,
+    )?;
+    let launch = Launch {
+        runtime: config.js_runtime.clone(),
+        args: vec![
+            launcher.display().to_string(),
+            bundle.entry.display().to_string(),
+        ],
+        cwd: spec.bundle_dir.clone(),
+        env: app::app_env(&host_socket, opened.token, &app_socket, false),
+    };
+    let mut policy = config.policy.clone();
+    if spec.always_on {
+        policy.idle_stop = None;
+    }
+    let slot_sink = Arc::clone(&app_sink);
+    let stopped_sink = Arc::clone(sink);
+    let name = spec.name.clone();
+    let slot = Slot::new(launch, app_socket, policy, move |event| match event {
+        SlotEvent::Starting => {}
+        SlotEvent::Ready { pid, ms } => {
+            slot_sink(DevEvent::AppStarted { pid });
+            slot_sink(DevEvent::AppReady { ms });
+        }
+        SlotEvent::StartFailed { error } => slot_sink(DevEvent::Warning {
+            message: format!("The app could not start: {error}"),
+        }),
+        SlotEvent::Stopped { reason } => stopped_sink(ServeEvent::AppStopped {
+            app: name.clone(),
+            reason,
+        }),
+        SlotEvent::Log { stream, line } => slot_sink(DevEvent::AppLog { stream, line }),
+    });
+    let upstream: Arc<dyn Upstream> = Arc::new(SlotUpstream(Arc::clone(&slot)));
+    let served_sink = Arc::clone(&app_sink);
+    let front = Arc::new(Front {
+        upstream: Arc::clone(&upstream),
+        assets: bundle.assets.clone(),
+        actor: Actor::None,
+        tickets: Arc::clone(&tickets) as Arc<dyn TicketIssuer>,
+        on_served: Box::new(move |s| {
+            served_sink(DevEvent::Served {
+                method: s.method,
+                path: s.path,
+                status: s.status,
+                ms: s.ms,
+            });
+        }),
+    });
+    let jobs = tokio::spawn(app::jobs_loop(
+        opened.jobs,
+        bundle.crons.clone(),
+        upstream,
+        tickets,
+        app_sink,
+    ));
+    let monitor = slot.spawn_monitor();
+    Ok((
+        RunningApp {
+            name: spec.name.clone(),
+            slot,
+            tasks: vec![opened.server, jobs, monitor],
+        },
+        front,
+    ))
+}
+
+/// A policy for tests and benches: short timers.
+#[must_use]
+pub fn quick_policy(idle_stop: Option<Duration>) -> Policy {
+    Policy {
+        idle_stop,
+        start_timeout: Duration::from_secs(15),
+        ping_every: Duration::from_millis(200),
+        ping_timeout: Duration::from_millis(300),
+        misses: 2,
+        stop_grace: Duration::from_millis(500),
+    }
+}

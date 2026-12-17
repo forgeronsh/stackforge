@@ -1,7 +1,7 @@
 [package]
 name = "sf-supervisor"
 version = "0.0.0"
-description = "Runs the app's code, one process per app: the project's JavaScript runtime in the Local Runtime."
+description = "Runs the apps' code, one process per app: started on demand, stopped once idle, killed by the watchdog."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

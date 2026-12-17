@@ -116,6 +116,15 @@ impl AppProcess {
         self.child.id()
     }
 
+    /// The exit status as text when the process has exited by itself, `None` while it runs.
+    pub fn exited(&mut self) -> Option<String> {
+        match self.child.try_wait() {
+            Ok(Some(status)) => Some(status.to_string()),
+            Ok(None) => None,
+            Err(error) => Some(error.to_string()),
+        }
+    }
+
     /// Waits until the app accepts connections on `socket`, or exits, or `timeout` passes.
     ///
     /// # Errors
@@ -161,6 +170,38 @@ impl AppProcess {
     }
 }
 
+/// The path the launcher answers itself, before the app's code: the watchdog's probe. A blocked
+/// event loop leaves it unanswered.
+pub const PING_PATH: &str = "/__stackforge/ping";
+
+/// Asks the launcher on `socket` whether its event loop still turns: `true` when it answers
+/// `200` within `timeout`.
+pub async fn ping(socket: &Path, timeout: Duration) -> bool {
+    tokio::time::timeout(timeout, ping_once(socket))
+        .await
+        .unwrap_or(false)
+}
+
+#[cfg(unix)]
+async fn ping_once(socket: &Path) -> bool {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let Ok(mut stream) = tokio::net::UnixStream::connect(socket).await else {
+        return false;
+    };
+    let request =
+        format!("GET {PING_PATH} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    if stream.write_all(request.as_bytes()).await.is_err() {
+        return false;
+    }
+    let mut head = [0_u8; 12];
+    stream.read_exact(&mut head).await.is_ok() && head.ends_with(b" 200")
+}
+
+#[cfg(not(unix))]
+async fn ping_once(_socket: &Path) -> bool {
+    false
+}
+
 #[cfg(unix)]
 async fn connect(socket: &Path) -> bool {
     tokio::net::UnixStream::connect(socket).await.is_ok()
@@ -170,3 +211,5 @@ async fn connect(socket: &Path) -> bool {
 async fn connect(_socket: &Path) -> bool {
     false
 }
+
+pub mod slot;

@@ -64,8 +64,14 @@
     "packages/conformance": {
       "name": "@stackforge/conformance",
       "version": "0.0.0",
+      "dependencies": {
+        "@stackforge/contracts": "workspace:*",
+        "zod": "4.6.7",
+      },
       "devDependencies": {
+        "@stackforge/testing": "workspace:*",
         "@stackforge/tsconfig": "workspace:*",
+        "@types/node": "24.19.2",
       },
     },
     "packages/contracts": {
