@@ -24,8 +24,8 @@ export { APP_COOKIE, ORG_COOKIE, type PlatformMail } from "./http.ts";
 
 export interface Door extends SignInDoor {
   appHost(name: string): DurableObjectStub<AppHostObject>;
-  /** The code of an installed app. */
-  code(org: string, app: string): AppCode | Promise<AppCode>;
+  /** The code of an installed app: the bundle `digest` names, `null` before any install. */
+  code(org: string, app: string, digest: string | null): AppCode | Promise<AppCode>;
   capability(props: CapabilityProps): unknown;
 }
 
@@ -110,7 +110,7 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
     host: door.appHost(hostName),
     hostName,
     capability: door.capability,
-    code: await door.code(address.org, installed.app),
+    code: await door.code(address.org, installed.app, installed.digest),
     person: resolved.person,
   });
 }

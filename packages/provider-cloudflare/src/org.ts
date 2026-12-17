@@ -8,6 +8,21 @@
  * (C10): this object only starts the session once it is proven.
  */
 import { DurableObject } from "cloudflare:workers";
+import type { TrustRoot } from "@stackforge/contracts/trust";
+import {
+  InstallError,
+  Installer,
+  emptyInstallState,
+  sealedBuildRule,
+  type HistoryEntry,
+  type InstallRuntime,
+  type InstallState,
+  type Outcome,
+  type Release,
+  type Update,
+} from "@stackforge/host-core/install";
+
+import type { AppHostObject, HostBindings, RestorePoint } from "./hosts.ts";
 import {
   ALGORITHMS,
   fromBase64Url,
@@ -64,6 +79,11 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sf_passkey (id TEXT PRIMARY KEY, person TEXT NOT NULL,
     alg INTEGER NOT NULL, jwk TEXT NOT NULL, counter INTEGER NOT NULL, created INTEGER NOT NULL,
     used INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS sf_org_config (k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sf_install (app TEXT PRIMARY KEY, state TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sf_install_history (seq INTEGER PRIMARY KEY, app TEXT NOT NULL,
+    entry TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sf_app_code (app TEXT PRIMARY KEY, digest TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_challenge (challenge TEXT PRIMARY KEY, purpose TEXT NOT NULL,
     session TEXT, expires INTEGER NOT NULL)`,
 ];
@@ -123,12 +143,36 @@ export type Resolution = { ok: true; person: ResolvedPerson } | { ok: false; rea
 export interface InstalledApp {
   app: string;
   slug: string;
+  /** The bundle that serves (`sha256:` of its bundle.json); `null` before any install. */
+  digest: string | null;
 }
+
+/** What the Organization trusts, and who it is: set by Forgeron Cloud's control plane. */
+export interface OrganizationConfig {
+  /** Its handle: `moreau` serves `<app>.moreau.<domain>`. */
+  handle: string;
+  root: TrustRoot;
+  /** Revoked things as `<kind>:<subject>`. */
+  revoked?: string[];
+  developerMode?: boolean;
+}
+
+/** How an install request ended. */
+export type InstallResult =
+  | {
+      ok: true;
+      app: string;
+      outcome: "live" | "waiting-approval" | "already-live" | "skipped";
+      version?: string;
+      migrated?: string[];
+      added?: string[];
+    }
+  | { ok: false; code: string; message: string; details: string[] };
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
-export class OrgHostObject extends DurableObject {
-  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+export class OrgHostObject extends DurableObject<HostBindings> {
+  constructor(ctx: DurableObjectState, env: HostBindings) {
     super(ctx, env);
     for (const statement of SCHEMA) ctx.storage.sql.exec(statement);
   }
@@ -207,8 +251,18 @@ export class OrgHostObject extends DurableObject {
 
   /** The app at an address of the Organization (`<slug>.<org>.<domain>`). */
   appAt(slug: string): InstalledApp | null {
-    const row = this.#rows("SELECT app, slug FROM sf_app WHERE slug = ?", slug)[0];
-    return row ? { app: String(row[0]), slug: String(row[1]) } : null;
+    const row = this.#rows(
+      `SELECT a.app, a.slug, c.digest FROM sf_app a LEFT JOIN sf_app_code c ON c.app = a.app
+       WHERE a.slug = ?`,
+      slug,
+    )[0];
+    return row
+      ? {
+          app: String(row[0]),
+          slug: String(row[1]),
+          digest: row[2] === null ? null : String(row[2]),
+        }
+      : null;
   }
 
   /** What a subject is given in an app; `null` takes it away. */
@@ -395,6 +449,205 @@ export class OrgHostObject extends DurableObject {
         assurance: org.s.assurance,
       },
     };
+  }
+
+  // --- installing versions (C7): the same rules as sf-install ---
+
+  /** Who the Organization is and what it trusts. */
+  configureOrganization(config: OrganizationConfig): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_org_config (k, v) VALUES ('organization', ?)",
+      JSON.stringify(config),
+    );
+  }
+
+  #organization(): OrganizationConfig {
+    const row = this.#rows("SELECT v FROM sf_org_config WHERE k = 'organization'")[0];
+    if (!row) throw new InstallError("SF7009", "This Organization is not set up yet.");
+    return JSON.parse(String(row[0])) as OrganizationConfig;
+  }
+
+  /**
+   * Runs an install step on one app's state, one at a time: the state and its history are
+   * written together, and only when the step ends (a refusal changes nothing but the history).
+   */
+  async #installing(
+    app: string,
+    step: (installer: Installer, now: string) => Promise<Outcome | void>,
+  ): Promise<InstallResult> {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      let org: OrganizationConfig;
+      try {
+        org = this.#organization();
+      } catch (error) {
+        if (error instanceof InstallError)
+          return {
+            ok: false,
+            code: error.code,
+            message: "This Organization is not set up yet.",
+            details: [],
+          };
+        throw error;
+      }
+      const row = this.#rows("SELECT state FROM sf_install WHERE app = ?", app)[0];
+      const state = row ? (JSON.parse(String(row[0])) as InstallState) : emptyInstallState();
+      const builders = org.root.authorities.filter((a) => a.role === "release-ca").map((a) => a.id);
+      const installer = new Installer(
+        state,
+        this.#runtime(org.handle, app),
+        sealedBuildRule(builders),
+      );
+      const now = new Date(Date.now()).toISOString().replace(/\.\d{3}Z$/, "Z");
+      let outcome: Outcome | void;
+      try {
+        outcome = await step(installer, now);
+      } catch (error) {
+        this.#history(app, installer.history);
+        if (error instanceof InstallError)
+          return {
+            ok: false,
+            code: error.code,
+            message: error.message.replace(/^SF\d{4}: /, ""),
+            details: error.details,
+          };
+        throw error;
+      }
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO sf_install (app, state) VALUES (?, ?)",
+        app,
+        JSON.stringify(installer.state),
+      );
+      this.#history(app, installer.history);
+      const live = installer.state.current;
+      if (live) {
+        this.ctx.storage.sql.exec(
+          "INSERT OR REPLACE INTO sf_app_code (app, digest) VALUES (?, ?)",
+          app,
+          live.digest,
+        );
+        // Grants are made at the first install and kept after; the levels follow the version.
+        this.installApp(
+          app,
+          live.access,
+          this.#rows("SELECT slug FROM sf_app WHERE app = ?", app)[0]?.[0] as string | undefined,
+        );
+      }
+      const result: InstallResult = { ok: true, app, outcome: outcome ? outcome.kind : "live" };
+      if (outcome?.kind === "live")
+        Object.assign(result, { version: outcome.release.version, migrated: outcome.migrated });
+      if (outcome?.kind === "waiting-approval")
+        Object.assign(result, { version: outcome.release.version, added: outcome.added });
+      return result;
+    });
+  }
+
+  #history(app: string, entries: HistoryEntry[]): void {
+    for (const entry of entries)
+      this.ctx.storage.sql.exec(
+        "INSERT INTO sf_install_history (app, entry) VALUES (?, ?)",
+        app,
+        JSON.stringify(entry),
+      );
+  }
+
+  /** The App Host of one app, as the installer drives it. */
+  #runtime(org: string, app: string): InstallRuntime {
+    const host = (): DurableObjectStub<AppHostObject> =>
+      this.env.SF_APP_HOST.get(this.env.SF_APP_HOST.idFromName(`${org}/${app}`));
+    const databases = (release: Release) =>
+      release.resources.filter((r) => r.kind === "database").map((r) => r.name);
+    return {
+      // An app has one database at most, named `main` (C2).
+      restorePoint: async () => host().restorePoint(["main"]),
+      restore: async (point) => host().restore(point as Record<string, RestorePoint>),
+      serve: async (release) => {
+        const sqls = release.migrations.map((m) => m.sql);
+        const migrated = await host().configure({
+          setup: {
+            app: { id: release.appId, version: release.version },
+            hostVersion: "forgeron-cloud",
+            resources: release.resources.map((r) =>
+              r.kind === "database" ? { ...r, migrations: sqls } : r,
+            ),
+            agreements: [],
+            grants: Object.keys(release.permissions),
+            integrity: "official",
+          },
+          migrations: Object.fromEntries(databases(release).map((name) => [name, sqls])),
+          name: `${org}/${app}`,
+          crons: release.crons,
+        });
+        const ran = Math.max(0, ...Object.values(migrated));
+        return ran === 0 ? [] : release.migrations.slice(-ran).map((m) => m.name);
+      },
+    };
+  }
+
+  /**
+   * Receives a sealed bundle (its files, as the control plane fetched them by digest) with what
+   * its install package says, and installs it or keeps it waiting for an admin.
+   */
+  async install(
+    files: Record<string, Uint8Array<ArrayBuffer>>,
+    update: Update = {},
+  ): Promise<InstallResult> {
+    const map = new Map(Object.entries(files));
+    let app: string;
+    try {
+      const manifest = JSON.parse(new TextDecoder().decode(map.get("manifest.json"))) as {
+        app?: { id?: unknown };
+      };
+      app = String(manifest.app?.id ?? "");
+    } catch {
+      app = "";
+    }
+    if (!/^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(app))
+      return { ok: false, code: "SF6003", message: "manifest.json has no app.id.", details: [] };
+    const policy = () => {
+      const org = this.#organization();
+      return {
+        root: org.root,
+        revoked: new Set(org.revoked ?? []),
+        organization: org.handle,
+        developerMode: org.developerMode ?? false,
+      };
+    };
+    return this.#installing(app, (installer, now) => installer.receive(map, update, policy(), now));
+  }
+
+  /** An admin approves the version of `app` waiting for more access. */
+  approveInstall(app: string, by: string): Promise<InstallResult> {
+    return this.#installing(app, (installer, now) => installer.approve(by, now));
+  }
+
+  /** An admin refuses the version of `app` waiting for more access. */
+  declineInstall(app: string, by: string): Promise<InstallResult> {
+    return this.#installing(app, async (installer, now) => {
+      installer.decline(by, now);
+      return { kind: "skipped" };
+    });
+  }
+
+  /** Goes back to a kept version of `app` (C7 `rollback-request`). */
+  rollbackInstall(
+    app: string,
+    to: string,
+    restore: "code-only" | "before-migration" = "code-only",
+  ): Promise<InstallResult> {
+    return this.#installing(app, (installer, now) => installer.rollback(to, restore, now));
+  }
+
+  /** The versions of `app` this Organization keeps, and the one waiting. */
+  installState(app: string): InstallState | null {
+    const row = this.#rows("SELECT state FROM sf_install WHERE app = ?", app)[0];
+    return row ? (JSON.parse(String(row[0])) as InstallState) : null;
+  }
+
+  /** What happened to `app`'s versions, oldest first. */
+  installHistory(app: string): HistoryEntry[] {
+    return this.#rows("SELECT entry FROM sf_install_history WHERE app = ? ORDER BY seq", app).map(
+      (r) => JSON.parse(String(r[0])) as HistoryEntry,
+    );
   }
 
   // --- signing in (C10): a code by mail, a passkey ---
