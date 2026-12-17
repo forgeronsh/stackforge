@@ -6,9 +6,10 @@ not only software ones. It grows module by module; this is what exists today.
 | Module | What it holds |
 | --- | --- |
 | `teams` | teams and their members, the workflow statuses of each team (seven families: triage, backlog, unstarted, started, completed, canceled, duplicate), labels and label groups, settings (triage, cycles, estimates, auto close and archive) |
+| `issues` | issues with keys like OPS-142 (a key is taken once; an old key still opens the issue after a move or a new team key), sub-issues, blocks/related/duplicate links, comments with replies and mentions, history, manual order, selection changes, archive and trash |
 
-Coming next: issues (keys like OPS-142, sub-issues, relations, comments, history), triage and the
-inbox, cycles, projects and initiatives, views, SLAs and recurring issues.
+Coming next: triage and the inbox, cycles, projects and initiatives, views, SLAs and recurring
+issues.
 
 Profiles: Viewer (read), Member (read, write, delete; the default), Admin (all, and creates
 teams). A team's lead and the admins manage its workflow and settings; a private team is seen by
@@ -22,4 +23,6 @@ Every declaration has its test next to it, on `testApp` (`test-app.ts` mounts th
 ```sh
 curl -X POST localhost:4400/api/teams.create -d '{"key":"OPS","name":"Operations"}'
 curl 'localhost:4400/api/teams.get?input={"team":"OPS"}'
+curl -X POST localhost:4400/api/issues.create -d '{"teamId":"<id>","title":"Printer jams","priority":1}'
+curl 'localhost:4400/api/issues.get?input={"issue":"OPS-1"}'
 ```

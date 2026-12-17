@@ -2,6 +2,33 @@
 import { testApp } from "@stackforge/sdk/testing";
 
 import tasksApp from "./app.ts";
+import { teamsApi } from "./modules/teams/index.ts";
+import { archiveIssue } from "./modules/issues/actions/archive-issue.action.ts";
+import { bulkUpdateIssues } from "./modules/issues/actions/bulk-update-issues.action.ts";
+import { commentIssue } from "./modules/issues/actions/comment-issue.action.ts";
+import { createIssue } from "./modules/issues/actions/create-issue.action.ts";
+import { editComment } from "./modules/issues/actions/edit-comment.action.ts";
+import { markDuplicate } from "./modules/issues/actions/mark-duplicate.action.ts";
+import { moveIssue } from "./modules/issues/actions/move-issue.action.ts";
+import { relateIssues } from "./modules/issues/actions/relate-issues.action.ts";
+import { reorderIssue } from "./modules/issues/actions/reorder-issue.action.ts";
+import { subscribeIssue } from "./modules/issues/actions/subscribe-issue.action.ts";
+import { trashIssue } from "./modules/issues/actions/trash-issue.action.ts";
+import { updateIssue } from "./modules/issues/actions/update-issue.action.ts";
+import { comments } from "./modules/issues/data/tables/comments.table.ts";
+import { history } from "./modules/issues/data/tables/history.table.ts";
+import { identifiers } from "./modules/issues/data/tables/identifiers.table.ts";
+import { relations } from "./modules/issues/data/tables/relations.table.ts";
+import { issues } from "./modules/issues/data/tables/issues.table.ts";
+import { issueCommented } from "./modules/issues/events/issue-commented.event.ts";
+import { issueCreated } from "./modules/issues/events/issue-created.event.ts";
+import { issueUpdated } from "./modules/issues/events/issue-updated.event.ts";
+import { rekeyTeamIssues } from "./modules/issues/handlers/rekey-team-issues.handler.ts";
+import { commentPolicy } from "./modules/issues/policies/comment.policy.ts";
+import { getIssue } from "./modules/issues/queries/get-issue.query.ts";
+import { issueActivity } from "./modules/issues/queries/issue-activity.query.ts";
+import { listIssues } from "./modules/issues/queries/list-issues.query.ts";
+import { tracker } from "./modules/issues/services/tracker.service.ts";
 import { addLabel } from "./modules/teams/actions/add-label.action.ts";
 import { addStatus } from "./modules/teams/actions/add-status.action.ts";
 import { archiveTeam } from "./modules/teams/actions/archive-team.action.ts";
@@ -16,28 +43,57 @@ import { labels } from "./modules/teams/data/tables/labels.table.ts";
 import { statuses } from "./modules/teams/data/tables/statuses.table.ts";
 import { teams } from "./modules/teams/data/tables/teams.table.ts";
 import { teamCreated } from "./modules/teams/events/team-created.event.ts";
+import { teamKeyChanged } from "./modules/teams/events/team-key-changed.event.ts";
 import { teamPolicy } from "./modules/teams/policies/team.policy.ts";
 import { getTeam } from "./modules/teams/queries/get-team.query.ts";
 import { listTeams } from "./modules/teams/queries/list-teams.query.ts";
 
 const definitions = [
-  teams,
-  statuses,
+  teamsApi,
   labels,
+  statuses,
+  teams,
   teamPolicy,
   teamCreated,
-  createTeam,
-  updateTeam,
+  teamKeyChanged,
+  addLabel,
+  addStatus,
   archiveTeam,
+  createTeam,
+  editLabel,
+  editStatus,
   joinTeam,
   leaveTeam,
-  addStatus,
-  editStatus,
   moveStatus,
-  addLabel,
-  editLabel,
+  updateTeam,
   getTeam,
   listTeams,
+  comments,
+  history,
+  identifiers,
+  relations,
+  issues,
+  commentPolicy,
+  issueCommented,
+  issueCreated,
+  issueUpdated,
+  tracker,
+  rekeyTeamIssues,
+  archiveIssue,
+  bulkUpdateIssues,
+  commentIssue,
+  createIssue,
+  editComment,
+  markDuplicate,
+  moveIssue,
+  relateIssues,
+  reorderIssue,
+  subscribeIssue,
+  trashIssue,
+  updateIssue,
+  getIssue,
+  issueActivity,
+  listIssues,
 ];
 
 /** Ada is an admin (she sets teams up); `.as({ profile, id })` switches person. */
@@ -49,4 +105,16 @@ export async function withTeam() {
   const app = mount();
   const team = await app.run(createTeam, { key: "OPS", name: "Operations" });
   return { app, team };
+}
+
+/** The team OPS with three issues, OPS-1 to OPS-3, in that order. */
+export async function withIssues() {
+  const { app, team } = await withTeam();
+  const make = (title: string) => app.run(createIssue, { teamId: team.id, title });
+  const [one, two, three] = [
+    await make("Printer jams"),
+    await make("Order boxes"),
+    await make("Gate 2"),
+  ];
+  return { app, team, one: one!, two: two!, three: three! };
 }
