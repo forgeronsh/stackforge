@@ -24,8 +24,8 @@
     },
     {
       "path": "manifest.json",
-      "size": 5066,
-      "digest": "sha256:b97355d34fb0817e919d4dae878f1d87e64fc710f27c090b2174cd19ecf0057b"
+      "size": 5087,
+      "digest": "sha256:c788114a105c050d2150501c0ed8653095397f1a208eddb86cf71b6d42504a76"
     },
     {
       "path": "worker/app.js",

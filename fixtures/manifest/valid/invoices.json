@@ -82,6 +82,7 @@
   "messages": {},
   "resources": {
     "database": {},
+    "schedules": {},
     "secrets": {},
     "personSecrets": {},
     "realtime": {}

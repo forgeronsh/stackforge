@@ -34,8 +34,8 @@
     },
     {
       "path": "manifest.json",
-      "size": 9058,
-      "digest": "sha256:93054a171882e84f56945b6005ff2e596d20cbb5cc02b3c9e7b2f8adaee71246"
+      "size": 9186,
+      "digest": "sha256:1af24aa9fc9b0262c1079448e80d8b7bcee1b7f368260dac788eaefb6d38b6cf"
     },
     {
       "path": "migrations/20261201090000_contacts.sql",

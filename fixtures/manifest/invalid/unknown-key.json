@@ -216,6 +216,11 @@
       ]
     },
     "queue": {},
+    "schedules": {
+      "deal-followup": {
+        "why": "Reminds the owner of a deal at the time they picked"
+      }
+    },
     "secrets": {
       "PAPPERS_API_KEY": {
         "why": "Company details from the SIREN"

@@ -126,6 +126,7 @@
     "database": {
       "why": "The notes themselves"
     },
+    "schedules": {},
     "secrets": {},
     "personSecrets": {},
     "realtime": {

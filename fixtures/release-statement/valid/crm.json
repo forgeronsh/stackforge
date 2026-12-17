@@ -4,7 +4,7 @@
     {
       "name": "bundle.json",
       "digest": {
-        "sha256": "5ad2641f135fc762f7b38177ec432bf57b01359e774f948f7af8b4c2df702d57"
+        "sha256": "0124a75b1b59c2782e7b7f8791584746ae1a56810a2f5582eb0a7e7d06ff6910"
       }
     }
   ],
@@ -25,7 +25,7 @@
       "via": "ci"
     },
     "manifest": {
-      "digest": "sha256:93054a171882e84f56945b6005ff2e596d20cbb5cc02b3c9e7b2f8adaee71246",
+      "digest": "sha256:1af24aa9fc9b0262c1079448e80d8b7bcee1b7f368260dac788eaefb6d38b6cf",
       "permissions": "sha256:b45bcc6e3af98cd9be664fd9003f4f66334858b79ed83175c51c8352c0ea3848"
     },
     "grants": []

@@ -211,6 +211,11 @@ export const ResourcesSchema = z
       })
       .optional(),
     queue: z.strictObject(Why).optional(),
+    /**
+     * Named timers the app sets itself (`schedule.at` on "reminders"). Fixed crons are `jobs`.
+     * The host refuses a timer whose name is not declared.
+     */
+    schedules: z.record(NameSchema, z.strictObject(Why)),
     /** Secrets the workspace admin sets for the app, by name. */
     secrets: z.record(SecretNameSchema, z.strictObject(Why)),
     /** Secrets each person gives the app (their own API key). */
