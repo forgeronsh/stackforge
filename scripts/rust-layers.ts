@@ -20,6 +20,7 @@ export const LAYERS: Readonly<Record<string, Layer>> = {
   "sf-analyze": "cli-intention",
   "sf-worker": "cli-intention",
   "sf-host": "host-intention",
+  "sf-members": "host-intention",
   "sf-jobs": "host-intention",
   "sf-supervisor": "host-intention",
   "sf-front": "host-intention",
