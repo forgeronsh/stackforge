@@ -91,7 +91,9 @@ const worker :Workerd.Worker = (
   );
   const require = createRequire(import.meta.url);
   const binary = (require("workerd") as { default: string }).default;
-  const child: ChildProcess = spawn(binary, ["serve", join(dir, "config.capnp")], {
+  // Worker Loaders (Dynamic Workers) are still experimental in workerd.
+  const flags = (options.loaders ?? []).length > 0 ? ["--experimental"] : [];
+  const child: ChildProcess = spawn(binary, ["serve", ...flags, join(dir, "config.capnp")], {
     stdio: ["ignore", "inherit", "inherit"],
   });
   const url = `http://127.0.0.1:${port}`;

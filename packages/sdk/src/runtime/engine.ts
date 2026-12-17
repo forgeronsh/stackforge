@@ -23,6 +23,11 @@ export interface Caller {
   person: { kind: Person["kind"]; id: string; levels: readonly string[] };
   requestId: string;
   ticket?: string;
+  /**
+   * The host of this request only. On Forgeron Cloud the platform hands the app a capability per
+   * request, which carries the ticket itself; elsewhere the engine's own transport serves all.
+   */
+  transport?: HostTransport;
 }
 
 export interface LogEntry {
@@ -195,7 +200,11 @@ export class Engine {
   }
 
   #scope(caller: Caller, mode: "batch" | "forbid", emits?: readonly string[]): Scope {
-    const session = new HostSession(this.#options.transport, caller.requestId, caller.ticket);
+    const session = new HostSession(
+      caller.transport ?? this.#options.transport,
+      caller.requestId,
+      caller.ticket,
+    );
     return {
       caller,
       session,
