@@ -2,6 +2,7 @@ import { definitionOf, type Branded } from "./definition.ts";
 import { StackforgeError, isStackforgeError } from "./errors.ts";
 import { Engine, describe, type Caller, type Delivery, type Sinks } from "./runtime/engine.ts";
 import { httpTransport, type HostTransport } from "./runtime/host.ts";
+import { MCP_PATH, mcpEndpoint, offersMcp } from "./runtime/mcp.ts";
 
 export type { HostCallInput, HostTransport } from "./runtime/host.ts";
 import type { Source } from "./runtime/registry.ts";
@@ -15,6 +16,8 @@ import type { Source } from "./runtime/registry.ts";
  * - GET /api/<module.verb>?input=<json>: a query.
  *   Reply: { ok: true, result } or { ok: false, error: { code, message, ... } }, with the HTTP
  *   status of the code.
+ * - POST /mcp: the actions and queries offered over MCP, as tools (runtime/mcp.ts), when app.ts
+ *   lists the interface "mcp". Same actor, access and engine as the API.
  * - POST /__stackforge/host/schedule and /queue: callbacks of the host (contract C4).
  *
  * The front door sets x-stackforge-request-id, x-stackforge-ticket and x-stackforge-actor
@@ -77,7 +80,9 @@ function actorOf(request: Request, levels: string[], dev: boolean): Caller["pers
 
 export function createWorker(options: WorkerOptions) {
   const outbox: Delivery[] = [];
+  const sinks = consoleSinks(outbox);
   let engine: Engine | undefined;
+  let mcp: ReturnType<typeof mcpEndpoint> | undefined;
   const engineFor = (env: WorkerEnv) => {
     if (engine !== undefined) return engine;
     const transport = options.connect?.(env) ?? (env.host ? httpTransport(env.host) : undefined);
@@ -87,7 +92,7 @@ export function createWorker(options: WorkerOptions) {
         "No host: env.host is missing and no `connect` was given.",
       );
     }
-    engine = new Engine({ sources: options.definitions, transport, sinks: consoleSinks(outbox) });
+    engine = new Engine({ sources: options.definitions, transport, sinks });
     return engine;
   };
 
@@ -99,14 +104,39 @@ export function createWorker(options: WorkerOptions) {
       const dev = env.dev === true;
       try {
         const app = engineFor(env);
-        const caller = (): Caller => {
-          const ticket = request.headers.get("x-stackforge-ticket");
+        const callerOf = (from: Request): Caller => {
+          const ticket = from.headers.get("x-stackforge-ticket");
           return {
-            person: actorOf(request, app.registry.levels, dev),
-            requestId: request.headers.get("x-stackforge-request-id") ?? crypto.randomUUID(),
+            person: actorOf(from, app.registry.levels, dev),
+            requestId: from.headers.get("x-stackforge-request-id") ?? crypto.randomUUID(),
             ...(ticket === null ? {} : { ticket }),
           };
         };
+        const caller = () => callerOf(request);
+
+        if (url.pathname === MCP_PATH) {
+          if (!offersMcp(app)) {
+            throw new StackforgeError(
+              "NOT_FOUND",
+              'This app does not offer MCP: add "mcp" to the interfaces of app.ts.',
+            );
+          }
+          mcp ??= mcpEndpoint({
+            engine: app,
+            caller: callerOf,
+            audit: ({ tool, caller: who, outcome }) =>
+              sinks.trust({
+                at: app.now().toISOString(),
+                op: "mcp.call",
+                decision: outcome === "denied" ? "deny" : "allow",
+                reason: outcome === "denied" ? `tool ${tool} refused` : `tool ${tool} ${outcome}`,
+                permission: "mcp.expose",
+                actor: { kind: who.person.kind, id: who.person.id },
+                request_id: who.requestId,
+              }),
+          });
+          return await mcp.fetch(request);
+        }
 
         if (url.pathname.startsWith("/api/")) {
           const name = decodeURIComponent(url.pathname.slice("/api/".length));
