@@ -2,7 +2,7 @@
 import { testApp } from "@stackforge/sdk/testing";
 
 import tasksApp from "./app.ts";
-import { createIssue } from "./modules/issues/actions/create-issue.action.ts";
+import { planningApi } from "./modules/planning/index.ts";
 import { teamsApi } from "./modules/teams/index.ts";
 import { archiveNotifications } from "./modules/inbox/actions/archive-notifications.action.ts";
 import { markRead } from "./modules/inbox/actions/mark-read.action.ts";
@@ -17,6 +17,7 @@ import { acceptIssue } from "./modules/issues/actions/accept-issue.action.ts";
 import { archiveIssue } from "./modules/issues/actions/archive-issue.action.ts";
 import { bulkUpdateIssues } from "./modules/issues/actions/bulk-update-issues.action.ts";
 import { commentIssue } from "./modules/issues/actions/comment-issue.action.ts";
+import { createIssue } from "./modules/issues/actions/create-issue.action.ts";
 import { declineIssue } from "./modules/issues/actions/decline-issue.action.ts";
 import { editComment } from "./modules/issues/actions/edit-comment.action.ts";
 import { markDuplicate } from "./modules/issues/actions/mark-duplicate.action.ts";
@@ -32,16 +33,43 @@ import { history } from "./modules/issues/data/tables/history.table.ts";
 import { identifiers } from "./modules/issues/data/tables/identifiers.table.ts";
 import { issues } from "./modules/issues/data/tables/issues.table.ts";
 import { relations } from "./modules/issues/data/tables/relations.table.ts";
+import { snapshots } from "./modules/issues/data/tables/snapshots.table.ts";
 import { issueCommented } from "./modules/issues/events/issue-commented.event.ts";
 import { issueCreated } from "./modules/issues/events/issue-created.event.ts";
 import { issueUpdated } from "./modules/issues/events/issue-updated.event.ts";
+import { clearMilestone } from "./modules/issues/handlers/clear-milestone.handler.ts";
 import { rekeyTeamIssues } from "./modules/issues/handlers/rekey-team-issues.handler.ts";
+import { rollOverCycle } from "./modules/issues/handlers/roll-over-cycle.handler.ts";
+import { snapshotCycles } from "./modules/issues/jobs/snapshot-cycles.job.ts";
 import { commentPolicy } from "./modules/issues/policies/comment.policy.ts";
+import { cycleProgress } from "./modules/issues/queries/cycle-progress.query.ts";
 import { getIssue } from "./modules/issues/queries/get-issue.query.ts";
 import { issueActivity } from "./modules/issues/queries/issue-activity.query.ts";
 import { listIssues } from "./modules/issues/queries/list-issues.query.ts";
+import { projectProgress } from "./modules/issues/queries/project-progress.query.ts";
 import { triageQueue } from "./modules/issues/queries/triage-queue.query.ts";
 import { tracker } from "./modules/issues/services/tracker.service.ts";
+import { addMilestone } from "./modules/planning/actions/add-milestone.action.ts";
+import { createProject } from "./modules/planning/actions/create-project.action.ts";
+import { editMilestone } from "./modules/planning/actions/edit-milestone.action.ts";
+import { postUpdate } from "./modules/planning/actions/post-update.action.ts";
+import { saveInitiative } from "./modules/planning/actions/save-initiative.action.ts";
+import { scheduleCycles } from "./modules/planning/actions/schedule-cycles.action.ts";
+import { updateCycle } from "./modules/planning/actions/update-cycle.action.ts";
+import { updateProject } from "./modules/planning/actions/update-project.action.ts";
+import { cycles } from "./modules/planning/data/tables/cycles.table.ts";
+import { initiatives } from "./modules/planning/data/tables/initiatives.table.ts";
+import { milestones } from "./modules/planning/data/tables/milestones.table.ts";
+import { projects } from "./modules/planning/data/tables/projects.table.ts";
+import { updates } from "./modules/planning/data/tables/updates.table.ts";
+import { cycleCompleted } from "./modules/planning/events/cycle-completed.event.ts";
+import { milestoneDeleted } from "./modules/planning/events/milestone-deleted.event.ts";
+import { rollCycles } from "./modules/planning/jobs/roll-cycles.job.ts";
+import { getProject } from "./modules/planning/queries/get-project.query.ts";
+import { listCycles } from "./modules/planning/queries/list-cycles.query.ts";
+import { listInitiatives } from "./modules/planning/queries/list-initiatives.query.ts";
+import { listProjects } from "./modules/planning/queries/list-projects.query.ts";
+import { calendar } from "./modules/planning/services/calendar.service.ts";
 import { addLabel } from "./modules/teams/actions/add-label.action.ts";
 import { addStatus } from "./modules/teams/actions/add-status.action.ts";
 import { archiveTeam } from "./modules/teams/actions/archive-team.action.ts";
@@ -63,6 +91,7 @@ import { listTeams } from "./modules/teams/queries/list-teams.query.ts";
 
 const definitions = [
   teamsApi,
+  planningApi,
   labels,
   statuses,
   teams,
@@ -81,17 +110,42 @@ const definitions = [
   updateTeam,
   getTeam,
   listTeams,
+  cycles,
+  initiatives,
+  milestones,
+  projects,
+  updates,
+  cycleCompleted,
+  milestoneDeleted,
+  calendar,
+  rollCycles,
+  addMilestone,
+  createProject,
+  editMilestone,
+  postUpdate,
+  saveInitiative,
+  scheduleCycles,
+  updateCycle,
+  updateProject,
+  getProject,
+  listCycles,
+  listInitiatives,
+  listProjects,
   comments,
   history,
   identifiers,
   issues,
   relations,
+  snapshots,
   commentPolicy,
   issueCommented,
   issueCreated,
   issueUpdated,
   tracker,
+  clearMilestone,
   rekeyTeamIssues,
+  rollOverCycle,
+  snapshotCycles,
   acceptIssue,
   archiveIssue,
   bulkUpdateIssues,
@@ -107,9 +161,11 @@ const definitions = [
   subscribeIssue,
   trashIssue,
   updateIssue,
+  cycleProgress,
   getIssue,
   issueActivity,
   listIssues,
+  projectProgress,
   triageQueue,
   notifications,
   deliver,

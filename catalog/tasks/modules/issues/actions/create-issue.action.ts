@@ -6,7 +6,7 @@ export const createIssue = action(
   {
     name: "issues.create",
     description:
-      "File an issue in a team. It takes the next key of the team (OPS-143) and the team's default status, or Triage when triage: true (requests from outside the team). Give a statusId, assignee, priority (1 urgent to 4 low), labels, estimate, due date or a parent to make it a sub-issue.",
+      "File an issue in a team. It takes the next key of the team (OPS-143) and the team's default status, or Triage when triage: true (requests from outside the team). Give a statusId, assignee, priority (1 urgent to 4 low), labels, estimate, due date, project, milestone, cycle, or a parent to make it a sub-issue.",
     access: "write",
     input: IssueFields.partial()
       .required({ title: true })
@@ -32,6 +32,7 @@ export const createIssue = action(
           : await tracker.teams().status(team.defaultStatusId);
     await tracker.checkLabels(team, fields.labelIds ?? []);
     tracker.checkEstimate(team, fields.estimate ?? null);
+    await tracker.checkPlan(team, fields, { projectId: null });
     const id = ids.next("is");
     const parentId = await tracker.checkParent(id, fields.parentId ?? null);
     const { number, key } = await tracker.takeKey(team, id);
@@ -45,9 +46,9 @@ export const createIssue = action(
       labelIds: [...new Set(fields.labelIds ?? [])],
       dueDate: fields.dueDate ?? null,
       parentId,
-      projectId: null,
-      milestoneId: null,
-      cycleId: null,
+      projectId: fields.projectId ?? null,
+      milestoneId: fields.milestoneId ?? null,
+      cycleId: fields.cycleId ?? null,
       links: fields.links ?? [],
       id,
       teamId,
@@ -69,7 +70,9 @@ export const createIssue = action(
       archivedAt: null,
       trashedAt: null,
     });
-    const issue = await issues.insert(Issue.setStatus(draft, status, clock.now()));
+    const issue = await issues.insert(
+      await tracker.autoCycle(team, Issue.setStatus(draft, status, clock.now())),
+    );
     await tracker.record(issue.id, "created");
     events.emit("issue.created", {
       issueId: issue.id,

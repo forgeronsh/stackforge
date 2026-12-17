@@ -112,7 +112,9 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 export const Issue = entity("Issue", IssueSchema, {
   edit(issue, changes: IssueChanges): IssueRow {
     if (issue.trashedAt) throw domainError("CONFLICT", "Restore the issue before changing it.");
-    const next = make({ ...issue, ...changes });
+    // A key left undefined keeps the current value.
+    const given = Object.fromEntries(Object.entries(changes).filter(([, v]) => v !== undefined));
+    const next = make({ ...issue, ...given });
     if (next.parentId === next.id) throw domainError("CONFLICT", "An issue is not its own parent.");
     if (next.dueDate !== null && next.sla !== null && changes.dueDate) {
       // A due date replaces the SLA, as in Linear.
