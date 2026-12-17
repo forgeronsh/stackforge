@@ -148,6 +148,10 @@ pub struct Update {
     /// The destructive migrations the developer confirmed.
     pub confirmed: Vec<String>,
     pub clearances: Vec<TrustEnvelope>,
+    /// The bundle digest the package announces; checked when given.
+    pub digest: Option<String>,
+    /// The package's copy of signature.json, used when the archive carries none.
+    pub signature: Option<Vec<u8>>,
 }
 
 /// What a rollback restores (C7, `rollback-request`).
@@ -274,11 +278,22 @@ impl Installer {
             Refusal::new("SF6003", "The bundle cannot be read.").detail(e.to_string())
         })?;
         let parsed = release::parse(&files)?;
+        if let Some(expected) = &update.digest
+            && *expected != parsed.digest
+        {
+            return Err(Refusal::new(
+                "SF6003",
+                "The bundle is not the one the package announced.",
+            ));
+        }
         let permissions = release::permissions(&parsed.manifest);
         let ids: Vec<String> = permissions.keys().cloned().collect();
         let verified = seal::verify(
             &parsed.digest,
-            files.get(sf_bundle::BUNDLE_SIGNATURE).map(Vec::as_slice),
+            files
+                .get(sf_bundle::BUNDLE_SIGNATURE)
+                .or(update.signature.as_ref())
+                .map(Vec::as_slice),
             &Asks {
                 app_id: &parsed.app_id,
                 version: &parsed.version,

@@ -1,0 +1,316 @@
+//! Installed apps end to end: a server with the admin socket receives sealed bundles of
+//! `tests/app`, serves the live version, keeps a version asking for more access waiting while
+//! the old one serves, switches on approval with the data kept, and rolls back. Needs Bun on
+//! the PATH (`scripts/setup`), or STACKFORGE_TEST_JS.
+
+#![cfg(test)]
+#![cfg(unix)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::TcpStream;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use ed25519_dalek::{Signer as _, SigningKey};
+use serde_json::{Value, json};
+use sf_install::Policy;
+use sf_install::seal::{ed25519_spki, pre_auth_encoding};
+use sf_serve::install::InstallConfig;
+use sf_serve::serve::{AppConfig, ServeConfig, quick_policy, serve};
+
+const KEY_ID: &str = "acme-root";
+
+fn key() -> SigningKey {
+    SigningKey::from_bytes(&[5u8; 32])
+}
+
+fn policy() -> Policy {
+    let root = json!({
+        "format": "stackforge.trust-root/1",
+        "version": 1,
+        "issuedAt": "2026-01-01T00:00:00Z",
+        "expiresAt": "2099-01-01T00:00:00Z",
+        "authorities": [{
+            "id": KEY_ID,
+            "role": "organization",
+            "owner": "acme",
+            "key": { "alg": "ed25519", "spki": ed25519_spki(&key().verifying_key()) },
+            "validFrom": "2026-01-01T00:00:00Z"
+        }],
+        "logs": []
+    });
+    Policy {
+        root: serde_json::from_value(root).unwrap(),
+        revoked: BTreeSet::new(),
+        organization: "acme".into(),
+        developer_mode: false,
+    }
+}
+
+/// `tests/app` at `version`, with `permissions`, sealed by the organization's key, as a `.sfb`.
+fn sealed(dir: &Path, version: &str, permissions: Value) -> Vec<u8> {
+    sealed_with(dir, version, permissions, |_| {})
+}
+
+/// The same, with `after` changing the files once they are sealed.
+fn sealed_with(
+    dir: &Path,
+    version: &str,
+    permissions: Value,
+    after: impl FnOnce(&mut sf_bundle::Files),
+) -> Vec<u8> {
+    let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut files = sf_bundle::read_dir(&crate_dir.join("tests/app")).unwrap();
+    let mut manifest: Value = serde_json::from_slice(&files["manifest.json"]).unwrap();
+    manifest["app"]["version"] = json!(version);
+    manifest["permissions"] = permissions;
+    files.insert(
+        "manifest.json".into(),
+        serde_json::to_vec(&manifest).unwrap(),
+    );
+    files.insert("assets/version.txt".into(), version.as_bytes().to_vec());
+    files.remove("bundle.json");
+    let listed: Vec<Value> = files
+        .iter()
+        .map(|(path, bytes)| json!({ "path": path, "size": bytes.len(), "digest": sf_bundle::sha256(bytes) }))
+        .collect();
+    let index = json!({
+        "format": "stackforge.bundle/1",
+        "kind": "app",
+        "id": "local.notes",
+        "version": version,
+        "build": { "sdk": "0.1.0", "builder": "0.1.0", "sourceDateEpoch": 1797465600 },
+        "requires": { "manifest": 4, "host-api": 1 },
+        "entry": { "worker": "worker/index.js" },
+        "files": listed
+    });
+    files.insert("bundle.json".into(), serde_json::to_vec(&index).unwrap());
+    let digest = sf_bundle::digest(&index).unwrap();
+    let statement = json!({
+        "_type": "https://in-toto.io/Statement/v1",
+        "subject": [{ "name": "bundle.json", "digest": { "sha256": digest.trim_start_matches("sha256:") } }],
+        "predicateType": "https://github.com/forgeronsh/stackforge/attestation/release/v1",
+        "predicate": {
+            "app": { "id": "local.notes", "version": version },
+            "distribution": "internal",
+            "owner": { "kind": "organization", "handle": "acme" },
+            "signedFor": "acme",
+            "signer": { "identity": KEY_ID, "via": "workstation" },
+            "manifest": { "digest": sf_bundle::sha256(&files["manifest.json"]), "permissions": sf_bundle::sha256(b"{}") },
+            "grants": []
+        }
+    });
+    let payload = serde_json::to_vec(&statement).unwrap();
+    let sig = key().sign(&pre_auth_encoding("application/vnd.in-toto+json", &payload));
+    let signature = json!({
+        "format": "stackforge.signature/1",
+        "subject": digest,
+        "signatures": [{
+            "role": "publisher",
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "verificationMaterial": { "publicKey": { "hint": KEY_ID }, "tlogEntries": [] },
+            "dsseEnvelope": {
+                "payload": STANDARD.encode(&payload),
+                "payloadType": "application/vnd.in-toto+json",
+                "signatures": [{ "sig": STANDARD.encode(sig.to_bytes()), "keyid": KEY_ID }]
+            }
+        }]
+    });
+    files.insert(
+        "signature.json".into(),
+        serde_json::to_vec(&signature).unwrap(),
+    );
+    after(&mut files);
+    let out = dir.join(format!("{version}.sfb"));
+    sf_bundle::pack(&files, &out).unwrap();
+    std::fs::read(out).unwrap()
+}
+
+/// One HTTP request on a stream; the status and the body (not chunked: small answers).
+fn exchange(stream: &mut dyn ReadWrite, head: &str, body: &[u8]) -> (u16, String) {
+    stream.write_all(head.as_bytes()).unwrap();
+    stream.write_all(body).unwrap();
+    let mut response = Vec::new();
+    let _read = stream.read_to_end(&mut response);
+    let response = String::from_utf8_lossy(&response).into_owned();
+    let status = response
+        .get(9..12)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let body = response
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.to_owned())
+        .unwrap_or_default();
+    let body = if response
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked")
+    {
+        body.split("\r\n")
+            .collect::<Vec<_>>()
+            .chunks(2)
+            .filter_map(|p| p.get(1).copied())
+            .collect()
+    } else {
+        body
+    };
+    (status, body)
+}
+
+trait ReadWrite: std::io::Read + std::io::Write {}
+impl<T: std::io::Read + std::io::Write> ReadWrite for T {}
+
+fn admin(socket: &Path, method: &str, path: &str, content_type: &str, body: &[u8]) -> (u16, Value) {
+    let mut stream = UnixStream::connect(socket).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: admin\r\nConnection: close\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    let (status, text) = exchange(&mut stream, &head, body);
+    (
+        status,
+        serde_json::from_str(&text).unwrap_or(Value::String(text)),
+    )
+}
+
+fn install(socket: &Path, sfb: &[u8]) -> (u16, Value) {
+    let boundary = "sfboundary7d1";
+    let mut body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"bundle\"; filename=\"app.sfb\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(sfb);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    admin(
+        socket,
+        "POST",
+        "/v1/apps/notes/installs",
+        &format!("multipart/form-data; boundary={boundary}"),
+        &body,
+    )
+}
+
+fn front(url: &str, method: &str, path: &str, body: &str) -> (u16, String) {
+    let mut stream = TcpStream::connect(url.trim_start_matches("http://")).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: notes.acme.test\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    exchange(&mut stream, &head, body.as_bytes())
+}
+
+#[test]
+fn versions_arrive_through_the_admin_socket() {
+    let root = std::env::temp_dir().join(format!("sf-serve-install-{}", std::process::id()));
+    let _fresh = std::fs::remove_dir_all(&root).is_ok();
+    std::fs::create_dir_all(&root).unwrap();
+    let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let _pinned = std::fs::copy(
+        crate_dir.join("../../.prototools"),
+        root.join(".prototools"),
+    )
+    .is_ok();
+    let socket = root.join("admin.sock");
+    let config = ServeConfig {
+        apps: vec![AppConfig {
+            name: "notes".into(),
+            bundle_dir: PathBuf::new(),
+            secrets: BTreeMap::from([("NOTES_KEY".to_owned(), "k".to_owned())]),
+            always_on: false,
+        }],
+        state_dir: root.join("state"),
+        listen: "127.0.0.1:0".parse().unwrap(),
+        base_domain: Some("acme.test".into()),
+        js_runtime: std::env::var_os("STACKFORGE_TEST_JS")
+            .map_or_else(|| "bun".into(), PathBuf::from),
+        policy: quick_policy(None),
+        install: Some(InstallConfig {
+            policy: policy(),
+            admin_socket: Some(socket.clone()),
+        }),
+    };
+    let server = serve(config, |_| {}).expect("the server starts (is Bun on the PATH?)");
+    let url = server.url().to_owned();
+
+    // Nothing installed yet: the app's address answers, but there is no version behind it.
+    let (status, _) = front(&url, "GET", "/notes", "");
+    assert_ne!(status, 200);
+
+    // A bundle altered after its seal is refused with its code.
+    let altered = sealed_with(&root, "0.1.0", json!({}), |files| {
+        files.insert("worker/index.js".into(), b"export default {}".to_vec());
+    });
+    let (status, body) = install(&socket, &altered);
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(body["error"]["code"], "SF6003");
+
+    let (status, body) = install(&socket, &sealed(&root, "0.1.0", json!({})));
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["outcome"], "live");
+    assert_eq!(body["migrated"], json!(["20261217090000_notes"]));
+    assert_eq!(front(&url, "GET", "/version.txt", "").1, "0.1.0");
+    assert_eq!(front(&url, "POST", "/notes", r#"{"text":"kept"}"#).0, 200);
+
+    // 0.2.0 asks for email.send: it waits, 0.1.0 keeps serving.
+    let v2 = sealed(
+        &root,
+        "0.2.0",
+        json!({ "email.send": { "level": "sensitive", "why": "Reminders." } }),
+    );
+    let (status, body) = install(&socket, &v2);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["outcome"], "waiting-approval");
+    assert_eq!(body["added"], json!(["email.send"]));
+    assert_eq!(front(&url, "GET", "/version.txt", "").1, "0.1.0");
+
+    let (status, body) = admin(
+        &socket,
+        "POST",
+        "/v1/apps/notes/approve",
+        "application/json",
+        br#"{"by":"acct_admin"}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["version"], "0.2.0");
+    assert_eq!(front(&url, "GET", "/version.txt", "").1, "0.2.0");
+    let (status, notes) = front(&url, "GET", "/notes", "");
+    assert_eq!(status, 200);
+    assert!(
+        notes.contains("kept"),
+        "the data stays across the switch: {notes}"
+    );
+
+    // Back to 0.1.0: same schema, no restore needed.
+    let (status, body) = admin(
+        &socket,
+        "POST",
+        "/v1/apps/notes/rollbacks",
+        "application/json",
+        br#"{"to":"0.1.0","restore":"none"}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(front(&url, "GET", "/version.txt", "").1, "0.1.0");
+
+    let (status, body) = admin(&socket, "GET", "/v1/apps/notes", "application/json", b"");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["state"]["current"]["version"], "0.1.0");
+    assert_eq!(body["state"]["kept"][0]["version"], "0.2.0");
+    let actions: Vec<&str> = body["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|l| l["action"].as_str())
+        .collect();
+    assert_eq!(actions, ["live", "waiting-approval", "live", "rollback"]);
+
+    server.shutdown();
+    let _cleaned = std::fs::remove_dir_all(&root);
+}
