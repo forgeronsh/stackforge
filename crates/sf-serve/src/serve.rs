@@ -1,12 +1,12 @@
-//! The serve profile: the Forgeron Runtime of a server, the same host as `stackforge dev` with
-//! several apps. Each app keeps its own data, host socket, tickets and jobs, always open; its
+//! The serve profile: the Forgeron Runtime of a self-hosted server (a VPS, an Organization's own
+//! machine), the same host as `stackforge dev` with several apps. Forgeron Cloud runs apps on
+//! its own platform instead; the conformance suite holds every runtime to the same host-api/1. Each app keeps its own data, host socket, tickets and jobs, always open; its
 //! process starts on the first request (or job), stops once idle and is killed by the watchdog
 //! when it stops answering (sf-supervisor's [`Slot`]). The front door routes each request by
 //! its address: `notes.<base domain>` to `notes`.
 //!
 //! Not here yet: TLS and installing sealed bundles (P2-11, P2-18), the sign-in of members
-//! (P2-13: requests act for no one until then), and the JavaScript runtime of Forgeron Cloud
-//! (P2-02: the project's Bun or Node for now).
+//! (P2-13: requests act for no one until then). Apps run on the server's Bun or Node.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -54,8 +54,8 @@ pub struct ServeConfig {
     pub base_domain: Option<String>,
     /// The JavaScript runtime that runs the apps (`bun`, or `node` 22.18 and later).
     pub js_runtime: PathBuf,
-    /// When apps start, sleep and are killed. Whether apps sleep at all on Forgeron Cloud is
-    /// still open (architecture decision 4): `idle_stop: None` keeps them running.
+    /// When apps start, sleep and are killed: `idle_stop: None` keeps them running, for a
+    /// server with memory to spare.
     pub policy: Policy,
 }
 
