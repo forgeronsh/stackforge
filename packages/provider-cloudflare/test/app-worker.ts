@@ -16,7 +16,11 @@ import {
   type HostBindings,
 } from "../src/hosts.ts";
 
+import type { PlatformMail } from "../src/http.ts";
 import type { OrgHostObject, ResolvedPerson } from "../src/org.ts";
+
+/** The mails the platform sent, for the tests to read (`/__test/mail`). */
+const outbox: (PlatformMail & { org: string })[] = [];
 
 export { DatabaseObject, HostCapability } from "../src/hosts.ts";
 export { OrgHostObject } from "../src/org.ts";
@@ -51,6 +55,9 @@ export default {
         appHost: (name) => env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(name)),
         code: () => codeOf(env),
         capability: (props) => ctx.exports.HostCapability({ props }),
+        mail: async (org, message) => {
+          outbox.push({ org, ...message });
+        },
       });
     const url = new URL(request.url);
     const hostName = url.searchParams.get("host") ?? "acme/hello";
@@ -60,6 +67,7 @@ export default {
       await host.configure({ ...configFromHeader(body), name: hostName, crons: body.crons });
       return Response.json({ ok: true });
     }
+    if (url.pathname === "/__test/mail") return Response.json(outbox.splice(0));
     if (url.pathname === "/__test/wake") return Response.json(await host.wake());
     const org = env.SF_ORG_HOST.get(
       env.SF_ORG_HOST.idFromName(url.searchParams.get("org") ?? "acme"),

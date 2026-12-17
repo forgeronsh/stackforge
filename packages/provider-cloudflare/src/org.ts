@@ -9,6 +9,16 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import {
+  ALGORITHMS,
+  fromBase64Url,
+  verifyAssertion,
+  verifyRegistration,
+  type AssertionResponse,
+  type PasskeyRefusal,
+  type RegistrationResponse,
+  type StoredPasskey,
+} from "./passkey.ts";
+import {
   AppAccess,
   DEFAULT_SESSION_POLICY,
   appSessionExpiry,
@@ -48,10 +58,26 @@ const SCHEMA = [
     parent TEXT NOT NULL, app TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_handoff (code TEXT PRIMARY KEY, parent TEXT NOT NULL,
     app TEXT NOT NULL, expires INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sf_sign_in_code (email TEXT PRIMARY KEY, code TEXT NOT NULL,
+    expires INTEGER NOT NULL, attempts INTEGER NOT NULL, window INTEGER NOT NULL,
+    sent INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sf_passkey (id TEXT PRIMARY KEY, person TEXT NOT NULL,
+    alg INTEGER NOT NULL, jwk TEXT NOT NULL, counter INTEGER NOT NULL, created INTEGER NOT NULL,
+    used INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS sf_challenge (challenge TEXT PRIMARY KEY, purpose TEXT NOT NULL,
+    session TEXT, expires INTEGER NOT NULL)`,
 ];
 
 /** A handshake code lives 30 seconds and is used once (C10). */
 const HANDOFF_SECONDS = 30;
+
+/**
+ * A code by mail: 6 digits, 10 minutes, burned after 5 wrong tries (C10, the same as the Rust
+ * runtime); at most 5 sent to one address in an hour, so nobody floods a mailbox from here.
+ */
+export const SIGN_IN_CODE = { digits: 6, seconds: 10 * 60, attempts: 5, perHour: 5 } as const;
+/** A passkey ceremony has 5 minutes to come back, once. */
+const CHALLENGE_SECONDS = 5 * 60;
 
 /** Who a request comes from, for one app: what the front door hands the App Host and the app. */
 export interface ResolvedPerson {
@@ -64,6 +90,32 @@ export interface ResolvedPerson {
 }
 
 export type Refusal = SessionRefusal | "unknown_session" | "app_not_installed";
+
+/** Why a sign-in did not open a session. */
+export type SignInRefusal = "wrong_code" | "unknown_passkey" | PasskeyRefusal;
+
+/** A session the sign-in opened: the token goes once into the Organization's cookie. */
+export interface Opened {
+  ok: true;
+  token: string;
+  /** Seconds since the epoch. */
+  expires: number;
+}
+
+/** Where a passkey ceremony runs: the sign-in address of the Organization. */
+export interface RelyingParty {
+  origin: string;
+  rpId: string;
+}
+
+/** What the page passes to `navigator.credentials` (its bytes in base64url). */
+export interface PasskeyOptions {
+  challenge: string;
+  /** Registering only: who the passkey is for, and the keys the person already has. */
+  user?: { id: string; name: string; displayName: string };
+  exclude?: string[];
+  algorithms: readonly number[];
+}
 
 export type Resolution = { ok: true; person: ResolvedPerson } | { ok: false; reason: Refusal };
 
@@ -199,6 +251,11 @@ export class OrgHostObject extends DurableObject {
    * only its sha256 is kept.
    */
   startSession(person: string, method: Method): { session: string; token: string } {
+    const { session, token } = this.#open(person, method);
+    return { session, token };
+  }
+
+  #open(person: string, method: Method): { session: string; token: string; expires: number } {
     const now = nowSeconds();
     const s = startSession(DEFAULT_SESSION_POLICY, method, now);
     const session = this.#id("ses_");
@@ -215,7 +272,7 @@ export class OrgHostObject extends DurableObject {
       s.touched,
       s.expires,
     );
-    return { session, token };
+    return { session, token, expires: s.expires };
   }
 
   /** Signs out (by token) or ends a session (by id, an admin). */
@@ -339,4 +396,239 @@ export class OrgHostObject extends DurableObject {
       },
     };
   }
+
+  // --- signing in (C10): a code by mail, a passkey ---
+
+  /** The person of a session token, for the sign-in's own pages; `null` when it does not hold. */
+  whoIs(
+    orgToken: string,
+  ): { person: string; name: string; email: string; passkeys: number } | null {
+    const org = this.#orgSession("token", sha256(orgToken));
+    if (typeof org === "string") return null;
+    const row = this.#rows("SELECT name, email FROM sf_person WHERE id = ?", org.person)[0];
+    const passkeys = this.#rows("SELECT COUNT(*) FROM sf_passkey WHERE person = ?", org.person)[0];
+    return {
+      person: org.person,
+      name: String(row?.[0] ?? ""),
+      email: String(row?.[1] ?? ""),
+      passkeys: Number(passkeys?.[0] ?? 0),
+    };
+  }
+
+  /**
+   * A code for an address, to send by mail. `null` when nothing is to be sent: nobody active has
+   * this address, or it got too many codes this hour. The page says the same either way, so it
+   * never tells who is a member.
+   */
+  requestCode(email: string): { to: string; name: string; code: string } | null {
+    const address = email.trim().toLowerCase();
+    const person = this.#rows(
+      "SELECT name FROM sf_person WHERE email = ? AND active = 1",
+      address,
+    )[0];
+    if (!person) return null;
+    const now = nowSeconds();
+    const previous = this.#rows(
+      "SELECT window, sent FROM sf_sign_in_code WHERE email = ?",
+      address,
+    )[0];
+    const fresh = !previous || now - Number(previous[0]) >= 3600;
+    const window = fresh ? now : Number(previous[0]);
+    const sent = fresh ? 1 : Number(previous[1]) + 1;
+    if (sent > SIGN_IN_CODE.perHour) return null;
+    const code = randomDigits(SIGN_IN_CODE.digits);
+    this.ctx.storage.sql.exec(
+      `INSERT OR REPLACE INTO sf_sign_in_code (email, code, expires, attempts, window, sent)
+       VALUES (?, ?, ?, 0, ?, ?)`,
+      address,
+      sha256(`${address}\n${code}`),
+      now + SIGN_IN_CODE.seconds,
+      window,
+      sent,
+    );
+    return { to: address, name: String(person[0]), code };
+  }
+
+  /** Signs in with the code sent by mail: right, in time, within 5 tries, once. */
+  signInWithCode(email: string, code: string): Opened | { ok: false; reason: SignInRefusal } {
+    const address = email.trim().toLowerCase();
+    const row = this.#rows(
+      "SELECT code, expires, attempts FROM sf_sign_in_code WHERE email = ?",
+      address,
+    )[0];
+    const wrong = { ok: false as const, reason: "wrong_code" as const };
+    if (!row || Number(row[1]) <= nowSeconds() || Number(row[2]) >= SIGN_IN_CODE.attempts)
+      return wrong;
+    if (!sameText(String(row[0]), sha256(`${address}\n${code.trim()}`))) {
+      this.ctx.storage.sql.exec(
+        "UPDATE sf_sign_in_code SET attempts = attempts + 1 WHERE email = ?",
+        address,
+      );
+      return wrong;
+    }
+    // Used: the code is gone, the hourly count stays.
+    this.ctx.storage.sql.exec(
+      "UPDATE sf_sign_in_code SET attempts = ?, expires = 0 WHERE email = ?",
+      SIGN_IN_CODE.attempts,
+      address,
+    );
+    const person = this.#rows(
+      "SELECT id FROM sf_person WHERE email = ? AND active = 1",
+      address,
+    )[0];
+    if (!person) return wrong;
+    const opened = this.#open(String(person[0]), "email_code");
+    return { ok: true, token: opened.token, expires: opened.expires };
+  }
+
+  #challenge(purpose: "sign-in" | "register", session: string | null): string {
+    const challenge = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+    this.ctx.storage.sql.exec("DELETE FROM sf_challenge WHERE expires <= ?", nowSeconds());
+    this.ctx.storage.sql.exec(
+      "INSERT INTO sf_challenge (challenge, purpose, session, expires) VALUES (?, ?, ?, ?)",
+      sha256(challenge),
+      purpose,
+      session,
+      nowSeconds() + CHALLENGE_SECONDS,
+    );
+    return challenge;
+  }
+
+  /** Takes a challenge back, once: the session it was given to, or `null` when it is not one. */
+  #redeem(
+    clientDataJSON: string,
+    purpose: "sign-in" | "register",
+  ): { challenge: string; session: string | null } | null {
+    const raw = fromBase64Url(clientDataJSON);
+    if (!raw) return null;
+    let challenge: unknown;
+    try {
+      challenge = (JSON.parse(new TextDecoder().decode(raw)) as { challenge?: unknown }).challenge;
+    } catch {
+      return null;
+    }
+    if (typeof challenge !== "string") return null;
+    const hash = sha256(challenge);
+    const row = this.#rows(
+      "SELECT purpose, session, expires FROM sf_challenge WHERE challenge = ?",
+      hash,
+    )[0];
+    this.ctx.storage.sql.exec("DELETE FROM sf_challenge WHERE challenge = ?", hash);
+    if (!row || row[0] !== purpose || Number(row[2]) <= nowSeconds()) return null;
+    return { challenge, session: row[1] === null ? null : String(row[1]) };
+  }
+
+  /** Options to sign in with a passkey: any passkey of the Organization may answer. */
+  signInOptions(): PasskeyOptions {
+    return { challenge: this.#challenge("sign-in", null), algorithms: ALGORITHMS };
+  }
+
+  /** Options to add a passkey, for the person of an Organization session. */
+  registerOptions(orgToken: string): PasskeyOptions | null {
+    const org = this.#orgSession("token", sha256(orgToken));
+    if (typeof org === "string") return null;
+    const row = this.#rows("SELECT name, email FROM sf_person WHERE id = ?", org.person)[0];
+    return {
+      challenge: this.#challenge("register", org.id),
+      user: {
+        id: toBase64Url(new TextEncoder().encode(org.person)),
+        name: String(row?.[1] ?? ""),
+        displayName: String(row?.[0] ?? ""),
+      },
+      exclude: this.#rows("SELECT id FROM sf_passkey WHERE person = ?", org.person).map((r) =>
+        String(r[0]),
+      ),
+      algorithms: ALGORITHMS,
+    };
+  }
+
+  /** Adds a passkey to the person of the session that asked for the options. */
+  async registerPasskey(
+    orgToken: string,
+    credential: RegistrationResponse,
+    at: RelyingParty,
+  ): Promise<{ ok: true } | { ok: false; reason: SignInRefusal | Refusal }> {
+    const org = this.#orgSession("token", sha256(orgToken));
+    if (typeof org === "string") return { ok: false, reason: org };
+    const taken = this.#redeem(credential?.response?.clientDataJSON ?? "", "register");
+    if (!taken || taken.session !== org.id) return { ok: false, reason: "wrong_challenge" };
+    const checked = await verifyRegistration(credential, { ...at, challenge: taken.challenge });
+    if (!checked.ok) return checked;
+    const { id, alg, jwk, counter } = checked.passkey;
+    if (this.#rows("SELECT 1 FROM sf_passkey WHERE id = ?", id).length > 0)
+      return { ok: false, reason: "malformed" };
+    this.ctx.storage.sql.exec(
+      `INSERT INTO sf_passkey (id, person, alg, jwk, counter, created) VALUES (?, ?, ?, ?, ?, ?)`,
+      id,
+      org.person,
+      alg,
+      JSON.stringify(jwk),
+      counter,
+      nowSeconds(),
+    );
+    return { ok: true };
+  }
+
+  /** Signs in with a passkey the person registered. */
+  async signInWithPasskey(
+    credential: AssertionResponse,
+    at: RelyingParty,
+  ): Promise<Opened | { ok: false; reason: SignInRefusal }> {
+    const taken = this.#redeem(credential?.response?.clientDataJSON ?? "", "sign-in");
+    if (!taken) return { ok: false, reason: "wrong_challenge" };
+    const row = this.#rows(
+      `SELECT k.person, k.alg, k.jwk, k.counter FROM sf_passkey k
+       JOIN sf_person p ON p.id = k.person WHERE k.id = ? AND p.active = 1`,
+      String(credential?.id ?? ""),
+    )[0];
+    if (!row) return { ok: false, reason: "unknown_passkey" };
+    const stored: StoredPasskey = {
+      id: String(credential.id),
+      alg: Number(row[1]) as StoredPasskey["alg"],
+      jwk: JSON.parse(String(row[2])) as JsonWebKey,
+      counter: Number(row[3]),
+    };
+    const checked = await verifyAssertion(credential, stored, {
+      ...at,
+      challenge: taken.challenge,
+    });
+    if (!checked.ok) return checked;
+    this.ctx.storage.sql.exec(
+      "UPDATE sf_passkey SET counter = ?, used = ? WHERE id = ?",
+      checked.counter,
+      nowSeconds(),
+      stored.id,
+    );
+    const opened = this.#open(String(row[0]), "passkey");
+    return { ok: true, token: opened.token, expires: opened.expires };
+  }
+
+  /** Signs out from an app's address: its Organization session ends, so every app session. */
+  signOutFromApp(appToken: string, app: string): void {
+    this.ctx.storage.sql.exec(
+      `UPDATE sf_session SET revoked = 1 WHERE id =
+         (SELECT parent FROM sf_app_session WHERE token = ? AND app = ?)`,
+      sha256(appToken),
+      app,
+    );
+  }
+}
+
+/** `n` digits, each as likely as the others (no modulo bias). */
+function randomDigits(n: number): string {
+  let out = "";
+  while (out.length < n) {
+    for (const byte of crypto.getRandomValues(new Uint8Array(n))) {
+      if (byte < 250 && out.length < n) out += String(byte % 10);
+    }
+  }
+  return out;
+}
+
+/** Compares two digests without stopping at the first difference. */
+function sameText(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
 }

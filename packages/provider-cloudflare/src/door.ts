@@ -8,35 +8,25 @@
  */
 import { dispatch } from "./dispatch.ts";
 import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
-import type { OrgHostObject } from "./org.ts";
+import {
+  APP_COOKIE,
+  LABEL,
+  SIGN_IN,
+  cookie,
+  json,
+  redirect,
+  safeReturn,
+  sameOrigin,
+} from "./http.ts";
+import { signIn, type SignInDoor } from "./sign-in.ts";
 
-/** The cookie of an app session: host-only, so each app address has its own. */
-export const APP_COOKIE = "__Host-sf_session";
-/** The cookie of the Organization session, on the sign-in address only. */
-export const ORG_COOKIE = "__Host-sf_org";
+export { APP_COOKIE, ORG_COOKIE, type PlatformMail } from "./http.ts";
 
-const SIGN_IN = "sign-in";
-const LABEL = /^[a-z][a-z0-9-]{0,38}$/;
-
-export interface Door {
-  /** The domain under which every Organization has its addresses (`forgeron.example`). */
-  domain: string;
-  orgHost(org: string): DurableObjectStub<OrgHostObject>;
+export interface Door extends SignInDoor {
   appHost(name: string): DurableObjectStub<AppHostObject>;
   /** The code of an installed app. */
   code(org: string, app: string): AppCode | Promise<AppCode>;
   capability(props: CapabilityProps): unknown;
-}
-
-const json = (status: number, code: string, message: string, headers: HeadersInit = {}) =>
-  Response.json({ ok: false, error: { code, message } }, { status, headers });
-
-function cookie(request: Request, name: string): string | undefined {
-  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
-    const [key, ...value] = part.trim().split("=");
-    if (key === name) return value.join("=");
-  }
-  return undefined;
 }
 
 /** The request's cookies, without the platform's own. */
@@ -50,15 +40,6 @@ function withoutPlatformCookies(request: Request): Headers {
   else headers.delete("cookie");
   return headers;
 }
-
-/** A path of the same address to go back to: never another site. */
-const safeReturn = (value: string | null): string =>
-  value !== null && value.startsWith("/") && !value.startsWith("//") && !value.includes("\\")
-    ? value
-    : "/";
-
-const redirect = (location: string, headers: HeadersInit = {}) =>
-  new Response(null, { status: 302, headers: { location, ...headers } });
 
 /** Reads `<label>.<org>.<domain>`; `null` for any other address. */
 function addressOf(host: string, domain: string): { label: string; org: string } | null {
@@ -76,24 +57,25 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
   if (!address) return json(404, "NOT_FOUND", "Nothing is served at this address.");
   const org = door.orgHost(address.org);
 
-  if (address.label === SIGN_IN) {
-    // The handshake's first half: the Organization session gives a code for one app.
-    if (url.pathname !== "/_sf/handoff") return json(404, "NOT_FOUND", "Nothing here yet.");
-    const slug = url.searchParams.get("app") ?? "";
-    const installed = LABEL.test(slug) ? await org.appAt(slug) : null;
-    if (!installed) return json(404, "NOT_FOUND", "No such app in this Organization.");
-    const token = cookie(request, ORG_COOKIE);
-    const handed = token === undefined ? null : await org.handoff(token, installed.app);
-    // Signing in (passkey, mail code, company sign-in) is the sign-in page's work (P2-17).
-    if (!handed?.ok) return json(401, "UNAUTHENTICATED", "Sign in to this Organization first.");
-    const back = new URL(`https://${slug}.${address.org}.${door.domain}/_sf/session`);
-    back.searchParams.set("code", handed.code);
-    back.searchParams.set("return", safeReturn(url.searchParams.get("return")));
-    return redirect(back.toString(), { "cache-control": "no-store" });
-  }
-
+  if (address.label === SIGN_IN) return signIn(request, url, door, address.org);
   const installed = await org.appAt(address.label);
   if (!installed) return json(404, "NOT_FOUND", "No such app in this Organization.");
+
+  if (url.pathname === "/_sf/sign-out") {
+    // Signing out from an app ends the Organization session, so every app's.
+    if (request.method !== "POST" || !sameOrigin(request, url))
+      return json(405, "METHOD_NOT_ALLOWED", "Sign out with a POST from this address.");
+    const token = cookie(request, APP_COOKIE);
+    if (token !== undefined) await org.signOutFromApp(token, installed.app);
+    return redirect(
+      `https://${SIGN_IN}.${address.org}.${door.domain}/signed-out`,
+      {
+        "cache-control": "no-store",
+        "set-cookie": `${APP_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`,
+      },
+      303,
+    );
+  }
 
   if (url.pathname === "/_sf/session") {
     // The handshake's second half: the code becomes this app's cookie.
@@ -109,16 +91,16 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
   const token = cookie(request, APP_COOKIE);
   const resolved = token === undefined ? null : await org.resolve(token, installed.app);
   if (!resolved?.ok) {
-    const signIn = new URL(`https://${SIGN_IN}.${address.org}.${door.domain}/_sf/handoff`);
-    signIn.searchParams.set("app", address.label);
-    signIn.searchParams.set("return", `${url.pathname}${url.search}`);
+    const there = new URL(`https://${SIGN_IN}.${address.org}.${door.domain}/`);
+    there.searchParams.set("app", address.label);
+    there.searchParams.set("return", `${url.pathname}${url.search}`);
     // A page is sent to sign in; an API call is told why.
     const page =
       request.method === "GET" && (request.headers.get("accept") ?? "").includes("text/html");
     return page
-      ? redirect(signIn.toString(), { "cache-control": "no-store" })
+      ? redirect(there.toString(), { "cache-control": "no-store" })
       : json(401, "UNAUTHENTICATED", "Sign in to use this app.", {
-          "x-stackforge-sign-in": signIn.toString(),
+          "x-stackforge-sign-in": there.toString(),
         });
   }
 

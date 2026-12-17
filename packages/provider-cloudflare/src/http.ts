@@ -1,0 +1,40 @@
+/** What the front door and the sign-in share: cookies, redirects, the platform's mails. */
+
+/** The cookie of an app session: host-only, so each app address has its own. */
+export const APP_COOKIE = "__Host-sf_session";
+/** The cookie of the Organization session, on the sign-in address only. */
+export const ORG_COOKIE = "__Host-sf_org";
+
+export const SIGN_IN = "sign-in";
+export const LABEL = /^[a-z][a-z0-9-]{0,38}$/;
+
+/** A mail the platform sends itself, in plain text. */
+export interface PlatformMail {
+  to: string;
+  subject: string;
+  text: string;
+}
+
+export const json = (status: number, code: string, message: string, headers: HeadersInit = {}) =>
+  Response.json({ ok: false, error: { code, message } }, { status, headers });
+
+export function cookie(request: Request, name: string): string | undefined {
+  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
+    const [key, ...value] = part.trim().split("=");
+    if (key === name) return value.join("=");
+  }
+  return undefined;
+}
+
+/** A path of the same address to go back to: never another site. */
+export const safeReturn = (value: string | null): string =>
+  value !== null && value.startsWith("/") && !value.startsWith("//") && !value.includes("\\")
+    ? value
+    : "/";
+
+export const redirect = (location: string, headers: HeadersInit = {}, status = 302) =>
+  new Response(null, { status, headers: { location, ...headers } });
+
+/** A POST of the platform comes from a page of the same address, never from another site. */
+export const sameOrigin = (request: Request, url: URL): boolean =>
+  request.headers.get("origin") === url.origin;
