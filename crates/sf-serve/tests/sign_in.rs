@@ -1,0 +1,421 @@
+//! The sign-in of members on a server end to end (P2-13, C10): an invited person gets the mail,
+//! joins, and one sign-in opens two apps, each with its own cookie and the person's levels; a
+//! member signs in with a code by mail; signing out of one app closes them all. Needs Bun on the
+//! PATH (`scripts/setup`), or STACKFORGE_TEST_JS.
+
+#![cfg(test)]
+#![cfg(unix)]
+
+use std::collections::BTreeMap;
+use std::io::{Read as _, Write as _};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use base64::Engine as _;
+use serde_json::Value;
+use sf_serve::serve::{AppConfig, ServeConfig, quick_policy, serve};
+use sf_serve::sign_in::SignInConfig;
+
+struct Reply {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: String,
+}
+
+impl Reply {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// The value a `Set-Cookie` gives to `name`.
+    fn cookie(&self, name: &str) -> Option<String> {
+        self.headers
+            .iter()
+            .filter(|(n, _)| n.eq_ignore_ascii_case("set-cookie"))
+            .filter_map(|(_, v)| v.split(';').next()?.split_once('='))
+            .find(|(n, _)| *n == name)
+            .map(|(_, v)| v.to_owned())
+    }
+}
+
+/// One request; `cookie` is sent as is, `form` as `application/x-www-form-urlencoded`.
+fn request(url: &str, host: &str, method: &str, path: &str, cookie: &str, form: &str) -> Reply {
+    let address = url.trim_start_matches("http://");
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let cookie = if cookie.is_empty() {
+        String::new()
+    } else {
+        format!("Cookie: {cookie}\r\n")
+    };
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{cookie}Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{form}",
+        form.len()
+    )
+    .unwrap();
+    let mut response = String::new();
+    let _read = stream.read_to_string(&mut response);
+    let (head, rest) = response.split_once("\r\n\r\n").unwrap();
+    let mut lines = head.split("\r\n");
+    let status = lines
+        .next()
+        .and_then(|l| l.get(9..12))
+        .and_then(|s| s.parse().ok())
+        .unwrap();
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(n, v)| (n.trim().to_owned(), v.trim().to_owned()))
+        .collect();
+    let chunked = headers
+        .iter()
+        .any(|(n, v)| n.eq_ignore_ascii_case("transfer-encoding") && v.contains("chunked"));
+    let body = if chunked {
+        rest.split("\r\n")
+            .collect::<Vec<_>>()
+            .chunks(2)
+            .filter_map(|pair| pair.get(1).copied())
+            .collect()
+    } else {
+        rest.to_owned()
+    };
+    Reply {
+        status,
+        headers,
+        body,
+    }
+}
+
+/// `http://<host>:<port><path>` split into host and path.
+fn split(location: &str) -> (String, String) {
+    let rest = location.trim_start_matches("http://");
+    let (host, path) = rest.split_once('/').unwrap();
+    (host.to_owned(), format!("/{path}"))
+}
+
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() {
+                char::from(b).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// The text of the newest mail of the outbox sent to `to`.
+fn last_mail(outbox: &Path, to: &str) -> String {
+    let mut mails: Vec<(std::time::SystemTime, String)> = std::fs::read_dir(outbox)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| {
+            (
+                e.metadata().unwrap().modified().unwrap(),
+                std::fs::read_to_string(e.path()).unwrap(),
+            )
+        })
+        .filter(|(_, text)| text.contains(&format!("To: {to}")))
+        .collect();
+    mails.sort_by_key(|(at, _)| *at);
+    let eml = mails.pop().map(|(_, text)| text).unwrap_or_default();
+    // The text part is in base64.
+    let encoded: String = eml
+        .split("Content-Transfer-Encoding: base64\r\n\r\n")
+        .nth(1)
+        .or_else(|| eml.split("Content-Transfer-Encoding: base64\n\n").nth(1))
+        .unwrap_or_default()
+        .lines()
+        .take_while(|l| !l.starts_with("--"))
+        .collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .unwrap_or_default();
+    String::from_utf8(bytes).unwrap_or_default()
+}
+
+/// Opens `app` at `path` with an Organization session: the handshake, then the app's cookie.
+fn open_app(url: &str, sign_in: &str, org_cookie: &str, app: &str, path: &str) -> String {
+    let start = request(
+        url,
+        sign_in,
+        "GET",
+        &format!("/?app={app}&return={}", encode(path)),
+        &format!("__Host-sf_org={org_cookie}"),
+        "",
+    );
+    assert_eq!(start.status, 303, "{}", start.body);
+    let (host, handshake) = split(start.header("location").unwrap());
+    assert!(host.starts_with(&format!("{app}.acme.localhost")));
+    assert!(handshake.starts_with("/_sf/session?code="));
+    let back = request(url, &host, "GET", &handshake, "", "");
+    assert_eq!(back.status, 303);
+    assert_eq!(back.header("location"), Some(path));
+    let cookie = back.cookie("__Host-sf_session").unwrap();
+    // The code works once.
+    assert_eq!(request(url, &host, "GET", &handshake, "", "").status, 400);
+    cookie
+}
+
+#[test]
+fn members_sign_in_once_for_every_app_and_sign_out_of_all() {
+    let root = std::env::temp_dir().join(format!("sf-sign-in-{}", std::process::id()));
+    let _fresh = std::fs::remove_dir_all(&root).is_ok();
+    std::fs::create_dir_all(&root).unwrap();
+    let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let _pinned = std::fs::copy(
+        crate_dir.join("../../.prototools"),
+        root.join(".prototools"),
+    )
+    .is_ok();
+    let apps = ["notes", "tasks"]
+        .iter()
+        .map(|name| {
+            let bundle = root.join("bundles").join(name);
+            copy_dir(&crate_dir.join("tests/app"), &bundle);
+            AppConfig {
+                name: (*name).to_owned(),
+                bundle_dir: bundle,
+                secrets: BTreeMap::from([("NOTES_KEY".to_owned(), "k".to_owned())]),
+                always_on: false,
+            }
+        })
+        .collect();
+    let config = ServeConfig {
+        apps,
+        state_dir: root.join("state"),
+        listen: "127.0.0.1:0".parse().unwrap(),
+        base_domain: Some("acme.localhost".into()),
+        js_runtime: std::env::var_os("STACKFORGE_TEST_JS")
+            .map_or_else(|| "bun".into(), PathBuf::from),
+        policy: quick_policy(None),
+        trust: None,
+        install: None,
+        sign_in: Some(SignInConfig {
+            scheme: "http".into(),
+            org_name: "Acme".into(),
+            ..SignInConfig::default()
+        }),
+    };
+    let server = serve(config, |_| {}).expect("the server starts (is Bun on the PATH?)");
+    let url = server.url().to_owned();
+    let port = url.rsplit(':').next().unwrap();
+    let sign_in = format!("sign-in.acme.localhost:{port}");
+    let notes = format!("notes.acme.localhost:{port}");
+    let tasks = format!("tasks.acme.localhost:{port}");
+    let outbox = root.join("state/outbox");
+    let org = server.org().unwrap();
+
+    // No session: the app sends the browser to sign in, and nothing of the app answers.
+    let first = request(&url, &notes, "GET", "/actor?x=1", "", "");
+    assert_eq!(first.status, 303);
+    assert_eq!(
+        first.header("location"),
+        Some(format!("http://{sign_in}/?app=notes&return=/actor%3Fx%3D1").as_str())
+    );
+    assert_eq!(request(&url, &notes, "POST", "/actor", "", "").status, 401);
+
+    // Ada is invited into a team: the mail holds the link.
+    org.members().put_team("sales", "Sales").unwrap();
+    let link = org.invite("ada@acme.test", &["sales"], None).unwrap();
+    assert!(last_mail(&outbox, "ada@acme.test").contains(&link));
+    let (_, invite_path) = split(&link);
+    let token = invite_path.split_once("token=").unwrap().1.to_owned();
+    assert_eq!(
+        request(&url, &sign_in, "GET", &invite_path, "", "").status,
+        200
+    );
+    let refused = request(
+        &url,
+        &sign_in,
+        "POST",
+        "/invite",
+        "",
+        &format!("token={token}&email=eve%40acme.test&name=Eve"),
+    );
+    assert!(refused.body.contains("cannot be accepted"));
+    let joined = request(
+        &url,
+        &sign_in,
+        "POST",
+        "/invite",
+        "",
+        &format!("token={token}&email=ada%40acme.test&name=Ada+Lovelace"),
+    );
+    assert_eq!(joined.status, 200, "{}", joined.body);
+    let org_cookie = joined.cookie("__Host-sf_org").unwrap();
+    let cookie_line = joined
+        .headers
+        .iter()
+        .find(|(n, v)| n.eq_ignore_ascii_case("set-cookie") && v.starts_with("__Host-sf_org"))
+        .unwrap();
+    assert!(cookie_line.1.contains("HttpOnly") && cookie_line.1.contains("Secure"));
+
+    // One sign-in, two apps: each has its own cookie, and the app sees the person.
+    let notes_cookie = open_app(&url, &sign_in, &org_cookie, "notes", "/actor");
+    let tasks_cookie = open_app(&url, &sign_in, &org_cookie, "tasks", "/actor");
+    assert_ne!(notes_cookie, tasks_cookie);
+    let seen = request(
+        &url,
+        &notes,
+        "GET",
+        "/actor",
+        &format!("__Host-sf_session={notes_cookie}; theme=dark"),
+        "",
+    );
+    assert_eq!(seen.status, 200, "{}", seen.body);
+    let actor: Value = serde_json::from_str(&seen.body).unwrap();
+    assert!(actor["id"].as_str().unwrap().starts_with("per_"));
+    assert_eq!(actor["name"], "Ada Lovelace");
+    assert_eq!(actor["teams"], serde_json::json!(["sales"]));
+    assert_eq!(actor["assurance"]["method"], "email_code");
+    assert!(
+        !actor["levels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l == "admin"),
+        "a member of sales is no admin: {actor}"
+    );
+    // An app's cookie opens no other app.
+    let crossed = request(
+        &url,
+        &tasks,
+        "GET",
+        "/actor",
+        &format!("__Host-sf_session={notes_cookie}"),
+        "",
+    );
+    assert_eq!(crossed.status, 303);
+
+    // Bob, an admin, signs in with a code by mail.
+    let bob = org
+        .members()
+        .add_person("bob@acme.test", Some("Bob"), false, 0)
+        .unwrap();
+    org.members().add_to_team("admin", &bob).unwrap();
+    let asked = request(
+        &url,
+        &sign_in,
+        "POST",
+        "/code",
+        "",
+        "email=bob%40acme.test&app=notes&return=%2Factor",
+    );
+    assert_eq!(asked.status, 200);
+    // An unknown address gets the same page, and no mail.
+    let unknown = request(
+        &url,
+        &sign_in,
+        "POST",
+        "/code",
+        "",
+        "email=nobody%40acme.test",
+    );
+    assert!(unknown.body.contains("a code is on its way"));
+    let mail = last_mail(&outbox, "bob@acme.test");
+    let code: String = mail
+        .split("Your sign-in code: ")
+        .nth(1)
+        .unwrap()
+        .chars()
+        .take(6)
+        .collect();
+    let wrong = request(
+        &url,
+        &sign_in,
+        "POST",
+        "/verify",
+        "",
+        "email=bob%40acme.test&code=000000&app=notes&return=%2Factor",
+    );
+    assert!(wrong.body.contains("not valid"), "{}", wrong.body);
+    let verified = request(
+        &url,
+        &sign_in,
+        "POST",
+        "/verify",
+        "",
+        &format!("email=bob%40acme.test&code={code}&app=notes&return=%2Factor"),
+    );
+    assert_eq!(verified.status, 303, "{}", verified.body);
+    let (host, handshake) = split(verified.header("location").unwrap());
+    let back = request(&url, &host, "GET", &handshake, "", "");
+    let bob_cookie = back.cookie("__Host-sf_session").unwrap();
+    let bob_actor: Value = serde_json::from_str(
+        &request(
+            &url,
+            &notes,
+            "GET",
+            "/actor",
+            &format!("__Host-sf_session={bob_cookie}"),
+            "",
+        )
+        .body,
+    )
+    .unwrap();
+    assert!(
+        bob_actor["levels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l == "admin")
+    );
+
+    // Ada signs out of notes: tasks lets her in no more.
+    let out = request(
+        &url,
+        &notes,
+        "GET",
+        "/_sf/sign-out",
+        &format!("__Host-sf_session={notes_cookie}"),
+        "",
+    );
+    assert_eq!(out.status, 303);
+    assert_eq!(out.cookie("__Host-sf_session").as_deref(), Some(""));
+    let after = request(
+        &url,
+        &tasks,
+        "GET",
+        "/actor",
+        &format!("__Host-sf_session={tasks_cookie}"),
+        "",
+    );
+    assert_eq!(after.status, 303);
+    // Bob's session is his own.
+    assert_eq!(
+        request(
+            &url,
+            &notes,
+            "GET",
+            "/actor",
+            &format!("__Host-sf_session={bob_cookie}"),
+            ""
+        )
+        .status,
+        200
+    );
+
+    server.shutdown();
+    let _cleaned = std::fs::remove_dir_all(&root).is_ok();
+}

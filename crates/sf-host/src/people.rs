@@ -4,7 +4,9 @@
 //! directory itself is kept by the server (members, teams, sessions); a host of this crate gets a
 //! copy in its setup. The in-memory host of `@stackforge/testing` answers the same, line for line.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 use sf_core::host::{Actor, ErrorKind, HostError, OpResult, canonical_json, limits};
@@ -80,22 +82,51 @@ pub struct Directory {
     pub teams: BTreeMap<String, String>,
 }
 
+/// Reads the directory as it is now: a server's members change while its apps run.
+pub type DirectoryReader = Arc<dyn Fn() -> Directory + Send + Sync>;
+
 /// Who the host knows.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum People {
-    /// The people the host knows (recordings, a server's directory).
+    /// The people the host knows (recordings).
     Listed(Directory),
+    /// A server's directory, read at each call.
+    Live(DirectoryReader),
     /// The Local Runtime without a directory: every id is a member of that name, with an address
     /// under `people.localhost`, and the mail stays on the machine anyway.
     Local,
 }
 
+impl std::fmt::Debug for People {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Listed(directory) => f.debug_tuple("Listed").field(directory).finish(),
+            Self::Live(_) => f.write_str("Live"),
+            Self::Local => f.write_str("Local"),
+        }
+    }
+}
+
 impl People {
+    /// The directory now; `None` in the Local Runtime without one.
+    fn directory(&self) -> Option<Cow<'_, Directory>> {
+        match self {
+            Self::Listed(directory) => Some(Cow::Borrowed(directory)),
+            Self::Live(read) => Some(Cow::Owned(read())),
+            Self::Local => None,
+        }
+    }
+
     /// An active person, by id.
     #[must_use]
     pub fn person(&self, id: &str) -> Option<Person> {
         match self {
-            Self::Listed(directory) => directory.people.get(id).filter(|p| !p.disabled).cloned(),
+            Self::Listed(_) | Self::Live(_) => self
+                .directory()?
+                .people
+                .get(id)
+                .filter(|p| !p.disabled)
+                .cloned(),
             Self::Local => {
                 let local: String = id
                     .chars()
@@ -151,6 +182,15 @@ fn view(id: &str, person: &Person, with_teams: bool) -> Value {
 
 /// `people.get`: each id in order, once; the unknown and disabled in `missing`.
 pub(crate) fn get(people: &People, args: &Value, with_teams: bool) -> Value {
+    // One reading of a live directory for the whole call.
+    let snapshot;
+    let people = match people {
+        People::Live(read) => {
+            snapshot = People::Listed(read());
+            &snapshot
+        }
+        other => other,
+    };
     let mut found = Vec::new();
     let mut missing = Vec::new();
     let mut seen = Vec::new();
@@ -185,10 +225,7 @@ fn matches(name: &str, query: &str) -> bool {
 
 /// `people.search`: active people by name then id, at most `limit`.
 pub(crate) fn search(people: &People, args: &Value, with_teams: bool) -> Value {
-    let Some(directory) = (match people {
-        People::Listed(directory) => Some(directory),
-        People::Local => None,
-    }) else {
+    let Some(directory) = people.directory() else {
         return json!({ "people": [] });
     };
     let query = args.get("query").and_then(Value::as_str).unwrap_or("");
@@ -224,7 +261,7 @@ pub(crate) fn search(people: &People, args: &Value, with_teams: bool) -> Value {
 
 /// `teams.list`: every team by id, with its number of active people.
 pub(crate) fn teams(people: &People) -> Value {
-    let People::Listed(directory) = people else {
+    let Some(directory) = people.directory() else {
         return json!({ "teams": [] });
     };
     let teams: Vec<Value> = directory

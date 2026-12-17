@@ -91,7 +91,8 @@ pub struct AuditVerifyArgs {
     pub file: PathBuf,
 
     /// The instance's public key: the export must be signed by it
-    #[arg(long)]
+    // A base64url key can start with `-`.
+    #[arg(long, allow_hyphen_values = true)]
     pub key: Option<String>,
 }
 

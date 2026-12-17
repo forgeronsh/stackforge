@@ -321,6 +321,7 @@ impl Runtime {
             // Always the folder, even before a first page: a rebuild may add it.
             assets: Some(config.bundle_dir.join("assets")),
             actor,
+            gate: None,
             actor_header: Some({
                 let header = Arc::clone(&actor_header);
                 Box::new(move || {
@@ -427,9 +428,7 @@ impl Runtime {
             Err(poisoned) => *poisoned.into_inner() = header,
         }
         let opened = app::open_host(
-            &bundle,
-            &self.config.secrets,
-            people.people(),
+            bundle.setup(&self.config.secrets, people.people()),
             &self.paths.data,
             &self.paths.host_socket,
             &self.tickets,
