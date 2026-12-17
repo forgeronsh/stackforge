@@ -25,6 +25,19 @@ One paragraph: what stackforge is, who it is for, and what it does not do.
 
 Status: design. The product, the architecture and the plan are kept outside this repository: it holds only code.
 
+## Install the CLI
+
+Not published yet: the first release will offer
+
+```bash
+curl -fsSL https://github.com/forgeronsh/stackforge/releases/latest/download/install.sh | sh
+npm install --global <scope>/stackforge   # the scope is being chosen
+brew install forgeronsh/tap/stackforge
+```
+
+on Linux and macOS, x64 and arm64. The Release workflow builds the binaries and publishes
+each channel once its token is set (see `.github/workflows/release.yml`).
+
 ## Getting started
 
 ```bash
