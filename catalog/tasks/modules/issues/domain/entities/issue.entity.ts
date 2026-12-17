@@ -38,6 +38,8 @@ export const IssueSla = z.object({
   kind: z.enum(["hours", "businessDays"]),
   /** Set when the issue closed: on time or late. */
   outcome: z.enum(["achieved", "failed"]).nullable(),
+  /** When the people on the issue heard it was about to breach, or breached. */
+  notifiedAt: z.date().nullable().default(null),
 });
 
 export const IssueFields = z.object({

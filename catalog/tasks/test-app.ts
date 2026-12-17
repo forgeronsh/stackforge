@@ -11,6 +11,7 @@ import { snoozeNotification } from "./modules/inbox/actions/snooze-notification.
 import { notifications } from "./modules/inbox/data/tables/notifications.table.ts";
 import { onIssueCommented } from "./modules/inbox/handlers/on-issue-commented.handler.ts";
 import { onIssueCreated } from "./modules/inbox/handlers/on-issue-created.handler.ts";
+import { onIssueSlaAtRisk } from "./modules/inbox/handlers/on-issue-sla-at-risk.handler.ts";
 import { onIssueUpdated } from "./modules/inbox/handlers/on-issue-updated.handler.ts";
 import { listInbox } from "./modules/inbox/queries/list-inbox.query.ts";
 import { deliver } from "./modules/inbox/services/deliver.service.ts";
@@ -25,6 +26,8 @@ import { markDuplicate } from "./modules/issues/actions/mark-duplicate.action.ts
 import { moveIssue } from "./modules/issues/actions/move-issue.action.ts";
 import { relateIssues } from "./modules/issues/actions/relate-issues.action.ts";
 import { reorderIssue } from "./modules/issues/actions/reorder-issue.action.ts";
+import { saveRecurrence } from "./modules/issues/actions/save-recurrence.action.ts";
+import { saveTemplate } from "./modules/issues/actions/save-template.action.ts";
 import { snoozeIssue } from "./modules/issues/actions/snooze-issue.action.ts";
 import { subscribeIssue } from "./modules/issues/actions/subscribe-issue.action.ts";
 import { trashIssue } from "./modules/issues/actions/trash-issue.action.ts";
@@ -33,23 +36,33 @@ import { comments } from "./modules/issues/data/tables/comments.table.ts";
 import { history } from "./modules/issues/data/tables/history.table.ts";
 import { identifiers } from "./modules/issues/data/tables/identifiers.table.ts";
 import { issues } from "./modules/issues/data/tables/issues.table.ts";
+import { recurrences } from "./modules/issues/data/tables/recurrences.table.ts";
 import { relations } from "./modules/issues/data/tables/relations.table.ts";
 import { snapshots } from "./modules/issues/data/tables/snapshots.table.ts";
+import { templates } from "./modules/issues/data/tables/templates.table.ts";
 import { issueCommented } from "./modules/issues/events/issue-commented.event.ts";
 import { issueCreated } from "./modules/issues/events/issue-created.event.ts";
+import { issueSlaAtRisk } from "./modules/issues/events/issue-sla-at-risk.event.ts";
 import { issueUpdated } from "./modules/issues/events/issue-updated.event.ts";
 import { clearMilestone } from "./modules/issues/handlers/clear-milestone.handler.ts";
 import { rekeyTeamIssues } from "./modules/issues/handlers/rekey-team-issues.handler.ts";
 import { rollOverCycle } from "./modules/issues/handlers/roll-over-cycle.handler.ts";
+import { fileRecurring } from "./modules/issues/jobs/file-recurring.job.ts";
 import { snapshotCycles } from "./modules/issues/jobs/snapshot-cycles.job.ts";
+import { tidyIssues } from "./modules/issues/jobs/tidy-issues.job.ts";
+import { watchSlas } from "./modules/issues/jobs/watch-slas.job.ts";
 import { commentPolicy } from "./modules/issues/policies/comment.policy.ts";
 import { cycleProgress } from "./modules/issues/queries/cycle-progress.query.ts";
 import { getIssue } from "./modules/issues/queries/get-issue.query.ts";
 import { issueActivity } from "./modules/issues/queries/issue-activity.query.ts";
 import { listIssues } from "./modules/issues/queries/list-issues.query.ts";
+import { listTemplates } from "./modules/issues/queries/list-templates.query.ts";
 import { projectProgress } from "./modules/issues/queries/project-progress.query.ts";
 import { today } from "./modules/issues/queries/today.query.ts";
 import { triageQueue } from "./modules/issues/queries/triage-queue.query.ts";
+import { finder } from "./modules/issues/services/finder.service.ts";
+import { opener } from "./modules/issues/services/opener.service.ts";
+import { progress } from "./modules/issues/services/progress.service.ts";
 import { tracker } from "./modules/issues/services/tracker.service.ts";
 import { addMilestone } from "./modules/planning/actions/add-milestone.action.ts";
 import { createProject } from "./modules/planning/actions/create-project.action.ts";
@@ -108,6 +121,7 @@ const definitions = [
   notifications,
   onIssueCommented,
   onIssueCreated,
+  onIssueSlaAtRisk,
   onIssueUpdated,
   listInbox,
   deliver,
@@ -122,6 +136,8 @@ const definitions = [
   moveIssue,
   relateIssues,
   reorderIssue,
+  saveRecurrence,
+  saveTemplate,
   snoozeIssue,
   subscribeIssue,
   trashIssue,
@@ -130,23 +146,33 @@ const definitions = [
   history,
   identifiers,
   issues,
+  recurrences,
   relations,
   snapshots,
+  templates,
   issueCommented,
   issueCreated,
+  issueSlaAtRisk,
   issueUpdated,
   clearMilestone,
   rekeyTeamIssues,
   rollOverCycle,
+  fileRecurring,
   snapshotCycles,
+  tidyIssues,
+  watchSlas,
   commentPolicy,
   cycleProgress,
   getIssue,
   issueActivity,
   listIssues,
+  listTemplates,
   projectProgress,
   today,
   triageQueue,
+  finder,
+  opener,
+  progress,
   tracker,
   addMilestone,
   createProject,

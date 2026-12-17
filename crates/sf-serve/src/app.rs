@@ -49,12 +49,13 @@ pub(crate) struct OpenHost {
 pub(crate) fn open_host(
     bundle: &AppBundle,
     secrets: &BTreeMap<String, String>,
+    people: sf_host::People,
     data: &Path,
     host_socket: &Path,
     tickets: &Arc<SignedTickets>,
     sink: &Sink,
 ) -> Result<OpenHost, DevError> {
-    let setup = bundle.setup(secrets);
+    let setup = bundle.setup(secrets, people);
     let jobs = Arc::new(tokio::task::block_in_place(|| {
         Jobs::file(&data.join("jobs.sqlite"))
     })?);
@@ -67,8 +68,14 @@ pub(crate) fn open_host(
         )
     })?;
     for event in events {
-        if let HostEvent::Migrated { database, name } = event {
-            sink(DevEvent::Migrated { database, name });
+        match event {
+            HostEvent::Migrated { database, name } => sink(DevEvent::Migrated { database, name }),
+            HostEvent::AuditChainBroken { seq } => sink(DevEvent::Warning {
+                message: format!(
+                    "SF6014 The audit log chain is broken at event {seq}: the store was changed outside the host."
+                ),
+            }),
+            HostEvent::Audit(_) | HostEvent::Mail(_) => {}
         }
     }
     let audit_sink = Arc::clone(sink);
@@ -86,7 +93,7 @@ pub(crate) fn open_host(
             subject: mail.subject.clone(),
             path: mail.path.clone(),
         }),
-        HostEvent::Migrated { .. } => {}
+        HostEvent::Migrated { .. } | HostEvent::AuditChainBroken { .. } => {}
     });
     let host = Arc::new(host);
     let token = TicketBook::new()

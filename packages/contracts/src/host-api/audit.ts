@@ -29,3 +29,37 @@ export const AuditEvent = z.strictObject({
   hash: z.string(),
 });
 export type AuditEvent = z.infer<typeof AuditEvent>;
+
+export const AUDIT_CHECKPOINT_FORMAT = "stackforge.audit-checkpoint/1";
+
+/**
+ * The signed head of an audit log: the host says "my log held `size` events and the last one
+ * hashed to `head`". It closes an export (`stackforge audit export`: one event per line, then
+ * the checkpoint), so that a reader checks the chain and its end offline: an event changed,
+ * removed or added breaks the chain or no longer meets the head. The instance key signs it, kept
+ * outside the store; `signature` is Ed25519 over the canonical JSON (JCS) of the checkpoint
+ * without `signature`. As CloudTrail's digest files, this deters a rewrite by whoever has the
+ * disk only; the checkpoint sent in the integrity report makes Forgeron Cloud a witness.
+ */
+export const AuditCheckpoint = z.strictObject({
+  format: z.literal(AUDIT_CHECKPOINT_FORMAT),
+  /** The host instance whose log it is (the `host` of its tickets). */
+  host: z.string().min(1).max(64),
+  app_id: z.string(),
+  /** Events in the log: the last one has `seq` = `size - 1`. */
+  size: z.int().nonnegative(),
+  /** The `hash` of the last event, `null` for an empty log. */
+  head: z
+    .string()
+    .regex(/^sha256:[0-9a-f]{64}$/)
+    .nullable(),
+  at: Timestamp,
+  key: z.strictObject({
+    alg: z.literal("ed25519"),
+    /** The public key, 32 bytes in base64url without padding. */
+    public: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  }),
+  /** 64 bytes in base64url without padding. */
+  signature: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
+});
+export type AuditCheckpoint = z.infer<typeof AuditCheckpoint>;

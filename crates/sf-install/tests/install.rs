@@ -92,11 +92,47 @@ fn files(v: &Version<'_>) -> Files {
     files
 }
 
+/// Gives the bundle another app id, its index rebuilt.
+fn rename_app(files: &mut Files, id: &str) {
+    let mut manifest: Value = serde_json::from_slice(&files["manifest.json"]).unwrap();
+    manifest["app"]["id"] = json!(id);
+    files.insert(
+        "manifest.json".into(),
+        serde_json::to_vec(&manifest).unwrap(),
+    );
+    let mut index: Value = serde_json::from_slice(&files["bundle.json"]).unwrap();
+    index["id"] = json!(id);
+    index["files"] = files
+        .iter()
+        .filter(|(path, _)| *path != "bundle.json")
+        .map(|(path, bytes)| json!({ "path": path, "size": bytes.len(), "digest": sf_bundle::sha256(bytes) }))
+        .collect();
+    files.insert("bundle.json".into(), serde_json::to_vec(&index).unwrap());
+}
+
+/// Sets a key of the manifest, the index rebuilt.
+fn set_manifest(files: &mut Files, key: &str, value: Value) {
+    let mut manifest: Value = serde_json::from_slice(&files["manifest.json"]).unwrap();
+    manifest[key] = value;
+    files.insert(
+        "manifest.json".into(),
+        serde_json::to_vec(&manifest).unwrap(),
+    );
+    let mut index: Value = serde_json::from_slice(&files["bundle.json"]).unwrap();
+    index["files"] = files
+        .iter()
+        .filter(|(path, _)| *path != "bundle.json")
+        .map(|(path, bytes)| json!({ "path": path, "size": bytes.len(), "digest": sf_bundle::sha256(bytes) }))
+        .collect();
+    files.insert("bundle.json".into(), serde_json::to_vec(&index).unwrap());
+}
+
 fn seal(files: &mut Files, version: &str, distribution: &str, signer: &SigningKey) {
     let index: Value = serde_json::from_slice(files.get("bundle.json").unwrap()).unwrap();
+    let app = index["id"].as_str().unwrap().to_owned();
     let digest = sf_bundle::digest(&index).unwrap();
     let mut predicate = json!({
-        "app": { "id": APP, "version": version },
+        "app": { "id": app, "version": version },
         "distribution": distribution,
         "owner": { "kind": "organization", "handle": ORG },
         "signedFor": ORG,
@@ -957,11 +993,16 @@ fn exceptional_access_needs_a_clearance_from_review() {
         "SF6006"
     );
 
-    let clearance = |org: &str| {
+    const SYSTEM: &str = "forgeron.administration";
+    let mut system = files(&v);
+    rename_app(&mut system, SYSTEM);
+    seal(&mut system, "1.0.0", "internal", &key());
+    let system = sfb(&s.bundles, &system);
+    let clearance = |app: &str, org: &str| {
         let payload = serde_json::to_vec(&json!({
             "format": "stackforge.clearance/1",
             "id": "clr_01JFXAAAAAAAAAAAAAAAAAAAAA",
-            "app": APP,
+            "app": app,
             "organization": org,
             "permissions": ["system.usage.manage"],
             "submission": "sub_01JFXAAAAAAAAAAAAAAAAAAAAA",
@@ -981,25 +1022,110 @@ fn exceptional_access_needs_a_clearance_from_review() {
         .unwrap()
     };
     let elsewhere = Update {
-        clearances: vec![clearance("dupont")],
+        clearances: vec![clearance(SYSTEM, "dupont")],
         ..Update::default()
     };
     assert_eq!(
-        inst.receive(&path, &elsewhere, &policy, &mut rt, now())
+        inst.receive(&system, &elsewhere, &policy, &mut rt, now())
             .unwrap_err()
             .code,
         "SF6007"
     );
+    // A Clearance, even a valid one, is for Forgeron's system apps only (P2-12).
+    let for_notes = Update {
+        clearances: vec![clearance(APP, ORG)],
+        ..Update::default()
+    };
+    assert_eq!(
+        inst.receive(&path, &for_notes, &policy, &mut rt, now())
+            .unwrap_err()
+            .code,
+        "SF6006"
+    );
     let granted = Update {
-        clearances: vec![clearance(ORG)],
+        clearances: vec![clearance(SYSTEM, ORG)],
         ..Update::default()
     };
     assert_eq!(
         live_version(
             &inst
-                .receive(&path, &granted, &policy, &mut rt, now())
+                .receive(&system, &granted, &policy, &mut rt, now())
                 .unwrap()
         ),
         "1.0.0"
+    );
+}
+
+#[test]
+fn a_version_breaking_a_promise_of_the_live_one_waits_for_an_admin() {
+    let s = server();
+    let mut inst = installer(&s);
+    let mut rt = FakeRuntime::new(&s.db_dir);
+    let action = json!({ "effect": "write", "access": "member", "input": { "type": "object" }, "output": { "type": "object" } });
+    let mut v1_files = files(&v1());
+    set_manifest(
+        &mut v1_files,
+        "actions",
+        json!({ "note.create": action, "note.archive": action }),
+    );
+    seal(&mut v1_files, "1.0.0", "internal", &key());
+    inst.receive(
+        &sfb(&s.bundles, &v1_files),
+        &Update::default(),
+        &policy(false),
+        &mut rt,
+        now(),
+    )
+    .unwrap();
+
+    // 1.1.0 keeps both actions: nothing broken, it installs itself.
+    let v11 = Version {
+        version: "1.1.0",
+        ..v1()
+    };
+    let mut v11_files = files(&v11);
+    set_manifest(
+        &mut v11_files,
+        "actions",
+        json!({ "note.create": action, "note.archive": action }),
+    );
+    seal(&mut v11_files, "1.1.0", "internal", &key());
+    let outcome = inst
+        .receive(
+            &sfb(&s.bundles, &v11_files),
+            &Update::default(),
+            &policy(false),
+            &mut rt,
+            now(),
+        )
+        .unwrap();
+    assert_eq!(live_version(&outcome), "1.1.0");
+
+    // 1.2.0 drops note.archive: a page left open or an agent would fail, an admin decides.
+    let v12 = Version {
+        version: "1.2.0",
+        ..v1()
+    };
+    let mut v12_files = files(&v12);
+    set_manifest(&mut v12_files, "actions", json!({ "note.create": action }));
+    seal(&mut v12_files, "1.2.0", "internal", &key());
+    let outcome = inst
+        .receive(
+            &sfb(&s.bundles, &v12_files),
+            &Update::default(),
+            &policy(false),
+            &mut rt,
+            now(),
+        )
+        .unwrap();
+    let Outcome::WaitingApproval { added, .. } = &outcome else {
+        panic!("expected waiting, got {outcome:?}");
+    };
+    assert_eq!(added.len(), 1);
+    assert!(added[0].starts_with("SF2004 note.archive:"), "{added:?}");
+    assert_eq!(rt.running_version().as_deref(), Some("1.1.0"));
+    assert_eq!(
+        live_version(&inst.approve("acct_admin", &mut rt, now()).unwrap()),
+        "1.2.0"
     );
 }

@@ -31,6 +31,8 @@ pub const BUNDLE_MISMATCH: &str = "SF2003";
 pub const ONLY_STATIC: &str = "SF3002";
 /// A definition found when the app ran is not readable in the code (D4 comparison).
 pub const ONLY_RUNTIME: &str = "SF3003";
+/// An audit export does not verify: its chain, head or signature (C9, Integrity).
+pub const AUDIT_BROKEN: &str = "SF6014";
 /// The build worker stopped or could not start.
 pub const WORKER_STOPPED: &str = "SF5010";
 /// Stackforge failed: a bug.
@@ -82,6 +84,7 @@ pub const TITLES: &[(&str, &str)] = &[
         WORKER_STOPPED,
         "The build worker stopped or could not start",
     ),
+    (AUDIT_BROKEN, "The audit log chain is broken"),
     (BUG, "Stackforge failed: this is a bug"),
 ];
 

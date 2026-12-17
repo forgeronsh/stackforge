@@ -86,7 +86,8 @@ impl Release {
 #[serde(rename_all = "camelCase")]
 pub struct Pending {
     pub release: Release,
-    /// The permissions it adds or widens (and `bridges`).
+    /// The permissions it adds or widens (and `bridges`), and the promises of the live version
+    /// it breaks (`SF2004 deal.create: ...`).
     pub added: Vec<String>,
     /// The destructive migrations already confirmed for it.
     pub confirmed: Vec<String>,
@@ -148,6 +149,10 @@ pub struct Update {
     /// The destructive migrations the developer confirmed.
     pub confirmed: Vec<String>,
     pub clearances: Vec<TrustEnvelope>,
+    /// The bundle digest the package announces; checked when given.
+    pub digest: Option<String>,
+    /// The package's copy of signature.json, used when the archive carries none.
+    pub signature: Option<Vec<u8>>,
 }
 
 /// What a rollback restores (C7, `rollback-request`).
@@ -274,11 +279,22 @@ impl Installer {
             Refusal::new("SF6003", "The bundle cannot be read.").detail(e.to_string())
         })?;
         let parsed = release::parse(&files)?;
+        if let Some(expected) = &update.digest
+            && *expected != parsed.digest
+        {
+            return Err(Refusal::new(
+                "SF6003",
+                "The bundle is not the one the package announced.",
+            ));
+        }
         let permissions = release::permissions(&parsed.manifest);
         let ids: Vec<String> = permissions.keys().cloned().collect();
         let verified = seal::verify(
             &parsed.digest,
-            files.get(sf_bundle::BUNDLE_SIGNATURE).map(Vec::as_slice),
+            files
+                .get(sf_bundle::BUNDLE_SIGNATURE)
+                .or(update.signature.as_ref())
+                .map(Vec::as_slice),
             &Asks {
                 app_id: &parsed.app_id,
                 version: &parsed.version,
@@ -357,6 +373,10 @@ impl Installer {
             // The first install of an app is approved when the admin installs it.
             None => Vec::new(),
         };
+        // A promise of the live version that this one breaks (an action gone, an input stricter,
+        // an output or an event giving less, a Bridge changed): an admin decides, as for access.
+        let mut added = added;
+        added.extend(self.broken_promises(&parsed.manifest));
         if !added.is_empty() && update.approval.is_none() {
             if let Some(old) = self.state.pending.take() {
                 self.log(
@@ -680,6 +700,25 @@ impl Installer {
             let _removed = fs::remove_dir_all(self.release_dir(&release));
             let _removed = fs::remove_dir_all(self.point_dir(&release));
         }
+    }
+
+    /// What the new manifest breaks of the live version's (sf-migrate, SF2004 to SF2008), one line
+    /// each: `SF2004 deal.create: ...`. Nothing when nothing is live or its manifest is unreadable
+    /// (a release unpacked before manifests were kept counts as no promise).
+    fn broken_promises(&self, next: &Value) -> Vec<String> {
+        let Some(current) = &self.state.current else {
+            return Vec::new();
+        };
+        let Some(previous) = std::fs::read(self.release_dir(current).join("manifest.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        else {
+            return Vec::new();
+        };
+        sf_migrate::contracts::compare(&previous, next)
+            .into_iter()
+            .map(|b| format!("{} {}: {}", b.code, b.subject, b.message))
+            .collect()
     }
 
     /// Unpacks the bundle into `releases/<digest>/`, beside then renamed: a folder there is

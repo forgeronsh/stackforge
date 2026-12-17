@@ -17,7 +17,7 @@ import {
   RollbackRequestSchema,
 } from "./deploy/schema.ts";
 import { DiagnosticsReport } from "./diagnostics/schema.ts";
-import { AuditEvent } from "./host-api/audit.ts";
+import { AuditCheckpoint, AuditEvent } from "./host-api/audit.ts";
 import {
   QueueDelivery,
   QueueDeliveryReply,
@@ -61,6 +61,7 @@ export const CONTRACT_SCHEMAS: Record<string, z.ZodType> = {
     .union([QueueDeliveryReply, ScheduleFireReply])
     .meta({ id: "HostCallbackReply" }),
   "host-api-audit-event": AuditEvent.meta({ id: "AuditEvent" }),
+  "host-api-audit-checkpoint": AuditCheckpoint.meta({ id: "AuditCheckpoint" }),
   "host-api-recording": z
     .union([RecordingHeader, RecordingExchange])
     .meta({ id: "HostRecordingLine" }),
