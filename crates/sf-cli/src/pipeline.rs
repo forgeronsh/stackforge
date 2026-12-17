@@ -246,6 +246,12 @@ impl Worker {
         })
     }
 
+    pub fn invalidate(&mut self, paths: &[String]) -> Result<(), Failure> {
+        self.session
+            .invalidate(paths)
+            .map_err(|e| from_worker(&self.root, &self.log, e))
+    }
+
     pub fn shutdown(mut self) {
         // The worker stops either way when its process is dropped.
         let _answered = self.session.shutdown();

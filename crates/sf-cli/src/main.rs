@@ -8,6 +8,7 @@ mod build;
 mod cli;
 mod codes;
 mod create;
+mod dev;
 mod failure;
 mod pipeline;
 mod project;
@@ -32,6 +33,7 @@ fn main() -> ExitCode {
     let term = Term::new(Mode::detect(cli.json, cli.no_color));
     let result = match cli.command {
         Command::Create(args) => create::run(&term, &args, cli.yes),
+        Command::Dev(args) => dev::run(&term, &args, cli.verbose),
         Command::Build(args) => build::run(&term, &args),
     };
     let exit = match result {
