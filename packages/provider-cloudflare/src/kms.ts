@@ -3,6 +3,10 @@
  * never sees the private key. AWS KMS holds Ed25519 keys (`ECC_NIST_EDWARDS25519`, Nov. 2025):
  * `ED25519_SHA_512` with `MessageType: RAW` is pure Ed25519, the same signature WebCrypto checks.
  * The request is signed with AWS Signature Version 4, written here on WebCrypto alone.
+ *
+ * AWS is a provisional implementation: everything else only sees `Signer`, so the KMS can change
+ * without touching the seal. A European KMS that only offers ECDSA P-256 would also need the trust
+ * root's `ecdsa-p256-sha256` keys checked by both verifiers (TypeScript and Rust).
  */
 
 /** What signs: a KMS key, or a key in memory for development and the tests. */
