@@ -65,3 +65,27 @@ export async function sealBuild(
     },
   };
 }
+
+/** What the Seal Worker reads of a build, and where it puts the seal: the build's own object. */
+export interface RecordedBuild {
+  /** The build as the Builds service recorded it; `null` when there is no such build. */
+  record(): Promise<{ state: string; digest: string | null; statement: unknown } | null>;
+  attachSeal(seal: BuildSeal): Promise<{ ok: true } | { ok: false; reason: string }>;
+}
+
+/**
+ * The Seal Worker's one job: seal a build the Builds service recorded as built, with the digest
+ * and statement it recorded, never ones the caller gives. A build is sealed once.
+ */
+export async function sealRecordedBuild(
+  build: RecordedBuild,
+  signer: Signer,
+): Promise<{ ok: true; seal: BuildSeal } | { ok: false; reason: SealRefusal | "not_built" }> {
+  const record = await build.record();
+  if (record === null || record.state !== "built" || record.digest === null)
+    return { ok: false, reason: "not_built" };
+  const sealed = await sealBuild(record.digest, record.statement, signer);
+  if (!sealed.ok) return sealed;
+  const attached = await build.attachSeal(sealed.seal);
+  return attached.ok ? sealed : { ok: false, reason: "not_built" };
+}

@@ -32,6 +32,10 @@ import { OrgHostObject as BaseOrgHost } from "../src/org.ts";
 import type { BackupStore } from "../src/backup.ts";
 export { AccountsObject } from "../src/accounts.ts";
 export { ControlObject } from "../src/control.ts";
+import { BuildObject as BaseBuild } from "../src/builds.ts";
+import type { BuildRunner } from "../src/build.ts";
+import { localSigner } from "../src/kms.ts";
+import { sealRecordedBuild } from "../src/seal.ts";
 
 interface Env extends HostBindings {
   /** Only where a test takes backups: the bucket, and the secret they are sealed under. */
@@ -42,6 +46,9 @@ interface Env extends HostBindings {
   SF_ACCOUNTS?: DurableObjectNamespace<AccountsObject>;
   /** Only where a test runs the control plane (with `SF_TRUST_ROOT`). */
   SF_CONTROL?: DurableObjectNamespace<ControlObject>;
+  /** Only where a test runs builds, and the build key (PKCS #8, base64) its Seal Worker uses. */
+  SF_BUILD?: DurableObjectNamespace<BuildObject>;
+  SF_TEST_BUILD_KEY?: string;
   APP: string;
   LOADER: Parameters<typeof loadedCode>[0];
 }
@@ -81,6 +88,37 @@ export class OrgHostObject extends BaseOrgHost {
 const controlOf = (ns: Env["SF_CONTROL"]) =>
   ns === undefined ? {} : { control: () => ns.get(ns.idFromName("control")) };
 
+/**
+ * A build without a container: the "source" is the bundle itself, which the stand-in reports
+ * on and gives back; a source starting with `FAIL` is a failed build.
+ */
+export class BuildObject extends BaseBuild {
+  protected override runner(): BuildRunner {
+    return {
+      async run(source, report) {
+        report({ event: "builder", step: "unpack", status: "ok" });
+        if (new TextDecoder().decode(source.subarray(0, 4)) === "FAIL") {
+          report({ event: "builder", step: "build", status: "fail", detail: "type error" });
+          return null;
+        }
+        report({ event: "builder", step: "build", status: "ok" });
+        return source;
+      },
+    };
+  }
+
+  protected override store(): BackupStore | null {
+    const ns = (this.env as Env).SF_BACKUP_BUCKET;
+    return ns === undefined ? null : ns.get(ns.idFromName("builds"));
+  }
+}
+
+const b64 = (bytes: Uint8Array) => {
+  let text = "";
+  for (const b of bytes) text += String.fromCharCode(b);
+  return btoa(text);
+};
+
 export class AppHostObject extends BaseAppHost {
   protected override appCode(): AppCode {
     return codeOf(this.env as Env);
@@ -113,6 +151,37 @@ export default {
         },
       });
     const url = new URL(request.url);
+    if (url.pathname === "/__test/build" && env.SF_BUILD !== undefined) {
+      // The tests drive a build by its RPC methods; bytes travel as base64.
+      const build = env.SF_BUILD.get(env.SF_BUILD.idFromName(url.searchParams.get("id") ?? ""));
+      const { method, args } = (await request.json()) as { method: string; args: unknown[] };
+      if (method === "start") {
+        const [id, req, source] = args as [string, never, string];
+        return Response.json({
+          result: await build.start(
+            id,
+            req,
+            Uint8Array.from(atob(source), (c) => c.charCodeAt(0)),
+          ),
+        });
+      }
+      if (method === "files") {
+        const files = await build.files();
+        return Response.json({
+          result:
+            files === null
+              ? null
+              : Object.fromEntries(Object.entries(files).map(([p, bytes]) => [p, b64(bytes)])),
+        });
+      }
+      if (method === "seal") {
+        // The Seal Worker: it reads the build by its id and signs what the build recorded.
+        const signer = await localSigner("forgeron-release-test", env.SF_TEST_BUILD_KEY ?? "");
+        return Response.json({ result: await sealRecordedBuild(build, signer) });
+      }
+      const target = build as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+      return Response.json({ result: (await target[method]?.(...args)) ?? null });
+    }
     const hostName = url.searchParams.get("host") ?? "acme/hello";
     const host = env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(hostName));
     if (url.pathname === "/__test/open") {
