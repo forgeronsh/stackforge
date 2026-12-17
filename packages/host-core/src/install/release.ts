@@ -1,0 +1,169 @@
+/**
+ * What an installer reads of a received bundle: its digest, its manifest, its migrations, and
+ * the host setup it asks for. The same reading as sf-install's `release::parse` and sf-serve's
+ * `AppBundle::read`.
+ */
+import {
+  BUNDLE_INDEX,
+  BundleSchema,
+  bundleContentProblems,
+  bundleDigest,
+} from "@stackforge/contracts/bundle";
+
+import type { CronJob } from "../state.ts";
+import type { InstallRefusal } from "./seal.ts";
+
+/** The comment that marks a migration as destructive on purpose (sf-migrate). */
+export const DESTRUCTIVE_MARK = "-- stackforge: destructive";
+
+/** A migration as the install state keeps it: its file name, its digest and its text. */
+export interface Migration {
+  name: string;
+  digest: string;
+  sql: string;
+}
+
+/** A resource the host gives the app, as host-api/1's setup lists it. */
+export interface DeclaredResource {
+  kind: "database" | "kv" | "blob" | "queue" | "job" | "schedule" | "secret";
+  name: string;
+}
+
+export interface Parsed {
+  /** `sha256:` of bundle.json in canonical form: what its seals sign. */
+  digest: string;
+  appId: string;
+  version: string;
+  manifest: Record<string, unknown>;
+  migrations: Migration[];
+  /** The manifest's permissions, by id, with what each declares. */
+  permissions: Record<string, unknown>;
+  bridges: unknown;
+  resources: DeclaredResource[];
+  crons: CronJob[];
+}
+
+/** The name the host gives the app's single database, kv, blob store and queue. */
+const SINGLE = "main";
+
+const decoder = new TextDecoder();
+
+const objectOr = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+
+/** Checks the files against bundle.json (C1) and reads the rest. A broken bundle is SF6003. */
+export async function parseRelease(
+  files: ReadonlyMap<string, Uint8Array<ArrayBuffer>>,
+): Promise<{ ok: true; release: Parsed } | ({ ok: false } & InstallRefusal)> {
+  const broken = (message: string) => ({ ok: false as const, code: "SF6003", message });
+  let index: unknown;
+  try {
+    index = JSON.parse(decoder.decode(files.get(BUNDLE_INDEX) ?? new Uint8Array()));
+  } catch {
+    return broken("The bundle cannot be read.");
+  }
+  const bundle = BundleSchema.safeParse(index);
+  if (!bundle.success) return broken("The bundle cannot be read.");
+  if ((await bundleContentProblems(bundle.data, files)).length > 0)
+    return broken("The bundle does not match its index: it was altered or is incomplete.");
+  if (bundle.data.kind !== "app")
+    return { ok: false, code: "SF7009", message: "Only an app bundle installs on a server." };
+  let manifest: Record<string, unknown>;
+  try {
+    manifest = objectOr(JSON.parse(decoder.decode(files.get("manifest.json"))));
+  } catch {
+    return broken("manifest.json is not valid JSON.");
+  }
+  const app = objectOr(manifest.app);
+  if (typeof app.id !== "string") return broken("manifest.json has no app.id.");
+  if (typeof app.version !== "string") return broken("manifest.json has no app.version.");
+  const migrations = bundle.data.files
+    .filter((f) => f.path.startsWith("migrations/"))
+    .map((f) => ({
+      name: f.path.slice("migrations/".length),
+      digest: f.digest,
+      sql: decoder.decode(files.get(f.path)),
+    }));
+  return {
+    ok: true,
+    release: {
+      digest: await bundleDigest(bundle.data),
+      appId: app.id,
+      version: app.version,
+      manifest,
+      migrations,
+      permissions: objectOr(manifest.permissions),
+      bridges: manifest.bridges ?? null,
+      ...resourcesOf(manifest),
+    },
+  };
+}
+
+/**
+ * The resources a manifest declares (C2): one database, kv, blob store and queue at most, each
+ * named `main`; schedules and secrets by their names; every cron, schedule and queue is a job.
+ */
+function resourcesOf(manifest: Record<string, unknown>): {
+  resources: DeclaredResource[];
+  crons: CronJob[];
+} {
+  const declared = objectOr(manifest.resources);
+  const has = (key: string) => declared[key] !== undefined && declared[key] !== null;
+  const resources: DeclaredResource[] = [];
+  if (has("database")) resources.push({ kind: "database", name: SINGLE });
+  if (has("kv")) resources.push({ kind: "kv", name: SINGLE });
+  if (has("blob")) resources.push({ kind: "blob", name: SINGLE });
+  if (has("queue")) resources.push({ kind: "queue", name: SINGLE }, { kind: "job", name: SINGLE });
+  for (const name of Object.keys(objectOr(declared.schedules)))
+    resources.push({ kind: "schedule", name }, { kind: "job", name });
+  for (const name of Object.keys(objectOr(declared.secrets)))
+    resources.push({ kind: "secret", name });
+  const crons: CronJob[] = [];
+  for (const [name, job] of Object.entries(objectOr(manifest.jobs))) {
+    const j = objectOr(job);
+    resources.push({ kind: "job", name });
+    crons.push({
+      name,
+      cron: typeof j.cron === "string" ? j.cron : "",
+      timezone: typeof j.timezone === "string" ? j.timezone : "UTC",
+    });
+  }
+  return { resources, crons };
+}
+
+/**
+ * The access a new version asks for beyond the live one: each new or widened permission whose
+ * level is not `standard`, and the Bridges when they change (sf-install's `added_access`).
+ */
+export function addedAccess(
+  live: { permissions: Record<string, unknown>; bridges: unknown },
+  next: { permissions: Record<string, unknown>; bridges: unknown },
+): string[] {
+  const same = (a: unknown, b: unknown) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
+  const added = Object.entries(next.permissions)
+    .filter(([id, value]) => {
+      const standard = objectOr(value).level === "standard";
+      return !standard && (!(id in live.permissions) || !same(live.permissions[id], value));
+    })
+    .map(([id]) => id)
+    .sort();
+  if (!same(live.bridges, next.bridges) && next.bridges !== null) added.push("bridges");
+  return added;
+}
+
+function sorted(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sorted);
+  if (typeof value === "object" && value !== null)
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((k) => [k, sorted((value as Record<string, unknown>)[k])]),
+    );
+  return value;
+}
+
+/** Whether a migration says it is destructive on purpose (its first comment lines). */
+export const declaredDestructive = (sql: string): boolean =>
+  sql.split("\n").some((line) => line.trim().startsWith(DESTRUCTIVE_MARK));

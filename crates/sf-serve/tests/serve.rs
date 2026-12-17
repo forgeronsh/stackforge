@@ -130,6 +130,7 @@ fn start(
         js_runtime: js_runtime(),
         policy: quick_policy(idle),
         trust: None,
+        install: None,
     };
     let handle = serve(config, move |event| seen.lock().unwrap().push(event))
         .expect("the server starts (is Bun on the PATH? run scripts/setup)");
@@ -305,6 +306,7 @@ fn refuses_a_bad_configuration() {
         js_runtime: js_runtime(),
         policy: quick_policy(None),
         trust: None,
+        install: None,
     };
     let error = serve(config.clone(), |_| {}).err().unwrap();
     assert!(

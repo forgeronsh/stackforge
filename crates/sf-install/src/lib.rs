@@ -42,7 +42,8 @@ pub struct Refusal {
 }
 
 impl Refusal {
-    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
+    /// A refusal with its code and a sentence for the person.
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -50,12 +51,16 @@ impl Refusal {
         }
     }
 
-    pub(crate) fn detail(mut self, line: impl Into<String>) -> Self {
+    /// Adds a line under the sentence.
+    #[must_use]
+    pub fn detail(mut self, line: impl Into<String>) -> Self {
         self.details.push(line.into());
         self
     }
 
-    pub(crate) fn io(what: &str, error: &std::io::Error) -> Self {
+    /// The server failed to do something on its disk (SF7009).
+    #[must_use]
+    pub fn io(what: &str, error: &std::io::Error) -> Self {
         Self::new("SF7009", format!("The server could not {what}.")).detail(error.to_string())
     }
 }

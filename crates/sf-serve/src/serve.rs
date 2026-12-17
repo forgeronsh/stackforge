@@ -7,14 +7,17 @@
 //! answering (sf-supervisor's [`Slot`]). The front door routes each request by
 //! its address: `notes.<base domain>` to `notes`.
 //!
-//! Not here yet: TLS and installing sealed bundles (P2-11, P2-18), the sign-in of members
+//! With [`InstallConfig`], apps run the versions installed from sealed bundles through the admin
+//! socket ([`crate::install`]) instead of a fixed folder.
+//!
+//! Not here yet: TLS (P2-18), the sign-in of members
 //! (P2-13: requests act for no one until then). Apps run on the server's Bun or Node.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -29,6 +32,7 @@ use tokio::task::JoinHandle as Task;
 
 use crate::app;
 use crate::dev::{DevError, DevEvent, Sink};
+use crate::install::{self, InstallConfig, LiveApp};
 use crate::manifest::AppBundle;
 
 /// One app of the server.
@@ -37,7 +41,8 @@ pub struct AppConfig {
     /// The first label of its address (`notes` for `notes.<base domain>`): lowercase letters,
     /// digits and `-`.
     pub name: String,
-    /// Its folder Bundle (C1).
+    /// Its folder Bundle (C1). Not read on a server with [`ServeConfig::install`]: versions come
+    /// through the admin socket.
     pub bundle_dir: PathBuf,
     pub secrets: BTreeMap<String, String>,
     /// Started with the server and never stopped for idleness.
@@ -62,6 +67,9 @@ pub struct ServeConfig {
     /// The trust root and the official release the runtime checks itself against (Integrity
     /// v1); `None`: a runtime built from source, "community".
     pub trust: Option<TrustFiles>,
+    /// Apps installed from sealed bundles, with the admin socket; `None` runs each app's
+    /// `bundle_dir` as it is.
+    pub install: Option<InstallConfig>,
 }
 
 /// Where the runtime finds what its self-check believes (C9).
@@ -71,6 +79,51 @@ pub struct TrustFiles {
     pub root: PathBuf,
     /// The official release, a TrustEnvelope of a `runtime-release` signed by the runtime key.
     pub runtime_release: PathBuf,
+}
+
+/// The runtime's integrity, shared by every host it opens: a host opened later (an update, a
+/// rollback) starts with the current verdict, and a new verdict reaches every host still open.
+#[derive(Clone)]
+pub(crate) struct IntegrityWatch {
+    status: Arc<Mutex<sf_host::Integrity>>,
+    hosts: Arc<Mutex<Vec<Weak<sf_host::Host>>>>,
+}
+
+impl IntegrityWatch {
+    pub(crate) fn new(status: sf_host::Integrity) -> Self {
+        Self {
+            status: Arc::new(Mutex::new(status)),
+            hosts: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    pub(crate) fn current(&self) -> sf_host::Integrity {
+        match self.status.lock() {
+            Ok(status) => *status,
+            Err(poisoned) => *poisoned.into_inner(),
+        }
+    }
+
+    /// Follows `host` until it closes.
+    pub(crate) fn adopt(&self, host: &Arc<sf_host::Host>) {
+        if let Ok(mut hosts) = self.hosts.lock() {
+            hosts.retain(|h| h.strong_count() > 0);
+            hosts.push(Arc::downgrade(host));
+        }
+    }
+
+    fn set(&self, status: sf_host::Integrity) {
+        match self.status.lock() {
+            Ok(mut current) => *current = status,
+            Err(poisoned) => *poisoned.into_inner() = status,
+        }
+        if let Ok(mut hosts) = self.hosts.lock() {
+            hosts.retain(|h| h.strong_count() > 0);
+            for host in hosts.iter().filter_map(Weak::upgrade) {
+                host.set_integrity(status);
+            }
+        }
+    }
 }
 
 /// How often the runtime checks itself again.
@@ -147,7 +200,7 @@ pub struct AppMetrics {
 /// A running server.
 pub struct ServeHandle {
     url: String,
-    slots: Vec<(String, Arc<Slot>)>,
+    slots: Vec<(String, AppSlot)>,
     shutdown: Option<oneshot::Sender<oneshot::Sender<()>>>,
     thread: Option<JoinHandle<()>>,
 }
@@ -341,10 +394,7 @@ pub fn serve(
             runtime.block_on(async move {
                 match Server::boot(config, Arc::clone(&sink)).await {
                     Ok(server) => {
-                        let slots = server
-                            .apps
-                            .iter()
-                            .map(|a| (a.name.clone(), Arc::clone(&a.slot)));
+                        let slots = server.apps.iter().map(|a| (a.name.clone(), a.slot.clone()));
                         let _sent = started_tx.send(Ok((server.url.clone(), slots.collect())));
                         if let Ok(reply) = shutdown_rx.await {
                             server.shutdown().await;
@@ -375,10 +425,25 @@ pub fn serve(
     }
 }
 
+/// The process of an app: fixed, or the version an installer made live (it changes).
+#[derive(Clone)]
+enum AppSlot {
+    Fixed(Arc<Slot>),
+    Installed(Arc<LiveApp>),
+}
+
+impl AppSlot {
+    fn metrics(&self) -> SlotMetrics {
+        match self {
+            Self::Fixed(slot) => slot.metrics(),
+            Self::Installed(app) => app.metrics(),
+        }
+    }
+}
+
 struct RunningApp {
     name: String,
-    slot: Arc<Slot>,
-    host: Arc<sf_host::Host>,
+    slot: AppSlot,
     tasks: Vec<Task<()>>,
 }
 
@@ -387,6 +452,7 @@ struct Server {
     apps: Vec<RunningApp>,
     front: Task<()>,
     integrity: Task<()>,
+    admin: Option<Task<()>>,
 }
 
 impl Server {
@@ -409,15 +475,40 @@ impl Server {
             })?;
         let check = tokio::task::block_in_place(|| self_check(config.trust.as_ref()));
         report_integrity(&sink, &check);
+        let watch = IntegrityWatch::new(check.status);
         let mut apps = Vec::new();
         let mut fronts = BTreeMap::new();
+        let mut installed = BTreeMap::new();
         for spec in &config.apps {
-            let booted = boot_app(&config, spec, &sockets, &launcher, check.status, &sink).map_err(
-                |source| ServeError::App {
-                    app: spec.name.clone(),
-                    source: Box::new(source),
-                },
-            );
+            let booted = if config.install.is_some() {
+                install::boot(&install::Boot {
+                    spec,
+                    state_dir: &config.state_dir,
+                    sockets: &sockets,
+                    launcher: &launcher,
+                    js_runtime: &config.js_runtime,
+                    slot_policy: &config.policy,
+                    integrity: &watch,
+                    sink: &sink,
+                })
+                .map(|(live, front)| {
+                    installed.insert(spec.name.clone(), Arc::clone(&live));
+                    (
+                        RunningApp {
+                            name: spec.name.clone(),
+                            slot: AppSlot::Installed(live),
+                            tasks: Vec::new(),
+                        },
+                        front,
+                    )
+                })
+            } else {
+                boot_app(&config, spec, &sockets, &launcher, &watch, &sink)
+            }
+            .map_err(|source| ServeError::App {
+                app: spec.name.clone(),
+                source: Box::new(source),
+            });
             let (running, front) = match booted {
                 Ok(booted) => booted,
                 Err(error) => {
@@ -429,6 +520,25 @@ impl Server {
             };
             fronts.insert(spec.name.clone(), front);
             apps.push(running);
+        }
+        let mut admin = None;
+        if let Some(install) = &config.install {
+            let socket = install
+                .admin_socket
+                .clone()
+                .unwrap_or_else(|| sockets.join("admin.sock"));
+            match install::serve_admin(&socket, installed, install.policy.clone()) {
+                Ok(task) => admin = Some(task),
+                Err(source) => {
+                    for app in apps {
+                        stop_app(app).await;
+                    }
+                    return Err(ServeError::App {
+                        app: "admin".into(),
+                        source: Box::new(source),
+                    });
+                }
+            }
         }
         let listener = match TcpListener::bind(config.listen).await {
             Ok(listener) => listener,
@@ -452,16 +562,17 @@ impl Server {
             let _ended = axum::serve(listener, sf_front::sites_router(sites)).await;
         });
         for (spec, app) in config.apps.iter().zip(&apps) {
-            if spec.always_on {
+            if spec.always_on
+                && let AppSlot::Fixed(slot) = &app.slot
+            {
                 // Started now; the lease is let go at once, and the policy never stops it.
-                let _started = app.slot.acquire().await;
+                let _started = slot.acquire().await;
             }
         }
         sink(ServeEvent::Listening { url: url.clone() });
         let integrity = tokio::spawn(recheck(
             config.trust.clone(),
-            apps.iter().map(|a| Arc::clone(&a.host)).collect(),
-            check.status,
+            watch.clone(),
             Arc::clone(&sink),
         ));
         Ok(Self {
@@ -469,12 +580,16 @@ impl Server {
             apps,
             front,
             integrity,
+            admin,
         })
     }
 
     async fn shutdown(self) {
         self.integrity.abort();
         self.front.abort();
+        if let Some(admin) = &self.admin {
+            admin.abort();
+        }
         for app in self.apps {
             stop_app(app).await;
         }
@@ -495,8 +610,7 @@ fn report_integrity(
 /// Checks the runtime again every hour; a new verdict reaches every host at once.
 async fn recheck(
     trust: Option<TrustFiles>,
-    hosts: Vec<Arc<sf_host::Host>>,
-    mut status: sf_host::Integrity,
+    watch: IntegrityWatch,
     sink: Arc<dyn Fn(ServeEvent) + Send + Sync>,
 ) {
     let mut every = tokio::time::interval(SELF_CHECK_EVERY);
@@ -508,11 +622,8 @@ async fn recheck(
         else {
             continue;
         };
-        if check.status != status {
-            status = check.status;
-            for host in &hosts {
-                host.set_integrity(status);
-            }
+        if check.status != watch.current() {
+            watch.set(check.status);
             report_integrity(&sink, &check);
         }
     }
@@ -522,7 +633,10 @@ async fn stop_app(app: RunningApp) {
     for task in &app.tasks {
         task.abort();
     }
-    app.slot.stop(StopReason::Shutdown).await;
+    match &app.slot {
+        AppSlot::Fixed(slot) => slot.stop(StopReason::Shutdown).await,
+        AppSlot::Installed(live) => live.stop().await,
+    }
 }
 
 fn boot_app(
@@ -530,7 +644,7 @@ fn boot_app(
     spec: &AppConfig,
     sockets: &Path,
     launcher: &Path,
-    integrity: sf_host::Integrity,
+    integrity: &IntegrityWatch,
     sink: &Arc<dyn Fn(ServeEvent) + Send + Sync>,
 ) -> Result<(RunningApp, Arc<Front>), DevError> {
     let bundle = AppBundle::read(&spec.bundle_dir)?;
@@ -555,8 +669,9 @@ fn boot_app(
             .map_err(DevError::Random)?,
     );
     let mut setup = bundle.setup(&spec.secrets, sf_host::People::Local);
-    setup.integrity = integrity;
+    setup.integrity = integrity.current();
     let opened = app::open_host(setup, &data, &host_socket, &tickets, &app_sink)?;
+    integrity.adopt(&opened.host);
     let launch = Launch {
         runtime: config.js_runtime.clone(),
         args: vec![
@@ -618,8 +733,7 @@ fn boot_app(
     Ok((
         RunningApp {
             name: spec.name.clone(),
-            slot,
-            host: opened.host,
+            slot: AppSlot::Fixed(slot),
             tasks: vec![opened.server, jobs, monitor],
         },
         front,

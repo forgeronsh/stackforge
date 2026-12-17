@@ -19,6 +19,7 @@ sf-analyze = { path = "crates/sf-analyze" }
 sf-worker = { path = "crates/sf-worker" }
 sf-bundle = { path = "crates/sf-bundle" }
 sf-host = { path = "crates/sf-host" }
+sf-members = { path = "crates/sf-members" }
 sf-jobs = { path = "crates/sf-jobs" }
 sf-supervisor = { path = "crates/sf-supervisor" }
 sf-front = { path = "crates/sf-front" }

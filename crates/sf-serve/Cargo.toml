@@ -8,17 +8,25 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-axum.workspace = true
+axum = { workspace = true, features = ["multipart"] }
 base64.workspace = true
+chrono.workspace = true
 getrandom.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+sf-contract.workspace = true
 sf-core.workspace = true
 sf-front.workspace = true
 sf-host.workspace = true
+sf-install.workspace = true
 sf-jobs.workspace = true
 sf-supervisor.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+sf-bundle.workspace = true
+ed25519-dalek.workspace = true
 
 [lints]
 workspace = true
