@@ -1,0 +1,336 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { create, get } from "../test/authenticator.ts";
+import { bundle, entryOf, root } from "../test/bundle.ts";
+import { startWorkerd, type Workerd } from "./testing.ts";
+
+const hello = join(root, "examples/hello");
+let worker: Workerd;
+
+beforeAll(async () => {
+  const files = [
+    join(hello, "app.ts"),
+    ...readdirSync(join(hello, "modules"), { recursive: true, encoding: "utf8" })
+      .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && !f.includes("/ui/"))
+      .map((f) => join(hello, "modules", f)),
+  ];
+  worker = await startWorkerd({
+    entry: fileURLToPath(new URL("../test/app-worker.ts", import.meta.url).href),
+    durableObjects: {
+      SF_APP_HOST: "AppHostObject",
+      SF_DATABASE: "DatabaseObject",
+      SF_ORG_HOST: "OrgHostObject",
+    },
+    text: { APP: await bundle({ "sf-entry": entryOf(files) }) },
+    loaders: ["LOADER"],
+  });
+  const migrations = readdirSync(join(hello, "migrations"))
+    .sort()
+    .map((f) => readFileSync(join(hello, "migrations", f), "utf8"));
+  // The App Host of hello in the Organization acme, as installing it would make it.
+  await worker.fetch("/__test/open?host=acme/local.hello", {
+    method: "POST",
+    body: JSON.stringify({
+      recording: "host-api/1",
+      name: "hello",
+      description: "hello behind the front door",
+      app: { id: "local.hello", version: "0.1.0" },
+      resources: [{ kind: "database", name: "main", migrations }],
+    }),
+  });
+}, 60_000);
+
+afterAll(async () => {
+  await worker?.dispose();
+});
+
+const org = async (method: string, ...args: unknown[]) => {
+  const reply = await worker.fetch("/__test/org?org=acme", {
+    method: "POST",
+    body: JSON.stringify({ method, args }),
+  });
+  return ((await reply.json()) as { result: unknown }).result;
+};
+
+/** A request to an address of the front door, redirects not followed. */
+const at = (url: string, init: RequestInit & { cookie?: string } = {}) =>
+  worker.fetch("/", {
+    ...init,
+    redirect: "manual",
+    headers: {
+      ...(init.headers as Record<string, string>),
+      "x-test-url": url,
+      ...(init.cookie === undefined ? {} : { cookie: init.cookie }),
+    },
+  });
+
+const APP = "https://hello.acme.forgeron.test";
+const SIGN_IN = "https://sign-in.acme.forgeron.test";
+
+describe("the front door of an Organization", () => {
+  it("signs a person into an app by the handshake, and keeps everyone else out", async () => {
+    await org("installApp", "local.hello", {});
+    const eve = (await org("addPerson", { name: "Eve", email: "eve@acme.test" })) as string;
+    await org("addToTeam", eve, "admin");
+    const { token: orgToken } = (await org("startSession", eve, "passkey")) as { token: string };
+
+    // Not signed in: a page goes to the sign-in address, an API call is told why.
+    const page = await at(`${APP}/greetings?x=1`, { headers: { accept: "text/html" } });
+    expect(page.status).toBe(302);
+    const handoff = new URL(page.headers.get("location") ?? "");
+    expect(`${handoff.origin}${handoff.pathname}`).toBe(`${SIGN_IN}/`);
+    expect(handoff.searchParams.get("return")).toBe("/greetings?x=1");
+    const say = (cookie?: string) =>
+      at(`${APP}/api/greetings.sayHello`, {
+        method: "POST",
+        body: JSON.stringify({ name: "Bob" }),
+        ...(cookie === undefined ? {} : { cookie }),
+      });
+    expect((await say()).status).toBe(401);
+
+    // Without the Organization session, the sign-in address asks who you are.
+    const asked = await at(handoff.toString());
+    expect(asked.status).toBe(200);
+    expect(await asked.text()).toContain("Sign in to acme");
+    const coded = await at(handoff.toString(), { cookie: `__Host-sf_org=${orgToken}` });
+    expect(coded.status).toBe(302);
+    const session = new URL(coded.headers.get("location") ?? "");
+    expect(`${session.origin}${session.pathname}`).toBe(`${APP}/_sf/session`);
+
+    const traded = await at(session.toString());
+    expect(traded.status).toBe(302);
+    expect(traded.headers.get("location")).toBe("/greetings?x=1");
+    const set = traded.headers.get("set-cookie") ?? "";
+    expect(set).toMatch(
+      /^__Host-sf_session=[\w-]+; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=\d+$/,
+    );
+    const appCookie = set.split(";")[0] ?? "";
+    // The code is used once.
+    expect((await at(session.toString())).status).toBe(401);
+
+    const said = await say(`theme=dark; ${appCookie}`);
+    expect(said.status).toBe(200);
+    expect(await said.json()).toMatchObject({ ok: true, result: { message: "Hello, Bob!" } });
+    // The app's cookie opens no other address, the Organization's opens no app.
+    expect((await say(`__Host-sf_session=${orgToken}`)).status).toBe(401);
+
+    // Signing out of the Organization ends the app session too.
+    await org("endSession", { token: orgToken });
+    expect((await say(appCookie)).status).toBe(401);
+  });
+
+  it("goes back only to a path of the same address, and serves nothing elsewhere", async () => {
+    const eve = (await org("addPerson", { name: "Eve2", email: "eve2@acme.test" })) as string;
+    const { token } = (await org("startSession", eve, "passkey")) as { token: string };
+    const coded = await at(`${SIGN_IN}/?app=hello&return=//evil.test/x`, {
+      cookie: `__Host-sf_org=${token}`,
+    });
+    expect(new URL(coded.headers.get("location") ?? "").searchParams.get("return")).toBe("/");
+    expect((await at("https://nope.acme.forgeron.test/")).status).toBe(404);
+    expect((await at("https://hello.acme.other.test/")).status).toBe(404);
+    expect((await at(`${SIGN_IN}/?app=nope`, { cookie: `__Host-sf_org=${token}` })).status).toBe(
+      404,
+    );
+  });
+});
+
+/** The `name=value` a response sets, to send back. */
+const setCookie = (response: Response): string =>
+  (response.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+
+const form = (path: string, fields: Record<string, string>, cookie?: string, origin = SIGN_IN) =>
+  at(`${SIGN_IN}${path}`, {
+    method: "POST",
+    headers: { origin, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(fields).toString(),
+    ...(cookie === undefined ? {} : { cookie }),
+  });
+
+const call = (path: string, body: unknown, cookie?: string) =>
+  at(`${SIGN_IN}${path}`, {
+    method: "POST",
+    headers: { origin: SIGN_IN, "content-type": "application/json" },
+    body: JSON.stringify(body),
+    ...(cookie === undefined ? {} : { cookie }),
+  });
+
+const mails = async () =>
+  (await (await worker.fetch("/__test/mail")).json()) as {
+    org: string;
+    to: string;
+    subject: string;
+    text: string;
+  }[];
+
+const codeIn = (text: string) => /: (\d{6})\n/.exec(text)?.[1] ?? "";
+
+describe("the sign-in address", () => {
+  it("signs a member in with a code by mail, and tells nobody who is a member", async () => {
+    await org("installApp", "local.hello", {});
+    await org("addPerson", { name: "Mia", email: "mia@acme.test" });
+    const first = await at(`${SIGN_IN}/?app=hello&return=/x`);
+    expect(first.status).toBe(200);
+    const csp = first.headers.get("content-security-policy") ?? "";
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain("frame-ancestors 'none'");
+
+    // Another site cannot post the form.
+    expect(
+      (await form("/code", { email: "mia@acme.test" }, undefined, "https://evil.test")).status,
+    ).toBe(403);
+
+    // A stranger and a member see the same page; only the member gets a mail.
+    const stranger = await form("/code", { email: "who@else.test", app: "hello", return: "/x" });
+    const member = await form("/code", { email: " Mia@acme.test ", app: "hello", return: "/x" });
+    expect(stranger.status).toBe(200);
+    expect(member.status).toBe(200);
+    const plain = (html: string, email: string) =>
+      html.replaceAll(email, "").replace(/nonce-?="?[0-9a-f]+"?/g, "");
+    expect(plain(await stranger.text(), "who@else.test")).toBe(
+      plain(await member.text(), "mia@acme.test"),
+    );
+    const sent = await mails();
+    expect(sent.map((m) => [m.org, m.to])).toEqual([["acme", "mia@acme.test"]]);
+    const code = codeIn(sent[0]?.text ?? "");
+    expect(code).toMatch(/^\d{6}$/);
+
+    const wrong = await form("/verify", {
+      email: "mia@acme.test",
+      code: code === "000000" ? "111111" : "000000",
+      app: "hello",
+      return: "/x",
+    });
+    expect(wrong.status).toBe(400);
+    expect(wrong.headers.get("set-cookie")).toBeNull();
+
+    // Right: the Organization session is set, and a passkey is offered before going on.
+    const right = await form("/verify", {
+      email: "mia@acme.test",
+      code,
+      app: "hello",
+      return: "/x",
+    });
+    expect(right.status).toBe(200);
+    expect(right.headers.get("set-cookie") ?? "").toMatch(
+      /^__Host-sf_org=[\w-]+; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=\d+$/,
+    );
+    expect(await right.text()).toContain("Add a passkey");
+    const orgCookie = setCookie(right);
+    // Used once.
+    expect((await form("/verify", { email: "mia@acme.test", code })).status).toBe(400);
+
+    // Then the handshake goes on to the app.
+    const handed = await at(`${SIGN_IN}/?app=hello&return=/x`, { cookie: orgCookie });
+    expect(handed.status).toBe(302);
+    expect(handed.headers.get("location")).toMatch(
+      /^https:\/\/hello\.acme\.forgeron\.test\/_sf\/session\?code=/,
+    );
+
+    // Signing out of the sign-in address ends it.
+    const out = await form("/sign-out", {}, orgCookie);
+    expect(out.status).toBe(303);
+    expect(out.headers.get("location")).toBe("/signed-out");
+    expect(await (await at(`${SIGN_IN}/`, { cookie: orgCookie })).text()).toContain(
+      "Sign in to acme",
+    );
+  });
+
+  it("burns a code after 5 wrong tries, and sends at most 5 codes an hour", async () => {
+    await org("addPerson", { name: "Noa", email: "noa@acme.test" });
+    await form("/code", { email: "noa@acme.test" });
+    const code = codeIn((await mails())[0]?.text ?? "");
+    const other = code === "000000" ? "111111" : "000000";
+    for (let i = 0; i < 5; i += 1) await form("/verify", { email: "noa@acme.test", code: other });
+    expect((await form("/verify", { email: "noa@acme.test", code })).status).toBe(400);
+    for (let i = 0; i < 5; i += 1) await form("/code", { email: "noa@acme.test" });
+    expect((await mails()).length).toBe(4);
+  });
+
+  it("adds a passkey, then signs in with it, once per challenge", async () => {
+    const ivy = (await org("addPerson", { name: "Ivy", email: "ivy@acme.test" })) as string;
+    const { token } = (await org("startSession", ivy, "email_code")) as { token: string };
+    const orgCookie = `__Host-sf_org=${token}`;
+    const party = { origin: SIGN_IN, rpId: "sign-in.acme.forgeron.test" };
+
+    expect((await call("/passkey/register/options", {})).status).toBe(401);
+    const options = (await (await call("/passkey/register/options", {}, orgCookie)).json()) as {
+      challenge: string;
+      rpId: string;
+      user: { name: string };
+    };
+    expect(options.rpId).toBe(party.rpId);
+    expect(options.user.name).toBe("ivy@acme.test");
+    const made = await create("ES256", { ...party, challenge: options.challenge });
+    // Another person's session cannot use this challenge, and it is used once.
+    const added = await call("/passkey/register", { credential: made.response }, orgCookie);
+    expect(await added.json()).toEqual({ ok: true });
+    expect((await call("/passkey/register", { credential: made.response }, orgCookie)).status).toBe(
+      400,
+    );
+
+    const signIn = (await (await call("/passkey/sign-in/options", {})).json()) as {
+      challenge: string;
+    };
+    const assertion = await get(made.passkey, { ...party, challenge: signIn.challenge });
+    const signed = await call("/passkey/sign-in", {
+      credential: assertion,
+      app: "hello",
+      return: "/y",
+    });
+    expect(signed.status).toBe(200);
+    expect(await signed.json()).toEqual({ ok: true, next: "/?app=hello&return=%2Fy" });
+    const passkeyCookie = setCookie(signed);
+    expect(passkeyCookie).toMatch(/^__Host-sf_org=/);
+    const page = await at(`${SIGN_IN}/`, { cookie: passkeyCookie });
+    expect(await page.text()).toContain("1 passkey.");
+    // The same answer again: its challenge is spent.
+    expect((await call("/passkey/sign-in", { credential: assertion })).status).toBe(401);
+
+    // A passkey made for an app's address is refused by the sign-in.
+    const elsewhere = (await (await call("/passkey/sign-in/options", {})).json()) as {
+      challenge: string;
+    };
+    const phished = await get(made.passkey, {
+      origin: APP,
+      rpId: "acme.forgeron.test",
+      challenge: elsewhere.challenge,
+    });
+    expect(await (await call("/passkey/sign-in", { credential: phished })).json()).toMatchObject({
+      ok: false,
+      reason: "wrong_origin",
+    });
+  });
+
+  it("signs out of every app from an app's address", async () => {
+    const leo = (await org("addPerson", { name: "Leo", email: "leo@acme.test" })) as string;
+    await org("addToTeam", leo, "admin");
+    const { token } = (await org("startSession", leo, "passkey")) as { token: string };
+    const handed = await at(`${SIGN_IN}/?app=hello`, { cookie: `__Host-sf_org=${token}` });
+    const traded = await at(handed.headers.get("location") ?? "");
+    const appCookie = setCookie(traded);
+    const say = () =>
+      at(`${APP}/api/greetings.sayHello`, {
+        method: "POST",
+        body: JSON.stringify({ name: "x" }),
+        cookie: appCookie,
+      });
+    expect((await say()).status).toBe(200);
+    // Only a POST from the app's own pages.
+    expect((await at(`${APP}/_sf/sign-out`, { cookie: appCookie })).status).toBe(405);
+    const out = await at(`${APP}/_sf/sign-out`, {
+      method: "POST",
+      headers: { origin: APP },
+      cookie: appCookie,
+    });
+    expect(out.status).toBe(303);
+    expect(out.headers.get("location")).toBe(`${SIGN_IN}/signed-out`);
+    expect((await say()).status).toBe(401);
+    expect(await (await at(`${SIGN_IN}/`, { cookie: `__Host-sf_org=${token}` })).text()).toContain(
+      "Sign in to acme",
+    );
+  });
+});

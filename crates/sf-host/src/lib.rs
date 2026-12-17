@@ -27,7 +27,9 @@ pub use clock::Clock;
 pub use database::{Migration, MigrationError};
 pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
 pub use people::{Directory, People, Person, PersonKind};
-pub use tickets::TicketBook;
+pub use tickets::{
+    IssueError, JOB_TICKET_SECONDS, SignedTickets, TicketBook, TicketProblem, USER_TICKET_SECONDS,
+};
 
 /// How sure the host is of itself (Trust, Integrity).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

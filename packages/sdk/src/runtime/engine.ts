@@ -1,6 +1,17 @@
 import { operations } from "@stackforge/contracts/host-api";
 
-import type { Context, JobRun, Mail, MailAddress, Person } from "../context.ts";
+import type { Context, DirectoryPerson, JobRun, Mail, MailAddress, Person } from "../context.ts";
+
+/** A person as host-api/1 writes them (people.get, people.search). */
+interface WirePerson {
+  id: string;
+  kind: "member" | "guest";
+  name: string;
+  avatar: string | null;
+  locale: string | null;
+  time_zone: string | null;
+  teams?: string[];
+}
 import {
   CHANNEL_PERMISSIONS,
   type MessageDefinition,
@@ -20,7 +31,15 @@ import { Registry, type Source } from "./registry.ts";
  */
 
 export interface Caller {
-  person: { kind: Person["kind"]; id: string; levels: readonly string[] };
+  person: {
+    kind: Person["kind"];
+    id: string;
+    levels: readonly string[];
+    name?: string | null;
+    teams?: readonly string[];
+    locale?: string | null;
+    timeZone?: string | null;
+  };
   requestId: string;
   ticket?: string;
   /**
@@ -331,9 +350,22 @@ export class Engine {
       }),
       person: () =>
         Object.freeze({
-          ...person,
+          kind: person.kind,
+          id: person.id,
+          name: person.name ?? null,
+          teams: Object.freeze([...(person.teams ?? [])]),
+          locale: person.locale ?? null,
+          timeZone: person.timeZone ?? null,
           levels: [...person.levels],
           has: (l: string) => person.levels.includes(l),
+          preferences: Object.freeze({
+            get: async () =>
+              (await scope.session.call<{ value: unknown }>("person.preferences.get", null, {}))
+                .value,
+            put: async (value: unknown) => {
+              await scope.session.call("person.preferences.put", null, { value: value ?? null });
+            },
+          }),
         }),
       requestId: () => scope.caller.requestId,
       authorize: () => (rule: string, subject?: unknown) => {
@@ -354,6 +386,50 @@ export class Engine {
       email: () => {
         this.#require("email.send", "email.send", scope.caller);
         return { send: async (mail: Mail) => this.#mail(scope, mailArgs(mail)) };
+      },
+      directory: () => {
+        this.#require("directory.members.read", "people.get", scope.caller);
+        const person = (p: WirePerson): DirectoryPerson => ({
+          id: p.id,
+          kind: p.kind,
+          name: p.name,
+          avatar: p.avatar,
+          locale: p.locale,
+          timeZone: p.time_zone,
+          ...(p.teams === undefined ? {} : { teams: p.teams }),
+        });
+        const get = async (ids: readonly string[]) => {
+          if (ids.length === 0) return [];
+          const found: DirectoryPerson[] = [];
+          // host-api/1 takes 100 ids a call.
+          for (let i = 0; i < ids.length; i += 100) {
+            const reply = await scope.session.call<{ people: WirePerson[] }>("people.get", null, {
+              ids: ids.slice(i, i + 100),
+            });
+            found.push(...reply.people.map(person));
+          }
+          return found;
+        };
+        return {
+          get,
+          find: async (id: string) => (await get([id]))[0] ?? null,
+          search: async (query = "", options: { team?: string; limit?: number } = {}) =>
+            (
+              await scope.session.call<{ people: WirePerson[] }>("people.search", null, {
+                query,
+                ...(options.team === undefined ? {} : { team: options.team }),
+                ...(options.limit === undefined ? {} : { limit: options.limit }),
+              })
+            ).people.map(person),
+          teams: async () => {
+            this.#require("directory.teams.read", "teams.list", scope.caller);
+            return (
+              await scope.session.call<{
+                teams: { id: string; name: string; members: number }[];
+              }>("teams.list", null, {})
+            ).teams;
+          },
+        };
       },
       timers: () => ({
         set: async (

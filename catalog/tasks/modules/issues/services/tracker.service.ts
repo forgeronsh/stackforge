@@ -2,7 +2,9 @@
 // allows (labels, estimates, parent), take the next key, keep the history, tell the others.
 import { domainError, service, type Context } from "@stackforge/sdk";
 
+import type { CycleRow, MilestoneRow, ProjectRow } from "../../planning/index.ts";
 import type { LabelRow, StatusRow, TeamRow } from "../../teams/index.ts";
+import type { IssueConditionsValue } from "../../views/index.ts";
 import { HistoryEntry, type HistoryEntryRow } from "../domain/entities/history-entry.entity.ts";
 import { Issue, type Change, type IssueRow } from "../domain/entities/issue.entity.ts";
 import { Estimate } from "../domain/value-objects/estimate.vo.ts";
@@ -21,12 +23,66 @@ interface Teams {
   labels(ids: readonly string[]): Promise<LabelRow[]>;
 }
 
+interface Planning {
+  cycle(cycleId: string): Promise<CycleRow>;
+  project(projectId: string): Promise<ProjectRow>;
+  milestone(milestoneId: string): Promise<MilestoneRow>;
+  current(teamId: string): Promise<CycleRow | null>;
+  previous(teamId: string): Promise<CycleRow | null>;
+  running(): Promise<CycleRow[]>;
+}
+
 export const tracker = service("tracker", (ctx: Context) => {
   const { db, issues, identifiers, history, ids, clock, person, authorize, events } = ctx;
   const teams = (): Teams => ctx.modules.teams as Teams;
+  const planning = (): Planning => ctx.modules.planning as Planning;
 
   const self = {
     teams,
+    planning,
+    /**
+     * Checks the cycle, project and milestone asked for an issue of this team: a cycle of the
+     * team not completed, a project the team is in, a milestone of that project.
+     */
+    async checkPlan(
+      team: TeamRow,
+      plan: { cycleId?: string | null; projectId?: string | null; milestoneId?: string | null },
+      current: { projectId: string | null },
+    ) {
+      if (plan.cycleId) {
+        const cycle = await planning().cycle(plan.cycleId);
+        if (cycle.teamId !== team.id)
+          throw domainError("INVALID_INPUT", `The cycle is not one of the team ${team.key}.`);
+        if (cycle.completedAt || cycle.endsAt <= clock.now())
+          throw domainError("CONFLICT", "The cycle is over; pick the current or an upcoming one.");
+      }
+      const projectId = plan.projectId === undefined ? current.projectId : plan.projectId;
+      if (plan.projectId) {
+        const project = await planning().project(plan.projectId);
+        if (!project.teamIds.includes(team.id))
+          throw domainError(
+            "CONFLICT",
+            `The project ${project.name} does not include the team ${team.key}.`,
+          );
+        if (project.archivedAt)
+          throw domainError("CONFLICT", `The project ${project.name} is archived.`);
+      }
+      if (plan.milestoneId) {
+        const milestone = await planning().milestone(plan.milestoneId);
+        if (milestone.projectId !== projectId)
+          throw domainError("CONFLICT", "The milestone is not one of the issue's project.");
+      }
+    },
+    /** The cycle a started or done issue without cycle joins, when the team says so. */
+    async autoCycle(team: TeamRow, issue: IssueRow): Promise<IssueRow> {
+      const { enabled, autoAdd } = team.settings.cycles;
+      if (!enabled || !autoAdd || issue.cycleId !== null) return issue;
+      if (issue.family !== "started" && issue.family !== "completed") return issue;
+      const cycle =
+        (await planning().current(team.id)) ??
+        (issue.family === "completed" ? await planning().previous(team.id) : null);
+      return cycle ? Issue.create({ ...issue, cycleId: cycle.id }) : issue;
+    },
     /** An issue by id or key (OPS-142, or a key it held before), or NOT_FOUND. */
     async find(ref: string): Promise<IssueRow> {
       if (IssueKey.looksLike("", ref)) {
@@ -48,6 +104,73 @@ export const tracker = service("tracker", (ctx: Context) => {
       const team = await teams().team(issue.teamId);
       authorize("team.file", team);
       return { issue, team };
+    },
+    /**
+     * The SQL condition of a filter: every condition met, and one of the `any` groups when
+     * there are some. "me" is already resolved; "none" means no value; cycle "current" is the
+     * running cycle of each team.
+     */
+    async matching(filter: IssueConditionsValue & { any?: IssueConditionsValue[] }) {
+      const wantsCurrent = [filter, ...(filter.any ?? [])].some((c) =>
+        c.cycleIds?.includes("current"),
+      );
+      const current: string[] = [];
+      if (wantsCurrent) {
+        for (const teamId of await self.readableTeamIds()) {
+          const cycle = await planning().current(teamId);
+          if (cycle) current.push(cycle.id);
+        }
+      }
+      const now = clock.now().getTime();
+      const anyOf = (eb: any, column: string, values: string[], extra: string[] = []) => {
+        const plain = values.filter((v) => v !== "none" && !extra.includes(v));
+        return eb.or([
+          ...(plain.length ? [eb(column, "in", plain)] : []),
+          ...(values.includes("none") ? [eb(column, "is", null)] : []),
+        ]);
+      };
+      // Ids are generated words ([a-z0-9_]), so the quoted id is enough inside a JSON array.
+      const holds = (eb: any, column: string, id: string) => eb(column, "like", `%"${id}"%`);
+      const conditions = (eb: any, c: IssueConditionsValue) => {
+        const all: unknown[] = [];
+        if (c.teamIds) all.push(eb("teamId", "in", c.teamIds));
+        if (c.families) all.push(eb("family", "in", c.families));
+        if (c.statusIds) all.push(eb("statusId", "in", c.statusIds));
+        if (c.assigneeIds) all.push(anyOf(eb, "assigneeId", c.assigneeIds));
+        if (c.creatorIds) all.push(eb("creatorId", "in", c.creatorIds));
+        if (c.subscriberId) all.push(holds(eb, "subscriberIds", c.subscriberId));
+        if (c.labelIds) all.push(eb.or(c.labelIds.map((id) => holds(eb, "labelIds", id))));
+        if (c.allLabelIds) all.push(eb.and(c.allLabelIds.map((id) => holds(eb, "labelIds", id))));
+        if (c.priorities) all.push(eb("priority", "in", c.priorities));
+        if (c.projectIds) all.push(anyOf(eb, "projectId", c.projectIds));
+        if (c.milestoneIds) all.push(anyOf(eb, "milestoneId", c.milestoneIds));
+        if (c.cycleIds) {
+          const ids = c.cycleIds.includes("current") ? [...c.cycleIds, ...current] : c.cycleIds;
+          all.push(anyOf(eb, "cycleId", ids, ["current"]));
+        }
+        if (c.parentId) all.push(eb("parentId", "=", c.parentId));
+        if (c.topLevel) all.push(eb("parentId", "is", null));
+        if (c.dueBefore) all.push(eb("dueDate", "<=", c.dueBefore));
+        if (c.dueAfter) all.push(eb("dueDate", ">=", c.dueAfter));
+        if (c.staleDays) {
+          const since = new Date(now - c.staleDays * 86_400_000).toISOString();
+          all.push(eb("updatedAt", "<=", since));
+        }
+        if (c.search) {
+          const words = c.search.toLowerCase();
+          const has = (column: string) =>
+            eb(eb.fn("instr", [eb.fn("lower", [eb.ref(column)]), eb.val(words)]), ">", 0);
+          all.push(eb.or([has("title"), has("description"), eb("key", "=", words.toUpperCase())]));
+        }
+        return eb.and(all);
+      };
+      return (eb: any) => {
+        const { any, ...top } = filter;
+        return eb.and([
+          conditions(eb, top),
+          ...(any ? [eb.or(any.map((g) => conditions(eb, g)))] : []),
+        ]);
+      };
     },
     /** Ids of the teams the person can read. */
     async readableTeamIds(): Promise<string[]> {
@@ -134,6 +257,32 @@ export const tracker = service("tracker", (ctx: Context) => {
       const status = (await teams().statuses(team.id)).find((s) => s.family === family);
       if (!status) throw domainError("CONFLICT", `The team ${team.key} has no ${family} status.`);
       return status;
+    },
+    /**
+     * A cycle now: scope, started and done, in points when the team estimates (an issue
+     * without estimate counts 1 point, as in Linear) and in issues otherwise.
+     */
+    async measure(
+      cycle: CycleRow,
+    ): Promise<{ unit: "points" | "issues"; scope: number; started: number; completed: number }> {
+      const team = await teams().team(cycle.teamId);
+      const points = team.settings.estimates.scale !== "none";
+      const rows = (await db
+        .selectFrom("issues")
+        .select(["family", "estimate"])
+        .where("cycleId", "=", cycle.id)
+        .where("trashedAt", "is", null)
+        .where("family", "not in", ["triage", "canceled", "duplicate"])
+        .execute()) as { family: string; estimate: number | null }[];
+      const weight = (r: { estimate: number | null }) => (points ? (r.estimate ?? 1) : 1);
+      const sum = (pick: (r: { family: string }) => boolean) =>
+        rows.filter(pick).reduce((total, r) => total + weight(r), 0);
+      return {
+        unit: points ? "points" : "issues",
+        scope: sum(() => true),
+        started: sum((r) => r.family === "started"),
+        completed: sum((r) => r.family === "completed"),
+      };
     },
     async record(
       issueId: string,

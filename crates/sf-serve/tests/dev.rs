@@ -165,7 +165,7 @@ fn runs_an_app_end_to_end() {
     assert_eq!(audited("ticket_invalid"), 1);
     assert!(
         count(
-            &|e| matches!(e, DevEvent::Audit { event } if event["op"] == "secret.get" && event["actor"]["id"] == "local-developer")
+            &|e| matches!(e, DevEvent::Audit { event } if event["op"] == "secret.get" && event["actor"]["id"] == sf_serve::LOCAL_PERSON)
         ) >= 1
     );
 

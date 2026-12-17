@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use sf_core::host::{Actor, TicketIssuer};
 use sf_front::{BoxFuture, Front, Lease, Sites, Upstream};
-use sf_host::TicketBook;
+use sf_host::{Clock, SignedTickets};
 use sf_supervisor::Launch;
 use sf_supervisor::slot::{Policy, Slot, SlotEvent, SlotMetrics, StopReason};
 use tokio::net::TcpListener;
@@ -531,7 +531,10 @@ fn boot_app(
         });
     });
     // Tickets of one app are worth nothing in another.
-    let tickets = Arc::new(TicketBook::new());
+    let tickets = Arc::new(
+        SignedTickets::new(crate::LOCAL_HOST, bundle.id.clone(), Clock::System)
+            .map_err(DevError::Random)?,
+    );
     let opened = app::open_host(
         &bundle,
         &spec.secrets,

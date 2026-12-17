@@ -99,7 +99,10 @@ describe("examples/hello behind an Organization's Org Host", () => {
     // hello declares no profile: at install the admin team gets everything, everyone nothing.
     await org("installApp", "local.hello", {});
     const eve = (await org("addPerson", { name: "Eve", email: "Eve@acme.test" })) as string;
-    const { token } = (await org("startSession", eve, "passkey")) as { token: string };
+    const { token: orgToken } = (await org("startSession", eve, "passkey")) as { token: string };
+    // The handshake gives the app its own session.
+    const { code } = (await org("handoff", orgToken, "local.hello")) as { code: string };
+    const { token } = (await org("exchange", code, "local.hello")) as { token: string };
 
     expect((await say()).status).toBe(401);
     expect((await say("forged")).status).toBe(401);
@@ -121,7 +124,7 @@ describe("examples/hello behind an Organization's Org Host", () => {
     await org("setActive", eve, false);
     expect((await say(token)).status).toBe(401);
     await org("setActive", eve, true);
-    await org("endSession", { token });
+    await org("endSession", { token: orgToken });
     const ended = await say(token);
     expect(ended.status).toBe(401);
     expect(await ended.json()).toMatchObject({ error: { reason: "revoked" } });
