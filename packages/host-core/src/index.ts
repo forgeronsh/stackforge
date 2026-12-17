@@ -51,6 +51,7 @@ export { isId, ulid } from "./access/ids.ts";
 export {
   ALL,
   BUILT_IN_TEAMS,
+  adminOpPermission,
   PLATFORM_PERMISSIONS,
   expandPlatform,
   minimalPlatform,

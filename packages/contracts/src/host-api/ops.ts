@@ -140,6 +140,60 @@ const PersonView = z.strictObject({
   teams: z.array(TeamId).optional(),
 });
 
+/** Administration (P2-14): a person as the admin sees them, address included. */
+const AdminPerson = z.strictObject({
+  id: PersonId,
+  email: z.string(),
+  name: z.string().nullable(),
+  kind: z.enum(["member", "guest"]),
+  teams: z.array(TeamId),
+  disabled: z.boolean(),
+});
+
+const AdminInvitation = z.strictObject({
+  id: z.string(),
+  email: z.string(),
+  teams: z.array(TeamId),
+  invited_by: PersonId.nullable(),
+  expires_at: Timestamp,
+});
+
+/** Who an app's access line is for: `team:<id>` (or `everyone`, `admins`, the built-in teams). */
+const AccessSubject = z.string().min(1).max(64);
+
+/** What a subject gets in an app: every level, a profile the app declares, chosen levels, nothing. */
+const AccessGrant = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("all") }),
+  z.strictObject({ kind: z.literal("profile"), profile: z.string().min(1).max(64) }),
+  z.strictObject({ kind: z.literal("custom"), levels: z.array(z.string().min(1).max(64)) }),
+  z.strictObject({ kind: z.literal("none") }),
+]);
+
+/** An app of the Organization, by its address label (`notes` for notes.<domain>). */
+const AppId = z.string().min(1).max(63);
+
+/** A version of an app as the admin sees it (C7 install state). */
+const AdminVersion = z.strictObject({
+  version: z.string(),
+  digest: z.string(),
+  received_at: Timestamp,
+  live_since: Timestamp.nullable(),
+  sealed_by: z.array(z.string()),
+  distribution: z.string(),
+});
+
+/** One permission of a waiting version, against the live one. */
+const PermissionChange = z.strictObject({
+  permission: z.string(),
+  level: z.string().nullable(),
+  why: z.string().nullable(),
+  /** `new`: the live version did not ask for it; `widened`: more targets; `same`: unchanged. */
+  change: z.enum(["new", "widened", "same"]),
+});
+
+/** admin.audit.search: events per page. Not in `limits`: only Administration calls it. */
+const AUDIT_SEARCH_LIMIT = 500;
+
 const RunId = z.string().min(1).max(256);
 const StepName = z.string().min(1).max(128);
 
@@ -405,6 +459,147 @@ export const operations = {
     args: z.strictObject({ value: z.json() }),
     result: z.strictObject({}),
   },
+  /*
+   * Administration (P2-14): the ops of the system app Administration, each guarded by a system
+   * permission (a Clearance granted by Forgeron to one app id) and called with the ticket of the
+   * admin who acts: the server checks that person's own rights too, and audits the call.
+   */
+  /** Every person and pending invitation, under `system.members.manage`. */
+  "admin.members.list": {
+    kind: "admin",
+    args: z.strictObject({}),
+    result: z.strictObject({
+      people: z.array(AdminPerson),
+      invitations: z.array(AdminInvitation),
+    }),
+  },
+  /** Invites an address into teams: the server mails the link, valid 7 days. */
+  "admin.members.invite": {
+    kind: "admin",
+    args: z.strictObject({
+      email: z.string().min(3).max(254),
+      teams: z.array(TeamId).max(20).default([]),
+    }),
+    result: z.strictObject({ invitation: AdminInvitation }),
+  },
+  /** Turns a person off (their sessions end) or back on. */
+  "admin.members.set_disabled": {
+    kind: "admin",
+    args: z.strictObject({ person: PersonId, disabled: z.boolean() }),
+    result: z.strictObject({}),
+  },
+  /** Every team with its people. */
+  "admin.teams.list": {
+    kind: "admin",
+    args: z.strictObject({}),
+    result: z.strictObject({
+      teams: z.array(z.strictObject({ id: TeamId, name: z.string(), people: z.array(PersonId) })),
+    }),
+  },
+  /** Creates a team, or renames it. */
+  "admin.teams.put": {
+    kind: "admin",
+    args: z.strictObject({ id: TeamId, name: z.string().min(1).max(64) }),
+    result: z.strictObject({}),
+  },
+  /** Puts a person in a team (`member: true`) or takes them out. */
+  "admin.teams.set_member": {
+    kind: "admin",
+    args: z.strictObject({ team: TeamId, person: PersonId, member: z.boolean() }),
+    result: z.strictObject({}),
+  },
+  /** The apps of the Organization, their roles and who gets which, under `system.roles.manage`. */
+  "admin.apps.list": {
+    kind: "admin",
+    args: z.strictObject({}),
+    result: z.strictObject({
+      apps: z.array(
+        z.strictObject({
+          id: AppId,
+          /** The id its manifest declares (`forgeron.notes`), as the audit names it. */
+          app_id: z.string(),
+          name: z.string(),
+          version: z.string(),
+          /** The levels the app's code checks. */
+          levels: z.array(z.string()),
+          /** The roles the app declares: named sets of levels. */
+          profiles: z.array(
+            z.strictObject({
+              name: z.string(),
+              label: z.string(),
+              levels: z.array(z.string()),
+              default: z.boolean(),
+            }),
+          ),
+          access: z.array(z.strictObject({ subject: AccessSubject, grant: AccessGrant })),
+          /** Installed from sealed bundles: it has versions, and can wait for approval. */
+          installed: z.boolean(),
+          waiting: z.boolean(),
+        }),
+      ),
+    }),
+  },
+  /** Gives a subject a role (or levels, or nothing) in an app. */
+  "admin.apps.set_access": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId, subject: AccessSubject, grant: AccessGrant }),
+    result: z.strictObject({}),
+  },
+  /** The versions of an installed app, and the one waiting with its permission diff. */
+  "admin.apps.versions": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId }),
+    result: z.strictObject({
+      live: AdminVersion.nullable(),
+      kept: z.array(AdminVersion),
+      waiting: z
+        .strictObject({
+          version: AdminVersion,
+          /** What it asks for beyond the live version, in the installer's words. */
+          added: z.array(z.string()),
+          permissions: z.array(PermissionChange),
+        })
+        .nullable(),
+      history: z.array(z.json()),
+    }),
+  },
+  /** Puts the waiting version live, as the admin of the ticket. */
+  "admin.apps.approve": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId }),
+    result: z.strictObject({ version: z.string() }),
+  },
+  /** Drops the waiting version; the live one keeps serving. */
+  "admin.apps.decline": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId }),
+    result: z.strictObject({}),
+  },
+  /** Goes back to a kept version: code only, or the data too (`before-migration`). */
+  "admin.apps.rollback": {
+    kind: "admin",
+    args: z.strictObject({
+      app: AppId,
+      to: z.string().min(1),
+      restore: z.enum(["code-only", "before-migration"]).default("code-only"),
+    }),
+    result: z.strictObject({ version: z.string() }),
+  },
+  /**
+   * The audit log of every app, newest first, under `system.audit.read`. `before` pages: the
+   * `at` of the last event of the previous page.
+   */
+  "admin.audit.search": {
+    kind: "admin",
+    args: z.strictObject({
+      app: AppId.optional(),
+      person: PersonId.optional(),
+      decision: z.enum(["allow", "deny"]).optional(),
+      before: Timestamp.optional(),
+      limit: z.int().min(1).max(AUDIT_SEARCH_LIMIT).default(100),
+    }),
+    result: z.strictObject({ events: z.array(z.json()), more: z.boolean() }),
+  },
 } as const;
 
 /** The ops guarded by a Trust permission instead of a declared resource, and that permission. */
@@ -413,6 +608,19 @@ export const permissionOps = {
   "people.get": "directory.members.read",
   "people.search": "directory.members.read",
   "teams.list": "directory.teams.read",
+  "admin.members.list": "system.members.manage",
+  "admin.members.invite": "system.members.manage",
+  "admin.members.set_disabled": "system.members.manage",
+  "admin.teams.list": "system.members.manage",
+  "admin.teams.put": "system.members.manage",
+  "admin.teams.set_member": "system.members.manage",
+  "admin.apps.list": "system.roles.manage",
+  "admin.apps.set_access": "system.roles.manage",
+  "admin.apps.versions": "system.apps.manage",
+  "admin.apps.approve": "system.apps.manage",
+  "admin.apps.decline": "system.apps.manage",
+  "admin.apps.rollback": "system.apps.manage",
+  "admin.audit.search": "system.audit.read",
 } as const satisfies Partial<Record<keyof typeof operations, string>>;
 
 /** The ops of the person of the ticket: no resource, no permission, a person's ticket. */

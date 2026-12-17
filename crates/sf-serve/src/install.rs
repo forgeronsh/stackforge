@@ -35,6 +35,7 @@ use sf_supervisor::slot::{Policy as SlotPolicy, Slot, SlotEvent, SlotMetrics, St
 use tokio::net::UnixListener;
 use tokio::task::JoinHandle as Task;
 
+use crate::admin::OrgAdmin;
 use crate::app;
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::manifest::AppBundle;
@@ -72,6 +73,7 @@ pub(crate) struct LiveApp {
     tickets: Arc<SignedTickets>,
     integrity: IntegrityWatch,
     org: Option<Arc<Org>>,
+    admin: Option<Arc<dyn sf_host::Admin>>,
     sink: Sink,
     stopped: Arc<dyn Fn(ServeEvent) + Send + Sync>,
     slot: RwLock<Option<Arc<Slot>>>,
@@ -122,6 +124,30 @@ impl LiveApp {
         }
     }
 
+    /// The versions and the history, as the installer keeps them (Administration).
+    pub(crate) fn versions(&self) -> (sf_install::State, Vec<Value>) {
+        let installer = match self.installer.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        (installer.state().clone(), installer.history())
+    }
+
+    /// Runs `work` with the installer from a thread that may block (a host call runs in
+    /// `block_in_place`): approving, declining, rolling back (Administration).
+    pub(crate) fn act(
+        &self,
+        work: impl FnOnce(&mut Installer, &mut dyn Runtime) -> Result<Value, Refusal>,
+    ) -> Result<Value, Refusal> {
+        let handle = tokio::runtime::Handle::current();
+        let mut installer = match self.installer.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let mut switch = Switch { app: self, handle };
+        work(&mut installer, &mut switch)
+    }
+
     /// Opens the data on the version unpacked in `release` and serves it. Returns the
     /// migrations applied.
     fn start_version(
@@ -163,6 +189,7 @@ impl LiveApp {
             &self.host_socket,
             &self.tickets,
             &sink,
+            self.admin.clone(),
         )
         .map_err(|e| e.to_string())?;
         self.integrity.adopt(&opened.host);
@@ -295,6 +322,8 @@ pub(crate) struct Boot<'a> {
     /// The members, when they sign in: the front checks their session, the host reads the
     /// directory.
     pub org: Option<&'a Arc<Org>>,
+    /// The server side of the Administration ops, with the members.
+    pub admin: Option<&'a Arc<OrgAdmin>>,
 }
 
 /// Opens the app's installer and starts its live version, if any; the app's front door either
@@ -346,6 +375,7 @@ pub(crate) fn boot(b: &Boot<'_>) -> Result<(Arc<LiveApp>, Arc<Front>), DevError>
         tickets,
         integrity: b.integrity.clone(),
         org: b.org.cloned(),
+        admin: b.admin.map(|a| a.for_app(&b.spec.name)),
         sink: Arc::clone(&sink),
         stopped: Arc::clone(b.sink),
         slot: RwLock::new(None),

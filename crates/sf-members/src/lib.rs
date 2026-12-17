@@ -17,7 +17,7 @@ pub use oauth::{
 };
 
 pub use store::{
-    AppSession, CODE_WINDOW, CODES_PER_WINDOW, CodeRefusal, MemberError, Members, PersonRow,
-    SIGN_IN_CODE_TTL, SessionInfo, SessionRow,
+    AppSession, CODE_WINDOW, CODES_PER_WINDOW, CodeRefusal, MemberError, Members,
+    PendingInvitation, PersonRow, SIGN_IN_CODE_TTL, SessionInfo, SessionRow,
 };
 pub use token::{fingerprint, new_token};

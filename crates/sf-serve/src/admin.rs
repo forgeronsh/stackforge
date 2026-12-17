@@ -1,0 +1,895 @@
+//! The server side of the Administration ops (`admin.*`, P2-14): the members, the teams, who gets
+//! which role in each app, the versions of the installed apps and the audit of every app. The
+//! host of an app granted the system permission checked that permission, the integrity and the
+//! person of the ticket; here, that person's own rights decide (the platform permissions of
+//! their teams), then the server acts.
+//!
+//! An app is named by its label, the first word of its address (`notes` for notes.<domain>):
+//! the members store keys access by it, and the audit lives in `apps/<label>/data`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+use serde_json::{Value, json};
+use sf_core::access::app::{AppAccess, Grant};
+use sf_core::access::platform::admin_op_permission;
+use sf_core::access::subject::{ADMIN_TEAM, Subject};
+use sf_core::host::{ErrorKind, HostError, OpResult};
+use sf_install::{Refusal, Release, Rollback};
+use sf_members::MemberError;
+
+use crate::install::LiveApp;
+use crate::sign_in::Org;
+
+/// One app the server runs: where its code and its host's state are.
+#[derive(Debug, Clone)]
+pub(crate) struct AdminApp {
+    pub label: String,
+    /// The bundle folder of an app that is not installed from sealed bundles.
+    pub bundle_dir: PathBuf,
+}
+
+/// What every host of the server shares: the Organization and its apps.
+pub(crate) struct OrgAdmin {
+    org: Arc<Org>,
+    state_dir: PathBuf,
+    apps: Vec<AdminApp>,
+    /// The installed apps, known once every app has booted.
+    installed: OnceLock<BTreeMap<String, Arc<LiveApp>>>,
+}
+
+impl OrgAdmin {
+    pub(crate) fn new(org: Arc<Org>, state_dir: &Path, apps: Vec<AdminApp>) -> Arc<Self> {
+        Arc::new(Self {
+            org,
+            state_dir: state_dir.to_path_buf(),
+            apps,
+            installed: OnceLock::new(),
+        })
+    }
+
+    /// The installed apps, once booted.
+    pub(crate) fn set_installed(&self, installed: BTreeMap<String, Arc<LiveApp>>) {
+        let _set = self.installed.set(installed);
+    }
+
+    /// The hook of one app's host: the app itself cannot be switched from its own call.
+    pub(crate) fn for_app(self: &Arc<Self>, label: &str) -> Arc<dyn sf_host::Admin> {
+        Arc::new(AdminFor {
+            shared: Arc::clone(self),
+            caller: label.to_owned(),
+        })
+    }
+
+    fn installed(&self, label: &str) -> Option<Arc<LiveApp>> {
+        self.installed.get()?.get(label).cloned()
+    }
+
+    fn app(&self, label: &str) -> Result<&AdminApp, HostError> {
+        self.apps
+            .iter()
+            .find(|a| a.label == label)
+            .ok_or_else(|| refused(format!("No app `{label}` on this server.")))
+    }
+
+    /// The manifest of the version that serves.
+    fn manifest(&self, app: &AdminApp) -> Value {
+        let dir = self
+            .installed(&app.label)
+            .map_or_else(|| app.bundle_dir.clone(), |live| live.live_dir());
+        std::fs::read_to_string(dir.join("manifest.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or(Value::Null)
+    }
+}
+
+struct AdminFor {
+    shared: Arc<OrgAdmin>,
+    caller: String,
+}
+
+impl sf_host::Admin for AdminFor {
+    fn call(&self, op: &str, args: &Value, by: &str) -> OpResult {
+        let admin = &self.shared;
+        let needed = admin_op_permission(op)
+            .ok_or_else(|| HostError::new(ErrorKind::UnknownOp, "Not an Administration op."))?;
+        let held = admin
+            .org
+            .members()
+            .platform_permissions(by)
+            .map_err(store)?;
+        if !held.contains(&needed) {
+            return Err(HostError::new(
+                ErrorKind::PermissionDenied,
+                format!("You need the permission `{needed}` for this."),
+            ));
+        }
+        let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+        match op {
+            "admin.members.list" => members_list(admin),
+            "admin.members.invite" => invite(admin, args, by),
+            "admin.members.set_disabled" => {
+                let person = text("person");
+                let disabled = args.get("disabled").and_then(Value::as_bool) == Some(true);
+                if disabled && person == by {
+                    return Err(refused("You cannot turn yourself off."));
+                }
+                if disabled && last_admin(admin, person)? {
+                    return Err(refused("The Organization needs at least one admin."));
+                }
+                admin
+                    .org
+                    .members()
+                    .set_disabled(person, disabled)
+                    .map_err(member)?;
+                Ok(json!({}))
+            }
+            "admin.teams.list" => teams_list(admin),
+            "admin.teams.put" => {
+                admin
+                    .org
+                    .members()
+                    .put_team(text("id"), text("name"))
+                    .map_err(member)?;
+                Ok(json!({}))
+            }
+            "admin.teams.set_member" => {
+                let (team, person) = (text("team"), text("person"));
+                let members = admin.org.members();
+                if args.get("member").and_then(Value::as_bool) == Some(true) {
+                    members.add_to_team(team, person).map_err(member)?;
+                } else {
+                    drop(members);
+                    if team == ADMIN_TEAM && last_admin(admin, person)? {
+                        return Err(refused("The Organization needs at least one admin."));
+                    }
+                    admin
+                        .org
+                        .members()
+                        .remove_from_team(team, person)
+                        .map_err(member)?;
+                }
+                Ok(json!({}))
+            }
+            "admin.apps.list" => apps_list(admin),
+            "admin.apps.set_access" => set_access(admin, args),
+            "admin.apps.versions" => versions(admin, text("app")),
+            "admin.apps.approve" | "admin.apps.decline" | "admin.apps.rollback" => {
+                let label = text("app");
+                if label == self.caller {
+                    return Err(refused(
+                        "An app cannot switch its own version: it updates itself.",
+                    ));
+                }
+                switch(admin, op, label, args, by)
+            }
+            "admin.audit.search" => audit_search(admin, args),
+            _ => Err(HostError::new(
+                ErrorKind::UnknownOp,
+                "Not an Administration op.",
+            )),
+        }
+    }
+}
+
+fn refused(message: impl Into<String>) -> HostError {
+    HostError::new(ErrorKind::PreconditionFailed, message)
+}
+
+fn store(error: MemberError) -> HostError {
+    HostError::new(
+        ErrorKind::Internal,
+        format!("The members store failed: {error}"),
+    )
+}
+
+fn member(error: MemberError) -> HostError {
+    match error {
+        MemberError::Store(_) | MemberError::Random(_) => store(error),
+        MemberError::Escalation(_) => {
+            HostError::new(ErrorKind::PermissionDenied, error.to_string())
+        }
+        other => refused(capitalized(&other.to_string())),
+    }
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        format!("{}{}.", first.to_uppercase(), chars.as_str())
+    })
+}
+
+fn install_refusal(refusal: &Refusal) -> HostError {
+    let mut message = format!("{} {}", refusal.code, refusal.message);
+    for line in &refusal.details {
+        message.push_str("\n- ");
+        message.push_str(line);
+    }
+    refused(message)
+}
+
+fn now() -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::from(std::time::SystemTime::now())
+}
+
+fn epoch_now() -> i64 {
+    now().timestamp()
+}
+
+fn rfc3339(seconds: i64) -> String {
+    chrono::DateTime::from_timestamp(seconds, 0)
+        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .unwrap_or_default()
+}
+
+/// Whether `person` is the only active member of the admin team.
+fn last_admin(admin: &OrgAdmin, person: &str) -> Result<bool, HostError> {
+    let people = admin.org.members().people().map_err(store)?;
+    let admins: Vec<&str> = people
+        .iter()
+        .filter(|p| !p.disabled && p.teams.iter().any(|t| t == ADMIN_TEAM))
+        .map(|p| p.id.as_str())
+        .collect();
+    Ok(admins == [person])
+}
+
+fn invitation_json(i: &sf_members::PendingInvitation) -> Value {
+    json!({
+        "id": i.id,
+        "email": i.email,
+        "teams": i.teams,
+        "invited_by": i.invited_by,
+        "expires_at": rfc3339(i.expires),
+    })
+}
+
+fn members_list(admin: &OrgAdmin) -> OpResult {
+    let members = admin.org.members();
+    let people: Vec<Value> = members
+        .people()
+        .map_err(store)?
+        .into_iter()
+        .map(|p| {
+            let mut teams = p.teams;
+            teams.sort();
+            json!({
+                "id": p.id,
+                "email": p.email,
+                "name": p.name,
+                "kind": if p.kind == "guest" { "guest" } else { "member" },
+                "teams": teams,
+                "disabled": p.disabled,
+            })
+        })
+        .collect();
+    let invitations: Vec<Value> = members
+        .invitations(epoch_now())
+        .map_err(store)?
+        .iter()
+        .map(invitation_json)
+        .collect();
+    Ok(json!({ "people": people, "invitations": invitations }))
+}
+
+fn invite(admin: &OrgAdmin, args: &Value, by: &str) -> OpResult {
+    let email = args
+        .get("email")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let teams: Vec<&str> = args
+        .get("teams")
+        .and_then(Value::as_array)
+        .map(|t| t.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    // The link goes to the address only: the admin never sees the token.
+    let _link = admin.org.invite(email, &teams, Some(by)).map_err(member)?;
+    let normalized = sf_core::access::invitation::normalize_email(email);
+    let pending = admin
+        .org
+        .members()
+        .invitations(epoch_now())
+        .map_err(store)?;
+    let invitation = pending
+        .iter()
+        .rev()
+        .find(|i| i.email == normalized)
+        .ok_or_else(|| HostError::new(ErrorKind::Internal, "The invitation vanished."))?;
+    Ok(json!({ "invitation": invitation_json(invitation) }))
+}
+
+fn teams_list(admin: &OrgAdmin) -> OpResult {
+    let members = admin.org.members();
+    let people = members.people().map_err(store)?;
+    let teams: Vec<Value> = members
+        .teams()
+        .map_err(store)?
+        .into_iter()
+        .map(|(id, name)| {
+            let in_team: Vec<&str> = people
+                .iter()
+                .filter(|p| p.teams.contains(&id))
+                .map(|p| p.id.as_str())
+                .collect();
+            json!({ "id": id, "name": name, "people": in_team })
+        })
+        .collect();
+    Ok(json!({ "teams": teams }))
+}
+
+fn apps_list(admin: &OrgAdmin) -> OpResult {
+    let mut apps = Vec::new();
+    for app in &admin.apps {
+        let manifest = admin.manifest(app);
+        let text = |pointer: &str| {
+            manifest
+                .pointer(pointer)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let declared = manifest.get("access").cloned().unwrap_or(Value::Null);
+        let access = AppAccess::from_manifest(&declared);
+        let profiles: Vec<Value> = access
+            .profiles
+            .iter()
+            .map(|(name, p)| {
+                let label = declared
+                    .pointer(&format!("/profiles/{name}/label"))
+                    .and_then(Value::as_str)
+                    .unwrap_or(name);
+                json!({ "name": name, "label": label, "levels": p.grants, "default": p.default })
+            })
+            .collect();
+        let grants = admin
+            .org
+            .members()
+            .app_grants(&app.label)
+            .map_err(store)?
+            .unwrap_or_else(|| access.default_grants());
+        let lines: Vec<Value> = grants
+            .iter()
+            .map(|(subject, grant)| json!({ "subject": subject.to_string(), "grant": grant.to_json() }))
+            .collect();
+        let live = admin.installed(&app.label);
+        let waiting = live
+            .as_ref()
+            .is_some_and(|live| live.versions().0.pending.is_some());
+        let name = Some(text("/app/name"))
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| app.label.clone());
+        apps.push(json!({
+            "id": app.label,
+            "app_id": text("/app/id"),
+            "name": name,
+            "version": text("/app/version"),
+            "levels": access.all_levels(),
+            "profiles": profiles,
+            "access": lines,
+            "installed": live.is_some(),
+            "waiting": waiting,
+        }));
+    }
+    Ok(json!({ "apps": apps }))
+}
+
+fn set_access(admin: &OrgAdmin, args: &Value) -> OpResult {
+    let label = args.get("app").and_then(Value::as_str).unwrap_or_default();
+    let app = admin.app(label)?;
+    let text = args
+        .get("subject")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let subject = Subject::parse(text)
+        .ok_or_else(|| refused(format!("`{text}` is not `everyone` nor `team:<id>`.")))?;
+    let grant = args
+        .get("grant")
+        .and_then(Grant::from_json)
+        .ok_or_else(|| refused("The grant is not one of all, profile, custom, none."))?;
+    let declared = admin
+        .manifest(app)
+        .get("access")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let access = AppAccess::from_manifest(&declared);
+    match &grant {
+        Grant::Profile(name) if !access.profiles.iter().any(|(n, _)| n == name) => {
+            return Err(refused(format!("{label} has no role `{name}`.")));
+        }
+        Grant::Custom(levels) => {
+            let known = access.all_levels();
+            if let Some(level) = levels.iter().find(|l| !known.contains(l)) {
+                return Err(refused(format!("{label} has no level `{level}`.")));
+            }
+        }
+        _ => {}
+    }
+    if let Subject::Team(team) = &subject {
+        let teams = admin.org.members().teams().map_err(store)?;
+        if !teams.iter().any(|(id, _)| id == team) {
+            return Err(refused(format!("No team `{team}`.")));
+        }
+    }
+    let members = admin.org.members();
+    // The grants of an app are written at its first install; before, the defaults stand.
+    if members.app_grants(label).map_err(store)?.is_none() {
+        members.install_app(label, &access).map_err(store)?;
+    }
+    members
+        .set_app_grant(label, &subject, &grant)
+        .map_err(store)?;
+    Ok(json!({}))
+}
+
+fn version_json(r: &Release) -> Value {
+    json!({
+        "version": r.version,
+        "digest": r.digest,
+        "received_at": r.received_at,
+        "live_since": r.live_since,
+        "sealed_by": r.sealed_by,
+        "distribution": r.distribution.as_str(),
+    })
+}
+
+fn targets(permission: &Value) -> BTreeSet<String> {
+    permission
+        .get("targets")
+        .and_then(Value::as_array)
+        .map(|t| {
+            t.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Each permission `next` asks for, against `live`: new, widened (more targets) or the same.
+pub(crate) fn permission_changes(
+    live: &BTreeMap<String, Value>,
+    next: &BTreeMap<String, Value>,
+) -> Vec<Value> {
+    next.iter()
+        .map(|(name, p)| {
+            let change = match live.get(name) {
+                None => "new",
+                Some(before) if !targets(p).is_subset(&targets(before)) => "widened",
+                Some(_) => "same",
+            };
+            json!({
+                "permission": name,
+                "level": p.get("level").and_then(Value::as_str),
+                "why": p.get("why").and_then(Value::as_str),
+                "change": change,
+            })
+        })
+        .collect()
+}
+
+fn versions(admin: &OrgAdmin, label: &str) -> OpResult {
+    admin.app(label)?;
+    let live = admin
+        .installed(label)
+        .ok_or_else(|| refused(format!("{label} is not installed from sealed bundles.")))?;
+    let (state, history) = live.versions();
+    let empty = BTreeMap::new();
+    let current = state.current.as_ref().map_or(&empty, |r| &r.permissions);
+    let waiting = state.pending.as_ref().map(|p| {
+        json!({
+            "version": version_json(&p.release),
+            "added": p.added,
+            "permissions": permission_changes(current, &p.release.permissions),
+        })
+    });
+    Ok(json!({
+        "live": state.current.as_ref().map(version_json),
+        "kept": state.kept.iter().map(version_json).collect::<Vec<_>>(),
+        "waiting": waiting,
+        "history": history,
+    }))
+}
+
+fn switch(admin: &OrgAdmin, op: &str, label: &str, args: &Value, by: &str) -> OpResult {
+    admin.app(label)?;
+    let live = admin
+        .installed(label)
+        .ok_or_else(|| refused(format!("{label} is not installed from sealed bundles.")))?;
+    let now = now();
+    let by = by.to_owned();
+    let result = match op {
+        "admin.apps.approve" => live.act(|installer, runtime| {
+            let outcome = installer.approve(&by, runtime, now)?;
+            Ok(json!({ "version": live_version(&outcome, installer) }))
+        }),
+        "admin.apps.decline" => live.act(|installer, _| {
+            installer.decline(&by, now)?;
+            Ok(json!({}))
+        }),
+        _ => {
+            let to = args.get("to").and_then(Value::as_str).unwrap_or_default();
+            let restore = if args.get("restore").and_then(Value::as_str) == Some("before-migration")
+            {
+                Rollback::BeforeMigration
+            } else {
+                Rollback::CodeOnly
+            };
+            live.act(|installer, runtime| {
+                let outcome = installer.rollback(to, restore, runtime, now)?;
+                Ok(json!({ "version": live_version(&outcome, installer) }))
+            })
+        }
+    };
+    result.map_err(|r| install_refusal(&r))
+}
+
+fn live_version(outcome: &sf_install::Outcome, installer: &sf_install::Installer) -> String {
+    match outcome {
+        sf_install::Outcome::Live { release, .. } => release.version.clone(),
+        _ => installer
+            .state()
+            .current
+            .as_ref()
+            .map(|r| r.version.clone())
+            .unwrap_or_default(),
+    }
+}
+
+fn audit_search(admin: &OrgAdmin, args: &Value) -> OpResult {
+    let app = args.get("app").and_then(Value::as_str);
+    if let Some(label) = app {
+        admin.app(label)?;
+    }
+    let person = args.get("person").and_then(Value::as_str);
+    let decision = args.get("decision").and_then(Value::as_str);
+    let before = args.get("before").and_then(Value::as_str);
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .and_then(|l| usize::try_from(l).ok())
+        .unwrap_or(100);
+    let mut events: Vec<Value> = Vec::new();
+    for entry in admin
+        .apps
+        .iter()
+        .filter(|a| app.is_none_or(|l| l == a.label))
+    {
+        let dir = admin.state_dir.join("apps").join(&entry.label).join("data");
+        let found = sf_host::read_audit_folder(&dir).map_err(|e| {
+            HostError::new(
+                ErrorKind::Internal,
+                format!("The audit of {} cannot be read: {e}", entry.label),
+            )
+        })?;
+        events.extend(found.into_iter().map(|e| e.0).filter(|e| {
+            person.is_none_or(|p| e.pointer("/actor/id").and_then(Value::as_str) == Some(p))
+                && decision.is_none_or(|d| e.get("decision").and_then(Value::as_str) == Some(d))
+                && before
+                    .is_none_or(|b| e.get("at").and_then(Value::as_str).is_some_and(|at| at < b))
+        }));
+    }
+    let key = |e: &Value| {
+        (
+            e.get("at")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            e.get("seq").and_then(Value::as_u64).unwrap_or_default(),
+        )
+    };
+    events.sort_by_key(|e| std::cmp::Reverse(key(e)));
+    let more = events.len() > limit;
+    events.truncate(limit);
+    Ok(json!({ "events": events, "more": more }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::sign_in::SignInConfig;
+
+    struct Fixture {
+        dir: PathBuf,
+        admin: Arc<dyn sf_host::Admin>,
+        org: Arc<Org>,
+        camille: String,
+        jules: String,
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _clean = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// An Organization with Notes (not installed), Camille an admin and Jules a member.
+    fn fixture(name: &str) -> Fixture {
+        let dir = std::env::temp_dir().join(format!("sf-admin-{name}-{}", std::process::id()));
+        let _clean = std::fs::remove_dir_all(&dir);
+        let notes = dir.join("notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        let manifest = json!({
+            "app": { "id": "forgeron.notes", "name": "Notes", "version": "1.0.0" },
+            "access": { "profiles": {
+                "reader": { "label": "Reader", "grants": ["read"] },
+                "writer": { "label": "Writer", "grants": ["read", "write"], "default": true },
+                "manager": { "label": "Manager", "grants": ["read", "write", "delete", "admin"] }
+            } }
+        });
+        std::fs::write(notes.join("manifest.json"), manifest.to_string()).unwrap();
+        let access = AppAccess::from_manifest(&manifest["access"]);
+        let org = Arc::new(
+            Org::open(
+                &dir,
+                "moreau.test",
+                SignInConfig::default(),
+                [(
+                    "notes".to_owned(),
+                    crate::sign_in::AppInfo {
+                        access,
+                        name: "Notes".to_owned(),
+                        summary: None,
+                    },
+                )]
+                .into(),
+                |_| {},
+            )
+            .unwrap(),
+        );
+        let (camille, jules) = {
+            let members = org.members();
+            let camille = members
+                .add_person("camille@moreau.fr", Some("Camille"), false, 0)
+                .unwrap();
+            members.add_to_team(ADMIN_TEAM, &camille).unwrap();
+            let jules = members
+                .add_person("jules@moreau.fr", Some("Jules"), false, 0)
+                .unwrap();
+            (camille, jules)
+        };
+        let shared = OrgAdmin::new(
+            Arc::clone(&org),
+            &dir,
+            vec![AdminApp {
+                label: "notes".into(),
+                bundle_dir: notes,
+            }],
+        );
+        shared.set_installed(BTreeMap::new());
+        Fixture {
+            admin: shared.for_app("admin"),
+            dir,
+            org,
+            camille,
+            jules,
+        }
+    }
+
+    #[test]
+    fn an_admin_invites_makes_a_team_and_gives_it_a_role_in_notes() {
+        let f = fixture("roles");
+        let invited = f
+            .admin
+            .call(
+                "admin.members.invite",
+                &json!({ "email": "Lea@Moreau.fr", "teams": [] }),
+                &f.camille,
+            )
+            .unwrap();
+        assert_eq!(invited["invitation"]["email"], "lea@moreau.fr");
+        assert_eq!(invited["invitation"]["invited_by"], f.camille.as_str());
+        let listed = f
+            .admin
+            .call("admin.members.list", &json!({}), &f.camille)
+            .unwrap();
+        assert_eq!(listed["invitations"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["people"].as_array().unwrap().len(), 2);
+
+        f.admin
+            .call(
+                "admin.teams.put",
+                &json!({ "id": "sales", "name": "Sales" }),
+                &f.camille,
+            )
+            .unwrap();
+        f.admin
+            .call(
+                "admin.teams.set_member",
+                &json!({ "team": "sales", "person": f.jules, "member": true }),
+                &f.camille,
+            )
+            .unwrap();
+        f.admin
+            .call(
+                "admin.apps.set_access",
+                &json!({ "app": "notes", "subject": "team:sales", "grant": { "kind": "profile", "profile": "manager" } }),
+                &f.camille,
+            )
+            .unwrap();
+        let access = AppAccess::from_manifest(&json!({ "profiles": {
+            "reader": { "grants": ["read"] },
+            "writer": { "grants": ["read", "write"], "default": true },
+            "manager": { "grants": ["read", "write", "delete", "admin"] }
+        } }));
+        let levels = f.org.members().levels(&f.jules, "notes", &access).unwrap();
+        assert!(levels.contains(&"admin".to_owned()), "{levels:?}");
+
+        let apps = f
+            .admin
+            .call("admin.apps.list", &json!({}), &f.camille)
+            .unwrap();
+        let notes = &apps["apps"][0];
+        assert_eq!(notes["app_id"], "forgeron.notes");
+        assert_eq!(notes["name"], "Notes");
+        assert_eq!(notes["installed"], false);
+        assert_eq!(notes["profiles"][0]["label"], "Manager");
+        assert!(
+            notes["access"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({ "subject": "team:sales", "grant": { "kind": "profile", "profile": "manager" } })),
+            "{notes}"
+        );
+    }
+
+    #[test]
+    fn a_member_without_the_rights_is_refused() {
+        let f = fixture("rights");
+        let error = f
+            .admin
+            .call("admin.members.list", &json!({}), &f.jules)
+            .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::PermissionDenied);
+        assert!(error.message.contains("members.read"), "{}", error.message);
+    }
+
+    #[test]
+    fn a_role_the_app_does_not_declare_is_refused() {
+        let f = fixture("unknown-role");
+        let error = f
+            .admin
+            .call(
+                "admin.apps.set_access",
+                &json!({ "app": "notes", "subject": "everyone", "grant": { "kind": "profile", "profile": "owner" } }),
+                &f.camille,
+            )
+            .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::PreconditionFailed);
+    }
+
+    #[test]
+    fn the_last_admin_stays() {
+        let f = fixture("last-admin");
+        let off = f.admin.call(
+            "admin.teams.set_member",
+            &json!({ "team": "admin", "person": f.camille, "member": false }),
+            &f.camille,
+        );
+        assert_eq!(off.unwrap_err().kind, ErrorKind::PreconditionFailed);
+        let disabled = f.admin.call(
+            "admin.members.set_disabled",
+            &json!({ "person": f.camille, "disabled": true }),
+            &f.camille,
+        );
+        assert_eq!(disabled.unwrap_err().kind, ErrorKind::PreconditionFailed);
+        f.admin
+            .call(
+                "admin.members.set_disabled",
+                &json!({ "person": f.jules, "disabled": true }),
+                &f.camille,
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_not_installed_app_has_no_versions() {
+        let f = fixture("versions");
+        let error = f
+            .admin
+            .call(
+                "admin.apps.versions",
+                &json!({ "app": "notes" }),
+                &f.camille,
+            )
+            .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::PreconditionFailed);
+    }
+
+    #[test]
+    fn the_audit_of_every_app_filters_by_person_app_and_decision() {
+        let f = fixture("audit");
+        let data = f.dir.join("apps").join("notes").join("data");
+        let tickets = Arc::new(sf_host::TicketBook::with([
+            (
+                "tkt_c".to_owned(),
+                sf_core::host::Actor::User(f.camille.clone()),
+            ),
+            (
+                "tkt_j".to_owned(),
+                sf_core::host::Actor::User(f.jules.clone()),
+            ),
+        ]));
+        let setup = sf_host::Setup {
+            app_id: "forgeron.notes".into(),
+            app_version: "1.0.0".into(),
+            host_version: "test".into(),
+            resources: Vec::new(),
+            agreements: Vec::new(),
+            secrets: BTreeMap::new(),
+            grants: vec!["directory.members.read".into()],
+            people: sf_host::People::Local,
+            integrity: sf_host::Integrity::Development,
+            clock: sf_host::Clock::System,
+        };
+        let (host, _) =
+            sf_host::Host::open(setup, &sf_host::Storage::Folder(data), tickets, None).unwrap();
+        for ticket in ["tkt_c", "tkt_j", "tkt_j"] {
+            let call = json!({ "op": "people.get", "resource": null, "args": { "ids": ["x"] }, "ctx": { "request_id": "req_1", "ticket": ticket } });
+            host.call(&call, true).unwrap();
+        }
+        let call = json!({ "op": "email.send", "resource": null, "args": { "to": [{ "email": "a@b.c" }], "subject": "s", "text": "t" }, "ctx": { "request_id": "req_2", "ticket": "tkt_j" } });
+        host.call(&call, true).unwrap_err();
+        let search = |args: Value| {
+            f.admin
+                .call("admin.audit.search", &args, &f.camille)
+                .unwrap()
+        };
+        let all = search(json!({ "app": "notes" }));
+        assert_eq!(all["events"].as_array().unwrap().len(), 4);
+        let of_jules = search(json!({ "person": f.jules }));
+        assert_eq!(of_jules["events"].as_array().unwrap().len(), 3);
+        let denied = search(json!({ "person": f.jules, "decision": "deny" }));
+        assert_eq!(denied["events"][0]["op"], "email.send");
+        let page = search(json!({ "limit": 1 }));
+        assert_eq!(page["more"], true);
+        assert_eq!(page["events"][0]["seq"], 3, "newest first");
+    }
+
+    #[test]
+    fn a_waiting_version_shows_what_is_new_and_what_is_widened() {
+        let live: BTreeMap<String, Value> = [
+            ("mcp.expose".to_owned(), json!({ "level": "sensitive" })),
+            (
+                "network.fetch".to_owned(),
+                json!({ "level": "sensitive", "targets": ["a.fr"] }),
+            ),
+        ]
+        .into();
+        let next: BTreeMap<String, Value> = [
+            (
+                "email.send".to_owned(),
+                json!({ "level": "sensitive", "why": "Mail a note" }),
+            ),
+            ("mcp.expose".to_owned(), json!({ "level": "sensitive" })),
+            (
+                "network.fetch".to_owned(),
+                json!({ "level": "sensitive", "targets": ["a.fr", "b.fr"] }),
+            ),
+        ]
+        .into();
+        let changes = permission_changes(&live, &next);
+        let change = |n: usize| changes[n]["change"].as_str().unwrap().to_owned();
+        assert_eq!(changes[0]["permission"], "email.send");
+        assert_eq!(change(0), "new");
+        assert_eq!(changes[0]["why"], "Mail a note");
+        assert_eq!(change(1), "same");
+        assert_eq!(change(2), "widened");
+    }
+
+    #[test]
+    fn a_refusal_keeps_its_code_and_details() {
+        let mut refusal = Refusal::new("SF7009", "No version is waiting for an approval.");
+        refusal.details.push("one".into());
+        let error = install_refusal(&refusal);
+        assert_eq!(error.kind, ErrorKind::PreconditionFailed);
+        assert!(
+            error.message.starts_with("SF7009 No version"),
+            "{}",
+            error.message
+        );
+        assert!(error.message.ends_with("- one"));
+    }
+}
