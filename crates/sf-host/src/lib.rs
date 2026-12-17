@@ -9,6 +9,7 @@ mod check;
 mod clock;
 mod database;
 mod instance;
+pub mod integrity;
 mod mail;
 mod people;
 mod store;
@@ -67,7 +68,9 @@ impl Integrity {
         })
     }
 
-    const fn banner(self) -> Option<&'static str> {
+    /// What every page shows at the top, when the host is not the official one.
+    #[must_use]
+    pub const fn banner(self) -> Option<&'static str> {
         match self {
             Self::Official => None,
             Self::Community => Some("Unofficial version of Stackforge, not verified by Forgeron."),
@@ -170,6 +173,12 @@ pub struct Host {
     /// Where kept mails are written as `.eml` files, when the host has a folder.
     mail_dir: Option<PathBuf>,
     listener: Option<Box<dyn Fn(HostEvent) + Send + Sync>>,
+    /// For a development version (C9): past this time (RFC 3339), every call is refused.
+    expires_at: Option<String>,
+    /// Starts as the setup says, then follows the runtime's hourly self-check.
+    integrity: Mutex<Integrity>,
+    /// The audit chain was broken at start (SF6014).
+    chain_broken: bool,
 }
 
 impl Host {
@@ -200,7 +209,9 @@ impl Host {
             }
         };
         let mut setup = setup;
-        if let Err(broken) = audit::verify_chain(&store.audit_events()?) {
+        let chain = audit::verify_chain(&store.audit_events()?);
+        let chain_broken = chain.is_err();
+        if let Err(broken) = chain {
             events.push(HostEvent::AuditChainBroken { seq: broken.at });
             if matches!(setup.integrity, Integrity::Official | Integrity::Community) {
                 setup.integrity = Integrity::Modified;
@@ -226,6 +237,7 @@ impl Host {
             }));
             databases.insert(resource.name.clone(), Mutex::new(db));
         }
+        let integrity = Mutex::new(setup.integrity);
         let host = Self {
             setup,
             tickets,
@@ -234,8 +246,32 @@ impl Host {
             store: Mutex::new(store),
             mail_dir,
             listener: None,
+            expires_at: None,
+            integrity,
+            chain_broken,
         };
         Ok((host, events))
+    }
+
+    /// How sure the host is of itself now (the banner of `host.hello`).
+    #[must_use]
+    pub fn integrity(&self) -> Integrity {
+        *lock(&self.integrity)
+    }
+
+    /// The runtime's self-check changed its verdict (Integrity v1): the banner and the pause of
+    /// sensitive data follow at the next call. A broken audit chain keeps the host modified.
+    pub fn set_integrity(&self, integrity: Integrity) {
+        let mut current = lock(&self.integrity);
+        if !(*current == Integrity::Modified && self.chain_broken) {
+            *current = integrity;
+        }
+    }
+
+    /// Makes this a development version that stops answering at `at` (RFC 3339): its calls are
+    /// then refused and audited, its data kept for the next version (C9, SF6009).
+    pub fn expire_at(&mut self, at: impl Into<String>) {
+        self.expires_at = Some(at.into());
     }
 
     /// Calls `listener` for each later event (audit entries).
@@ -311,6 +347,17 @@ impl Host {
         }
         let started = self.setup.clock.started();
         let call = check::parse(raw)?;
+        if let Some(at) = self
+            .expires_at
+            .as_ref()
+            .filter(|at| expired(at, &self.setup.clock.now()))
+        {
+            let error = HostError::new(
+                ErrorKind::PermissionDenied,
+                format!("This development version expired on {at} (SF6009): deploy it again."),
+            );
+            return self.deny(&call, &Actor::None, None, error);
+        }
         let mut actor = Actor::None;
         if let Some(ticket) = &call.ticket {
             match self.tickets.resolve(ticket) {
@@ -381,7 +428,7 @@ impl Host {
             return self.deny(&call, &actor, Some(resource), error);
         }
         let sensitive = resource.data_domain.is_some() || call.op == "secret.get";
-        if sensitive && self.setup.integrity == Integrity::Modified {
+        if sensitive && self.integrity() == Integrity::Modified {
             let error = HostError::new(
                 ErrorKind::IntegrityDegraded,
                 "This installation was modified: sensitive data is paused.",
@@ -424,7 +471,7 @@ impl Host {
             .with_permission(permission);
             return self.deny(call, actor, None, error);
         }
-        if self.setup.integrity == Integrity::Modified {
+        if self.integrity() == Integrity::Modified {
             let message = if call.op == "email.send" {
                 "This installation was modified: sending is paused."
             } else {
@@ -503,8 +550,8 @@ impl Host {
             "resources": resources,
             "limits": host::limits::as_json(),
             "integrity": {
-                "status": self.setup.integrity.as_str(),
-                "banner": self.setup.integrity.banner(),
+                "status": self.integrity().as_str(),
+                "banner": self.integrity().banner(),
             },
         })
     }
@@ -614,6 +661,18 @@ impl Host {
 impl IdSource for Host {
     fn next_id(&self, prefix: &str) -> String {
         lock(&self.store).next_id(prefix)
+    }
+}
+
+/// Whether `now` is at or past `expires_at` (both RFC 3339). A time that cannot be read counts as
+/// past: a development version never outlives a doubt.
+fn expired(expires_at: &str, now: &str) -> bool {
+    match (
+        expires_at.parse::<jiff::Timestamp>(),
+        now.parse::<jiff::Timestamp>(),
+    ) {
+        (Ok(end), Ok(now)) => now >= end,
+        _ => true,
     }
 }
 

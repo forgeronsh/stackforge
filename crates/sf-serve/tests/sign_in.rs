@@ -209,6 +209,7 @@ fn members_sign_in_once_for_every_app_and_sign_out_of_all() {
         js_runtime: std::env::var_os("STACKFORGE_TEST_JS")
             .map_or_else(|| "bun".into(), PathBuf::from),
         policy: quick_policy(None),
+        trust: None,
         install: None,
         sign_in: Some(SignInConfig {
             scheme: "http".into(),

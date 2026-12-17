@@ -129,6 +129,7 @@ fn start(
         base_domain: Some("acme.test".into()),
         js_runtime: js_runtime(),
         policy: quick_policy(idle),
+        trust: None,
         install: None,
         sign_in: None,
     };
@@ -154,6 +155,13 @@ fn serves_three_apps_by_their_address() {
 
     // Nothing runs before the first request.
     assert!(handle.metrics().iter().all(|m| !m.slot.running));
+
+    // Built from source, with no official release to compare with: community, said once.
+    assert!(events.lock().unwrap().iter().any(|e| matches!(
+        e,
+        ServeEvent::Integrity { status, reasons, banner: Some(_) }
+            if status == "community" && reasons == &["SF6012".to_owned()]
+    )));
 
     // Each app keeps its own data and its own secrets.
     for (name, text) in [
@@ -298,6 +306,7 @@ fn refuses_a_bad_configuration() {
         base_domain: None,
         js_runtime: js_runtime(),
         policy: quick_policy(None),
+        trust: None,
         install: None,
         sign_in: None,
     };

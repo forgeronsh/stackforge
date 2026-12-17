@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -66,11 +66,91 @@ pub struct ServeConfig {
     /// When apps start, sleep and are killed: `idle_stop: None` keeps them running, for a
     /// server with memory to spare.
     pub policy: Policy,
+    /// The trust root and the official release the runtime checks itself against (Integrity
+    /// v1); `None`: a runtime built from source, "community".
+    pub trust: Option<TrustFiles>,
     /// Apps installed from sealed bundles, with the admin socket; `None` runs each app's
     /// `bundle_dir` as it is.
     pub install: Option<InstallConfig>,
     /// Members sign in (C10); needs `base_domain`. `None`: requests act for no one.
     pub sign_in: Option<SignInConfig>,
+}
+
+/// Where the runtime finds what its self-check believes (C9).
+#[derive(Debug, Clone)]
+pub struct TrustFiles {
+    /// The trust root (`stackforge.trust-root/1`).
+    pub root: PathBuf,
+    /// The official release, a TrustEnvelope of a `runtime-release` signed by the runtime key.
+    pub runtime_release: PathBuf,
+}
+
+/// The runtime's integrity, shared by every host it opens: a host opened later (an update, a
+/// rollback) starts with the current verdict, and a new verdict reaches every host still open.
+#[derive(Clone)]
+pub(crate) struct IntegrityWatch {
+    status: Arc<Mutex<sf_host::Integrity>>,
+    hosts: Arc<Mutex<Vec<Weak<sf_host::Host>>>>,
+}
+
+impl IntegrityWatch {
+    pub(crate) fn new(status: sf_host::Integrity) -> Self {
+        Self {
+            status: Arc::new(Mutex::new(status)),
+            hosts: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    pub(crate) fn current(&self) -> sf_host::Integrity {
+        match self.status.lock() {
+            Ok(status) => *status,
+            Err(poisoned) => *poisoned.into_inner(),
+        }
+    }
+
+    /// Follows `host` until it closes.
+    pub(crate) fn adopt(&self, host: &Arc<sf_host::Host>) {
+        if let Ok(mut hosts) = self.hosts.lock() {
+            hosts.retain(|h| h.strong_count() > 0);
+            hosts.push(Arc::downgrade(host));
+        }
+    }
+
+    fn set(&self, status: sf_host::Integrity) {
+        match self.status.lock() {
+            Ok(mut current) => *current = status,
+            Err(poisoned) => *poisoned.into_inner() = status,
+        }
+        if let Ok(mut hosts) = self.hosts.lock() {
+            hosts.retain(|h| h.strong_count() > 0);
+            for host in hosts.iter().filter_map(Weak::upgrade) {
+                host.set_integrity(status);
+            }
+        }
+    }
+}
+
+/// How often the runtime checks itself again.
+pub const SELF_CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+
+/// The runtime's self-check: its own executable against the official release (C9).
+#[must_use]
+pub fn self_check(trust: Option<&TrustFiles>) -> sf_host::integrity::SelfCheck {
+    let read = |path: &Path| {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+    };
+    let root = trust.and_then(|t| read(&t.root));
+    let release = trust.and_then(|t| read(&t.runtime_release));
+    let exe = std::env::current_exe().unwrap_or_default();
+    sf_host::integrity::check_runtime(
+        &exe,
+        release.as_ref(),
+        root.as_ref(),
+        sf_host::integrity::platform(),
+        &sf_host::Clock::System.now(),
+    )
 }
 
 /// What happened, for the server's logs.
@@ -82,6 +162,13 @@ pub enum ServeEvent {
     App { app: String, event: DevEvent },
     /// An app's process stopped: idle, killed by the watchdog, exited or shut down.
     AppStopped { app: String, reason: StopReason },
+    /// The runtime checked itself (at start, then every hour when the verdict changes):
+    /// `official`, `community` or `modified`, with the codes that say why.
+    Integrity {
+        status: String,
+        reasons: Vec<String>,
+        banner: Option<String>,
+    },
     /// The sign-in mailed a code or an invitation (kept in `outbox/` for now).
     Mail(SentMail),
 }
@@ -426,6 +513,7 @@ struct Server {
     url: String,
     apps: Vec<RunningApp>,
     front: Task<()>,
+    integrity: Task<()>,
     admin: Option<Task<()>>,
 }
 
@@ -448,6 +536,9 @@ impl Server {
                 path: config.state_dir.clone(),
                 source: std::io::Error::other(e.to_string()),
             })?;
+        let check = tokio::task::block_in_place(|| self_check(config.trust.as_ref()));
+        report_integrity(&sink, &check);
+        let watch = IntegrityWatch::new(check.status);
         let mut apps = Vec::new();
         let mut fronts = BTreeMap::new();
         let mut installed = BTreeMap::new();
@@ -460,6 +551,7 @@ impl Server {
                     launcher: &launcher,
                     js_runtime: &config.js_runtime,
                     slot_policy: &config.policy,
+                    integrity: &watch,
                     sink: &sink,
                     org: org.as_ref(),
                 })
@@ -475,7 +567,15 @@ impl Server {
                     )
                 })
             } else {
-                boot_app(&config, spec, org.as_ref(), &sockets, &launcher, &sink)
+                boot_app(
+                    &config,
+                    spec,
+                    org.as_ref(),
+                    &sockets,
+                    &launcher,
+                    &watch,
+                    &sink,
+                )
             }
             .map_err(|source| ServeError::App {
                 app: spec.name.clone(),
@@ -549,21 +649,61 @@ impl Server {
             }
         }
         sink(ServeEvent::Listening { url: url.clone() });
+        let integrity = tokio::spawn(recheck(
+            config.trust.clone(),
+            watch.clone(),
+            Arc::clone(&sink),
+        ));
         Ok(Self {
             url,
             apps,
             front,
+            integrity,
             admin,
         })
     }
 
     async fn shutdown(self) {
+        self.integrity.abort();
         self.front.abort();
         if let Some(admin) = &self.admin {
             admin.abort();
         }
         for app in self.apps {
             stop_app(app).await;
+        }
+    }
+}
+
+fn report_integrity(
+    sink: &Arc<dyn Fn(ServeEvent) + Send + Sync>,
+    check: &sf_host::integrity::SelfCheck,
+) {
+    sink(ServeEvent::Integrity {
+        status: check.status.as_str().to_owned(),
+        reasons: check.reasons.iter().map(|r| (*r).to_owned()).collect(),
+        banner: check.status.banner().map(str::to_owned),
+    });
+}
+
+/// Checks the runtime again every hour; a new verdict reaches every host at once.
+async fn recheck(
+    trust: Option<TrustFiles>,
+    watch: IntegrityWatch,
+    sink: Arc<dyn Fn(ServeEvent) + Send + Sync>,
+) {
+    let mut every = tokio::time::interval(SELF_CHECK_EVERY);
+    every.tick().await;
+    loop {
+        every.tick().await;
+        let trust = trust.clone();
+        let Ok(check) = tokio::task::spawn_blocking(move || self_check(trust.as_ref())).await
+        else {
+            continue;
+        };
+        if check.status != watch.current() {
+            watch.set(check.status);
+            report_integrity(&sink, &check);
         }
     }
 }
@@ -584,6 +724,7 @@ fn boot_app(
     org: Option<&Arc<Org>>,
     sockets: &Path,
     launcher: &Path,
+    integrity: &IntegrityWatch,
     sink: &Arc<dyn Fn(ServeEvent) + Send + Sync>,
 ) -> Result<(RunningApp, Arc<Front>), DevError> {
     let bundle = AppBundle::read(&spec.bundle_dir)?;
@@ -611,15 +752,10 @@ fn boot_app(
         let org = Arc::clone(org);
         sf_host::People::Live(Arc::new(move || org.directory()))
     });
-    let opened = app::open_host(
-        &bundle,
-        &spec.secrets,
-        people,
-        &data,
-        &host_socket,
-        &tickets,
-        &app_sink,
-    )?;
+    let mut setup = bundle.setup(&spec.secrets, people);
+    setup.integrity = integrity.current();
+    let opened = app::open_host(setup, &data, &host_socket, &tickets, &app_sink)?;
+    integrity.adopt(&opened.host);
     let launch = Launch {
         runtime: config.js_runtime.clone(),
         args: vec![

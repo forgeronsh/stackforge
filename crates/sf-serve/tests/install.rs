@@ -232,6 +232,7 @@ fn versions_arrive_through_the_admin_socket() {
         js_runtime: std::env::var_os("STACKFORGE_TEST_JS")
             .map_or_else(|| "bun".into(), PathBuf::from),
         policy: quick_policy(None),
+        trust: None,
         sign_in: None,
         install: Some(InstallConfig {
             policy: policy(),
