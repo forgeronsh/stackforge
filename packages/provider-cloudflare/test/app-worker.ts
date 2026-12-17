@@ -15,7 +15,7 @@ import {
   type HostBindings,
 } from "../src/hosts.ts";
 
-import type { OrgHostObject } from "../src/org.ts";
+import type { OrgHostObject, ResolvedPerson } from "../src/org.ts";
 
 export { DatabaseObject, HostCapability } from "../src/hosts.ts";
 export { OrgHostObject } from "../src/org.ts";
@@ -59,7 +59,14 @@ export default {
       const target = org as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
       return Response.json({ result: (await target[method]?.(...args)) ?? null });
     }
-    let actor = { kind: "user" as const, id: "ada", levels: ["read", "write"] };
+    // Without an Organization, the tests' own person.
+    let person: ResolvedPerson = {
+      kind: "user",
+      id: "per_01JF0000000000000000000ADA",
+      session: "ses_01JF0000000000000000000ADA",
+      levels: ["read", "write"],
+      assurance: { method: "passkey", at: Math.floor(Date.now() / 1000) },
+    };
     if (url.searchParams.has("org")) {
       // Behind an Organization: who asks comes from the session cookie, nowhere else.
       const token = /(?:^|;\s*)sf_session=([^;]+)/.exec(request.headers.get("cookie") ?? "")?.[1];
@@ -72,7 +79,7 @@ export default {
           },
           { status: 401 },
         );
-      actor = { kind: "user", id: resolved.person.id, levels: resolved.person.levels };
+      person = resolved.person;
     }
     if (url.pathname === "/__test/audit") return Response.json(await host.audit());
     const started = performance.now();
@@ -82,7 +89,7 @@ export default {
       hostName,
       capability: (props) => ctx.exports.HostCapability({ props }),
       code: codeOf(env),
-      actor,
+      person,
     });
     const headers = new Headers(response.headers);
     headers.set("x-sf-ms", (performance.now() - started).toFixed(1));

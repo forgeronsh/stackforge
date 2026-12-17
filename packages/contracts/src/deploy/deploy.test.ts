@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import { CONTRACT_SCHEMAS } from "../registry.ts";
 import { jsonCases } from "../testing.ts";
-import { DEPLOY_TRANSITIONS, canMove, deployRequestProblems } from "./rules.ts";
+import {
+  DEPLOY_TRANSITIONS,
+  bundleMigrations,
+  canMove,
+  deployRequestProblems,
+  migrationsDigest,
+} from "./rules.ts";
 import { DeployRequestSchema, DeployStateSchema } from "./schema.ts";
 
 const DEPLOY = [
@@ -52,5 +58,20 @@ describe("deploy states", () => {
       .map(([from]) => from);
     expect(intoLive).toEqual(["installing"]);
     expect(canMove("waiting-seal", "live")).toBe(false);
+  });
+});
+
+describe("migrations digest", () => {
+  it("is the same as the server's (sf-install, release.rs)", async () => {
+    const migrations = bundleMigrations([
+      { path: "manifest.json", digest: "sha256:" + "1".repeat(64) },
+      { path: "migrations/20261201090000_notes.sql", digest: "sha256:" + "0".repeat(64) },
+    ]);
+    expect(migrations).toEqual([
+      { name: "20261201090000_notes.sql", digest: "sha256:" + "0".repeat(64) },
+    ]);
+    expect(await migrationsDigest(migrations)).toBe(
+      "sha256:93104ee8f20da9ebf5338860ad2ff1780c76f87acd1fc436520f87d08a1e9a20",
+    );
   });
 });
