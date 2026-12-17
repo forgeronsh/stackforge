@@ -1,10 +1,10 @@
-#![cfg(test)]
-
 //! Phase 1, "hello local", end to end with the real binary: `create` a project from the hello
 //! template, `build` it into a .sfb that matches the C1 and C2 JSON Schemas and bundle.json,
 //! then `dev` it in the Local Runtime and call an action and a query over HTTP.
 //!
-//! It needs Bun (the project's runtime). Without Bun it says so and passes: the CI has Bun.
+//! It needs Bun, the project's runtime, as the CI has: it never skips.
+
+#![cfg(test)]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
