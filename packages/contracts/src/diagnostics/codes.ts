@@ -39,10 +39,28 @@ export interface CodeEntry {
  */
 export const CODES = {
   SF0001: {
-    title: "No stackforge.config.ts in this folder or above it",
+    title: "No Stackforge project (app.ts and package.json) in this folder or above it",
     severity: "error",
     fixes: [],
   },
+  SF0002: { title: "Unknown command, option or argument", severity: "error", fixes: [] },
+  SF0003: { title: "The folder for the new project is not empty", severity: "error", fixes: [] },
+  SF0004: { title: "The name cannot name an app", severity: "error", fixes: [] },
+  SF0005: {
+    title: "A question needs an answer and there is no terminal to ask it",
+    severity: "error",
+    fixes: [],
+  },
+  SF0006: { title: "Unknown template", severity: "error", fixes: [] },
+  SF0007: { title: "Bun is not found", severity: "error", fixes: [] },
+  SF0008: { title: "The project's dependencies are not installed", severity: "error", fixes: [] },
+  SF0009: { title: "Installing the dependencies failed", severity: "error", fixes: [] },
+  SF0010: {
+    title: "The Stackforge packages to install are not found",
+    severity: "error",
+    fixes: [],
+  },
+  SF0011: { title: "A file cannot be read or written", severity: "error", fixes: [] },
   SF1001: {
     title: "An action that writes has no test",
     severity: "error",
@@ -214,6 +232,7 @@ export const CODES = {
   SF5007: { title: "The worker is busy with another request", severity: "error", fixes: [] },
   SF5008: { title: "A request reuses the id of a request in flight", severity: "error", fixes: [] },
   SF5009: { title: "The worker failed to carry out the request", severity: "error", fixes: [] },
+  SF5010: { title: "The build worker stopped or could not start", severity: "error", fixes: [] },
   SF6001: {
     title: "The bundle asks for a permission its manifest does not declare",
     severity: "error",

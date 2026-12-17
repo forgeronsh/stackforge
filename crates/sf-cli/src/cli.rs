@@ -1,0 +1,86 @@
+//! The command line, as clap reads it. Output is in English, like every word of the terminal.
+
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "stackforge",
+    version,
+    about = "Create, run and build Stackforge apps",
+    disable_help_subcommand = true,
+    arg_required_else_help = true
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+
+    /// One JSON event per line on stdout, for CI and agents
+    #[arg(long, global = true)]
+    pub json: bool,
+
+    /// No colors (NO_COLOR does the same)
+    #[arg(long, global = true)]
+    pub no_color: bool,
+
+    /// Take the default answer to every question
+    #[arg(long, short, global = true)]
+    pub yes: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// New project, step by step
+    Create(CreateArgs),
+    /// Build a .sfb bundle, not sealed
+    Build(BuildArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct CreateArgs {
+    /// The project's folder name, which also names the app: moreau-crm
+    pub name: Option<String>,
+
+    /// The template to start from
+    #[arg(long, short)]
+    pub template: Option<String>,
+
+    /// Who owns the app: `me`, or the handle of your organization
+    #[arg(long)]
+    pub owner: Option<String>,
+
+    /// Do not install the dependencies
+    #[arg(long)]
+    pub no_install: bool,
+
+    /// Where the Stackforge packages are (phase 1: they are not published yet)
+    #[arg(long, env = "STACKFORGE_PACKAGES")]
+    pub packages: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct BuildArgs {
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
+
+    /// Where to write the .sfb (default: .stackforge/dist/<name>-<version>.sfb)
+    #[arg(long, short)]
+    pub out: Option<PathBuf>,
+
+    /// Leave the source maps out of the bundle
+    #[arg(long)]
+    pub no_sourcemap: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Cli;
+    use clap::CommandFactory;
+
+    #[test]
+    fn the_command_line_is_consistent() {
+        Cli::command().debug_assert();
+    }
+}

@@ -12,7 +12,18 @@ name = "stackforge"
 path = "src/main.rs"
 
 [dependencies]
+clap.workspace = true
+serde_json.workspace = true
+sf-analyze.workspace = true
+sf-bundle.workspace = true
 sf-core.workspace = true
+sf-diagnostics.workspace = true
+sf-term.workspace = true
+sf-worker.workspace = true
+
+[dev-dependencies]
+jsonschema.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true
