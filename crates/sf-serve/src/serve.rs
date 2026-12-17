@@ -2,8 +2,9 @@
 //! machine), the same host as `stackforge dev` with several apps. Forgeron Cloud runs apps on
 //! its own platform instead; the conformance suite holds every runtime to the same host-api/1.
 //!
-//! Each app keeps its own data, host socket, tickets and jobs, always open; its process starts on the first request (or job), stops once idle and is killed by the watchdog
-//! when it stops answering (sf-supervisor's [`Slot`]). The front door routes each request by
+//! Each app keeps its own data, host socket, tickets and jobs, always open; its process starts
+//! on the first request (or job), stops once idle and is killed by the watchdog when it stops
+//! answering (sf-supervisor's [`Slot`]). The front door routes each request by
 //! its address: `notes.<base domain>` to `notes`.
 //!
 //! Not here yet: TLS and installing sealed bundles (P2-11, P2-18), the sign-in of members
