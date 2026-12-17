@@ -74,6 +74,7 @@ export const CODES = {
     fixes: [],
   },
   SF0016: { title: "No Forgeron Cloud address is set", severity: "error", fixes: [] },
+  SF0017: { title: "This system cannot confine the build", severity: "error", fixes: [] },
   SF1001: {
     title: "An action that writes has no test",
     severity: "error",
