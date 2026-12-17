@@ -7,10 +7,10 @@
       "entry": ["scripts/*.ts"]
     },
     "examples/*": {
-      "entry": ["app.ts", "modules/**/*.ts"]
+      "entry": ["app.ts", "modules/**/*.{ts,tsx}"]
     },
     "catalog/*": {
-      "entry": ["app.ts", "modules/**/*.ts"],
+      "entry": ["app.ts", "modules/**/*.{ts,tsx}"],
       "ignoreDependencies": ["@stackforge/build"]
     }
   },

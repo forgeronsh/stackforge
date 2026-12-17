@@ -1,0 +1,32 @@
+/* The page's styles: imported by home.page.tsx, joined into the stylesheet of the pages. */
+body {
+  margin: 0;
+  font:
+    15px/1.5 system-ui,
+    sans-serif;
+  color: #1c1c1e;
+  background: #fafafa;
+}
+
+.hello {
+  max-width: 32rem;
+  margin: 4rem auto;
+  padding: 0 1rem;
+}
+
+.hello form {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.hello input {
+  flex: 1;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #d1d1d6;
+  border-radius: 6px;
+}
+
+.hello time {
+  color: #8e8e93;
+  font-size: 13px;
+}
