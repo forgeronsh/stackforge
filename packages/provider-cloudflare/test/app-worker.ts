@@ -36,6 +36,8 @@ import { BuildObject as BaseBuild } from "../src/builds.ts";
 import type { BuildRunner } from "../src/build.ts";
 import { localSigner } from "../src/kms.ts";
 import { sealRecordedBuild } from "../src/seal.ts";
+import type { LogObject } from "../src/log.ts";
+export { LogObject } from "../src/log.ts";
 
 interface Env extends HostBindings {
   /** Only where a test takes backups: the bucket, and the secret they are sealed under. */
@@ -49,6 +51,8 @@ interface Env extends HostBindings {
   /** Only where a test runs builds, and the build key (PKCS #8, base64) its Seal Worker uses. */
   SF_BUILD?: DurableObjectNamespace<BuildObject>;
   SF_TEST_BUILD_KEY?: string;
+  /** Only where a test keeps the public log of seals (with `SF_LOG_KEY`). */
+  SF_LOG?: DurableObjectNamespace<LogObject>;
   APP: string;
   LOADER: Parameters<typeof loadedCode>[0];
 }
@@ -151,6 +155,15 @@ export default {
         },
       });
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/__test/log") && env.SF_LOG !== undefined) {
+      // The public log: its read API as anyone sees it, or its RPC methods.
+      const log = env.SF_LOG.get(env.SF_LOG.idFromName("builds"));
+      if (request.method === "GET")
+        return log.fetch(new Request(new URL(url.pathname.slice("/__test/log".length), url)));
+      const { method, args } = (await request.json()) as { method: string; args: number[] };
+      const target = log as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+      return Response.json({ result: (await target[method]?.(...args)) ?? null });
+    }
     if (url.pathname === "/__test/build" && env.SF_BUILD !== undefined) {
       // The tests drive a build by its RPC methods; bytes travel as base64.
       const build = env.SF_BUILD.get(env.SF_BUILD.idFromName(url.searchParams.get("id") ?? ""));
@@ -177,7 +190,8 @@ export default {
       if (method === "seal") {
         // The Seal Worker: it reads the build by its id and signs what the build recorded.
         const signer = await localSigner("forgeron-release-test", env.SF_TEST_BUILD_KEY ?? "");
-        return Response.json({ result: await sealRecordedBuild(build, signer) });
+        const log = env.SF_LOG?.get(env.SF_LOG.idFromName("builds"));
+        return Response.json({ result: await sealRecordedBuild(build, signer, log) });
       }
       const target = build as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
       return Response.json({ result: (await target[method]?.(...args)) ?? null });
