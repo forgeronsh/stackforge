@@ -15,8 +15,85 @@
         "vitest": "5.0.5",
       },
     },
-    "packages/core": {
-      "name": "@stackforge/core",
+    "packages/bridges": {
+      "name": "@stackforge/bridges",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@stackforge/tsconfig": "workspace:*",
+      },
+    },
+    "packages/build": {
+      "name": "@stackforge/build",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@stackforge/tsconfig": "workspace:*",
+      },
+    },
+    "packages/conformance": {
+      "name": "@stackforge/conformance",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@stackforge/tsconfig": "workspace:*",
+      },
+    },
+    "packages/contracts": {
+      "name": "@stackforge/contracts",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@stackforge/tsconfig": "workspace:*",
+      },
+    },
+    "packages/harness": {
+      "name": "@stackforge/harness",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@stackforge/tsconfig": "workspace:*",
+      },
+    },
+    "packages/kernel": {
+      "name": "@stackforge/kernel",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@stackforge/tsconfig": "workspace:*",
+      },
+    },
+    "packages/provider-cloudflare": {
+      "name": "@stackforge/provider-cloudflare",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@stackforge/tsconfig": "workspace:*",
+      },
+    },
+    "packages/provider-host": {
+      "name": "@stackforge/provider-host",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@stackforge/tsconfig": "workspace:*",
+      },
+    },
+    "packages/rules": {
+      "name": "@stackforge/rules",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@stackforge/tsconfig": "workspace:*",
+      },
+    },
+    "packages/sdk": {
+      "name": "@stackforge/sdk",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@stackforge/tsconfig": "workspace:*",
+      },
+    },
+    "packages/socle": {
+      "name": "@stackforge/socle",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@stackforge/tsconfig": "workspace:*",
+      },
+    },
+    "packages/testing": {
+      "name": "@stackforge/testing",
       "version": "0.0.0",
       "devDependencies": {
         "@stackforge/tsconfig": "workspace:*",
@@ -246,7 +323,29 @@
 
     "@rolldown/pluginutils": ["@rolldown/pluginutils@1.1.2", "", {}, "sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA=="],
 
-    "@stackforge/core": ["@stackforge/core@workspace:packages/core"],
+    "@stackforge/bridges": ["@stackforge/bridges@workspace:packages/bridges"],
+
+    "@stackforge/build": ["@stackforge/build@workspace:packages/build"],
+
+    "@stackforge/conformance": ["@stackforge/conformance@workspace:packages/conformance"],
+
+    "@stackforge/contracts": ["@stackforge/contracts@workspace:packages/contracts"],
+
+    "@stackforge/harness": ["@stackforge/harness@workspace:packages/harness"],
+
+    "@stackforge/kernel": ["@stackforge/kernel@workspace:packages/kernel"],
+
+    "@stackforge/provider-cloudflare": ["@stackforge/provider-cloudflare@workspace:packages/provider-cloudflare"],
+
+    "@stackforge/provider-host": ["@stackforge/provider-host@workspace:packages/provider-host"],
+
+    "@stackforge/rules": ["@stackforge/rules@workspace:packages/rules"],
+
+    "@stackforge/sdk": ["@stackforge/sdk@workspace:packages/sdk"],
+
+    "@stackforge/socle": ["@stackforge/socle@workspace:packages/socle"],
+
+    "@stackforge/testing": ["@stackforge/testing@workspace:packages/testing"],
 
     "@stackforge/tsconfig": ["@stackforge/tsconfig@workspace:packages/tsconfig"],
 

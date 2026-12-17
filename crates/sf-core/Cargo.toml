@@ -1,0 +1,13 @@
+[package]
+name = "sf-core"
+version = "0.0.0"
+description = "The domain of Stackforge: projects, phases, error codes. No I/O."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

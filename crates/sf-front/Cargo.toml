@@ -1,0 +1,13 @@
+[package]
+name = "sf-front"
+version = "0.0.0"
+description = "HTTP, WebSocket and TLS in front of the apps."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

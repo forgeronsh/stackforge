@@ -11,7 +11,20 @@ publish = false
 
 # Pinned exactly (`=1.2.3`); a crate takes one with `name.workspace = true`.
 [workspace.dependencies]
-stackforge-core = { path = "crates/core" }
+sf-core = { path = "crates/sf-core" }
+sf-contract = { path = "crates/sf-contract" }
+sf-diagnostics = { path = "crates/sf-diagnostics" }
+sf-term = { path = "crates/sf-term" }
+sf-analyze = { path = "crates/sf-analyze" }
+sf-worker = { path = "crates/sf-worker" }
+sf-bundle = { path = "crates/sf-bundle" }
+sf-host = { path = "crates/sf-host" }
+sf-jobs = { path = "crates/sf-jobs" }
+sf-supervisor = { path = "crates/sf-supervisor" }
+sf-front = { path = "crates/sf-front" }
+sf-ai = { path = "crates/sf-ai" }
+sf-serve = { path = "crates/sf-serve" }
+sf-cli = { path = "crates/sf-cli" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -1,0 +1,13 @@
+[package]
+name = "sf-jobs"
+version = "0.0.0"
+description = "Time contracts of the host: queue, schedule, workflow."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

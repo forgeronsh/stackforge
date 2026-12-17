@@ -3,12 +3,60 @@
 version = 4
 
 [[package]]
-name = "stackforge-cli"
+name = "sf-ai"
+version = "0.0.0"
+
+[[package]]
+name = "sf-analyze"
+version = "0.0.0"
+
+[[package]]
+name = "sf-bundle"
+version = "0.0.0"
+
+[[package]]
+name = "sf-cli"
 version = "0.0.0"
 dependencies = [
- "stackforge-core",
+ "sf-core",
 ]
 
 [[package]]
-name = "stackforge-core"
+name = "sf-contract"
+version = "0.0.0"
+
+[[package]]
+name = "sf-core"
+version = "0.0.0"
+
+[[package]]
+name = "sf-diagnostics"
+version = "0.0.0"
+
+[[package]]
+name = "sf-front"
+version = "0.0.0"
+
+[[package]]
+name = "sf-host"
+version = "0.0.0"
+
+[[package]]
+name = "sf-jobs"
+version = "0.0.0"
+
+[[package]]
+name = "sf-serve"
+version = "0.0.0"
+
+[[package]]
+name = "sf-supervisor"
+version = "0.0.0"
+
+[[package]]
+name = "sf-term"
+version = "0.0.0"
+
+[[package]]
+name = "sf-worker"
 version = "0.0.0"

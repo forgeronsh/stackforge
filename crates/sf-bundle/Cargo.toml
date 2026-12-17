@@ -1,0 +1,13 @@
+[package]
+name = "sf-bundle"
+version = "0.0.0"
+description = "Writes, reads and verifies a bundle."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

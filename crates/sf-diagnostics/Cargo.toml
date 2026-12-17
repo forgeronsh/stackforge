@@ -1,0 +1,13 @@
+[package]
+name = "sf-diagnostics"
+version = "0.0.0"
+description = "Diagnostics rendered for the terminal, --json and SARIF."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
