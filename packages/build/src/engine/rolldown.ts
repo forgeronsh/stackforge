@@ -119,8 +119,10 @@ function stylesheets(emit: boolean): Plugin {
       const expand = async (file: string): Promise<string> => {
         if (inlined.has(file)) return "";
         inlined.add(file);
-        // A file a package forgot to ship: the browser would get a 404 for it, so it is left out.
-        let text = await readFile(file, "utf8").catch(() => `/* ${basename(file)} is missing */`);
+        // A file a package forgot to ship fails the build: left out, the page would lose its styles.
+        let text = await readFile(file, "utf8").catch(() => {
+          throw new Error(`stylesheet ${file} is imported but does not exist`);
+        });
         const imports = [...text.matchAll(/@import\s+(?:url\()?["']([^"']+)["']\)?\s*;/g)];
         for (const match of imports) {
           const target = match[1] ?? "";
