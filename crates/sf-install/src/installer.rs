@@ -30,12 +30,13 @@ pub trait Runtime {
     /// A sentence for the person, when the app cannot be stopped.
     fn pause(&mut self) -> Result<(), String>;
 
-    /// Opens the data on the version unpacked in `release`, applies its migrations not applied
-    /// yet and serves it. Returns the names of the migrations it applied.
+    /// Opens the data on `version`, unpacked in `release`, applies its migrations not applied
+    /// yet and serves it; a development version stops answering at its `expires_at`. Returns the
+    /// names of the migrations it applied.
     ///
     /// # Errors
     /// A sentence for the person, when a migration fails or the version cannot start.
-    fn resume(&mut self, release: &Path) -> Result<Vec<String>, String>;
+    fn resume(&mut self, release: &Path, version: &Release) -> Result<Vec<String>, String>;
 }
 
 /// A restore point, taken just before the first migration a version brought.
@@ -555,15 +556,17 @@ impl Installer {
             if let Some(point) = &point {
                 data::restore(point, &self.db_dir)?;
             }
-            runtime.resume(&self.release_dir(&target)).map_err(|e| {
-                Refusal::new("SF7009", format!("{} could not start.", target.version)).detail(e)
-            })
+            runtime
+                .resume(&self.release_dir(&target), &target)
+                .map_err(|e| {
+                    Refusal::new("SF7009", format!("{} could not start.", target.version)).detail(e)
+                })
         })();
         self.state.switching = None;
         if let Err(refusal) = switched {
             // The data may already be the older one: serve the version that matches it best.
             let back = if point.is_some() { &target } else { &current };
-            let _restarted = runtime.resume(&self.release_dir(back));
+            let _restarted = runtime.resume(&self.release_dir(back), back);
             self.save()?;
             self.log(
                 now,
@@ -626,7 +629,7 @@ impl Installer {
                 taken_at: now_text(now),
             });
         }
-        match runtime.resume(&self.release_dir(&release)) {
+        match runtime.resume(&self.release_dir(&release), &release) {
             Ok(migrated) => {
                 release.live_since = Some(now_text(now));
                 if let Some(old) = self.state.current.take() {
@@ -683,8 +686,8 @@ impl Installer {
     }
 
     fn resume_current(&self, runtime: &mut dyn Runtime) {
-        if let Some(dir) = self.current_dir() {
-            let _restarted = runtime.resume(&dir);
+        if let (Some(dir), Some(current)) = (self.current_dir(), &self.state.current) {
+            let _restarted = runtime.resume(&dir, current);
         }
     }
 

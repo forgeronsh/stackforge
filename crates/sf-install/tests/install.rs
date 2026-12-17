@@ -14,7 +14,7 @@ use ed25519_dalek::{Signer as _, SigningKey};
 use serde_json::{Value, json};
 use sf_bundle::Files;
 use sf_install::seal::{ed25519_spki, pre_auth_encoding};
-use sf_install::{Installer, Outcome, Policy, Rollback, Runtime, Update};
+use sf_install::{Installer, Outcome, Policy, Release, Rollback, Runtime, Update};
 
 const APP: &str = "moreau.notes";
 const ORG: &str = "moreau";
@@ -228,7 +228,7 @@ impl Runtime for FakeRuntime {
         Ok(())
     }
 
-    fn resume(&mut self, release: &Path) -> Result<Vec<String>, String> {
+    fn resume(&mut self, release: &Path, _version: &Release) -> Result<Vec<String>, String> {
         let conn = self.conn();
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS _stackforge_migrations (name TEXT PRIMARY KEY)",

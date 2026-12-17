@@ -754,7 +754,7 @@ fn boot_app(
     });
     let mut setup = bundle.setup(&spec.secrets, people);
     setup.integrity = integrity.current();
-    let opened = app::open_host(setup, &data, &host_socket, &tickets, &app_sink)?;
+    let opened = app::open_host(setup, None, &data, &host_socket, &tickets, &app_sink)?;
     integrity.adopt(&opened.host);
     let launch = Launch {
         runtime: config.js_runtime.clone(),

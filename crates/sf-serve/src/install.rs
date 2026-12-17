@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 use sf_core::host::Actor;
 use sf_front::{BoxFuture, Front, Lease, Upstream};
 use sf_host::{Clock, SignedTickets};
-use sf_install::{Installer, Outcome, Policy, Refusal, Rollback, Runtime, Update};
+use sf_install::{Installer, Outcome, Policy, Refusal, Release, Rollback, Runtime, Update};
 use sf_supervisor::Launch;
 use sf_supervisor::slot::{Policy as SlotPolicy, Slot, SlotEvent, SlotMetrics, StopReason};
 use tokio::net::UnixListener;
@@ -117,7 +117,11 @@ impl LiveApp {
 
     /// Opens the data on the version unpacked in `release` and serves it. Returns the
     /// migrations applied.
-    fn start_version(&self, release: &Path) -> Result<Vec<String>, String> {
+    fn start_version(
+        &self,
+        release: &Path,
+        expires_at: Option<&str>,
+    ) -> Result<Vec<String>, String> {
         point_link(&self.live_dir(), release)
             .map_err(|e| format!("cannot point `live` at the version: {e}"))?;
         let live = self.live_dir();
@@ -145,8 +149,15 @@ impl LiveApp {
         }
         let mut setup = bundle.setup(&self.secrets, people);
         setup.integrity = self.integrity.current();
-        let opened = app::open_host(setup, &data, &self.host_socket, &self.tickets, &sink)
-            .map_err(|e| e.to_string())?;
+        let opened = app::open_host(
+            setup,
+            expires_at,
+            &data,
+            &self.host_socket,
+            &self.tickets,
+            &sink,
+        )
+        .map_err(|e| e.to_string())?;
         self.integrity.adopt(&opened.host);
         let launch = Launch {
             runtime: self.js_runtime.clone(),
@@ -254,9 +265,10 @@ impl Runtime for Switch<'_> {
         Ok(())
     }
 
-    fn resume(&mut self, release: &Path) -> Result<Vec<String>, String> {
+    fn resume(&mut self, release: &Path, version: &Release) -> Result<Vec<String>, String> {
         let _guard = self.handle.enter();
-        self.app.start_version(release)
+        self.app
+            .start_version(release, version.expires_at.as_deref())
     }
 }
 
@@ -295,6 +307,12 @@ pub(crate) fn boot(b: &Boot<'_>) -> Result<(Arc<LiveApp>, Arc<Front>), DevError>
         });
     });
     let current = installer.current_dir();
+    // A development version stops answering at its expiry, after a restart too.
+    let expires_at = installer
+        .state()
+        .current
+        .as_ref()
+        .and_then(|r| r.expires_at.clone());
     // Tickets of one app are worth nothing in another. A place keeps one app (the installer
     // refuses another): its id once installed, the place's name before.
     let app_id = installer
@@ -329,7 +347,7 @@ pub(crate) fn boot(b: &Boot<'_>) -> Result<(Arc<LiveApp>, Arc<Front>), DevError>
         *me = Arc::downgrade(&live);
     }
     if let Some(dir) = current {
-        live.start_version(&dir)
+        live.start_version(&dir, expires_at.as_deref())
             .map_err(|e| state_error(std::io::Error::other(e)))?;
     }
     let served_sink = Arc::clone(&sink);
