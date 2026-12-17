@@ -61,8 +61,10 @@ jsonschema = { version = "=0.66.1", default-features = false }
 md-5 = "=0.11.0"
 regress = "=0.12.0"
 # TLS for the CLI's calls to Forgeron Cloud: rustls with ring (Apache-2.0 AND ISC), the
-# platform's roots (no webpki-roots: its data is CDLA-Permissive-2.0).
+# system's roots read by rustls-native-certs (not webpki-roots nor rustls-platform-verifier,
+# which bring in the CA list under CDLA-Permissive-2.0).
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "=0.8.5"
 rusqlite = { version = "=0.44.0", features = ["bundled", "hooks"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
@@ -70,7 +72,7 @@ sha2 = "=0.11.3"
 tempfile = "=3.27.0"
 thiserror = "=2.0.21"
 tokio = { version = "=1.54.2", features = ["rt-multi-thread", "net", "io-util", "process", "sync", "time", "macros", "fs"] }
-ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider", "platform-verifier", "json"] }
+ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider", "json"] }
 windows-native-keyring-store = "=1.1.0"
 zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
 

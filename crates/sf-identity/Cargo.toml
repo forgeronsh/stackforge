@@ -13,6 +13,7 @@ chrono.workspace = true
 ed25519-dalek.workspace = true
 getrandom.workspace = true
 rustls.workspace = true
+rustls-native-certs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sf-contract.workspace = true
