@@ -180,3 +180,27 @@ export function platformPermissionsOf(granted: Iterable<string>): string[] {
   const held = new Set(expandPlatform(granted));
   return ordered((name) => held.has(name));
 }
+
+const ADMIN_OPS: Record<string, string> = {
+  "admin.members.list": "members.read",
+  "admin.teams.list": "members.read",
+  "admin.members.invite": "members.write",
+  "admin.members.set_disabled": "members.write",
+  "admin.teams.put": "teams.write",
+  "admin.teams.set_member": "teams.write",
+  "admin.apps.list": "access.read",
+  "admin.apps.set_access": "access.write",
+  "admin.apps.versions": "apps.read",
+  "admin.apps.approve": "apps.approve",
+  "admin.apps.decline": "apps.approve",
+  "admin.apps.rollback": "apps.publish",
+  "admin.audit.search": "audit.read",
+};
+
+/**
+ * The platform permission the admin of a ticket must hold for an Administration op (P2-14): the
+ * app's system permission lets it ask, the person's own rights decide. As sf-core.
+ */
+export function adminOpPermission(op: string): string | undefined {
+  return ADMIN_OPS[op];
+}

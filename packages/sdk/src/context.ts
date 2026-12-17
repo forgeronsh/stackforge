@@ -1,3 +1,4 @@
+import type { OpArgs, OpName, OpResult } from "@stackforge/contracts/host-api";
 import type { Kysely } from "kysely";
 
 /*
@@ -75,6 +76,50 @@ export interface Directory {
   search(query?: string, options?: { team?: string; limit?: number }): Promise<DirectoryPerson[]>;
   /** Every team with its number of people; needs `directory.teams.read`. */
   teams(): Promise<{ id: string; name: string; members: number }[]>;
+}
+
+type Admin<O extends OpName> = Promise<OpResult<O>>;
+
+/**
+ * The Administration of the Organization (P2-14), for the system app that Forgeron seals with
+ * the system permissions: members and teams (`system.members.manage`), who gets which role in
+ * each app (`system.roles.manage`), the versions of the apps (`system.apps.manage`) and the
+ * audit of every app (`system.audit.read`). The server also checks the rights of the person who
+ * acts. Results are as host-api/1 writes them. An app is named by its label (`notes`).
+ */
+export interface Administration {
+  readonly members: {
+    list(): Admin<"admin.members.list">;
+    /** Mails the address a link valid 7 days; the admin never sees it. */
+    invite(email: string, teams?: readonly string[]): Admin<"admin.members.invite">;
+    setDisabled(person: string, disabled: boolean): Admin<"admin.members.set_disabled">;
+  };
+  readonly teams: {
+    list(): Admin<"admin.teams.list">;
+    /** Creates the team, or renames it. */
+    put(id: string, name: string): Admin<"admin.teams.put">;
+    setMember(team: string, person: string, member: boolean): Admin<"admin.teams.set_member">;
+  };
+  readonly apps: {
+    list(): Admin<"admin.apps.list">;
+    /** Gives `team:<id>` or `everyone` a role (`{ kind: "profile", profile }`), levels, all or none. */
+    setAccess(
+      app: string,
+      subject: string,
+      grant: OpArgs<"admin.apps.set_access">["grant"],
+    ): Admin<"admin.apps.set_access">;
+    versions(app: string): Admin<"admin.apps.versions">;
+    approve(app: string): Admin<"admin.apps.approve">;
+    decline(app: string): Admin<"admin.apps.decline">;
+    rollback(
+      app: string,
+      to: string,
+      restore?: "code-only" | "before-migration",
+    ): Admin<"admin.apps.rollback">;
+  };
+  readonly audit: {
+    search(filter?: OpArgs<"admin.audit.search">): Admin<"admin.audit.search">;
+  };
 }
 
 export interface ListOptions<Row> {
@@ -213,6 +258,7 @@ export interface BaseContext {
   readonly notify: Notify;
   readonly email: Email;
   readonly directory: Directory;
+  readonly admin: Administration;
   readonly timers: Timers;
   readonly secrets: Secrets;
   readonly http: Http;

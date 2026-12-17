@@ -113,6 +113,11 @@ export interface HostDeps {
   mailStatus: "queued" | "captured";
   /** Takes a mail the host accepted. */
   mail(message: OutgoingMail): void;
+  /**
+   * The server side of the Administration ops (`admin.*`, P2-14), as the person `by`: it checks
+   * that person's own rights and acts. Throws a `Failure` to refuse. Absent: unavailable.
+   */
+  admin?(op: string, args: unknown, by: string): unknown;
 }
 
 /** A database executor on one database of this host, sync on SQLite in memory. */
@@ -222,6 +227,7 @@ export class Host {
           actor,
         );
       }
+      if (call.op.startsWith("admin.")) return this.#admin(call, actor, permission);
       this.#record(call, "allow", null, actor, undefined, permission);
       const withTeams = this.#setup.grants.includes("directory.teams.read");
       if (call.op === "people.get") return this.#guard(() => this.#get(call.args, withTeams));
@@ -301,6 +307,51 @@ export class Host {
       if (!(error instanceof Failure)) throw error;
       return { ok: false, error: error.error };
     }
+  }
+
+  /**
+   * An Administration op: the ticket of a person, audited with what it acts on (an app, a team,
+   * a person; never an address), then the server's answer.
+   */
+  async #admin(call: Call, actor: Actor, permission: string): Promise<HostReply> {
+    const args = call.args as Record<string, unknown>;
+    const target = ["app", "team", "person"]
+      .map((key) => args[key])
+      .find((value): value is string => typeof value === "string");
+    const audited: Call = { ...call, resource: target ?? null };
+    const deny = (reply: HostReply) => {
+      if (!reply.ok)
+        this.#record(
+          audited,
+          "deny",
+          reply.error.kind,
+          actor,
+          undefined,
+          reply.error.permission ?? null,
+        );
+      return reply;
+    };
+    const id = actor.kind === "user" ? actor.id : null;
+    if (id === null || this.#active(id) === null) {
+      return deny(
+        fail("person_unknown", "This call needs the ticket of a person of the organization."),
+      );
+    }
+    const admin = this.#deps.admin;
+    if (admin === undefined) {
+      return deny(
+        fail(
+          "unavailable",
+          "This server does not run an Organization: there is nothing to administer.",
+        ),
+      );
+    }
+    const reply = await this.#guard(() =>
+      admin(call.op, operations[call.op].args.parse(call.args), id),
+    );
+    if (!reply.ok && reply.error.kind === "permission_denied") return deny(reply);
+    this.#record(audited, "allow", null, actor, undefined, permission);
+    return reply;
   }
 
   #hello() {

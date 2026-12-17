@@ -54,7 +54,11 @@ export class HostFake {
    */
   constructor(
     header: z.input<typeof RecordingHeader>,
-    options: { person?: (id: string) => Mailbox | undefined } = {},
+    options: {
+      person?: (id: string) => Mailbox | undefined;
+      /** The server side of the Administration ops: an `OrgFake`'s `admin`. */
+      admin?: (op: string, args: unknown, by: string) => unknown;
+    } = {},
   ) {
     const h = RecordingHeader.parse(header);
     const person = options.person ?? (() => undefined);
@@ -96,6 +100,7 @@ export class HostFake {
         directory: () => ({ people: h.people, teams: h.teams }),
         sender: (appId, fromName) => ({ email: devSender(appId), name: fromName ?? appId }),
         mailStatus: "captured",
+        ...(options.admin === undefined ? {} : { admin: options.admin }),
         mail: (m) =>
           this.outbox.push({
             ...m,

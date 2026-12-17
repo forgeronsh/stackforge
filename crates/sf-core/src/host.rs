@@ -315,6 +315,19 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("teams.list", None),
     ("person.preferences.get", None),
     ("person.preferences.put", None),
+    ("admin.members.list", None),
+    ("admin.members.invite", None),
+    ("admin.members.set_disabled", None),
+    ("admin.teams.list", None),
+    ("admin.teams.put", None),
+    ("admin.teams.set_member", None),
+    ("admin.apps.list", None),
+    ("admin.apps.set_access", None),
+    ("admin.apps.versions", None),
+    ("admin.apps.approve", None),
+    ("admin.apps.decline", None),
+    ("admin.apps.rollback", None),
+    ("admin.audit.search", None),
 ];
 
 /// The ops guarded by a Trust permission instead of a declared resource, with that permission.
@@ -323,7 +336,27 @@ pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("people.get", "directory.members.read"),
     ("people.search", "directory.members.read"),
     ("teams.list", "directory.teams.read"),
+    ("admin.members.list", "system.members.manage"),
+    ("admin.members.invite", "system.members.manage"),
+    ("admin.members.set_disabled", "system.members.manage"),
+    ("admin.teams.list", "system.members.manage"),
+    ("admin.teams.put", "system.members.manage"),
+    ("admin.teams.set_member", "system.members.manage"),
+    ("admin.apps.list", "system.roles.manage"),
+    ("admin.apps.set_access", "system.roles.manage"),
+    ("admin.apps.versions", "system.apps.manage"),
+    ("admin.apps.approve", "system.apps.manage"),
+    ("admin.apps.decline", "system.apps.manage"),
+    ("admin.apps.rollback", "system.apps.manage"),
+    ("admin.audit.search", "system.audit.read"),
 ];
+
+/// Whether an op belongs to the Administration (P2-14): the server answers it, as the admin of
+/// the ticket.
+#[must_use]
+pub fn is_admin_op(op: &str) -> bool {
+    op.starts_with("admin.")
+}
 
 /// The ops of the person of the ticket (C10): no resource, no permission, a person's ticket.
 pub const PERSON_OPS: &[&str] = &["person.preferences.get", "person.preferences.put"];

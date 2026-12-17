@@ -1,0 +1,292 @@
+/**
+ * An Organization in memory: what a server answers to the Administration ops (`admin.*`,
+ * P2-14). The tests of Administration run on it, through HostFake, as the e2e test runs on the
+ * Local Runtime; it checks the admin's own rights the same way (the platform permissions of
+ * their teams), and keeps what each op changed so that a test can read it back.
+ */
+import { hostError, type AuditEvent } from "@stackforge/contracts/host-api";
+import {
+  BUILT_IN_TEAMS,
+  Failure,
+  adminOpPermission,
+  platformPermissionsOf,
+  type Grant,
+} from "@stackforge/host-core";
+
+export interface OrgPerson {
+  email: string;
+  name?: string;
+  kind?: "member" | "guest";
+  teams?: string[];
+  disabled?: boolean;
+}
+
+export interface OrgVersion {
+  version: string;
+  digest?: string;
+  /** The permissions it asks for, as the manifest writes them (`{ level, why, targets }`). */
+  permissions?: Record<string, { level?: string; why?: string; targets?: string[] }>;
+  received_at?: string;
+}
+
+export interface OrgApp {
+  /** The manifest id; default `forgeron.<label>`. */
+  appId?: string;
+  name: string;
+  levels?: string[];
+  profiles?: Record<string, { label?: string; levels: string[]; default?: boolean }>;
+  /** Subject (`team:<id>`, `everyone`) to grant. */
+  access?: Record<string, Grant>;
+  /** Installed from sealed bundles: the live version, older ones newest first, the one waiting. */
+  live?: OrgVersion;
+  kept?: OrgVersion[];
+  waiting?: OrgVersion & { added?: string[] };
+}
+
+export interface OrgFakeOptions {
+  people?: Record<string, OrgPerson>;
+  /** Teams besides the built-in ones (admin, developer), by id. */
+  teams?: Record<string, { name: string; permissions?: string[] }>;
+  apps?: Record<string, OrgApp>;
+  /** The audit of each app's host, read by `admin.audit.search`. */
+  audit?: () => AuditEvent[];
+  now?: () => string;
+}
+
+const refuse = (kind: Parameters<typeof hostError>[0], message: string): never => {
+  throw new Failure(hostError(kind, message));
+};
+
+const version = (v: OrgVersion, now: string, live: boolean) => ({
+  version: v.version,
+  digest: v.digest ?? `sha256:${v.version}`,
+  received_at: v.received_at ?? now,
+  live_since: live ? (v.received_at ?? now) : null,
+  sealed_by: ["forgeron"],
+  distribution: "internal",
+});
+
+/** What each permission of `next` is, against `live`: new, widened (more targets) or the same. */
+export function permissionChanges(
+  live: OrgVersion["permissions"] = {},
+  next: OrgVersion["permissions"] = {},
+) {
+  return Object.entries(next)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([permission, p]) => {
+      const before = live[permission];
+      const widened =
+        before !== undefined && (p.targets ?? []).some((t) => !(before.targets ?? []).includes(t));
+      return {
+        permission,
+        level: p.level ?? null,
+        why: p.why ?? null,
+        change: before === undefined ? "new" : widened ? "widened" : "same",
+      } as const;
+    });
+}
+
+export class OrgFake {
+  readonly people: Map<string, Required<Omit<OrgPerson, "name">> & { name: string | null }>;
+  readonly teams: Map<string, { name: string; permissions: string[] }>;
+  readonly apps: Map<string, OrgApp>;
+  readonly invitations: {
+    id: string;
+    email: string;
+    teams: string[];
+    invited_by: string | null;
+    expires_at: string;
+  }[] = [];
+  readonly #audit: () => AuditEvent[];
+  readonly #now: () => string;
+
+  constructor(options: OrgFakeOptions = {}) {
+    this.people = new Map(
+      Object.entries(options.people ?? {}).map(([id, p]) => [
+        id,
+        {
+          email: p.email,
+          name: p.name ?? null,
+          kind: p.kind ?? "member",
+          teams: [...(p.teams ?? [])],
+          disabled: p.disabled ?? false,
+        },
+      ]),
+    );
+    this.teams = new Map<string, { name: string; permissions: string[] }>();
+    for (const t of BUILT_IN_TEAMS)
+      this.teams.set(t.id, { name: t.name, permissions: [...t.permissions] });
+    for (const [id, t] of Object.entries(options.teams ?? {}))
+      this.teams.set(id, { name: t.name, permissions: [...(t.permissions ?? [])] });
+    this.apps = new Map(Object.entries(options.apps ?? {}));
+    this.#audit = options.audit ?? (() => []);
+    this.#now = options.now ?? (() => new Date().toISOString());
+  }
+
+  /** The platform permissions a person holds through their teams. */
+  rights(person: string): string[] {
+    const p = this.people.get(person);
+    if (p === undefined || p.disabled) return [];
+    return platformPermissionsOf(p.teams.flatMap((t) => this.teams.get(t)?.permissions ?? []));
+  }
+
+  /** The server side of `admin.*`, as HostFake's `admin` option takes it. */
+  admin = (op: string, input: unknown, by: string): unknown => {
+    const needed = adminOpPermission(op);
+    if (needed === undefined) return refuse("unknown_op", `No Administration op \`${op}\`.`);
+    if (!this.rights(by).includes(needed)) {
+      return refuse("permission_denied", `You need the permission \`${needed}\` for this.`);
+    }
+    const args = input as Record<string, any>;
+    switch (op) {
+      case "admin.members.list":
+        return {
+          people: [...this.people].map(([id, p]) => ({ id, ...p, teams: [...p.teams].sort() })),
+          invitations: this.invitations,
+        };
+      case "admin.members.invite": {
+        const email = String(args.email).trim().toLowerCase();
+        if ([...this.people.values()].some((p) => p.email === email))
+          return refuse("precondition_failed", `${email} is already a person here.`);
+        for (const team of args.teams as string[]) this.#team(team);
+        const at = new Date(Date.parse(this.#now()) + 7 * 86_400_000).toISOString();
+        const invitation = {
+          id: `inv_${this.invitations.length + 1}`,
+          email,
+          teams: args.teams as string[],
+          invited_by: by,
+          expires_at: at,
+        };
+        this.invitations.push(invitation);
+        return { invitation };
+      }
+      case "admin.members.set_disabled":
+        this.#person(args.person).disabled = args.disabled as boolean;
+        return {};
+      case "admin.teams.list":
+        return {
+          teams: [...this.teams].map(([id, t]) => ({
+            id,
+            name: t.name,
+            people: [...this.people].filter(([, p]) => p.teams.includes(id)).map(([pid]) => pid),
+          })),
+        };
+      case "admin.teams.put": {
+        const existing = this.teams.get(args.id);
+        this.teams.set(args.id, { name: args.name, permissions: existing?.permissions ?? [] });
+        return {};
+      }
+      case "admin.teams.set_member": {
+        this.#team(args.team);
+        const p = this.#person(args.person);
+        p.teams = p.teams.filter((t) => t !== args.team);
+        if (args.member === true) p.teams.push(args.team);
+        return {};
+      }
+      case "admin.apps.list":
+        return {
+          apps: [...this.apps].map(([id, a]) => ({
+            id,
+            app_id: a.appId ?? `forgeron.${id}`,
+            name: a.name,
+            version: a.live?.version ?? "0.0.0",
+            levels: ["read", "write", "delete", "admin", ...(a.levels ?? [])],
+            profiles: Object.entries(a.profiles ?? {}).map(([name, p]) => ({
+              name,
+              label: p.label ?? name,
+              levels: p.levels,
+              default: p.default ?? false,
+            })),
+            access: Object.entries(a.access ?? {}).map(([subject, grant]) => ({ subject, grant })),
+            installed: a.live !== undefined,
+            waiting: a.waiting !== undefined,
+          })),
+        };
+      case "admin.apps.set_access": {
+        const app = this.#app(args.app);
+        const grant = args.grant as Grant;
+        if (grant.kind === "profile" && app.profiles?.[grant.profile] === undefined)
+          return refuse("precondition_failed", `${args.app} has no role \`${grant.profile}\`.`);
+        const access = { ...app.access };
+        if (grant.kind === "none") delete access[args.subject];
+        else access[args.subject] = grant;
+        app.access = access;
+        return {};
+      }
+      case "admin.apps.versions": {
+        const app = this.#installed(args.app);
+        const now = this.#now();
+        return {
+          live: app.live ? version(app.live, now, true) : null,
+          kept: (app.kept ?? []).map((v) => version(v, now, false)),
+          waiting: app.waiting
+            ? {
+                version: version(app.waiting, now, false),
+                added: app.waiting.added ?? [],
+                permissions: permissionChanges(app.live?.permissions, app.waiting.permissions),
+              }
+            : null,
+          history: [],
+        };
+      }
+      case "admin.apps.approve": {
+        const app = this.#installed(args.app);
+        if (app.waiting === undefined)
+          return refuse("precondition_failed", `No version of ${args.app} is waiting.`);
+        if (app.live) app.kept = [app.live, ...(app.kept ?? [])];
+        app.live = app.waiting;
+        delete app.waiting;
+        return { version: app.live.version };
+      }
+      case "admin.apps.decline": {
+        const app = this.#installed(args.app);
+        delete app.waiting;
+        return {};
+      }
+      case "admin.apps.rollback": {
+        const app = this.#installed(args.app);
+        const target = (app.kept ?? []).find((v) => v.version === args.to);
+        if (target === undefined)
+          return refuse("precondition_failed", `${args.app} keeps no version ${args.to}.`);
+        app.kept = [app.live!, ...(app.kept ?? []).filter((v) => v !== target)];
+        app.live = target;
+        return { version: target.version };
+      }
+      case "admin.audit.search": {
+        const matching = this.#audit()
+          .filter(
+            (e) =>
+              args.app === undefined ||
+              e.app_id === (this.apps.get(args.app)?.appId ?? `forgeron.${args.app}`),
+          )
+          .filter((e) => args.person === undefined || e.actor.id === args.person)
+          .filter((e) => args.decision === undefined || e.decision === args.decision)
+          .filter((e) => args.before === undefined || e.at < args.before)
+          .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : b.seq - a.seq));
+        const limit = (args.limit as number | undefined) ?? 100;
+        return { events: matching.slice(0, limit), more: matching.length > limit };
+      }
+      default:
+        return refuse("unknown_op", `No Administration op \`${op}\`.`);
+    }
+  };
+
+  #person(id: string) {
+    return this.people.get(id) ?? refuse("precondition_failed", `No person ${id}.`);
+  }
+
+  #team(id: string) {
+    return this.teams.get(id) ?? refuse("precondition_failed", `No team ${id}.`);
+  }
+
+  #app(id: string) {
+    return this.apps.get(id) ?? refuse("precondition_failed", `No app ${id} here.`);
+  }
+
+  #installed(id: string) {
+    const app = this.#app(id);
+    return app.live === undefined
+      ? refuse("precondition_failed", `${id} is not installed from sealed bundles.`)
+      : app;
+  }
+}
