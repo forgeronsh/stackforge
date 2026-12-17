@@ -1,5 +1,83 @@
 //! The command line: `stackforge`.
+//!
+//! Arguments, dispatch, printing and exit codes. The work itself is in the crates it calls:
+//! the Static Analyser (sf-analyze), the build worker (sf-worker), the bundle (sf-bundle) and the
+//! Local Runtime (sf-serve).
 
-fn main() {
-    println!("stackforge {}", sf_core::version());
+mod build;
+mod cli;
+mod codes;
+mod create;
+mod failure;
+mod pipeline;
+mod project;
+mod runtime;
+mod template;
+
+use std::process::ExitCode;
+
+use clap::Parser;
+use sf_core::exit::Exit;
+use sf_term::{Mode, Term};
+
+use crate::cli::{Cli, Command};
+use crate::failure::Failure;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+    let cli = match Cli::try_parse_from(&args) {
+        Ok(cli) => cli,
+        Err(error) => return ExitCode::from(usage(&args, &error)),
+    };
+    let term = Term::new(Mode::detect(cli.json, cli.no_color));
+    let result = match cli.command {
+        Command::Create(args) => create::run(&term, &args, cli.yes),
+        Command::Build(args) => build::run(&term, &args),
+    };
+    let exit = match result {
+        Ok(exit) => exit,
+        Err(failure) => report(&term, &failure),
+    };
+    ExitCode::from(exit.code())
+}
+
+/// Prints a failure: the diagnostic, then the `end` event.
+fn report(term: &Term, failure: &Failure) -> Exit {
+    if !failure.quiet {
+        term.line("");
+        for (finding, source) in &failure.before {
+            term.diagnostic(finding, source.as_deref());
+        }
+        term.diagnostic(&failure.finding, failure.source.as_deref());
+    }
+    term.end(
+        failure.exit,
+        serde_json::json!({ "code": failure.finding.code }),
+    )
+}
+
+/// A wrong command line. `--help` and `--version` are not failures: clap prints them.
+fn usage(args: &[String], error: &clap::Error) -> u8 {
+    use clap::error::ErrorKind;
+    match error.kind() {
+        ErrorKind::DisplayHelp
+        | ErrorKind::DisplayVersion
+        | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+            // The help itself is the answer; a closed stdout is not worth reporting.
+            let _printed = error.print();
+            return if error.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand {
+                Exit::Usage.code()
+            } else {
+                Exit::Done.code()
+            };
+        }
+        _ => {}
+    }
+    let json = args.iter().any(|a| a == "--json");
+    let no_color = args.iter().any(|a| a == "--no-color");
+    let term = Term::new(Mode::detect(json, no_color));
+    let failure = Failure::usage(error);
+    term.diagnostic(&failure.finding, None);
+    term.end(Exit::Usage, serde_json::json!({ "code": codes::USAGE }))
+        .code()
 }

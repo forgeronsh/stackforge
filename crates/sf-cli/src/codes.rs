@@ -1,0 +1,136 @@
+//! The codes the CLI emits. Each is in the registry (`packages/contracts/src/diagnostics/
+//! codes.ts`) with the same title: a test reads the registry and checks it.
+
+/// No Stackforge project in this folder or above it.
+pub const NO_PROJECT: &str = "SF0001";
+/// Unknown command, option or argument.
+pub const USAGE: &str = "SF0002";
+/// The folder for the new project is not empty.
+pub const FOLDER_NOT_EMPTY: &str = "SF0003";
+/// The name cannot name an app.
+pub const BAD_NAME: &str = "SF0004";
+/// A question needs an answer and there is no terminal to ask it.
+pub const NEEDS_ANSWER: &str = "SF0005";
+/// Unknown template.
+pub const UNKNOWN_TEMPLATE: &str = "SF0006";
+/// Bun is not found.
+pub const NO_RUNTIME: &str = "SF0007";
+/// The project's dependencies are not installed.
+pub const NOT_INSTALLED: &str = "SF0008";
+/// Installing the dependencies failed.
+pub const INSTALL_FAILED: &str = "SF0009";
+/// The Stackforge packages to install are not found.
+pub const NO_PACKAGES: &str = "SF0010";
+/// A file cannot be read or written.
+pub const IO: &str = "SF0011";
+/// The written bundle does not match its bundle.json (the build worker's code too).
+pub const BUNDLE_MISMATCH: &str = "SF2003";
+/// A definition read in the code was not found when the app ran (D4 comparison).
+pub const ONLY_STATIC: &str = "SF3002";
+/// A definition found when the app ran is not readable in the code (D4 comparison).
+pub const ONLY_RUNTIME: &str = "SF3003";
+/// The build worker stopped or could not start.
+pub const WORKER_STOPPED: &str = "SF5010";
+/// Stackforge failed: a bug.
+pub const BUG: &str = "SF9001";
+
+/// Every code above, with the title it must have in the registry.
+#[cfg(test)]
+pub const TITLES: &[(&str, &str)] = &[
+    (
+        NO_PROJECT,
+        "No Stackforge project (app.ts and package.json) in this folder or above it",
+    ),
+    (USAGE, "Unknown command, option or argument"),
+    (
+        FOLDER_NOT_EMPTY,
+        "The folder for the new project is not empty",
+    ),
+    (BAD_NAME, "The name cannot name an app"),
+    (
+        NEEDS_ANSWER,
+        "A question needs an answer and there is no terminal to ask it",
+    ),
+    (UNKNOWN_TEMPLATE, "Unknown template"),
+    (NO_RUNTIME, "Bun is not found"),
+    (
+        NOT_INSTALLED,
+        "The project's dependencies are not installed",
+    ),
+    (INSTALL_FAILED, "Installing the dependencies failed"),
+    (
+        NO_PACKAGES,
+        "The Stackforge packages to install are not found",
+    ),
+    (IO, "A file cannot be read or written"),
+    (
+        BUNDLE_MISMATCH,
+        "The written bundle does not match its bundle.json",
+    ),
+    (
+        ONLY_STATIC,
+        "A definition read in the code was not found when the app ran",
+    ),
+    (
+        ONLY_RUNTIME,
+        "A definition found when the app ran is not readable in the code",
+    ),
+    (
+        WORKER_STOPPED,
+        "The build worker stopped or could not start",
+    ),
+    (BUG, "Stackforge failed: this is a bug"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::TITLES;
+
+    /// The registry is the TypeScript file: every code the CLI emits is there, same title.
+    #[test]
+    fn every_code_is_in_the_registry_with_its_title() {
+        let registry = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packages/contracts/src/diagnostics/codes.ts"
+        ))
+        .unwrap();
+        let flat: String = registry.split_whitespace().collect::<Vec<_>>().join(" ");
+        for (code, title) in TITLES {
+            let entry = flat
+                .split(&format!("{code}: {{"))
+                .nth(1)
+                .unwrap_or_else(|| panic!("{code} is not in codes.ts"));
+            let title_json = serde_json::to_string(title).unwrap();
+            assert!(
+                entry
+                    .split('}')
+                    .next()
+                    .unwrap()
+                    .contains(&format!("title: {title_json}")),
+                "{code} has another title in codes.ts than {title_json}"
+            );
+        }
+    }
+
+    /// Every SF code written in the CLI's source is one of the constants above.
+    #[test]
+    fn the_source_writes_no_stray_code() {
+        let known: Vec<&str> = TITLES.iter().map(|(c, _)| *c).collect();
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.file_name().unwrap() == "codes.rs" {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (i, _) in text.match_indices("\"SF") {
+                let code = &text[i + 1..i + 7];
+                assert!(
+                    known.contains(&code),
+                    "{} writes {code}: use a constant of codes.rs",
+                    path.display()
+                );
+            }
+        }
+    }
+}
