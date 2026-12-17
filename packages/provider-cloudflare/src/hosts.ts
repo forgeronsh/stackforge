@@ -17,6 +17,7 @@ import {
   Host,
   HostState,
   type Actor,
+  type CronJob,
   type DatabaseAccess,
   type HostSetup,
   type Mailbox,
@@ -30,13 +31,24 @@ export interface HostBindings {
   SF_DATABASE: DurableObjectNamespace<DatabaseObject>;
 }
 
+/** The code of an app as the platform reaches it, whatever loads it. */
+export interface AppCode {
+  /** The app's entrypoint with these props: valid for one request. */
+  entrypoint(props: { host: unknown }): { fetch(request: Request): Promise<Response> };
+}
+
 /**
- * What an installation tells its App Host. `now` fixes the clock (the conformance suite does);
- * `tickets`, `secrets` and `people` are given here until the Org Host serves them.
+ * What an installation tells its App Host. `now` fixes the clock (the conformance suite does):
+ * the host then sets no alarm, and {@link AppHostObject.wake} alone runs what is due. `tickets`,
+ * `secrets` and `people` are given here until the Org Host serves them.
  */
 export interface AppHostConfig {
   setup: HostSetup;
   migrations: Record<string, string[]>;
+  /** The name of this host (`<org>/<app>`): the capability of a job is bound to it. */
+  name?: string;
+  /** The crons of the manifest (`jobs`). */
+  crons?: CronJob[];
   now?: string;
   tickets?: Record<string, Actor>;
   secrets?: Record<string, string>;
@@ -100,9 +112,19 @@ const AUDIT = `CREATE TABLE IF NOT EXISTS sf_audit (seq INTEGER PRIMARY KEY, has
   event TEXT NOT NULL)`;
 const MAIL = `CREATE TABLE IF NOT EXISTS sf_outbox (id TEXT PRIMARY KEY, message TEXT NOT NULL)`;
 
-/** The host of one installed app: host-api/1 on the SQLite of this object. */
+/** Where a timer or a cron is handed to the app (contract C4). */
+const SCHEDULE_CALLBACK = "https://app.internal/__stackforge/host/schedule";
+/** How long the ticket of one job run lasts, at most. */
+const JOB_TICKET_SECONDS = 300;
+
+/**
+ * The host of one installed app: host-api/1 on the SQLite of this object. Its alarm wakes it
+ * for the earliest timer or cron, which it hands to the app with a ticket of the job's own.
+ */
 export class AppHostObject extends DurableObject<HostBindings> {
   #host: Host | null = null;
+  #state: HostState | null = null;
+  #config: AppHostConfig | null = null;
 
   constructor(ctx: DurableObjectState, env: HostBindings) {
     super(ctx, env);
@@ -122,6 +144,110 @@ export class AppHostObject extends DurableObject<HostBindings> {
       await this.#database(name).migrate(migrations);
     }
     this.#host = null;
+    this.#open();
+    // Crons seen for the first time start from now.
+    this.#state?.planCrons(this.#now(), config.crons ?? []);
+    await this.#arm();
+  }
+
+  /**
+   * The code of the app, for its timers and crons. The platform worker's subclass says where it
+   * is (a namespace script, or modules by digest); without it nothing is handed over.
+   */
+  protected appCode(): AppCode | null {
+    return null;
+  }
+
+  override async alarm(): Promise<void> {
+    await this.wake();
+  }
+
+  /** Hands the app what is due by the host's clock, then sets the alarm for what comes next. */
+  async wake(): Promise<{ timers: number; crons: number }> {
+    const handed = { timers: 0, crons: 0 };
+    const state = this.#open() ? this.#state : null;
+    const config = this.#config;
+    const code = this.appCode();
+    if (config?.name !== undefined && state && code) {
+      // To the millisecond: a timer set for 10:00:00.250 is due when the alarm rings then.
+      const now = config.now ?? new Date().toISOString();
+      for (const timer of state.dueTimers(now)) {
+        const fired = await this.#fire(config.name, code, {
+          type: "schedule.fire",
+          schedule: timer.schedule,
+          source: "timer",
+          timer_id: timer.id,
+          run_id: timer.id,
+          scheduled_at: timer.runAt,
+          payload: timer.payload,
+        });
+        // A timer that failed stays: it comes back after a growing delay.
+        if (fired) state.timerDone(timer.id);
+        handed.timers += 1;
+      }
+      for (const cron of state.dueCrons(now, config.crons ?? [])) {
+        await this.#fire(config.name, code, {
+          type: "schedule.fire",
+          schedule: cron.name,
+          source: "cron",
+          timer_id: null,
+          run_id: `${cron.name}@${cron.scheduledAt}`,
+          scheduled_at: cron.scheduledAt,
+          payload: null,
+        });
+        handed.crons += 1;
+      }
+    }
+    await this.#arm();
+    return handed;
+  }
+
+  async #fire(host: string, code: AppCode, body: Record<string, unknown>): Promise<boolean> {
+    const ticket = `tkt_${crypto.randomUUID().replaceAll("-", "")}`;
+    this.openTicket(ticket, { kind: "job", id: String(body.schedule) }, JOB_TICKET_SECONDS);
+    try {
+      const exports = (
+        this.ctx as unknown as {
+          exports: { HostCapability(o: { props: CapabilityProps }): unknown };
+        }
+      ).exports;
+      const capability = exports.HostCapability({ props: { host, ticket } });
+      const response = await code.entrypoint({ host: capability }).fetch(
+        new Request(SCHEDULE_CALLBACK, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-stackforge-request-id": crypto.randomUUID(),
+          },
+          body: JSON.stringify(body),
+        }),
+      );
+      const reply = (await response.json().catch(() => null)) as { ok?: unknown } | null;
+      return response.status === 200 && reply?.ok === true;
+    } catch {
+      return false;
+    } finally {
+      this.closeTicket(ticket);
+    }
+  }
+
+  /**
+   * The alarm at the earliest timer or cron. None with a fixed clock (the tests drive it), nor
+   * while nothing could take the work: it would ring again at once.
+   */
+  async #arm(): Promise<void> {
+    if (!this.#open() || this.#config?.now !== undefined) return;
+    if (this.#config?.name === undefined || this.appCode() === null) return;
+    const next = this.#state?.nextWake() ?? null;
+    const at = next === null ? null : Date.parse(next);
+    const current = await this.ctx.storage.getAlarm();
+    if (at === null) {
+      if (current !== null) await this.ctx.storage.deleteAlarm();
+    } else if (current !== at) await this.ctx.storage.setAlarm(at);
+  }
+
+  #now(): string {
+    return this.#config?.now ?? new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
   }
 
   /** A ticket for one request or job, until it is closed or expires. */
@@ -139,15 +265,19 @@ export class AppHostObject extends DurableObject<HostBindings> {
     this.ctx.storage.sql.exec("DELETE FROM sf_ticket WHERE ticket = ?", ticket);
   }
 
-  call(input: unknown): Promise<HostReply> {
+  async call(input: unknown): Promise<HostReply> {
     const host = this.#open();
     if (!host) {
-      return Promise.resolve({
+      return {
         ok: false,
         error: hostError("unavailable", "No app is installed on this host yet."),
-      });
+      };
     }
-    return host.call(input);
+    const reply = await host.call(input);
+    // A timer set or cancelled moves the alarm.
+    const op = typeof input === "object" && input !== null ? (input as { op?: unknown }).op : null;
+    if (op === "schedule.at" || op === "schedule.cancel") await this.#arm();
+    return reply;
   }
 
   audit(): AuditEvent[] {
@@ -168,7 +298,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const row = Array.from(sql.exec("SELECT v FROM sf_config WHERE k = 'config'").raw())[0];
     if (!row) return null;
     const config = JSON.parse(String(row[0])) as AppHostConfig;
-    const now = () => config.now ?? new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+    this.#config = config;
+    const now = () => this.#now();
     let counter = 0;
     const nextId = (prefix: string) =>
       config.now === undefined
@@ -192,8 +323,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
     };
     const last = () =>
       Array.from(sql.exec("SELECT seq, hash FROM sf_audit ORDER BY seq DESC LIMIT 1").raw())[0];
+    this.#state = new HostState(durableSql(this.ctx.storage), { now, nextId });
     this.#host = new Host(config.setup, {
-      state: new HostState(durableSql(this.ctx.storage), { now, nextId }),
+      state: this.#state,
       databases,
       audit: {
         lastHash: () => (last()?.[1] as string | undefined) ?? null,

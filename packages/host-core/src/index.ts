@@ -27,4 +27,12 @@ export {
   type OutgoingMail,
   type Resource,
 } from "./host.ts";
-export { HostState, type StateClock } from "./state.ts";
+export { Cron, CronError } from "./cron.ts";
+export {
+  HostState,
+  MAX_TIMER_ATTEMPTS,
+  type CronFire,
+  type CronJob,
+  type DueTimer,
+  type StateClock,
+} from "./state.ts";

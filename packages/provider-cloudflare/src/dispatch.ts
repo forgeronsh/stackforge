@@ -6,13 +6,7 @@
  */
 import type { Actor } from "@stackforge/host-core";
 
-import type { AppHostObject, CapabilityProps } from "./hosts.ts";
-
-/** The code of an app as the platform reaches it, whatever loads it. */
-export interface AppCode {
-  /** The app's entrypoint with these props: valid for one request. */
-  entrypoint(props: { host: unknown }): { fetch(request: Request): Promise<Response> };
-}
+import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
 
 /** An app version uploaded to a Workers for Platforms namespace, one script per version. */
 export function namespaceCode(
