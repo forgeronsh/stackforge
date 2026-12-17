@@ -259,4 +259,5 @@ fn one_mcp_address_for_notes_and_tasks_with_each_members_rights() {
     assert_eq!(tasks.len(), 1, "{tasks:#?}");
     assert_eq!(tasks[0]["actor"]["id"], carol.as_str());
     assert_eq!(tasks[0]["decision"], "deny");
+    assert_eq!(tasks[0]["reason"], "no_access");
 }
