@@ -25,8 +25,9 @@ export const updateTeam = action(
         .optional(),
     }),
     output: Team,
+    emits: ["team.keyChanged"],
   },
-  async ({ teamId, defaultStatusId, ...changes }, { teams, statuses, authorize }) => {
+  async ({ teamId, defaultStatusId, ...changes }, { teams, statuses, authorize, events }) => {
     const team = await teams.get(teamId);
     authorize("team.manage", team);
     if (changes.key !== undefined && changes.key !== team.key) {
@@ -43,6 +44,9 @@ export const updateTeam = action(
         );
       }
       next = Team.create({ ...next, defaultStatusId });
+    }
+    if (next.key !== team.key) {
+      events.emit("team.keyChanged", { teamId, from: team.key, to: next.key });
     }
     return teams.update(next);
   },

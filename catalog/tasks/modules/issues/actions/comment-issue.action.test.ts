@@ -1,0 +1,35 @@
+import { expect, test } from "vitest";
+
+import { withIssues } from "../../../test-app.ts";
+import { getIssue } from "../queries/get-issue.query.ts";
+import { commentIssue } from "./comment-issue.action.ts";
+
+test("comments, replies in one thread, and the author and mentioned people follow", async () => {
+  const { app } = await withIssues();
+  const bob = app.as({ profile: "member", id: "p_bob" });
+  const first = await bob.run(commentIssue, {
+    issue: "OPS-1",
+    body: "Same at gate 3, [Cy](person:p_cy) saw it.",
+  });
+  const reply = await app.run(commentIssue, { issue: "OPS-1", body: "Thanks", parentId: first.id });
+  const nested = await bob.run(commentIssue, { issue: "OPS-1", body: "Sure", parentId: reply.id });
+  expect([reply.parentId, nested.parentId]).toEqual([first.id, first.id]);
+  expect((await app.run(getIssue, { issue: "OPS-1" })).issue.subscriberIds).toEqual([
+    "p_ada",
+    "p_bob",
+    "p_cy",
+  ]);
+  expect(app.events.emitted("issue.commented")[0]).toMatchObject({
+    key: "OPS-1",
+    actorId: "p_bob",
+    mentionIds: ["p_cy"],
+    subscriberIds: ["p_ada", "p_bob", "p_cy"],
+  });
+});
+
+test("a viewer does not comment", async () => {
+  const { app } = await withIssues();
+  await expect(
+    app.as({ profile: "viewer", id: "p_cy" }).run(commentIssue, { issue: "OPS-1", body: "Hi" }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+});
