@@ -22,6 +22,8 @@ import { SIGN_IN_CODE, type OrgHostObject } from "./org.ts";
 import {
   codePage,
   continueUrl,
+  inviteGonePage,
+  invitePage,
   offerPasskeyPage,
   signedInPage,
   signedOutPage,
@@ -102,6 +104,12 @@ export async function signIn(
 
   if (request.method === "GET" || request.method === "HEAD") {
     if (path === "/signed-out") return html(signedOutPage(nonce), nonce);
+    if (path === "/invite") {
+      const invited = url.searchParams.get("token") ?? "";
+      const found = invited === "" ? null : await host.invitation(invited);
+      if (found === null) return html(inviteGonePage(nonce), nonce);
+      return html(invitePage(org, { email: found.email, token: invited }, nonce), nonce);
+    }
     if (path !== "/") return json(404, "NOT_FOUND", "Nothing here.");
     const go = continueOf(url.searchParams.get("app"), url.searchParams.get("return"));
     const who = token === undefined ? null : await host.whoIs(token);
@@ -135,7 +143,7 @@ export async function signIn(
           to: code.to,
           subject: `${code.code} is your sign-in code`,
           text: [
-            `Hello ${code.name},`,
+            code.name === "" ? "Hello," : `Hello ${code.name},`,
             "",
             `Your code to sign in to ${org}: ${code.code}`,
             "",
@@ -157,6 +165,20 @@ export async function signIn(
       if (who !== null && who.passkeys === 0)
         return html(offerPasskeyPage(who.name, go, nonce), nonce, set);
       return redirect(continueUrl(go), { ...NO_STORE, ...set }, 303);
+    }
+    case "/invite": {
+      // Holding the token proves the mailbox: it was only ever sent to the invited address.
+      const form = await request.formData();
+      const invited = text(form.get("token"));
+      const found = await host.invitation(invited);
+      const name = text(form.get("name")).trim().slice(0, 100);
+      if (found === null) return html(inviteGonePage(nonce), nonce);
+      if (name === "")
+        return html(invitePage(org, { email: found.email, token: invited }, nonce), nonce);
+      const opened = await host.acceptInvitation(invited, found.email, name);
+      if (!opened.ok) return html(inviteGonePage(nonce), nonce);
+      const set = { "set-cookie": orgCookie(opened.token, opened.expires) };
+      return html(offerPasskeyPage(name, { app: null, return: "/" }, nonce), nonce, set);
     }
     case "/passkey/sign-in/options":
       return Response.json(

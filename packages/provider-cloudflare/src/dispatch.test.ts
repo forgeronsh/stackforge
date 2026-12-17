@@ -109,6 +109,7 @@ describe("examples/hello behind an Organization's Org Host", () => {
     // Signed in, but nothing given: the app refuses the action that needs `write`.
     expect((await say(token)).status).toBe(403);
 
+    await org("putTeam", "sales", "Sales");
     await org("addToTeam", eve, "sales");
     await org("setGrant", "local.hello", "team:sales", {
       kind: "custom",
@@ -121,12 +122,21 @@ describe("examples/hello behind an Organization's Org Host", () => {
       by: [{ subject: "team:sales", via: { kind: "custom" } }],
     });
 
-    await org("setActive", eve, false);
-    expect((await say(token)).status).toBe(401);
-    await org("setActive", eve, true);
+    // Signing out ends the app session made from it.
     await org("endSession", { token: orgToken });
-    const ended = await say(token);
-    expect(ended.status).toBe(401);
-    expect(await ended.json()).toMatchObject({ error: { reason: "revoked" } });
+    expect((await say(token)).status).toBe(401);
+
+    // Disabling a person ends every session they have; enabling them again brings none back.
+    const again = (await org("startSession", eve, "passkey")) as { token: string };
+    const handed = (await org("handoff", again.token, "local.hello")) as { code: string };
+    const second = (await org("exchange", handed.code, "local.hello")) as { token: string };
+    expect((await say(second.token)).status).toBe(200);
+    await org("setActive", eve, false);
+    await org("setActive", eve, true);
+    expect((await say(second.token)).status).toBe(401);
+    expect(await org("handoff", again.token, "local.hello")).toEqual({
+      ok: false,
+      reason: "revoked",
+    });
   });
 });

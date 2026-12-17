@@ -179,6 +179,40 @@ export const signedInPage = (
   ),
 });
 
+/** An invitation's link: the invited address, and a name to give. */
+export const invitePage = (
+  org: string,
+  invitation: { email: string; token: string },
+  nonce: string,
+): Rendered => ({
+  status: 200,
+  html: page(
+    "Join",
+    `<h1>Join ${escape(org)}</h1>
+<p>You are invited as ${escape(invitation.email)}.</p>
+<form method="post" action="/invite">
+<input type="hidden" name="token" value="${escape(invitation.token)}">
+<label for="name">Your name</label>
+<input id="name" name="name" autocomplete="name" maxlength="100" required autofocus>
+<button type="submit">Join</button></form>`,
+    null,
+    nonce,
+  ),
+});
+
+/** A link that is not, or no longer, an invitation: it reads the same whatever the reason. */
+export const inviteGonePage = (nonce: string): Rendered => ({
+  status: 410,
+  html: page(
+    "Invitation",
+    `<h1>This invitation cannot be used</h1>
+<p>It was already used, withdrawn, or is more than seven days old. Ask the person who invited you for a new one.</p>
+<a class="quiet" href="/">Sign in</a>`,
+    null,
+    nonce,
+  ),
+});
+
 export const signedOutPage = (nonce: string): Rendered => ({
   status: 200,
   html: page(
