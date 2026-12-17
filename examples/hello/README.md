@@ -11,5 +11,5 @@ the app that `stackforge create` copies and that the end-to-end test of the CLI 
 - `public/`: files served as they are (`/favicon.svg`).
 - `migrations/`: the SQL of the table, checked against it by `greetings.table.test.ts`.
 
-In dev, http://127.0.0.1:4400/ opens the page, and reloads it after every change. `POST /api/greetings.sayHello` with `{ "name": "Ada" }` greets someone and
+In dev, `http://127.0.0.1:4400/` opens the page, and reloads it after every change. `POST /api/greetings.sayHello` with `{ "name": "Ada" }` greets someone and
 `GET /api/greetings.list` lists the greetings.
