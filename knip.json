@@ -1,7 +1,9 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
-    ".": {},
+    ".": {
+      "ignoreDependencies": ["playwright-core"]
+    },
     "packages/*": {},
     "packages/contracts": {
       "entry": ["scripts/*.ts"]
