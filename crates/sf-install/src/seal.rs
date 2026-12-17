@@ -391,6 +391,9 @@ pub fn verify(
 
 const IN_TOTO_PAYLOAD_TYPE: &str = "application/vnd.in-toto+json";
 
+/// The owner prefix of Forgeron's system apps (Administration, Your account).
+const SYSTEM_OWNER: &str = "forgeron.";
+
 fn exceptional(permission: &str) -> bool {
     permission.starts_with("system.") || permission.starts_with("feature.")
 }
@@ -424,8 +427,18 @@ fn check_clearances(
     now: DateTime<Utc>,
 ) -> Result<(), Refusal> {
     let needed: Vec<&String> = asks.permissions.iter().filter(|p| exceptional(p)).collect();
-    if needed.is_empty() {
+    let Some(first) = needed.first() else {
         return Ok(());
+    };
+    // Phase 2 (P2-12): exceptional access is for Forgeron's own system apps only.
+    if !asks.app_id.starts_with(SYSTEM_OWNER) {
+        return Err(Refusal::new(
+            "SF6006",
+            format!(
+                "`{first}` is reserved to Forgeron's system apps for now: no Clearance applies to {}.",
+                asks.app_id
+            ),
+        ));
     }
     let all = authorities(&policy.root);
     let mut valid: Vec<Clearance> = Vec::new();

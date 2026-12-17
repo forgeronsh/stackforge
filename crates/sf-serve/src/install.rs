@@ -1,0 +1,651 @@
+//! Installed apps: on a server with [`InstallConfig`], an app runs the version its installer
+//! made live (sf-install), and versions arrive through the admin socket. Switching versions
+//! stops the app, opens its data on the new version (migrations applied), points `live` at it
+//! and starts it again; requests meanwhile wait, then reach the new version.
+//!
+//! The admin socket is a Unix socket (`run/admin.sock`, owner only), the server side of C7 for a
+//! self-hosted server: `stackforge deploy --seal-with` or the server's own agent talks to it.
+//!
+//! - `GET /v1/apps/{app}`: the versions (live, kept, waiting) and the history.
+//! - `POST /v1/apps/{app}/installs`: multipart, a `bundle` part (the `.sfb`) and an optional
+//!   `package` part (the `install-package` JSON: seq, signature, Clearances, approval,
+//!   confirmed migrations). Without a package, the bundle stands alone (the operator's own
+//!   install).
+//! - `POST /v1/apps/{app}/approve` and `/decline` with `{ "by": "<account>" }`.
+//! - `POST /v1/apps/{app}/rollbacks` with a `rollback-request` (`{ to, restore }`).
+//!
+//! Errors are C7's `ApiError`.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock};
+
+use axum::Router;
+use axum::extract::{DefaultBodyLimit, Multipart, Path as UrlPath, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use serde_json::{Value, json};
+use sf_core::host::Actor;
+use sf_front::{BoxFuture, Front, Lease, Upstream};
+use sf_host::{Clock, SignedTickets};
+use sf_install::{Installer, Outcome, Policy, Refusal, Rollback, Runtime, Update};
+use sf_supervisor::Launch;
+use sf_supervisor::slot::{Policy as SlotPolicy, Slot, SlotEvent, SlotMetrics, StopReason};
+use tokio::net::UnixListener;
+use tokio::task::JoinHandle as Task;
+
+use crate::app;
+use crate::dev::{DevError, DevEvent, Sink};
+use crate::manifest::AppBundle;
+use crate::serve::{AppConfig, ServeEvent};
+
+fn now() -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::from(std::time::SystemTime::now())
+}
+
+/// The largest bundle the admin socket takes, the same bound as a deploy's source (C7).
+const MAX_BUNDLE_BYTES: usize = 200 * 1024 * 1024;
+
+/// A server whose apps are installed from sealed bundles.
+#[derive(Debug, Clone)]
+pub struct InstallConfig {
+    /// The trust root, revocations and organization the seals are checked against.
+    pub policy: Policy,
+    /// Where the admin socket listens; `None` puts it in the server's socket folder.
+    pub admin_socket: Option<PathBuf>,
+}
+
+/// One installed app: its installer, and the version that serves, which a switch replaces.
+pub(crate) struct LiveApp {
+    name: String,
+    secrets: BTreeMap<String, String>,
+    always_on: bool,
+    /// `apps/<name>`: `install/`, `data/`, and `live`, the link to the live version's folder.
+    home: PathBuf,
+    host_socket: PathBuf,
+    app_socket: PathBuf,
+    launcher: PathBuf,
+    js_runtime: PathBuf,
+    slot_policy: SlotPolicy,
+    tickets: Arc<SignedTickets>,
+    sink: Sink,
+    stopped: Arc<dyn Fn(ServeEvent) + Send + Sync>,
+    slot: RwLock<Option<Arc<Slot>>>,
+    tasks: Mutex<Vec<Task<()>>>,
+    installer: Mutex<Installer>,
+    self_ref: Mutex<std::sync::Weak<LiveApp>>,
+}
+
+impl LiveApp {
+    pub(crate) fn live_dir(&self) -> PathBuf {
+        self.home.join("live")
+    }
+
+    fn data_dir(&self) -> PathBuf {
+        self.home.join("data")
+    }
+
+    fn current_slot(&self) -> Option<Arc<Slot>> {
+        self.slot.read().ok().and_then(|s| s.clone())
+    }
+
+    /// The counters of the version that serves.
+    pub(crate) fn metrics(&self) -> SlotMetrics {
+        self.current_slot().map(|s| s.metrics()).unwrap_or_default()
+    }
+
+    /// Stops the app and closes its data.
+    pub(crate) async fn stop(&self) {
+        let slot = self.slot.write().ok().and_then(|mut s| s.take());
+        if let Some(slot) = slot {
+            slot.stop(StopReason::Shutdown).await;
+        }
+        let tasks: Vec<Task<()>> = self
+            .tasks
+            .lock()
+            .map(|mut t| t.drain(..).collect())
+            .unwrap_or_default();
+        for task in tasks {
+            task.abort();
+            let _ended = task.await;
+        }
+    }
+
+    /// Opens the data on the version unpacked in `release` and serves it. Returns the
+    /// migrations applied.
+    fn start_version(&self, release: &Path) -> Result<Vec<String>, String> {
+        point_link(&self.live_dir(), release)
+            .map_err(|e| format!("cannot point `live` at the version: {e}"))?;
+        let live = self.live_dir();
+        let bundle = AppBundle::read(&live).map_err(|e| e.to_string())?;
+        let data = self.data_dir();
+        std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
+        let migrated = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&migrated);
+        let outer = Arc::clone(&self.sink);
+        let sink: Sink = Arc::new(move |event| {
+            if let DevEvent::Migrated { name, .. } = &event
+                && let Ok(mut list) = seen.lock()
+            {
+                list.push(name.clone());
+            }
+            outer(event);
+        });
+        let opened = app::open_host(
+            &bundle,
+            &self.secrets,
+            &data,
+            &self.host_socket,
+            &self.tickets,
+            &sink,
+        )
+        .map_err(|e| e.to_string())?;
+        let launch = Launch {
+            runtime: self.js_runtime.clone(),
+            args: vec![
+                self.launcher.display().to_string(),
+                bundle.entry.display().to_string(),
+            ],
+            cwd: live,
+            env: app::app_env(&self.host_socket, opened.token, &self.app_socket, false),
+        };
+        let mut policy = self.slot_policy.clone();
+        if self.always_on {
+            policy.idle_stop = None;
+        }
+        let slot = Slot::new(
+            launch,
+            self.app_socket.clone(),
+            policy,
+            slot_events(&self.name, &self.sink, &self.stopped),
+        );
+        let upstream: Arc<dyn Upstream> = match self.self_ref.lock().ok().and_then(|w| w.upgrade())
+        {
+            Some(me) => me,
+            None => return Err("the app is shutting down".into()),
+        };
+        let jobs = tokio::spawn(app::jobs_loop(
+            opened.jobs,
+            bundle.crons.clone(),
+            upstream,
+            Arc::clone(&self.tickets),
+            Arc::clone(&self.sink),
+        ));
+        let monitor = slot.spawn_monitor();
+        if let Ok(mut tasks) = self.tasks.lock() {
+            tasks.extend([opened.server, jobs, monitor]);
+        }
+        if let Ok(mut current) = self.slot.write() {
+            *current = Some(slot);
+        }
+        let list = migrated.lock().map(|l| l.clone()).unwrap_or_default();
+        Ok(list)
+    }
+}
+
+impl Upstream for LiveApp {
+    fn acquire(&self) -> BoxFuture<'_, Result<Lease, String>> {
+        Box::pin(async move {
+            let slot = self
+                .current_slot()
+                .ok_or_else(|| "No version of this app is installed yet.".to_owned())?;
+            let lease = slot.acquire().await.map_err(|e| e.to_string())?;
+            Ok(Lease {
+                socket: lease.socket().to_path_buf(),
+                guard: Some(Box::new(lease)),
+            })
+        })
+    }
+}
+
+/// Points the link `live` at `target`: a new link beside, renamed over the old one.
+fn point_link(live: &Path, target: &Path) -> std::io::Result<()> {
+    let beside = live.with_extension("next");
+    let _removed = std::fs::remove_file(&beside);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, &beside)?;
+    #[cfg(not(unix))]
+    return Err(std::io::Error::other("installed apps need a Unix server"));
+    std::fs::rename(&beside, live)
+}
+
+fn slot_events(
+    name: &str,
+    sink: &Sink,
+    stopped: &Arc<dyn Fn(ServeEvent) + Send + Sync>,
+) -> impl Fn(SlotEvent) + Send + Sync + 'static {
+    let sink = Arc::clone(sink);
+    let stopped = Arc::clone(stopped);
+    let name = name.to_owned();
+    move |event| match event {
+        SlotEvent::Starting => {}
+        SlotEvent::Ready { pid, ms } => {
+            sink(DevEvent::AppStarted { pid });
+            sink(DevEvent::AppReady { ms });
+        }
+        SlotEvent::StartFailed { error } => sink(DevEvent::Warning {
+            message: format!("The app could not start: {error}"),
+        }),
+        SlotEvent::Stopped { reason } => stopped(ServeEvent::AppStopped {
+            app: name.clone(),
+            reason,
+        }),
+        SlotEvent::Log { stream, line } => sink(DevEvent::AppLog { stream, line }),
+    }
+}
+
+/// The installer's hands on the running app, from a blocking section of the runtime.
+struct Switch<'a> {
+    app: &'a LiveApp,
+    handle: tokio::runtime::Handle,
+}
+
+impl Runtime for Switch<'_> {
+    fn pause(&mut self) -> Result<(), String> {
+        self.handle.block_on(self.app.stop());
+        Ok(())
+    }
+
+    fn resume(&mut self, release: &Path) -> Result<Vec<String>, String> {
+        let _guard = self.handle.enter();
+        self.app.start_version(release)
+    }
+}
+
+/// What the server needs to boot one installed app.
+pub(crate) struct Boot<'a> {
+    pub spec: &'a AppConfig,
+    pub state_dir: &'a Path,
+    pub sockets: &'a Path,
+    pub launcher: &'a Path,
+    pub js_runtime: &'a Path,
+    pub slot_policy: &'a SlotPolicy,
+    pub sink: &'a Arc<dyn Fn(ServeEvent) + Send + Sync>,
+}
+
+/// Opens the app's installer and starts its live version, if any; the app's front door either
+/// way (it answers 502 until a version is installed).
+pub(crate) fn boot(b: &Boot<'_>) -> Result<(Arc<LiveApp>, Arc<Front>), DevError> {
+    let home = b.state_dir.join("apps").join(&b.spec.name);
+    let state_error = |source| DevError::State {
+        path: home.clone(),
+        source,
+    };
+    std::fs::create_dir_all(&home).map_err(state_error)?;
+    let installer = Installer::open(&home.join("install"), &home.join("data").join("db"), now())
+        .map_err(|r| state_error(std::io::Error::other(r.to_string())))?;
+    let name = b.spec.name.clone();
+    let outer = Arc::clone(b.sink);
+    let sink: Sink = Arc::new(move |event| {
+        outer(ServeEvent::App {
+            app: name.clone(),
+            event,
+        });
+    });
+    let current = installer.current_dir();
+    // Tickets of one app are worth nothing in another. A place keeps one app (the installer
+    // refuses another): its id once installed, the place's name before.
+    let app_id = installer
+        .state()
+        .current
+        .as_ref()
+        .map_or_else(|| b.spec.name.clone(), |r| r.app_id.clone());
+    let tickets = Arc::new(
+        SignedTickets::new(crate::LOCAL_HOST, app_id, Clock::System).map_err(DevError::Random)?,
+    );
+    let live = Arc::new(LiveApp {
+        name: b.spec.name.clone(),
+        secrets: b.spec.secrets.clone(),
+        always_on: b.spec.always_on,
+        home: home.clone(),
+        host_socket: b.sockets.join(format!("{}.host.sock", b.spec.name)),
+        app_socket: b.sockets.join(format!("{}.app.sock", b.spec.name)),
+        launcher: b.launcher.to_path_buf(),
+        js_runtime: b.js_runtime.to_path_buf(),
+        slot_policy: b.slot_policy.clone(),
+        tickets,
+        sink: Arc::clone(&sink),
+        stopped: Arc::clone(b.sink),
+        slot: RwLock::new(None),
+        tasks: Mutex::new(Vec::new()),
+        installer: Mutex::new(installer),
+        self_ref: Mutex::new(std::sync::Weak::new()),
+    });
+    if let Ok(mut me) = live.self_ref.lock() {
+        *me = Arc::downgrade(&live);
+    }
+    if let Some(dir) = current {
+        live.start_version(&dir)
+            .map_err(|e| state_error(std::io::Error::other(e)))?;
+    }
+    let served_sink = Arc::clone(&sink);
+    let front = Arc::new(Front {
+        upstream: Arc::clone(&live) as Arc<dyn Upstream>,
+        assets: Some(live.live_dir().join("assets")),
+        actor: Actor::None,
+        tickets: Arc::clone(&live.tickets) as Arc<dyn sf_core::host::TicketIssuer>,
+        on_served: Box::new(move |s| {
+            served_sink(DevEvent::Served {
+                method: s.method,
+                path: s.path,
+                status: s.status,
+                ms: s.ms,
+            });
+        }),
+        live_reload: None,
+    });
+    Ok((live, front))
+}
+
+struct Admin {
+    apps: BTreeMap<String, Arc<LiveApp>>,
+    policy: Policy,
+}
+
+/// Serves the admin socket.
+pub(crate) fn serve_admin(
+    socket: &Path,
+    apps: BTreeMap<String, Arc<LiveApp>>,
+    policy: Policy,
+) -> Result<Task<()>, DevError> {
+    let _removed = std::fs::remove_file(socket);
+    let listener = UnixListener::bind(socket).map_err(|source| DevError::Socket {
+        path: socket.to_path_buf(),
+        source,
+    })?;
+    app::restrict(socket);
+    let router = Router::new()
+        .route("/v1/apps/{app}", get(status))
+        .route("/v1/apps/{app}/installs", post(install))
+        .route("/v1/apps/{app}/approve", post(approve))
+        .route("/v1/apps/{app}/decline", post(decline))
+        .route("/v1/apps/{app}/rollbacks", post(rollback))
+        .layer(DefaultBodyLimit::max(MAX_BUNDLE_BYTES + 4 * 1024 * 1024))
+        .with_state(Arc::new(Admin { apps, policy }));
+    Ok(tokio::spawn(async move {
+        let _ended = axum::serve(listener, router).await;
+    }))
+}
+
+/// C7's `ApiError`.
+fn api_error(status: StatusCode, code: &str, message: &str, details: &[String]) -> Response {
+    let mut text = message.to_owned();
+    for line in details {
+        text.push_str("\n- ");
+        text.push_str(line);
+    }
+    let body = json!({ "error": { "code": code, "status": status.as_u16(), "message": text, "retryable": false } });
+    (status, axum::Json(body)).into_response()
+}
+
+fn refused(refusal: &Refusal) -> Response {
+    let status = match refusal.code {
+        "SF7006" | "SF7008" => StatusCode::CONFLICT,
+        "SF6002" | "SF6003" | "SF6004" | "SF6005" | "SF6006" | "SF6007" | "SF6008" | "SF6009" => {
+            StatusCode::UNPROCESSABLE_ENTITY
+        }
+        _ => StatusCode::CONFLICT,
+    };
+    api_error(status, refusal.code, &refusal.message, &refusal.details)
+}
+
+fn outcome_json(outcome: &Outcome) -> Value {
+    match outcome {
+        Outcome::Live { release, migrated } => {
+            json!({ "outcome": "live", "version": release.version, "digest": release.digest, "migrated": migrated })
+        }
+        Outcome::WaitingApproval { release, added } => {
+            json!({ "outcome": "waiting-approval", "code": "SF7007", "version": release.version, "digest": release.digest, "added": added })
+        }
+        Outcome::AlreadyLive => json!({ "outcome": "already-live" }),
+        Outcome::Skipped => json!({ "outcome": "skipped" }),
+    }
+}
+
+fn find(admin: &Admin, name: &str) -> Result<Arc<LiveApp>, Response> {
+    admin.apps.get(name).cloned().ok_or_else(|| {
+        api_error(
+            StatusCode::NOT_FOUND,
+            "SF7002",
+            &format!("No app `{name}` on this server."),
+            &[],
+        )
+    })
+}
+
+/// Runs `work` with the app's installer, off the async threads (it stops and starts the app).
+async fn with_installer(
+    app: Arc<LiveApp>,
+    work: impl FnOnce(&mut Installer, &mut dyn Runtime) -> Result<Value, Refusal> + Send + 'static,
+) -> Response {
+    let handle = tokio::runtime::Handle::current();
+    let done = tokio::task::spawn_blocking(move || {
+        let mut installer = match app.installer.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let mut switch = Switch { app: &app, handle };
+        work(&mut installer, &mut switch)
+    })
+    .await;
+    match done {
+        Ok(Ok(body)) => (StatusCode::OK, axum::Json(body)).into_response(),
+        Ok(Err(refusal)) => refused(&refusal),
+        Err(e) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "SF9001",
+            "The install stopped.",
+            &[e.to_string()],
+        ),
+    }
+}
+
+async fn status(State(admin): State<Arc<Admin>>, UrlPath(name): UrlPath<String>) -> Response {
+    let app = match find(&admin, &name) {
+        Ok(app) => app,
+        Err(response) => return response,
+    };
+    with_installer(app, |installer, _| {
+        Ok(json!({ "state": installer.state(), "history": installer.history() }))
+    })
+    .await
+}
+
+async fn install(
+    State(admin): State<Arc<Admin>>,
+    UrlPath(name): UrlPath<String>,
+    mut parts: Multipart,
+) -> Response {
+    let app = match find(&admin, &name) {
+        Ok(app) => app,
+        Err(response) => return response,
+    };
+    let mut bundle: Option<Vec<u8>> = None;
+    let mut package: Option<Value> = None;
+    loop {
+        match parts.next_field().await {
+            Ok(Some(field)) => {
+                let part = field.name().unwrap_or_default().to_owned();
+                let bytes = match field.bytes().await {
+                    Ok(bytes) => bytes,
+                    Err(e) => {
+                        return api_error(
+                            StatusCode::BAD_REQUEST,
+                            "SF7001",
+                            "The request was cut.",
+                            &[e.to_string()],
+                        );
+                    }
+                };
+                match part.as_str() {
+                    "bundle" => bundle = Some(bytes.to_vec()),
+                    "package" => match serde_json::from_slice(&bytes) {
+                        Ok(value) => package = Some(value),
+                        Err(e) => {
+                            return api_error(
+                                StatusCode::BAD_REQUEST,
+                                "SF7001",
+                                "The package is not JSON.",
+                                &[e.to_string()],
+                            );
+                        }
+                    },
+                    _ => {}
+                }
+            }
+            Ok(None) => break,
+            Err(e) => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "SF7001",
+                    "The request is not a valid multipart body.",
+                    &[e.to_string()],
+                );
+            }
+        }
+    }
+    let Some(bundle) = bundle else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "SF7001",
+            "The request has no `bundle` part.",
+            &[],
+        );
+    };
+    let update = match package.map(|p| update_of(&p, &admin.policy)).transpose() {
+        Ok(update) => update.unwrap_or_default(),
+        Err(response) => return response,
+    };
+    let policy = admin.policy.clone();
+    let incoming = app.home.join("install").join("incoming");
+    with_installer(app, move |installer, runtime| {
+        std::fs::create_dir_all(&incoming).map_err(|e| Refusal::io("receive the bundle", &e))?;
+        let file = incoming.join(format!("{}.sfb", std::process::id()));
+        std::fs::write(&file, &bundle).map_err(|e| Refusal::io("receive the bundle", &e))?;
+        let result = installer.receive(&file, &update, &policy, runtime, now());
+        let _removed = std::fs::remove_file(&file);
+        result.map(|o| outcome_json(&o))
+    })
+    .await
+}
+
+/// Reads an `install-package` (C7) into what the installer checks.
+fn update_of(package: &Value, policy: &Policy) -> Result<Update, Response> {
+    let parsed: sf_contract::install_package::InstallPackage =
+        serde_json::from_value(package.clone()).map_err(|e| {
+            api_error(
+                StatusCode::BAD_REQUEST,
+                "SF7001",
+                "The package is not a valid install-package.",
+                &[e.to_string()],
+            )
+        })?;
+    if *parsed.organization != policy.organization {
+        return Err(api_error(
+            StatusCode::FORBIDDEN,
+            "SF7002",
+            &format!(
+                "The package is for `{}`, this server is `{}`.",
+                *parsed.organization, policy.organization
+            ),
+            &[],
+        ));
+    }
+    let clearances = parsed
+        .clearances
+        .iter()
+        .filter_map(|c| {
+            serde_json::to_value(c)
+                .ok()
+                .and_then(|v| serde_json::from_value(v).ok())
+        })
+        .collect();
+    Ok(Update {
+        seq: Some(parsed.seq.get()),
+        migrations: Some(parsed.migrations.to_string()),
+        approval: parsed.approval.as_ref().map(|a| a.account.to_string()),
+        confirmed: parsed
+            .confirmed_migrations
+            .iter()
+            .map(|m| m.to_string())
+            .collect(),
+        clearances,
+        digest: Some(parsed.bundle.digest.to_string()),
+        signature: serde_json::to_vec(&parsed.signature).ok(),
+    })
+}
+
+#[derive(serde::Deserialize)]
+struct By {
+    by: String,
+}
+
+async fn approve(
+    State(admin): State<Arc<Admin>>,
+    UrlPath(name): UrlPath<String>,
+    axum::Json(body): axum::Json<By>,
+) -> Response {
+    let app = match find(&admin, &name) {
+        Ok(app) => app,
+        Err(response) => return response,
+    };
+    with_installer(app, move |installer, runtime| {
+        installer
+            .approve(&body.by, runtime, now())
+            .map(|o| outcome_json(&o))
+    })
+    .await
+}
+
+async fn decline(
+    State(admin): State<Arc<Admin>>,
+    UrlPath(name): UrlPath<String>,
+    axum::Json(body): axum::Json<By>,
+) -> Response {
+    let app = match find(&admin, &name) {
+        Ok(app) => app,
+        Err(response) => return response,
+    };
+    with_installer(app, move |installer, _| {
+        installer
+            .decline(&body.by, now())
+            .map(|()| json!({ "outcome": "declined" }))
+    })
+    .await
+}
+
+async fn rollback(
+    State(admin): State<Arc<Admin>>,
+    UrlPath(name): UrlPath<String>,
+    axum::Json(body): axum::Json<Value>,
+) -> Response {
+    let app = match find(&admin, &name) {
+        Ok(app) => app,
+        Err(response) => return response,
+    };
+    let request: sf_contract::rollback_request::RollbackRequest = match serde_json::from_value(body)
+    {
+        Ok(request) => request,
+        Err(e) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "SF7001",
+                "The body is not a valid rollback-request.",
+                &[e.to_string()],
+            );
+        }
+    };
+    let to = request.to.to_string();
+    let restore = if request.restore.to_string() == "before-migration" {
+        Rollback::BeforeMigration
+    } else {
+        Rollback::CodeOnly
+    };
+    with_installer(app, move |installer, runtime| {
+        installer
+            .rollback(&to, restore, runtime, now())
+            .map(|o| outcome_json(&o))
+    })
+    .await
+}

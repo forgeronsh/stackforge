@@ -129,6 +129,7 @@ fn start(
         base_domain: Some("acme.test".into()),
         js_runtime: js_runtime(),
         policy: quick_policy(idle),
+        install: None,
     };
     let handle = serve(config, move |event| seen.lock().unwrap().push(event))
         .expect("the server starts (is Bun on the PATH? run scripts/setup)");
@@ -296,6 +297,7 @@ fn refuses_a_bad_configuration() {
         base_domain: None,
         js_runtime: js_runtime(),
         policy: quick_policy(None),
+        install: None,
     };
     let error = serve(config.clone(), |_| {}).err().unwrap();
     assert!(
