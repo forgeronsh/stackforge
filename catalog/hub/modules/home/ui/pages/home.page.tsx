@@ -7,6 +7,7 @@ import { AppMark, Link, loadLauncher, type Launcher } from "@stackforge/sdk/page
 import { useEffect, useState } from "react";
 
 import { greeting } from "../../../../shared/ui/account.ts";
+import { Assistants } from "../../../../shared/ui/assistants.tsx";
 import { Frame, Loading } from "../../../../shared/ui/frame.tsx";
 
 function useLauncher(): Launcher | null | undefined {
@@ -74,6 +75,7 @@ function Home() {
           ))}
         </nav>
       )}
+      {launcher.mcp && launcher.apps.length > 0 ? <Assistants mcp={launcher.mcp} /> : null}
     </Frame>
   );
 }

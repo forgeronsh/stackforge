@@ -13,7 +13,13 @@ const launcher: Launcher = {
   signOut: "/_sf/sign-out",
   apps: [
     { id: "notes", name: "Notes", summary: "Write notes.", url: "https://notes.acme.example/" },
-    { id: "tasks", name: "Tasks", summary: null, url: "https://tasks.acme.example/" },
+    {
+      id: "tasks",
+      name: "Tasks",
+      summary: null,
+      url: "https://tasks.acme.example/",
+      icon: "/_sf/icons/tasks",
+    },
   ],
 };
 
@@ -24,6 +30,7 @@ describe("the launcher", () => {
     expect(html).toContain('href="https://tasks.acme.example/"');
     expect(html).toMatch(/aria-current="page"[^>]*>.*Notes/);
     expect(html).toContain("Back to the hub");
+    expect(html).toContain('src="/_sf/icons/tasks"');
   });
 
   it("says so when no app is open, and has no way back on the hub itself", () => {

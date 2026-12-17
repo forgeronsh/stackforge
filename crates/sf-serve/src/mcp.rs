@@ -207,16 +207,7 @@ impl McpSite {
     fn home(&self) -> Response<Body> {
         let url = self.resource();
         let name = self.org.org_name();
-        let label: String = name
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() {
-                    c.to_ascii_lowercase()
-                } else {
-                    '-'
-                }
-            })
-            .collect();
+        let label = connector_name(name);
         page(
             StatusCode::OK,
             &format!("{name}'s apps for Claude"),
@@ -224,11 +215,27 @@ impl McpSite {
                 "<p>This is the MCP address of {}: <code>{}</code></p><p>Add it to Claude (Settings, Connectors, Add custom connector), or in a terminal:</p><pre>claude mcp add --transport http {} {}</pre><p>You sign in with your work account; Claude then sees and does what you can in your apps.</p>",
                 escape(name),
                 escape(&url),
-                escape(label.trim_matches('-')),
+                escape(&label),
                 escape(&url)
             ),
         )
     }
+}
+
+/// The name of the Organization's connector in an assistant (`claude mcp add … <name>`):
+/// its name in lower case, `-` for anything else.
+pub(crate) fn connector_name(org_name: &str) -> String {
+    let label: String = org_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    label.trim_matches('-').to_owned()
 }
 
 // Authorization.

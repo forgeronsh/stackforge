@@ -632,6 +632,7 @@ mod tests {
                         access,
                         name: "Notes".to_owned(),
                         summary: None,
+                        icon: None,
                     },
                 )]
                 .into(),

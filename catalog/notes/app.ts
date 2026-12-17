@@ -7,6 +7,7 @@ export default app({
   id: "forgeron.notes",
   name: "Notes",
   summary: "Write notes, tag them, share them with the team or keep them private.",
+  icon: "assets/icon.svg",
   modules: ["notes"],
   interfaces: ["web", "api", "mcp", "cli"],
   access: {

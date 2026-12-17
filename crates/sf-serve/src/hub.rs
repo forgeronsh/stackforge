@@ -7,6 +7,8 @@
 //!
 //! - `GET /_sf/launcher`: the Organization, the person, the hub's address, and the apps where the
 //!   person holds at least one access level (the hub itself aside).
+//! - `GET /_sf/icons/<app>`: the mark of an app the person may open, from its bundle, so that
+//!   the bar of one app shows the marks of the others without reaching their addresses.
 //! - On the hub only, the person's account: `GET /_sf/account` (profile and open sessions),
 //!   `POST /_sf/account/sessions/<id>/sign-out` and `POST /_sf/account/sign-out-others`. A
 //!   `POST` needs the `x-stackforge-request` header, which a page of another site cannot send
@@ -25,6 +27,9 @@ use crate::sign_in::{Org, SIGN_OUT_PATH};
 pub const HUB_LABEL: &str = "hub";
 pub const LAUNCHER_PATH: &str = "/_sf/launcher";
 pub const ACCOUNT_PATH: &str = "/_sf/account";
+const ICONS_PREFIX: &str = "/_sf/icons/";
+/// The largest icon the front serves.
+const ICON_BYTES: u64 = 256 * 1024;
 const SESSIONS_PREFIX: &str = "/_sf/account/sessions/";
 const SIGN_OUT_SUFFIX: &str = "/sign-out";
 pub const SIGN_OUT_OTHERS_PATH: &str = "/_sf/account/sign-out-others";
@@ -39,6 +44,8 @@ pub struct LauncherApp {
     pub name: String,
     pub summary: Option<String>,
     pub url: String,
+    /// Where the bar reads its mark, on any app's address (`/_sf/icons/<id>`).
+    pub icon: Option<String>,
 }
 
 impl Org {
@@ -58,6 +65,7 @@ impl Org {
             })
             .map(|(label, info)| LauncherApp {
                 url: format!("{}/", self.origin(&label)),
+                icon: info.icon.as_ref().map(|_| format!("{ICONS_PREFIX}{label}")),
                 id: label,
                 name: info.name,
                 summary: info.summary,
@@ -111,7 +119,9 @@ impl Org {
         let apps: Vec<Value> = self
             .launcher_apps(person)
             .into_iter()
-            .map(|a| json!({ "id": a.id, "name": a.name, "summary": a.summary, "url": a.url }))
+            .map(|a| {
+                json!({ "id": a.id, "name": a.name, "summary": a.summary, "url": a.url, "icon": a.icon })
+            })
             .collect();
         json!({
             "organization": { "name": self.name() },
@@ -120,6 +130,10 @@ impl Org {
             "hub": self.hub_url(),
             "account": self.hub_url().map(|hub| format!("{hub}account")),
             "signOut": SIGN_OUT_PATH,
+            "mcp": {
+                "url": format!("{}{}", self.origin(crate::mcp::MCP_LABEL), crate::mcp::MCP_PATH),
+                "name": crate::mcp::connector_name(self.name()),
+            },
             "apps": apps,
         })
     }
@@ -161,7 +175,10 @@ impl Org {
 /// Whether the front answers this path itself.
 #[must_use]
 pub fn is_own_path(path: &str) -> bool {
-    path == LAUNCHER_PATH || path == ACCOUNT_PATH || path.starts_with("/_sf/account/")
+    path == LAUNCHER_PATH
+        || path == ACCOUNT_PATH
+        || path.starts_with("/_sf/account/")
+        || path.starts_with(ICONS_PREFIX)
 }
 
 /// The answer of one of [`is_own_path`]'s paths in `app`; `session` is the request's, if any.
@@ -182,6 +199,11 @@ pub(crate) fn answer(
     let method = request.method();
     if path == LAUNCHER_PATH && (method == Method::GET || method == Method::HEAD) {
         return reply(StatusCode::OK, &org.launcher_json(&info.person, app));
+    }
+    if let Some(label) = path.strip_prefix(ICONS_PREFIX)
+        && (method == Method::GET || method == Method::HEAD)
+    {
+        return icon(org, &info.person, label);
     }
     // The account answers on the hub's address only.
     if app != HUB_LABEL {
@@ -231,6 +253,46 @@ pub(crate) fn answer(
             &json!({ "ok": false, "error": { "code": "ERROR", "message": "Try again in a moment." } }),
         )
     }
+}
+
+/// The mark of an app the person may open; the same 404 for any other.
+fn icon(org: &Org, person: &str, label: &str) -> Response<Body> {
+    let file = org
+        .apps()
+        .remove(label)
+        .and_then(|info| info.icon)
+        .filter(|_| org.opens(person, label));
+    let bytes = file.as_ref().and_then(|file| {
+        let size = std::fs::metadata(file).ok()?.len();
+        (size <= ICON_BYTES).then(|| std::fs::read(file).ok())?
+    });
+    let (Some(file), Some(bytes)) = (file, bytes) else {
+        return not_found();
+    };
+    let kind = match file
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+    {
+        Some(ext) if ext == "svg" => "image/svg+xml",
+        Some(ext) if ext == "png" => "image/png",
+        _ => "image/webp",
+    };
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, kind),
+            (header::CACHE_CONTROL, "private, max-age=3600"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            // An SVG opened on its own runs nothing.
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            ),
+        ],
+        bytes,
+    )
+        .into_response()
 }
 
 fn not_found() -> Response<Body> {

@@ -136,3 +136,7 @@ body {
 .hb-error {
   color: var(--bad);
 }
+
+.hb-assistants {
+  margin-top: 32px;
+}

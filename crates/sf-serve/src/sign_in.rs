@@ -78,6 +78,8 @@ pub struct AppInfo {
     pub name: String,
     /// One sentence for the people who use it (`app.summary`).
     pub summary: Option<String>,
+    /// Its mark: a file of its bundle (`app.icon`).
+    pub icon: Option<std::path::PathBuf>,
 }
 
 impl AppInfo {
@@ -88,6 +90,7 @@ impl AppInfo {
             access: bundle.access.clone(),
             name: bundle.name.clone(),
             summary: bundle.summary.clone(),
+            icon: bundle.icon.clone(),
         }
     }
 }
