@@ -1,7 +1,8 @@
 //! The serve profile: the Forgeron Runtime of a self-hosted server (a VPS, an Organization's own
 //! machine), the same host as `stackforge dev` with several apps. Forgeron Cloud runs apps on
-//! its own platform instead; the conformance suite holds every runtime to the same host-api/1. Each app keeps its own data, host socket, tickets and jobs, always open; its
-//! process starts on the first request (or job), stops once idle and is killed by the watchdog
+//! its own platform instead; the conformance suite holds every runtime to the same host-api/1.
+//!
+//! Each app keeps its own data, host socket, tickets and jobs, always open; its process starts on the first request (or job), stops once idle and is killed by the watchdog
 //! when it stops answering (sf-supervisor's [`Slot`]). The front door routes each request by
 //! its address: `notes.<base domain>` to `notes`.
 //!
