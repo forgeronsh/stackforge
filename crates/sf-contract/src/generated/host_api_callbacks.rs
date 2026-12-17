@@ -15,6 +15,7 @@ pub enum HostCallback {
     #[serde(rename = "schedule.fire")]
     ScheduleFire {
         payload: Schema1,
+        run_id: HostCallbackRunId,
         schedule: ::std::string::String,
         scheduled_at: ::chrono::DateTime<::chrono::offset::Utc>,
         source: HostCallbackSource,
@@ -31,6 +32,63 @@ pub struct HostCallbackMessagesItem {
     pub body: Schema0,
     pub enqueued_at: ::chrono::DateTime<::chrono::offset::Utc>,
     pub id: ::std::string::String,
+}
+#[doc = "`HostCallbackRunId`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostCallbackRunId(::std::string::String);
+impl ::std::ops::Deref for HostCallbackRunId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostCallbackRunId> for ::std::string::String {
+    fn from(value: HostCallbackRunId) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostCallbackRunId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 256usize {
+            return Err("longer than 256 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostCallbackRunId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostCallbackRunId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostCallbackRunId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostCallbackRunId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 #[doc = "`HostCallbackSource`"]
 #[derive(

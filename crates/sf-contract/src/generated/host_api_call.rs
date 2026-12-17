@@ -201,6 +201,10 @@ pub enum HostCallOp {
     ScheduleCancel,
     #[serde(rename = "secret.get")]
     SecretGet,
+    #[serde(rename = "step.get")]
+    StepGet,
+    #[serde(rename = "step.put")]
+    StepPut,
 }
 impl ::std::convert::TryFrom<&str> for HostCallOp {
     type Error = self::error::ConversionError;
@@ -236,6 +240,8 @@ impl ::std::fmt::Display for HostCallOp {
             Self::ScheduleAt => f.write_str("schedule.at"),
             Self::ScheduleCancel => f.write_str("schedule.cancel"),
             Self::SecretGet => f.write_str("secret.get"),
+            Self::StepGet => f.write_str("step.get"),
+            Self::StepPut => f.write_str("step.put"),
         }
     }
 }
@@ -260,6 +266,8 @@ impl ::std::str::FromStr for HostCallOp {
             "schedule.at" => Ok(Self::ScheduleAt),
             "schedule.cancel" => Ok(Self::ScheduleCancel),
             "secret.get" => Ok(Self::SecretGet),
+            "step.get" => Ok(Self::StepGet),
+            "step.put" => Ok(Self::StepPut),
             _ => Err("invalid value".into()),
         }
     }

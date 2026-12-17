@@ -19,3 +19,4 @@ mod tests {
         assert_eq!(version(), "0.0.0");
     }
 }
+pub mod host;

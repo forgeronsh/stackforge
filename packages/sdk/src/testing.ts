@@ -127,6 +127,11 @@ export function testApp(options: TestAppOptions): TestApp {
         kind: "schedule" as const,
         name,
       })),
+      // Jobs and schedules keep their durable steps under a resource of kind "job".
+      ...[...registry.schedules.keys(), ...registry.jobs.keys()].map((name) => ({
+        kind: "job" as const,
+        name,
+      })),
       ...registry.secrets.map((name) => ({ kind: "secret" as const, name })),
     ],
     agreements: options.agreements ?? (registry.app.data ?? []).map((d) => d.domain),

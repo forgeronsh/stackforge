@@ -24,7 +24,9 @@
             "queue.send_batch",
             "schedule.at",
             "schedule.cancel",
-            "secret.get"
+            "secret.get",
+            "step.get",
+            "step.put"
           ]
         },
         "resource": {

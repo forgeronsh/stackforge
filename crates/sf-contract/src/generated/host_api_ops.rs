@@ -44,6 +44,10 @@ pub struct HostOps {
     pub schedule_cancel: HostOpsScheduleCancel,
     #[serde(rename = "secret.get")]
     pub secret_get: HostOpsSecretGet,
+    #[serde(rename = "step.get")]
+    pub step_get: HostOpsStepGet,
+    #[serde(rename = "step.put")]
+    pub step_put: HostOpsStepPut,
 }
 #[doc = "`HostOpsBlobDelete`"]
 #[derive(
@@ -2555,6 +2559,8 @@ pub enum HostOpsHostHelloResultResourcesItemKind {
     Schedule,
     #[serde(rename = "secret")]
     Secret,
+    #[serde(rename = "job")]
+    Job,
 }
 impl ::std::convert::TryFrom<&str> for HostOpsHostHelloResultResourcesItemKind {
     type Error = self::error::ConversionError;
@@ -2579,6 +2585,7 @@ impl ::std::fmt::Display for HostOpsHostHelloResultResourcesItemKind {
             Self::Queue => f.write_str("queue"),
             Self::Schedule => f.write_str("schedule"),
             Self::Secret => f.write_str("secret"),
+            Self::Job => f.write_str("job"),
         }
     }
 }
@@ -2592,6 +2599,7 @@ impl ::std::str::FromStr for HostOpsHostHelloResultResourcesItemKind {
             "queue" => Ok(Self::Queue),
             "schedule" => Ok(Self::Schedule),
             "secret" => Ok(Self::Secret),
+            "job" => Ok(Self::Job),
             _ => Err("invalid value".into()),
         }
     }
@@ -3784,6 +3792,297 @@ pub struct HostOpsSecretGetArgs {}
 pub struct HostOpsSecretGetResult {
     pub value: ::std::string::String,
 }
+#[doc = "`HostOpsStepGet`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsStepGet {
+    pub args: HostOpsStepGetArgs,
+    pub result: HostOpsStepGetResult,
+}
+#[doc = "`HostOpsStepGetArgs`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsStepGetArgs {
+    pub run_id: HostOpsStepGetArgsRunId,
+    pub step: HostOpsStepGetArgsStep,
+}
+#[doc = "`HostOpsStepGetArgsRunId`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsStepGetArgsRunId(::std::string::String);
+impl ::std::ops::Deref for HostOpsStepGetArgsRunId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsStepGetArgsRunId> for ::std::string::String {
+    fn from(value: HostOpsStepGetArgsRunId) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsStepGetArgsRunId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 256usize {
+            return Err("longer than 256 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsStepGetArgsRunId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsStepGetArgsRunId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsStepGetArgsRunId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsStepGetArgsRunId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsStepGetArgsStep`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsStepGetArgsStep(::std::string::String);
+impl ::std::ops::Deref for HostOpsStepGetArgsStep {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsStepGetArgsStep> for ::std::string::String {
+    fn from(value: HostOpsStepGetArgsStep) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsStepGetArgsStep {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsStepGetArgsStep {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsStepGetArgsStep {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsStepGetArgsStep {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsStepGetArgsStep {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsStepGetResult`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsStepGetResult {
+    pub found: bool,
+    pub value: Schema2,
+}
+#[doc = "`HostOpsStepPut`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsStepPut {
+    pub args: HostOpsStepPutArgs,
+    pub result: HostOpsStepPutResult,
+}
+#[doc = "`HostOpsStepPutArgs`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsStepPutArgs {
+    pub run_id: HostOpsStepPutArgsRunId,
+    pub step: HostOpsStepPutArgsStep,
+    pub value: Schema3,
+}
+#[doc = "`HostOpsStepPutArgsRunId`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsStepPutArgsRunId(::std::string::String);
+impl ::std::ops::Deref for HostOpsStepPutArgsRunId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsStepPutArgsRunId> for ::std::string::String {
+    fn from(value: HostOpsStepPutArgsRunId) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsStepPutArgsRunId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 256usize {
+            return Err("longer than 256 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsStepPutArgsRunId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsStepPutArgsRunId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsStepPutArgsRunId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsStepPutArgsRunId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsStepPutArgsStep`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsStepPutArgsStep(::std::string::String);
+impl ::std::ops::Deref for HostOpsStepPutArgsStep {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsStepPutArgsStep> for ::std::string::String {
+    fn from(value: HostOpsStepPutArgsStep) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsStepPutArgsStep {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsStepPutArgsStep {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsStepPutArgsStep {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsStepPutArgsStep {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsStepPutArgsStep {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsStepPutResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsStepPutResult {
+    pub stored: bool,
+}
 #[doc = "`Schema0`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(untagged)]
@@ -3843,6 +4142,68 @@ impl ::std::convert::From<::std::vec::Vec<Schema1>> for Schema1 {
 }
 impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Schema1>> for Schema1 {
     fn from(value: ::std::collections::HashMap<::std::string::String, Schema1>) -> Self {
+        Self::Object(value)
+    }
+}
+#[doc = "`Schema2`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum Schema2 {
+    String(::std::string::String),
+    Number(f64),
+    Boolean(bool),
+    Null,
+    Array(::std::vec::Vec<Schema2>),
+    Object(::std::collections::HashMap<::std::string::String, Schema2>),
+}
+impl ::std::convert::From<f64> for Schema2 {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<bool> for Schema2 {
+    fn from(value: bool) -> Self {
+        Self::Boolean(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<Schema2>> for Schema2 {
+    fn from(value: ::std::vec::Vec<Schema2>) -> Self {
+        Self::Array(value)
+    }
+}
+impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Schema2>> for Schema2 {
+    fn from(value: ::std::collections::HashMap<::std::string::String, Schema2>) -> Self {
+        Self::Object(value)
+    }
+}
+#[doc = "`Schema3`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum Schema3 {
+    String(::std::string::String),
+    Number(f64),
+    Boolean(bool),
+    Null,
+    Array(::std::vec::Vec<Schema3>),
+    Object(::std::collections::HashMap<::std::string::String, Schema3>),
+}
+impl ::std::convert::From<f64> for Schema3 {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<bool> for Schema3 {
+    fn from(value: bool) -> Self {
+        Self::Boolean(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<Schema3>> for Schema3 {
+    fn from(value: ::std::vec::Vec<Schema3>) -> Self {
+        Self::Array(value)
+    }
+}
+impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Schema3>> for Schema3 {
+    fn from(value: ::std::collections::HashMap<::std::string::String, Schema3>) -> Self {
         Self::Object(value)
     }
 }

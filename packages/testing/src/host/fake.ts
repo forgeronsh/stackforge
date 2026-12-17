@@ -46,6 +46,7 @@ export class HostFake {
   readonly #blobs = new Map<string, Map<string, BlobEntry>>();
   readonly #dedup = new Map<string, string>();
   readonly #timers = new Map<string, { id: string; key: string | null }>();
+  readonly #steps = new Map<string, unknown>();
   #counter = 0;
 
   constructor(header: z.input<typeof RecordingHeader>) {
@@ -245,6 +246,23 @@ export class HostFake {
           );
         }
         return { value };
+      }
+      case "step.get": {
+        const slot = `${resource.name}\u0000${a.run_id as string}\u0000${a.step as string}`;
+        return this.#steps.has(slot)
+          ? { found: true, value: this.#steps.get(slot) }
+          : { found: false, value: null };
+      }
+      case "step.put": {
+        if (JSON.stringify(a.value).length > limits.step_value_bytes) {
+          throw new Failure(
+            hostError("too_large", `A step value holds at most ${limits.step_value_bytes} bytes.`),
+          );
+        }
+        const slot = `${resource.name}\u0000${a.run_id as string}\u0000${a.step as string}`;
+        if (this.#steps.has(slot)) return { stored: false };
+        this.#steps.set(slot, a.value);
+        return { stored: true };
       }
       default:
         throw new Failure(hostError("unknown_op", `The op ${op} is not served by this host.`));

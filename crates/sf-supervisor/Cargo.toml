@@ -1,13 +1,15 @@
 [package]
 name = "sf-supervisor"
 version = "0.0.0"
-description = "Runs workerd, one process per app."
+description = "Runs the app's code, one process per app: the project's JavaScript runtime in the Local Runtime."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
+thiserror.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

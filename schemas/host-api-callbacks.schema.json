@@ -84,6 +84,11 @@
                 "null"
               ]
             },
+            "run_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
             "scheduled_at": {
               "type": "string",
               "format": "date-time",
@@ -99,6 +104,7 @@
             "ticket",
             "source",
             "timer_id",
+            "run_id",
             "scheduled_at",
             "payload"
           ],

@@ -10,5 +10,5 @@
       "entry": ["app.ts", "modules/**/*.ts"]
     }
   },
-  "ignore": ["fixtures/**", "packages/build/fixtures/**", "crates/*/tests/fixtures/**"]
+  "ignore": ["fixtures/**", "packages/build/fixtures/**", "crates/**"]
 }

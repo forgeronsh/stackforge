@@ -1,0 +1,256 @@
+//! The form of a call: the first two checks of the contract (op known, call well formed). The
+//! arguments are read by the types generated from the contract's JSON Schema (sf-contract), so
+//! that the Rust host refuses exactly what the schema refuses; the rules a Rust type cannot hold
+//! (array lengths, number ranges, one of two fields) are checked here.
+
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
+use sf_contract::host_api_ops as ops;
+use sf_core::host::{self, ErrorKind, HostError, ResourceKind, limits};
+
+/// A call that passed its form.
+#[derive(Debug, Clone)]
+pub struct Call {
+    pub op: String,
+    /// `None` for `host.hello`.
+    pub kind: Option<ResourceKind>,
+    pub resource: Option<String>,
+    pub args: Value,
+    pub request_id: Option<String>,
+    pub ticket: Option<String>,
+}
+
+/// Reads a call, or the refusal the contract asks for.
+///
+/// # Errors
+/// `unknown_op` or `malformed_call`.
+pub fn parse(raw: &Value) -> Result<Call, HostError> {
+    let op = raw
+        .get("op")
+        .and_then(Value::as_str)
+        .filter(|op| host::op_kind(op).is_some())
+        .ok_or_else(|| HostError::new(ErrorKind::UnknownOp, "The op is not part of host-api/1."))?;
+    let kind = host::op_kind(op).flatten();
+    let malformed = |at: &str| {
+        HostError::new(
+            ErrorKind::MalformedCall,
+            format!("Invalid call to {op} at {at}."),
+        )
+    };
+    let object = raw.as_object().ok_or_else(|| malformed("call"))?;
+    if object
+        .keys()
+        .any(|k| !matches!(k.as_str(), "op" | "resource" | "args" | "ctx"))
+    {
+        return Err(malformed("call"));
+    }
+    let resource = match object.get("resource") {
+        Some(Value::Null) if kind.is_none() => None,
+        Some(Value::String(name))
+            if kind == Some(ResourceKind::Secret) && host::is_secret_name(name) =>
+        {
+            Some(name.clone())
+        }
+        Some(Value::String(name))
+            if kind.is_some_and(|k| k != ResourceKind::Secret) && host::is_resource_name(name) =>
+        {
+            Some(name.clone())
+        }
+        _ => return Err(malformed("resource")),
+    };
+    let args = object.get("args").cloned().unwrap_or(Value::Null);
+    check_args(op, &args).map_err(|()| malformed("args"))?;
+    let (request_id, ticket) = match object.get("ctx") {
+        None => (None, None),
+        Some(Value::Object(ctx)) => read_ctx(ctx).ok_or_else(|| malformed("ctx"))?,
+        Some(_) => return Err(malformed("ctx")),
+    };
+    Ok(Call {
+        op: op.to_owned(),
+        kind,
+        resource,
+        args,
+        request_id,
+        ticket,
+    })
+}
+
+fn read_ctx(ctx: &Map<String, Value>) -> Option<(Option<String>, Option<String>)> {
+    if ctx.keys().any(|k| k != "request_id" && k != "ticket") {
+        return None;
+    }
+    let request_id = ctx.get("request_id")?.as_str()?;
+    if request_id.is_empty() || request_id.chars().count() > 128 {
+        return None;
+    }
+    let ticket = match ctx.get("ticket") {
+        None => None,
+        Some(Value::String(t)) if !t.is_empty() && t.chars().count() <= 4096 => Some(t.clone()),
+        Some(_) => return None,
+    };
+    Some((Some(request_id.to_owned()), ticket))
+}
+
+fn typed<T: DeserializeOwned>(args: &Value) -> Result<(), ()> {
+    serde_json::from_value::<T>(args.clone())
+        .map(drop)
+        .map_err(drop)
+}
+
+fn int(args: &Value, key: &str) -> Option<i64> {
+    args.get(key).and_then(Value::as_i64)
+}
+
+fn len(args: &Value, key: &str) -> usize {
+    args.get(key).and_then(Value::as_array).map_or(0, Vec::len)
+}
+
+fn within(value: Option<i64>, min: i64, max: i64) -> bool {
+    value.is_none_or(|v| (min..=max).contains(&v))
+}
+
+fn ok(rule: bool) -> Result<(), ()> {
+    if rule { Ok(()) } else { Err(()) }
+}
+
+fn statement(args: &Value) -> Result<(), ()> {
+    ok(len(args, "params") <= limits::SQL_PARAMS)
+}
+
+fn message(args: &Value) -> Result<(), ()> {
+    ok(within(
+        int(args, "delay_seconds"),
+        0,
+        limits::QUEUE_DELAY_SECONDS,
+    ))
+}
+
+fn list(args: &Value) -> Result<(), ()> {
+    // A number that is not an integer is refused by the generated type.
+    ok(within(int(args, "limit"), 1, 1000))
+}
+
+fn check_args(op: &str, args: &Value) -> Result<(), ()> {
+    match op {
+        "host.hello" => typed::<ops::HostOpsHostHelloArgs>(args),
+        "database.query" => {
+            typed::<ops::HostOpsDatabaseQueryArgs>(args)?;
+            statement(args)
+        }
+        "database.batch" => {
+            typed::<ops::HostOpsDatabaseBatchArgs>(args)?;
+            let statements = args.get("statements").and_then(Value::as_array).ok_or(())?;
+            ok((1..=limits::BATCH_STATEMENTS).contains(&statements.len()))?;
+            statements.iter().try_for_each(statement)
+        }
+        "kv.get" => typed::<ops::HostOpsKvGetArgs>(args),
+        "kv.put" => {
+            typed::<ops::HostOpsKvPutArgs>(args)?;
+            ok(within(int(args, "ttl_seconds"), 60, i64::MAX))?;
+            ok(!(args.get("ttl_seconds").is_some() && args.get("expires_at").is_some()))
+        }
+        "kv.delete" => typed::<ops::HostOpsKvDeleteArgs>(args),
+        "kv.list" => {
+            typed::<ops::HostOpsKvListArgs>(args)?;
+            list(args)
+        }
+        "blob.head" => typed::<ops::HostOpsBlobHeadArgs>(args),
+        "blob.get" => {
+            typed::<ops::HostOpsBlobGetArgs>(args)?;
+            match args.get("range") {
+                None => Ok(()),
+                Some(range) => ok(within(int(range, "offset"), 0, i64::MAX)
+                    && within(int(range, "length"), 1, i64::MAX)),
+            }
+        }
+        "blob.put" => typed::<ops::HostOpsBlobPutArgs>(args),
+        "blob.delete" => {
+            typed::<ops::HostOpsBlobDeleteArgs>(args)?;
+            ok((1..=1000).contains(&len(args, "keys")))
+        }
+        "blob.list" => {
+            typed::<ops::HostOpsBlobListArgs>(args)?;
+            list(args)
+        }
+        "queue.send" => {
+            typed::<ops::HostOpsQueueSendArgs>(args)?;
+            message(args)
+        }
+        "queue.send_batch" => {
+            typed::<ops::HostOpsQueueSendBatchArgs>(args)?;
+            let messages = args.get("messages").and_then(Value::as_array).ok_or(())?;
+            ok((1..=limits::QUEUE_BATCH).contains(&messages.len()))?;
+            messages.iter().try_for_each(message)
+        }
+        "schedule.at" => typed::<ops::HostOpsScheduleAtArgs>(args),
+        "schedule.cancel" => typed::<ops::HostOpsScheduleCancelArgs>(args),
+        "secret.get" => typed::<ops::HostOpsSecretGetArgs>(args),
+        "step.get" => typed::<ops::HostOpsStepGetArgs>(args),
+        "step.put" => {
+            typed::<ops::HostOpsStepPutArgs>(args)?;
+            ok(args.get("value").is_some())
+        }
+        _ => Err(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn kind(raw: Value) -> Option<ErrorKind> {
+        parse(&raw).err().map(|e| e.kind)
+    }
+
+    #[test]
+    fn refuses_what_the_schema_refuses() {
+        assert_eq!(
+            kind(json!({"op":"database.drop","resource":"main","args":{}})),
+            Some(ErrorKind::UnknownOp)
+        );
+        assert_eq!(
+            kind(json!({"op":"database.query","resource":"main","args":{"sql":""}})),
+            Some(ErrorKind::MalformedCall)
+        );
+        assert_eq!(
+            kind(json!({"op":"kv.put","resource":"c","args":{"key":"a","value":"b","x":1}})),
+            Some(ErrorKind::MalformedCall)
+        );
+        assert_eq!(
+            kind(
+                json!({"op":"kv.put","resource":"c","args":{"key":"a","value":"b","ttl_seconds":30}})
+            ),
+            Some(ErrorKind::MalformedCall)
+        );
+        assert_eq!(
+            kind(json!({"op":"host.hello","resource":"x","args":{}})),
+            Some(ErrorKind::MalformedCall)
+        );
+        assert_eq!(
+            kind(json!({"op":"secret.get","resource":"main","args":{}})),
+            Some(ErrorKind::MalformedCall)
+        );
+        assert_eq!(
+            kind(json!({"op":"kv.get","resource":"c","args":{"key":"a"},"ctx":{}})),
+            Some(ErrorKind::MalformedCall)
+        );
+        assert_eq!(
+            kind(json!({"op":"step.put","resource":"j","args":{"run_id":"r","step":"s"}})),
+            Some(ErrorKind::MalformedCall)
+        );
+        assert_eq!(
+            kind(json!({"op":"kv.list","resource":"c","args":{"limit":0}})),
+            Some(ErrorKind::MalformedCall)
+        );
+    }
+
+    #[test]
+    fn reads_a_good_call() {
+        let call = parse(&json!({"op":"kv.get","resource":"cache","args":{"key":"a"},"ctx":{"request_id":"r1","ticket":"t"}})).unwrap();
+        assert_eq!(call.kind, Some(ResourceKind::Kv));
+        assert_eq!(call.ticket.as_deref(), Some("t"));
+        assert!(parse(&json!({"op":"step.put","resource":"j","args":{"run_id":"r","step":"s","value":null}})).is_ok());
+    }
+}

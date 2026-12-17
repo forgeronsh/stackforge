@@ -16,6 +16,8 @@ function serve() {
       { kind: "database", name: "main", migrations: tableSql(crmModule.deals) },
       { kind: "schedule", name: "remind-stale" },
       { kind: "schedule", name: "deal-follow-up" },
+      { kind: "job", name: "remind-stale" },
+      { kind: "job", name: "deal-follow-up" },
     ],
     tickets: { t_ada: { kind: "user", id: "ada" }, t_job: { kind: "job", id: "remind-stale" } },
   });

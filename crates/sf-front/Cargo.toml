@@ -1,13 +1,23 @@
 [package]
 name = "sf-front"
 version = "0.0.0"
-description = "HTTP, WebSocket and TLS in front of the apps."
+description = "The front door of the apps: static assets, tickets, forwarding to the app's socket."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
+axum.workspace = true
+bytes.workspace = true
+getrandom.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+serde_json.workspace = true
+sf-core.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true
