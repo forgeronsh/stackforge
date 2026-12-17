@@ -230,4 +230,23 @@ describe("host ticket sft1", () => {
       issueTicket({ ...(user as object), exp: 1797498000 + 3600 } as never, key),
     ).rejects.toThrow(/at most 900 s/);
   });
+
+  it("reads the ticket the Rust host issues (crates/sf-host/src/tickets.rs)", async () => {
+    const key = await importTicketKey(Uint8Array.from({ length: 32 }, (_, i) => i));
+    const fromRust =
+      "sft1.eyJhY3RvciI6eyJraW5kIjoiam9iIiwibmFtZSI6Im5pZ2h0bHktc3luYyIsInJ1biI6Im5pZ2h0bHktc3luY0AyMDI2LTEyLTE3VDAyOjAwOjAwWiJ9LCJhcHAiOiJtb3JlYXUuY3JtIiwiZXhwIjoxNzk3NTAxNjAwLCJob3N0IjoiaW5zdC1tb3JlYXUtMSIsImlhdCI6MTc5NzQ5ODAwMCwicmlkIjoicnVuX25pZ2h0bHkiLCJ2IjoxfQ.MLgMDg4Rbe7L1Yh4kWBhK_kyDMtNMd2l-EZLc659uPk";
+    const result = await verifyTicket(fromRust, key, { app: "moreau.crm", now: 1797498060 });
+    expect(result).toEqual({
+      ok: true,
+      claims: {
+        v: 1,
+        host: "inst-moreau-1",
+        app: "moreau.crm",
+        rid: "run_nightly",
+        actor: { kind: "job", name: "nightly-sync", run: "nightly-sync@2026-12-17T02:00:00Z" },
+        iat: 1797498000,
+        exp: 1797501600,
+      },
+    });
+  });
 });

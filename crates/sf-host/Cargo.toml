@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 base64.workspace = true
 getrandom.workspace = true
+hmac.workspace = true
 jiff.workspace = true
 md-5.workspace = true
 rusqlite.workspace = true
