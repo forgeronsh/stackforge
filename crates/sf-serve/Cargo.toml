@@ -1,0 +1,13 @@
+[package]
+name = "sf-serve"
+version = "0.0.0"
+description = "Assembles the host: dev and serve profiles."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

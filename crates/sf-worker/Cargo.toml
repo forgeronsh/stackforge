@@ -1,0 +1,13 @@
+[package]
+name = "sf-worker"
+version = "0.0.0"
+description = "Starts the TypeScript build worker and talks to it in JSON lines."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

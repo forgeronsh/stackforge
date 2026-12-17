@@ -21,7 +21,7 @@ Run `./scripts/check` before every commit: the CI runs the same script, and the 
 ## TypeScript
 
 - Bun is the package manager and runs the scripts; moon runs the tasks of each project (`moon.yml`). Versions are pinned in `.prototools` and the root `package.json`, exactly, with no `^` or `~`.
-- `packages/*` are libraries, never compiled: `exports` points at `src/*.ts`.
+- `packages/*` are libraries, never compiled, named `@stackforge/<folder>`: `exports` points at `src/*.ts`. `packages/contracts` is the source of every contract (Zod): the JSON Schemas and the Rust types of `sf-contract` are generated from it.
 - A new package: a `package.json` (`"private": true`, `workspace:*` for the packages it imports), a `moon.yml`, a `tsconfig.json` that extends `@stackforge/tsconfig/base.json`.
 - A package imports only what its `package.json` declares (Bun's isolated install enforces it). Import rules are in `.dependency-cruiser.cjs`.
 - Tests sit next to the code: `src/**/*.test.ts`, run by vitest.
@@ -31,6 +31,6 @@ Run `./scripts/check` before every commit: the CI runs the same script, and the 
 
 - A Cargo workspace: one crate per folder of `crates/`, the toolchain pinned in `rust-toolchain.toml` (rustup reads it), dependencies pinned exactly (`=1.2.3`) in `[workspace.dependencies]`.
 - No `unsafe`, `unwrap`, `expect`, `panic` or indexing in library code: the workspace lints say so (tests are allowed them in `clippy.toml`). `#[expect(lint, reason = "...")]`, never `#[allow]`.
-- `crates/core` holds the domain and does no I/O; `crates/cli` is the binary. One crate depends on another through `[workspace.dependencies]` (`path`).
+- A crate's folder is its package name: `crates/sf-<role>` (`sf-core` the domain, no I/O; `sf-cli` the binary `stackforge`, no logic of its own). One crate depends on another through `[workspace.dependencies]` (`path`). Crates are not published (`publish = false`).
 - Libraries use thiserror, binaries anyhow.
 - `cargo fmt` what you touched; `scripts/lint` runs `cargo fmt --check` and `cargo clippy -- -D warnings`, and `cargo deny check` (licences, sources) when cargo-deny is installed.

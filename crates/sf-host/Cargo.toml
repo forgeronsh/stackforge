@@ -1,0 +1,13 @@
+[package]
+name = "sf-host"
+version = "0.0.0"
+description = "Data contracts of the host: database, kv, blob, secret."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
