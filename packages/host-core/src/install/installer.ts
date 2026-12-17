@@ -39,6 +39,8 @@ export interface Release {
   migrations: Migration[];
   permissions: Record<string, unknown>;
   bridges: unknown;
+  /** The manifest's `access` (levels, profiles): what the Organization Host grants from. */
+  access: unknown;
   resources: DeclaredResource[];
   crons: CronJob[];
   receivedAt: string;
@@ -254,6 +256,7 @@ export class Installer {
       migrations: p.migrations,
       permissions: p.permissions,
       bridges: p.bridges,
+      access: p.manifest.access ?? null,
       resources: p.resources,
       crons: p.crons,
       receivedAt: now,

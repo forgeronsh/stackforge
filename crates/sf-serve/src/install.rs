@@ -39,6 +39,7 @@ use crate::app;
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::manifest::AppBundle;
 use crate::serve::{AppConfig, IntegrityWatch, ServeEvent};
+use crate::sign_in::{AppGate, Org};
 
 fn now() -> chrono::DateTime<chrono::Utc> {
     chrono::DateTime::from(std::time::SystemTime::now())
@@ -70,6 +71,7 @@ pub(crate) struct LiveApp {
     slot_policy: SlotPolicy,
     tickets: Arc<SignedTickets>,
     integrity: IntegrityWatch,
+    org: Option<Arc<Org>>,
     sink: Sink,
     stopped: Arc<dyn Fn(ServeEvent) + Send + Sync>,
     slot: RwLock<Option<Arc<Slot>>>,
@@ -133,7 +135,15 @@ impl LiveApp {
             }
             outer(event);
         });
-        let mut setup = bundle.setup(&self.secrets, sf_host::People::Local);
+        let people = self.org.as_ref().map_or(sf_host::People::Local, |org| {
+            let org = Arc::clone(org);
+            sf_host::People::Live(Arc::new(move || org.directory()))
+        });
+        if let Some(org) = &self.org {
+            org.register_app(&self.name, bundle.access.clone())
+                .map_err(|e| e.to_string())?;
+        }
+        let mut setup = bundle.setup(&self.secrets, people);
         setup.integrity = self.integrity.current();
         let opened = app::open_host(setup, &data, &self.host_socket, &self.tickets, &sink)
             .map_err(|e| e.to_string())?;
@@ -260,6 +270,9 @@ pub(crate) struct Boot<'a> {
     pub slot_policy: &'a SlotPolicy,
     pub integrity: &'a IntegrityWatch,
     pub sink: &'a Arc<dyn Fn(ServeEvent) + Send + Sync>,
+    /// The members, when they sign in: the front checks their session, the host reads the
+    /// directory.
+    pub org: Option<&'a Arc<Org>>,
 }
 
 /// Opens the app's installer and starts its live version, if any; the app's front door either
@@ -304,6 +317,7 @@ pub(crate) fn boot(b: &Boot<'_>) -> Result<(Arc<LiveApp>, Arc<Front>), DevError>
         slot_policy: b.slot_policy.clone(),
         tickets,
         integrity: b.integrity.clone(),
+        org: b.org.cloned(),
         sink: Arc::clone(&sink),
         stopped: Arc::clone(b.sink),
         slot: RwLock::new(None),
@@ -324,6 +338,12 @@ pub(crate) fn boot(b: &Boot<'_>) -> Result<(Arc<LiveApp>, Arc<Front>), DevError>
         assets: Some(live.live_dir().join("assets")),
         actor: Actor::None,
         actor_header: None,
+        gate: b.org.map(|org| {
+            Arc::new(AppGate {
+                app: b.spec.name.clone(),
+                org: Arc::clone(org),
+            }) as Arc<dyn sf_front::Gate>
+        }),
         tickets: Arc::clone(&live.tickets) as Arc<dyn sf_core::host::TicketIssuer>,
         on_served: Box::new(move |s| {
             served_sink(DevEvent::Served {

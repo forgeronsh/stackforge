@@ -9,8 +9,10 @@
  */
 import {
   LABEL,
+  NO_STORE,
   ORG_COOKIE,
   cookie,
+  html,
   json,
   redirect,
   safeReturn,
@@ -22,12 +24,13 @@ import { SIGN_IN_CODE, type OrgHostObject } from "./org.ts";
 import {
   codePage,
   continueUrl,
+  inviteGonePage,
+  invitePage,
   offerPasskeyPage,
   signedInPage,
   signedOutPage,
   signInPage,
   type Continue,
-  type Rendered,
 } from "./sign-in-page.ts";
 
 /** What the sign-in needs of the front door. */
@@ -40,31 +43,6 @@ export interface SignInDoor {
 }
 
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}$/;
-
-const NO_STORE = { "cache-control": "no-store" };
-
-function html({ status, html: body }: Rendered, nonce: string, headers: HeadersInit = {}) {
-  return new Response(body, {
-    status,
-    headers: {
-      ...NO_STORE,
-      "content-type": "text/html; charset=utf-8",
-      "content-security-policy": [
-        "default-src 'none'",
-        `script-src 'nonce-${nonce}'`,
-        `style-src 'nonce-${nonce}'`,
-        "connect-src 'self'",
-        "form-action 'self'",
-        "frame-ancestors 'none'",
-        "base-uri 'none'",
-      ].join("; "),
-      "x-frame-options": "DENY",
-      "x-content-type-options": "nosniff",
-      "referrer-policy": "no-referrer",
-      ...headers,
-    },
-  });
-}
 
 const orgCookie = (token: string, expires: number) =>
   `${ORG_COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${Math.max(
@@ -102,6 +80,12 @@ export async function signIn(
 
   if (request.method === "GET" || request.method === "HEAD") {
     if (path === "/signed-out") return html(signedOutPage(nonce), nonce);
+    if (path === "/invite") {
+      const invited = url.searchParams.get("token") ?? "";
+      const found = invited === "" ? null : await host.invitation(invited);
+      if (found === null) return html(inviteGonePage(nonce), nonce);
+      return html(invitePage(org, { email: found.email, token: invited }, nonce), nonce);
+    }
     if (path !== "/") return json(404, "NOT_FOUND", "Nothing here.");
     const go = continueOf(url.searchParams.get("app"), url.searchParams.get("return"));
     const who = token === undefined ? null : await host.whoIs(token);
@@ -135,7 +119,7 @@ export async function signIn(
           to: code.to,
           subject: `${code.code} is your sign-in code`,
           text: [
-            `Hello ${code.name},`,
+            code.name === "" ? "Hello," : `Hello ${code.name},`,
             "",
             `Your code to sign in to ${org}: ${code.code}`,
             "",
@@ -157,6 +141,20 @@ export async function signIn(
       if (who !== null && who.passkeys === 0)
         return html(offerPasskeyPage(who.name, go, nonce), nonce, set);
       return redirect(continueUrl(go), { ...NO_STORE, ...set }, 303);
+    }
+    case "/invite": {
+      // Holding the token proves the mailbox: it was only ever sent to the invited address.
+      const form = await request.formData();
+      const invited = text(form.get("token"));
+      const found = await host.invitation(invited);
+      const name = text(form.get("name")).trim().slice(0, 100);
+      if (found === null) return html(inviteGonePage(nonce), nonce);
+      if (name === "")
+        return html(invitePage(org, { email: found.email, token: invited }, nonce), nonce);
+      const opened = await host.acceptInvitation(invited, found.email, name);
+      if (!opened.ok) return html(inviteGonePage(nonce), nonce);
+      const set = { "set-cookie": orgCookie(opened.token, opened.expires) };
+      return html(offerPasskeyPage(name, { app: null, return: "/" }, nonce), nonce, set);
     }
     case "/passkey/sign-in/options":
       return Response.json(

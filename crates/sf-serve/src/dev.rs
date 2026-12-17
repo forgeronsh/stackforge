@@ -321,6 +321,7 @@ impl Runtime {
             // Always the folder, even before a first page: a rebuild may add it.
             assets: Some(config.bundle_dir.join("assets")),
             actor,
+            gate: None,
             actor_header: Some({
                 let header = Arc::clone(&actor_header);
                 Box::new(move || {
