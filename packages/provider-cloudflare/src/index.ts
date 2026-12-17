@@ -31,3 +31,12 @@ export {
   type Issued,
 } from "./accounts.ts";
 export { BACKUP_DAYS, r2BackupStore, type BackupStore } from "./backup.ts";
+export { SIGNED_CALL } from "./account.ts";
+export {
+  ControlObject,
+  RESERVED_HANDLES,
+  type ControlBindings,
+  type CreateRefusal,
+  type Created,
+  type Organization,
+} from "./control.ts";

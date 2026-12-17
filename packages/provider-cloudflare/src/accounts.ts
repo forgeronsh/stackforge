@@ -112,6 +112,9 @@ export const deviceMessage = {
   token: (deviceCode: string) => `stackforge-device-token\n${deviceCode}`,
   renew: (device: string, at: string) => `stackforge-identity-renew\n${device}\n${at}`,
   revoke: (device: string, at: string) => `stackforge-device-revoke\n${device}\n${at}`,
+  /** Any other call of the CLI: its method, path and body (SHA-256, hex) bound to the device. */
+  call: (method: string, path: string, bodySha256: string, device: string, at: string) =>
+    `stackforge-call\n${method} ${path}\n${bodySha256}\n${device}\n${at}`,
 };
 
 async function verifyDevice(publicKey: string, message: string, signature: string) {
@@ -558,6 +561,33 @@ export class AccountsObject extends DurableObject<AccountBindings> {
     if (!checked.ok && checked.reason !== "idle") return checked;
     this.ctx.storage.sql.exec("UPDATE device SET revoked = ? WHERE id = ?", nowSeconds(), device);
     return { ok: true };
+  }
+
+  /**
+   * The account a CLI call comes from: the device signed the call's method, path and body at
+   * `at`, and is neither revoked nor idle.
+   */
+  async authorizeCall(call: {
+    device: string;
+    at: string;
+    signature: string;
+    method: string;
+    path: string;
+    bodySha256: string;
+  }): Promise<
+    { ok: true; account: string; handle: string } | { ok: false; reason: DeviceRefusal }
+  > {
+    const { device, at, signature } = call;
+    const message = deviceMessage.call(call.method, call.path, call.bodySha256, device, at);
+    const checked = await this.#signedByDevice(device, at, signature, message);
+    if (!checked.ok) return checked;
+    this.ctx.storage.sql.exec("UPDATE device SET used = ? WHERE id = ?", nowSeconds(), device);
+    const row = this.#rows(
+      "SELECT a.id, a.handle FROM device d JOIN account a ON a.id = d.account WHERE d.id = ?",
+      device,
+    )[0];
+    if (!row) return { ok: false, reason: "invalid_grant" };
+    return { ok: true, account: String(row[0]), handle: String(row[1]) };
   }
 
   /** An account revokes one of its devices from the browser. */

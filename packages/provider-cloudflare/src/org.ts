@@ -275,6 +275,12 @@ const takenAt = (key: string) =>
 export class OrgHostObject extends DurableObject<OrgBindings> {
   constructor(ctx: DurableObjectState, env: OrgBindings) {
     super(ctx, env);
+    this.#init();
+  }
+
+  /** The tables and built-in teams of a new Organization. */
+  #init(): void {
+    const { ctx } = this;
     for (const statement of SCHEMA) ctx.storage.sql.exec(statement);
     for (const team of BUILT_IN_TEAMS) {
       ctx.storage.sql.exec(
@@ -913,8 +919,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       }
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
-      // An address that still reaches this object finds an empty Organization, not an error.
-      for (const statement of SCHEMA) this.ctx.storage.sql.exec(statement);
+      // An address that still reaches this object finds a new, empty Organization.
+      this.#init();
     });
   }
 

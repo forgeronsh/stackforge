@@ -19,6 +19,7 @@ import {
 
 import type { PlatformMail } from "../src/http.ts";
 import type { AccountsObject } from "../src/accounts.ts";
+import type { ControlObject } from "../src/control.ts";
 import type { ResolvedPerson } from "../src/org.ts";
 
 /** The mails the platform sent, for the tests to read (`/__test/mail`). */
@@ -30,6 +31,7 @@ export { DatabaseObject, HostCapability } from "../src/hosts.ts";
 import { OrgHostObject as BaseOrgHost } from "../src/org.ts";
 import type { BackupStore } from "../src/backup.ts";
 export { AccountsObject } from "../src/accounts.ts";
+export { ControlObject } from "../src/control.ts";
 
 interface Env extends HostBindings {
   /** Only where a test takes backups: the bucket, and the secret they are sealed under. */
@@ -38,6 +40,8 @@ interface Env extends HostBindings {
   SF_ORG_HOST: DurableObjectNamespace<OrgHostObject>;
   /** Only where a test runs the developer accounts. */
   SF_ACCOUNTS?: DurableObjectNamespace<AccountsObject>;
+  /** Only where a test runs the control plane (with `SF_TRUST_ROOT`). */
+  SF_CONTROL?: DurableObjectNamespace<ControlObject>;
   APP: string;
   LOADER: Parameters<typeof loadedCode>[0];
 }
@@ -74,6 +78,9 @@ export class OrgHostObject extends BaseOrgHost {
   }
 }
 
+const controlOf = (ns: Env["SF_CONTROL"]) =>
+  ns === undefined ? {} : { control: () => ns.get(ns.idFromName("control")) };
+
 export class AppHostObject extends BaseAppHost {
   protected override appCode(): AppCode {
     return codeOf(this.env as Env);
@@ -93,6 +100,7 @@ export default {
         domain: "forgeron.test",
         orgHost: (org) => env.SF_ORG_HOST.get(env.SF_ORG_HOST.idFromName(org)),
         ...accountsOf(env.SF_ACCOUNTS),
+        ...controlOf(env.SF_CONTROL),
         appHost: (name) => env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(name)),
         // Every version runs the bundled test app; the digest says which one the Org Host chose.
         code: (_org, _app, digest) => {

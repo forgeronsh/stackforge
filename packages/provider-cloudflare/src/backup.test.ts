@@ -149,7 +149,10 @@ describe("backups of an Organization", () => {
 
     await org("destroy");
     expect(await org("people")).toEqual([]);
-    expect(await org("teams")).toEqual([]);
+    expect(((await org("teams")) as { id: string }[]).map((t) => t.id).sort()).toEqual([
+      "admin",
+      "developer",
+    ]);
     expect(await (await worker.fetch(`/__test/bucket?key=${key}`)).json()).toBeNull();
     const left = (await appHost("exportData")) as { host: { rows: Record<string, unknown> } };
     expect(

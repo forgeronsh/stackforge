@@ -11,6 +11,7 @@ import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
 import {
   APP_COOKIE,
   LABEL,
+  NO_STORE,
   SIGN_IN,
   cookie,
   json,
@@ -19,11 +20,17 @@ import {
   sameOrigin,
 } from "./http.ts";
 import { ACCOUNT, accountService, type AccountDoor } from "./account.ts";
+import type { ControlObject } from "./control.ts";
 import { signIn, type SignInDoor } from "./sign-in.ts";
 
 export { APP_COOKIE, ORG_COOKIE, type PlatformMail } from "./http.ts";
 
-export interface Door extends SignInDoor, Partial<AccountDoor> {
+/** The label of an Organization's hub: `hub.<org>.<domain>`. */
+const HUB = "hub";
+
+export interface Door extends SignInDoor, Partial<Omit<AccountDoor, "mail">> {
+  /** The control plane: where present, an Organization it does not list answers 404. */
+  control?(): DurableObjectStub<ControlObject>;
   appHost(name: string): DurableObjectStub<AppHostObject>;
   /** The code of an installed app: the bundle `digest` names, `null` before any install. */
   code(org: string, app: string, digest: string | null): AppCode | Promise<AppCode>;
@@ -57,12 +64,22 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
   const hostname = url.hostname.toLowerCase();
   // The developer accounts of Forgeron Cloud, outside every Organization.
   if (hostname === `${ACCOUNT}.${door.domain}` && door.accounts)
-    return accountService(request, url, { accounts: door.accounts });
+    return accountService(request, url, {
+      accounts: door.accounts,
+      ...(door.control ? { control: door.control } : {}),
+      mail: door.mail,
+    });
   const address = addressOf(hostname, door.domain);
   if (!address) return json(404, "NOT_FOUND", "Nothing is served at this address.");
+  // An Organization answers only while the control plane lists it: deleted, it is gone.
+  if (door.control && !(await door.control().exists(address.org)))
+    return json(404, "NOT_FOUND", "No such Organization.");
   const org = door.orgHost(address.org);
 
   if (address.label === SIGN_IN) return signIn(request, url, door, address.org);
+  // The hub (P2-15 builds it): until then, the sign-in address, where a person sees who they are.
+  if (address.label === HUB)
+    return redirect(`https://${SIGN_IN}.${address.org}.${door.domain}/`, NO_STORE);
   const installed = await org.appAt(address.label);
   if (!installed) return json(404, "NOT_FOUND", "No such app in this Organization.");
 

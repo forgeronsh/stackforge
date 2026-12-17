@@ -5,6 +5,7 @@
  */
 import type { AssertionResponse, RegistrationResponse } from "./passkey.ts";
 import type { AccountsObject } from "./accounts.ts";
+import type { ControlObject } from "./control.ts";
 import {
   accountPage,
   deviceCodePage,
@@ -12,7 +13,17 @@ import {
   deviceDonePage,
   welcomePage,
 } from "./account-page.ts";
-import { NO_STORE, cookie, html, json, redirect, safeReturn, sameOrigin } from "./http.ts";
+import {
+  NO_STORE,
+  SIGN_IN,
+  cookie,
+  html,
+  json,
+  redirect,
+  safeReturn,
+  sameOrigin,
+  type PlatformMail,
+} from "./http.ts";
 
 export const ACCOUNT = "account";
 /** The browser session of the account address. */
@@ -20,6 +31,79 @@ const ACCOUNT_COOKIE = "__Host-sf_account";
 
 export interface AccountDoor {
   accounts(): DurableObjectStub<AccountsObject>;
+  /** The control plane, where Organizations are created: absent, `/v1/organizations/*` is 404. */
+  control?(): DurableObjectStub<ControlObject>;
+  /** Sends a mail of the platform for an Organization (its first admin's invitation). */
+  mail?(org: string, message: PlatformMail): Promise<void>;
+}
+
+/** The headers of a CLI call signed by its device (see `deviceMessage.call`). */
+export const SIGNED_CALL = {
+  device: "x-stackforge-device",
+  at: "x-stackforge-at",
+  signature: "x-stackforge-signature",
+};
+
+const hex = (bytes: ArrayBuffer) =>
+  Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+
+/** The Organizations of the signed-in developer: create, list, delete. */
+async function organizations(
+  request: Request,
+  url: URL,
+  door: AccountDoor,
+  control: DurableObjectStub<ControlObject>,
+): Promise<Response> {
+  const raw = await request.text();
+  const signed = await door.accounts().authorizeCall({
+    device: request.headers.get(SIGNED_CALL.device) ?? "",
+    at: request.headers.get(SIGNED_CALL.at) ?? "",
+    signature: request.headers.get(SIGNED_CALL.signature) ?? "",
+    method: request.method,
+    path: url.pathname,
+    bodySha256: hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw))),
+  });
+  if (!signed.ok) return Response.json(signed, { status: 401, headers: NO_STORE });
+  let body: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(raw || "{}");
+    if (typeof parsed === "object" && parsed !== null) body = parsed as Record<string, unknown>;
+  } catch {
+    return json(400, "BAD_REQUEST", "The body is not JSON.");
+  }
+  switch (url.pathname) {
+    case "/v1/organizations/create": {
+      const created = await control.create({
+        handle: text(body.handle),
+        name: text(body.name),
+        owner: signed.account,
+        adminEmail: text(body.adminEmail),
+      });
+      if (!created.ok) return answer(created);
+      const { handle } = created.organization;
+      const domain = url.hostname.slice(`${ACCOUNT}.`.length);
+      const link = `https://${SIGN_IN}.${handle}.${domain}/invite?token=${created.invitation.token}`;
+      await door.mail?.(handle, {
+        to: created.invitation.email,
+        subject: `You are invited to ${created.organization.name}`,
+        text: `@${signed.handle} created ${created.organization.name} on Forgeron Cloud and invited you as its admin.\n\nJoin within 7 days: ${link}\n`,
+      });
+      return answer({
+        ok: true,
+        organization: created.organization,
+        hub: `https://hub.${handle}.${domain}/`,
+        invited: created.invitation.email,
+      });
+    }
+    case "/v1/organizations/list":
+      return answer({ ok: true, organizations: await control.organizations(signed.account) });
+    case "/v1/organizations/delete": {
+      const removed = await control.remove(text(body.handle), signed.account);
+      return answer(removed.ok ? { ok: true } : { ok: false, reason: "unknown_organization" });
+    }
+    default:
+      return json(404, "NOT_FOUND", "Nothing here.");
+  }
 }
 
 const sessionCookie = (token: string, expires: number) =>
@@ -54,6 +138,9 @@ export async function accountService(
   // The CLI's calls: JSON in, JSON out, no cookie.
   if (path.startsWith("/v1/")) {
     if (request.method !== "POST") return json(405, "METHOD_NOT_ALLOWED", "POST only.");
+    const control = door.control?.();
+    if (path.startsWith("/v1/organizations/") && control !== undefined)
+      return organizations(request, url, door, control);
     const body = await readJson(request);
     switch (path) {
       case "/v1/device/code": {
