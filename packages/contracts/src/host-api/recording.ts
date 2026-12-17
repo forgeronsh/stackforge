@@ -38,10 +38,27 @@ export const RecordingHeader = z.strictObject({
   secrets: z.record(SecretName, z.string()).default({}),
   /** Trust permissions the Organization granted the app (`email.send`): what guards the ops without resource. */
   grants: z.array(z.string()).default([]),
-  /** People of the Organization a mail may name as `{ person }`, with the address the host knows. */
+  /**
+   * The directory: people of the Organization with the address the host knows (what a mail
+   * naming `{ person }` goes to) and what people.get shows of them.
+   */
   people: z
-    .record(z.string(), z.strictObject({ email: z.string(), name: z.string().optional() }))
+    .record(
+      z.string(),
+      z.strictObject({
+        email: z.string(),
+        name: z.string().optional(),
+        kind: z.enum(["member", "guest"]).default("member"),
+        teams: z.array(z.string()).default([]),
+        locale: z.string().optional(),
+        time_zone: z.string().optional(),
+        /** A disabled person is not shown and receives no mail. */
+        disabled: z.boolean().default(false),
+      }),
+    )
     .default({}),
+  /** The teams of the directory, by id. */
+  teams: z.record(z.string(), z.strictObject({ name: z.string() })).default({}),
   integrity: z.enum(["official", "community", "modified", "development"]).default("development"),
 });
 export type RecordingHeader = z.infer<typeof RecordingHeader>;

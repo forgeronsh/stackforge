@@ -4,7 +4,7 @@
  */
 import type { RecordingHeader } from "@stackforge/contracts/host-api";
 
-import { configFromHeader, type HostBindings } from "../src/hosts.ts";
+import { configFromHeader, type HostBindings, type TicketActor } from "../src/hosts.ts";
 
 export { AppHostObject, DatabaseObject, HostCapability } from "../src/hosts.ts";
 
@@ -26,6 +26,7 @@ export default {
       header?: RecordingHeader;
       call?: unknown;
       ticket?: string;
+      actor?: TicketActor;
     };
     const host = (name: string) => env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(name));
     const path = new URL(request.url).pathname;
@@ -35,6 +36,10 @@ export default {
       return Response.json({ name });
     }
     if (path === "/call") return Response.json(await host(body.name!).call(body.call));
+    if (path === "/issue")
+      return Response.json({
+        ticket: await host(body.name!).issueRequestTicket(body.actor!, "r1"),
+      });
     if (path === "/audit") return Response.json(await host(body.name!).audit());
     if (path === "/capability") {
       const props = { host: body.name!, ...(body.ticket ? { ticket: body.ticket } : {}) };

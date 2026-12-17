@@ -48,6 +48,7 @@
                     "timeout",
                     "unavailable",
                     "integrity_degraded",
+                    "person_unknown",
                     "internal"
                   ]
                 },

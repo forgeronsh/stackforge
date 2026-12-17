@@ -16,6 +16,7 @@ export {
   limits,
   operations,
   permissionOps,
+  personOps,
   type OpArgs,
   type OpResult,
 } from "./ops.ts";

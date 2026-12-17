@@ -85,6 +85,36 @@ describe("the capability an app gets for one request", () => {
     ]);
   });
 
+  it("checks the signed tickets it issues, and only its own", async () => {
+    const person = "per_01JF0000000000000000000ADA";
+    const actor = {
+      kind: "user",
+      person,
+      session: "ses_01JF0000000000000000000ADA",
+      access: ["read"],
+      assurance: { method: "passkey", at: Math.floor(Date.now() / 1000) },
+    };
+    const { name } = await post<{ name: string }>("/open", { header });
+    const { name: other } = await post<{ name: string }>("/open", { header });
+    const { ticket } = await post<{ ticket: string }>("/issue", { name, actor });
+    expect(ticket).toMatch(/^sft1\./);
+    const { ticket: foreign } = await post<{ ticket: string }>("/issue", { name: other, actor });
+    const tampered = `${ticket.slice(0, -2)}${ticket.endsWith("AA") ? "BB" : "AA"}`;
+
+    const kinds = [];
+    for (const t of [ticket, foreign, tampered]) {
+      const reply = await post<HostReply>("/capability", { name, ticket: t, call: get });
+      kinds.push(reply.ok ? "ok" : reply.error.kind);
+    }
+    expect(kinds).toEqual(["ok", "ticket_invalid", "ticket_invalid"]);
+    const audit = await post<AuditEvent[]>("/audit", { name });
+    expect(audit.map((e) => [e.decision, e.actor.kind, e.actor.id])).toEqual([
+      ["allow", "user", person],
+      ["deny", "none", null],
+      ["deny", "none", null],
+    ]);
+  });
+
   it("refuses an integer it cannot read exactly", async () => {
     const { name } = await post<{ name: string }>("/open", { header });
     const reply = await post<HostReply>("/call", {

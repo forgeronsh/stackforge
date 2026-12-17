@@ -207,6 +207,16 @@ pub enum HostCallOp {
     StepPut,
     #[serde(rename = "email.send")]
     EmailSend,
+    #[serde(rename = "people.get")]
+    PeopleGet,
+    #[serde(rename = "people.search")]
+    PeopleSearch,
+    #[serde(rename = "teams.list")]
+    TeamsList,
+    #[serde(rename = "person.preferences.get")]
+    PersonPreferencesGet,
+    #[serde(rename = "person.preferences.put")]
+    PersonPreferencesPut,
 }
 impl ::std::convert::TryFrom<&str> for HostCallOp {
     type Error = self::error::ConversionError;
@@ -245,6 +255,11 @@ impl ::std::fmt::Display for HostCallOp {
             Self::StepGet => f.write_str("step.get"),
             Self::StepPut => f.write_str("step.put"),
             Self::EmailSend => f.write_str("email.send"),
+            Self::PeopleGet => f.write_str("people.get"),
+            Self::PeopleSearch => f.write_str("people.search"),
+            Self::TeamsList => f.write_str("teams.list"),
+            Self::PersonPreferencesGet => f.write_str("person.preferences.get"),
+            Self::PersonPreferencesPut => f.write_str("person.preferences.put"),
         }
     }
 }
@@ -272,6 +287,11 @@ impl ::std::str::FromStr for HostCallOp {
             "step.get" => Ok(Self::StepGet),
             "step.put" => Ok(Self::StepPut),
             "email.send" => Ok(Self::EmailSend),
+            "people.get" => Ok(Self::PeopleGet),
+            "people.search" => Ok(Self::PeopleSearch),
+            "teams.list" => Ok(Self::TeamsList),
+            "person.preferences.get" => Ok(Self::PersonPreferencesGet),
+            "person.preferences.put" => Ok(Self::PersonPreferencesPut),
             _ => Err("invalid value".into()),
         }
     }

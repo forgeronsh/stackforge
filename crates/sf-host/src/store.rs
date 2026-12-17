@@ -24,6 +24,7 @@ INSERT OR IGNORE INTO counter (id, value) VALUES (0, 0);
 CREATE TABLE IF NOT EXISTS audit (seq INTEGER PRIMARY KEY, event TEXT NOT NULL, hash TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS mail (id TEXT PRIMARY KEY, at TEXT NOT NULL, idempotency_key TEXT, mail TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS mail_key ON mail (idempotency_key, at);
+CREATE TABLE IF NOT EXISTS preference (person TEXT PRIMARY KEY, value TEXT NOT NULL);
 ";
 
 pub struct Store {
@@ -143,6 +144,33 @@ impl Store {
             )
             .map(drop)
             .map_err(|e| store_error(&e))
+    }
+
+    /// The preferences a person stored in this app, as canonical JSON.
+    pub fn preferences(&self, person: &str) -> Result<Option<String>, HostError> {
+        self.conn
+            .query_row(
+                "SELECT value FROM preference WHERE person = ?1",
+                params![person],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| store_error(&e))
+    }
+
+    /// Replaces a person's preferences; `None` forgets them.
+    pub fn set_preferences(&self, person: &str, value: Option<&str>) -> Result<(), HostError> {
+        let result = match value {
+            Some(value) => self.conn.execute(
+                "INSERT INTO preference (person, value) VALUES (?1, ?2)
+                 ON CONFLICT (person) DO UPDATE SET value = excluded.value",
+                params![person, value],
+            ),
+            None => self
+                .conn
+                .execute("DELETE FROM preference WHERE person = ?1", params![person]),
+        };
+        result.map(drop).map_err(|e| store_error(&e))
     }
 
     /// Every mail kept, oldest first, as [`crate::CapturedMail::to_json`] wrote it.
