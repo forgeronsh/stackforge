@@ -11,7 +11,7 @@ body {
 .tk-app {
   display: grid;
   grid-template-columns: 220px 1fr;
-  min-height: 100vh;
+  min-height: calc(100vh - var(--sf-shell-height, 0px));
 }
 
 .tk-side {
@@ -206,7 +206,7 @@ body {
 .tk-issue {
   display: grid;
   grid-template-columns: 1fr 260px;
-  min-height: calc(100vh - 45px);
+  min-height: calc(100vh - 45px - var(--sf-shell-height, 0px));
 }
 
 .tk-issue article {

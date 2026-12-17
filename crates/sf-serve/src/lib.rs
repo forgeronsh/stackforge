@@ -7,6 +7,7 @@ mod admin;
 mod app;
 pub mod dev;
 pub mod host_http;
+pub mod hub;
 pub mod install;
 pub mod manifest;
 pub mod mcp;

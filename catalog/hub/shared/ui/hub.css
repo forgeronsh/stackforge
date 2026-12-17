@@ -1,0 +1,138 @@
+/* The layout of the hub: one centred column under the shared bar. Colours and type come from
+   @forgeron/ui's tokens. */
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+
+.hb-page {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 40px 24px 64px;
+  min-height: calc(100vh - var(--sf-shell-height, 0px));
+  box-sizing: border-box;
+}
+
+.hb-head {
+  margin-bottom: 28px;
+}
+
+.hb-head h1 {
+  margin: 0 0 4px;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.hb-head p {
+  margin: 0;
+  color: var(--ink-muted);
+}
+
+.hb-section {
+  margin: 0 0 12px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.hb-apps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.hb-app {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: inherit;
+  text-decoration: none;
+  transition:
+    border-color 120ms,
+    box-shadow 120ms;
+}
+
+.hb-app:hover {
+  border-color: var(--line-strong);
+  box-shadow: 0 1px 0 var(--line-strong);
+}
+
+.hb-app:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+.hb-app b {
+  display: block;
+  margin-bottom: 2px;
+}
+
+.hb-app div span {
+  color: var(--ink-muted);
+}
+
+.hb-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 40px 16px;
+  text-align: center;
+  color: var(--ink-muted);
+}
+
+.hb-empty b {
+  color: var(--ink);
+}
+
+.hb-stack {
+  display: grid;
+  gap: 16px;
+}
+
+.hb-rows {
+  display: grid;
+  gap: 0;
+}
+
+.hb-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.hb-row:first-child {
+  border-top: 0;
+}
+
+.hb-row > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.hb-row small {
+  display: block;
+  color: var(--ink-muted);
+}
+
+.hb-teams {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hb-error {
+  color: var(--bad);
+}

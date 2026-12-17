@@ -626,7 +626,15 @@ mod tests {
                 &dir,
                 "moreau.test",
                 SignInConfig::default(),
-                [("notes".to_owned(), access)].into(),
+                [(
+                    "notes".to_owned(),
+                    crate::sign_in::AppInfo {
+                        access,
+                        name: "Notes".to_owned(),
+                        summary: None,
+                    },
+                )]
+                .into(),
                 |_| {},
             )
             .unwrap(),

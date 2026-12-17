@@ -68,7 +68,9 @@ fn is_app_path(path: &str) -> bool {
     })
 }
 
-fn is_navigation(method: &Method, headers: &HeaderMap) -> bool {
+/// Whether a request loads a page in the browser (rather than fetching data).
+#[must_use]
+pub fn is_navigation(method: &Method, headers: &HeaderMap) -> bool {
     let header = |name: &str| {
         headers
             .get(name)

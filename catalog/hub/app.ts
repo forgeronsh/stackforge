@@ -1,0 +1,17 @@
+// Hub: what a member of the Organization opens first, at hub.<domain>. The apps they may use,
+// and their account (profile, sessions). Its data is the runtime's own (`/_sf/launcher` and
+// `/_sf/account`), read with the person's session: the hub holds no data of its own.
+import { app } from "@stackforge/sdk";
+
+export default app({
+  id: "forgeron.hub",
+  name: "Hub",
+  summary: "Your apps and your account, in one place.",
+  modules: ["home"],
+  interfaces: ["web"],
+  access: {
+    profiles: {
+      member: { label: "Member", levels: ["read"], default: true },
+    },
+  },
+});
