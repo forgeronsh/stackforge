@@ -54,7 +54,7 @@ export interface TestAppOptions {
    */
   access?: Grants;
   /**
-   * The Organization that answers `ctx.admin` (an `OrgFake` of `@stackforge/testing`); absent,
+   * The Organization that answers `ctx.admin` (an `OrgFake`, exported here); absent,
    * the Administration ops are unavailable, as on a server without members.
    */
   org?: { admin(op: string, args: unknown, by: string): unknown };
@@ -411,3 +411,4 @@ function value(field: string, schema: z.ZodType, n: number, now: Date, personId:
   }
 }
 export type { Grant, Grants } from "@stackforge/host-core";
+export { OrgFake, type OrgApp, type OrgFakeOptions } from "@stackforge/testing";
