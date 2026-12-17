@@ -7,7 +7,7 @@ export default app({
   id: "forgeron.tasks",
   name: "Tasks",
   summary: "Track the work of every team: issues, triage, cycles, projects and views.",
-  modules: ["teams"],
+  modules: ["teams", "planning", "issues", "inbox"],
   interfaces: ["web", "api", "mcp", "cli"],
   access: {
     profiles: {
@@ -20,6 +20,10 @@ export default app({
     "mcp.expose": {
       level: "sensitive",
       why: "Let an assistant like Claude read, file and update the issues a member can, with their rights.",
+    },
+    "jobs.background": {
+      level: "sensitive",
+      why: "Every hour, complete the cycles that ended, roll their open issues over and note how each cycle goes.",
     },
   },
 });

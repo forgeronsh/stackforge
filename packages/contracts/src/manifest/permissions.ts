@@ -40,7 +40,7 @@ export const PERMISSIONS = {
   },
   "directory.members.read": {
     level: "sensitive",
-    summary: "See the other people of the organization: name and email",
+    summary: "See the other people of the organization: name, picture, language",
   },
   "directory.teams.read": {
     level: "sensitive",

@@ -2,6 +2,74 @@
 import { testApp } from "@stackforge/sdk/testing";
 
 import tasksApp from "./app.ts";
+import { planningApi } from "./modules/planning/index.ts";
+import { teamsApi } from "./modules/teams/index.ts";
+import { archiveNotifications } from "./modules/inbox/actions/archive-notifications.action.ts";
+import { markRead } from "./modules/inbox/actions/mark-read.action.ts";
+import { snoozeNotification } from "./modules/inbox/actions/snooze-notification.action.ts";
+import { notifications } from "./modules/inbox/data/tables/notifications.table.ts";
+import { onIssueCommented } from "./modules/inbox/handlers/on-issue-commented.handler.ts";
+import { onIssueCreated } from "./modules/inbox/handlers/on-issue-created.handler.ts";
+import { onIssueUpdated } from "./modules/inbox/handlers/on-issue-updated.handler.ts";
+import { listInbox } from "./modules/inbox/queries/list-inbox.query.ts";
+import { deliver } from "./modules/inbox/services/deliver.service.ts";
+import { acceptIssue } from "./modules/issues/actions/accept-issue.action.ts";
+import { archiveIssue } from "./modules/issues/actions/archive-issue.action.ts";
+import { bulkUpdateIssues } from "./modules/issues/actions/bulk-update-issues.action.ts";
+import { commentIssue } from "./modules/issues/actions/comment-issue.action.ts";
+import { createIssue } from "./modules/issues/actions/create-issue.action.ts";
+import { declineIssue } from "./modules/issues/actions/decline-issue.action.ts";
+import { editComment } from "./modules/issues/actions/edit-comment.action.ts";
+import { markDuplicate } from "./modules/issues/actions/mark-duplicate.action.ts";
+import { moveIssue } from "./modules/issues/actions/move-issue.action.ts";
+import { relateIssues } from "./modules/issues/actions/relate-issues.action.ts";
+import { reorderIssue } from "./modules/issues/actions/reorder-issue.action.ts";
+import { snoozeIssue } from "./modules/issues/actions/snooze-issue.action.ts";
+import { subscribeIssue } from "./modules/issues/actions/subscribe-issue.action.ts";
+import { trashIssue } from "./modules/issues/actions/trash-issue.action.ts";
+import { updateIssue } from "./modules/issues/actions/update-issue.action.ts";
+import { comments } from "./modules/issues/data/tables/comments.table.ts";
+import { history } from "./modules/issues/data/tables/history.table.ts";
+import { identifiers } from "./modules/issues/data/tables/identifiers.table.ts";
+import { issues } from "./modules/issues/data/tables/issues.table.ts";
+import { relations } from "./modules/issues/data/tables/relations.table.ts";
+import { snapshots } from "./modules/issues/data/tables/snapshots.table.ts";
+import { issueCommented } from "./modules/issues/events/issue-commented.event.ts";
+import { issueCreated } from "./modules/issues/events/issue-created.event.ts";
+import { issueUpdated } from "./modules/issues/events/issue-updated.event.ts";
+import { clearMilestone } from "./modules/issues/handlers/clear-milestone.handler.ts";
+import { rekeyTeamIssues } from "./modules/issues/handlers/rekey-team-issues.handler.ts";
+import { rollOverCycle } from "./modules/issues/handlers/roll-over-cycle.handler.ts";
+import { snapshotCycles } from "./modules/issues/jobs/snapshot-cycles.job.ts";
+import { commentPolicy } from "./modules/issues/policies/comment.policy.ts";
+import { cycleProgress } from "./modules/issues/queries/cycle-progress.query.ts";
+import { getIssue } from "./modules/issues/queries/get-issue.query.ts";
+import { issueActivity } from "./modules/issues/queries/issue-activity.query.ts";
+import { listIssues } from "./modules/issues/queries/list-issues.query.ts";
+import { projectProgress } from "./modules/issues/queries/project-progress.query.ts";
+import { triageQueue } from "./modules/issues/queries/triage-queue.query.ts";
+import { tracker } from "./modules/issues/services/tracker.service.ts";
+import { addMilestone } from "./modules/planning/actions/add-milestone.action.ts";
+import { createProject } from "./modules/planning/actions/create-project.action.ts";
+import { editMilestone } from "./modules/planning/actions/edit-milestone.action.ts";
+import { postUpdate } from "./modules/planning/actions/post-update.action.ts";
+import { saveInitiative } from "./modules/planning/actions/save-initiative.action.ts";
+import { scheduleCycles } from "./modules/planning/actions/schedule-cycles.action.ts";
+import { updateCycle } from "./modules/planning/actions/update-cycle.action.ts";
+import { updateProject } from "./modules/planning/actions/update-project.action.ts";
+import { cycles } from "./modules/planning/data/tables/cycles.table.ts";
+import { initiatives } from "./modules/planning/data/tables/initiatives.table.ts";
+import { milestones } from "./modules/planning/data/tables/milestones.table.ts";
+import { projects } from "./modules/planning/data/tables/projects.table.ts";
+import { updates } from "./modules/planning/data/tables/updates.table.ts";
+import { cycleCompleted } from "./modules/planning/events/cycle-completed.event.ts";
+import { milestoneDeleted } from "./modules/planning/events/milestone-deleted.event.ts";
+import { rollCycles } from "./modules/planning/jobs/roll-cycles.job.ts";
+import { getProject } from "./modules/planning/queries/get-project.query.ts";
+import { listCycles } from "./modules/planning/queries/list-cycles.query.ts";
+import { listInitiatives } from "./modules/planning/queries/list-initiatives.query.ts";
+import { listProjects } from "./modules/planning/queries/list-projects.query.ts";
+import { calendar } from "./modules/planning/services/calendar.service.ts";
 import { addLabel } from "./modules/teams/actions/add-label.action.ts";
 import { addStatus } from "./modules/teams/actions/add-status.action.ts";
 import { archiveTeam } from "./modules/teams/actions/archive-team.action.ts";
@@ -16,28 +84,98 @@ import { labels } from "./modules/teams/data/tables/labels.table.ts";
 import { statuses } from "./modules/teams/data/tables/statuses.table.ts";
 import { teams } from "./modules/teams/data/tables/teams.table.ts";
 import { teamCreated } from "./modules/teams/events/team-created.event.ts";
+import { teamKeyChanged } from "./modules/teams/events/team-key-changed.event.ts";
 import { teamPolicy } from "./modules/teams/policies/team.policy.ts";
 import { getTeam } from "./modules/teams/queries/get-team.query.ts";
 import { listTeams } from "./modules/teams/queries/list-teams.query.ts";
 
 const definitions = [
-  teams,
-  statuses,
+  teamsApi,
+  planningApi,
   labels,
+  statuses,
+  teams,
   teamPolicy,
   teamCreated,
-  createTeam,
-  updateTeam,
+  teamKeyChanged,
+  addLabel,
+  addStatus,
   archiveTeam,
+  createTeam,
+  editLabel,
+  editStatus,
   joinTeam,
   leaveTeam,
-  addStatus,
-  editStatus,
   moveStatus,
-  addLabel,
-  editLabel,
+  updateTeam,
   getTeam,
   listTeams,
+  cycles,
+  initiatives,
+  milestones,
+  projects,
+  updates,
+  cycleCompleted,
+  milestoneDeleted,
+  calendar,
+  rollCycles,
+  addMilestone,
+  createProject,
+  editMilestone,
+  postUpdate,
+  saveInitiative,
+  scheduleCycles,
+  updateCycle,
+  updateProject,
+  getProject,
+  listCycles,
+  listInitiatives,
+  listProjects,
+  comments,
+  history,
+  identifiers,
+  issues,
+  relations,
+  snapshots,
+  commentPolicy,
+  issueCommented,
+  issueCreated,
+  issueUpdated,
+  tracker,
+  clearMilestone,
+  rekeyTeamIssues,
+  rollOverCycle,
+  snapshotCycles,
+  acceptIssue,
+  archiveIssue,
+  bulkUpdateIssues,
+  commentIssue,
+  createIssue,
+  declineIssue,
+  editComment,
+  markDuplicate,
+  moveIssue,
+  relateIssues,
+  reorderIssue,
+  snoozeIssue,
+  subscribeIssue,
+  trashIssue,
+  updateIssue,
+  cycleProgress,
+  getIssue,
+  issueActivity,
+  listIssues,
+  projectProgress,
+  triageQueue,
+  notifications,
+  deliver,
+  onIssueCommented,
+  onIssueCreated,
+  onIssueUpdated,
+  archiveNotifications,
+  markRead,
+  snoozeNotification,
+  listInbox,
 ];
 
 /** Ada is an admin (she sets teams up); `.as({ profile, id })` switches person. */
@@ -49,4 +187,16 @@ export async function withTeam() {
   const app = mount();
   const team = await app.run(createTeam, { key: "OPS", name: "Operations" });
   return { app, team };
+}
+
+/** The team OPS with three issues, OPS-1 to OPS-3, in that order. */
+export async function withIssues() {
+  const { app, team } = await withTeam();
+  const make = (title: string) => app.run(createIssue, { teamId: team.id, title });
+  const [one, two, three] = [
+    await make("Printer jams"),
+    await make("Order boxes"),
+    await make("Gate 2"),
+  ];
+  return { app, team, one: one!, two: two!, three: three! };
 }

@@ -9,6 +9,7 @@ mod check;
 mod clock;
 mod database;
 mod mail;
+mod people;
 mod store;
 mod tickets;
 
@@ -24,7 +25,8 @@ use sf_core::host::{
 pub use audit::{AuditEvent, verify as verify_audit};
 pub use clock::Clock;
 pub use database::{Migration, MigrationError};
-pub use mail::{Attachment, CapturedMail, Mailbox, People, dev_sender};
+pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
+pub use people::{Directory, People, Person, PersonKind};
 pub use tickets::{
     IssueError, JOB_TICKET_SECONDS, SignedTickets, TicketBook, TicketProblem, USER_TICKET_SECONDS,
 };
@@ -287,6 +289,9 @@ impl Host {
             }
         }
         let Some(kind) = call.kind else {
+            if host::is_person_op(&call.op) {
+                return self.person_op(&call, &actor);
+            }
             return match host::op_permission(&call.op) {
                 Some(permission) => self.permission_op(&call, &actor, permission),
                 None => Ok(self.hello()),
@@ -355,8 +360,21 @@ impl Host {
         }
     }
 
-    /// An op guarded by a Trust permission instead of a resource (`email.send`): granted, an
-    /// unmodified host, then an audited sensitive access.
+    /// An op of the person of the ticket (`person.preferences.*`): no permission, not audited,
+    /// but a person's ticket.
+    fn person_op(&self, call: &check::Call, actor: &Actor) -> OpResult {
+        let person = self.setup.people.person_of(actor)?;
+        let store = lock(&self.store);
+        if call.op == "person.preferences.put" {
+            let value = people::preferences_value(&call.args)?;
+            store.set_preferences(&person, value.as_deref())?;
+            return Ok(json!({}));
+        }
+        people::preferences_reply(store.preferences(&person)?.as_deref())
+    }
+
+    /// An op guarded by a Trust permission instead of a resource (`email.send`, the directory):
+    /// granted, an unmodified host, then an audited sensitive access.
     fn permission_op(&self, call: &check::Call, actor: &Actor, permission: &str) -> OpResult {
         if !self.setup.grants.iter().any(|g| g == permission) {
             let error = HostError::new(
@@ -367,14 +385,26 @@ impl Host {
             return self.deny(call, actor, None, error);
         }
         if self.setup.integrity == Integrity::Modified {
-            let error = HostError::new(
-                ErrorKind::IntegrityDegraded,
-                "This installation was modified: sending is paused.",
-            );
+            let message = if call.op == "email.send" {
+                "This installation was modified: sending is paused."
+            } else {
+                "This installation was modified: sensitive data is paused."
+            };
+            let error = HostError::new(ErrorKind::IntegrityDegraded, message);
             return self.deny(call, actor, None, error);
         }
         self.record(call, "allow", None, actor, None, Some(permission));
-        self.send_mail(call, actor)
+        let with_teams = self
+            .setup
+            .grants
+            .iter()
+            .any(|g| g == "directory.teams.read");
+        match call.op.as_str() {
+            "people.get" => Ok(people::get(&self.setup.people, &call.args, with_teams)),
+            "people.search" => Ok(people::search(&self.setup.people, &call.args, with_teams)),
+            "teams.list" => Ok(people::teams(&self.setup.people)),
+            _ => self.send_mail(call, actor),
+        }
     }
 
     fn send_mail(&self, call: &check::Call, actor: &Actor) -> OpResult {

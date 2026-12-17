@@ -7,6 +7,7 @@ import type { RecordingHeader } from "@stackforge/contracts/host-api";
 import type { CronJob } from "@stackforge/host-core";
 
 import { dispatch, loadedCode } from "../src/dispatch.ts";
+import { frontDoor } from "../src/door.ts";
 import {
   AppHostObject as BaseAppHost,
   configFromHeader,
@@ -41,6 +42,16 @@ export default {
     env: Env,
     ctx: ExecutionContext & { exports: { HostCapability(o: { props: CapabilityProps }): unknown } },
   ): Promise<Response> {
+    // The front door, at the address a test names (a browser would send it as Host).
+    const address = request.headers.get("x-test-url");
+    if (address !== null)
+      return frontDoor(new Request(address, request), {
+        domain: "forgeron.test",
+        orgHost: (org) => env.SF_ORG_HOST.get(env.SF_ORG_HOST.idFromName(org)),
+        appHost: (name) => env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(name)),
+        code: () => codeOf(env),
+        capability: (props) => ctx.exports.HostCapability({ props }),
+      });
     const url = new URL(request.url);
     const hostName = url.searchParams.get("host") ?? "acme/hello";
     const host = env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(hostName));

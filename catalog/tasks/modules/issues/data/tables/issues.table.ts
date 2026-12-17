@@ -1,0 +1,16 @@
+import { table } from "@stackforge/sdk";
+
+import { Issue } from "../../domain/entities/issue.entity.ts";
+
+export const issues = table("issues", {
+  description: "The issues of every team, archived and trashed ones included.",
+  row: Issue,
+  indexes: [
+    ["teamId", "family"],
+    ["teamId", "number"],
+    ["assigneeId"],
+    ["parentId"],
+    ["projectId"],
+    ["cycleId"],
+  ],
+});

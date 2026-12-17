@@ -11,6 +11,7 @@ import { DurableObject } from "cloudflare:workers";
 import {
   AppAccess,
   DEFAULT_SESSION_POLICY,
+  appSessionExpiry,
   checkSession,
   isTeamId,
   parseSubject,
@@ -35,14 +36,22 @@ const SCHEMA = [
     email TEXT NOT NULL UNIQUE, active INTEGER NOT NULL DEFAULT 1)`,
   `CREATE TABLE IF NOT EXISTS sf_member (person TEXT NOT NULL, team TEXT NOT NULL,
     PRIMARY KEY (person, team))`,
-  `CREATE TABLE IF NOT EXISTS sf_app (app TEXT PRIMARY KEY, access TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sf_app (app TEXT PRIMARY KEY, access TEXT NOT NULL,
+    slug TEXT NOT NULL UNIQUE)`,
   `CREATE TABLE IF NOT EXISTS sf_grant (app TEXT NOT NULL, subject TEXT NOT NULL,
     grant_json TEXT NOT NULL, PRIMARY KEY (app, subject))`,
   `CREATE TABLE IF NOT EXISTS sf_session (id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE,
     person TEXT NOT NULL, created INTEGER NOT NULL, method TEXT NOT NULL,
     assured_at INTEGER NOT NULL, touched INTEGER NOT NULL, expires INTEGER NOT NULL,
     revoked INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS sf_app_session (id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE,
+    parent TEXT NOT NULL, app TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sf_handoff (code TEXT PRIMARY KEY, parent TEXT NOT NULL,
+    app TEXT NOT NULL, expires INTEGER NOT NULL)`,
 ];
+
+/** A handshake code lives 30 seconds and is used once (C10). */
+const HANDOFF_SECONDS = 30;
 
 /** Who a request comes from, for one app: what the front door hands the App Host and the app. */
 export interface ResolvedPerson {
@@ -54,9 +63,15 @@ export interface ResolvedPerson {
   assurance: Assurance;
 }
 
-export type Resolution =
-  | { ok: true; person: ResolvedPerson }
-  | { ok: false; reason: SessionRefusal | "unknown_session" | "app_not_installed" };
+export type Refusal = SessionRefusal | "unknown_session" | "app_not_installed";
+
+export type Resolution = { ok: true; person: ResolvedPerson } | { ok: false; reason: Refusal };
+
+/** An installed app, as the front door finds it from an address. */
+export interface InstalledApp {
+  app: string;
+  slug: string;
+}
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
@@ -121,17 +136,27 @@ export class OrgHostObject extends DurableObject {
    * An app is installed, or updated: its `access` from the manifest. The first time, the admin
    * team gets every level and everyone the default profile; later the grants stay as written.
    */
-  installApp(app: string, access: unknown): void {
+  installApp(app: string, access: unknown, address?: string | null): void {
+    // Its address in the Organization: by default the app's name, `crm` for `moreau.crm`.
+    const slug = address ?? app.slice(app.indexOf(".") + 1);
+    if (!/^[a-z][a-z0-9-]{0,38}$/.test(slug)) throw new Error(`\`${slug}\` is not an address.`);
     const sql = this.ctx.storage.sql;
     const known = this.#rows("SELECT 1 FROM sf_app WHERE app = ?", app).length > 0;
     sql.exec(
-      "INSERT OR REPLACE INTO sf_app (app, access) VALUES (?, ?)",
+      "INSERT OR REPLACE INTO sf_app (app, access, slug) VALUES (?, ?, ?)",
       app,
       JSON.stringify(access ?? {}),
+      slug,
     );
     if (known) return;
     for (const [subject, grant] of Object.entries(AppAccess.fromManifest(access).defaultGrants()))
       if (grant) this.setGrant(app, subject, grant);
+  }
+
+  /** The app at an address of the Organization (`<slug>.<org>.<domain>`). */
+  appAt(slug: string): InstalledApp | null {
+    const row = this.#rows("SELECT app, slug FROM sf_app WHERE slug = ?", slug)[0];
+    return row ? { app: String(row[0]), slug: String(row[1]) } : null;
   }
 
   /** What a subject is given in an app; `null` takes it away. */
@@ -203,17 +228,17 @@ export class OrgHostObject extends DurableObject {
     else this.ctx.storage.sql.exec("UPDATE sf_session SET revoked = 1 WHERE id = ?", by.session);
   }
 
-  /**
-   * Who a session token is, for one app: the session must let its person in, the app must be
-   * installed. A session in use has its end moved forward, at most hourly.
-   */
-  resolve(token: string, app: string): Resolution {
+  /** The Organization session of a token, checked and touched; or why it does not hold. */
+  #orgSession(
+    where: string,
+    value: string,
+  ): { id: string; person: string; s: OrgSession } | Refusal {
     const row = this.#rows(
       `SELECT s.id, s.person, s.created, s.method, s.assured_at, s.touched, s.expires, s.revoked,
-         p.active FROM sf_session s JOIN sf_person p ON p.id = s.person WHERE s.token = ?`,
-      sha256(token),
+         p.active FROM sf_session s JOIN sf_person p ON p.id = s.person WHERE s.${where} = ?`,
+      value,
     )[0];
-    if (!row) return { ok: false, reason: "unknown_session" };
+    if (!row) return "unknown_session";
     const [id, person, created, method, assuredAt, touched, expires, revoked, active] = row;
     const session: OrgSession = {
       created: Number(created),
@@ -224,25 +249,93 @@ export class OrgHostObject extends DurableObject {
     };
     const now = nowSeconds();
     const refusal = checkSession(session, DEFAULT_SESSION_POLICY, Number(active) === 1, now);
-    if (refusal !== null) return { ok: false, reason: refusal };
+    if (refusal !== null) return refusal;
     const moved = touchSession(session, DEFAULT_SESSION_POLICY, now);
-    if (moved !== null)
+    if (moved !== null) {
       this.ctx.storage.sql.exec(
         "UPDATE sf_session SET touched = ?, expires = ? WHERE id = ?",
         now,
         moved,
         id,
       );
+      session.touched = now;
+      session.expires = moved;
+    }
+    return { id: String(id), person: String(person), s: session };
+  }
+
+  /**
+   * The handshake (C10), on the sign-in address: the Organization session of the person gives a
+   * code for one app, used once within 30 seconds by that app's address.
+   */
+  handoff(
+    orgToken: string,
+    app: string,
+  ): { ok: true; code: string } | { ok: false; reason: Refusal } {
+    const org = this.#orgSession("token", sha256(orgToken));
+    if (typeof org === "string") return { ok: false, reason: org };
+    if (!this.#app(app)) return { ok: false, reason: "app_not_installed" };
+    const code = toBase64Url(crypto.getRandomValues(new Uint8Array(24)));
+    this.ctx.storage.sql.exec("DELETE FROM sf_handoff WHERE expires <= ?", nowSeconds());
+    this.ctx.storage.sql.exec(
+      "INSERT INTO sf_handoff (code, parent, app, expires) VALUES (?, ?, ?, ?)",
+      sha256(code),
+      org.id,
+      app,
+      nowSeconds() + HANDOFF_SECONDS,
+    );
+    return { ok: true, code };
+  }
+
+  /**
+   * The app's address trades a handshake code for an app session: its token goes in the app's
+   * own cookie, and it ends with the Organization session it comes from.
+   */
+  exchange(
+    code: string,
+    app: string,
+  ): { ok: true; token: string; expires: number } | { ok: false; reason: Refusal } {
+    const hash = sha256(code);
+    const row = this.#rows("SELECT parent, app, expires FROM sf_handoff WHERE code = ?", hash)[0];
+    this.ctx.storage.sql.exec("DELETE FROM sf_handoff WHERE code = ?", hash);
+    if (!row || String(row[1]) !== app || Number(row[2]) <= nowSeconds())
+      return { ok: false, reason: "unknown_session" };
+    const org = this.#orgSession("id", String(row[0]));
+    if (typeof org === "string") return { ok: false, reason: org };
+    const token = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+    this.ctx.storage.sql.exec(
+      "INSERT INTO sf_app_session (id, token, parent, app) VALUES (?, ?, ?, ?)",
+      this.#id("ses_"),
+      sha256(token),
+      org.id,
+      app,
+    );
+    return { ok: true, token, expires: appSessionExpiry(org.s, DEFAULT_SESSION_POLICY) };
+  }
+
+  /**
+   * Who an app session token is, in its app: its Organization session must still let the person
+   * in (signed out, ended by an admin, or the person disabled ends every app session at once).
+   */
+  resolve(appToken: string, app: string): Resolution {
+    const row = this.#rows(
+      "SELECT id, parent FROM sf_app_session WHERE token = ? AND app = ?",
+      sha256(appToken),
+      app,
+    )[0];
+    if (!row) return { ok: false, reason: "unknown_session" };
+    const org = this.#orgSession("id", String(row[1]));
+    if (typeof org === "string") return { ok: false, reason: org };
     const found = this.#app(app);
     if (!found) return { ok: false, reason: "app_not_installed" };
     return {
       ok: true,
       person: {
         kind: "user",
-        id: String(person),
-        session: String(id),
-        levels: found.access.levelsOf(subjectsOf(this.#teams(String(person))), found.grants),
-        assurance: session.assurance,
+        id: org.person,
+        session: String(row[0]),
+        levels: found.access.levelsOf(subjectsOf(this.#teams(org.person)), found.grants),
+        assurance: org.s.assurance,
       },
     };
   }

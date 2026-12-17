@@ -6,7 +6,8 @@ use std::sync::Arc;
 use serde_json::Value;
 use sf_core::host::{Actor, ResourceKind};
 use sf_host::{
-    Clock, Host, Integrity, Mailbox, Migration, People, Resource, Setup, Storage, TicketBook,
+    Clock, Directory, Host, Integrity, Mailbox, Migration, People, Person, PersonKind, Resource,
+    Setup, Storage, TicketBook,
 };
 use sf_jobs::Jobs;
 
@@ -69,22 +70,7 @@ pub fn host_for(header: &Value) -> Host {
             .as_array()
             .map(|a| a.iter().map(|g| g.as_str().unwrap().to_owned()).collect())
             .unwrap_or_default(),
-        people: People::Listed(
-            header["people"]
-                .as_object()
-                .map(|p| {
-                    p.iter()
-                        .map(|(id, m)| {
-                            let mailbox = Mailbox {
-                                email: m["email"].as_str().unwrap().to_owned(),
-                                name: m["name"].as_str().map(str::to_owned),
-                            };
-                            (id.clone(), mailbox)
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-        ),
+        people: People::Listed(directory(header)),
         integrity: Integrity::parse(header["integrity"].as_str().unwrap_or("development")).unwrap(),
         clock: Clock::Fixed(header["now"].as_str().unwrap().to_owned()),
     };
@@ -92,4 +78,42 @@ pub fn host_for(header: &Value) -> Host {
     Host::open(setup, &Storage::Memory, Arc::new(tickets), Some(jobs))
         .unwrap()
         .0
+}
+
+/// The directory of a header: its people and teams.
+fn directory(header: &Value) -> Directory {
+    let text = |v: &Value| v.as_str().map(str::to_owned);
+    let people = header["people"]
+        .as_object()
+        .map(|p| {
+            p.iter()
+                .map(|(id, m)| {
+                    let person = Person {
+                        mailbox: Mailbox {
+                            email: m["email"].as_str().unwrap().to_owned(),
+                            name: text(&m["name"]),
+                        },
+                        kind: PersonKind::parse(m["kind"].as_str().unwrap_or("member")).unwrap(),
+                        teams: m["teams"]
+                            .as_array()
+                            .map(|t| t.iter().map(|t| t.as_str().unwrap().to_owned()).collect())
+                            .unwrap_or_default(),
+                        locale: text(&m["locale"]),
+                        time_zone: text(&m["time_zone"]),
+                        disabled: m["disabled"].as_bool().unwrap_or(false),
+                    };
+                    (id.clone(), person)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let teams = header["teams"]
+        .as_object()
+        .map(|t| {
+            t.iter()
+                .map(|(id, team)| (id.clone(), team["name"].as_str().unwrap().to_owned()))
+                .collect()
+        })
+        .unwrap_or_default();
+    Directory { people, teams }
 }
