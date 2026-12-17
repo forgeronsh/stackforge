@@ -121,6 +121,46 @@ export default {
       );
       return json(refused.error.kind);
     }
+    // A stand-in for the SDK's MCP endpoint (tests/mcp.rs): tools by the caller's levels.
+    if (url.pathname === "/mcp" && request.method === "POST") {
+      const actor = JSON.parse(request.headers.get("x-stackforge-actor") ?? "null");
+      const levels = actor?.levels ?? [];
+      const message = await request.json();
+      const reply = (result) => json({ jsonrpc: "2.0", id: message.id, result });
+      const tools = [
+        { name: "notes_whoami", description: "Who calls.", inputSchema: { type: "object" } },
+      ];
+      if (levels.includes("admin")) {
+        tools.push({
+          name: "notes_purge",
+          description: "Admins only.",
+          inputSchema: { type: "object" },
+        });
+      }
+      if (message.method === "tools/list") return reply({ tools });
+      if (message.method === "tools/call") {
+        const name = message.params?.name;
+        if (request.headers.get("mcp-name") !== name || !tools.some((t) => t.name === name)) {
+          return json({
+            jsonrpc: "2.0",
+            id: message.id,
+            error: { code: -32602, message: `Unknown tool: ${name}` },
+          });
+        }
+        const kv = await call(env, "kv.get", "main", { key: "x" }, ctx);
+        return reply({
+          content: [{ type: "text", text: `${actor.name} ${kv.ok}` }],
+          structuredContent: {
+            id: actor.id,
+            levels,
+            arguments: message.params.arguments ?? null,
+            hostOk: kv.ok,
+          },
+          isError: message.params.arguments?.fail === true,
+        });
+      }
+      return json({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "no" } });
+    }
     if (url.pathname === "/actor") {
       return json(JSON.parse(request.headers.get("x-stackforge-actor") ?? "null"));
     }

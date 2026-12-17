@@ -9,6 +9,7 @@ pub mod host_http;
 pub mod hub;
 pub mod install;
 pub mod manifest;
+pub mod mcp;
 pub mod people;
 pub mod serve;
 pub mod sign_in;
