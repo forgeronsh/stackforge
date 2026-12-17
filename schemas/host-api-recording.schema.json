@@ -51,7 +51,8 @@
                       "blob",
                       "queue",
                       "schedule",
-                      "secret"
+                      "secret",
+                      "job"
                     ]
                   },
                   "name": {

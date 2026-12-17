@@ -1,13 +1,18 @@
 [package]
 name = "sf-jobs"
 version = "0.0.0"
-description = "Time contracts of the host: queue, schedule, workflow."
+description = "The time of the host: queues, timers, crons and durable job steps."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
+jiff.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+sf-core.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true

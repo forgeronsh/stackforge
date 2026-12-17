@@ -99,7 +99,7 @@ export class Engine {
   readonly registry: Registry;
   readonly #options: EngineOptions;
   readonly #grants: Set<string>;
-  /** Steps of jobs, while the host does not keep them yet (step.get / step.put, P1-17). */
+  /** Steps of jobs, only for a host that does not answer step.get / step.put (P1-17). */
   readonly #steps = new Map<string, unknown>();
 
   constructor(options: EngineOptions) {

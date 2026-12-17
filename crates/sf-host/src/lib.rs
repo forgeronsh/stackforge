@@ -1,1 +1,505 @@
-//! Data contracts of the host: database, kv, blob, secret.
+//! The data host of host-api/1 (C4): the Trust checks every call goes through, the hash-chained
+//! audit, and the data ops (database, kv, blob, secret). Queues, schedules and durable steps
+//! run in sf-jobs, behind [`sf_core::host::OpHandler`]; sf-serve puts both together and serves
+//! them over HTTP. The same code answers the recordings of `fixtures/host-api` (in memory, fixed
+//! clock) and the Local Runtime (`stackforge dev`, on disk, system clock).
+
+mod audit;
+mod check;
+mod clock;
+mod database;
+mod store;
+mod tickets;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use serde_json::{Value, json};
+use sf_core::host::{
+    self, Actor, ErrorKind, HostError, IdSource, OpHandler, OpResult, ResourceKind, Tickets,
+};
+
+pub use audit::{AuditEvent, verify as verify_audit};
+pub use clock::Clock;
+pub use database::{Migration, MigrationError};
+pub use tickets::TicketBook;
+
+/// How sure the host is of itself (Trust, Integrity).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Integrity {
+    Official,
+    Community,
+    Modified,
+    Development,
+}
+
+impl Integrity {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Official => "official",
+            Self::Community => "community",
+            Self::Modified => "modified",
+            Self::Development => "development",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "official" => Self::Official,
+            "community" => Self::Community,
+            "modified" => Self::Modified,
+            "development" => Self::Development,
+            _ => return None,
+        })
+    }
+
+    const fn banner(self) -> Option<&'static str> {
+        match self {
+            Self::Official => None,
+            Self::Community => Some("Unofficial version of Stackforge, not verified by Forgeron."),
+            Self::Modified => Some("This installation was modified."),
+            Self::Development => Some("Development host."),
+        }
+    }
+}
+
+/// A resource the app declared, as the host binds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resource {
+    pub kind: ResourceKind,
+    pub name: String,
+    /// The data domain the resource holds data of (Trust, Enclave), chosen at install.
+    pub data_domain: Option<String>,
+    /// `true` when the app's manifest asks that domain for reading only.
+    pub read_only: bool,
+    /// For a database: the bundle's migrations, applied in order before the first call.
+    pub migrations: Vec<Migration>,
+}
+
+impl Resource {
+    #[must_use]
+    pub fn new(kind: ResourceKind, name: impl Into<String>) -> Self {
+        Self {
+            kind,
+            name: name.into(),
+            data_domain: None,
+            read_only: false,
+            migrations: Vec::new(),
+        }
+    }
+}
+
+/// What a host is set up with: the app, what it declared and what the organization granted.
+#[derive(Debug, Clone)]
+pub struct Setup {
+    pub app_id: String,
+    pub app_version: String,
+    pub host_version: String,
+    pub resources: Vec<Resource>,
+    /// Data domains the organization signed an agreement for.
+    pub agreements: Vec<String>,
+    pub secrets: BTreeMap<String, String>,
+    pub integrity: Integrity,
+    pub clock: Clock,
+}
+
+/// Where the host keeps its state.
+#[derive(Debug, Clone)]
+pub enum Storage {
+    /// Nothing outlives the host: the recordings.
+    Memory,
+    /// One folder: `host.sqlite` (kv, blob, ids, audit) and `db/<name>.sqlite`.
+    Folder(PathBuf),
+}
+
+/// Why a host could not open.
+#[derive(Debug, thiserror::Error)]
+pub enum OpenError {
+    #[error("cannot create the state folder {path}: {source}")]
+    Folder {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("cannot open the host store: {0}")]
+    Store(#[from] rusqlite::Error),
+    #[error(transparent)]
+    Migration(#[from] MigrationError),
+}
+
+/// Something the host did that the developer may want to see.
+#[derive(Debug, Clone)]
+pub enum HostEvent {
+    /// A migration was applied to a database.
+    Migrated { database: String, name: String },
+    /// A Trust decision written to the audit log.
+    Audit(AuditEvent),
+}
+
+/// The data host: answers host-api/1 calls. `Send + Sync`: calls may come from any thread.
+pub struct Host {
+    setup: Setup,
+    tickets: Arc<dyn Tickets>,
+    jobs: Option<Arc<dyn OpHandler>>,
+    databases: BTreeMap<String, Mutex<database::Database>>,
+    store: Mutex<store::Store>,
+    listener: Option<Box<dyn Fn(HostEvent) + Send + Sync>>,
+}
+
+impl Host {
+    /// Opens the host: creates its stores and applies the migrations not applied yet.
+    ///
+    /// # Errors
+    /// When a store cannot be opened or a migration fails.
+    pub fn open(
+        setup: Setup,
+        storage: &Storage,
+        tickets: Arc<dyn Tickets>,
+        jobs: Option<Arc<dyn OpHandler>>,
+    ) -> Result<(Self, Vec<HostEvent>), OpenError> {
+        let mut events = Vec::new();
+        let (store, db_dir) = match storage {
+            Storage::Memory => (store::Store::memory()?, None),
+            Storage::Folder(dir) => {
+                let db_dir = dir.join("db");
+                std::fs::create_dir_all(&db_dir).map_err(|source| OpenError::Folder {
+                    path: db_dir.clone(),
+                    source,
+                })?;
+                (store::Store::file(&dir.join("host.sqlite"))?, Some(db_dir))
+            }
+        };
+        let mut databases = BTreeMap::new();
+        for resource in &setup.resources {
+            if resource.kind != ResourceKind::Database {
+                continue;
+            }
+            let path = db_dir
+                .as_ref()
+                .map(|dir| dir.join(format!("{}.sqlite", resource.name)));
+            let (db, applied) = database::Database::open(
+                path.as_deref(),
+                &resource.name,
+                &resource.migrations,
+                resource.read_only,
+            )?;
+            events.extend(applied.into_iter().map(|name| HostEvent::Migrated {
+                database: resource.name.clone(),
+                name,
+            }));
+            databases.insert(resource.name.clone(), Mutex::new(db));
+        }
+        let host = Self {
+            setup,
+            tickets,
+            jobs,
+            databases,
+            store: Mutex::new(store),
+            listener: None,
+        };
+        Ok((host, events))
+    }
+
+    /// Calls `listener` for each later event (audit entries).
+    pub fn on_event(&mut self, listener: impl Fn(HostEvent) + Send + Sync + 'static) {
+        self.listener = Some(Box::new(listener));
+    }
+
+    #[must_use]
+    pub fn setup(&self) -> &Setup {
+        &self.setup
+    }
+
+    /// Every audit event, oldest first.
+    ///
+    /// # Errors
+    /// When the store cannot be read.
+    pub fn audit(&self) -> Result<Vec<AuditEvent>, rusqlite::Error> {
+        lock(&self.store).audit_events()
+    }
+
+    /// Answers one call, given as its JSON body (`{ op, resource, args, ctx }`). Never fails:
+    /// every refusal is a reply. `authenticated` says whether the HTTP layer accepted the app's
+    /// token; it is checked after the call's form, in the order of the contract.
+    pub fn call(&self, raw: &Value, authenticated: bool) -> OpResult {
+        self.call_with(raw, authenticated, false)
+    }
+
+    /// As [`Host::call`], for a blob that came through the streaming binding: it may hold up
+    /// to `blob_bytes` instead of `blob_json_bytes`.
+    pub fn call_streamed(&self, raw: &Value, authenticated: bool) -> OpResult {
+        self.call_with(raw, authenticated, true)
+    }
+
+    fn call_with(&self, raw: &Value, authenticated: bool, streamed: bool) -> OpResult {
+        let started = self.setup.clock.started();
+        let call = check::parse(raw)?;
+        if !authenticated {
+            return Err(HostError::new(
+                ErrorKind::Unauthenticated,
+                "The app token is missing or invalid.",
+            ));
+        }
+        let mut actor = Actor::None;
+        if let Some(ticket) = &call.ticket {
+            match self.tickets.resolve(ticket) {
+                Some(found) => actor = found,
+                None => {
+                    return self.deny(
+                        &call,
+                        &actor,
+                        None,
+                        HostError::new(
+                            ErrorKind::TicketInvalid,
+                            "The ticket is unknown or expired.",
+                        ),
+                    );
+                }
+            }
+        }
+        let Some(kind) = call.kind else {
+            return Ok(self.hello());
+        };
+        let Some(resource) = self
+            .setup
+            .resources
+            .iter()
+            .find(|r| r.kind == kind && Some(r.name.as_str()) == call.resource.as_deref())
+        else {
+            let name = call.resource.clone().unwrap_or_default();
+            let error = HostError::new(
+                ErrorKind::ResourceNotDeclared,
+                format!(
+                    "The {} `{name}` is not declared in the manifest.",
+                    kind.as_str()
+                ),
+            )
+            .with_permission(format!("{}:{name}", kind.as_str()));
+            return self.deny(&call, &actor, None, error);
+        };
+        if let Some(domain) = &resource.data_domain {
+            if !self.setup.agreements.contains(domain) {
+                let error = HostError::new(
+                    ErrorKind::DataAgreementMissing,
+                    format!("No signed agreement covers the data domain `{domain}`."),
+                )
+                .with_data_domain(domain.clone());
+                return self.deny(&call, &actor, Some(resource), error);
+            }
+            if actor == Actor::None {
+                let error = HostError::new(
+                    ErrorKind::TicketInvalid,
+                    format!("A call on the data domain `{domain}` needs a ticket."),
+                );
+                return self.deny(&call, &actor, Some(resource), error);
+            }
+        }
+        if resource.read_only && host::writes_store(&call.op) {
+            let domain = resource.data_domain.clone().unwrap_or_default();
+            let error = HostError::new(
+                ErrorKind::PermissionDenied,
+                format!("The data domain `{domain}` is granted for reading only."),
+            )
+            .with_data_domain(domain);
+            return self.deny(&call, &actor, Some(resource), error);
+        }
+        let sensitive = resource.data_domain.is_some() || call.op == "secret.get";
+        if sensitive && self.setup.integrity == Integrity::Modified {
+            let error = HostError::new(
+                ErrorKind::IntegrityDegraded,
+                "This installation was modified: sensitive data is paused.",
+            );
+            return self.deny(&call, &actor, Some(resource), error);
+        }
+        // A sensitive access is audited once it passes the Trust checks, whatever the op returns.
+        if sensitive {
+            self.record(&call, "allow", None, &actor, Some(resource), None);
+        }
+        match self.execute(&call, resource, started, streamed) {
+            Err(error) if error.kind == ErrorKind::PermissionDenied => {
+                self.deny(&call, &actor, Some(resource), error)
+            }
+            other => other,
+        }
+    }
+
+    fn hello(&self) -> Value {
+        let resources: Vec<Value> = self
+            .setup
+            .resources
+            .iter()
+            .map(|r| json!({ "kind": r.kind.as_str(), "name": r.name }))
+            .collect();
+        json!({
+            "api": host::API,
+            "host_version": self.setup.host_version,
+            "app": { "id": self.setup.app_id, "version": self.setup.app_version },
+            "resources": resources,
+            "limits": host::limits::as_json(),
+            "integrity": {
+                "status": self.setup.integrity.as_str(),
+                "banner": self.setup.integrity.banner(),
+            },
+        })
+    }
+
+    fn execute(
+        &self,
+        call: &check::Call,
+        resource: &Resource,
+        started: clock::Started,
+        streamed: bool,
+    ) -> OpResult {
+        let now = self.setup.clock.now();
+        let args = &call.args;
+        match resource.kind {
+            ResourceKind::Database => {
+                let db = self
+                    .databases
+                    .get(&resource.name)
+                    .ok_or_else(|| internal("database not opened"))?;
+                let mut db = lock(db);
+                if call.op == "database.batch" {
+                    db.batch(args, &self.setup.clock, started)
+                } else {
+                    db.query(args, &self.setup.clock, started)
+                }
+            }
+            ResourceKind::Kv => lock(&self.store).kv(&call.op, &resource.name, args, &now),
+            ResourceKind::Blob => {
+                let max = if streamed {
+                    host::limits::BLOB_BYTES
+                } else {
+                    host::limits::BLOB_JSON_BYTES
+                };
+                lock(&self.store).blob(&call.op, &resource.name, args, &now, max)
+            }
+            ResourceKind::Secret => match self.setup.secrets.get(&resource.name) {
+                Some(value) => Ok(json!({ "value": value })),
+                None => Err(HostError::new(
+                    ErrorKind::Unavailable,
+                    format!(
+                        "The secret `{}` is declared but has no value yet.",
+                        resource.name
+                    ),
+                )),
+            },
+            ResourceKind::Queue | ResourceKind::Schedule | ResourceKind::Job => {
+                let jobs = self.jobs.as_ref().ok_or_else(|| {
+                    HostError::new(
+                        ErrorKind::UnknownOp,
+                        format!("The op {} is not served by this host.", call.op),
+                    )
+                })?;
+                jobs.execute(&call.op, &resource.name, args, &now, self)
+            }
+        }
+    }
+
+    fn deny(
+        &self,
+        call: &check::Call,
+        actor: &Actor,
+        resource: Option<&Resource>,
+        error: HostError,
+    ) -> OpResult {
+        self.record(
+            call,
+            "deny",
+            Some(error.kind.as_str()),
+            actor,
+            resource,
+            error.permission.as_deref(),
+        );
+        Err(error)
+    }
+
+    fn record(
+        &self,
+        call: &check::Call,
+        decision: &str,
+        reason: Option<&str>,
+        actor: &Actor,
+        resource: Option<&Resource>,
+        permission: Option<&str>,
+    ) {
+        let entry = audit::Entry {
+            at: self.setup.clock.now(),
+            app_id: &self.setup.app_id,
+            app_version: &self.setup.app_version,
+            op: &call.op,
+            resource: call.resource.as_deref(),
+            decision,
+            reason,
+            actor,
+            request_id: call.request_id.as_deref(),
+            data_domain: resource.and_then(|r| r.data_domain.as_deref()),
+            permission,
+        };
+        // An audit write that fails must not pass silently, but it cannot change the reply
+        // either: the listener hears of it as an event with an empty hash.
+        let event = lock(&self.store).append_audit(&entry);
+        if let (Some(listener), Ok(event)) = (&self.listener, event) {
+            listener(HostEvent::Audit(event));
+        }
+    }
+}
+
+impl IdSource for Host {
+    fn next_id(&self, prefix: &str) -> String {
+        lock(&self.store).next_id(prefix)
+    }
+}
+
+fn internal(message: &str) -> HostError {
+    HostError::new(ErrorKind::Internal, message)
+}
+
+/// A poisoned lock only means another call panicked; the data under it is still consistent,
+/// since every write is one SQLite transaction.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Reads the `.sql` files of a bundle's `migrations/` folder, in name order.
+///
+/// # Errors
+/// When the folder cannot be read.
+pub fn read_migrations(dir: &Path) -> std::io::Result<Vec<Migration>> {
+    let mut files: Vec<PathBuf> = match std::fs::read_dir(dir) {
+        Ok(entries) => entries
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "sql"))
+            .collect(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    files.sort();
+    files
+        .into_iter()
+        .map(|path| {
+            let sql = std::fs::read_to_string(&path)?;
+            let name = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            Ok(Migration { name, sql })
+        })
+        .collect()
+}
+
+/// Lowercase hex of a digest.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
+            let _infallible = write!(out, "{b:02x}");
+            out
+        })
+}

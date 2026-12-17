@@ -1,0 +1,16 @@
+{
+  "format": "stackforge.manifest/4",
+  "app": { "id": "local.notes", "version": "0.1.0", "name": "Notes" },
+  "resources": {
+    "database": {},
+    "kv": {},
+    "blob": { "maxSize": "1MB", "types": ["text/plain"] },
+    "queue": {},
+    "schedules": { "reminders": {} },
+    "secrets": { "NOTES_KEY": {} },
+    "personSecrets": {},
+    "realtime": {}
+  },
+  "jobs": {},
+  "data": []
+}

@@ -28,6 +28,8 @@ export const limits = {
   queue_batch: 100,
   queue_delay_seconds: 43_200,
   call_timeout_ms: 30_000,
+  /** A durable step's value, as JSON. */
+  step_value_bytes: 1_048_576,
 } as const;
 
 const Statement = z.strictObject({
@@ -70,6 +72,23 @@ const QueueMessage = z.strictObject({
   dedup_key: z.string().max(128).optional(),
 });
 
+/**
+ * What a resource is. `job` names a run of a cron (`manifest.jobs`), a timer schedule or a
+ * queue consumer: the durable steps of that run belong to it.
+ */
+export const ResourceKind = z.enum([
+  "database",
+  "kv",
+  "blob",
+  "queue",
+  "schedule",
+  "secret",
+  "job",
+]);
+
+const RunId = z.string().min(1).max(256);
+const StepName = z.string().min(1).max(128);
+
 /** One entry per op: the resource kind it acts on, its arguments, its result. */
 export const operations = {
   "host.hello": {
@@ -81,7 +100,7 @@ export const operations = {
       app: z.strictObject({ id: z.string(), version: z.string() }),
       resources: z.array(
         z.strictObject({
-          kind: z.enum(["database", "kv", "blob", "queue", "schedule", "secret"]),
+          kind: ResourceKind,
           name: z.string(),
         }),
       ),
@@ -231,6 +250,22 @@ export const operations = {
     kind: "secret",
     args: z.strictObject({}),
     result: z.strictObject({ value: z.string() }),
+  },
+  /**
+   * Durable steps of a job run (P1-17): the SDK's `step("name", fn)` reads the step, and runs fn
+   * then writes its value only when the step was never completed in this run. A run that is
+   * retried (same `run_id`) skips the steps it already completed.
+   */
+  "step.get": {
+    kind: "job",
+    args: z.strictObject({ run_id: RunId, step: StepName }),
+    result: z.strictObject({ found: z.boolean(), value: z.json() }),
+  },
+  "step.put": {
+    kind: "job",
+    /** A step completes once: a second put of the same step keeps the first value. */
+    args: z.strictObject({ run_id: RunId, step: StepName, value: z.json() }),
+    result: z.strictObject({ stored: z.boolean() }),
   },
 } as const;
 

@@ -38,6 +38,11 @@ export const ScheduleFire = z.strictObject({
   /** A cron from the manifest, or a timer set with `schedule.at`. */
   source: z.enum(["cron", "timer"]),
   timer_id: z.string().nullable(),
+  /**
+   * The run this firing starts, stable across its retries: the timer id for a timer,
+   * `<schedule>@<scheduled_at>` for a cron. Durable steps (`step.get`, `step.put`) are kept by it.
+   */
+  run_id: z.string().min(1).max(256),
   scheduled_at: Timestamp,
   payload: z.json(),
 });

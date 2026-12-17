@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { HostReply } from "./envelope.ts";
+import { ResourceKind } from "./ops.ts";
 import { SecretName, Timestamp } from "./values.ts";
 
 /*
@@ -19,7 +20,7 @@ export const RecordingHeader = z.strictObject({
   app: z.strictObject({ id: z.string(), version: z.string() }),
   resources: z.array(
     z.strictObject({
-      kind: z.enum(["database", "kv", "blob", "queue", "schedule", "secret"]),
+      kind: ResourceKind,
       name: z.string(),
       /** A resource that holds data of a domain needs a signed agreement (Trust). */
       data_domain: z.string().optional(),

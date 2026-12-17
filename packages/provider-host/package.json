@@ -7,6 +7,9 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "dependencies": {
+    "@stackforge/contracts": "workspace:*"
+  },
   "devDependencies": {
     "@stackforge/tsconfig": "workspace:*"
   }

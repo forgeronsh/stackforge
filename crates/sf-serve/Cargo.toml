@@ -1,13 +1,23 @@
 [package]
 name = "sf-serve"
 version = "0.0.0"
-description = "Assembles the host: dev and serve profiles."
+description = "Assembles the host: the Local Runtime (stackforge dev), later the serve profile."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
+axum.workspace = true
+base64.workspace = true
+serde_json.workspace = true
+sf-core.workspace = true
+sf-front.workspace = true
+sf-host.workspace = true
+sf-jobs.workspace = true
+sf-supervisor.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

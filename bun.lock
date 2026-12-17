@@ -36,6 +36,9 @@
     "packages/build": {
       "name": "@stackforge/build",
       "version": "0.0.0",
+      "bin": {
+        "stackforge-build": "./src/bin.ts",
+      },
       "dependencies": {
         "@stackforge/contracts": "workspace:*",
         "rolldown": "1.5.1",
@@ -89,6 +92,9 @@
     "packages/provider-host": {
       "name": "@stackforge/provider-host",
       "version": "0.0.0",
+      "dependencies": {
+        "@stackforge/contracts": "workspace:*",
+      },
       "devDependencies": {
         "@stackforge/tsconfig": "workspace:*",
       },

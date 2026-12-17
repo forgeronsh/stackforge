@@ -1,0 +1,431 @@
+//! A database resource: one SQLite file per database (in memory for a recording). The schema
+//! changes only through the bundle's migrations, applied by the host; SQLite's authorizer refuses
+//! every schema, transaction or pragma statement of the app, and a domain granted for reading
+//! opens the connection `query_only`.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+use rusqlite::types::{Value as Sql, ValueRef};
+use rusqlite::{Connection, ErrorCode};
+use serde_json::{Value, json};
+use sf_core::host::{ErrorKind, HostError, OpResult, limits};
+use sha2::{Digest, Sha256};
+
+use crate::clock::{Clock, Started};
+
+/// The table where the host notes the migrations it applied. The app cannot read or write it.
+const MIGRATIONS_TABLE: &str = "_stackforge_migrations";
+
+/// The largest integer JSON carries exactly: beyond it a value is tagged `$bigint`.
+const SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+
+/// A migration of the bundle (`migrations/<timestamp>_<name>.sql`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Migration {
+    pub name: String,
+    pub sql: String,
+}
+
+/// Why the migrations of a database could not be applied.
+#[derive(Debug, thiserror::Error)]
+pub enum MigrationError {
+    #[error("database `{database}`: cannot open: {source}")]
+    Open {
+        database: String,
+        source: rusqlite::Error,
+    },
+    #[error("database `{database}`: migration `{name}` failed: {source}")]
+    Failed {
+        database: String,
+        name: String,
+        source: rusqlite::Error,
+    },
+    #[error(
+        "database `{database}`: migration `{name}` changed after it was applied; write a new migration, or reset the local data"
+    )]
+    Changed { database: String, name: String },
+}
+
+pub struct Database {
+    conn: Connection,
+    /// Set while the host itself runs `BEGIN`, `COMMIT` or `ROLLBACK` for a batch.
+    internal: Arc<AtomicBool>,
+}
+
+impl Database {
+    /// Opens the database and applies the migrations it has not seen. Returns their names.
+    pub fn open(
+        path: Option<&Path>,
+        name: &str,
+        migrations: &[Migration],
+        read_only: bool,
+    ) -> Result<(Self, Vec<String>), MigrationError> {
+        let open_error = |source| MigrationError::Open {
+            database: name.to_owned(),
+            source,
+        };
+        let mut conn = match path {
+            Some(path) => Connection::open(path),
+            None => Connection::open_in_memory(),
+        }
+        .map_err(open_error)?;
+        conn.execute_batch(&format!(
+            "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;
+             CREATE TABLE IF NOT EXISTS {MIGRATIONS_TABLE} (name TEXT PRIMARY KEY, digest TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')))"
+        ))
+        .map_err(open_error)?;
+        let mut applied = Vec::new();
+        for migration in migrations {
+            let digest = format!(
+                "sha256:{}",
+                crate::hex(&Sha256::digest(migration.sql.as_bytes()))
+            );
+            let known: Option<String> = conn
+                .query_row(
+                    &format!("SELECT digest FROM {MIGRATIONS_TABLE} WHERE name = ?1"),
+                    [&migration.name],
+                    |row| row.get(0),
+                )
+                .ok();
+            match known {
+                Some(d) if d == digest => continue,
+                Some(_) => {
+                    return Err(MigrationError::Changed {
+                        database: name.to_owned(),
+                        name: migration.name.clone(),
+                    });
+                }
+                None => {}
+            }
+            let failed = |source| MigrationError::Failed {
+                database: name.to_owned(),
+                name: migration.name.clone(),
+                source,
+            };
+            // One migration, one transaction: it applies whole or not at all.
+            conn.execute_batch(&format!(
+                "BEGIN; {}; INSERT INTO {MIGRATIONS_TABLE} (name, digest) VALUES ('{}', '{digest}'); COMMIT;",
+                migration.sql,
+                migration.name.replace('\'', "''")
+            ))
+            .map_err(|source| {
+                let _rollback = conn.execute_batch("ROLLBACK");
+                failed(source)
+            })?;
+            applied.push(migration.name.clone());
+        }
+        if read_only {
+            conn.execute_batch("PRAGMA query_only = ON")
+                .map_err(open_error)?;
+        }
+        let internal = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&internal);
+        conn.authorizer(Some(move |ctx: AuthContext<'_>| authorize(&ctx, &flag)))
+            .map_err(open_error)?;
+        Ok((Self { conn, internal }, applied))
+    }
+
+    pub fn query(&mut self, args: &Value, clock: &Clock, started: Started) -> OpResult {
+        let result = self.run(args, 0, clock, started)?;
+        Ok(result)
+    }
+
+    pub fn batch(&mut self, args: &Value, clock: &Clock, started: Started) -> OpResult {
+        let statements = args
+            .get("statements")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        self.internal_sql("BEGIN")?;
+        let mut results = Vec::with_capacity(statements.len());
+        for (index, statement) in statements.iter().enumerate() {
+            match self.run(statement, index, clock, started) {
+                Ok(result) => results.push(result),
+                Err(error) => {
+                    self.internal_sql("ROLLBACK")?;
+                    return Err(error);
+                }
+            }
+        }
+        self.internal_sql("COMMIT")?;
+        Ok(json!({ "results": results }))
+    }
+
+    fn internal_sql(&self, sql: &str) -> Result<(), HostError> {
+        self.internal.store(true, Ordering::SeqCst);
+        let result = self.conn.execute_batch(sql);
+        self.internal.store(false, Ordering::SeqCst);
+        result.map_err(|e| HostError::new(ErrorKind::Internal, format!("{sql} failed: {e}")))
+    }
+
+    fn run(&self, statement: &Value, index: usize, clock: &Clock, started: Started) -> OpResult {
+        let sql = statement
+            .get("sql")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if is_forbidden(sql) {
+            return Err(forbidden(index));
+        }
+        if sql.len() > limits::SQL_BYTES {
+            return Err(HostError::new(
+                ErrorKind::TooLarge,
+                format!(
+                    "Statement {index} is longer than {} bytes.",
+                    limits::SQL_BYTES
+                ),
+            ));
+        }
+        let params: Vec<Sql> = statement
+            .get("params")
+            .and_then(Value::as_array)
+            .map(|p| p.iter().map(to_sql).collect())
+            .unwrap_or_default();
+        let mut prepared = self.conn.prepare(sql).map_err(|e| sql_failure(&e, index))?;
+        let columns: Vec<String> = prepared.column_names().map(str::to_owned).collect();
+        if !columns.is_empty() {
+            let mut rows = prepared
+                .query(rusqlite::params_from_iter(params.iter()))
+                .map_err(|e| sql_failure(&e, index))?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next().map_err(|e| sql_failure(&e, index))? {
+                let mut values = Vec::with_capacity(columns.len());
+                for i in 0..columns.len() {
+                    let value = row.get_ref(i).map_err(|e| sql_failure(&e, index))?;
+                    values.push(from_sql(value));
+                }
+                out.push(Value::Array(values));
+            }
+            let read = out.len();
+            return Ok(json!({
+                "columns": columns,
+                "rows": out,
+                "meta": { "changes": 0, "last_row_id": null, "rows_read": read, "rows_written": 0, "duration_ms": clock.elapsed_ms(started) },
+            }));
+        }
+        let changes = prepared
+            .execute(rusqlite::params_from_iter(params.iter()))
+            .map_err(|e| sql_failure(&e, index))?;
+        let last_row_id = if changes > 0 && is_insert(sql) {
+            json!(self.conn.last_insert_rowid())
+        } else {
+            Value::Null
+        };
+        Ok(json!({
+            "columns": [],
+            "rows": [],
+            "meta": { "changes": changes, "last_row_id": last_row_id, "rows_read": 0, "rows_written": changes, "duration_ms": clock.elapsed_ms(started) },
+        }))
+    }
+}
+
+/// The authorizer: what the app may not do even through a statement the prefix check missed.
+fn authorize(ctx: &AuthContext<'_>, internal: &AtomicBool) -> Authorization {
+    if internal.load(Ordering::SeqCst) {
+        return Authorization::Allow;
+    }
+    let touches_host_table = |table: &str| table.eq_ignore_ascii_case(MIGRATIONS_TABLE);
+    match ctx.action {
+        AuthAction::Read { table_name, .. }
+        | AuthAction::Insert { table_name }
+        | AuthAction::Update { table_name, .. }
+        | AuthAction::Delete { table_name } => {
+            if touches_host_table(table_name) {
+                Authorization::Deny
+            } else {
+                Authorization::Allow
+            }
+        }
+        AuthAction::Select | AuthAction::Function { .. } | AuthAction::Recursive => {
+            Authorization::Allow
+        }
+        _ => Authorization::Deny,
+    }
+}
+
+const FORBIDDEN: &[&str] = &[
+    "create",
+    "alter",
+    "drop",
+    "attach",
+    "detach",
+    "pragma",
+    "vacuum",
+    "reindex",
+    "begin",
+    "commit",
+    "rollback",
+    "savepoint",
+    "release",
+];
+
+fn first_word(sql: &str) -> String {
+    sql.trim_start()
+        .chars()
+        .take_while(char::is_ascii_alphabetic)
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
+fn is_forbidden(sql: &str) -> bool {
+    FORBIDDEN.contains(&first_word(sql).as_str())
+}
+
+/// Only an insert has a row id of its own; SQLite would repeat the previous one otherwise.
+fn is_insert(sql: &str) -> bool {
+    matches!(first_word(sql).as_str(), "insert" | "replace")
+}
+
+fn forbidden(index: usize) -> HostError {
+    HostError::new(
+        ErrorKind::ForbiddenStatement,
+        format!(
+            "Statement {index} changes the schema or the transaction; use a migration or a batch."
+        ),
+    )
+}
+
+fn sql_failure(error: &rusqlite::Error, index: usize) -> HostError {
+    let code = match error {
+        rusqlite::Error::SqliteFailure(e, _) => Some(e.code),
+        _ => None,
+    };
+    match code {
+        Some(ErrorCode::ReadOnly) => HostError::new(
+            ErrorKind::PermissionDenied,
+            format!("Statement {index} writes to data granted for reading only."),
+        ),
+        Some(ErrorCode::ConstraintViolation) => HostError::new(
+            ErrorKind::ConstraintFailed,
+            format!("Statement {index}: {error}"),
+        ),
+        Some(ErrorCode::AuthorizationForStatementDenied) => forbidden(index),
+        _ => HostError::new(ErrorKind::SqlError, format!("Statement {index}: {error}")),
+    }
+}
+
+/// A JSON parameter as SQLite takes it: booleans as 1 or 0, tagged blobs and big integers.
+fn to_sql(value: &Value) -> Sql {
+    match value {
+        Value::Null => Sql::Null,
+        Value::Bool(b) => Sql::Integer(i64::from(*b)),
+        Value::Number(n) => n
+            .as_i64()
+            .map_or_else(|| Sql::Real(n.as_f64().unwrap_or_default()), Sql::Integer),
+        Value::String(s) => Sql::Text(s.clone()),
+        Value::Object(o) => {
+            if let Some(blob) = o.get("$blob").and_then(Value::as_str) {
+                Sql::Blob(STANDARD.decode(blob).unwrap_or_default())
+            } else if let Some(big) = o.get("$bigint").and_then(Value::as_str) {
+                big.parse()
+                    .map_or_else(|_| Sql::Text(big.to_owned()), Sql::Integer)
+            } else {
+                Sql::Null
+            }
+        }
+        Value::Array(_) => Sql::Null,
+    }
+}
+
+/// A SQLite value as JSON carries it, as JavaScript reads it: a real with no fraction is an
+/// integer, an integer beyond 2^53 is tagged.
+fn from_sql(value: ValueRef<'_>) -> Value {
+    match value {
+        ValueRef::Null => Value::Null,
+        ValueRef::Integer(i) if (-SAFE_INTEGER..=SAFE_INTEGER).contains(&i) => json!(i),
+        ValueRef::Integer(i) => json!({ "$bigint": i.to_string() }),
+        ValueRef::Real(f) => {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "checked to be a whole number within 2^53"
+            )]
+            let whole = f as i64;
+            #[expect(clippy::cast_precision_loss, reason = "whole is within 2^53, so exact")]
+            let exact = f.fract() == 0.0
+                && (-SAFE_INTEGER..=SAFE_INTEGER).contains(&whole)
+                && whole as f64 == f;
+            if exact { json!(whole) } else { json!(f) }
+        }
+        ValueRef::Text(t) => json!(String::from_utf8_lossy(t)),
+        ValueRef::Blob(b) => json!({ "$blob": STANDARD.encode(b) }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn db(read_only: bool) -> Database {
+        let migrations = vec![Migration {
+            name: "0001_init".into(),
+            sql: "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT UNIQUE)".into(),
+        }];
+        Database::open(None, "main", &migrations, read_only)
+            .unwrap()
+            .0
+    }
+
+    fn query(db: &mut Database, sql: &str) -> OpResult {
+        db.query(
+            &json!({ "sql": sql }),
+            &Clock::Fixed("2026-12-17T09:00:00Z".into()),
+            Clock::Fixed(String::new()).started(),
+        )
+    }
+
+    #[test]
+    fn the_authorizer_refuses_what_the_prefix_check_misses() {
+        let mut db = db(false);
+        let err = query(
+            &mut db,
+            "WITH x AS (SELECT 1) SELECT * FROM _stackforge_migrations",
+        )
+        .unwrap_err();
+        assert_eq!(err.kind, ErrorKind::ForbiddenStatement);
+        let err = query(&mut db, "  /* */ CREATE TABLE u (a)").unwrap_err();
+        assert!(matches!(
+            err.kind,
+            ErrorKind::ForbiddenStatement | ErrorKind::SqlError
+        ));
+        assert_eq!(
+            query(&mut db, "DROP TABLE t").unwrap_err().kind,
+            ErrorKind::ForbiddenStatement
+        );
+    }
+
+    #[test]
+    fn a_read_only_database_refuses_writes() {
+        let mut db = db(true);
+        let err = query(&mut db, "INSERT INTO t (v) VALUES ('a')").unwrap_err();
+        assert_eq!(err.kind, ErrorKind::PermissionDenied);
+        assert!(query(&mut db, "SELECT * FROM t").is_ok());
+    }
+
+    #[test]
+    fn a_changed_migration_is_refused() {
+        let dir = std::env::temp_dir().join(format!("sf-host-mig-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("main.sqlite");
+        let first = vec![Migration {
+            name: "0001".into(),
+            sql: "CREATE TABLE a (x)".into(),
+        }];
+        let (_, applied) = Database::open(Some(&path), "main", &first, false).unwrap();
+        assert_eq!(applied, vec!["0001".to_owned()]);
+        let (_, again) = Database::open(Some(&path), "main", &first, false).unwrap();
+        assert!(again.is_empty());
+        let changed = vec![Migration {
+            name: "0001".into(),
+            sql: "CREATE TABLE b (x)".into(),
+        }];
+        assert!(matches!(
+            Database::open(Some(&path), "main", &changed, false),
+            Err(MigrationError::Changed { .. })
+        ));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

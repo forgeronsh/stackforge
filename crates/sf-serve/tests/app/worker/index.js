@@ -1,0 +1,147 @@
+// A small app without the SDK, written against host-api/1 and the C4 callbacks only: what the
+// Local Runtime test (tests/dev.rs) runs on Bun.
+async function call(env, op, resource, args, ctx) {
+  const response = await fetch(`http://host/host-api/1/${op}`, {
+    method: "POST",
+    unix: env.host.url.slice("unix:".length),
+    headers: { authorization: `Bearer ${env.host.token}`, "content-type": "application/json" },
+    body: JSON.stringify({ resource, args, ...(ctx ? { ctx } : {}) }),
+  });
+  return response.json();
+}
+
+const json = (value, status = 200) =>
+  new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const ctx = {
+      request_id: request.headers.get("x-stackforge-request-id") ?? "none",
+      ticket: request.headers.get("x-stackforge-ticket") ?? undefined,
+    };
+    if (url.pathname === "/__stackforge/host/queue") {
+      const delivery = await request.json();
+      for (const message of delivery.messages) {
+        await call(
+          env,
+          "kv.put",
+          "main",
+          { key: `seen:${message.body.note}`, value: "yes" },
+          {
+            request_id: message.id,
+            ticket: delivery.ticket,
+          },
+        );
+      }
+      return json({ ack: delivery.messages.map((m) => m.id), retry: [] });
+    }
+    if (url.pathname === "/__stackforge/host/schedule") {
+      const fire = await request.json();
+      const jobCtx = { request_id: fire.run_id, ticket: fire.ticket };
+      const step = await call(
+        env,
+        "step.get",
+        fire.schedule,
+        { run_id: fire.run_id, step: "mark" },
+        jobCtx,
+      );
+      if (!step.result.found) {
+        await call(
+          env,
+          "kv.put",
+          "main",
+          { key: `fired:${fire.payload.tag}`, value: fire.run_id },
+          jobCtx,
+        );
+        await call(
+          env,
+          "step.put",
+          fire.schedule,
+          { run_id: fire.run_id, step: "mark", value: true },
+          jobCtx,
+        );
+      }
+      return json({ ok: true });
+    }
+    if (url.pathname === "/notes" && request.method === "POST") {
+      const { text } = await request.json();
+      const insert = await call(
+        env,
+        "database.query",
+        "main",
+        { sql: "INSERT INTO notes (text) VALUES (?)", params: [text] },
+        ctx,
+      );
+      const id = insert.result.meta.last_row_id;
+      await call(env, "queue.send", "main", { body: { note: id } }, ctx);
+      return json({ id });
+    }
+    if (url.pathname === "/notes") {
+      const rows = await call(
+        env,
+        "database.query",
+        "main",
+        { sql: "SELECT id, text FROM notes ORDER BY id" },
+        ctx,
+      );
+      return json(rows.result.rows);
+    }
+    if (url.pathname.startsWith("/kv/")) {
+      const got = await call(env, "kv.get", "main", { key: url.pathname.slice(4) }, ctx);
+      return json(got.result.value);
+    }
+    if (url.pathname === "/later") {
+      const runAt = new Date(Date.now() + 500).toISOString();
+      const set = await call(
+        env,
+        "schedule.at",
+        "reminders",
+        { run_at: runAt, payload: { tag: "soon" } },
+        ctx,
+      );
+      return json(set);
+    }
+    if (url.pathname === "/forbidden") {
+      const refused = await call(env, "kv.get", "other", { key: "x" }, ctx);
+      return json(refused.error.kind);
+    }
+    if (url.pathname === "/forged") {
+      const refused = await call(
+        env,
+        "kv.get",
+        "main",
+        { key: "x" },
+        { request_id: "r", ticket: "tkt_forged" },
+      );
+      return json(refused.error.kind);
+    }
+    if (url.pathname === "/secret") {
+      const secret = await call(env, "secret.get", "NOTES_KEY", {}, ctx);
+      return json(secret.ok ? secret.result.value.length : secret.error.kind);
+    }
+    if (url.pathname === "/blob") {
+      const put = await fetch("http://host/host-api/1/blob/main/a%2Fb.txt", {
+        method: "PUT",
+        unix: env.host.url.slice("unix:".length),
+        headers: {
+          authorization: `Bearer ${env.host.token}`,
+          "content-type": "text/plain",
+          "x-sf-meta-owner": "lea",
+        },
+        body: "hello blob",
+      });
+      const got = await fetch("http://host/host-api/1/blob/main/a%2Fb.txt", {
+        unix: env.host.url.slice("unix:".length),
+        headers: { authorization: `Bearer ${env.host.token}`, range: "bytes=6-9" },
+      });
+      return json({
+        put: put.status,
+        status: got.status,
+        body: await got.text(),
+        owner: got.headers.get("x-sf-meta-owner"),
+      });
+    }
+    return json({ error: "not found" }, 404);
+  },
+};

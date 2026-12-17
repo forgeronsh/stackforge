@@ -1,0 +1,451 @@
+//! The domain of host-api/1 (C4) that every host crate shares: the error table, the limits, the
+//! resource kinds and the op table. No I/O: the hosts (sf-host, sf-jobs, sf-serve) do the rest.
+//! The Zod source of `packages/contracts/src/host-api` is the reference; a test of sf-serve
+//! replays the recordings of `fixtures/host-api` to keep both in step.
+
+use serde_json::{Map, Value, json};
+
+/// The version string of the API, as `host.hello` gives it.
+pub const API: &str = "host-api/1";
+
+/// Every refusal of the host, with its diagnostic code (family SF4, C6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ErrorKind {
+    MalformedCall,
+    UnknownOp,
+    Unauthenticated,
+    ResourceNotDeclared,
+    PermissionDenied,
+    DataAgreementMissing,
+    TicketInvalid,
+    TooLarge,
+    ForbiddenStatement,
+    ConstraintFailed,
+    SqlError,
+    PreconditionFailed,
+    RateLimited,
+    Timeout,
+    Unavailable,
+    IntegrityDegraded,
+    Internal,
+}
+
+impl ErrorKind {
+    /// The name the contract gives the kind.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::MalformedCall => "malformed_call",
+            Self::UnknownOp => "unknown_op",
+            Self::Unauthenticated => "unauthenticated",
+            Self::ResourceNotDeclared => "resource_not_declared",
+            Self::PermissionDenied => "permission_denied",
+            Self::DataAgreementMissing => "data_agreement_missing",
+            Self::TicketInvalid => "ticket_invalid",
+            Self::TooLarge => "too_large",
+            Self::ForbiddenStatement => "forbidden_statement",
+            Self::ConstraintFailed => "constraint_failed",
+            Self::SqlError => "sql_error",
+            Self::PreconditionFailed => "precondition_failed",
+            Self::RateLimited => "rate_limited",
+            Self::Timeout => "timeout",
+            Self::Unavailable => "unavailable",
+            Self::IntegrityDegraded => "integrity_degraded",
+            Self::Internal => "internal",
+        }
+    }
+
+    /// The diagnostic code (`SF4xxx`).
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::MalformedCall => "SF4001",
+            Self::UnknownOp => "SF4002",
+            Self::Unauthenticated => "SF4003",
+            Self::ResourceNotDeclared => "SF4004",
+            Self::PermissionDenied => "SF4005",
+            Self::DataAgreementMissing => "SF4006",
+            Self::TicketInvalid => "SF4007",
+            Self::TooLarge => "SF4008",
+            Self::ForbiddenStatement => "SF4009",
+            Self::ConstraintFailed => "SF4010",
+            Self::SqlError => "SF4011",
+            Self::PreconditionFailed => "SF4012",
+            Self::RateLimited => "SF4013",
+            Self::Timeout => "SF4014",
+            Self::Unavailable => "SF4015",
+            Self::IntegrityDegraded => "SF4016",
+            Self::Internal => "SF4099",
+        }
+    }
+
+    /// The HTTP status of the binding; the body stays authoritative.
+    #[must_use]
+    pub const fn status(self) -> u16 {
+        match self {
+            Self::MalformedCall | Self::SqlError => 400,
+            Self::Unauthenticated | Self::TicketInvalid => 401,
+            Self::ResourceNotDeclared
+            | Self::PermissionDenied
+            | Self::DataAgreementMissing
+            | Self::ForbiddenStatement => 403,
+            Self::UnknownOp => 404,
+            Self::ConstraintFailed => 409,
+            Self::PreconditionFailed => 412,
+            Self::TooLarge => 413,
+            Self::RateLimited => 429,
+            Self::Internal => 500,
+            Self::Unavailable | Self::IntegrityDegraded => 503,
+            Self::Timeout => 504,
+        }
+    }
+
+    /// Whether the same call can succeed later without any change.
+    #[must_use]
+    pub const fn retryable(self) -> bool {
+        matches!(
+            self,
+            Self::RateLimited | Self::Timeout | Self::Unavailable | Self::Internal
+        )
+    }
+
+    /// Whether a refusal of this kind is a Trust decision, written to the audit log.
+    #[must_use]
+    pub const fn is_trust(self) -> bool {
+        matches!(
+            self,
+            Self::ResourceNotDeclared
+                | Self::PermissionDenied
+                | Self::DataAgreementMissing
+                | Self::TicketInvalid
+                | Self::IntegrityDegraded
+        )
+    }
+}
+
+/// A refusal of the host, as the `error` of a reply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostError {
+    pub kind: ErrorKind,
+    /// English, one sentence, never a value or a row.
+    pub message: String,
+    pub permission: Option<String>,
+    pub data_domain: Option<String>,
+    pub retry_after: Option<u64>,
+}
+
+impl HostError {
+    #[must_use]
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            permission: None,
+            data_domain: None,
+            retry_after: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_permission(mut self, permission: impl Into<String>) -> Self {
+        self.permission = Some(permission.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_data_domain(mut self, domain: impl Into<String>) -> Self {
+        self.data_domain = Some(domain.into());
+        self
+    }
+
+    /// The error as the contract writes it.
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        let mut error = Map::new();
+        error.insert("kind".into(), json!(self.kind.as_str()));
+        error.insert("code".into(), json!(self.kind.code()));
+        error.insert("message".into(), json!(self.message));
+        error.insert("retryable".into(), json!(self.kind.retryable()));
+        if let Some(permission) = &self.permission {
+            error.insert("permission".into(), json!(permission));
+        }
+        if let Some(domain) = &self.data_domain {
+            error.insert("data_domain".into(), json!(domain));
+        }
+        if let Some(after) = self.retry_after {
+            error.insert("retry_after".into(), json!(after));
+        }
+        Value::Object(error)
+    }
+}
+
+/// What a host answers: a result, or a refusal.
+pub type OpResult = Result<Value, HostError>;
+
+/// A reply as the contract writes it.
+#[must_use]
+pub fn reply_json(result: &OpResult) -> Value {
+    match result {
+        Ok(value) => json!({ "ok": true, "result": value }),
+        Err(error) => json!({ "ok": false, "error": error.to_json() }),
+    }
+}
+
+/// The limits of host-api/1: the smallest of the targets, so that an app moves between them.
+pub mod limits {
+    pub const SQL_PARAMS: usize = 100;
+    pub const SQL_BYTES: usize = 100_000;
+    pub const BATCH_STATEMENTS: usize = 100;
+    pub const KV_KEY_BYTES: usize = 512;
+    pub const KV_VALUE_BYTES: usize = 1_048_576;
+    pub const KV_LIST_LIMIT: u64 = 1000;
+    pub const BLOB_JSON_BYTES: usize = 8_388_608;
+    pub const BLOB_BYTES: usize = 104_857_600;
+    pub const BLOB_KEY_BYTES: usize = 1024;
+    pub const QUEUE_MESSAGE_BYTES: usize = 131_072;
+    pub const QUEUE_BATCH: usize = 100;
+    pub const QUEUE_DELAY_SECONDS: i64 = 43_200;
+    pub const STEP_VALUE_BYTES: usize = 1_048_576;
+    pub const CALL_TIMEOUT_MS: u64 = 30_000;
+
+    /// The limits as `host.hello` gives them, in the contract's names.
+    #[must_use]
+    pub fn as_json() -> serde_json::Value {
+        serde_json::json!({
+            "sql_params": SQL_PARAMS,
+            "sql_bytes": SQL_BYTES,
+            "batch_statements": BATCH_STATEMENTS,
+            "kv_key_bytes": KV_KEY_BYTES,
+            "kv_value_bytes": KV_VALUE_BYTES,
+            "kv_list_limit": KV_LIST_LIMIT,
+            "blob_json_bytes": BLOB_JSON_BYTES,
+            "blob_bytes": BLOB_BYTES,
+            "blob_key_bytes": BLOB_KEY_BYTES,
+            "queue_message_bytes": QUEUE_MESSAGE_BYTES,
+            "queue_batch": QUEUE_BATCH,
+            "queue_delay_seconds": QUEUE_DELAY_SECONDS,
+            "call_timeout_ms": CALL_TIMEOUT_MS,
+            "step_value_bytes": STEP_VALUE_BYTES,
+        })
+    }
+}
+
+/// The kind of resource an op acts on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ResourceKind {
+    Database,
+    Kv,
+    Blob,
+    Queue,
+    Schedule,
+    Secret,
+    /// A run of a cron, a timer or a queue consumer: what durable steps belong to.
+    Job,
+}
+
+impl ResourceKind {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Database => "database",
+            Self::Kv => "kv",
+            Self::Blob => "blob",
+            Self::Queue => "queue",
+            Self::Schedule => "schedule",
+            Self::Secret => "secret",
+            Self::Job => "job",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "database" => Self::Database,
+            "kv" => Self::Kv,
+            "blob" => Self::Blob,
+            "queue" => Self::Queue,
+            "schedule" => Self::Schedule,
+            "secret" => Self::Secret,
+            "job" => Self::Job,
+            _ => return None,
+        })
+    }
+}
+
+/// Every op of host-api/1, with the kind of resource it acts on (`None` for `host.hello`).
+pub const OPS: &[(&str, Option<ResourceKind>)] = &[
+    ("host.hello", None),
+    ("database.query", Some(ResourceKind::Database)),
+    ("database.batch", Some(ResourceKind::Database)),
+    ("kv.get", Some(ResourceKind::Kv)),
+    ("kv.put", Some(ResourceKind::Kv)),
+    ("kv.delete", Some(ResourceKind::Kv)),
+    ("kv.list", Some(ResourceKind::Kv)),
+    ("blob.head", Some(ResourceKind::Blob)),
+    ("blob.get", Some(ResourceKind::Blob)),
+    ("blob.put", Some(ResourceKind::Blob)),
+    ("blob.delete", Some(ResourceKind::Blob)),
+    ("blob.list", Some(ResourceKind::Blob)),
+    ("queue.send", Some(ResourceKind::Queue)),
+    ("queue.send_batch", Some(ResourceKind::Queue)),
+    ("schedule.at", Some(ResourceKind::Schedule)),
+    ("schedule.cancel", Some(ResourceKind::Schedule)),
+    ("secret.get", Some(ResourceKind::Secret)),
+    ("step.get", Some(ResourceKind::Job)),
+    ("step.put", Some(ResourceKind::Job)),
+];
+
+/// The resource kind of an op, or `None` when the op is not part of host-api/1.
+#[must_use]
+pub fn op_kind(op: &str) -> Option<Option<ResourceKind>> {
+    OPS.iter()
+        .find(|(name, _)| *name == op)
+        .map(|(_, kind)| *kind)
+}
+
+/// The ops that write to a kv or a blob store, refused on a domain granted for reading.
+#[must_use]
+pub fn writes_store(op: &str) -> bool {
+    matches!(op, "kv.put" | "kv.delete" | "blob.put" | "blob.delete")
+}
+
+/// A resource name as the manifest declares it: `^[a-z][a-z0-9_-]{0,62}$`.
+#[must_use]
+pub fn is_resource_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    matches!(chars.next(), Some('a'..='z'))
+        && name.len() <= 63
+        && chars.all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-'))
+}
+
+/// A secret name: `^[A-Z][A-Z0-9_]{0,127}$`.
+#[must_use]
+pub fn is_secret_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    matches!(chars.next(), Some('A'..='Z'))
+        && name.len() <= 128
+        && chars.all(|c| matches!(c, 'A'..='Z' | '0'..='9' | '_'))
+}
+
+/// Who a call acts for, read from its ticket; never a name the app gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Actor {
+    User(String),
+    Job(String),
+    None,
+}
+
+impl Actor {
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        match self {
+            Self::User(id) => json!({ "kind": "user", "id": id }),
+            Self::Job(id) => json!({ "kind": "job", "id": id }),
+            Self::None => json!({ "kind": "none", "id": null }),
+        }
+    }
+
+    #[must_use]
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Self::User(id) | Self::Job(id) => Some(id),
+            Self::None => None,
+        }
+    }
+}
+
+/// Turns tickets into actors. The front door issues them, the host reads them.
+pub trait Tickets: Send + Sync {
+    /// The actor of a ticket, or `None` when it is unknown or expired.
+    fn resolve(&self, ticket: &str) -> Option<Actor>;
+}
+
+/// Issues tickets: the front door, for each request, job or delivery.
+pub trait TicketIssuer: Send + Sync {
+    /// A new ticket for `actor`, or `None` when none can be made (no randomness).
+    fn issue(&self, actor: Actor) -> Option<String>;
+    /// Forgets a ticket once its request or job is over.
+    fn revoke(&self, ticket: &str);
+}
+
+/// JSON with sorted keys and no spaces: enough of JCS (RFC 8785) for audit hashes of plain data,
+/// and the same bytes as `canonicalJson` of `@stackforge/testing`.
+#[must_use]
+pub fn canonical_json(value: &Value) -> String {
+    match value {
+        Value::Array(items) => {
+            let inner: Vec<String> = items.iter().map(canonical_json).collect();
+            format!("[{}]", inner.join(","))
+        }
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let inner: Vec<String> = keys
+                .into_iter()
+                .filter_map(|k| {
+                    map.get(k)
+                        .map(|v| format!("{}:{}", Value::String(k.clone()), canonical_json(v)))
+                })
+                .collect();
+            format!("{{{}}}", inner.join(","))
+        }
+        other => other.to_string(),
+    }
+}
+
+/// Gives the ids a host hands out (`msg_0001`, `tmr_0002`): one counter per host, so that a
+/// replay gives the same ids and a restarted dev host never repeats one.
+pub trait IdSource {
+    fn next_id(&self, prefix: &str) -> String;
+}
+
+/// Runs the ops of a kind the data host does not hold itself (queues, schedules, durable steps:
+/// sf-jobs), once the Trust checks passed.
+pub trait OpHandler: Send + Sync {
+    /// `args` passed the op's schema; `now` is the host's clock, RFC 3339 in UTC.
+    fn execute(
+        &self,
+        op: &str,
+        resource: &str,
+        args: &Value,
+        now: &str,
+        ids: &dyn IdSource,
+    ) -> OpResult;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_error_table_matches_the_contract() {
+        let e = HostError::new(ErrorKind::ResourceNotDeclared, "x").with_permission("kv:cache");
+        assert_eq!(
+            e.to_json(),
+            json!({"kind":"resource_not_declared","code":"SF4004","message":"x","retryable":false,"permission":"kv:cache"})
+        );
+        assert_eq!(ErrorKind::Unavailable.status(), 503);
+        assert!(ErrorKind::Unavailable.retryable());
+        assert!(ErrorKind::TicketInvalid.is_trust());
+    }
+
+    #[test]
+    fn names_follow_the_manifest() {
+        assert!(is_resource_name("main"));
+        assert!(!is_resource_name("Main Database"));
+        assert!(is_secret_name("STRIPE_KEY"));
+        assert!(!is_secret_name("stripe"));
+        assert_eq!(op_kind("step.get"), Some(Some(ResourceKind::Job)));
+        assert_eq!(op_kind("host.hello"), Some(None));
+        assert_eq!(op_kind("database.drop"), None);
+    }
+
+    #[test]
+    fn canonical_json_sorts_keys() {
+        let v = json!({"b": 1, "a": [true, null, "é"], "c": {"z": 1, "y": 2}});
+        assert_eq!(
+            canonical_json(&v),
+            r#"{"a":[true,null,"é"],"b":1,"c":{"y":2,"z":1}}"#
+        );
+    }
+}
