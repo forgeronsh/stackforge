@@ -20,7 +20,7 @@ import {
   type CronJob,
   type DatabaseAccess,
   type HostSetup,
-  type Mailbox,
+  type ListedPerson,
 } from "@stackforge/host-core";
 
 import { durableSql } from "./sql.ts";
@@ -40,7 +40,7 @@ export interface AppCode {
 /**
  * What an installation tells its App Host. `now` fixes the clock (the conformance suite does):
  * the host then sets no alarm, and {@link AppHostObject.wake} alone runs what is due. `tickets`,
- * `secrets` and `people` are given here until the Org Host serves them.
+ * `secrets` and the directory (`people`, `teams`) are given here until the Org Host serves them.
  */
 export interface AppHostConfig {
   setup: HostSetup;
@@ -52,7 +52,8 @@ export interface AppHostConfig {
   now?: string;
   tickets?: Record<string, Actor>;
   secrets?: Record<string, string>;
-  people?: Record<string, Mailbox>;
+  people?: Record<string, ListedPerson>;
+  teams?: Record<string, { name: string }>;
 }
 
 /** An App Host config from a recording header: the form the conformance suite speaks. */
@@ -75,6 +76,7 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
     tickets: header.tickets,
     secrets: header.secrets,
     people: header.people,
+    teams: header.teams,
   };
 }
 
@@ -353,7 +355,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
         return { kind: found[0] as "user" | "job", id: String(found[1]) };
       },
       secret: (name) => config.secrets?.[name],
-      person: (id) => config.people?.[id],
+      person: () => undefined,
+      directory: () => ({ people: config.people ?? {}, teams: config.teams ?? {} }),
       // Until the mail provider is wired (P2-18), the cloud host keeps mail as development does.
       sender: (appId, fromName) => ({ email: `${appId}@apps.localhost`, name: fromName ?? appId }),
       mailStatus: "captured",

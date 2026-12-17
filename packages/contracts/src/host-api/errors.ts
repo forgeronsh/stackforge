@@ -21,6 +21,8 @@ export const hostErrors = {
   timeout: { code: "SF4014", status: 504, retryable: true },
   unavailable: { code: "SF4015", status: 503, retryable: true },
   integrity_degraded: { code: "SF4016", status: 503, retryable: false },
+  /** C10: the ticket names no person of the directory (a job, a public request, a removed member). */
+  person_unknown: { code: "SF4018", status: 404, retryable: false },
   internal: { code: "SF4099", status: 500, retryable: true },
 } as const;
 

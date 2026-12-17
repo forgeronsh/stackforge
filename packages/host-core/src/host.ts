@@ -10,6 +10,7 @@ import {
   limits,
   operations,
   permissionOps,
+  personOps,
   type AuditEvent,
   type HostReply,
   type OpName,
@@ -27,6 +28,15 @@ export type Resource = RecordingHeader["resources"][number];
 export type Actor = AuditEvent["actor"];
 export type Integrity = RecordingHeader["integrity"];
 type Call = z.infer<typeof HostCall>;
+
+/** A person the directory lists, disabled ones too (the recording header's shape). */
+export type ListedPerson = RecordingHeader["people"][string];
+
+/** The organization's directory, as the host reads it. */
+export interface DirectorySource {
+  people: Record<string, ListedPerson>;
+  teams: Record<string, { name: string }>;
+}
 
 export interface Mailbox {
   email: string;
@@ -90,8 +100,13 @@ export interface HostDeps {
   /** Who a ticket stands for, or undefined when the host does not know it. */
   actor(ticket: string): Actor | undefined;
   secret(name: string): string | undefined;
-  /** The address of a person of the organization. */
+  /**
+   * The address of a person the directory does not list (testApp gives every person one).
+   * Listed people come from `directory`.
+   */
   person(id: string): Mailbox | undefined;
+  /** The directory: people and teams of the organization. Absent: no one is listed. */
+  directory?(): DirectorySource;
   /** The address the app sends from: the host chooses it, the app only names itself. */
   sender(appId: string, fromName: string | undefined): Mailbox;
   /** Whether this host sends mail on (`queued`) or keeps it (`captured`, development). */
@@ -175,6 +190,18 @@ export class Host {
     }
     if (call.op === "host.hello") return ok(this.#hello());
 
+    // The person's own ops: no permission, not audited, but a person's ticket.
+    if ((personOps as readonly string[]).includes(call.op)) {
+      const id = actor.kind === "user" ? actor.id : null;
+      if (id === null || this.#active(id) === null) {
+        return fail(
+          "person_unknown",
+          "This call needs the ticket of a person of the organization.",
+        );
+      }
+      return this.#guard(() => this.#preferences(call.op, id, call.args));
+    }
+
     // An op without resource is guarded by its Trust permission, and is a sensitive access.
     const permission = (permissionOps as Record<string, string | undefined>)[call.op];
     if (permission !== undefined) {
@@ -189,12 +216,17 @@ export class Host {
         );
       }
       if (this.#setup.integrity === "modified") {
+        const what = call.op === "email.send" ? "sending" : "sensitive data";
         return deny(
-          fail("integrity_degraded", "This installation was modified: sending is paused."),
+          fail("integrity_degraded", `This installation was modified: ${what} is paused.`),
           actor,
         );
       }
       this.#record(call, "allow", null, actor, undefined, permission);
+      const withTeams = this.#setup.grants.includes("directory.teams.read");
+      if (call.op === "people.get") return this.#guard(() => this.#get(call.args, withTeams));
+      if (call.op === "people.search") return this.#guard(() => this.#search(call.args, withTeams));
+      if (call.op === "teams.list") return this.#guard(() => this.#teams());
       return this.#guard(() =>
         this.#email(call, actor, operations["email.send"].args.parse(call.args)),
       );
@@ -340,6 +372,99 @@ export class Host {
     }
   }
 
+  #directory(): DirectorySource {
+    return this.#deps.directory?.() ?? { people: {}, teams: {} };
+  }
+
+  /** An active person: listed and not disabled, else one `person` gives, else null. */
+  #active(id: string): ListedPerson | null {
+    const listed = this.#directory().people[id];
+    if (listed !== undefined) return listed.disabled ? null : listed;
+    const mailbox = this.#deps.person(id);
+    if (mailbox === undefined) return null;
+    return { kind: "member", teams: [], disabled: false, ...mailbox };
+  }
+
+  #view(id: string, p: ListedPerson, withTeams: boolean) {
+    return {
+      id,
+      kind: p.kind,
+      name: p.name ?? id,
+      avatar: null,
+      locale: p.locale ?? null,
+      time_zone: p.time_zone ?? null,
+      ...(withTeams ? { teams: [...new Set(p.teams)].sort() } : {}),
+    };
+  }
+
+  #get(input: unknown, withTeams: boolean) {
+    const a = operations["people.get"].args.parse(input);
+    const ids = [...new Set(a.ids)];
+    const people = ids.flatMap((id) => {
+      const p = this.#active(id);
+      return p === null ? [] : [this.#view(id, p, withTeams)];
+    });
+    return { people, missing: ids.filter((id) => this.#active(id) === null) };
+  }
+
+  /** Every word of the query begins a word of the name, any case; by name then id. */
+  #search(input: unknown, withTeams: boolean) {
+    const a = operations["people.search"].args.parse(input);
+    const words = a.query.toLowerCase().split(/\s+/).filter(Boolean);
+    const nameOf = (id: string, p: ListedPerson) => (p.name ?? id).toLowerCase();
+    const hits = Object.entries(this.#directory().people)
+      .filter(([id, p]) => {
+        if (p.disabled) return false;
+        if (a.team !== undefined && !p.teams.includes(a.team)) return false;
+        const name = nameOf(id, p).split(/\s+/).filter(Boolean);
+        return words.every((w) => name.some((n) => n.startsWith(w)));
+      })
+      .sort(([ia, pa], [ib, pb]) => {
+        const na = nameOf(ia, pa);
+        const nb = nameOf(ib, pb);
+        return na < nb ? -1 : na > nb ? 1 : ia < ib ? -1 : ia > ib ? 1 : 0;
+      });
+    return { people: hits.slice(0, a.limit).map(([id, p]) => this.#view(id, p, withTeams)) };
+  }
+
+  #teams() {
+    const { people, teams } = this.#directory();
+    const active = Object.values(people).filter((p) => !p.disabled);
+    return {
+      teams: Object.entries(teams)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([id, t]) => ({
+          id,
+          name: t.name,
+          members: active.filter((p) => p.teams.includes(id)).length,
+        })),
+    };
+  }
+
+  #preferences(op: OpName, person: string, input: unknown) {
+    const { state } = this.#deps;
+    if (op === "person.preferences.get") {
+      const stored = state.preferences(person);
+      return { value: stored === null ? null : (JSON.parse(stored) as unknown) };
+    }
+    const value = operations["person.preferences.put"].args.parse(input).value ?? null;
+    if (value === null) {
+      state.setPreferences(person, null);
+      return {};
+    }
+    const text = canonicalJson(value);
+    if (byteLength(text) > limits.preferences_bytes) {
+      throw new Failure(
+        hostError(
+          "too_large",
+          `Preferences hold at most ${limits.preferences_bytes} bytes of JSON.`,
+        ),
+      );
+    }
+    state.setPreferences(person, text);
+    return {};
+  }
+
   #email(call: Call, actor: Actor, a: z.output<(typeof operations)["email.send"]["args"]>) {
     const { state } = this.#deps;
     const status = this.#deps.mailStatus;
@@ -347,7 +472,13 @@ export class Host {
     if (known !== null) return { message_id: known, deduplicated: true, status };
     const resolve = (r: (typeof a.to)[number]): Mailbox => {
       if ("email" in r) return r;
-      const person = this.#deps.person(r.person);
+      const found = this.#active(r.person);
+      const person: Mailbox | null =
+        found === null
+          ? null
+          : found.name === undefined
+            ? { email: found.email }
+            : { email: found.email, name: found.name };
       if (!person) {
         throw new Failure(
           hostError(

@@ -3,7 +3,6 @@
 //! opens. Forgeron Cloud hands mails to the Organization's provider instead. The in-memory host
 //! of `@stackforge/testing` does the same, line for line, so both answer the recordings alike.
 
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -11,6 +10,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use sf_core::host::{Actor, ErrorKind, HostError, limits};
+
+use crate::people::People;
 
 /// An address, and the name shown beside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,40 +40,6 @@ impl Mailbox {
         match &self.name {
             Some(name) => format!("{} <{}>", phrase(name), self.email),
             None => self.email.clone(),
-        }
-    }
-}
-
-/// Who a mail may name as `{ person }`: the people of the Organization and their address.
-#[derive(Debug, Clone)]
-pub enum People {
-    /// The people the host knows (recordings, a server's directory).
-    Listed(BTreeMap<String, Mailbox>),
-    /// The Local Runtime: there is no Organization on a developer's machine, so every person
-    /// has an address under `people.localhost`, and the mail stays on the machine anyway.
-    Local,
-}
-
-impl People {
-    fn resolve(&self, id: &str) -> Option<Mailbox> {
-        match self {
-            Self::Listed(people) => people.get(id).cloned(),
-            Self::Local => {
-                let local: String = id
-                    .chars()
-                    .map(|c| {
-                        if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-                            c.to_ascii_lowercase()
-                        } else {
-                            '-'
-                        }
-                    })
-                    .collect();
-                Some(Mailbox {
-                    email: format!("{local}@people.localhost"),
-                    name: Some(id.to_owned()),
-                })
-            }
         }
     }
 }
@@ -136,7 +103,7 @@ pub(crate) fn draft(
             .unwrap_or_default()
             .iter()
             .map(|item| match item.get("person").and_then(Value::as_str) {
-                Some(id) => people.resolve(id).ok_or_else(|| {
+                Some(id) => people.mailbox(id).ok_or_else(|| {
                     HostError::new(
                         ErrorKind::PreconditionFailed,
                         format!("No person `{id}` with an address in this organization."),
@@ -409,7 +376,7 @@ mod tests {
 
     #[test]
     fn refuses_an_unknown_person_and_a_mail_too_large() {
-        let people = People::Listed(BTreeMap::new());
+        let people = People::Listed(crate::people::Directory::default());
         let args = json!({ "to": [{ "person": "usr_x" }], "subject": "s", "text": "t" });
         let error = draft(&args, &people, "a.b", String::new(), None, Actor::None)
             .err()

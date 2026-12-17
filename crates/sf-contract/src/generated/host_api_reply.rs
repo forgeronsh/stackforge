@@ -150,6 +150,8 @@ pub enum HostReplyVariant1ErrorKind {
     Unavailable,
     #[serde(rename = "integrity_degraded")]
     IntegrityDegraded,
+    #[serde(rename = "person_unknown")]
+    PersonUnknown,
     #[serde(rename = "internal")]
     Internal,
 }
@@ -186,6 +188,7 @@ impl ::std::fmt::Display for HostReplyVariant1ErrorKind {
             Self::Timeout => f.write_str("timeout"),
             Self::Unavailable => f.write_str("unavailable"),
             Self::IntegrityDegraded => f.write_str("integrity_degraded"),
+            Self::PersonUnknown => f.write_str("person_unknown"),
             Self::Internal => f.write_str("internal"),
         }
     }
@@ -210,6 +213,7 @@ impl ::std::str::FromStr for HostReplyVariant1ErrorKind {
             "timeout" => Ok(Self::Timeout),
             "unavailable" => Ok(Self::Unavailable),
             "integrity_degraded" => Ok(Self::IntegrityDegraded),
+            "person_unknown" => Ok(Self::PersonUnknown),
             "internal" => Ok(Self::Internal),
             _ => Err("invalid value".into()),
         }

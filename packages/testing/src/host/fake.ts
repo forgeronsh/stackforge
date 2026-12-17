@@ -90,7 +90,8 @@ export class HostFake {
         nextId,
         actor: (ticket) => h.tickets[ticket],
         secret: (name) => h.secrets[name],
-        person: (id) => h.people[id] ?? person(id),
+        person,
+        directory: () => ({ people: h.people, teams: h.teams }),
         sender: (appId, fromName) => ({ email: devSender(appId), name: fromName ?? appId }),
         mailStatus: "captured",
         mail: (m) =>
