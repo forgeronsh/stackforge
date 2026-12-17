@@ -52,3 +52,5 @@ export const query = (options: Options, run: unknown) => {
 };
 
 export { z } from "zod";
+
+export const bridge = (options: Options) => define("bridge", "bridge", options, {});

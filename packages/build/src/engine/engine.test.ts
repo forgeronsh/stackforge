@@ -5,7 +5,7 @@ import { join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { BundleSchema, bundleContentProblems } from "@stackforge/contracts/bundle";
-import { ManifestSchema } from "@stackforge/contracts/manifest";
+import { ManifestSchema, staleBridgeHashes } from "@stackforge/contracts/manifest";
 import { WorkerMessage, type Skeleton } from "@stackforge/contracts/worker";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -80,6 +80,7 @@ function defs(): Skeleton["definitions"] {
     { kind: "table", module: "tasks", name: "tasks", location: at("x") },
     { kind: "entity", module: "tasks", name: "Task", location: at("x") },
     { kind: "event", module: "tasks", name: "task.created", location: at("x") },
+    { kind: "bridge", module: "app", name: "bridge", location: at("x") },
   ];
 }
 
@@ -102,7 +103,7 @@ describe("the real engine", () => {
     expect(load.reply.type).toBe("result");
     const result = (load.reply as { result: { definitions: unknown[]; comparison: unknown } })
       .result;
-    expect(result.comparison).toEqual({ matched: 5, only_static: [], only_runtime: [] });
+    expect(result.comparison).toEqual({ matched: 6, only_static: [], only_runtime: [] });
     expect(result.definitions).toContainEqual(
       expect.objectContaining({
         kind: "action",
@@ -146,6 +147,8 @@ describe("the real engine", () => {
       emits: ["task.created"],
     });
     expect(manifest.tables["tasks"]?.row).toBe("Task");
+    expect(manifest.bridges.provides["create-task"]?.action).toBe("tasks.create");
+    expect(await staleBridgeHashes(manifest)).toEqual([]);
     expect(manifest.schemas["Task"]).toMatchObject({
       properties: { createdAt: { type: "string", format: "date-time" } },
     });
@@ -163,6 +166,7 @@ describe("the real engine", () => {
     };
     expect(worker.definitions.map((d) => d[DEFINITION]?.name).sort()).toEqual([
       "Task",
+      "bridge",
       "lea.hello",
       "task.created",
       "tasks",
@@ -195,7 +199,10 @@ describe("the real engine", () => {
     const out = (built.reply as { result: { manifest_path: string; digest: string } }).result;
     const { schemas: _, ...structure } = JSON.parse(readFileSync(out.manifest_path, "utf8")) as {
       schemas: unknown;
+      bridges: { provides: Record<string, { hash?: string }> };
     };
+    // The Static Analyser leaves the bridge hashes to the worker.
+    delete structure.bridges.provides["create-task"]!.hash;
 
     const second = start(root);
     await second.hello();
@@ -208,7 +215,9 @@ describe("the real engine", () => {
 
     const third = start(root);
     await third.hello();
-    const broken = structuredClone(structure) as { actions: Record<string, { input: string }> };
+    const broken = structuredClone(structure) as unknown as {
+      actions: Record<string, { input: string }>;
+    };
     broken.actions["tasks.create"]!.input = "tasks.create.args";
     await third.request("load", { entry: "app.ts", skeleton: { ...skeleton(), manifest: broken } });
     const refused = await third.request("bundle", { out_dir: "out/c", mode: "production" });
