@@ -40,3 +40,11 @@ export {
   type Created,
   type Organization,
 } from "./control.ts";
+export {
+  awsKmsSigner,
+  localSigner,
+  signAwsRequest,
+  type AwsCredentials,
+  type Signer,
+} from "./kms.ts";
+export { sealBuild, type BuildSeal, type SealRefusal } from "./seal.ts";
