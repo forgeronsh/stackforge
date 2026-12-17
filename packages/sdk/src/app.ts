@@ -4,7 +4,7 @@ import { brand, type Branded } from "./definition.ts";
  * app.ts: what the app is and what it asks for. Everything is a literal: the Static Analyser
  * reads it without running it, and it becomes the sections app, access, permissions, data,
  * connectors and resources of manifest 4. The level of a permission belongs to the catalog
- * (`permissions.ts` of the contracts); the app repeats it so the signed manifest reads alone.
+ * (`permissions.ts` of the contracts); the app repeats it so the sealed manifest reads alone.
  */
 
 export type Interface = "web" | "api" | "mcp" | "cli";

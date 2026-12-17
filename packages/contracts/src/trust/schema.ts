@@ -257,7 +257,7 @@ const ClearedPermissionSchema = z
   .regex(/^(system|feature)\.[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/);
 
 /**
- * Exceptional access Forgeron grants after a review: permissions an app identifier may use,
+ * A Clearance, which Forgeron grants after a review: permissions an app identifier may use,
  * optionally for one organization only (then honored only when the release is signedFor it, and
  * only in its server). A release cites it by id in `grants`; the install package carries it.
  */

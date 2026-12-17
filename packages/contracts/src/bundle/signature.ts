@@ -46,7 +46,7 @@ export const SignatureEntrySchema = z
   .strictObject({
     /**
      * publisher: the developer, their CI or a service key. build: a Forgeron build worker that
-     * built the bundle from source. review: Forgeron after a catalog or exceptional access review.
+     * built the bundle from source. review: Forgeron after a catalog or Clearance review.
      */
     role: z.enum(["publisher", "build", "review"]),
     mediaType: z.literal(SIGSTORE_BUNDLE_MEDIA_TYPE),
@@ -81,7 +81,7 @@ const SubjectSchema = z
   .length(1);
 
 /**
- * How the bundle reaches workspaces. Unverified is not here: an unverified bundle has no
+ * How the bundle reaches organizations. Unverified is not here: an unverified bundle has no
  * signature, or one from a root the runtime does not know.
  */
 export const DistributionSchema = z.enum(["internal", "catalog", "development"]);
@@ -97,8 +97,8 @@ export const ReleasePredicateSchema = z
       handle: z.string().regex(/^[a-z][a-z0-9-]{0,38}$/),
     }),
     /**
-     * The organization the signer acted for. Exceptional access granted to an organization is
-     * honored only when this matches, and only in that organization's workspace.
+     * The organization the signer acted for. A Clearance granted to an organization is honored
+     * only when this matches, and only on that organization's server.
      */
     signedFor: z
       .string()
@@ -111,7 +111,7 @@ export const ReleasePredicateSchema = z
     }),
     /** Digest of manifest.json, and of its permissions and data sections alone (shown to admins). */
     manifest: z.strictObject({ digest: DigestSchema, permissions: DigestSchema }),
-    /** Exceptional access this release uses, each by the id of the grant Forgeron Cloud gave. */
+    /** Clearances this release uses, each by the id of the grant Forgeron Cloud gave. */
     grants: z.array(z.strictObject({ permission: z.string().min(1), grant: z.string().min(1) })),
     /** RFC 3339. Set for development releases (7 days). */
     expiresAt: z.iso.datetime().optional(),

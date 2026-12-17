@@ -1,2 +1,2 @@
-/** The workspace as a library: people, teams, policies, audit, messages. */
+/** The organization as a library: people, teams, policies, audit, messages. */
 export {};
