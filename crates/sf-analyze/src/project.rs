@@ -283,7 +283,8 @@ fn collect_decls<'p>(files: &'p [File<'p>]) -> Vec<Decl<'p>> {
                 _ => None,
             };
             let name = match function {
-                "bridge" => export.clone(),
+                // The SDK names every bridge "bridge" (one per app, module "app").
+                "bridge" => Some("bridge".to_owned()),
                 _ => name_node.and_then(Node::as_str).map(str::to_owned),
             };
             decls.push(Decl {
@@ -1623,33 +1624,9 @@ fn build_manifest(
             .unwrap_or(json!({})),
     );
 
-    // bridges consumed: `{ crm: { app, operations: ["openDeal"], major } }`, one entry per
-    // operation. Hashes are the build worker's: they come from the executed schemas.
-    let mut consumes = Map::new();
-    for (alias, node) in field("bridges")
-        .and_then(|b| b.get("consumes"))
-        .and_then(Node::as_object)
-        .unwrap_or_default()
-    {
-        let app_id = node.get("app").and_then(Node::to_json);
-        let major = node.get("major").and_then(Node::to_json);
-        for op in node
-            .get("operations")
-            .and_then(Node::as_array)
-            .unwrap_or_default()
-        {
-            let Some(op) = op.as_str() else { continue };
-            let mut c = Map::new();
-            if let Some(a) = &app_id {
-                c.insert("app".to_owned(), a.clone());
-            }
-            c.insert("operation".to_owned(), json!(key_of(op)));
-            if let Some(m) = &major {
-                c.insert("major".to_owned(), m.clone());
-            }
-            consumes.insert(format!("{}-{}", key_of(alias), key_of(op)), Json::Object(c));
-        }
-    }
+    // Bridges consumed stay out of the static manifest in phase 1: manifest/4 requires the
+    // provider's hash, which only the deployment knows (agreed with the build worker).
+    let consumes = Map::new();
 
     json!({
         "format": MANIFEST_FORMAT,

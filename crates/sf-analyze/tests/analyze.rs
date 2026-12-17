@@ -71,7 +71,7 @@ fn the_skeleton_lists_definitions_as_the_worker_compares_them() {
         ("job", "deals", "remind-stale"),
         ("schedule", "deals", "deal-follow-up"),
         ("page", "deals", "deals.board"),
-        ("bridge", "app", "crmBridge"),
+        ("bridge", "app", "bridge"),
     ]
     .into_iter()
     .map(|(k, m, n)| (k.to_owned(), m.to_owned(), n.to_owned()))
