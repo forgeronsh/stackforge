@@ -27,6 +27,18 @@
         "vitest": "5.0.5",
       },
     },
+    "catalog/tasks": {
+      "name": "tasks",
+      "version": "0.1.0",
+      "dependencies": {
+        "@stackforge/sdk": "workspace:*",
+      },
+      "devDependencies": {
+        "@stackforge/build": "workspace:*",
+        "@types/node": "24.19.2",
+        "vitest": "5.0.5",
+      },
+    },
     "examples/hello": {
       "name": "hello",
       "version": "0.1.0",
@@ -625,6 +637,8 @@
     "supports-preserve-symlinks-flag": ["supports-preserve-symlinks-flag@1.0.0", "", {}, "sha512-ot0WnXS9fgdkgIcePe6RHNk1WA8+muPa6cSjeR3V8K27q9BB1rTE3R1p7Hv0z1ZyAc8s6Vvv8DIyWf681MAt0w=="],
 
     "tapable": ["tapable@2.3.6", "", {}, "sha512-PLvwBVHOkT+I3o03s88ZTNf9xid1+7kS5qGKxIXUsC8iEfpmvRYCzptLiajDcpbS8tVmMUlAFQk9NdgF1UUQWA=="],
+
+    "tasks": ["tasks@workspace:catalog/tasks"],
 
     "tinybench": ["tinybench@6.2.5", "", {}, "sha512-b/8GRMdnY4cqkfCLyaFpTGIv1qwfi3oT0mWaepwT++6Z/ZrYehNfZZ2JDKVLKGhNoEkS3IIB1ELtCT0XS5DtOA=="],
 
