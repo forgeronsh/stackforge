@@ -12,7 +12,7 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use chrono::{DateTime, TimeZone as _, Utc};
 use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
 use serde_json::{Value, json};
-use sf_identity::{Client, IdentityError, KeyStore, Settings, current, login, logout};
+use sf_identity::{Client, IdentityError, KeyStore, Settings, current, login, logout, signed_call};
 
 fn now() -> DateTime<Utc> {
     std::time::SystemTime::now().into()
@@ -60,7 +60,51 @@ fn issued(service: &Service) -> Value {
     })
 }
 
-fn answer(service: &mut Service, path: &str, body: &Value) -> (u16, Value) {
+/// A call signed by the device: the stand-in checks it as the account service does.
+fn signed(service: &Service, path: &str, headers: &[(String, String)], raw: &[u8]) -> (u16, Value) {
+    let header = |name: &str| {
+        headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
+    let digest: String = <sha2::Sha256 as sha2::Digest>::digest(raw)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let message = format!(
+        "stackforge-call\nPOST {path}\n{digest}\n{}\n{}",
+        header("x-stackforge-device"),
+        header("x-stackforge-at")
+    );
+    if !verify(
+        service.public_key.as_ref(),
+        &message,
+        &header("x-stackforge-signature"),
+    ) {
+        return (401, json!({ "ok": false, "reason": "bad_proof" }));
+    }
+    let body: Value = serde_json::from_slice(raw).unwrap_or(Value::Null);
+    if body["handle"] == "hub" {
+        return (400, json!({ "ok": false, "reason": "reserved_handle" }));
+    }
+    (
+        200,
+        json!({ "ok": true, "organization": { "handle": body["handle"] } }),
+    )
+}
+
+fn answer(
+    service: &mut Service,
+    path: &str,
+    headers: &[(String, String)],
+    raw: &[u8],
+) -> (u16, Value) {
+    if path.starts_with("/v1/organizations/") {
+        return signed(service, path, headers, raw);
+    }
+    let body: Value = serde_json::from_slice(raw).unwrap_or(Value::Null);
     let text = |k: &str| body[k].as_str().unwrap_or_default().to_owned();
     let refuse = |reason: &str| (400, json!({ "ok": false, "reason": reason }));
     match path {
@@ -142,11 +186,15 @@ fn serve(service: Arc<Mutex<Service>>) -> String {
             reader.read_line(&mut line).unwrap();
             let path = line.split(' ').nth(1).unwrap_or_default().to_owned();
             let mut length = 0;
+            let mut headers = Vec::new();
             loop {
                 let mut header = String::new();
                 reader.read_line(&mut header).unwrap();
                 if header.trim().is_empty() {
                     break;
+                }
+                if let Some((name, value)) = header.split_once(':') {
+                    headers.push((name.trim().to_lowercase(), value.trim().to_owned()));
                 }
                 if let Some(v) = header.to_lowercase().strip_prefix("content-length:") {
                     length = v.trim().parse().unwrap();
@@ -154,8 +202,7 @@ fn serve(service: Arc<Mutex<Service>>) -> String {
             }
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
-            let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-            let (status, reply) = answer(&mut service.lock().unwrap(), &path, &body);
+            let (status, reply) = answer(&mut service.lock().unwrap(), &path, &headers, &body);
             let reply = reply.to_string();
             write!(
                 stream,
@@ -241,6 +288,27 @@ fn logs_in_by_the_device_flow_renews_by_itself_and_logs_out() {
     assert_eq!(renewed.certificate, b"cert 1");
     assert!(renewed.identity.expires_at > later + chrono::Duration::days(6));
     assert_eq!(service.lock().unwrap().renewals, 1);
+
+    // A call in the name of this device: signed over its path and body, refusals carried.
+    let created = signed_call(
+        &settings,
+        &client,
+        "/v1/organizations/create",
+        &json!({ "handle": "moreau" }),
+        later,
+    )
+    .unwrap();
+    assert_eq!(created["organization"]["handle"], "moreau");
+    assert!(matches!(
+        signed_call(
+            &settings,
+            &client,
+            "/v1/organizations/create",
+            &json!({ "handle": "hub" }),
+            later,
+        ),
+        Err(IdentityError::Refused(reason)) if reason == "reserved_handle"
+    ));
 
     // logout revokes the device and forgets everything; a second one has nothing to do.
     assert!(logout(&settings, &client, later).unwrap());

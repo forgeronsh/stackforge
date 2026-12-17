@@ -91,11 +91,39 @@ impl Client {
         path: &str,
         body: &Value,
     ) -> Result<Result<T, String>, IdentityError> {
-        let mut response = self
+        let response = self
             .agent
             .post(format!("{}{path}", self.base))
             .send_json(body)
             .map_err(|e| IdentityError::Unreachable(e.to_string()))?;
+        Self::read(path, response)
+    }
+
+    /// A call signed by the device: the body as sent, and the proof in three headers.
+    pub(crate) fn signed(
+        &self,
+        path: &str,
+        raw: String,
+        device: &str,
+        at: &str,
+        signature: &str,
+    ) -> Result<Result<Value, String>, IdentityError> {
+        let response = self
+            .agent
+            .post(format!("{}{path}", self.base))
+            .header("x-stackforge-device", device)
+            .header("x-stackforge-at", at)
+            .header("x-stackforge-signature", signature)
+            .content_type("application/json")
+            .send(raw)
+            .map_err(|e| IdentityError::Unreachable(e.to_string()))?;
+        Self::read(path, response)
+    }
+
+    fn read<T: DeserializeOwned>(
+        path: &str,
+        mut response: ureq::http::Response<ureq::Body>,
+    ) -> Result<Result<T, String>, IdentityError> {
         let status = response.status().as_u16();
         let text = response
             .body_mut()

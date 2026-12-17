@@ -12,6 +12,7 @@ mod create;
 mod dev;
 mod failure;
 mod identity;
+mod org;
 mod pipeline;
 mod project;
 mod runtime;
@@ -23,7 +24,7 @@ use clap::Parser;
 use sf_core::exit::Exit;
 use sf_term::{Mode, Term};
 
-use crate::cli::{AuditCommand, Cli, Command};
+use crate::cli::{AuditCommand, Cli, Command, OrgCommand};
 use crate::failure::Failure;
 
 fn main() -> ExitCode {
@@ -42,6 +43,8 @@ fn main() -> ExitCode {
         Command::Login(args) => identity::login(&term, &args),
         Command::Whoami => identity::whoami(&term),
         Command::Logout => identity::logout(&term),
+        Command::Org(OrgCommand::Create(args)) => org::create(&term, &args),
+        Command::Org(OrgCommand::List) => org::list(&term),
     };
     let exit = match result {
         Ok(exit) => exit,

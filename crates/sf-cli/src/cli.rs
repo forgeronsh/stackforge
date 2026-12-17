@@ -57,6 +57,29 @@ pub enum Command {
     Whoami,
     /// Sign this computer out: its key is forgotten
     Logout,
+    /// Your Organizations on Forgeron Cloud
+    #[command(subcommand)]
+    Org(OrgCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum OrgCommand {
+    /// Create an Organization: its addresses answer at once, its admin is invited by mail
+    Create(OrgCreateArgs),
+    /// The Organizations your account owns
+    List,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgCreateArgs {
+    /// Its handle, in its addresses: `<app>.<handle>.<domain>`
+    pub handle: String,
+    /// Its name, as people read it
+    #[arg(long)]
+    pub name: String,
+    /// The address of its first admin, who gets the invitation
+    #[arg(long)]
+    pub admin: String,
 }
 
 #[derive(Debug, Args)]
