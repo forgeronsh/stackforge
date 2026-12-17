@@ -1,0 +1,92 @@
+//! Phase 1, the Notes reference app end to end with the real binary: `create` a project from
+//! the notes template (catalog/notes, embedded at compile time), run its own tests, `build` it,
+//! then `dev` it in the Local Runtime and go through a note's life over HTTP.
+//!
+//! It needs Bun, as the CI has: it never skips.
+
+#![cfg(test)]
+
+mod common;
+
+use std::process::Command;
+use std::time::Duration;
+
+use common::{DevProcess, end, http, stackforge};
+
+#[test]
+fn create_test_build_and_dev_the_notes_app() {
+    let work = tempfile::tempdir().unwrap();
+
+    let (code, events) = stackforge(
+        work.path(),
+        &[
+            "create",
+            "team-notes",
+            "--template",
+            "notes",
+            "--owner",
+            "me",
+        ],
+    );
+    assert_eq!(code, 0, "create: {events:#?}");
+    assert_eq!(end(&events)["app"], "local.team-notes");
+    let project = work.path().join("team-notes");
+
+    // The app's own tests pass in the new project, outside the repository.
+    let tests = Command::new("bun")
+        .args(["run", "test"])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert!(
+        tests.status.success(),
+        "the notes tests: {}{}",
+        String::from_utf8_lossy(&tests.stdout),
+        String::from_utf8_lossy(&tests.stderr)
+    );
+
+    let (code, events) = stackforge(&project, &["build"]);
+    assert_eq!(code, 0, "build: {events:#?}");
+    let sfb = end(&events)["bundle"].as_str().unwrap().to_owned();
+    let files = sf_bundle::read_sfb(std::path::Path::new(&sfb)).unwrap();
+    let manifest: serde_json::Value = serde_json::from_slice(&files["manifest.json"]).unwrap();
+    let permissions = manifest["permissions"].to_string();
+    assert!(permissions.contains("jobs.background"), "{permissions}");
+    assert!(permissions.contains("mcp.expose"), "{permissions}");
+
+    let mut dev = DevProcess::start(&project);
+    let url = dev.ready_url(Duration::from_secs(120));
+    let post = |path: &str, body: &str| http(&url, "POST", &format!("/api/{path}"), Some(body));
+
+    let created = post(
+        "notes.create",
+        r#"{"title":"Weekly meeting","body":"Agenda: Q1 plan","tags":["Team","q1"]}"#,
+    );
+    assert_eq!(created["ok"], true, "{created}");
+    assert_eq!(created["result"]["tags"], serde_json::json!(["team", "q1"]));
+    let id = created["result"]["id"].as_str().unwrap().to_owned();
+    let note = |body: &str| format!(r#"{{"noteId":"{id}"{body}}}"#);
+
+    let pinned = post("notes.pin", &note(""));
+    assert_eq!(pinned["result"]["pinned"], true, "{pinned}");
+    let found = http(
+        &url,
+        "GET",
+        "/api/notes.list?input=%7B%22search%22%3A%22agenda%22%7D",
+        None,
+    );
+    assert_eq!(found["result"][0]["id"], id.as_str(), "{found}");
+
+    let refused = post("notes.delete", &note(""));
+    assert_eq!(refused["error"]["code"], "CONFLICT", "{refused}");
+    let trashed = post("notes.trash", &note(""));
+    assert!(trashed["result"]["trashedAt"].is_string(), "{trashed}");
+    let restored = post("notes.restore", &note(""));
+    assert!(restored["result"]["trashedAt"].is_null(), "{restored}");
+    let _trashed = post("notes.trash", &note(""));
+    let deleted = post("notes.delete", &note(""));
+    assert_eq!(deleted["result"]["deleted"], true, "{deleted}");
+    let tags = http(&url, "GET", "/api/notes.tags?input=%7B%7D", None);
+    assert_eq!(tags["result"], serde_json::json!([]), "{tags}");
+    dev.stop();
+}

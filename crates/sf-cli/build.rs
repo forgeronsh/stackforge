@@ -3,8 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
-/// The templates, by name, and the folder of examples/ each one is.
-const TEMPLATES: &[(&str, &str)] = &[("hello", "hello")];
+/// The templates, by name, and their folder, from examples/: the catalog's reference apps too.
+const TEMPLATES: &[(&str, &str)] = &[("hello", "hello"), ("notes", "../catalog/notes")];
 
 fn main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");

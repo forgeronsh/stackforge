@@ -8,6 +8,10 @@
     },
     "examples/*": {
       "entry": ["app.ts", "modules/**/*.ts"]
+    },
+    "catalog/*": {
+      "entry": ["app.ts", "modules/**/*.ts"],
+      "ignoreDependencies": ["@stackforge/build"]
     }
   },
   "ignore": ["fixtures/**", "packages/build/fixtures/**", "crates/**"]
