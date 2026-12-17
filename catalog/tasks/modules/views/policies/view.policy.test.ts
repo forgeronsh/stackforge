@@ -1,11 +1,12 @@
 import type { Person } from "@stackforge/sdk";
+import { testPerson } from "@stackforge/sdk/testing";
 import { expect, test } from "vitest";
 
 import { View, type ViewRow } from "../domain/entities/view.entity.ts";
 import { viewPolicy } from "./view.policy.ts";
 
 const who = (id: string, levels: string[] = ["read", "write"]): { person: Person } => ({
-  person: { kind: "user", id, levels, has: (level) => levels.includes(level) },
+  person: testPerson(id, { levels }),
 });
 const view = View.create({
   id: "vw_1",
