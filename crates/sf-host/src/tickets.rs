@@ -110,7 +110,8 @@ pub enum IssueError {
 
 /// The `sft1` tickets of one app on one host.
 pub struct SignedTickets {
-    key: [u8; 32],
+    /// HMAC-SHA256 keyed once: each ticket clones it.
+    mac: Hmac<Sha256>,
     host: String,
     app: String,
     clock: Clock,
@@ -150,8 +151,11 @@ impl SignedTickets {
         app: impl Into<String>,
         clock: Clock,
     ) -> Self {
+        // HMAC pads a short key with zeros to its block: keyed with the padded block, it gives the
+        // same MAC as with the 32 bytes, by a constructor that cannot fail.
+        let block: [u8; 64] = std::array::from_fn(|i| key.get(i).copied().unwrap_or_default());
         Self {
-            key,
+            mac: <Hmac<Sha256>>::new(&block.into()),
             host: host.into(),
             app: app.into(),
             clock,
@@ -160,11 +164,7 @@ impl SignedTickets {
     }
 
     fn mac(&self) -> Hmac<Sha256> {
-        // HMAC pads a short key with zeros to its block: the same MAC as the 32-byte key, by a
-        // constructor that cannot fail.
-        let mut block = [0_u8; 64];
-        block.iter_mut().zip(self.key).for_each(|(b, k)| *b = k);
-        <Hmac<Sha256>>::new(&block.into())
+        self.mac.clone()
     }
 
     fn now(&self) -> i64 {
