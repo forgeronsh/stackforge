@@ -44,6 +44,19 @@ impl Reply {
 
 /// One request; `cookie` is sent as is, `form` as `application/x-www-form-urlencoded`.
 fn request(url: &str, host: &str, method: &str, path: &str, cookie: &str, form: &str) -> Reply {
+    request_with(url, host, method, path, cookie, form, "")
+}
+
+/// [`request`] with more header lines (`Name: value\r\n` each).
+fn request_with(
+    url: &str,
+    host: &str,
+    method: &str,
+    path: &str,
+    cookie: &str,
+    form: &str,
+    extra: &str,
+) -> Reply {
     let address = url.trim_start_matches("http://");
     let mut stream = TcpStream::connect(address).unwrap();
     stream
@@ -56,7 +69,7 @@ fn request(url: &str, host: &str, method: &str, path: &str, cookie: &str, form: 
     };
     write!(
         stream,
-        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{cookie}Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{form}",
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{cookie}{extra}Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{form}",
         form.len()
     )
     .unwrap();
@@ -418,4 +431,280 @@ fn members_sign_in_once_for_every_app_and_sign_out_of_all() {
 
     server.shutdown();
     let _cleaned = std::fs::remove_dir_all(&root).is_ok();
+}
+
+/// Follows the redirects of a browser from `host` `path`, with the Organization cookie on the
+/// sign-in site and the cookies each app sets: the statuses on the way, the last reply, and the
+/// cookie the app ended with.
+fn follow(
+    url: &str,
+    sign_in: &str,
+    org_cookie: &str,
+    host: &str,
+    path: &str,
+) -> (Vec<u16>, Reply, Option<String>) {
+    let mut jar: BTreeMap<String, String> = BTreeMap::new();
+    let (mut host, mut path) = (host.to_owned(), path.to_owned());
+    let mut statuses = Vec::new();
+    for _ in 0..6 {
+        let cookie = if host == sign_in {
+            format!("__Host-sf_org={org_cookie}")
+        } else {
+            jar.get(&host)
+                .map(|c| format!("__Host-sf_session={c}"))
+                .unwrap_or_default()
+        };
+        let reply = request(url, &host, "GET", &path, &cookie, "");
+        statuses.push(reply.status);
+        if let Some(c) = reply.cookie("__Host-sf_session") {
+            jar.insert(host.clone(), c);
+        }
+        match reply.header("location").map(str::to_owned) {
+            Some(location) if reply.status == 303 => {
+                if location.starts_with("http://") {
+                    (host, path) = split(&location);
+                } else {
+                    path = location;
+                }
+            }
+            _ => {
+                let kept = jar.get(&host).cloned();
+                return (statuses, reply, kept);
+            }
+        }
+    }
+    panic!("too many redirects: {statuses:?}");
+}
+
+#[test]
+fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
+    let root = std::env::temp_dir().join(format!("sf-hub-{}", std::process::id()));
+    let _fresh = std::fs::remove_dir_all(&root).is_ok();
+    std::fs::create_dir_all(&root).unwrap();
+    let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let _pinned = std::fs::copy(
+        crate_dir.join("../../.prototools"),
+        root.join(".prototools"),
+    )
+    .is_ok();
+    let apps = [("notes", "Notes"), ("tasks", "Tasks"), ("hub", "Hub")]
+        .iter()
+        .map(|(label, name)| {
+            let bundle = root.join("bundles").join(label);
+            copy_dir(&crate_dir.join("tests/app"), &bundle);
+            let manifest = bundle.join("manifest.json");
+            let mut value: Value =
+                serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+            value["app"]["name"] = Value::from(*name);
+            value["app"]["summary"] = Value::from(format!("The {name} of Acme."));
+            std::fs::write(&manifest, value.to_string()).unwrap();
+            AppConfig {
+                name: (*label).to_owned(),
+                bundle_dir: bundle,
+                secrets: BTreeMap::from([("NOTES_KEY".to_owned(), "k".to_owned())]),
+                always_on: false,
+            }
+        })
+        .collect();
+    let config = ServeConfig {
+        apps,
+        state_dir: root.join("state"),
+        listen: "127.0.0.1:0".parse().unwrap(),
+        base_domain: Some("acme.localhost".into()),
+        js_runtime: std::env::var_os("STACKFORGE_TEST_JS")
+            .map_or_else(|| "bun".into(), PathBuf::from),
+        policy: quick_policy(None),
+        trust: None,
+        install: None,
+        sign_in: Some(SignInConfig {
+            scheme: "http".into(),
+            org_name: "Acme".into(),
+            ..SignInConfig::default()
+        }),
+    };
+    let server = serve(config, |_| {}).expect("the server starts (is Bun on the PATH?)");
+    let url = server.url().to_owned();
+    let port = url.rsplit(':').next().unwrap();
+    let sign_in = format!("sign-in.acme.localhost:{port}");
+    let hub = format!("hub.acme.localhost:{port}");
+    let notes = format!("notes.acme.localhost:{port}");
+    let org = server.org().unwrap();
+
+    // The test apps declare no profile: only admins get them. Sales gets Notes, everyone the hub.
+    org.members().put_team("sales", "Sales").unwrap();
+    let grant = |app: &str, subject: &str| {
+        org.members()
+            .set_app_grant(
+                app,
+                &sf_core::access::Subject::parse(subject).unwrap(),
+                &sf_core::access::Grant::All,
+            )
+            .unwrap();
+    };
+    grant("notes", "team:sales");
+    grant("hub", "everyone");
+    let ada = org
+        .members()
+        .add_person("ada@acme.test", Some("Ada"), false, 0)
+        .unwrap();
+    org.members().add_to_team("sales", &ada).unwrap();
+    let bob = org
+        .members()
+        .add_person("bob@acme.test", Some("Bob"), false, 0)
+        .unwrap();
+    org.members().add_to_team("admin", &bob).unwrap();
+    let names = |person: &str| -> Vec<String> {
+        org.launcher_apps(person)
+            .into_iter()
+            .map(|a| a.name)
+            .collect()
+    };
+    assert_eq!(names(&ada), ["Notes"]);
+    assert_eq!(names(&bob), ["Notes", "Tasks"]);
+
+    // The sign-in's forms end in a redirect to an app: its policy lets them go there.
+    let form = request(&url, &sign_in, "GET", "/?app=hub&return=%2F", "", "");
+    assert!(
+        form.header("content-security-policy")
+            .unwrap()
+            .contains(&format!(
+                "form-action 'self' http://*.acme.localhost:{port}"
+            )),
+        "{:?}",
+        form.headers
+    );
+
+    // Without a session, the bar's data is refused, not redirected.
+    let signed_out = request(&url, &notes, "GET", "/_sf/launcher", "", "");
+    assert_eq!(signed_out.status, 401);
+
+    // Ada signs in once, and opens the hub: no form on the way.
+    let (_, org_token) = org
+        .members()
+        .start_session(&ada, sf_core::access::Method::EmailCode, now())
+        .unwrap();
+    let (statuses, home, hub_cookie) = follow(&url, &sign_in, &org_token, &hub, "/");
+    assert_eq!(statuses, [303, 303, 303, 200], "{}", home.body);
+    let hub_cookie = hub_cookie.unwrap();
+    let launcher = request(
+        &url,
+        &hub,
+        "GET",
+        "/_sf/launcher",
+        &format!("__Host-sf_session={hub_cookie}"),
+        "",
+    );
+    assert_eq!(launcher.status, 200, "{}", launcher.body);
+    let data: Value = serde_json::from_str(&launcher.body).unwrap();
+    assert_eq!(data["organization"]["name"], "Acme");
+    assert_eq!(data["person"]["name"], "Ada");
+    assert_eq!(data["person"]["teams"][0]["name"], "Sales");
+    assert_eq!(data["current"], "hub");
+    assert_eq!(data["hub"], format!("http://{hub}/"));
+    let listed: Vec<&str> = data["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed, ["Notes"]);
+    assert_eq!(data["apps"][0]["url"], format!("http://{notes}/"));
+    assert_eq!(data["apps"][0]["summary"], "The Notes of Acme.");
+
+    // The launcher opens Notes: redirects only, and Notes reads the same list with its cookie.
+    let (statuses, page, notes_cookie) = follow(&url, &sign_in, &org_token, &notes, "/actor");
+    assert_eq!(statuses, [303, 303, 303, 200], "{}", page.body);
+    let actor: Value = serde_json::from_str(&page.body).unwrap();
+    assert_eq!(actor["id"], ada.as_str());
+    let in_notes = request(
+        &url,
+        &notes,
+        "GET",
+        "/_sf/launcher",
+        &format!("__Host-sf_session={}", notes_cookie.unwrap()),
+        "",
+    );
+    let in_notes: Value = serde_json::from_str(&in_notes.body).unwrap();
+    assert_eq!(in_notes["current"], "notes");
+    assert_eq!(in_notes["apps"], data["apps"]);
+
+    // Tasks was not given to her teams: its pages say so, and lead back to the hub.
+    let tasks = format!("tasks.acme.localhost:{port}");
+    let (_, _, tasks_cookie) = follow(&url, &sign_in, &org_token, &tasks, "/data");
+    let refused = request_with(
+        &url,
+        &tasks,
+        "GET",
+        "/",
+        &format!("__Host-sf_session={}", tasks_cookie.unwrap()),
+        "",
+        "Sec-Fetch-Mode: navigate\r\nAccept: text/html\r\n",
+    );
+    assert_eq!(refused.status, 403, "{}", refused.body);
+    assert!(refused.body.contains("No access to Tasks"));
+    assert!(refused.body.contains(&format!("href=\"http://{hub}/\"")));
+    assert!(!org.opens(&ada, "tasks") && org.opens(&ada, "notes"));
+
+    // The account, on the hub only: Ada sees her sessions and signs the other one out.
+    let hub_session = format!("__Host-sf_session={hub_cookie}");
+    let (_phone, _) = org
+        .members()
+        .start_session(&ada, sf_core::access::Method::EmailCode, now() + 1)
+        .unwrap();
+    let account = request(&url, &hub, "GET", "/_sf/account", &hub_session, "");
+    assert_eq!(account.status, 200, "{}", account.body);
+    let account: Value = serde_json::from_str(&account.body).unwrap();
+    let sessions = account["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 2);
+    let current = sessions.iter().find(|s| s["current"] == true).unwrap();
+    assert_eq!(
+        current["apps"],
+        serde_json::json!(["Hub", "Notes", "Tasks"])
+    );
+    let refused = request(
+        &url,
+        &hub,
+        "POST",
+        "/_sf/account/sign-out-others",
+        &hub_session,
+        "",
+    );
+    assert_eq!(refused.status, 403);
+    let current_id = current["id"].as_str().unwrap();
+    let own = request_with(
+        &url,
+        &hub,
+        "POST",
+        &format!("/_sf/account/sessions/{current_id}/sign-out"),
+        &hub_session,
+        "",
+        "x-stackforge-request: 1\r\n",
+    );
+    assert_eq!(own.status, 404, "the session in use signs out from the bar");
+    let others = request_with(
+        &url,
+        &hub,
+        "POST",
+        "/_sf/account/sign-out-others",
+        &hub_session,
+        "",
+        "x-stackforge-request: 1\r\n",
+    );
+    assert_eq!(others.status, 200, "{}", others.body);
+    assert_eq!(org.members().sessions_of(&ada, now()).unwrap().len(), 1);
+    let elsewhere = request(&url, &notes, "GET", "/_sf/account", "", "");
+    assert_eq!(elsewhere.status, 401);
+
+    server.shutdown();
+    let _cleaned = std::fs::remove_dir_all(&root).is_ok();
+}
+
+fn now() -> i64 {
+    i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap()
 }

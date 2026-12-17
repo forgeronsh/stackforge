@@ -28,9 +28,19 @@ import { createRoot } from "react-dom/client";
 import type { PageDefinition } from "../declarations.ts";
 import { action, query, type InputOf, type ResultOf } from "./client.ts";
 import { compile, match } from "./router.ts";
+import { Shell } from "./shell.ts";
 
 export { ApiError, action, query, type InputOf, type ResultOf, type Wire } from "./client.ts";
 export { href } from "./router.ts";
+export {
+  AppMark,
+  LauncherPanel,
+  Shell,
+  ShellBar,
+  loadLauncher,
+  type Launcher,
+  type LauncherApp,
+} from "./shell.ts";
 
 /** What a page component receives. */
 export interface PageProps<P = Record<string, string>> {
@@ -197,6 +207,8 @@ export interface PagesOptions {
   pages: ReadonlyArray<PageDefinition>;
   /** What a path no page declares shows. */
   notFound?: ComponentType<{ pathname: string }>;
+  /** `false` leaves `#sf-shell` empty: no shared bar above the pages. */
+  shell?: boolean;
 }
 
 function DefaultNotFound(props: { pathname: string }): ReactNode {
@@ -256,11 +268,13 @@ export function Pages(props: PagesOptions & { location?: string; title?: string 
 }
 
 /**
- * Draws the app's pages in `#sf-root` of the index.html the build writes. `#sf-shell` above it
- * is the place of the shared shell (the thin bar and the launcher), drawn by the runtime.
+ * Draws the app's pages in `#sf-root` of the index.html the build writes, and the shared bar
+ * (the launcher, the person's menu) in `#sf-shell` above it, unless `shell` is `false`.
  */
 export function mountPages(options: PagesOptions): void {
   const root = document.getElementById("sf-root") ?? document.body;
   const title = document.title;
+  const bar = document.getElementById("sf-shell");
+  if (bar && options.shell !== false) createRoot(bar).render(createElement(Shell));
   createRoot(root).render(createElement(Pages, { ...options, title }));
 }

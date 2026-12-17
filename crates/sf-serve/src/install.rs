@@ -144,7 +144,7 @@ impl LiveApp {
             sf_host::People::Live(Arc::new(move || org.directory()))
         });
         if let Some(org) = &self.org {
-            org.register_app(&self.name, bundle.access.clone())
+            org.register_app(&self.name, crate::sign_in::AppInfo::of(&bundle))
                 .map_err(|e| e.to_string())?;
         }
         let mut setup = bundle.setup(&self.secrets, people);

@@ -15,6 +15,21 @@
         "vitest": "5.0.5",
       },
     },
+    "catalog/hub": {
+      "name": "hub",
+      "version": "0.1.0",
+      "dependencies": {
+        "@forgeron/ui": "https://github.com/forgeronsh/ui/releases/download/ui-v0.2.2/forgeron-ui-0.2.2.tgz",
+        "@stackforge/sdk": "workspace:*",
+        "react": "19.3.1",
+      },
+      "devDependencies": {
+        "@stackforge/build": "workspace:*",
+        "@types/node": "24.19.2",
+        "@types/react": "19.3.0",
+        "vitest": "5.0.5",
+      },
+    },
     "catalog/notes": {
       "name": "notes",
       "version": "0.1.0",
@@ -586,6 +601,8 @@
     "hasown": ["hasown@2.0.4", "", { "dependencies": { "function-bind": "^1.1.2" } }, "sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A=="],
 
     "hello": ["hello@workspace:examples/hello"],
+
+    "hub": ["hub@workspace:catalog/hub"],
 
     "ignore": ["ignore@7.0.12", "", {}, "sha512-/8UvqAPU9DGTI9k4mxtf49U37Isfwr8Uts96+SBHIkFxPJnHS0Ew4f00sM4Scd8V8EjM0jUNtVDdv1kPdt35lg=="],
 

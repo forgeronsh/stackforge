@@ -35,7 +35,7 @@ use crate::app;
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::install::{self, InstallConfig, LiveApp};
 use crate::manifest::AppBundle;
-use crate::sign_in::{AppGate, Org, SIGN_IN_LABEL, SentMail, SignInConfig, SignInSite};
+use crate::sign_in::{AppGate, AppInfo, Org, SIGN_IN_LABEL, SentMail, SignInConfig, SignInSite};
 
 /// One app of the server.
 #[derive(Debug, Clone)]
@@ -413,7 +413,7 @@ fn open_org(
             app: spec.name.clone(),
             source: Box::new(DevError::Bundle(source)),
         })?;
-        apps.insert(spec.name.clone(), bundle.access);
+        apps.insert(spec.name.clone(), AppInfo::of(&bundle));
     }
     let sink = Arc::clone(sink);
     let org = Org::open(

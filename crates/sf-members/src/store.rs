@@ -104,6 +104,20 @@ pub struct SessionInfo {
     pub assurance: Assurance,
 }
 
+/// A session as its person sees it on their account page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRow {
+    pub id: String,
+    /// How the person last proved who they are (`email_code`, `invitation`).
+    pub method: String,
+    pub created: i64,
+    /// When it was last used, to the hour.
+    pub touched: i64,
+    pub expires: i64,
+    /// The apps it has opened and that are still open, by name.
+    pub apps: Vec<String>,
+}
+
 /// An app session made by the handshake: its cookie value, shown once, and its end.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppSession {
@@ -805,6 +819,39 @@ impl Members {
         Ok(())
     }
 
+    /// The sessions of a person still open at `now`, the newest first.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn sessions_of(&self, person: &str, now: i64) -> Result<Vec<SessionRow>, MemberError> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, method, created, touched, expires FROM org_session WHERE person = ?1 AND revoked = 0 AND expires > ?2 ORDER BY created DESC, id DESC",
+        )?;
+        let rows: Vec<SessionRow> = statement
+            .query_map(params![person, now], |row| {
+                Ok(SessionRow {
+                    id: row.get(0)?,
+                    method: row.get(1)?,
+                    created: row.get(2)?,
+                    touched: row.get(3)?,
+                    expires: row.get(4)?,
+                    apps: Vec::new(),
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        let mut apps = self.conn.prepare(
+            "SELECT DISTINCT app FROM app_session WHERE org_session = ?1 AND expires > ?2 ORDER BY app",
+        )?;
+        rows.into_iter()
+            .map(|mut row| {
+                row.apps = apps
+                    .query_map(params![row.id, now], |r| r.get(0))?
+                    .collect::<Result<_, _>>()?;
+                Ok(row)
+            })
+            .collect()
+    }
+
     /// Ends a session and every app session made from it.
     ///
     /// # Errors
@@ -1180,5 +1227,27 @@ mod tests {
             m.put_team("Bad Id", "x"),
             Err(MemberError::BadTeamId(_))
         ));
+    }
+
+    #[test]
+    fn a_person_sees_their_open_sessions_and_the_apps_each_opened() {
+        let m = members();
+        let lea = m.add_person("lea@moreau.fr", None, false, T0).unwrap();
+        let other = m.add_person("tom@moreau.fr", None, false, T0).unwrap();
+        let (laptop, token) = m.start_session(&lea, Method::EmailCode, T0).unwrap();
+        let (phone, _) = m.start_session(&lea, Method::Passkey, T0 + 10).unwrap();
+        let _tom = m.start_session(&other, Method::EmailCode, T0).unwrap();
+        for app in ["tasks", "notes", "notes"] {
+            let code = m.handshake_code(&token, app, T0 + 20).unwrap();
+            m.exchange_code(&code, app, T0 + 21).unwrap();
+        }
+        let sessions = m.sessions_of(&lea, T0 + 30).unwrap();
+        let ids: Vec<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, [phone.as_str(), laptop.as_str()]);
+        assert_eq!(sessions[1].apps, ["notes", "tasks"]);
+        assert_eq!(sessions[0].method, "passkey");
+        m.revoke_session(&phone).unwrap();
+        assert_eq!(m.sessions_of(&lea, T0 + 31).unwrap().len(), 1);
+        assert!(m.sessions_of(&lea, T0 + 31 * DAY).unwrap().is_empty());
     }
 }

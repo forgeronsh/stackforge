@@ -38,6 +38,9 @@ pub enum BundleError {
 pub struct AppBundle {
     pub id: String,
     pub version: String,
+    /// The name people see (`app.name`), and its one line (`app.summary`).
+    pub name: String,
+    pub summary: Option<String>,
     /// The module the launcher imports (`entry.worker`).
     pub entry: PathBuf,
     pub assets: Option<PathBuf>,
@@ -169,9 +172,13 @@ impl AppBundle {
             .get("access")
             .map(AppAccess::from_manifest)
             .unwrap_or_default();
+        let name = text("/app/name").unwrap_or_else(|| id.clone());
+        let summary = text("/app/summary");
         Ok(Self {
             id,
             version,
+            name,
+            summary,
             entry,
             assets,
             resources,
