@@ -2,5 +2,9 @@
 [default.extend-identifiers]
 iy = "iy"
 
+[default.extend-words]
+# COSE: CBOR Object Signing and Encryption (RFC 9052), the key format of WebAuthn.
+cose = "cose"
+
 [files]
 extend-exclude = ["LICENSE", "bun.lock", "Cargo.lock"]
