@@ -61,6 +61,7 @@ export const CODES = {
     fixes: [],
   },
   SF0011: { title: "A file cannot be read or written", severity: "error", fixes: [] },
+  SF0012: { title: "The Local Runtime could not start", severity: "error", fixes: [] },
   SF1001: {
     title: "An action that writes has no test",
     severity: "error",

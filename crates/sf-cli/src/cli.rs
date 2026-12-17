@@ -24,6 +24,10 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub no_color: bool,
 
+    /// Show more: every host call and request in dev
+    #[arg(long, short, global = true)]
+    pub verbose: bool,
+
     /// Take the default answer to every question
     #[arg(long, short, global = true)]
     pub yes: bool,
@@ -33,6 +37,8 @@ pub struct Cli {
 pub enum Command {
     /// New project, step by step
     Create(CreateArgs),
+    /// Run the app in the Local Runtime, rebuilt on every change
+    Dev(DevArgs),
     /// Build a .sfb bundle, not sealed
     Build(BuildArgs),
 }
@@ -57,6 +63,17 @@ pub struct CreateArgs {
     /// Where the Stackforge packages are (phase 1: they are not published yet)
     #[arg(long, env = "STACKFORGE_PACKAGES")]
     pub packages: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct DevArgs {
+    /// The port of the Local Runtime (0 picks a free one)
+    #[arg(long, short, default_value_t = 4400)]
+    pub port: u16,
+
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
