@@ -12,7 +12,15 @@ import {
   type RecordingHeader,
 } from "@stackforge/contracts/host-api";
 import {
+  importTicketKey,
+  issueTicket,
+  verifyTicket,
+  type TicketClaims,
+} from "@stackforge/contracts/trust";
+import {
   AppDatabase,
+  fromBase64,
+  toBase64,
   Failure,
   Host,
   HostState,
@@ -106,8 +114,9 @@ export class DatabaseObject extends DurableObject {
 }
 
 const CONFIG = "CREATE TABLE IF NOT EXISTS sf_config (k TEXT PRIMARY KEY, v TEXT NOT NULL)";
+/** The fixed tickets of a recording; the tickets of requests and jobs are signed, not kept. */
 const TICKETS = `CREATE TABLE IF NOT EXISTS sf_ticket (ticket TEXT PRIMARY KEY, kind TEXT NOT NULL,
-  id TEXT NOT NULL, expires_at INTEGER)`;
+  id TEXT NOT NULL)`;
 const AUDIT = `CREATE TABLE IF NOT EXISTS sf_audit (seq INTEGER PRIMARY KEY, hash TEXT NOT NULL,
   event TEXT NOT NULL)`;
 const MAIL = `CREATE TABLE IF NOT EXISTS sf_outbox (id TEXT PRIMARY KEY, message TEXT NOT NULL)`;
@@ -116,6 +125,11 @@ const MAIL = `CREATE TABLE IF NOT EXISTS sf_outbox (id TEXT PRIMARY KEY, message
 const SCHEDULE_CALLBACK = "https://app.internal/__stackforge/host/schedule";
 /** How long the ticket of one job run lasts, at most. */
 const JOB_TICKET_SECONDS = 300;
+/** How long the ticket of one request lasts: the request is over long before. */
+const REQUEST_TICKET_SECONDS = 300;
+
+/** Who a ticket stands for (C9): a person through their session, or a job run. */
+export type TicketActor = TicketClaims["actor"];
 
 /**
  * The host of one installed app: host-api/1 on the SQLite of this object. Its alarm wakes it
@@ -125,6 +139,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
   #host: Host | null = null;
   #state: HostState | null = null;
   #config: AppHostConfig | null = null;
+  #key: Promise<CryptoKey> | null = null;
 
   constructor(ctx: DurableObjectState, env: HostBindings) {
     super(ctx, env);
@@ -138,8 +153,14 @@ export class AppHostObject extends DurableObject<HostBindings> {
       "INSERT OR REPLACE INTO sf_config (k, v) VALUES ('config', ?)",
       JSON.stringify(config),
     );
+    // Fixed tickets of a recording (the conformance suite): any other ticket is signed.
     for (const [ticket, actor] of Object.entries(config.tickets ?? {}))
-      this.openTicket(ticket, actor);
+      sql.exec(
+        "INSERT OR REPLACE INTO sf_ticket (ticket, kind, id) VALUES (?, ?, ?)",
+        ticket,
+        actor.kind,
+        actor.id,
+      );
     for (const [name, migrations] of Object.entries(config.migrations)) {
       await this.#database(name).migrate(migrations);
     }
@@ -203,9 +224,12 @@ export class AppHostObject extends DurableObject<HostBindings> {
   }
 
   async #fire(host: string, code: AppCode, body: Record<string, unknown>): Promise<boolean> {
-    const ticket = `tkt_${crypto.randomUUID().replaceAll("-", "")}`;
-    this.openTicket(ticket, { kind: "job", id: String(body.schedule) }, JOB_TICKET_SECONDS);
     try {
+      const ticket = await this.#issue(
+        { kind: "job", name: String(body.schedule), run: String(body.run_id) },
+        crypto.randomUUID(),
+        JOB_TICKET_SECONDS,
+      );
       const exports = (
         this.ctx as unknown as {
           exports: { HostCapability(o: { props: CapabilityProps }): unknown };
@@ -226,8 +250,6 @@ export class AppHostObject extends DurableObject<HostBindings> {
       return response.status === 200 && reply?.ok === true;
     } catch {
       return false;
-    } finally {
-      this.closeTicket(ticket);
     }
   }
 
@@ -250,19 +272,60 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return this.#config?.now ?? new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
   }
 
-  /** A ticket for one request or job, until it is closed or expires. */
-  openTicket(ticket: string, actor: Actor, ttlSeconds?: number): void {
-    this.ctx.storage.sql.exec(
-      "INSERT OR REPLACE INTO sf_ticket (ticket, kind, id, expires_at) VALUES (?, ?, ?, ?)",
-      ticket,
-      actor.kind,
-      actor.id,
-      ttlSeconds === undefined ? null : Date.now() + ttlSeconds * 1000,
+  /**
+   * The ticket of one request (C9, `sft1`): signed with this host's key, it says who asks and
+   * lives a few minutes. Nothing is written: the host checks the MAC on each call.
+   */
+  issueRequestTicket(actor: TicketActor, requestId: string): Promise<string> {
+    return this.#issue(actor, requestId, REQUEST_TICKET_SECONDS);
+  }
+
+  async #issue(actor: TicketActor, requestId: string, ttl: number): Promise<string> {
+    const config = this.#open() ? this.#config : null;
+    if (!config) throw new Error("No app is installed on this host yet.");
+    const iat = Math.floor(Date.now() / 1000);
+    return issueTicket(
+      {
+        v: 1,
+        host: (config.name ?? "app-host").slice(0, 64),
+        app: config.setup.app.id,
+        rid: requestId.slice(0, 128),
+        actor,
+        iat,
+        exp: iat + ttl,
+      },
+      await this.#ticketKey(),
     );
   }
 
-  closeTicket(ticket: string): void {
-    this.ctx.storage.sql.exec("DELETE FROM sf_ticket WHERE ticket = ?", ticket);
+  /** The key of this host's tickets: drawn once, kept in its storage, never leaves it. */
+  #ticketKey(): Promise<CryptoKey> {
+    this.#key ??= (async () => {
+      const sql = this.ctx.storage.sql;
+      let row = Array.from(sql.exec("SELECT v FROM sf_config WHERE k = 'ticket_key'").raw())[0];
+      if (!row) {
+        sql.exec(
+          "INSERT INTO sf_config (k, v) VALUES ('ticket_key', ?)",
+          toBase64(crypto.getRandomValues(new Uint8Array(32))),
+        );
+        row = Array.from(sql.exec("SELECT v FROM sf_config WHERE k = 'ticket_key'").raw())[0];
+      }
+      return importTicketKey(new Uint8Array(fromBase64(String(row?.[0]))));
+    })();
+    return this.#key;
+  }
+
+  /** A signed ticket's actor, as host-api/1's audit names it; undefined when it does not hold. */
+  async #signedActor(ticket: string, app: string): Promise<Actor | undefined> {
+    const checked = await verifyTicket(ticket, await this.#ticketKey(), {
+      app,
+      now: Math.floor(Date.now() / 1000),
+    });
+    if (!checked.ok) return undefined;
+    const actor = checked.claims.actor;
+    return actor.kind === "user"
+      ? { kind: "user", id: actor.person }
+      : { kind: "job", id: actor.name };
   }
 
   async call(input: unknown): Promise<HostReply> {
@@ -345,12 +408,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
       now,
       nextId,
       actor: (ticket) => {
+        if (ticket.startsWith("sft1.")) return this.#signedActor(ticket, config.setup.app.id);
         const found = Array.from(
-          sql.exec("SELECT kind, id, expires_at FROM sf_ticket WHERE ticket = ?", ticket).raw(),
+          sql.exec("SELECT kind, id FROM sf_ticket WHERE ticket = ?", ticket).raw(),
         )[0];
-        if (!found) return undefined;
-        if (found[2] !== null && Number(found[2]) < Date.now()) return undefined;
-        return { kind: found[0] as "user" | "job", id: String(found[1]) };
+        return found ? { kind: found[0] as "user" | "job", id: String(found[1]) } : undefined;
       },
       secret: (name) => config.secrets?.[name],
       person: (id) => config.people?.[id],

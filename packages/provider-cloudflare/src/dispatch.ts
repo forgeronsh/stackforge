@@ -1,12 +1,10 @@
 /**
- * How the platform hands a request to an app's code (the dispatcher's last step): a ticket is
- * opened in the App Host for the person, the app gets host-api/1 as a capability bound to that
- * ticket, the request goes in with the platform's headers only, the ticket closes when the app
- * has answered.
+ * How the platform hands a request to an app's code (the dispatcher's last step): the App Host
+ * signs a ticket for the person (C9, `sft1`, a few minutes), the app gets host-api/1 as a
+ * capability bound to that ticket, and the request goes in with the platform's headers only.
  */
-import type { Actor } from "@stackforge/host-core";
-
 import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
+import type { ResolvedPerson } from "./org.ts";
 
 /** An app version uploaded to a Workers for Platforms namespace, one script per version. */
 export function namespaceCode(
@@ -56,8 +54,8 @@ export interface Dispatch {
   /** Makes the capability for these props (`ctx.exports.HostCapability`). */
   capability(props: CapabilityProps): unknown;
   code: AppCode;
-  /** Who is asking, as the session says: the levels are the app's access levels of the person. */
-  actor: Actor & { levels: string[] };
+  /** Who is asking, as the Org Host resolved their session for this app. */
+  person: ResolvedPerson;
 }
 
 /** Headers only the platform may set: whatever a client sends under these names is dropped. */
@@ -65,21 +63,24 @@ const PLATFORM_HEADERS = ["x-stackforge-actor", "x-stackforge-request-id", "x-st
 
 export async function dispatch(d: Dispatch): Promise<Response> {
   const requestId = crypto.randomUUID();
-  const ticket = `tkt_${crypto.randomUUID().replaceAll("-", "")}`;
-  await d.host.openTicket(ticket, { kind: d.actor.kind, id: d.actor.id }, 300);
+  const p = d.person;
+  let ticket: string;
   try {
-    const headers = new Headers(d.request.headers);
-    for (const name of PLATFORM_HEADERS) headers.delete(name);
-    headers.set("x-stackforge-request-id", requestId);
-    headers.set(
-      "x-stackforge-actor",
-      JSON.stringify({ kind: d.actor.kind, id: d.actor.id, levels: d.actor.levels }),
+    ticket = await d.host.issueRequestTicket(
+      { kind: "user", person: p.id, session: p.session, access: p.levels, assurance: p.assurance },
+      requestId,
     );
-    const host = d.capability({ host: d.hostName, ticket });
-    const response = await d.code.entrypoint({ host }).fetch(new Request(d.request, { headers }));
-    // The app answers in full before the ticket closes: its body is read here.
-    return new Response(await response.arrayBuffer(), response);
-  } finally {
-    await d.host.closeTicket(ticket);
+  } catch {
+    // The app is not installed on this host (yet, or any more).
+    return Response.json(
+      { ok: false, error: { code: "UNAVAILABLE", message: "This app is not available." } },
+      { status: 503 },
+    );
   }
+  const headers = new Headers(d.request.headers);
+  for (const name of PLATFORM_HEADERS) headers.delete(name);
+  headers.set("x-stackforge-request-id", requestId);
+  headers.set("x-stackforge-actor", JSON.stringify({ kind: "user", id: p.id, levels: p.levels }));
+  const host = d.capability({ host: d.hostName, ticket });
+  return d.code.entrypoint({ host }).fetch(new Request(d.request, { headers }));
 }
