@@ -1,0 +1,20 @@
+[package]
+name = "sf-members"
+version = "0.0.0"
+description = "The members of an Organization on its server: people, teams, access to apps, invitations and sessions (C10)."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+getrandom.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+sf-core.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

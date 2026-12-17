@@ -18,7 +18,8 @@ use sf_install::Policy;
 use sf_install::seal::{Asks, ed25519_spki, pre_auth_encoding, verify};
 
 const ORG: &str = "moreau";
-const APP: &str = "moreau.notes";
+/// A system app: exceptional access goes to Forgeron's own apps only (phase 2).
+const APP: &str = "forgeron.notes";
 const DIGEST: &str = "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f";
 const NOW: &str = "2026-12-17T12:00:00Z";
 
@@ -192,6 +193,7 @@ fn clearance(org: Option<&str>, permission: &str, versions: Option<Value>) -> Va
 
 struct Case {
     name: &'static str,
+    app: &'static str,
     signature: Option<Value>,
     permissions: Vec<&'static str>,
     clearances: Vec<Value>,
@@ -204,6 +206,7 @@ impl Case {
     fn new(name: &'static str, signature: Option<Value>) -> Self {
         Self {
             name,
+            app: APP,
             signature,
             permissions: vec!["db.notes"],
             clearances: vec![],
@@ -386,6 +389,18 @@ fn cases() -> Vec<Case> {
             ..Case::new("system-access-with-clearance", internal.clone())
         },
         Case {
+            app: "moreau.notes",
+            permissions: vec!["db.notes", "system.usage.manage"],
+            clearances: vec![clearance(Some(ORG), "system.usage.manage", None)],
+            ..Case::new(
+                "system-access-for-an-app-of-the-organization",
+                sealed(&[Seal {
+                    app: "moreau.notes",
+                    ..Seal::default()
+                }]),
+            )
+        },
+        Case {
             permissions: vec!["db.notes", "feature.ai"],
             clearances: vec![clearance(None, "feature.ai", None)],
             ..Case::new("a-clearance-for-every-organization", internal.clone())
@@ -476,7 +491,7 @@ fn both_runtimes_check_seals_alike() {
                 "name": c.name,
                 "digest": DIGEST,
                 "signature": c.signature,
-                "asks": { "appId": APP, "version": "1.0.0", "permissions": c.permissions },
+                "asks": { "appId": c.app, "version": "1.0.0", "permissions": c.permissions },
                 "clearances": c.clearances,
                 "policy": {
                     "root": c.root,
