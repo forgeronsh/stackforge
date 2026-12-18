@@ -13,6 +13,7 @@ import {
   InstallError,
   Installer,
   emptyInstallState,
+  parseRelease,
   sealedBuildRule,
   type HistoryEntry,
   type InstallRuntime,
@@ -30,6 +31,7 @@ import {
   sealBackup,
   type BackupStore,
 } from "./backup.ts";
+import { keepCode } from "./code.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
 import type { AppData, AppHostObject, HostBindings, RestorePoint } from "./hosts.ts";
 import {
@@ -810,6 +812,14 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return null;
   }
 
+  /**
+   * Where installed versions' code is kept by digest, for a Worker Loader to load (`loader`
+   * mode, see code.ts). Without one, nothing is kept: the code is somewhere else.
+   */
+  protected codeStore(): BackupStore | null {
+    return null;
+  }
+
   #backups(): { store: BackupStore; secret: string; org: string } {
     const store = this.backupStore();
     const secret = this.env.SF_BACKUP_KEY;
@@ -1052,6 +1062,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           migrations: Object.fromEntries(databases(release).map((name) => [name, sqls])),
           name: `${org}/${app}`,
           crons: release.crons,
+          digest: release.digest,
         });
         const ran = Math.max(0, ...Object.values(migrated));
         return ran === 0 ? [] : release.migrations.slice(-ran).map((m) => m.name);
@@ -1088,6 +1099,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         developerMode: org.developerMode ?? false,
       };
     };
+    // Its code is kept by digest before the version can serve: files that match their
+    // bundle.json only, so a digest always names its own code (the seals are the installer's).
+    const store = this.codeStore();
+    if (store !== null && (await parseRelease(map)).ok) await keepCode(store, map);
     return this.#installing(app, (installer, now) => installer.receive(map, update, policy(), now));
   }
 
