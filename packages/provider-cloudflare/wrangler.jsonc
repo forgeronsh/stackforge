@@ -5,8 +5,9 @@
 //   bunx wrangler@4.176.0 deploy --env platforms        (Workers for Platforms: namespace mode)
 // The two differ only in SF_APP_CODE and its binding; every host, door and table is the same.
 //
-// Before a first deploy: create the three buckets (code, backups, blobs: the files deploys send), onboard forgeron.sh to Email Service (sending),
-// add a proxied DNS record `*` (AAAA 100::) so that every first-level name reaches the route,
+// Before a first deploy: make the three buckets (code, backups, blobs: the files deploys send) and
+// the proxied DNS record `*` (AAAA 100::) that sends every first-level name to the route, with
+// Pulumi (infra/, whose test keeps its bucket names equal to these), onboard forgeron.sh to Email Service (sending),
 // and put the secrets with `bun scripts/production-secrets.ts` (it makes them and hands them to
 // `wrangler secret put` without showing them): SF_BACKUP_KEY, SF_IDENTITY_CA_KEY, SF_TRUST_ROOT.
 // Addresses (address.ts), one label under the domain: `console.`, `<org>.`, `<app>-<org>.`.

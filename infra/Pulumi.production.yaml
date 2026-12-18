@@ -1,0 +1,9 @@
+# Settings of the production stack. `pulumi stack init production` adds the encryption salt
+# below: commit it, or the CI cannot open the stack's secrets.
+#
+# Adoption: a resource made by hand before this stack (deploy guide) is imported, not made
+# again: `adoptBuckets: "true"` imports the three buckets, `wildcardRecord: <zone id>/<record id>`
+# the `*` record of forgeron.sh (both ids are in the dashboard). Remove these keys after the
+# first successful `pulumi up`.
+config:
+  forgeron-infra:domain: forgeron.sh

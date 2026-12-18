@@ -21,9 +21,20 @@ allow-licenses:
   - CC0-1.0
   - ISC
   - BSD-3-Clause
+  - BSD-2-Clause
+  - BlueOak-1.0.0
+  - Python-2.0
 
 # Exceptions: one package each, by package URL, never a licence. Every entry has a comment above
 # it that says why, who accepted it and when, for example:
 #   # Why: <reason>. Accepted by <name> on <YYYY-MM-DD>.
 #   - pkg:cargo/example-crate@1.2.3
-allow-dependencies-licenses: []
+allow-dependencies-licenses:
+  # Why: MIT in its LICENSE file, but its package.json says "SEE LICENSE IN LICENSE", which the
+  # review cannot read. Pulled by @pulumi/pulumi (infra/). Proposed on 2026-12-18 with the infra
+  # pull request; accepted by Ely Delva by merging it.
+  - pkg:npm/%40logdna/tail-file@2.2.0
+  # Why: CC-BY-3.0, the licence of the SPDX exception list (data, no code). Pulled by
+  # @pulumi/pulumi through normalize-package-data (infra/). Proposed on 2026-12-18 with the infra
+  # pull request; accepted by Ely Delva by merging it.
+  - pkg:npm/spdx-exceptions@2.5.0

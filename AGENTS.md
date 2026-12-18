@@ -16,6 +16,7 @@ Run `./scripts/check` before every commit: the CI runs the same script, and the 
 - `docs/`, once there is something to put in it: user documentation only, what ships with the product, so that the README stays short. Every record of the work (research, decisions, plans, product, architecture, missions) lives outside this repository, in the project's shared folder: never a file here.
 - `.prototools` the pinned versions of the tools (proto); `scripts/setup` installs them and the git hooks.
 - `scripts/lint`, `scripts/test`, `scripts/build` the steps of the CI; `scripts/check` runs them all (the heavy tier). The CI runs a light tier on a pull request into a delivery branch (`delivery/*`) or a draft: `CHECK_TIER=light CHECK_BASE=<base branch> ./scripts/lint` and `./scripts/test` check the same locally; `scripts/banner.py` redraws `assets/banner.svg` and `assets/banner.png`.
+- `infra/` the Cloudflare account of Forgeron Cloud in Pulumi (R2 buckets, DNS; its README): not a framework package, and its plan is tested against `packages/provider-cloudflare/wrangler.jsonc`. Workers stay deployed by wrangler; secret values never enter Pulumi's state.
 - `.copier-answers.yml` the answers this repository was made from (`forgeronsh/template`, Copier). `copier update` brings the template's later versions; never edit the file by hand (skill `template`).
 
 ## TypeScript

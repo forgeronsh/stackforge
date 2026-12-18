@@ -5,6 +5,7 @@ projects:
     - "packages/*"
     - "examples/*"
     - "catalog/*"
+    - "infra"
 
 vcs:
   client: "git"
