@@ -1,0 +1,63 @@
+# Deploys Forgeron Cloud's platform Worker (packages/provider-cloudflare, wrangler.jsonc, loader
+# mode) to forgeron.sh, from main: on every push that changes what the Worker runs, and by hand
+# (Actions, Deploy Forgeron Cloud, Run workflow).
+#
+# Secrets: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, repository secrets (the token needs
+# Workers Scripts Edit and Workers R2 Storage Edit on the account, Workers Routes Edit on the
+# forgeron.sh zone). Without them the job says so and deploys nothing.
+#
+# What a deploy never touches: the Worker's own secrets (SF_BACKUP_KEY, SF_IDENTITY_CA_KEY,
+# SF_TRUST_ROOT), set once beside it and kept from one deploy to the next.
+name: Deploy Forgeron Cloud
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packages/provider-cloudflare/**"
+      - "packages/host-core/**"
+      - "packages/contracts/**"
+      - "bun.lock"
+      - ".github/workflows/deploy-cloud.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+# One deploy at a time; a newer push waits for the running one rather than cutting it.
+concurrency:
+  group: deploy-cloud
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Check the configuration
+        working-directory: packages/provider-cloudflare
+        run: bunx wrangler@4.176.0 deploy --env "" --dry-run
+      - name: Deploy to forgeron.sh
+        working-directory: packages/provider-cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error title=Missing secret::the repository secret $name is not set (Settings, Secrets and variables, Actions). Nothing was deployed."
+              exit 1
+            fi
+          done
+          bunx wrangler@4.176.0 deploy --env ""
