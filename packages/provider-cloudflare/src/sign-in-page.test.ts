@@ -7,10 +7,10 @@ const go = { app: "tasks", return: "/" };
 
 describe("the sign-in pages", () => {
   it("are a card of the kit's sign-in block, with its stylesheet under the nonce", () => {
-    const { html } = signInPage("Acme", go, "n0nce");
+    const { html } = signInPage("Acme", go, "abc123");
     expect(html).toContain('<body class="fg-auth-page"><main class="fg-slab fg-auth">');
     expect(html).toContain('<h1 class="fg-b-h2">Sign in to Acme</h1>');
-    expect(html).toContain(`<style nonce="n0nce">${KIT_CSS}</style>`);
+    expect(html).toContain(`<style nonce="abc123">${KIT_CSS}</style>`);
     expect(html).toContain('class="fg-btn fg-btn-primary fg-btn-lg">Send me a code</button>');
     expect(html).toContain('<div class="fg-or">or</div>');
   });
