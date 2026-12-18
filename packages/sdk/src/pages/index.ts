@@ -38,6 +38,7 @@ export {
   Shell,
   ShellBar,
   loadLauncher,
+  useLauncher,
   type Launcher,
   type LauncherApp,
 } from "./shell.ts";
@@ -87,6 +88,8 @@ export function Link(props: {
   children?: ReactNode;
   className?: string;
   replace?: boolean;
+  /** `page` marks the link to the page shown. */
+  "aria-current"?: "page";
 }): ReactNode {
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
@@ -96,7 +99,12 @@ export function Link(props: {
   };
   return createElement(
     "a",
-    { href: props.to, onClick, ...(props.className ? { className: props.className } : {}) },
+    {
+      href: props.to,
+      onClick,
+      ...(props.className ? { className: props.className } : {}),
+      ...(props["aria-current"] ? { "aria-current": props["aria-current"] } : {}),
+    },
     props.children,
   );
 }

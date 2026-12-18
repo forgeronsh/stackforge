@@ -105,13 +105,13 @@ try {
   check(body.includes("/mcp"), "no MCP address on the hub");
   await shot(page, "hub");
 
-  // Tasks: the shared bar, its launcher, and the way back to the hub.
+  // Tasks: the app switcher of its workspace frame, and the way back to the hub.
   await page.click('nav[aria-label="Your apps"] a:has-text("Tasks")');
   await page.waitForURL(`${input.tasks}**`);
-  await page.waitForSelector("#sf-shell button.sf-shell-key");
-  await page.click("#sf-shell button.sf-shell-key");
-  await page.waitForSelector('#sf-shell [role="dialog"][aria-label="Apps"]');
-  const launcher = await iconsLoaded(page, "#sf-shell");
+  await page.waitForSelector("button.fg-ws-switch");
+  await page.click("button.fg-ws-switch");
+  await page.waitForSelector('[role="dialog"][aria-label="Apps"]');
+  const launcher = await iconsLoaded(page, '[role="dialog"][aria-label="Apps"]');
   check(launcher.includes("/_sf/icons/notes"), `launcher icons: ${launcher.join(", ")}`);
   await shot(page, "tasks-launcher");
   await Promise.all([page.waitForURL(`${input.hub}**`), page.click("text=Back to the hub")]);

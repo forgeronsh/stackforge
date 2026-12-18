@@ -27,6 +27,7 @@ sf-jobs.workspace = true
 sf-members.workspace = true
 sf-supervisor.workspace = true
 thiserror.workspace = true
+sha2.workspace = true
 tokio.workspace = true
 ureq.workspace = true
 
@@ -34,7 +35,6 @@ ureq.workspace = true
 sf-bundle.workspace = true
 ed25519-dalek.workspace = true
 rusqlite.workspace = true
-sha2.workspace = true
 
 [lints]
 workspace = true

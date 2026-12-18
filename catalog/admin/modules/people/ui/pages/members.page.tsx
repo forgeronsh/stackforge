@@ -1,11 +1,11 @@
 // Members: everyone of the Organization with their teams, the invitations still waiting, and an
 // invitation sent from here. Turning a person off ends their sessions at once.
-import { Badge, Button, Checkbox, Dialog, Field, Input, Table } from "@forgeron/ui";
+import { Avatar, Badge, Button, Checkbox, Count, Dialog, Field, Input, Table } from "@forgeron/ui";
 import { page } from "@stackforge/sdk";
 import { useAction, useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";
 
-import { Empty, Loading, Shell, failure, when } from "../../../../shared/ui/shell.tsx";
+import { Empty, Head, Loading, Shell, failure, when } from "../../../../shared/ui/shell.tsx";
 import type { inviteMember } from "../../actions/invite-member.action.ts";
 import type { setMemberDisabled } from "../../actions/set-member-disabled.action.ts";
 import type { listMembers } from "../../queries/list-members.query.ts";
@@ -38,7 +38,7 @@ function Invite(props: { onClose: () => void }) {
         </>
       }
     >
-      <div className="ad-stack" style={{ padding: 0 }}>
+      <div className="fg-ws-stack" style={{ padding: 0 }}>
         <Field label="Email" error={error ?? undefined}>
           {(control) => (
             <Input
@@ -50,7 +50,7 @@ function Invite(props: { onClose: () => void }) {
             />
           )}
         </Field>
-        <div className="ad-inline">
+        <div className="fg-ws-line">
           {(teams.data?.teams ?? []).map((team) => (
             <Checkbox
               key={team.id}
@@ -89,8 +89,9 @@ function Members() {
         </Button>
       }
     >
+      <Head title="Members" sub="Everyone in the Organization, and the teams they are in." />
       <Loading error={members.error} loading={members.loading && !members.data} />
-      {error ? <p className="ad-error">{error}</p> : null}
+      {error ? <p className="fg-ws-error">{error}</p> : null}
       {members.data && people.length === 0 ? (
         <Empty
           scene="parts"
@@ -108,9 +109,12 @@ function Members() {
               key: "name",
               header: "Name",
               render: (p) => (
-                <span>
-                  {p.name ?? p.email}{" "}
-                  {p.name ? <span className="ad-cell-dim">{p.email}</span> : null}
+                <span className="fg-b-row">
+                  <Avatar name={p.name ?? p.email} size={22} />
+                  <span className="fg-ws-row-t">
+                    <b>{p.name ?? p.email}</b>
+                    {p.name ? <span className="fg-faint">{p.email}</span> : null}
+                  </span>
                 </span>
               ),
             },
@@ -118,7 +122,7 @@ function Members() {
               key: "teams",
               header: "Teams",
               render: (p) => (
-                <span className="ad-inline">
+                <span className="fg-ws-line">
                   {p.teams.map((t) => (
                     <Badge key={t} tone={t === "admin" ? "strong" : "neutral"}>
                       {teamName(t)}
@@ -166,8 +170,8 @@ function Members() {
       ) : null}
       {invitations.length > 0 ? (
         <>
-          <div className="ad-group">
-            Invitations <span className="ad-count">{invitations.length}</span>
+          <div className="fg-ws-sec">
+            Invitations <Count value={invitations.length} />
           </div>
           <Table
             label="Invitations"
@@ -183,7 +187,7 @@ function Members() {
               {
                 key: "expires_at",
                 header: "Expires",
-                render: (i) => <span className="ad-cell-dim">{when(i.expires_at)}</span>,
+                render: (i) => <span className="fg-faint">{when(i.expires_at)}</span>,
               },
             ]}
           />

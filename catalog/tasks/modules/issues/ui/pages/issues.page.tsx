@@ -6,7 +6,7 @@ import { navigate, useAction, useLocation, useQuery } from "@stackforge/sdk/page
 import { useState, type FormEvent } from "react";
 
 import { IssueBoard, IssueGroups } from "../../../../shared/ui/issues.tsx";
-import { Loading, Shell } from "../../../../shared/ui/shell.tsx";
+import { Empty, Loading, Shell } from "../../../../shared/ui/shell.tsx";
 import type { listTeams } from "../../../teams/index.ts";
 import type { createIssue } from "../../actions/create-issue.action.ts";
 import type { listIssues } from "../../queries/list-issues.query.ts";
@@ -42,10 +42,27 @@ function Issues() {
   };
 
   return (
-    <Shell
-      title={mine ? "My issues" : "All issues"}
-      tools={
-        <>
+    <Shell title={<b>{mine ? "My issues" : "All issues"}</b>} flush>
+      <div className="fg-tb fg-tb-sub">
+        {fileIn ? (
+          <form className="fg-b-row fg-grow" onSubmit={file}>
+            <Input
+              aria-label="New issue"
+              placeholder="New issue title, then Enter"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+            />
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              disabled={create.pending || !title.trim()}
+            >
+              Create
+            </Button>
+          </form>
+        ) : null}
+        <span className="fg-tb-end">
           <Select
             aria-label="Team"
             value={teamId}
@@ -65,34 +82,24 @@ function Issues() {
               { value: "board", label: "Board" },
             ]}
           />
-        </>
-      }
-    >
-      {fileIn ? (
-        <form className="tk-new" onSubmit={file}>
-          <Input
-            aria-label="New issue"
-            placeholder="New issue title, then Enter"
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-          />
-          <Button
-            type="submit"
-            variant="primary"
-            size="sm"
-            disabled={create.pending || !title.trim()}
-          >
-            Create
-          </Button>
-        </form>
-      ) : null}
-      {create.error ? <p className="tk-error">{create.error.message}</p> : null}
+        </span>
+      </div>
+      {create.error ? <p className="fg-ws-error">{create.error.message}</p> : null}
       <Loading error={issues.error} loading={issues.loading && !issues.data} />
       {issues.data ? (
         layout === "board" ? (
           <IssueBoard issues={issues.data} />
         ) : (
-          <IssueGroups issues={issues.data} />
+          <div className="fg-list">
+            {issues.data.length === 0 ? (
+              <Empty
+                scene="tray"
+                title="No issues here"
+                description="File the first one above: it lands in the team's backlog."
+              />
+            ) : null}
+            <IssueGroups issues={issues.data} />
+          </div>
         )
       ) : null}
     </Shell>

@@ -1,7 +1,8 @@
 // How an issue shows in a list, on a board, and the marks it shares: its status glyph from its
 // family, its priority bars, its due date, its assignee. Pages pass issues as the queries give
 // them; only the fields read here are named.
-import { Avatar, PriorityGlyph, StatusGlyph } from "@forgeron/ui";
+import { Calendar01Icon } from "@forgeron/icons";
+import { Avatar, Badge, Count, PriorityGlyph, StatusGlyph } from "@forgeron/ui";
 import { Link } from "@stackforge/sdk/pages";
 import type { ReactNode } from "react";
 
@@ -51,37 +52,42 @@ const FAMILY_ORDER = [
 
 const today = () => new Date().toISOString().slice(0, 10);
 
-/** A due date, short, in red once it has passed. */
-export function Due(props: { date: string | null }) {
+/** A due date, short, as the kit's date badge: in the danger tone once it has passed. */
+function Due(props: { date: string | null }) {
   if (!props.date) return null;
   const late = props.date < today();
   const label = new Date(`${props.date}T12:00:00Z`).toLocaleDateString(undefined, {
     day: "numeric",
     month: "short",
   });
-  return <span className={late ? "tk-due-late" : undefined}>{label}</span>;
+  return (
+    <Badge variant="outline" icon={Calendar01Icon} {...(late ? { tone: "danger" as const } : {})}>
+      {label}
+    </Badge>
+  );
 }
 
 function Who(props: { id: string | null }) {
   return props.id ? (
-    <Avatar name={props.id} size={18} />
+    <Avatar name={props.id} size={16} />
   ) : (
-    <Avatar name="Nobody" size={18} variant="empty" />
+    <Avatar name="" size={16} variant="empty" />
   );
 }
 
-/** One issue on one line: status, key, title, then due date, priority and assignee. */
+/** One issue on one line, the kit's issue row: priority, key, status, title, then its marks. */
 export function IssueRow(props: { issue: IssueLike; status?: string; extra?: ReactNode }) {
   const { issue } = props;
   return (
-    <Link to={`/issues/${issue.key}`} className="tk-row">
-      <StatusGlyph status={glyphOf(issue.family, props.status)} size={14} />
-      <span className="tk-key">{issue.key}</span>
-      <span className="tk-title">{issue.title}</span>
-      <span className="tk-meta">
+    <Link to={`/issues/${issue.key}`} className="fg-irow">
+      <span aria-hidden="true" />
+      <PriorityGlyph level={issue.priority as 0 | 1 | 2 | 3 | 4} size={12} />
+      <span className="fg-irow-id">{issue.key}</span>
+      <StatusGlyph status={glyphOf(issue.family, props.status)} size={12} />
+      <span className="fg-irow-t">{issue.title}</span>
+      <span className="fg-irow-meta">
         {props.extra}
         <Due date={issue.dueDate} />
-        <PriorityGlyph level={issue.priority as 0 | 1 | 2 | 3 | 4} size={14} />
         <Who id={issue.assigneeId} />
       </span>
     </Link>
@@ -96,11 +102,11 @@ export function IssueGroups(props: { issues: readonly IssueLike[] }) {
         const rows = props.issues.filter((i) => i.family === family);
         if (rows.length === 0) return null;
         return (
-          <section key={family}>
-            <div className="tk-group">
-              <StatusGlyph status={glyphOf(family)} size={14} />
+          <section key={family} aria-label={FAMILY_NAMES[family]}>
+            <div className="fg-grp-h">
+              <StatusGlyph status={glyphOf(family)} size={12} />
               {FAMILY_NAMES[family]}
-              <span className="tk-count">{rows.length}</span>
+              <Count value={rows.length} />
             </div>
             {rows.map((issue) => (
               <IssueRow key={issue.id} issue={issue} />
@@ -118,26 +124,32 @@ export function IssueBoard(props: { issues: readonly IssueLike[] }) {
     (f) => !["triage", "duplicate"].includes(f) || props.issues.some((i) => i.family === f),
   );
   return (
-    <div className="tk-board">
+    <div className="fg-kb">
       {families.map((family) => {
         const cards = props.issues.filter((i) => i.family === family);
         return (
-          <div key={family} className="tk-column">
-            <header>
-              <StatusGlyph status={glyphOf(family)} size={14} />
+          <div key={family} className="fg-kb-col">
+            <div className="fg-kb-h">
+              <StatusGlyph status={glyphOf(family)} size={12} />
               {FAMILY_NAMES[family]}
-              <span className="tk-count">{cards.length}</span>
-            </header>
+              <span className="fg-kb-n">{cards.length}</span>
+            </div>
             {cards.map((issue) => (
-              <Link key={issue.id} to={`/issues/${issue.key}`} className="tk-card">
-                <span className="tk-key">{issue.key}</span>
-                <span>{issue.title}</span>
-                <span className="tk-meta">
-                  <PriorityGlyph level={issue.priority as 0 | 1 | 2 | 3 | 4} size={14} />
+              <Link key={issue.id} to={`/issues/${issue.key}`} className="fg-kb-card">
+                <span className="fg-kb-card-top">
+                  {issue.key}
+                  <Who id={issue.assigneeId} />
+                </span>
+                <span className="fg-kb-card-t">{issue.title}</span>
+                <span className="fg-kb-card-meta">
+                  <Badge
+                    variant="outline"
+                    className="fg-badge-glyph"
+                    aria-label={`Priority ${issue.priority}`}
+                  >
+                    <PriorityGlyph level={issue.priority as 0 | 1 | 2 | 3 | 4} size={12} />
+                  </Badge>
                   <Due date={issue.dueDate} />
-                  <span style={{ marginLeft: "auto" }}>
-                    <Who id={issue.assigneeId} />
-                  </span>
                 </span>
               </Link>
             ))}

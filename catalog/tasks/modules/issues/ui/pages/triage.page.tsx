@@ -1,12 +1,12 @@
 // Triage: issues filed from outside a team wait here until someone accepts, declines or snoozes
 // them, as in Linear.
-import { Button, EmptyState, Select } from "@forgeron/ui";
+import { Button, Select } from "@forgeron/ui";
 import { page } from "@stackforge/sdk";
 import { useAction, useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";
 
 import { IssueRow } from "../../../../shared/ui/issues.tsx";
-import { Loading, Shell } from "../../../../shared/ui/shell.tsx";
+import { Empty, Loading, Shell } from "../../../../shared/ui/shell.tsx";
 import type { listTeams } from "../../../teams/index.ts";
 import type { acceptIssue } from "../../actions/accept-issue.action.ts";
 import type { declineIssue } from "../../actions/decline-issue.action.ts";
@@ -22,7 +22,8 @@ function Triage() {
   const busy = accept.pending || decline.pending;
   return (
     <Shell
-      title="Triage"
+      title={<b>Triage</b>}
+      flush
       tools={
         <Select
           aria-label="Team"
@@ -32,47 +33,47 @@ function Triage() {
         />
       }
     >
-      <Loading error={queue.error} loading={queue.loading && !queue.data} />
-      {queue.data?.length === 0 ? (
-        <div className="tk-pad">
-          <EmptyState
-            variant="hatch"
+      <div className="fg-list">
+        <Loading error={queue.error} loading={queue.loading && !queue.data} />
+        {queue.data?.length === 0 ? (
+          <Empty
+            scene="done"
             title="Triage is clear"
             description="New requests from outside the team land here."
           />
-        </div>
-      ) : null}
-      {(queue.data ?? []).map((issue) => (
-        <IssueRow
-          key={issue.id}
-          issue={issue}
-          extra={
-            <>
-              <Button
-                size="sm"
-                disabled={busy}
-                onClick={(e) => {
-                  e.preventDefault();
-                  void accept.run({ issue: issue.id }).catch(() => {});
-                }}
-              >
-                Accept
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onClick={(e) => {
-                  e.preventDefault();
-                  void decline.run({ issue: issue.id }).catch(() => {});
-                }}
-              >
-                Decline
-              </Button>
-            </>
-          }
-        />
-      ))}
+        ) : null}
+        {(queue.data ?? []).map((issue) => (
+          <IssueRow
+            key={issue.id}
+            issue={issue}
+            extra={
+              <>
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void accept.run({ issue: issue.id }).catch(() => {});
+                  }}
+                >
+                  Accept
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void decline.run({ issue: issue.id }).catch(() => {});
+                  }}
+                >
+                  Decline
+                </Button>
+              </>
+            }
+          />
+        ))}
+      </div>
     </Shell>
   );
 }

@@ -8,7 +8,7 @@
   },
   "dependencies": {
     "@forgeron/icons": "https://github.com/forgeronsh/ui/releases/download/icons-v0.1.0/forgeron-icons-0.1.0.tgz",
-    "@forgeron/ui": "https://github.com/forgeronsh/ui/releases/download/ui-v0.2.2/forgeron-ui-0.2.2.tgz",
+    "@forgeron/ui": "https://github.com/forgeronsh/ui/releases/download/ui-v0.3.0/forgeron-ui-0.3.0.tgz",
     "@stackforge/sdk": "workspace:*",
     "react": "19.3.1"
   },

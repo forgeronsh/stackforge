@@ -19,6 +19,7 @@ bun run deps
 # Each import rule and the Rust layers have a failing case that must bite (P0-08).
 bun run deps:selftest
 bun run layers
+bun run sign-in-css --check
 
 cargo fmt --all --check
 if [ "${GITHUB_ACTIONS:-}" = "true" ]; then

@@ -1,58 +1,141 @@
-// The frame every page of Administration sits in: the places on the left, a header with the
-// page's name and its tools, the page below. Pages pass their header and body.
-import { DashboardSquare01Icon, HistoryIcon, UserGroupIcon, UserIcon } from "@forgeron/icons";
-import { Blueprint, Icon, Logo, type BlueprintScene } from "@forgeron/ui";
+// The frame every page of Administration sits in: the workspace shell of @forgeron/ui, with the
+// Organization's switcher on top of the places, the person at the bottom, and the page in the
+// raised panel under its title bar. Pages pass their crumbs, their actions and their body.
+import {
+  HistoryIcon,
+  Home01Icon,
+  Package01Icon,
+  UserCircleIcon,
+  UserGroupIcon,
+  UsersIcon,
+} from "@forgeron/icons";
+import {
+  AccountMenu,
+  AppSwitcher,
+  Blueprint,
+  PixelLoader,
+  WorkspaceShell,
+  type BlueprintScene,
+  type WorkspaceLink,
+} from "@forgeron/ui";
 import "@forgeron/ui/styles.css";
-import { Link, useLocation } from "@stackforge/sdk/pages";
+import { Link, useLauncher, useLocation } from "@stackforge/sdk/pages";
 import type { ReactNode } from "react";
 
-import "./admin.css";
-
 const PLACES = [
-  { to: "/", label: "Members", icon: UserIcon },
-  { to: "/teams", label: "Teams", icon: UserGroupIcon },
-  { to: "/apps", label: "Apps", icon: DashboardSquare01Icon },
-  { to: "/audit", label: "Audit log", icon: HistoryIcon },
+  { title: "Administration", items: [{ to: "/apps", label: "Apps", icon: Package01Icon }] },
+  {
+    title: "Organization",
+    items: [
+      { to: "/", label: "Members", icon: UsersIcon },
+      { to: "/teams", label: "Teams", icon: UserGroupIcon },
+    ],
+  },
+  { title: "Settings", items: [{ to: "/audit", label: "Audit log", icon: HistoryIcon }] },
 ] as const;
 
 const current = (to: string, pathname: string) =>
   to === "/" ? pathname === "/" : pathname.startsWith(to);
 
+/** The places' links go through the router of the pages. */
+const RouterLink: WorkspaceLink = (props) => (
+  <Link to={props.href} className={props.className} aria-current={props["aria-current"]}>
+    {props.children}
+  </Link>
+);
+
+/** The crumbs of a page: links to the pages above it, its own name last. */
+export function Crumbs(props: { parts: ReadonlyArray<[string, string?]> }) {
+  return (
+    <>
+      {props.parts.map(([label, to], i) =>
+        to && i < props.parts.length - 1 ? (
+          <span key={label} className="fg-ws-crumbs">
+            <Link to={to}>{label}</Link>
+            <span className="fg-faint">/</span>
+          </span>
+        ) : (
+          <b key={label}>{label}</b>
+        ),
+      )}
+    </>
+  );
+}
+
 export function Shell(props: { title: ReactNode; tools?: ReactNode; children: ReactNode }) {
   const { pathname } = useLocation();
+  const launcher = useLauncher();
+  const person = launcher?.person.name ?? launcher?.person.email ?? "You";
   return (
-    <div className="ad-app">
-      <nav className="ad-side" aria-label="Places">
-        <div className="ad-brand">
-          <Logo size={18} />
-          Administration
-        </div>
-        {PLACES.map((place) => (
-          <Link
-            key={place.to}
-            to={place.to}
-            className={current(place.to, pathname) ? "ad-nav is-current" : "ad-nav"}
-          >
-            <Icon icon={place.icon} size={14} />
-            {place.label}
-          </Link>
-        ))}
-      </nav>
-      <main className="ad-main">
-        <header className="ad-head">
-          <h1>{props.title}</h1>
-          {props.tools ? <div className="ad-tools">{props.tools}</div> : null}
-        </header>
-        <div className="ad-body">{props.children}</div>
-      </main>
+    <WorkspaceShell
+      label="Administration"
+      link={RouterLink}
+      switcher={
+        <AppSwitcher
+          organization={launcher?.organization.name ?? "Administration"}
+          apps={launcher?.apps ?? []}
+          current={launcher?.current ?? "admin"}
+          hub={launcher?.hub}
+          system={["admin"]}
+        />
+      }
+      nav={PLACES.map((section) => ({
+        title: section.title,
+        items: section.items.map((place) => ({
+          label: place.label,
+          href: place.to,
+          icon: place.icon,
+          current: current(place.to, pathname),
+        })),
+      }))}
+      account={
+        launcher ? (
+          <AccountMenu
+            wide
+            person={{
+              name: person,
+              email: launcher.person.email,
+              detail: launcher.person.teams.map((t) => t.name).join(", ") || null,
+            }}
+            links={[
+              ...(launcher.account
+                ? [{ label: "Your account", href: launcher.account, icon: UserCircleIcon }]
+                : []),
+              ...(launcher.hub ? [{ label: "Hub", href: launcher.hub, icon: Home01Icon }] : []),
+            ]}
+            signOut={{ label: "Sign out of every app", href: launcher.signOut }}
+          />
+        ) : null
+      }
+      title={props.title}
+      actions={props.tools}
+    >
+      <div className="fg-ws-body">{props.children}</div>
+    </WorkspaceShell>
+  );
+}
+
+/** The head of a page: its name, one line, its actions. */
+export function Head(props: { title: string; sub?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="fg-ws-head">
+      <div className="fg-b-col">
+        <h2 className="fg-b-h2">{props.title}</h2>
+        {props.sub ? <p className="fg-muted">{props.sub}</p> : null}
+      </div>
+      {props.children ? <span className="fg-ws-head-end">{props.children}</span> : null}
     </div>
   );
 }
 
 /** What a page shows while its data comes, or when it could not come. */
 export function Loading(props: { error?: Error | undefined; loading: boolean }) {
-  if (props.error) return <p className="ad-error">{props.error.message}</p>;
-  return props.loading ? <p className="ad-pad">Loading…</p> : null;
+  if (props.error) return <p className="fg-ws-error">{props.error.message}</p>;
+  return props.loading ? (
+    <div className="fg-ws-wait">
+      <PixelLoader label="Loading" />
+    </div>
+  ) : null;
 }
 
 /** Every empty state shows a Blueprint scene, its title and one line. */
@@ -63,10 +146,10 @@ export function Empty(props: {
   action?: ReactNode;
 }) {
   return (
-    <div className="ad-empty">
+    <div className="fg-slab fg-bempty">
       <Blueprint scene={props.scene} />
-      <strong>{props.title}</strong>
-      <span className="ad-cell-dim">{props.description}</span>
+      <b>{props.title}</b>
+      <p>{props.description}</p>
       {props.action}
     </div>
   );

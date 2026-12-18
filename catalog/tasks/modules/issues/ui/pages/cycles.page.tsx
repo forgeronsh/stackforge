@@ -1,20 +1,11 @@
 // The cycles of a team: the current one with its progress, the upcoming and the past ones.
-import {
-  Badge,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  EmptyState,
-  ProgressRing,
-  Select,
-} from "@forgeron/ui";
+import { Badge, ProgressRing, Select } from "@forgeron/ui";
 import { page } from "@stackforge/sdk";
 import { useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";
 
 import { IssueGroups } from "../../../../shared/ui/issues.tsx";
-import { Loading, Shell } from "../../../../shared/ui/shell.tsx";
+import { Empty, Loading, Shell } from "../../../../shared/ui/shell.tsx";
 import type { listCycles } from "../../../planning/index.ts";
 import type { listTeams } from "../../../teams/index.ts";
 import type { cycleProgress } from "../../queries/cycle-progress.query.ts";
@@ -34,30 +25,35 @@ function Current(props: { cycleId: string; title: string }) {
   const p = progress.data;
   return (
     <>
-      <div className="tk-pad tk-stat">
+      <div className="fg-slab fg-ws-card fg-ws-line" style={{ padding: 14, gap: 16 }}>
         <ProgressRing
           value={p ? Math.round((p.completed / Math.max(p.scope, 1)) * 100) : 0}
           label={props.title}
         />
-        <span>
+        <b>{props.title}</b>
+        <span className="fg-muted">
           <b>{p?.scope ?? 0}</b> {p?.unit ?? "issues"} in scope
         </span>
-        <span>
+        <span className="fg-muted">
           <b>{p?.started ?? 0}</b> started
         </span>
-        <span>
+        <span className="fg-muted">
           <b>{p?.completed ?? 0}</b> done
         </span>
-        <span>
+        <span className="fg-muted">
           <b>{p?.success ?? 0}%</b> success
         </span>
         {p?.capacity != null ? (
-          <span>
+          <span className="fg-muted">
             <b>{p.capacity}</b> capacity
           </span>
         ) : null}
       </div>
-      {issues.data ? <IssueGroups issues={issues.data} /> : null}
+      {issues.data ? (
+        <div className="fg-slab" style={{ overflow: "hidden" }}>
+          <IssueGroups issues={issues.data} />
+        </div>
+      ) : null}
     </>
   );
 }
@@ -71,7 +67,7 @@ function Cycles() {
   const current = list.find((c) => c.id === cycles.data?.currentId);
   return (
     <Shell
-      title="Cycles"
+      title={<b>Cycles</b>}
       tools={
         <Select
           aria-label="Team"
@@ -83,34 +79,34 @@ function Cycles() {
     >
       <Loading error={cycles.error} loading={cycles.loading && !cycles.data} />
       {cycles.data && list.length === 0 ? (
-        <div className="tk-pad">
-          <EmptyState
-            variant="hatch"
-            title="No cycles"
-            description="Turn cycles on in the team's settings to plan work in sprints."
-          />
-        </div>
+        <Empty
+          scene="parts"
+          title="No cycles"
+          description="Turn cycles on in the team's settings to plan work in sprints."
+        />
       ) : null}
       {current ? <Current cycleId={current.id} title={`Cycle ${current.number}`} /> : null}
-      <div className="tk-cards">
-        {list.map((cycle) => (
-          <Card key={cycle.id} size="sm">
-            <CardHeader>
-              <CardTitle>
-                {cycle.name || `Cycle ${cycle.number}`}{" "}
-                {cycle.id === current?.id ? (
-                  <Badge tone="info">Current</Badge>
-                ) : cycle.completedAt ? (
-                  <Badge>Done</Badge>
-                ) : null}
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              {day(cycle.startsAt)} → {day(cycle.endsAt)}
-            </CardContent>
-          </Card>
-        ))}
-      </div>
+      {list.length > 0 ? (
+        <div className="fg-ws-cards">
+          {list.map((cycle) => (
+            <div key={cycle.id} className="fg-slab">
+              <span className="fg-b-row">
+                <b>{cycle.name || `Cycle ${cycle.number}`}</b>
+                <span className="fg-sp">
+                  {cycle.id === current?.id ? (
+                    <Badge tone="strong">Current</Badge>
+                  ) : cycle.completedAt ? (
+                    <Badge variant="outline">Done</Badge>
+                  ) : null}
+                </span>
+              </span>
+              <span className="fg-faint">
+                {day(cycle.startsAt)} to {day(cycle.endsAt)}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : null}
     </Shell>
   );
 }
