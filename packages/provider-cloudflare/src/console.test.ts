@@ -125,6 +125,48 @@ async function verifiedAccount(handle: string, name: string, email: string): Pro
   return cookie;
 }
 
+const first = (header: string | null) => (header ?? "").split(";")[0] ?? "";
+
+/**
+ * Sign in with Forgeron from an Organization's address `start`, as the browser goes: its sign-in
+ * sends to the console, which asks once (`approve`), and the code comes back to the sign-in.
+ * Returns the last answer (the callback's) and the consent page, when one was shown.
+ */
+async function withForgeron(
+  start: string,
+  consoleCookie: string,
+  answer: "approve" | "deny" = "approve",
+): Promise<{ callback: Response; consent: string | null; flow: string; url: string }> {
+  const started = await at(start);
+  expect(started.status).toBe(302);
+  const flow = first(started.headers.get("set-cookie"));
+  expect(flow).toMatch(/^__Host-sf_forgeron=/);
+  const authorize = started.headers.get("location") ?? "";
+  expect(new URL(authorize).origin).toBe(CONSOLE);
+  let answered = await at(authorize, { cookie: consoleCookie });
+  let consent: string | null = null;
+  if (answered.status === 200) {
+    consent = await answered.text();
+    const field = (name: string) =>
+      new RegExp(`name="${name}" value="([^"]+)"`).exec(consent ?? "")?.[1] ?? "";
+    answered = await form(
+      `${CONSOLE}/authorize`,
+      { org: field("org"), state: field("state"), challenge: field("challenge"), answer },
+      consoleCookie,
+    );
+  }
+  const url = answered.headers.get("location") ?? "";
+  const callback = await at(url, { cookie: flow });
+  return { callback, consent, flow, url };
+}
+
+/** The Organization cookie a sign-in answer sets. */
+const orgCookieOf = (response: Response) =>
+  (response.headers.get("set-cookie") ?? "")
+    .split(/,\s*(?=__Host-)/)
+    .map((c) => c.split(";")[0] ?? "")
+    .find((c) => c.startsWith("__Host-sf_org=") && c !== "__Host-sf_org=") ?? "";
+
 describe("the console, without the CLI", () => {
   it("names every field of the sign-up with a line of help", async () => {
     const welcome = await (await at(`${CONSOLE}/`)).text();
@@ -189,32 +231,30 @@ describe("the console, without the CLI", () => {
     expect(refused.status).toBe(400);
     expect(await refused.text()).toContain("kept for Forgeron Cloud itself");
 
-    // Created: straight to its invitation, the name already typed.
+    // Created: its creator goes in by Sign in with Forgeron, already agreed, linked as admin.
     const created = await form(`${CONSOLE}/orgs/new`, { name: "Acme", handle: "acme" }, cookie);
     expect(created.status).toBe(303);
-    const invite = new URL(created.headers.get("location") ?? "");
-    expect(invite.origin).toBe("https://acme.forgeron.test");
-    expect(invite.pathname).toBe("/invite");
-    const invitePage = await (await at(invite.toString())).text();
-    expect(invitePage).toContain('value="Léa Moreau"');
-
+    const start = created.headers.get("location") ?? "";
+    expect(start).toBe("https://acme.forgeron.test/forgeron/start");
     // Before joining, the console offers it.
     expect(await page("/orgs/acme", cookie)).toContain("Join as admin");
-    const joined = await form("https://acme.forgeron.test/invite", {
-      token: invite.searchParams.get("token") ?? "",
-      name: "Léa Moreau",
-    });
-    expect(joined.status).toBe(200);
-    expect(joined.headers.get("set-cookie")).toMatch(/^__Host-sf_org=/);
+    const joined = await withForgeron(start, cookie);
+    expect(joined.consent).toBeNull();
+    expect(joined.callback.status).toBe(302);
+    expect(joined.callback.headers.get("location")).toBe("/");
+    const orgCookie = orgCookieOf(joined.callback);
+    expect(orgCookie).toMatch(/^__Host-sf_org=/);
     // Signed in to the Organization, with no hub yet: the way back to the console.
-    const orgCookie = (joined.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
     const signedIn = await (await at("https://acme.forgeron.test/", { cookie: orgCookie })).text();
     expect(signedIn).toContain("https://console.forgeron.test/orgs/acme");
+    expect(signedIn).toContain("Léa Moreau");
 
     let acme = await page("/orgs/acme", cookie);
     expect(acme).not.toContain("Join as admin");
     expect(acme).toContain("lea@acme.test");
     expect(acme).toContain(">Admin</span>");
+    expect(acme).toContain(">Linked</span>");
+    expect(acme).toContain('href="https://acme.forgeron.test/forgeron/start"');
     expect(acme).toContain("No app yet");
     expect(acme).toContain("build service is not deployed yet");
     expect(acme).toContain("acme.forgeron.test");
@@ -298,6 +338,133 @@ describe("the console, without the CLI", () => {
     expect(await page.text()).not.toContain("no-referrer");
     // Its owner can join it later from the console.
     const join = await form(`${CONSOLE}/orgs/beta/join`, {}, owner);
-    expect(join.headers.get("location")).toMatch(/^https:\/\/beta\.forgeron\.test\/invite\?token=/);
+    expect(join.headers.get("location")).toBe("https://beta.forgeron.test/forgeron/start");
+    // Its policy lets the console's forms end at an Organization's address.
+    expect(join.headers.get("content-security-policy") ?? "").toBe("");
+    expect(
+      (await at(`${CONSOLE}/orgs/beta`, { cookie: owner })).headers.get("content-security-policy"),
+    ).toContain("form-action 'self' https://*.forgeron.test");
+  });
+});
+
+describe("Sign in with Forgeron", () => {
+  it("lets in a member or a person invited, once agreed, and nobody else", async () => {
+    const nina = await verifiedAccount("nina", "Nina Petit", "nina@gamma.test");
+    const created = await form(`${CONSOLE}/orgs/new`, { name: "Gamma", handle: "gamma" }, nina);
+    expect((await withForgeron(created.headers.get("location") ?? "", nina)).callback.status).toBe(
+      302,
+    );
+    await form(`${CONSOLE}/orgs/gamma/invite`, { email: "tom@gamma.test", role: "member" }, nina);
+
+    // The sign-in offers it first.
+    const signIn = await (
+      await at("https://gamma.forgeron.test/?app=tasks&return=%2Fissues")
+    ).text();
+    expect(signIn).toContain(
+      'id="forgeron-sign-in" href="/forgeron/start?app=tasks&amp;return=%2Fissues"',
+    );
+
+    // Tom, invited, has a Forgeron account at the same proven address: asked once, then in.
+    const tom = await verifiedAccount("tom", "Tom Roux", "tom@gamma.test");
+    const firstTime = await withForgeron(
+      "https://gamma.forgeron.test/forgeron/start?app=tasks&return=%2Fissues",
+      tom,
+    );
+    expect(firstTime.consent).toContain("Sign in to Gamma with Forgeron?");
+    expect(firstTime.consent).toContain("tom@gamma.test");
+    expect(firstTime.callback.status).toBe(302);
+    expect(firstTime.callback.headers.get("location")).toBe("/?app=tasks&return=%2Fissues");
+    expect(orgCookieOf(firstTime.callback)).toMatch(/^__Host-sf_org=/);
+    let gamma = await page("/orgs/gamma", nina);
+    expect(gamma).not.toContain("Invitations waiting");
+    expect(gamma.match(/>Linked<\/span>/g)?.length).toBe(2);
+
+    // The code works once: played again, it opens nothing.
+    const replay = await at(firstTime.url, { cookie: firstTime.flow });
+    expect(replay.status).toBe(400);
+    expect(await replay.text()).toContain("took too long or was already used");
+    expect(orgCookieOf(replay)).toBe("");
+
+    // A code is bound to the sign-in that asked for it: another browser's flow cannot use it.
+    const other = await at("https://gamma.forgeron.test/forgeron/start");
+    const stolen = await at(
+      (await at(other.headers.get("location") ?? "", { cookie: tom })).headers.get("location") ??
+        "",
+      { cookie: firstTime.flow },
+    );
+    expect(stolen.status).toBe(400);
+
+    // The second time, nothing is asked.
+    const again = await withForgeron("https://gamma.forgeron.test/forgeron/start", tom);
+    expect(again.consent).toBeNull();
+    expect(orgCookieOf(again.callback)).toMatch(/^__Host-sf_org=/);
+
+    // A Forgeron account alone opens nothing.
+    const eve = await verifiedAccount("eve2", "Eve", "eve@outside.test");
+    const refused = await withForgeron("https://gamma.forgeron.test/forgeron/start", eve);
+    expect(refused.callback.status).toBe(400);
+    expect(await refused.callback.text()).toContain("not a member of this Organization");
+    expect(orgCookieOf(refused.callback)).toBe("");
+
+    // Cancelled at the console: back to the sign-in, signed out.
+    const zoe = await verifiedAccount("zoe2", "Zoé", "zoe@gamma.test");
+    const cancelled = await withForgeron("https://gamma.forgeron.test/forgeron/start", zoe, "deny");
+    expect(cancelled.url).toBe("https://gamma.forgeron.test/");
+
+    // Disabled, a linked member is refused too.
+    const tomId = /name="person" value="(per_[^"]+)"/.exec(gamma)?.[1] ?? "";
+    await form(`${CONSOLE}/orgs/gamma/members/disable`, { person: tomId }, nina);
+    const disabled = await withForgeron("https://gamma.forgeron.test/forgeron/start", tom);
+    expect(disabled.callback.status).toBe(400);
+    await form(`${CONSOLE}/orgs/gamma/members/enable`, { person: tomId }, nina);
+
+    // Turned off by an admin: not offered, and a code still on its way is refused.
+    gamma = await page("/orgs/gamma", nina);
+    expect(gamma).toContain("Sign-in methods");
+    const pending = await at("https://gamma.forgeron.test/forgeron/start");
+    const pendingFlow = first(pending.headers.get("set-cookie"));
+    const pendingCode = (
+      await at(pending.headers.get("location") ?? "", { cookie: tom })
+    ).headers.get("location");
+    await form(`${CONSOLE}/orgs/gamma/methods/forgeron`, { on: "off" }, nina);
+    expect(await page("/orgs/gamma", nina)).toContain("Turn on");
+    expect(await (await at("https://gamma.forgeron.test/")).text()).not.toContain(
+      "Continue with Forgeron",
+    );
+    expect((await at("https://gamma.forgeron.test/forgeron/start")).headers.get("location")).toBe(
+      "/",
+    );
+    const late = await at(pendingCode ?? "", { cookie: pendingFlow });
+    expect(late.status).toBe(400);
+    expect(await late.text()).toContain("does not take Forgeron accounts");
+    await form(`${CONSOLE}/orgs/gamma/methods/forgeron`, { on: "on" }, nina);
+    expect(await (await at("https://gamma.forgeron.test/")).text()).toContain(
+      "Continue with Forgeron",
+    );
+  });
+
+  it("refuses a request it cannot trust", async () => {
+    const ivy = await verifiedAccount("ivy", "Ivy", "ivy@delta.test");
+    // No such Organization, or a malformed challenge: nothing is issued.
+    const unknown = await at(
+      `${CONSOLE}/authorize?org=nowhere&state=${"a".repeat(22)}&challenge=${"b".repeat(43)}`,
+      { cookie: ivy },
+    );
+    expect(unknown.status).toBe(400);
+    await form(`${CONSOLE}/orgs/new`, { name: "Delta", handle: "delta" }, ivy);
+    const malformed = await at(`${CONSOLE}/authorize?org=delta&state=x&challenge=y`, {
+      cookie: ivy,
+    });
+    expect(malformed.status).toBe(400);
+    // Signed out: the passkey first, then back to the same request.
+    const signedOut = await at(
+      `${CONSOLE}/authorize?org=delta&state=${"a".repeat(22)}&challenge=${"b".repeat(43)}`,
+    );
+    expect(await signedOut.text()).toContain(
+      `&quot;return&quot;:&quot;/authorize?org=delta`.replaceAll("&quot;", '"'),
+    );
+    // A callback without its flow cookie opens nothing.
+    const bare = await at("https://delta.forgeron.test/forgeron/callback?code=x&state=y");
+    expect(bare.status).toBe(400);
   });
 });

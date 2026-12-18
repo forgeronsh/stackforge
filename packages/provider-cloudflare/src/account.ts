@@ -15,6 +15,7 @@ import type { ControlObject, CreateRefusal } from "./control.ts";
 import { deployApi, type DeployDoor } from "./deploy-api.ts";
 import type { OrgHostObject } from "./org.ts";
 import {
+  authorizePage,
   deviceCodePage,
   deviceConfirmPage,
   deviceDonePage,
@@ -149,11 +150,38 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
 const answer = <T extends { ok: boolean }>(result: T) =>
   Response.json(result, { status: result.ok ? 200 : 400, headers: NO_STORE });
 
+/**
+ * The console's pages post to the console only, but some posts end at an Organization's own
+ * address (a new Organization, Sign in with Forgeron): browsers hold a form's redirects to
+ * `form-action` too, so the console's policy names the Organizations' addresses as well.
+ */
 export async function accountService(
   request: Request,
   url: URL,
   door: AccountDoor,
 ): Promise<Response> {
+  const response = await consoleService(request, url, door);
+  const policy = response.headers.get("content-security-policy");
+  const domain = url.hostname.slice(`${CONSOLE}.`.length);
+  if (policy !== null && domain !== "")
+    response.headers.set(
+      "content-security-policy",
+      policy.replace("form-action 'self'", `form-action 'self' https://*.${domain}`),
+    );
+  return response;
+}
+
+/** Where Sign in with Forgeron goes back to: the Organization's own sign-in address only. */
+const callbackOf = (org: string, domain: string, code: string, state: string) =>
+  `${orgOrigin(org, domain)}/forgeron/callback?${new URLSearchParams({ code, state }).toString()}`;
+
+/** Where an Organization's sign-in starts Sign in with Forgeron. */
+const forgeronStartOf = (org: string, domain: string) => `${orgOrigin(org, domain)}/forgeron/start`;
+
+const STATE = /^[A-Za-z0-9_-]{16,64}$/;
+const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
+
+async function consoleService(request: Request, url: URL, door: AccountDoor): Promise<Response> {
   const accounts = door.accounts();
   const path = url.pathname;
 
@@ -222,6 +250,35 @@ export async function accountService(
           nonce,
         );
       return html(deviceCodePage(nonce, typed), nonce);
+    }
+    if (path === "/authorize") {
+      // Sign in with Forgeron (OAuth 2.0 with PKCE): an Organization asks who this person is.
+      const org = url.searchParams.get("org") ?? "";
+      const state = url.searchParams.get("state") ?? "";
+      const challenge = url.searchParams.get("challenge") ?? "";
+      const name = NAME.test(org)
+        ? control === undefined
+          ? null
+          : await control.nameOf(org)
+        : null;
+      if (name === null || !STATE.test(state) || !CHALLENGE.test(challenge))
+        return json(400, "BAD_REQUEST", "This sign-in request is not valid.");
+      if (who === null || token === undefined)
+        return html(welcomePage(nonce, safeReturn(`${path}${url.search}`)), nonce);
+      if (!who.emailVerified || who.email === null) return html(verifyEmailPage(who, nonce), nonce);
+      if (await accounts.consented(token, org)) {
+        const issued = await accounts.orgCode(token, org, challenge);
+        if (issued.ok) return redirect(callbackOf(org, domain, issued.code, state), NO_STORE);
+      }
+      return html(
+        authorizePage(
+          { name: who.name, handle: who.handle, email: who.email },
+          { handle: org, name },
+          { state, challenge },
+          nonce,
+        ),
+        nonce,
+      );
     }
     // Every other page is the console's: signed in, with a proven address.
     if (who === null || !who.emailVerified) return redirect("/", NO_STORE);
@@ -368,6 +425,20 @@ export async function accountService(
   if (control === undefined || door.orgHost === undefined)
     return json(404, "NOT_FOUND", "Nothing here.");
 
+  if (path === "/authorize") {
+    const org = text(form.get("org"));
+    const state = text(form.get("state"));
+    const challenge = text(form.get("challenge"));
+    if (!NAME.test(org) || (await control.nameOf(org)) === null || !STATE.test(state))
+      return json(400, "BAD_REQUEST", "This sign-in request is not valid.");
+    if (form.get("answer") !== "approve")
+      return redirect(`${orgOrigin(org, domain)}/`, NO_STORE, 303);
+    await accounts.consent(who.id, org);
+    const issued = await accounts.orgCode(token, org, challenge);
+    if (!issued.ok) return json(400, "BAD_REQUEST", "This sign-in request is not valid.");
+    return redirect(callbackOf(org, domain, issued.code, state), NO_STORE, 303);
+  }
+
   if (path === "/orgs/new") {
     const values = { name: text(form.get("name")), handle: text(form.get("handle")) };
     const created = await control.create({
@@ -387,12 +458,10 @@ export async function accountService(
         nonce,
       );
     }
-    // Its first admin is this account's own proven address: straight to the invitation.
-    return redirect(
-      inviteLink(created.organization.handle, domain, created.invitation.token, who.name),
-      NO_STORE,
-      303,
-    );
+    // Its first admin is this account's own proven address, invited: its creator agrees that it
+    // knows who they are, and goes in with Sign in with Forgeron, linked to the admin at once.
+    await accounts.consent(who.id, created.organization.handle);
+    return redirect(forgeronStartOf(created.organization.handle, domain), NO_STORE, 303);
   }
 
   const match = /^\/orgs\/([a-z][a-z0-9]{0,38})\/([a-z/]+)$/.exec(path);
@@ -412,9 +481,17 @@ export async function accountService(
 
   switch (action) {
     case "join": {
-      if ((await org.memberByEmail(who.email)) !== null) return redirect(base, NO_STORE, 303);
-      const invited = await org.invite(who.email, [ADMIN_TEAM], null);
-      return redirect(inviteLink(handle, domain, invited.token, who.name), NO_STORE, 303);
+      // The owner goes in as its admin by Sign in with Forgeron: invited first if not a member.
+      const email = who.email.toLowerCase();
+      const pending = (await org.pendingInvitations()).some((i) => i.email === email);
+      if ((await org.memberByEmail(email)) === null && !pending)
+        await org.invite(email, [ADMIN_TEAM], null);
+      await accounts.consent(who.id, handle);
+      return redirect(forgeronStartOf(handle, domain), NO_STORE, 303);
+    }
+    case "methods/forgeron": {
+      await org.setSignInMethod("forgeron", form.get("on") === "on");
+      return redirect(base, NO_STORE, 303);
     }
     case "invite": {
       const email = text(form.get("email")).trim().toLowerCase();
@@ -454,10 +531,6 @@ export async function accountService(
       return json(404, "NOT_FOUND", "Nothing here.");
   }
 }
-
-/** The link of an invitation, the name to give already typed. */
-const inviteLink = (org: string, domain: string, token: string, name: string) =>
-  `${orgOrigin(org, domain)}/invite?${new URLSearchParams({ token, name }).toString()}`;
 
 const CREATE_REFUSED: Record<CreateRefusal, string> = {
   invalid_handle: "The address takes lowercase letters and digits, starting with a letter.",
@@ -511,16 +584,19 @@ async function organizationView(
   const found = organizations.find((o) => o.handle === handle);
   if (found === undefined || door.orgHost === undefined || !NAME.test(handle)) return null;
   const org = door.orgHost(handle);
-  const [apps, people, invitations] = await Promise.all([
+  const [apps, people, invitations, methods, links] = await Promise.all([
     org.apps(),
     org.people(),
     org.pendingInvitations(),
+    org.signInMethods(),
+    org.accountLinks(),
   ]);
   const me = who.email === null ? null : who.email.toLowerCase();
   return {
     ...found,
     signIn: orgOrigin(handle, domain),
     joined: me !== null && people.some((p) => p.email === me),
+    forgeron: methods.forgeron,
     apps: apps.map((a) => ({
       app: a.app,
       url: `${appOrigin(a.slug, handle, domain)}/`,
@@ -536,6 +612,7 @@ async function organizationView(
         email: p.email,
         admin: p.teams.includes(ADMIN_TEAM),
         disabled: p.disabled,
+        linked: p.id in links,
       })),
     invitations: invitations.map((i) => ({
       id: i.id,

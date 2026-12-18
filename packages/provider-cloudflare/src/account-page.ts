@@ -269,3 +269,33 @@ export const deviceDonePage = (approved: boolean, nonce: string): Rendered => ({
     nonce,
   ),
 });
+
+/**
+ * Sign in with Forgeron, the first time for an Organization: what it will know of the account,
+ * and the choice. Never asked again for this Organization once given.
+ */
+export const authorizePage = (
+  who: { name: string; handle: string; email: string },
+  org: { handle: string; name: string },
+  request: { state: string; challenge: string },
+  nonce: string,
+): Rendered => ({
+  status: 200,
+  html: frame(
+    `Sign in to ${org.name}`,
+    `${lead(
+      `<strong>${escape(org.name)}</strong> (${escape(org.handle)}) will know your name and your proven address. Nothing else: not your other organizations, not your apps.`,
+    )}
+<p class="fg-muted">${escape(who.name)} · @${escape(who.handle)} · ${escape(who.email)}</p>
+<form method="post" action="/authorize">
+<input type="hidden" name="org" value="${escape(org.handle)}">
+<input type="hidden" name="state" value="${escape(request.state)}">
+<input type="hidden" name="challenge" value="${escape(request.challenge)}">
+${key(`Continue as ${escape(who.name)}`, "primary", 'type="submit" name="answer" value="approve"')}
+${key("Cancel", "secondary", 'type="submit" name="answer" value="deny"')}</form>
+${hint("Only its members get in: being a Forgeron account opens no Organization by itself.")}`,
+    nonce,
+    "/",
+    `Sign in to ${org.name} with Forgeron?`,
+  ),
+});

@@ -88,7 +88,32 @@ const SCHEMA = [
     user_code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, public_key TEXT NOT NULL,
     expires INTEGER NOT NULL, polled INTEGER NOT NULL DEFAULT 0, account TEXT,
     denied INTEGER NOT NULL DEFAULT 0)`,
+  // Sign in with Forgeron: the Organizations an account agreed to sign in to, and the one-time
+  // codes it hands them (bound to the Organization and to its PKCE challenge).
+  `CREATE TABLE IF NOT EXISTS org_consent (
+    account TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE, org TEXT NOT NULL,
+    created INTEGER NOT NULL, PRIMARY KEY (account, org))`,
+  `CREATE TABLE IF NOT EXISTS org_code (code_sha256 TEXT PRIMARY KEY,
+    account TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE, org TEXT NOT NULL,
+    challenge TEXT NOT NULL, authenticated INTEGER NOT NULL, expires INTEGER NOT NULL)`,
 ];
+
+/**
+ * A code of Sign in with Forgeron lives one minute and is used once, by the Organization it was
+ * made for, with the verifier of its PKCE challenge (RFC 7636, S256).
+ */
+const ORG_CODE_SECONDS = 60;
+
+/** Who a Forgeron account is, as an Organization receives it: never more than this. */
+export interface ForgeronPerson {
+  account: string;
+  handle: string;
+  name: string;
+  /** Always proven: an account without a proven address signs in to no Organization. */
+  email: string;
+  /** When the account last proved itself with its passkey (seconds since the epoch). */
+  authenticated: number;
+}
 
 export interface Account {
   id: string;
@@ -216,6 +241,14 @@ export class AccountsObject extends DurableObject<AccountBindings> {
       ctx.storage.sql.exec(
         "ALTER TABLE account ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0",
       );
+    // When the session's passkey was used: sessions made before have none (see #authenticated).
+    const sessionColumns = new Set(
+      Array.from(ctx.storage.sql.exec("PRAGMA table_info(account_session)").raw(), (r) =>
+        String(r[1]),
+      ),
+    );
+    if (!sessionColumns.has("authenticated"))
+      ctx.storage.sql.exec("ALTER TABLE account_session ADD COLUMN authenticated INTEGER");
   }
 
   #rows(query: string, ...params: unknown[]): unknown[][] {
@@ -267,12 +300,16 @@ export class AccountsObject extends DurableObject<AccountBindings> {
 
   #session(account: string): { token: string; expires: number } {
     const token = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
-    const expires = nowSeconds() + SESSION_SECONDS;
+    const now = nowSeconds();
+    const expires = now + SESSION_SECONDS;
+    // Every console session is opened by a passkey: at sign-up, or at sign-in.
     this.ctx.storage.sql.exec(
-      "INSERT INTO account_session (token_sha256, account, expires) VALUES (?, ?, ?)",
+      `INSERT INTO account_session (token_sha256, account, expires, authenticated)
+       VALUES (?, ?, ?, ?)`,
       sha256(token),
       account,
       expires,
+      now,
     );
     return { token, expires };
   }
@@ -507,6 +544,105 @@ export class AccountsObject extends DurableObject<AccountBindings> {
       this.ctx.storage.sql.exec("UPDATE email_code SET expires = 0 WHERE account = ?", who.id);
     });
     return { ok: true };
+  }
+
+  // --- Sign in with Forgeron: the account as the identity provider of its Organizations ---
+
+  /** Whether the account of this session agreed to sign in to `org` before. */
+  consented(token: string, org: string): boolean {
+    const who = this.whoIs(token);
+    return (
+      who !== null &&
+      this.#rows("SELECT 1 FROM org_consent WHERE account = ? AND org = ?", who.id, org).length > 0
+    );
+  }
+
+  /**
+   * The account agrees that `org` may know who it is (name, proven address). Given once per
+   * Organization; its creator gives it when creating it.
+   */
+  consent(account: string, org: string): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR IGNORE INTO org_consent (account, org, created) VALUES (?, ?, ?)",
+      account,
+      org,
+      nowSeconds(),
+    );
+  }
+
+  /**
+   * A one-time code for `org`, from the console session `token`: only for an account with a
+   * proven address that agreed to sign in there. `challenge` is the PKCE S256 challenge of the
+   * Organization's sign-in, which alone holds its verifier.
+   */
+  orgCode(
+    token: string,
+    org: string,
+    challenge: string,
+  ):
+    | { ok: true; code: string }
+    | { ok: false; reason: "unknown_session" | "unverified" | "no_consent" | "bad_challenge" } {
+    const who = this.whoIs(token);
+    if (who === null) return { ok: false, reason: "unknown_session" };
+    if (!who.emailVerified || who.email === null) return { ok: false, reason: "unverified" };
+    if (!/^[A-Za-z0-9_-]{43}$/.test(challenge)) return { ok: false, reason: "bad_challenge" };
+    if (!this.consented(token, org)) return { ok: false, reason: "no_consent" };
+    const row = this.#rows(
+      "SELECT authenticated, expires FROM account_session WHERE token_sha256 = ?",
+      sha256(token),
+    )[0];
+    const now = nowSeconds();
+    // A session made before the column was added: it was opened at most 12 hours before its end.
+    const authenticated =
+      row?.[0] === null || row?.[0] === undefined
+        ? Number(row?.[1] ?? now) - SESSION_SECONDS
+        : Number(row[0]);
+    const code = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+    this.ctx.storage.sql.exec("DELETE FROM org_code WHERE expires <= ?", now);
+    this.ctx.storage.sql.exec(
+      `INSERT INTO org_code (code_sha256, account, org, challenge, authenticated, expires)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      sha256(code),
+      who.id,
+      org,
+      challenge,
+      Math.min(authenticated, now),
+      now + ORG_CODE_SECONDS,
+    );
+    return { ok: true, code };
+  }
+
+  /**
+   * The Organization `org` trades a code for the person it stands for: once, in time, for this
+   * Organization only, and with the verifier whose S256 is the code's challenge.
+   */
+  async redeemOrgCode(code: string, org: string, verifier: string): Promise<ForgeronPerson | null> {
+    const hash = sha256(String(code ?? ""));
+    const row = this.#rows(
+      "SELECT account, org, challenge, authenticated, expires FROM org_code WHERE code_sha256 = ?",
+      hash,
+    )[0];
+    if (!row) return null;
+    // Used once, whatever happens next.
+    this.ctx.storage.sql.exec("DELETE FROM org_code WHERE code_sha256 = ?", hash);
+    if (String(row[1]) !== org || Number(row[4]) <= nowSeconds()) return null;
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(String(verifier ?? "")),
+    );
+    if (toBase64Url(new Uint8Array(digest)) !== String(row[2])) return null;
+    const account = this.#rows(
+      "SELECT id, handle, name, email, email_verified FROM account WHERE id = ?",
+      row[0],
+    )[0];
+    if (!account || Number(account[4]) !== 1 || account[3] === null) return null;
+    return {
+      account: String(account[0]),
+      handle: String(account[1]),
+      name: String(account[2]),
+      email: String(account[3]),
+      authenticated: Number(row[3]),
+    };
   }
 
   signOut(token: string): void {

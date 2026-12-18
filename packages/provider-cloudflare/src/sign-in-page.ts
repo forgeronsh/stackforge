@@ -154,12 +154,26 @@ export interface Rendered {
 const back = (go: Continue): string =>
   `/?${new URLSearchParams({ ...(go.app === null ? {} : { app: go.app }), return: go.return }).toString()}`;
 
-/** The first page: a passkey, or an address to send a code to. */
-export const signInPage = (org: string, go: Continue, nonce: string, error?: string): Rendered => ({
+/** Where Sign in with Forgeron starts, keeping where the person was going. */
+const forgeronStart = (go: Continue): string =>
+  `/forgeron/start?${new URLSearchParams({ ...(go.app === null ? {} : { app: go.app }), return: go.return }).toString()}`;
+
+/** The first page: a Forgeron account where the Organization allows it, a passkey, or a code. */
+export const signInPage = (
+  org: string,
+  go: Continue,
+  nonce: string,
+  error?: string,
+  forgeron = false,
+): Rendered => ({
   status: error === undefined ? 200 : 400,
   html: page(
     `Sign in to ${org}`,
-    `${alert(error)}${key("Sign in with a passkey", "secondary", 'type="button" id="passkey-sign-in"')}
+    `${alert(error)}${
+      forgeron
+        ? `<a class="fg-btn fg-btn-primary fg-btn-lg" id="forgeron-sign-in" href="${escape(forgeronStart(go))}">Continue with Forgeron</a>\n${or()}\n`
+        : ""
+    }${key("Sign in with a passkey", "secondary", 'type="button" id="passkey-sign-in"')}
 ${PASSKEY_ERROR}
 ${or()}
 <form method="post" action="/code">${hidden(go)}

@@ -8,6 +8,7 @@
  * app's page, which runs code the Organization did not write, can never use one.
  */
 import { CONSOLE, NAME, appOrigin } from "./address.ts";
+import type { AccountsObject } from "./accounts.ts";
 import {
   NO_STORE,
   ORG_COOKIE,
@@ -20,7 +21,7 @@ import {
   type PlatformMail,
 } from "./http.ts";
 import type { AssertionResponse, RegistrationResponse } from "./passkey.ts";
-import { SIGN_IN_CODE, type OrgHostObject } from "./org.ts";
+import { SIGN_IN_CODE, type ForgeronRefusal, type OrgHostObject } from "./org.ts";
 import {
   codePage,
   continueUrl,
@@ -40,7 +41,63 @@ export interface SignInDoor {
   orgHost(org: string): DurableObjectStub<OrgHostObject>;
   /** Sends a mail of the platform (a sign-in code) for an Organization. */
   mail(org: string, message: PlatformMail): Promise<void>;
+  /** The Forgeron Cloud accounts: absent, Sign in with Forgeron is not offered. */
+  accounts?(): DurableObjectStub<AccountsObject>;
 }
+
+/**
+ * The cookie of a Sign in with Forgeron in progress, on the sign-in address only: its state, the
+ * PKCE verifier, and where the person was going. Ten minutes, then gone.
+ */
+const FLOW_COOKIE = "__Host-sf_forgeron";
+const FLOW_SECONDS = 10 * 60;
+
+interface Flow {
+  state: string;
+  verifier: string;
+  go: Continue;
+}
+
+const b64url = (bytes: Uint8Array) =>
+  btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+
+const random = (n: number) => b64url(crypto.getRandomValues(new Uint8Array(n)));
+
+const flowCookie = (flow: Flow | null) =>
+  flow === null
+    ? `${FLOW_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`
+    : `${FLOW_COOKIE}=${b64url(new TextEncoder().encode(JSON.stringify(flow)))}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${FLOW_SECONDS}`;
+
+function readFlow(request: Request): Flow | null {
+  const raw = cookie(request, FLOW_COOKIE);
+  if (raw === undefined) return null;
+  try {
+    const text = new TextDecoder().decode(
+      Uint8Array.from(atob(raw.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0)),
+    );
+    const flow = JSON.parse(text) as Record<string, unknown>;
+    const go = (flow.go ?? {}) as Record<string, unknown>;
+    if (typeof flow.state !== "string" || typeof flow.verifier !== "string") return null;
+    return { state: flow.state, verifier: flow.verifier, go: continueOf(go.app, go.return) };
+  } catch {
+    return null;
+  }
+}
+
+/** What a person reads when Forgeron vouched for them but the Organization does not let them in. */
+const FORGERON_REFUSED: Record<ForgeronRefusal | "expired", string> = {
+  method_off: "This Organization does not take Forgeron accounts. Use a passkey or a code by mail.",
+  not_member:
+    "Your Forgeron account is not a member of this Organization. Ask an admin to invite its address.",
+  linked_elsewhere:
+    "This address is a member already linked to another Forgeron account. Sign in with a passkey or a code by mail.",
+  person_disabled:
+    "Your Forgeron account is not a member of this Organization. Ask an admin to invite its address.",
+  expired: "This sign-in took too long or was already used. Try again.",
+};
 
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}$/;
 
@@ -78,8 +135,52 @@ export async function signIn(
   const token = cookie(request, ORG_COOKIE);
   const path = url.pathname;
 
+  // Sign in with Forgeron is offered where the platform has accounts and the admin left it on.
+  const forgeron = async () => door.accounts !== undefined && (await host.signInMethods()).forgeron;
+
   if (request.method === "GET" || request.method === "HEAD") {
     if (path === "/signed-out") return html(signedOutPage(nonce), nonce);
+    if (path === "/forgeron/start") {
+      // OAuth 2.0 with PKCE (RFC 7636): the verifier stays in this address's cookie, only its
+      // S256 goes to the console, and the code comes back here alone.
+      const go = continueOf(url.searchParams.get("app"), url.searchParams.get("return"));
+      if (!(await forgeron())) return redirect(continueUrl(go), NO_STORE);
+      const flow: Flow = { state: random(16), verifier: random(32), go };
+      const challenge = b64url(
+        new Uint8Array(
+          await crypto.subtle.digest("SHA-256", new TextEncoder().encode(flow.verifier)),
+        ),
+      );
+      const authorize = new URL(`https://${CONSOLE}.${door.domain}/authorize`);
+      authorize.searchParams.set("org", org);
+      authorize.searchParams.set("state", flow.state);
+      authorize.searchParams.set("challenge", challenge);
+      return redirect(authorize.toString(), { ...NO_STORE, "set-cookie": flowCookie(flow) });
+    }
+    if (path === "/forgeron/callback") {
+      const flow = readFlow(request);
+      const go = flow?.go ?? continueOf(null, null);
+      const refused = (reason: ForgeronRefusal | "expired") => {
+        const page = signInPage(org, go, nonce, FORGERON_REFUSED[reason], reason !== "method_off");
+        return html(page, nonce, { "set-cookie": flowCookie(null) });
+      };
+      const accounts = door.accounts?.();
+      if (accounts === undefined || !(await forgeron())) return refused("method_off");
+      if (flow === null || url.searchParams.get("state") !== flow.state) return refused("expired");
+      const person = await accounts.redeemOrgCode(
+        url.searchParams.get("code") ?? "",
+        org,
+        flow.verifier,
+      );
+      if (person === null) return refused("expired");
+      const opened = await host.signInWithForgeron(person);
+      if (!opened.ok) return refused(opened.reason);
+      const headers = new Headers(NO_STORE);
+      headers.append("set-cookie", flowCookie(null));
+      headers.append("set-cookie", orgCookie(opened.token, opened.expires));
+      headers.set("location", continueUrl(go));
+      return new Response(null, { status: 302, headers });
+    }
     if (path === "/invite") {
       const invited = url.searchParams.get("token") ?? "";
       const found = invited === "" ? null : await host.invitation(invited);
@@ -90,7 +191,7 @@ export async function signIn(
     if (path !== "/") return json(404, "NOT_FOUND", "Nothing here.");
     const go = continueOf(url.searchParams.get("app"), url.searchParams.get("return"));
     const who = token === undefined ? null : await host.whoIs(token);
-    if (who === null) return html(signInPage(org, go, nonce), nonce);
+    if (who === null) return html(signInPage(org, go, nonce, undefined, await forgeron()), nonce);
     if (go.app === null) {
       // Signed in, nowhere asked for: the Organization's hub, where it has one.
       if ((await host.appAt("hub")) !== null)
@@ -101,7 +202,7 @@ export async function signIn(
     const installed = await host.appAt(go.app);
     if (!installed) return json(404, "NOT_FOUND", "No such app in this Organization.");
     const handed = await host.handoff(token ?? "", installed.app);
-    if (!handed.ok) return html(signInPage(org, go, nonce), nonce);
+    if (!handed.ok) return html(signInPage(org, go, nonce, undefined, await forgeron()), nonce);
     const back = new URL(`${appOrigin(go.app, org, door.domain)}/_sf/session`);
     back.searchParams.set("code", handed.code);
     back.searchParams.set("return", go.return);
@@ -118,7 +219,10 @@ export async function signIn(
       const go = continueOf(form.get("app"), form.get("return"));
       const email = text(form.get("email")).trim().toLowerCase();
       if (!EMAIL.test(email))
-        return html(signInPage(org, go, nonce, "Type the address you use at work."), nonce);
+        return html(
+          signInPage(org, go, nonce, "Type the address you use at work.", await forgeron()),
+          nonce,
+        );
       const code = await host.requestCode(email);
       if (code !== null)
         await door.mail(org, {
