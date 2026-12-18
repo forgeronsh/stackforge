@@ -122,7 +122,7 @@ function shell(
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="same-origin">
 <title>${escape(title)} · Forgeron Cloud</title><style nonce="${nonce}">${CONSOLE_CSS}</style></head>
 <body><div class="fg-app fg-ws-app">
 <aside class="fg-side" aria-label="Console">

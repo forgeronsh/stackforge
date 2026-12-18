@@ -291,6 +291,11 @@ describe("the console, without the CLI", () => {
       body: "email=eve%40evil.test",
     });
     expect(forged.status).toBe(403);
+    // A browser sends `Origin: null` with a form under `no-referrer`: the pages keep their origin
+    // for their own address, or no form of theirs would pass the check above.
+    const page = await at(`${CONSOLE}/sign-up`);
+    expect(page.headers.get("referrer-policy")).toBe("same-origin");
+    expect(await page.text()).not.toContain("no-referrer");
     // Its owner can join it later from the console.
     const join = await form(`${CONSOLE}/orgs/beta/join`, {}, owner);
     expect(join.headers.get("location")).toMatch(/^https:\/\/beta\.forgeron\.test\/invite\?token=/);
