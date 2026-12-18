@@ -1,0 +1,194 @@
+/**
+ * The deployed platform worker in workerd, in both of its modes: a sealed version installed in an
+ * Organization is kept by digest and served through a Worker Loader (`loader`), or through the
+ * dispatch namespace's script of that digest (`namespace`); and apps share no cache.
+ */
+import { fileURLToPath } from "node:url";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { sealedBundle, trustRoot } from "../test/sealed.ts";
+import { codeKey, codeMode, scriptName } from "./code.ts";
+import { startWorkerd, type Workerd } from "./testing.ts";
+
+let worker: Workerd;
+
+beforeAll(async () => {
+  worker = await startWorkerd({
+    entry: fileURLToPath(new URL("../test/platform-worker.ts", import.meta.url).href),
+    durableObjects: {
+      SF_APP_HOST: "AppHostObject",
+      SF_DATABASE: "DatabaseObject",
+      SF_ORG_HOST: "OrgHostObject",
+      SF_TEST_BUCKET: "CodeBucket",
+    },
+    text: { SF_DOMAIN: "forgeron.test" },
+    loaders: ["SF_LOADER"],
+  });
+}, 60_000);
+
+afterAll(async () => {
+  await worker?.dispose();
+});
+
+/**
+ * An app that writes to the Cache API on `/put`, and otherwise says what the cache holds under
+ * the same key, and whether it can reach the Internet.
+ */
+const CACHE_APP = `
+const KEY = "https://cache.forgeron.test/shared";
+export default {
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === "/put") {
+      await caches.default.put(KEY, new Response("default of " + url.hostname));
+      await (await caches.open("named")).put(KEY, new Response("named of " + url.hostname));
+      return Response.json({ put: true });
+    }
+    const hit = await caches.default.match(KEY);
+    const named = await (await caches.open("named")).match(KEY);
+    let internet;
+    try {
+      await fetch("https://example.com/");
+      internet = "reached";
+    } catch {
+      internet = "refused";
+    }
+    try {
+      globalThis.caches = { default: null };
+    } catch {}
+    return Response.json({
+      default: hit ? await hit.text() : null,
+      named: named ? await named.text() : null,
+      internet,
+      cacheReplaced: caches.default === null,
+    });
+  },
+};
+`;
+
+const org = async (handle: string, method: string, ...args: unknown[]) => {
+  const reply = await worker.fetch(`/__test/org?org=${handle}`, {
+    method: "POST",
+    body: JSON.stringify({ method, args }),
+  });
+  return ((await reply.json()) as { result: unknown }).result;
+};
+
+const at = (url: string, init: RequestInit & { cookie?: string; via?: string } = {}) =>
+  worker.fetch("/", {
+    ...init,
+    redirect: "manual",
+    headers: {
+      "x-test-url": url,
+      ...(init.cookie === undefined ? {} : { cookie: init.cookie }),
+      ...(init.via === undefined ? {} : { "x-test-mode": init.via }),
+    },
+  });
+
+/** Sets up `handle` and installs the cache app there; its digest. */
+async function installed(handle: string): Promise<string> {
+  await org(handle, "configureOrganization", { handle, root: trustRoot(handle) });
+  const v = await sealedBundle({
+    org: handle,
+    app: "local.cache",
+    version: "1.0.0",
+    migrations: [["20261218000000_init.sql", 'CREATE TABLE "seen" ("id" TEXT PRIMARY KEY);']],
+    worker: CACHE_APP,
+  });
+  const reply = await worker.fetch(`/__test/install?org=${handle}`, {
+    method: "POST",
+    body: JSON.stringify({ files: v.files }),
+  });
+  expect(await reply.json()).toMatchObject({ ok: true, outcome: "live" });
+  return v.digest;
+}
+
+/** Signs an admin of `handle` into the cache app by the handshake; the app's cookie. */
+async function signedIn(handle: string): Promise<string> {
+  const person = (await org(handle, "addPerson", {
+    name: "Eve",
+    email: `eve@${handle}.test`,
+  })) as string;
+  await org(handle, "addToTeam", person, "admin");
+  const { token } = (await org(handle, "startSession", person, "passkey")) as { token: string };
+  const handed = await at(`https://sign-in.${handle}.forgeron.test/?app=cache`, {
+    cookie: `__Host-sf_org=${token}`,
+  });
+  const traded = await at(handed.headers.get("location") ?? "");
+  return (traded.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+}
+
+describe("the platform worker", () => {
+  let acme: { digest: string; cookie: string };
+  let beta: { digest: string; cookie: string };
+
+  beforeAll(async () => {
+    acme = { digest: await installed("acme"), cookie: "" };
+    acme.cookie = await signedIn("acme");
+    beta = { digest: await installed("beta"), cookie: "" };
+    beta.cookie = await signedIn("beta");
+  }, 60_000);
+
+  it("keeps each installed version's code once, by its digest", async () => {
+    // The same version in two Organizations: one digest, one copy of its code.
+    expect(beta.digest).toBe(acme.digest);
+    const kept = (await (await worker.fetch("/__test/kept")).json()) as string[];
+    expect(kept).toEqual([codeKey(acme.digest)]);
+  });
+
+  it("serves an installed app through the Worker Loader", async () => {
+    const reply = await at("https://cache.acme.forgeron.test/", { cookie: acme.cookie });
+    expect(reply.status).toBe(200);
+    expect(await reply.json()).toMatchObject({ internet: "refused" });
+  });
+
+  it("serves the same app from the namespace's script of its digest", async () => {
+    await worker.fetch("/__test/scripts");
+    const reply = await at("https://cache.beta.forgeron.test/", {
+      cookie: beta.cookie,
+      via: "namespace",
+    });
+    expect(reply.status).toBe(200);
+    expect(await reply.json()).toMatchObject({ internet: "refused" });
+    expect(await (await worker.fetch("/__test/scripts")).json()).toEqual([scriptName(beta.digest)]);
+  });
+
+  it("gives apps no cache: what one Organization puts, no one reads back", async () => {
+    const put = await at("https://cache.acme.forgeron.test/put", { cookie: acme.cookie });
+    expect(await put.json()).toEqual({ put: true });
+    for (const [handle, cookie] of [
+      ["acme", acme.cookie],
+      ["beta", beta.cookie],
+    ] as const) {
+      const read = await at(`https://cache.${handle}.forgeron.test/`, { cookie });
+      // Nor can the app put the Cache API back: the platform's is fixed before its first line.
+      expect(await read.json()).toEqual({
+        default: null,
+        named: null,
+        internet: "refused",
+        cacheReplaced: false,
+      });
+    }
+  });
+});
+
+describe("the code mode", () => {
+  const loader = { get: () => ({ getEntrypoint: () => ({ fetch: async () => new Response() }) }) };
+  const namespace = { get: () => ({ fetch: async () => new Response() }) };
+
+  it("is the loader unless the namespace is asked for", () => {
+    expect(codeMode({ SF_LOADER: loader })).toBe("loader");
+    expect(codeMode({ SF_APP_CODE: "namespace", SF_APP_NAMESPACE: namespace })).toBe("namespace");
+  });
+
+  it("refuses a mode without its binding, or an unknown one", () => {
+    expect(() => codeMode({})).toThrow("SF_LOADER");
+    expect(() => codeMode({ SF_APP_CODE: "namespace", SF_LOADER: loader })).toThrow(
+      "SF_APP_NAMESPACE",
+    );
+    expect(() => codeMode({ SF_APP_CODE: "platform", SF_LOADER: loader })).toThrow(
+      'it is "loader" or "namespace"',
+    );
+  });
+});

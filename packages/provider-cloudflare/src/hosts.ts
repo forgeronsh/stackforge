@@ -58,6 +58,8 @@ export interface AppHostConfig {
   name?: string;
   /** The crons of the manifest (`jobs`). */
   crons?: CronJob[];
+  /** The bundle that serves (`sha256:` of its bundle.json): where the platform finds its code. */
+  digest?: string;
   now?: string;
   tickets?: Record<string, Actor>;
   secrets?: Record<string, string>;
@@ -361,6 +363,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
    */
   protected appCode(): AppCode | null {
     return null;
+  }
+
+  /** The bundle this host serves, as its last configuration said; `null` before one. */
+  protected codeDigest(): string | null {
+    return this.#open() ? (this.#config?.digest ?? null) : null;
   }
 
   override async alarm(): Promise<void> {

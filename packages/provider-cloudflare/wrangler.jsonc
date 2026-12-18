@@ -1,0 +1,80 @@
+// The platform worker of Forgeron Cloud (src/platform.ts). Wrangler is not a dependency of this
+// repository (its local simulator pulls an LGPL library): run it pinned, from this folder,
+//   bunx wrangler@4.176.0 deploy --env "" --dry-run     (checks this file, deploys nothing)
+//   bunx wrangler@4.176.0 deploy --env ""               (any Workers Paid account: loader mode)
+//   bunx wrangler@4.176.0 deploy --env platforms        (Workers for Platforms: namespace mode)
+// The two differ only in SF_APP_CODE and its binding; every host, door and table is the same.
+//
+// Before a first deploy: set SF_DOMAIN, create the two buckets, and put the secrets
+//   wrangler secret put SF_BACKUP_KEY        32 random bytes or more, base64
+//   wrangler secret put SF_IDENTITY_CA_KEY   the account service's Ed25519 key, PKCS #8, base64
+//   wrangler secret put SF_TRUST_ROOT        the trust root new Organizations start from (JSON)
+// and give the domain's addresses (`<app>.<org>.<domain>`, `account.<domain>`) to this Worker.
+{
+  "name": "forgeron-cloud",
+  "main": "src/platform.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "vars": {
+    "SF_APP_CODE": "loader",
+    "SF_DOMAIN": "set-me.invalid",
+    "SF_IDENTITY_CA_ID": "forgeron-identity-ca",
+    // Until a mail Worker is bound as SF_MAIL: sign-in codes go to `wrangler tail`.
+    "SF_MAIL_TO_LOG": "1",
+  },
+  "worker_loaders": [{ "binding": "SF_LOADER" }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "SF_APP_HOST", "class_name": "AppHostObject" },
+      { "name": "SF_DATABASE", "class_name": "DatabaseObject" },
+      { "name": "SF_ORG_HOST", "class_name": "OrgHostObject" },
+      { "name": "SF_ACCOUNTS", "class_name": "AccountsObject" },
+      { "name": "SF_CONTROL", "class_name": "ControlObject" },
+    ],
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "AppHostObject",
+        "DatabaseObject",
+        "OrgHostObject",
+        "AccountsObject",
+        "ControlObject",
+      ],
+    },
+  ],
+  "r2_buckets": [
+    { "binding": "SF_CODE_BUCKET", "bucket_name": "forgeron-code", "jurisdiction": "eu" },
+    { "binding": "SF_BACKUP_BUCKET", "bucket_name": "forgeron-backups", "jurisdiction": "eu" },
+  ],
+  "observability": { "enabled": true },
+
+  "env": {
+    // Workers for Platforms: each version is a script `sf-<digest>` of the namespace. Wrangler
+    // does not inherit bindings into an environment, so they are all said again, but for the
+    // loader and the code bucket, which this mode does without (wrangler warns of both).
+    "platforms": {
+      "name": "forgeron-cloud",
+      "vars": {
+        "SF_APP_CODE": "namespace",
+        "SF_DOMAIN": "set-me.invalid",
+        "SF_IDENTITY_CA_ID": "forgeron-identity-ca",
+        "SF_MAIL_TO_LOG": "1",
+      },
+      "dispatch_namespaces": [{ "binding": "SF_APP_NAMESPACE", "namespace": "forgeron-apps" }],
+      "durable_objects": {
+        "bindings": [
+          { "name": "SF_APP_HOST", "class_name": "AppHostObject" },
+          { "name": "SF_DATABASE", "class_name": "DatabaseObject" },
+          { "name": "SF_ORG_HOST", "class_name": "OrgHostObject" },
+          { "name": "SF_ACCOUNTS", "class_name": "AccountsObject" },
+          { "name": "SF_CONTROL", "class_name": "ControlObject" },
+        ],
+      },
+      "r2_buckets": [
+        { "binding": "SF_BACKUP_BUCKET", "bucket_name": "forgeron-backups", "jurisdiction": "eu" },
+      ],
+    },
+  },
+}
