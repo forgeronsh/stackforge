@@ -54,13 +54,14 @@ export {
   type Created,
   type Organization,
 } from "./control.ts";
+export { localSigner, type Signer } from "./signer.ts";
 export {
-  awsKmsSigner,
-  localSigner,
-  signAwsRequest,
-  type AwsCredentials,
-  type Signer,
-} from "./kms.ts";
+  SEAL_LOG,
+  default as SealService,
+  releaseSigner,
+  type SealBindings,
+  type SealWorkerRefusal,
+} from "./seal-worker.ts";
 export {
   sealBuild,
   sealRecordedBuild,

@@ -27,7 +27,7 @@ import {
 export interface LogBindings {
   /** The log's name, which checkpoints start with (`log.<domain>/builds`). */
   SF_LOG_ORIGIN?: string;
-  /** The checkpoint key, Ed25519 PKCS #8 in base64: development only, a KMS key in production. */
+  /** The checkpoint key, Ed25519 PKCS #8 in base64: a secret of the Seal Worker alone. */
   SF_LOG_KEY?: string;
 }
 

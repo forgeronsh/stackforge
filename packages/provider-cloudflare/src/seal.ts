@@ -11,7 +11,7 @@ import {
 } from "@stackforge/contracts/bundle";
 import { preAuthEncoding } from "@stackforge/contracts/trust";
 
-import type { Signer } from "./kms.ts";
+import type { Signer } from "./signer.ts";
 
 const toBase64 = (bytes: Uint8Array) => {
   let text = "";

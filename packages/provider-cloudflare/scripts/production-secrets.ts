@@ -16,6 +16,20 @@
  *
  *   bun scripts/production-secrets.ts --identity-ca-spki <spki> --release-ca <spki>
  *
+ * The build seal's keys live in another Worker, forgeron-seal (wrangler.seal.jsonc, D-056), the
+ * only one holding them. `--seal` makes its release key (SF_RELEASE_KEY) and its log key
+ * (SF_LOG_KEY) and puts them there; given the identity-ca's public key, it also sets the
+ * platform's SF_TRUST_ROOT with that release key as its release-ca:
+ *
+ *   bun scripts/production-secrets.ts --seal --identity-ca-spki <spki>
+ *
+ * To change the release key, give the next id (and set SF_RELEASE_ID to it in wrangler.seal.jsonc)
+ * and keep the old key in the trust root, which still checks the seals it made; `--keep-log`
+ * leaves the log key as it is:
+ *
+ *   bun scripts/production-secrets.ts --seal --keep-log --release-id forgeron-release-2 \
+ *     --keep-release forgeron-release-1=<spki> --identity-ca-spki <spki>
+ *
  * It prints only public keys.
  */
 import { spawn } from "node:child_process";
@@ -24,22 +38,43 @@ import { TRUST_ROOT_FORMAT, TrustRootSchema } from "@stackforge/contracts/trust"
 
 const WRANGLER = "wrangler@4.176.0";
 
-const args = process.argv.slice(2);
+const args: string[] = process.argv.slice(2);
 const option = (name: string) => {
   const at = args.indexOf(name);
   return at === -1 ? undefined : args[at + 1];
 };
 const dryRun = args.includes("--dry-run");
 const env = option("--env") ?? "";
-const releaseCa = option("--release-ca");
+const seal = args.includes("--seal");
+const keepLog = args.includes("--keep-log");
+const releaseId = option("--release-id") ?? "forgeron-release-1";
 const identityId = option("--identity-ca-id") ?? "forgeron-identity-ca";
+/**
+ * Release keys of before (`<id>=<spki>`): no longer used to seal, still trusted, since a bundle is
+ * checked at each install against the root as it is then. A key that leaked is revoked instead.
+ */
+const keptReleases: [string, string][] = args.flatMap((arg, i) =>
+  args[i - 1] === "--keep-release" ? [arg.split("=", 2) as [string, string]] : [],
+);
 
 const base64 = (bytes: ArrayBuffer | Uint8Array) =>
   Buffer.from(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)).toString("base64");
 
+const newKey = async () =>
+  (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+const spkiOf = async (pair: CryptoKeyPair) =>
+  base64((await crypto.subtle.exportKey("spki", pair.publicKey)) as ArrayBuffer);
+const pkcs8Of = async (pair: CryptoKeyPair) =>
+  base64((await crypto.subtle.exportKey("pkcs8", pair.privateKey)) as ArrayBuffer);
+
+// The seal's keys, made here only with --seal: the release-ca of the trust root is then theirs.
+const release = seal ? await newKey() : null;
+const log = seal && !keepLog ? await newKey() : null;
+const releaseCa = release === null ? option("--release-ca") : await spkiOf(release);
+
 const kept = option("--identity-ca-spki");
 const identity =
-  kept === undefined
+  kept === undefined && !seal
     ? ((await crypto.subtle.generateKey({ name: "Ed25519" }, true, [
         "sign",
         "verify",
@@ -53,42 +88,60 @@ const identitySpki =
     ? (kept ?? "")
     : base64((await crypto.subtle.exportKey("spki", identity.publicKey)) as ArrayBuffer);
 
-const root = TrustRootSchema.parse({
-  format: TRUST_ROOT_FORMAT,
-  version: 1,
-  issuedAt: time(now),
-  expiresAt: time(inAYear),
-  authorities: [
-    {
-      id: identityId,
-      role: "identity-ca",
-      key: { alg: "ed25519", spki: identitySpki },
-      validFrom: time(now),
-    },
-    ...(releaseCa === undefined
-      ? []
-      : [
+// No trust root when --seal is not given the identity-ca's key: only the Seal Worker changes.
+const root =
+  identitySpki === ""
+    ? null
+    : TrustRootSchema.parse({
+        format: TRUST_ROOT_FORMAT,
+        version: 1,
+        issuedAt: time(now),
+        expiresAt: time(inAYear),
+        authorities: [
           {
-            id: "forgeron-release",
-            role: "release-ca",
-            key: { alg: "ed25519", spki: releaseCa },
+            id: identityId,
+            role: "identity-ca",
+            key: { alg: "ed25519", spki: identitySpki },
             validFrom: time(now),
           },
-        ]),
-  ],
-  logs: [],
-});
+          ...keptReleases.map(([id, spki]) => ({
+            id,
+            role: "release-ca" as const,
+            key: { alg: "ed25519" as const, spki },
+            validFrom: time(now),
+          })),
+          ...(releaseCa === undefined
+            ? []
+            : [
+                {
+                  id: releaseId,
+                  role: "release-ca",
+                  key: { alg: "ed25519", spki: releaseCa },
+                  validFrom: time(now),
+                },
+              ]),
+        ],
+        logs: [],
+      });
 
+// Each secret with the Worker it goes to: the platform's (by --env), or the Seal Worker's.
+const SEAL_CONFIG = ["--config", "wrangler.seal.jsonc"];
+const sealSecrets: Record<string, string> = {
+  ...(release === null ? {} : { SF_RELEASE_KEY: await pkcs8Of(release) }),
+  ...(log === null ? {} : { SF_LOG_KEY: await pkcs8Of(log) }),
+};
 const secrets: Record<string, string> =
-  identity === null
-    ? { SF_TRUST_ROOT: JSON.stringify(root) }
-    : {
-        SF_BACKUP_KEY: base64(crypto.getRandomValues(new Uint8Array(32))),
-        SF_IDENTITY_CA_KEY: base64(
-          (await crypto.subtle.exportKey("pkcs8", identity.privateKey)) as ArrayBuffer,
-        ),
-        SF_TRUST_ROOT: JSON.stringify(root),
-      };
+  seal && kept === undefined
+    ? {}
+    : identity === null
+      ? { SF_TRUST_ROOT: JSON.stringify(root) }
+      : {
+          SF_BACKUP_KEY: base64(crypto.getRandomValues(new Uint8Array(32))),
+          SF_IDENTITY_CA_KEY: base64(
+            (await crypto.subtle.exportKey("pkcs8", identity.privateKey)) as ArrayBuffer,
+          ),
+          SF_TRUST_ROOT: JSON.stringify(root),
+        };
 
 /** `wrangler secret put`, the value on its standard input only. */
 const put = (command: string[], value: string) =>
@@ -100,8 +153,12 @@ const put = (command: string[], value: string) =>
     child.stdin.end(value);
   });
 
-for (const [name, value] of Object.entries(secrets)) {
-  const command = ["bunx", WRANGLER, "secret", "put", name, "--env", env];
+const puts = [
+  ...Object.entries(sealSecrets).map(([name, value]) => ({ name, value, where: SEAL_CONFIG })),
+  ...Object.entries(secrets).map(([name, value]) => ({ name, value, where: ["--env", env] })),
+];
+for (const { name, value, where } of puts) {
+  const command = ["bunx", WRANGLER, "secret", "put", name, ...where];
   if (dryRun) {
     console.log(`would run: ${command.join(" ")}  (${value.length} characters on stdin)`);
     continue;
@@ -112,6 +169,16 @@ for (const [name, value] of Object.entries(secrets)) {
   }
 }
 
-console.log(`identity-ca ${identityId}, public key (spki): ${identitySpki}`);
-if (releaseCa === undefined)
-  console.log("No release-ca in the trust root: run again with --release-ca once builds seal.");
+if (release !== null) {
+  console.log(`release-ca ${releaseId}, public key (spki): ${releaseCa}`);
+  if (releaseId !== "forgeron-release-1")
+    console.log(`Set SF_RELEASE_ID to ${releaseId} in wrangler.seal.jsonc, then deploy it.`);
+}
+if (log !== null) console.log(`log key, public key (spki): ${await spkiOf(log)}`);
+if (seal && kept === undefined)
+  console.log("SF_TRUST_ROOT unchanged: run with --identity-ca-spki to add this release-ca.");
+else {
+  console.log(`identity-ca ${identityId}, public key (spki): ${identitySpki}`);
+  if (releaseCa === undefined)
+    console.log("No release-ca in the trust root: run again with --seal once builds seal.");
+}

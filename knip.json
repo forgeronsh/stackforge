@@ -21,6 +21,7 @@
         "test/deploy-cloud.ts",
         "builder/main.ts",
         "src/platform.ts",
+        "src/seal-worker.ts",
         "scripts/*.ts"
       ],
       "ignoreDependencies": ["cloudflare"]

@@ -1,0 +1,33 @@
+// The Seal Worker of Forgeron Cloud (src/seal-worker.ts, D-056): the only Worker that holds the
+// build seal's key and the public log's key. No route, no workers.dev address, no preview: only
+// the platform worker reaches it, through its service binding SF_SEAL (its default entrypoint).
+//
+//   bunx wrangler@4.176.0 deploy --config wrangler.seal.jsonc --dry-run
+//   bunx wrangler@4.176.0 deploy --config wrangler.seal.jsonc
+//
+// Deploy it with a token scoped to this Worker alone (account API token, scope "Specified
+// Workers": forgeron-seal); the platform's token is scoped to forgeron-cloud and cannot read or
+// replace it. Its secrets, SF_RELEASE_KEY and SF_LOG_KEY, are made and put by
+// `bun scripts/production-secrets.ts --seal` without being shown. A new key gets a new
+// SF_RELEASE_ID (forgeron-release-2, ...): the old one stays in the trust root for the seals it made.
+//
+// SF_BUILD is the Builds service's Durable Object: deploy that Worker (forgeron-builds) first.
+{
+  "name": "forgeron-seal",
+  "main": "src/seal-worker.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "SF_RELEASE_ID": "forgeron-release-1",
+    "SF_LOG_ORIGIN": "log.forgeron.sh/builds",
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "SF_LOG", "class_name": "LogObject" },
+      { "name": "SF_BUILD", "class_name": "BuildObject", "script_name": "forgeron-builds" },
+    ],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LogObject"] }],
+  "observability": { "enabled": true },
+}

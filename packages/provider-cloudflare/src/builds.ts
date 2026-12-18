@@ -2,8 +2,8 @@
  * Forgeron Cloud's Builds service (P2-19): one Durable Object per build, and with it one
  * container, so one fresh VM that builds once. It keeps the source until the build runs, the
  * builder's events as they come, and the bundle; it checks the bundle and writes the release
- * statement. It holds no key: the Seal Worker reads the build here, signs it through the KMS and
- * gives the seal back (`sealRecordedBuild`).
+ * statement. It holds no key: the Seal Worker (`seal-worker.ts`) reads the build here, signs it
+ * with the release key only it holds, and gives the seal back (`sealRecordedBuild`).
  */
 import { DurableObject } from "cloudflare:workers";
 import {
