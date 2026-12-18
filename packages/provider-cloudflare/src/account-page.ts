@@ -2,7 +2,18 @@
  * The pages of `account.<domain>`: create a developer account or sign in with a passkey, then
  * approve the device of a `stackforge login`. Same page frame and policy as the sign-in.
  */
-import { escape, page, type Rendered } from "./sign-in-page.ts";
+import {
+  PASSKEY_ERROR,
+  alert,
+  escape,
+  field,
+  hint,
+  key,
+  lead,
+  or,
+  page,
+  type Rendered,
+} from "./sign-in-page.ts";
 
 /** The passkey buttons of the account pages: create, or sign in. */
 const SCRIPT = `
@@ -15,7 +26,15 @@ const post = async (path, body) => {
   return r.json();
 };
 const error = document.getElementById("passkey-error");
-const fail = (text) => { if (error) { error.textContent = text; error.hidden = false; } };
+const fail = (text) => {
+  if (!error) return;
+  const body = document.createElement("p");
+  body.className = "fg-alert-body";
+  body.textContent = text;
+  error.className = "fg-alert fg-c-red";
+  error.replaceChildren(body);
+  error.hidden = false;
+};
 const next = JSON.parse(document.getElementById("continue")?.textContent ?? "{}").return ?? "/";
 document.getElementById("account-create")?.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -49,25 +68,22 @@ document.getElementById("passkey-sign-in")?.addEventListener("click", async () =
 });
 `;
 
-const frame = (title: string, body: string, nonce: string, back = "/") =>
-  page(title, body, { app: null, return: back }, nonce, SCRIPT);
+const frame = (title: string, body: string, nonce: string, back = "/", heading = title) =>
+  page(title, body, { app: null, return: back }, nonce, SCRIPT, heading);
 
 /** Not signed in: a passkey, or a new account. `back` is where to go once in. */
 export const welcomePage = (nonce: string, back: string): Rendered => ({
   status: 200,
   html: frame(
     "Forgeron Cloud",
-    `<h1>Forgeron Cloud</h1>
-<p>Your developer account. A passkey is all it takes: no password.</p>
-<div class="actions"><button type="button" id="passkey-sign-in">Sign in with a passkey</button></div>
-<p class="error" id="passkey-error" hidden></p>
-<div class="or">or create an account</div>
+    `${lead("Your developer account. A passkey is all it takes: no password.")}
+${key("Sign in with a passkey", "primary", 'type="button" id="passkey-sign-in"')}
+${PASSKEY_ERROR}
+${or("or create an account")}
 <form id="account-create">
-<label for="handle">Handle</label>
-<input id="handle" name="handle" pattern="[a-z][a-z0-9\\-]{0,38}" maxlength="39" autocomplete="username" required>
-<label for="name">Name</label>
-<input id="name" name="name" maxlength="120" autocomplete="name" required>
-<button class="quiet" type="submit">Create an account</button></form>`,
+${field("handle", "Handle", 'name="handle" pattern="[a-z][a-z0-9\\-]{0,38}" maxlength="39" autocomplete="username" required')}
+${field("name", "Name", 'name="name" maxlength="120" autocomplete="name" required')}
+${key("Create an account", "secondary")}</form>`,
     nonce,
     back,
   ),
@@ -80,18 +96,19 @@ export const accountPage = (
   status: 200,
   html: frame(
     "Forgeron Cloud",
-    `<h1>${escape(who.name)}</h1>
-<p>@${escape(who.handle)} · ${who.devices.length === 0 ? "No device signed in yet: run <code>stackforge login</code>." : `${who.devices.length} device${who.devices.length === 1 ? "" : "s"}.`}</p>
+    `${lead(`@${escape(who.handle)} · ${who.devices.length === 0 ? "No device signed in yet: run <code>stackforge login</code>." : `${who.devices.length} device${who.devices.length === 1 ? "" : "s"}.`}`)}
 ${who.devices
   .map(
     (
       d,
     ) => `<form method="post" action="/devices/revoke"><input type="hidden" name="device" value="${escape(d.id)}">
-<label>${escape(d.name)}</label><button class="quiet" type="submit">Sign this device out</button></form>`,
+<p>${escape(d.name)}</p>${key("Sign this device out", "secondary")}</form>`,
   )
   .join("\n")}
-<form method="post" action="/sign-out"><button type="submit">Sign out</button></form>`,
+<form method="post" action="/sign-out">${key("Sign out")}</form>`,
     nonce,
+    "/",
+    who.name,
   ),
 });
 
@@ -100,13 +117,11 @@ export const deviceCodePage = (nonce: string, typed = "", error?: string): Rende
   status: error === undefined ? 200 : 400,
   html: frame(
     "Sign in a device",
-    `<h1>Sign in a device</h1>
-<p>Type the code your terminal shows.</p>
+    `${alert(error)}
+${lead("Type the code your terminal shows.")}
 <form method="post" action="/device">
-<label for="code">Code</label>
-<input id="code" name="code" value="${escape(typed)}" autocomplete="off" autocapitalize="characters" maxlength="9" required autofocus>
-${error === undefined ? "" : `<p class="error">${escape(error)}</p>`}
-<button type="submit">Continue</button></form>`,
+${field("code", "Code", `name="code" value="${escape(typed)}" autocomplete="off" autocapitalize="characters" maxlength="9" placeholder="XXXX-XXXX" required autofocus`)}
+${key("Continue")}</form>`,
     nonce,
   ),
 });
@@ -119,14 +134,17 @@ export const deviceConfirmPage = (
   status: 200,
   html: frame(
     "Sign in a device",
-    `<h1>Sign in ${escape(request.name)}?</h1>
-<p>Only if you ran <code>stackforge login</code> and it shows <strong>${escape(
-      `${request.userCode.slice(0, 4)}-${request.userCode.slice(4)}`,
-    )}</strong>. It will deploy and seal apps as you.</p>
+    `${lead(
+      `Only if you ran <code>stackforge login</code> and it shows <strong>${escape(
+        `${request.userCode.slice(0, 4)}-${request.userCode.slice(4)}`,
+      )}</strong>. It will deploy and seal apps as you.`,
+    )}
 <form method="post" action="/device/answer"><input type="hidden" name="code" value="${escape(request.userCode)}">
-<button type="submit" name="answer" value="approve">Sign it in</button>
-<button class="quiet" type="submit" name="answer" value="deny">Deny</button></form>`,
+${key("Sign it in", "primary", 'type="submit" name="answer" value="approve"')}
+${key("Deny", "secondary", 'type="submit" name="answer" value="deny"')}</form>`,
     nonce,
+    "/",
+    `Sign in ${request.name}?`,
   ),
 });
 
@@ -135,8 +153,8 @@ export const deviceDonePage = (approved: boolean, nonce: string): Rendered => ({
   html: frame(
     approved ? "Device signed in" : "Device denied",
     approved
-      ? `<h1>Device signed in</h1><p>Go back to your terminal: it goes on by itself.</p>`
-      : `<h1>Denied</h1><p>The device was not signed in.</p>`,
+      ? `${lead("Go back to your terminal: it goes on by itself.")}${hint("You can sign this device out from your account at any time.")}`
+      : lead("The device was not signed in."),
     nonce,
   ),
 });

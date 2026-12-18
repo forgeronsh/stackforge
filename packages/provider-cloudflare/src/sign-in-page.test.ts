@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import { deviceConfirmPage, welcomePage } from "./account-page.ts";
+import { KIT_CSS } from "./kit-css.ts";
+import { codePage, signInPage } from "./sign-in-page.ts";
+
+const go = { app: "tasks", return: "/" };
+
+describe("the sign-in pages", () => {
+  it("are a card of the kit's sign-in block, with its stylesheet under the nonce", () => {
+    const { html } = signInPage("Acme", go, "n0nce");
+    expect(html).toContain('<body class="fg-auth-page"><main class="fg-slab fg-auth">');
+    expect(html).toContain('<h1 class="fg-b-h2">Sign in to Acme</h1>');
+    expect(html).toContain(`<style nonce="n0nce">${KIT_CSS}</style>`);
+    expect(html).toContain('class="fg-btn fg-btn-primary fg-btn-lg">Send me a code</button>');
+    expect(html).toContain('<div class="fg-or">or</div>');
+  });
+
+  it("draw no style of their own", () => {
+    for (const { html } of [
+      signInPage("Acme", go, "n"),
+      codePage("ada@acme.com", go, "n", "This code is wrong."),
+      welcomePage("n", "/"),
+      deviceConfirmPage({ name: "Laptop", userCode: "ABCD2345" }, "n"),
+    ]) {
+      expect(html.match(/<style/g)).toHaveLength(1);
+      expect(html).not.toMatch(/ style="/);
+    }
+  });
+
+  it("escape what a person typed, in the title and the alert", () => {
+    const { html, status } = codePage("<b>@x", go, "n", "<i>bad</i>");
+    expect(status).toBe(400);
+    expect(html).toContain(
+      '<div role="alert" class="fg-alert fg-c-red"><p class="fg-alert-body">&lt;i&gt;bad&lt;/i&gt;</p></div>',
+    );
+    expect(html).not.toContain("<b>@x");
+    expect(signInPage("<Acme>", go, "n").html).toContain("<title>Sign in to &lt;Acme&gt;</title>");
+  });
+
+  it("have every face of the kit inline, so the policy needs no other font address", () => {
+    expect(KIT_CSS).toContain(".fg-auth{");
+    expect(KIT_CSS).not.toMatch(/url\((?!["']?data:)/);
+  });
+});
