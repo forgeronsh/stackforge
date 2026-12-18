@@ -1,0 +1,5 @@
+# The Cloudflare account of Forgeron Cloud, described with Pulumi (README.md). One stack:
+# production. The Workers themselves are deployed by wrangler (packages/provider-cloudflare).
+name: forgeron-infra
+description: Cloudflare resources of Forgeron Cloud (R2 buckets, DNS), one stack per environment.
+runtime: bun

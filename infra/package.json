@@ -1,0 +1,17 @@
+{
+  "name": "@stackforge/infra",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "@pulumi/cloudflare": "6.25.0",
+    "@pulumi/pulumi": "3.281.0"
+  },
+  "devDependencies": {
+    "@stackforge/tsconfig": "workspace:*",
+    "@types/node": "24.19.2",
+    "vitest": "5.0.5"
+  }
+}

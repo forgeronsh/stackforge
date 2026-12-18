@@ -8,6 +8,7 @@ export default defineConfig({
       "examples/*/**/*.test.ts",
       "catalog/*/**/*.test.ts",
       "scripts/**/*.test.ts",
+      "infra/src/**/*.test.ts",
     ],
     passWithNoTests: true,
   },
