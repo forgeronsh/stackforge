@@ -487,6 +487,33 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return { id, token, email: address, expires };
   }
 
+  /** The person who has this address, if any: the console asks whether its owner joined. */
+  memberByEmail(email: string): { id: string; name: string; disabled: boolean } | null {
+    return this.#personByEmail(normalizeEmail(email));
+  }
+
+  /** The invitations still waiting, newest first: never their token. */
+  pendingInvitations(): { id: string; email: string; teams: string[]; expires: number }[] {
+    return this.#rows(
+      `SELECT id, email, teams, expires FROM invitation
+       WHERE accepted IS NULL AND revoked = 0 AND expires > ? ORDER BY created DESC`,
+      nowSeconds(),
+    ).map((r) => ({
+      id: String(r[0]),
+      email: String(r[1]),
+      teams: JSON.parse(String(r[2])) as string[],
+      expires: Number(r[3]),
+    }));
+  }
+
+  /** Withdraws a waiting invitation: its link stops working. */
+  revokeInvitation(id: string): void {
+    this.ctx.storage.sql.exec(
+      "UPDATE invitation SET revoked = 1 WHERE id = ? AND accepted IS NULL",
+      id,
+    );
+  }
+
   /** The address an invitation is for, while it can be accepted; `null` otherwise. */
   invitation(token: string): { email: string } | null {
     const found = this.#invitation(token);
@@ -563,6 +590,33 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     if (this.#rows("SELECT 1 FROM app_access WHERE app = ? LIMIT 1", app).length > 0) return;
     for (const [subject, grant] of Object.entries(AppAccess.fromManifest(access).defaultGrants()))
       if (grant) this.setGrant(app, subject, grant);
+  }
+
+  /**
+   * Every installed app, by id: its address, the bundle that serves (`null` before any version
+   * is live), its live version and the one waiting, if any.
+   */
+  apps(): {
+    app: string;
+    slug: string;
+    digest: string | null;
+    version: string | null;
+    pending: boolean;
+  }[] {
+    return this.#rows(
+      `SELECT a.app, a.slug, c.digest, i.state FROM sf_app a
+       LEFT JOIN sf_app_code c ON c.app = a.app LEFT JOIN sf_install i ON i.app = a.app
+       ORDER BY a.app`,
+    ).map((r) => {
+      const state = r[3] === null ? null : (JSON.parse(String(r[3])) as InstallState);
+      return {
+        app: String(r[0]),
+        slug: String(r[1]),
+        digest: r[2] === null ? null : String(r[2]),
+        version: state?.current?.version ?? null,
+        pending: (state?.pending ?? null) !== null,
+      };
+    });
   }
 
   /** The app at an address of the Organization (`<slug>-<org>.<domain>`). */

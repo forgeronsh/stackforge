@@ -54,12 +54,24 @@ const SKEW_SECONDS = 5 * 60;
 const SESSION_SECONDS = 12 * 60 * 60;
 const CHALLENGE_SECONDS = 5 * 60;
 
+/**
+ * The code that proves an account's mail address: 6 digits, 10 minutes, burned after 5 wrong
+ * tries; at most 5 sent in an hour, so nobody floods a mailbox from here.
+ */
+export const EMAIL_CODE = { seconds: 10 * 60, attempts: 5, perHour: 5 } as const;
+
+const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{1,63}$/;
+const normalizeEmail = (text: string) => text.trim().toLowerCase();
+
 /** RFC 8628 §6.1: no vowels, no letters that read as others. */
 const USER_CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ";
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS account (id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL, created INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS email_code (account TEXT PRIMARY KEY REFERENCES account(id)
+    ON DELETE CASCADE, code_sha256 TEXT NOT NULL, expires INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0, window_start INTEGER NOT NULL, sent INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS account_passkey (id TEXT PRIMARY KEY,
     account TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE, alg INTEGER NOT NULL,
     jwk TEXT NOT NULL, counter INTEGER NOT NULL, created INTEGER NOT NULL, used INTEGER)`,
@@ -82,6 +94,13 @@ export interface Account {
   id: string;
   handle: string;
   name: string;
+}
+
+/** An account as its console shows it: its mail address, proven or not, and its devices. */
+export interface AccountView extends Account {
+  email: string | null;
+  emailVerified: boolean;
+  devices: { id: string; name: string; used: number }[];
 }
 
 /** What the CLI receives: the certificate (DER, base64) and what it says. */
@@ -169,6 +188,16 @@ function userCode(): string {
   return out;
 }
 
+/** A code of 6 digits, every one as likely as the others. */
+function sixDigits(): string {
+  let out = "";
+  while (out.length < 6)
+    for (const byte of crypto.getRandomValues(new Uint8Array(8)))
+      // 250 = 25 × 10.
+      if (byte < 250 && out.length < 6) out += String(byte % 10);
+  return out;
+}
+
 /** What a person types, as it is kept: the letters only, upper case. */
 const normalizeUserCode = (text: string) => text.toUpperCase().replace(/[^A-Z]/g, "");
 
@@ -178,6 +207,15 @@ export class AccountsObject extends DurableObject<AccountBindings> {
   constructor(ctx: DurableObjectState, env: AccountBindings) {
     super(ctx, env);
     for (const statement of SCHEMA) ctx.storage.sql.exec(statement);
+    // Accounts made before the console asked for a mail address have none yet.
+    const columns = new Set(
+      Array.from(ctx.storage.sql.exec("PRAGMA table_info(account)").raw(), (r) => String(r[1])),
+    );
+    if (!columns.has("email")) ctx.storage.sql.exec("ALTER TABLE account ADD COLUMN email TEXT");
+    if (!columns.has("email_verified"))
+      ctx.storage.sql.exec(
+        "ALTER TABLE account ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0",
+      );
   }
 
   #rows(query: string, ...params: unknown[]): unknown[][] {
@@ -247,17 +285,37 @@ export class AccountsObject extends DurableObject<AccountBindings> {
     );
   }
 
-  /** Options to create an account: the handle is held for the ceremony, checked again at the end. */
+  /** Whether a mail address is proven by an account already. */
+  #emailTaken(email: string): boolean {
+    return (
+      this.#rows("SELECT 1 FROM account WHERE email = ? AND email_verified = 1", email).length > 0
+    );
+  }
+
+  /**
+   * Options to create an account: the username is held for the ceremony, checked again at the
+   * end. The mail address is kept unproven until its code comes back.
+   */
   createOptions(
     handle: string,
     name: string,
-  ): PasskeyOptions | { ok: false; reason: "handle_taken" | "bad_name" } {
+    email = "",
+  ):
+    | PasskeyOptions
+    | {
+        ok: false;
+        reason: "handle_taken" | "bad_handle" | "bad_name" | "bad_email" | "email_taken";
+      } {
     const cleanName = name.trim();
+    const address = normalizeEmail(email);
+    if (!/^[a-z][a-z0-9-]{0,38}$/.test(handle)) return { ok: false, reason: "bad_handle" };
     if (cleanName === "" || cleanName.length > 120) return { ok: false, reason: "bad_name" };
+    if (address !== "" && !EMAIL.test(address)) return { ok: false, reason: "bad_email" };
     if (!this.handleFree(handle)) return { ok: false, reason: "handle_taken" };
+    if (address !== "" && this.#emailTaken(address)) return { ok: false, reason: "email_taken" };
     const account = this.#id("acct_");
     return {
-      challenge: this.#challenge("create", { account, handle, name: cleanName }),
+      challenge: this.#challenge("create", { account, handle, name: cleanName, email: address }),
       user: {
         id: toBase64Url(new TextEncoder().encode(account)),
         name: handle,
@@ -280,7 +338,10 @@ export class AccountsObject extends DurableObject<AccountBindings> {
     if (!taken) return { ok: false, reason: "wrong_challenge" };
     const checked = await verifyRegistration(credential, { ...at, challenge: taken.challenge });
     if (!checked.ok) return checked;
-    const { account, handle, name } = taken.data as Account & { account: string };
+    const { account, handle, name, email } = taken.data as Account & {
+      account: string;
+      email?: string;
+    };
     if (!this.handleFree(handle)) return { ok: false, reason: "handle_taken" };
     const { id, alg, jwk, counter } = checked.passkey;
     if (this.#rows("SELECT 1 FROM account_passkey WHERE id = ?", id).length > 0)
@@ -288,11 +349,12 @@ export class AccountsObject extends DurableObject<AccountBindings> {
     const now = nowSeconds();
     this.ctx.storage.transactionSync(() => {
       this.ctx.storage.sql.exec(
-        "INSERT INTO account (id, handle, name, created) VALUES (?, ?, ?, ?)",
+        "INSERT INTO account (id, handle, name, created, email) VALUES (?, ?, ?, ?, ?)",
         account,
         handle,
         name,
         now,
+        email === undefined || email === "" ? null : email,
       );
       this.ctx.storage.sql.exec(
         "INSERT INTO account_passkey (id, account, alg, jwk, counter, created) VALUES (?, ?, ?, ?, ?, ?)",
@@ -346,12 +408,10 @@ export class AccountsObject extends DurableObject<AccountBindings> {
   }
 
   /** The account of a browser session; `null` when it does not hold. */
-  whoIs(
-    token: string,
-  ): (Account & { devices: { id: string; name: string; used: number }[] }) | null {
+  whoIs(token: string): AccountView | null {
     const row = this.#rows(
-      `SELECT a.id, a.handle, a.name FROM account_session s JOIN account a ON a.id = s.account
-       WHERE s.token_sha256 = ? AND s.expires > ?`,
+      `SELECT a.id, a.handle, a.name, a.email, a.email_verified FROM account_session s
+       JOIN account a ON a.id = s.account WHERE s.token_sha256 = ? AND s.expires > ?`,
       sha256(token),
       nowSeconds(),
     )[0];
@@ -360,7 +420,93 @@ export class AccountsObject extends DurableObject<AccountBindings> {
       "SELECT id, name, used FROM device WHERE account = ? AND revoked IS NULL ORDER BY created",
       row[0],
     ).map((d) => ({ id: String(d[0]), name: String(d[1]), used: Number(d[2]) }));
-    return { id: String(row[0]), handle: String(row[1]), name: String(row[2]), devices };
+    return {
+      id: String(row[0]),
+      handle: String(row[1]),
+      name: String(row[2]),
+      email: row[3] === null ? null : String(row[3]),
+      emailVerified: Number(row[4]) === 1,
+      devices,
+    };
+  }
+
+  // --- the account's mail address, proven by a code ---
+
+  /**
+   * A code to prove the account's mail address, to send there. `email`, when given, replaces an
+   * address not proven yet. `null` code: too many sent this hour.
+   */
+  emailCode(
+    token: string,
+    email?: string,
+  ):
+    | { ok: true; to: string; name: string; code: string }
+    | {
+        ok: false;
+        reason: "unknown_session" | "bad_email" | "email_taken" | "verified" | "too_many";
+      } {
+    const who = this.whoIs(token);
+    if (!who) return { ok: false, reason: "unknown_session" };
+    if (who.emailVerified) return { ok: false, reason: "verified" };
+    const address = normalizeEmail(email ?? who.email ?? "");
+    if (!EMAIL.test(address)) return { ok: false, reason: "bad_email" };
+    if (this.#emailTaken(address)) return { ok: false, reason: "email_taken" };
+    const now = nowSeconds();
+    const kept = this.#rows(
+      "SELECT window_start, sent FROM email_code WHERE account = ?",
+      who.id,
+    )[0];
+    const fresh = !kept || now - Number(kept[0]) >= 3600;
+    const sent = fresh ? 0 : Number(kept[1]);
+    if (sent >= EMAIL_CODE.perHour) return { ok: false, reason: "too_many" };
+    const code = sixDigits();
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec("UPDATE account SET email = ? WHERE id = ?", address, who.id);
+      this.ctx.storage.sql.exec(
+        `INSERT INTO email_code (account, code_sha256, expires, attempts, window_start, sent)
+         VALUES (?, ?, ?, 0, ?, ?) ON CONFLICT (account) DO UPDATE SET
+         code_sha256 = excluded.code_sha256, expires = excluded.expires, attempts = 0,
+         window_start = excluded.window_start, sent = excluded.sent`,
+        who.id,
+        sha256(code),
+        now + EMAIL_CODE.seconds,
+        fresh ? now : Number(kept?.[0] ?? now),
+        sent + 1,
+      );
+    });
+    return { ok: true, to: address, name: who.name, code };
+  }
+
+  /** The code comes back: the address is proven, once. */
+  verifyEmail(
+    token: string,
+    typed: string,
+  ): { ok: true } | { ok: false; reason: "unknown_session" | "wrong_code" | "email_taken" } {
+    const who = this.whoIs(token);
+    if (!who) return { ok: false, reason: "unknown_session" };
+    if (who.emailVerified) return { ok: true };
+    const row = this.#rows(
+      "SELECT code_sha256, expires, attempts FROM email_code WHERE account = ?",
+      who.id,
+    )[0];
+    const code = typed.replace(/\s/g, "");
+    if (!row || Number(row[1]) <= nowSeconds() || Number(row[2]) >= EMAIL_CODE.attempts)
+      return { ok: false, reason: "wrong_code" };
+    if (row[0] !== sha256(code)) {
+      this.ctx.storage.sql.exec(
+        "UPDATE email_code SET attempts = attempts + 1 WHERE account = ?",
+        who.id,
+      );
+      return { ok: false, reason: "wrong_code" };
+    }
+    if (who.email === null || this.#emailTaken(who.email))
+      return { ok: false, reason: "email_taken" };
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec("UPDATE account SET email_verified = 1 WHERE id = ?", who.id);
+      // The code stays as a spent row, so the hourly count holds.
+      this.ctx.storage.sql.exec("UPDATE email_code SET expires = 0 WHERE account = ?", who.id);
+    });
+    return { ok: true };
   }
 
   signOut(token: string): void {

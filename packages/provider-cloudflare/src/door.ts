@@ -16,7 +16,7 @@ import { signIn, type SignInDoor } from "./sign-in.ts";
 
 export { APP_COOKIE, ORG_COOKIE, type PlatformMail } from "./http.ts";
 
-export interface Door extends SignInDoor, Partial<Omit<AccountDoor, "mail">> {
+export interface Door extends SignInDoor, Partial<Omit<AccountDoor, "mail" | "orgHost">> {
   /** The control plane: where present, an Organization it does not list answers 404. */
   control?(): DurableObjectStub<ControlObject>;
   appHost(name: string): DurableObjectStub<AppHostObject>;
@@ -49,6 +49,7 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
       accounts: door.accounts,
       ...(door.control ? { control: door.control } : {}),
       ...(door.deploys ? { deploys: door.deploys } : {}),
+      orgHost: door.orgHost,
       mail: door.mail,
     });
   }
