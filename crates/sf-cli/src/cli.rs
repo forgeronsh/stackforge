@@ -62,6 +62,12 @@ pub enum Command {
     /// Your Organizations on Forgeron Cloud
     #[command(subcommand)]
     Org(OrgCommand),
+    /// Send the app to its Organization: built and sealed by Forgeron Cloud, sealed by you
+    Deploy(DeployArgs),
+    /// Go back to a version the Organization keeps, without a rebuild
+    Rollback(RollbackArgs),
+    /// The version live in the Organization, the one waiting, those kept
+    Status(StatusArgs),
     /// Run a program confined to some folders, without network (the cloud builder's)
     #[command(hide = true)]
     Sandbox(SandboxArgs),
@@ -98,6 +104,54 @@ pub struct OrgCreateArgs {
     /// The address of its first admin, who gets the invitation
     #[arg(long)]
     pub admin: String,
+}
+
+#[derive(Debug, Args)]
+pub struct DeployArgs {
+    /// The Organization to deploy to (default: your account's only one)
+    #[arg(long, env = "STACKFORGE_ORG")]
+    pub org: Option<String>,
+
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
+
+    /// A word on what this version brings, kept with the deploy
+    #[arg(long, short)]
+    pub message: Option<String>,
+
+    /// A destructive migration you accept, by its file name (once per migration)
+    #[arg(long, value_name = "MIGRATION")]
+    pub confirm_migrations: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct RollbackArgs {
+    /// The version to go back to: one the Organization keeps (`stackforge status`)
+    pub version: String,
+
+    /// The Organization (default: your account's only one)
+    #[arg(long, env = "STACKFORGE_ORG")]
+    pub org: Option<String>,
+
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
+
+    /// Restore the data from before a destructive migration: what was written since is lost
+    #[arg(long)]
+    pub restore_data: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct StatusArgs {
+    /// The Organization (default: your account's only one)
+    #[arg(long, env = "STACKFORGE_ORG")]
+    pub org: Option<String>,
+
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]

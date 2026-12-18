@@ -12,6 +12,7 @@ name = "stackforge"
 path = "src/main.rs"
 
 [dependencies]
+base64.workspace = true
 clap.workspace = true
 ctrlc.workspace = true
 notify.workspace = true
@@ -27,13 +28,12 @@ sf-sandbox.workspace = true
 sf-serve.workspace = true
 sf-term.workspace = true
 sf-worker.workspace = true
+sha2.workspace = true
 
 [dev-dependencies]
-base64.workspace = true
 jsonschema.workspace = true
 rusqlite.workspace = true
 sf-members.workspace = true
-sha2.workspace = true
 tempfile.workspace = true
 
 [lints]

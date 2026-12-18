@@ -88,6 +88,18 @@ export {
   type BuildsBindings,
   type StartRefusal,
 } from "./builds.ts";
+export {
+  DeployObject,
+  SEAL_MINUTES,
+  blobKey,
+  r2BlobStore,
+  type BlobStore,
+  type DeployBindings,
+  type NewDeploy,
+  type RolledBack,
+} from "./deploys.ts";
+export { BLOB_BYTES, apiError, deployApi, type DeployDoor } from "./deploy-api.ts";
+export { gzipTar } from "./tar.ts";
 export { LOG_ENTRY_BYTES, LogObject, type CheckpointKey, type LogBindings } from "./log.ts";
 export {
   checkpointBody,

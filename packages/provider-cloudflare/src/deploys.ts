@@ -1,0 +1,684 @@
+/**
+ * Forgeron Cloud's deploys (C7, P2-20): one Durable Object per deploy, which carries it from the
+ * upload to the version live in the Organization. It waits for the files it lacks, packs the
+ * source for the Builds service, follows the build, has it sealed, waits for the developer's own
+ * seal, then hands the sealed bundle to the Org Host, which checks it, migrates and switches. It
+ * keeps the deploy's steps and events, for `stackforge deploy` to draw.
+ */
+import { DurableObject } from "cloudflare:workers";
+import {
+  BUNDLE_SIGNATURE,
+  SIGNATURE_FORMAT,
+  type SignatureEnvelope,
+  type SignatureEntry,
+} from "@stackforge/contracts/bundle";
+import type { Deploy, DeployEvent, DeployRequest, DeployState } from "@stackforge/contracts/deploy";
+import { DEPLOY_TRANSITIONS } from "@stackforge/contracts/deploy";
+import { toBase64 } from "@stackforge/host-core";
+
+import type { BuildRequest, BuildEvent } from "./build.ts";
+import type { BuildObject } from "./builds.ts";
+import type { BuildSeal } from "./seal.ts";
+import type { InstallResult, OrgHostObject } from "./org.ts";
+import { appOrigin } from "./address.ts";
+import { gzipTar } from "./tar.ts";
+
+/** Where the files of deploys are kept, by digest (`blobs/<hex>`): shared by every deploy. */
+export interface BlobStore {
+  has(key: string): Promise<boolean>;
+  put(key: string, bytes: Uint8Array<ArrayBuffer>): Promise<void>;
+  get(key: string): Promise<Uint8Array<ArrayBuffer> | null>;
+}
+
+export const r2BlobStore = (bucket: R2Bucket): BlobStore => ({
+  has: async (key) => (await bucket.head(key)) !== null,
+  put: async (key, bytes) => {
+    await bucket.put(key, bytes);
+  },
+  get: async (key) => {
+    const object = await bucket.get(key);
+    return object === null ? null : new Uint8Array(await object.arrayBuffer());
+  },
+});
+
+export const blobKey = (digest: string) => `blobs/${digest.replace(/^sha256:/, "")}`;
+
+/** An object's methods as a stub reaches them: each answers a promise. */
+type Remote<T> = {
+  [K in keyof T]: T[K] extends (...args: infer A) => infer R
+    ? (...args: A) => Promise<Awaited<R>>
+    : never;
+};
+
+/** What a deploy calls of its build. */
+export type DeployBuild = Remote<
+  Pick<BuildObject, "start" | "status" | "events" | "record" | "attachSeal" | "files">
+>;
+
+/** What a deploy (and the deploy API) calls of the Org Host. */
+export type DeployOrgHost = Remote<
+  Pick<OrgHostObject, "install" | "installState" | "installHistory" | "rollbackInstall">
+>;
+
+/** The bindings of the deploys. */
+export interface DeployBindings {
+  SF_BLOB_BUCKET?: R2Bucket;
+  SF_BUILD?: DurableObjectNamespace<BuildObject>;
+  SF_ORG_HOST?: DurableObjectNamespace<OrgHostObject>;
+}
+
+/** How long the developer has to seal a built bundle (C7). */
+export const SEAL_MINUTES = 10;
+/** How often a deploy looks at its build while it runs, in ms. */
+const POLL_MS = 500;
+const EVENTS = 5000;
+const STEPS = [
+  "upload",
+  "install-deps",
+  "analyze",
+  "build",
+  "seal",
+  "check",
+  "migrate",
+  "install",
+] as const;
+type StepName = (typeof STEPS)[number];
+type StepState = "pending" | "running" | "done" | "failed" | "skipped";
+type Step = { name: StepName; state: StepState; startedAt?: string; endedAt?: string };
+
+const rfc3339 = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+const FINAL = new Set<DeployState>(["live", "failed", "cancelled", "superseded"]);
+
+/** What makes a deploy: the request, who asked, and where its page and addresses are. */
+export interface NewDeploy {
+  id: string;
+  account: string;
+  identity: string;
+  request: DeployRequest;
+  /** The domain Forgeron Cloud serves Organizations under. */
+  domain: string;
+  /** The deploy's page. */
+  url: string;
+  /** The digests not yet in the blob store. */
+  missing: string[];
+}
+
+/** What a rollback did, as the Org Host said. */
+export interface RolledBack {
+  id: string;
+  account: string;
+  identity: string;
+  organization: string;
+  app: string;
+  to: string;
+  url: string;
+  domain: string;
+  result: InstallResult;
+}
+
+type Row = Record<string, unknown>;
+
+export class DeployObject extends DurableObject<DeployBindings> {
+  constructor(ctx: DurableObjectState, env: DeployBindings) {
+    super(ctx, env);
+    ctx.storage.sql
+      .exec(`CREATE TABLE IF NOT EXISTS deploy (one INTEGER PRIMARY KEY CHECK (one = 1),
+      id TEXT NOT NULL, account TEXT NOT NULL, identity TEXT NOT NULL, organization TEXT NOT NULL,
+      app TEXT NOT NULL, kind TEXT NOT NULL, distribution TEXT NOT NULL, state TEXT NOT NULL,
+      request TEXT, domain TEXT NOT NULL, url TEXT NOT NULL, created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL, missing TEXT NOT NULL, steps TEXT NOT NULL, needs TEXT,
+      bundle TEXT, version TEXT, error TEXT, build_seq INTEGER NOT NULL DEFAULT 0,
+      publisher TEXT, confirmed TEXT NOT NULL DEFAULT '[]')`);
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS deploy_event (seq INTEGER PRIMARY KEY,
+      body TEXT NOT NULL)`);
+  }
+
+  /** The files of deploys; the tests give their own. */
+  protected blobs(): BlobStore | null {
+    return this.env.SF_BLOB_BUCKET === undefined ? null : r2BlobStore(this.env.SF_BLOB_BUCKET);
+  }
+
+  /** The build of this deploy: one per deploy, named after it. */
+  protected build(name: string): DeployBuild {
+    const ns = this.env.SF_BUILD;
+    if (ns === undefined)
+      throw new Error(
+        "Forgeron Cloud builds nothing yet here: no Builds service is bound (SF_BUILD).",
+      );
+    return ns.get(ns.idFromName(name)) as unknown as DeployBuild;
+  }
+
+  protected orgHost(org: string): DeployOrgHost {
+    const ns = this.env.SF_ORG_HOST;
+    if (ns === undefined) throw new Error("No Org Host is bound (SF_ORG_HOST).");
+    return ns.get(ns.idFromName(org)) as unknown as DeployOrgHost;
+  }
+
+  /**
+   * Has the Seal Worker seal the build `name`: the build seal, or why not. Forgeron Cloud's
+   * deployment gives it; without one, a built bundle cannot go further.
+   */
+  protected async sealBuild(_name: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+    return { ok: false, reason: "no Seal Worker is bound" };
+  }
+
+  #row(): Row | null {
+    return (
+      (this.ctx.storage.sql.exec("SELECT * FROM deploy").toArray()[0] as Row | undefined) ?? null
+    );
+  }
+
+  #set(fields: Record<string, string | number | null>): void {
+    const names = [...Object.keys(fields), "updated_at"];
+    const values = [...Object.values(fields), rfc3339(Date.now())];
+    this.ctx.storage.sql.exec(
+      `UPDATE deploy SET ${names.map((n) => `${n} = ?`).join(", ")}`,
+      ...values,
+    );
+  }
+
+  #emit(event: Record<string, unknown>): void {
+    const count = Number(
+      this.ctx.storage.sql.exec("SELECT count(*) AS n FROM deploy_event").one().n,
+    );
+    if (count >= EVENTS && event.type === "log") return;
+    const seq = count + 1;
+    this.ctx.storage.sql.exec(
+      "INSERT INTO deploy_event (seq, body) VALUES (?, ?)",
+      seq,
+      JSON.stringify({ seq, at: rfc3339(Date.now()), ...event }),
+    );
+  }
+
+  #steps(): Step[] {
+    const row = this.#row();
+    return row === null ? [] : (JSON.parse(String(row.steps)) as Step[]);
+  }
+
+  /** Moves one step, and says so in the events. */
+  #step(name: StepName, state: StepState): void {
+    const steps = this.#steps();
+    const step = steps.find((s) => s.name === name);
+    if (step === undefined || step.state === state) return;
+    const now = rfc3339(Date.now());
+    step.state = state;
+    if (state === "running") step.startedAt = now;
+    if (state === "done" || state === "failed" || state === "skipped") {
+      step.startedAt ??= now;
+      step.endedAt = now;
+    }
+    this.#set({ steps: JSON.stringify(steps) });
+    this.#emit({ type: "step", step });
+  }
+
+  /** Moves the deploy, only as C7 allows, and says so in the events. */
+  #state(next: DeployState, needs?: Record<string, unknown>): void {
+    const row = this.#row();
+    if (row === null) return;
+    const current = String(row.state) as DeployState;
+    if (current === next) return;
+    if (!DEPLOY_TRANSITIONS[current].includes(next))
+      throw new Error(`A deploy cannot go from ${current} to ${next}.`);
+    this.#set({ state: next, needs: needs === undefined ? null : JSON.stringify(needs) });
+    this.#emit({ type: "state", state: next, ...(needs === undefined ? {} : { needs }) });
+  }
+
+  #fail(code: string, message: string, step?: StepName, state: DeployState = "failed"): void {
+    if (step !== undefined) this.#step(step, "failed");
+    for (const s of this.#steps())
+      if (s.state === "running") this.#step(s.name, "failed");
+      else if (s.state === "pending") this.#step(s.name, "skipped");
+    this.#set({ error: JSON.stringify({ code, message }) });
+    this.#state(state);
+  }
+
+  /** Records a new deploy, waiting for the files it lacks. */
+  create(input: NewDeploy): Deploy {
+    if (this.#row() !== null) return this.view();
+    const now = rfc3339(Date.now());
+    const { request } = input;
+    const steps: Step[] = STEPS.map((name) => ({ name, state: "pending" }));
+    this.ctx.storage.sql.exec(
+      `INSERT INTO deploy (one, id, account, identity, organization, app, kind, distribution, state,
+        request, domain, url, created_at, updated_at, missing, steps)
+       VALUES (1, ?, ?, ?, ?, ?, 'deploy', ?, 'uploading', ?, ?, ?, ?, ?, ?, ?)`,
+      input.id,
+      input.account,
+      input.identity,
+      request.organization,
+      request.app,
+      request.from.distribution,
+      JSON.stringify(request),
+      input.domain,
+      input.url,
+      now,
+      now,
+      JSON.stringify(input.missing),
+      JSON.stringify(steps),
+    );
+    this.#emit({ type: "state", state: "uploading" });
+    this.#step("upload", "running");
+    return this.view();
+  }
+
+  /** Records a rollback the Org Host already ran: it went live, or it did not. */
+  rolledBack(input: RolledBack): Deploy {
+    if (this.#row() !== null) return this.view();
+    const now = rfc3339(Date.now());
+    const steps: Step[] = (["check", "migrate", "install"] as const).map((name) => ({
+      name,
+      state: "pending",
+    }));
+    this.ctx.storage.sql.exec(
+      `INSERT INTO deploy (one, id, account, identity, organization, app, kind, distribution, state,
+        domain, url, created_at, updated_at, missing, steps, version)
+       VALUES (1, ?, ?, ?, ?, ?, 'rollback', 'internal', 'queued', ?, ?, ?, ?, '[]', ?, ?)`,
+      input.id,
+      input.account,
+      input.identity,
+      input.organization,
+      input.app,
+      input.domain,
+      input.url,
+      now,
+      now,
+      JSON.stringify(steps),
+      input.to,
+    );
+    this.#emit({ type: "state", state: "queued" });
+    const result = input.result;
+    if (!result.ok) {
+      this.#fail(result.code, [result.message, ...result.details].join(" "), "check");
+      return this.view();
+    }
+    this.#step("check", "done");
+    this.#state("installing");
+    this.#step("migrate", "skipped");
+    this.#step("install", "done");
+    if (result.version !== undefined) this.#set({ version: result.version });
+    this.#state("live");
+    return this.view();
+  }
+
+  /** Who may read and move this deploy: the account that made it. */
+  owner(): string | null {
+    const row = this.#row();
+    return row === null ? null : String(row.account);
+  }
+
+  /** Looks again at what is missing, now that files may have come. */
+  async #missing(): Promise<string[]> {
+    const row = this.#row();
+    if (row === null) return [];
+    const store = this.blobs();
+    const before = JSON.parse(String(row.missing)) as string[];
+    if (store === null) return before;
+    const left: string[] = [];
+    for (const digest of before) if (!(await store.has(blobKey(digest)))) left.push(digest);
+    if (left.length !== before.length) this.#set({ missing: JSON.stringify(left) });
+    return left;
+  }
+
+  /** Starts the build once every file is there (SF7003 otherwise). */
+  async start(): Promise<
+    { ok: true; deploy: Deploy } | { ok: false; code: string; message: string; missing?: string[] }
+  > {
+    const row = this.#row();
+    if (row === null) return { ok: false, code: "SF7001", message: "There is no such deploy." };
+    if (row.state !== "uploading") return { ok: true, deploy: this.view() };
+    const missing = await this.#missing();
+    if (missing.length > 0)
+      return {
+        ok: false,
+        code: "SF7003",
+        message: `${missing.length} file(s) are not uploaded yet.`,
+        missing,
+      };
+    const request = JSON.parse(String(row.request)) as DeployRequest;
+    if (request.from.kind !== "source") {
+      this.#fail("SF7001", "Only a deploy from source is taken for now.", "upload");
+      return { ok: true, deploy: this.view() };
+    }
+    const store = this.blobs();
+    if (store === null) {
+      this.#fail("SF7009", "Forgeron Cloud keeps no files (SF_BLOB_BUCKET).", "upload");
+      return { ok: true, deploy: this.view() };
+    }
+    const files: [string, Uint8Array][] = [];
+    for (const file of request.from.files) {
+      const bytes = await store.get(blobKey(file.digest));
+      if (bytes === null) {
+        this.#fail("SF7003", `${file.path} is gone from the store.`, "upload");
+        return { ok: true, deploy: this.view() };
+      }
+      files.push([file.path, bytes]);
+    }
+    const source = await gzipTar(files);
+    this.#step("upload", "done");
+    this.#state("queued");
+    const [owner = ""] = request.app.split(".");
+    const buildRequest: BuildRequest = {
+      app: request.app,
+      owner: {
+        kind: owner === request.organization ? "organization" : "person",
+        handle: owner,
+      },
+      distribution: "internal",
+      signedFor: request.organization,
+      requestedBy: String(row.identity),
+    };
+    let build: DeployBuild;
+    try {
+      build = this.build(this.#buildName());
+    } catch (error) {
+      this.#fail("SF7004", error instanceof Error ? error.message : String(error), "install-deps");
+      return { ok: true, deploy: this.view() };
+    }
+    const started = await build.start(this.#buildName(), buildRequest, source);
+    if (!started.ok) {
+      this.#fail(
+        "SF7004",
+        `The build could not start: ${started.reason}${started.detail ? ` (${started.detail})` : ""}.`,
+        "install-deps",
+      );
+      return { ok: true, deploy: this.view() };
+    }
+    this.#state("building");
+    this.#step("install-deps", "running");
+    await this.ctx.storage.setAlarm(Date.now() + POLL_MS);
+    return { ok: true, deploy: this.view() };
+  }
+
+  /** The build's name: the deploy's id, as the Builds service writes ids. */
+  #buildName(): string {
+    return String(this.#row()?.id ?? "").toLowerCase();
+  }
+
+  override async alarm(): Promise<void> {
+    await this.advance();
+  }
+
+  /** Moves the deploy as far as it can go without the developer; the alarm calls it. */
+  async advance(): Promise<Deploy> {
+    const row = this.#row();
+    if (row === null) throw new Error("There is no such deploy.");
+    const state = String(row.state) as DeployState;
+    if (state === "building") await this.#follow(row);
+    else if (state === "waiting-seal") {
+      const needs = JSON.parse(String(row.needs ?? "{}")) as { seal?: { expiresAt: string } };
+      if (needs.seal !== undefined && Date.parse(needs.seal.expiresAt) <= Date.now())
+        this.#fail("SF7005", "The bundle was not sealed in time.", "seal", "cancelled");
+    } else if (state === "waiting-approval") await this.#approved();
+    return this.view();
+  }
+
+  /** Copies the build's events, and goes on when it ended. */
+  async #follow(row: Row): Promise<void> {
+    const build = this.build(this.#buildName());
+    let after = Number(row.build_seq);
+    for (const { seq, event } of await build.events(after, 500)) {
+      after = seq;
+      this.#builderEvent(event);
+    }
+    this.ctx.storage.sql.exec("UPDATE deploy SET build_seq = ?", after);
+    const status = await build.status();
+    if (status === null || status.state === "queued" || status.state === "running") {
+      await this.ctx.storage.setAlarm(Date.now() + POLL_MS);
+      return;
+    }
+    if (status.state === "failed") {
+      const detail = status.failure?.detail ? `: ${status.failure.detail}` : "";
+      this.#fail("SF7004", `The build failed (${status.failure?.reason ?? "unknown"})${detail}.`);
+      return;
+    }
+    for (const step of ["install-deps", "analyze", "build"] as const) this.#step(step, "done");
+    this.#step("seal", "running");
+    if (status.state === "built") {
+      const sealed = await this.sealBuild(this.#buildName());
+      if (!sealed.ok) {
+        this.#fail("SF7009", `Forgeron Cloud could not seal the build: ${sealed.reason}.`, "seal");
+        return;
+      }
+    }
+    const record = await build.record();
+    if (record === null || record.digest === null || record.statement === null) {
+      this.#fail("SF7009", "The sealed build has no statement.", "seal");
+      return;
+    }
+    const statement = record.statement as { predicate?: { app?: { version?: string } } };
+    const bytes = new TextEncoder().encode(JSON.stringify(record.statement));
+    const files = await build.files();
+    const size = Object.values(files ?? {}).reduce((n, b) => n + b.length, 0);
+    this.#set({
+      bundle: JSON.stringify({ digest: record.digest, size: Math.max(size, 1) }),
+      version: statement.predicate?.app?.version ?? null,
+    });
+    const expiresAt = rfc3339(Date.now() + SEAL_MINUTES * 60_000);
+    this.#state("waiting-seal", {
+      seal: { bundle: record.digest, statement: toBase64(bytes), expiresAt },
+    });
+    await this.ctx.storage.setAlarm(Date.parse(expiresAt) + 1000);
+  }
+
+  /** One line of the builder, as a step or a log line of the deploy. */
+  #builderEvent(event: BuildEvent): void {
+    if (event.event === "builder" && typeof event.step === "string") {
+      const ok = event.status !== "fail";
+      if (event.step === "install") {
+        this.#step("install-deps", ok ? "done" : "failed");
+        if (ok) this.#step("analyze", "running");
+      } else if (event.step === "build") {
+        this.#step("install-deps", "done");
+        this.#step("analyze", ok ? "done" : "failed");
+        this.#step("build", ok ? "done" : "failed");
+      }
+      if (typeof event.detail === "string")
+        this.#emit({
+          type: "log",
+          step: event.step === "build" ? "build" : "install-deps",
+          stream: "stderr",
+          line: event.detail.slice(0, 8192),
+        });
+      return;
+    }
+    const line = typeof event.line === "string" ? event.line : JSON.stringify(event);
+    this.#emit({ type: "log", step: "build", stream: "stdout", line: line.slice(0, 8192) });
+  }
+
+  /**
+   * The developer's seal on the built bundle (role publisher). The account service has checked
+   * that the device that signed it is the one that asks.
+   */
+  async seal(
+    entry: SignatureEntry,
+  ): Promise<{ ok: true; deploy: Deploy } | { ok: false; code: string; message: string }> {
+    const row = this.#row();
+    if (row === null || row.state !== "waiting-seal")
+      return { ok: false, code: "SF7005", message: "This deploy does not wait for a seal." };
+    const needs = JSON.parse(String(row.needs ?? "{}")) as {
+      seal?: { statement: string; expiresAt: string };
+    };
+    if (needs.seal === undefined || Date.parse(needs.seal.expiresAt) <= Date.now()) {
+      this.#fail("SF7005", "The bundle was not sealed in time.", "seal", "cancelled");
+      return { ok: false, code: "SF7005", message: "The bundle was not sealed in time." };
+    }
+    if (entry.role !== "publisher" || entry.dsseEnvelope.payload !== needs.seal.statement)
+      return { ok: false, code: "SF6003", message: "The seal is not of this bundle's statement." };
+    this.#set({ publisher: JSON.stringify(entry) });
+    this.#step("seal", "done");
+    await this.#install();
+    return { ok: true, deploy: this.view() };
+  }
+
+  /** The destructive migrations the developer accepts, by name. */
+  async confirm(
+    names: string[],
+  ): Promise<{ ok: true; deploy: Deploy } | { ok: false; code: string; message: string }> {
+    const row = this.#row();
+    if (row === null || row.state !== "waiting-confirmation")
+      return {
+        ok: false,
+        code: "SF7006",
+        message: "This deploy does not wait for a confirmation.",
+      };
+    const needs = JSON.parse(String(row.needs ?? "{}")) as {
+      confirm?: { migrations: { name: string }[] };
+    };
+    const wanted = (needs.confirm?.migrations ?? []).map((m) => m.name);
+    const missing = wanted.filter((name) => !names.includes(name));
+    if (missing.length > 0)
+      return {
+        ok: false,
+        code: "SF7006",
+        message: `Confirm every destructive migration: ${missing.join(", ")}.`,
+      };
+    this.#set({ confirmed: JSON.stringify(wanted) });
+    await this.#install();
+    return { ok: true, deploy: this.view() };
+  }
+
+  /** Stops a deploy that is not final. */
+  cancel(): Deploy {
+    const row = this.#row();
+    if (row !== null && !FINAL.has(String(row.state) as DeployState) && row.state !== "installing")
+      this.#fail("SF7010", "The deploy was cancelled.", undefined, "cancelled");
+    return this.view();
+  }
+
+  /** The sealed bundle, both seals in its signature.json, to the Org Host. */
+  async #install(): Promise<void> {
+    const row = this.#row();
+    if (row === null) return;
+    this.#step("check", "running");
+    const files = await this.build(this.#buildName()).files();
+    if (files === null) {
+      this.#fail("SF7009", "The sealed bundle is gone.", "check");
+      return;
+    }
+    const signature = JSON.parse(
+      new TextDecoder().decode(files[BUNDLE_SIGNATURE]),
+    ) as SignatureEnvelope;
+    const publisher = JSON.parse(String(row.publisher)) as SignatureEntry;
+    const envelope = {
+      format: SIGNATURE_FORMAT,
+      subject: signature.subject,
+      signatures: [publisher, ...(signature.signatures as (SignatureEntry | BuildSeal)[])],
+    };
+    files[BUNDLE_SIGNATURE] = new TextEncoder().encode(JSON.stringify(envelope));
+    const confirmed = JSON.parse(String(row.confirmed)) as string[];
+    const result = await this.orgHost(String(row.organization)).install(files, {
+      confirmed,
+    });
+    this.#installed(result);
+  }
+
+  #installed(result: InstallResult): void {
+    const row = this.#row();
+    if (row === null) return;
+    if (!result.ok) {
+      if (result.code === "SF7006") {
+        this.#step("check", "done");
+        this.#state("waiting-confirmation", {
+          confirm: {
+            migrations: result.details.map((name) => ({
+              name,
+              destructive: true,
+              effects: ["marked destructive by the app: rows or columns it removes are lost"],
+            })),
+          },
+        });
+        return;
+      }
+      this.#fail(result.code, [result.message, ...result.details].join(" "), "check");
+      return;
+    }
+    this.#step("check", "done");
+    if (result.version !== undefined) this.#set({ version: result.version });
+    if (result.outcome === "waiting-approval") {
+      const org = String(row.organization);
+      this.#state("waiting-approval", {
+        approval: {
+          added: result.added ?? [],
+          url: `${appOrigin("admin", org, String(row.domain))}/`,
+        },
+      });
+      return;
+    }
+    if (result.outcome === "skipped") {
+      this.#fail("SF7009", "An admin declined this version.", "install");
+      return;
+    }
+    this.#live(result.migrated ?? []);
+  }
+
+  #live(migrated: string[]): void {
+    this.#state("installing");
+    this.#step("migrate", migrated.length > 0 ? "done" : "skipped");
+    if (migrated.length > 0)
+      this.#emit({
+        type: "log",
+        step: "migrate",
+        stream: "stdout",
+        line: `migrated ${migrated.join(", ")}`,
+      });
+    this.#step("install", "done");
+    this.#state("live");
+  }
+
+  /** A version waiting for an admin: live once they approve, failed once they decline. */
+  async #approved(): Promise<void> {
+    const row = this.#row();
+    if (row === null || row.bundle === null) return;
+    const digest = (JSON.parse(String(row.bundle)) as { digest: string }).digest;
+    const state = await this.orgHost(String(row.organization)).installState(String(row.app));
+    if (state?.current?.digest === digest) this.#live([]);
+    else if (state?.pending?.release.digest !== digest)
+      this.#fail(
+        "SF7009",
+        "An admin declined this version, or a newer one replaced it.",
+        "install",
+      );
+  }
+
+  /** The events after the `after`-th. */
+  events(after = 0, limit = 1000): DeployEvent[] {
+    return this.ctx.storage.sql
+      .exec(
+        "SELECT body FROM deploy_event WHERE seq > ? ORDER BY seq LIMIT ?",
+        after,
+        Math.min(Math.max(limit, 1), 1000),
+      )
+      .toArray()
+      .map((r) => JSON.parse(String(r.body)) as DeployEvent);
+  }
+
+  /** The deploy as C7 gives it. */
+  view(): Deploy {
+    const row = this.#row();
+    if (row === null) throw new Error("There is no such deploy.");
+    const parse = <T>(v: unknown): T | undefined =>
+      v === null || v === undefined ? undefined : (JSON.parse(String(v)) as T);
+    const deploy: Deploy = {
+      id: String(row.id),
+      organization: String(row.organization),
+      app: String(row.app),
+      kind: String(row.kind) as Deploy["kind"],
+      state: String(row.state) as DeployState,
+      distribution: String(row.distribution) as Deploy["distribution"],
+      requestedBy: { identity: String(row.identity), via: "workstation" },
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+      missing: String(row.state) === "uploading" ? (parse<string[]>(row.missing) ?? []) : [],
+      steps: this.#steps(),
+      url: String(row.url),
+    };
+    if (row.version !== null) deploy.version = String(row.version);
+    const needs = parse<Deploy["needs"]>(row.needs);
+    if (needs !== undefined) deploy.needs = needs;
+    const bundle = parse<Deploy["bundle"]>(row.bundle);
+    if (bundle !== undefined) deploy.bundle = bundle;
+    const error = parse<Deploy["error"]>(row.error);
+    if (error !== undefined) deploy.error = error;
+    return deploy;
+  }
+}

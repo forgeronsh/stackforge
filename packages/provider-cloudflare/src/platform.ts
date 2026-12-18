@@ -11,6 +11,8 @@ import { AccountsObject, type AccountBindings } from "./accounts.ts";
 import { r2BackupStore, type BackupStore } from "./backup.ts";
 import { appCode, codeMode, type CodeBindings } from "./code.ts";
 import { ControlObject, type ControlBindings } from "./control.ts";
+import type { BuildObject } from "./builds.ts";
+import { DeployObject, r2BlobStore, type DeployOrgHost } from "./deploys.ts";
 import { frontDoor, type Door } from "./door.ts";
 import {
   AppHostObject as BaseAppHost,
@@ -22,6 +24,7 @@ import type { PlatformMail } from "./http.ts";
 import { OrgHostObject as BaseOrgHost } from "./org.ts";
 
 export { AccountsObject } from "./accounts.ts";
+export { DeployObject } from "./deploys.ts";
 export { ControlObject } from "./control.ts";
 export { DatabaseObject, HostCapability } from "./hosts.ts";
 
@@ -32,6 +35,14 @@ export interface PlatformBindings
   SF_ORG_HOST: DurableObjectNamespace<OrgHostObject>;
   SF_ACCOUNTS: DurableObjectNamespace<AccountsObject>;
   SF_CONTROL: DurableObjectNamespace<ControlObject>;
+  /** The deploys (C7), one object each, and the files they send, by digest. */
+  SF_DEPLOY?: DurableObjectNamespace<DeployObject>;
+  SF_BLOB_BUCKET?: R2Bucket;
+  /**
+   * The Builds service (P2-19), deployed apart with its containers and Seal Worker. Unbound, a
+   * deploy uploads and then stops at its build with SF7004.
+   */
+  SF_BUILD?: DurableObjectNamespace<BuildObject>;
   /** Installed versions' code by digest (`loader` mode). */
   SF_CODE_BUCKET?: R2Bucket;
   /** Sealed backups of the Organizations, kept 30 days. */
@@ -126,6 +137,22 @@ export function platformDoor(
       digest === null ? NOTHING_LIVE : appCode(env, codeStore, digest),
     capability: (props) => ctx.exports.HostCapability({ props }),
     mail: (org, message) => sendMail(env, org, message),
+    ...deploysOf(env),
+  };
+}
+
+/** The deploy API's reach, when the deploys are bound. */
+function deploysOf(env: PlatformBindings): Pick<Door, "deploys"> {
+  const ns = env.SF_DEPLOY;
+  if (ns === undefined) return {};
+  const blobs = env.SF_BLOB_BUCKET;
+  return {
+    deploys: {
+      deploy: (id) => ns.get(ns.idFromName(id)),
+      blobs: () => (blobs === undefined ? null : r2BlobStore(blobs)),
+      orgHost: (org) =>
+        env.SF_ORG_HOST.get(env.SF_ORG_HOST.idFromName(org)) as unknown as DeployOrgHost,
+    },
   };
 }
 

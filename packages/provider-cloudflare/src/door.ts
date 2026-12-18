@@ -48,6 +48,7 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
     return accountService(request, url, {
       accounts: door.accounts,
       ...(door.control ? { control: door.control } : {}),
+      ...(door.deploys ? { deploys: door.deploys } : {}),
       mail: door.mail,
     });
   }

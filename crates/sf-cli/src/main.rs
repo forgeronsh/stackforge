@@ -9,6 +9,7 @@ mod build;
 mod cli;
 mod codes;
 mod create;
+mod deploy;
 mod dev;
 mod failure;
 mod identity;
@@ -48,6 +49,9 @@ fn main() -> ExitCode {
         Command::Logout => identity::logout(&term),
         Command::Org(OrgCommand::Create(args)) => org::create(&term, &args),
         Command::Org(OrgCommand::List) => org::list(&term),
+        Command::Deploy(args) => deploy::run(&term, &args, cli.verbose),
+        Command::Rollback(args) => deploy::rollback(&term, &args),
+        Command::Status(args) => deploy::status(&term, &args),
         Command::Sandbox(args) => sandbox::run(&args),
     };
     let exit = match result {
