@@ -5,7 +5,7 @@ import { page } from "@stackforge/sdk";
 import { Link, navigate, useAction, useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";
 
-import { Empty, Loading, Shell, failure } from "../../../../shared/ui/shell.tsx";
+import { Empty, Loading, Shell, failure, Head } from "../../../../shared/ui/shell.tsx";
 import type { putTeam } from "../../actions/put-team.action.ts";
 import type { listTeams } from "../../queries/list-teams.query.ts";
 
@@ -62,6 +62,7 @@ function Teams() {
         </Button>
       }
     >
+      <Head title="Teams" sub="A team gets apps, with a role in each. A person gets teams." />
       <Loading error={teams.error} loading={teams.loading && !teams.data} />
       {teams.data && list.length === 0 ? (
         <Empty
@@ -70,15 +71,23 @@ function Teams() {
           description="Make a team, then give it roles in apps."
         />
       ) : null}
-      {list.map((team) => (
-        <Link key={team.id} to={`/teams/${team.id}`} className="ad-row">
-          <span className="ad-title">{team.name}</span>
-          {BUILT_IN.has(team.id) ? <Badge>Built in</Badge> : null}
-          <span className="ad-meta">
-            {team.people.length} {team.people.length === 1 ? "person" : "people"}
-          </span>
-        </Link>
-      ))}
+      {list.length > 0 ? (
+        <div className="fg-ws-cards">
+          {list.map((team) => (
+            <Link key={team.id} to={`/teams/${team.id}`} className="fg-slab">
+              <span className="fg-b-row">
+                <b>{team.name}</b>
+                <span className="fg-sp">
+                  {BUILT_IN.has(team.id) ? <Badge variant="outline">Built in</Badge> : null}
+                </span>
+              </span>
+              <span className="fg-faint">
+                {team.people.length} {team.people.length === 1 ? "person" : "people"}
+              </span>
+            </Link>
+          ))}
+        </div>
+      ) : null}
       {creating ? <NewTeam onClose={() => setCreating(false)} /> : null}
     </Shell>
   );

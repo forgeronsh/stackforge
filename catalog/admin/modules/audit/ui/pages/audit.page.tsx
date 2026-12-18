@@ -5,7 +5,7 @@ import { page } from "@stackforge/sdk";
 import { useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";
 
-import { Empty, Loading, Shell, when } from "../../../../shared/ui/shell.tsx";
+import { Empty, Head, Loading, Shell, when } from "../../../../shared/ui/shell.tsx";
 import type { listApps } from "../../../apps/index.ts";
 import type { listMembers } from "../../../people/index.ts";
 import type { searchAudit } from "../../queries/search-audit.query.ts";
@@ -49,7 +49,11 @@ function Audit() {
   };
   return (
     <Shell title="Audit log">
-      <div className="ad-filters">
+      <Head
+        title="Audit log"
+        sub="Who did what in every app: the sensitive actions, the permissions and the calls from assistants."
+      />
+      <div className="fg-ws-line">
         <SelectMenu
           label="Member"
           showLabel
@@ -98,14 +102,14 @@ function Audit() {
             {
               key: "at",
               header: "When",
-              render: (e) => <span className="ad-cell-dim">{when(e.at)}</span>,
+              render: (e) => <span className="fg-faint">{when(e.at)}</span>,
             },
             {
               key: "actor",
               header: "Who",
               render: (e) =>
                 e.actor.id === null ? (
-                  <span className="ad-cell-dim">{e.actor.kind}</span>
+                  <span className="fg-faint">{e.actor.kind}</span>
                 ) : (
                   (names.get(e.actor.id) ?? e.actor.id)
                 ),
@@ -116,8 +120,8 @@ function Audit() {
               header: "What",
               render: (e) => (
                 <span>
-                  <span className="ad-mono">{e.op}</span>{" "}
-                  {e.resource ? <span className="ad-cell-dim">{e.resource}</span> : null}
+                  <span className="fg-mono">{e.op}</span>{" "}
+                  {e.resource ? <span className="fg-faint">{e.resource}</span> : null}
                 </span>
               ),
             },
@@ -139,7 +143,7 @@ function Audit() {
         />
       ) : null}
       {events.data?.more ? (
-        <div className="ad-pad">
+        <div className="fg-ws-line">
           <Button size="sm" onClick={() => setBefore(rows.at(-1)?.at)}>
             Older events
           </Button>

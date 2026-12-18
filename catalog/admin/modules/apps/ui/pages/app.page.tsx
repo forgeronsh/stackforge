@@ -2,6 +2,7 @@
 // it asks for beyond the live one, approve or decline it; the kept ones, roll back to one.
 import {
   Alert,
+  AppMark,
   Badge,
   Button,
   Card,
@@ -18,7 +19,7 @@ import { page } from "@stackforge/sdk";
 import { useAction, useParams, useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";
 
-import { Empty, Loading, Shell, failure, when } from "../../../../shared/ui/shell.tsx";
+import { Empty, Loading, Shell, failure, when, Crumbs } from "../../../../shared/ui/shell.tsx";
 import type { listTeams } from "../../../people/index.ts";
 import type { approveVersion } from "../../actions/approve-version.action.ts";
 import type { declineVersion } from "../../actions/decline-version.action.ts";
@@ -41,16 +42,16 @@ function Access(props: { app: AppView }) {
   const names = new Map((teams.data?.teams ?? []).map((t) => [t.id, t.name]));
   const subjects = ["everyone", ...[...names.keys()].map((id) => `team:${id}`)];
   return (
-    <div className="ad-stack">
+    <div className="fg-ws-stack">
       {error ? <Alert tone="danger">{error}</Alert> : null}
-      <p className="ad-cell-dim">
+      <p className="fg-faint">
         {props.app.name} declares {props.app.profiles.length} roles. A person gets every level of
         each of their teams' roles.
       </p>
       {subjects.map((subject) => {
         const grant = grantOf(props.app.access, subject);
         return (
-          <div key={subject} className="ad-inline" style={{ justifyContent: "space-between" }}>
+          <div key={subject} className="fg-ws-line" style={{ justifyContent: "space-between" }}>
             <span>{subjectLabel(subject, names)}</span>
             <SelectMenu
               label={`Role of ${subjectLabel(subject, names)}`}
@@ -99,7 +100,7 @@ function Versions(props: { app: AppView }) {
   const data = versions.data;
   const waiting = data?.waiting ?? null;
   return (
-    <div className="ad-stack">
+    <div className="fg-ws-stack">
       <Loading error={versions.error} loading={versions.loading && !data} />
       {error ? <Alert tone="danger">{error}</Alert> : null}
       {waiting ? (
@@ -111,7 +112,7 @@ function Versions(props: { app: AppView }) {
               serving.
             </CardDescription>
             <CardAction>
-              <div className="ad-inline">
+              <div className="fg-ws-line">
                 <Button
                   size="sm"
                   variant="ghost"
@@ -132,14 +133,14 @@ function Versions(props: { app: AppView }) {
             </CardAction>
           </CardHeader>
           <CardContent>
-            <ul className="ad-diff" aria-label="What it asks for">
+            <ul className="fg-ws-stack fg-ws-list" aria-label="What it asks for">
               {waiting.permissions.map((p) => (
-                <li key={p.permission}>
+                <li key={p.permission} className="fg-ws-line">
                   <Badge tone={CHANGE[p.change].tone} dot>
                     {CHANGE[p.change].label}
                   </Badge>
-                  <span className="ad-mono">{p.permission}</span>
-                  {p.level ? <span className="ad-cell-dim">{p.level}</span> : null}
+                  <span className="fg-mono">{p.permission}</span>
+                  {p.level ? <span className="fg-faint">{p.level}</span> : null}
                   {p.why ? <span>{p.why}</span> : null}
                 </li>
               ))}
@@ -147,7 +148,7 @@ function Versions(props: { app: AppView }) {
             {waiting.added
               .filter((line) => line.startsWith("SF"))
               .map((line) => (
-                <p key={line} className="ad-cell-dim">
+                <p key={line} className="fg-faint">
                   {line}
                 </p>
               ))}
@@ -162,7 +163,7 @@ function Versions(props: { app: AppView }) {
             ...data.kept.map((v) => ({ ...v, live: false })),
           ]}
           rowKey={(v) => v.digest}
-          empty={<span className="ad-cell-dim">No version installed yet.</span>}
+          empty={<span className="fg-faint">No version installed yet.</span>}
           columns={[
             { key: "version", header: "Version", mono: true },
             {
@@ -180,7 +181,7 @@ function Versions(props: { app: AppView }) {
             {
               key: "received_at",
               header: "Received",
-              render: (v) => <span className="ad-cell-dim">{when(v.received_at)}</span>,
+              render: (v) => <span className="fg-faint">{when(v.received_at)}</span>,
             },
             { key: "distribution", header: "Seal", render: (v) => v.distribution },
             {
@@ -214,7 +215,20 @@ function App() {
   const [tab, setTab] = useState("access");
   const app = apps.data?.find((a) => a.id === id);
   return (
-    <Shell title={app?.name ?? id}>
+    <Shell title={<Crumbs parts={[["Apps", "/apps"], [app?.name ?? id]]} />}>
+      {app ? (
+        <div className="fg-ws-head">
+          <div className="fg-b-row">
+            <AppMark app={{ name: app.name }} size={36} system={app.app_id === "forgeron.admin"} />
+            <div className="fg-b-col">
+              <h2 className="fg-b-h2">{app.name}</h2>
+              <p className="fg-faint fg-mono">
+                {app.app_id} · {app.version}
+              </p>
+            </div>
+          </div>
+        </div>
+      ) : null}
       <Loading error={apps.error} loading={apps.loading && !apps.data} />
       {apps.data && !app ? (
         <Empty scene="lost" title="No such app" description={`No app ${id} on this server.`} />

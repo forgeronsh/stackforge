@@ -10,11 +10,21 @@
  * is a plain link, the runtime's handshake signing the person in there without a form. Where
  * the front has no members (`stackforge dev`), the request fails and no bar is drawn.
  *
+ * An app that draws its own frame with the switcher and the person's menu in it reads the data
+ * with {@link useLauncher}, and the bar steps aside.
+ *
  * Its look follows the Trame variables of @forgeron/ui when the app loads them, with the same
  * values as fallbacks, so it needs no stylesheet of its own.
  */
 
-import { createElement, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createElement,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 
 /** One app of the launcher. */
 export interface LauncherApp {
@@ -65,6 +75,49 @@ export async function loadLauncher(fetcher: typeof fetch = fetch): Promise<Launc
   } catch {
     return null;
   }
+}
+
+/** One read of the bar's data per page load, shared by the bar and the app's own frame. */
+let once: Promise<Launcher | null> | null = null;
+function launcherOnce(): Promise<Launcher | null> {
+  once ??= loadLauncher();
+  return once;
+}
+
+/*
+ * An app that draws the launcher in its own frame (the workspace shell of @forgeron/ui) says so by
+ * reading the data with {@link useLauncher}: while one of its components does, the bar steps aside.
+ */
+let framing = 0;
+const framingListeners = new Set<() => void>();
+function setFraming(delta: number): void {
+  framing += delta;
+  for (const listener of framingListeners) listener();
+}
+function subscribeFraming(listener: () => void): () => void {
+  framingListeners.add(listener);
+  return () => framingListeners.delete(listener);
+}
+
+/**
+ * The launcher's data for an app that draws its own frame: `undefined` while it comes, `null`
+ * without members (development) or signed out. The shared bar is not drawn while a component
+ * reads it, so the app's switcher and account menu are the only ones.
+ */
+export function useLauncher(): Launcher | null | undefined {
+  const [launcher, setLauncher] = useState<Launcher | null | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    setFraming(1);
+    void launcherOnce().then((data) => {
+      if (live) setLauncher(data);
+    });
+    return () => {
+      live = false;
+      setFraming(-1);
+    };
+  }, []);
+  return launcher;
 }
 
 /** Up to two letters for a name: "Ada Lovelace" → "AL", "notes" → "N". */
@@ -313,14 +366,19 @@ export function ShellBar(props: { launcher: Launcher }): ReactNode {
 /** The bar: reads its data once, and draws nothing where there is none. */
 export function Shell(): ReactNode {
   const [launcher, setLauncher] = useState<Launcher | null>(null);
+  const framed = useSyncExternalStore(
+    subscribeFraming,
+    () => framing > 0,
+    () => false,
+  );
   useEffect(() => {
     let live = true;
-    void loadLauncher().then((data) => {
+    void launcherOnce().then((data) => {
       if (live) setLauncher(data);
     });
     return () => {
       live = false;
     };
   }, []);
-  return launcher ? createElement(ShellBar, { launcher }) : null;
+  return launcher && !framed ? createElement(ShellBar, { launcher }) : null;
 }

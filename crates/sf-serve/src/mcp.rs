@@ -212,7 +212,7 @@ impl McpSite {
             StatusCode::OK,
             &format!("{name}'s apps for Claude"),
             &format!(
-                "<p>This is the MCP address of {}: <code>{}</code></p><p>Add it to Claude (Settings, Connectors, Add custom connector), or in a terminal:</p><pre>claude mcp add --transport http {} {}</pre><p>You sign in with your work account; Claude then sees and does what you can in your apps.</p>",
+                "<p class=\"fg-muted\">This is the MCP address of {}: <code class=\"fg-mono\">{}</code></p><p class=\"fg-muted\">Add it to Claude (Settings, Connectors, Add custom connector), or in a terminal:</p><pre class=\"fg-mono\">claude mcp add --transport http {} {}</pre><p class=\"fg-auth-hint\">You sign in with your work account; Claude then sees and does what you can in your apps.</p>",
                 escape(name),
                 escape(&url),
                 escape(&label),
@@ -463,7 +463,7 @@ impl McpSite {
             StatusCode::OK,
             &format!("Connect {}", client.name),
             &format!(
-                "<p><strong>{}</strong>{from} asks to use your apps of {}, as you: it will see and do what you can, nothing more.</p>{list}<p>You can end this connection at any time.</p><form method=\"post\" action=\"/authorize\">{hidden}<input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><button name=\"decision\" value=\"allow\">Allow</button> <button name=\"decision\" value=\"deny\">Cancel</button></form>",
+                "<p><strong>{}</strong>{from} asks to use your apps of {}, as you: it will see and do what you can, nothing more.</p>{list}<p>You can end this connection at any time.</p><form method=\"post\" action=\"/authorize\">{hidden}<input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><button class=\"fg-btn fg-btn-primary fg-btn-lg\" name=\"decision\" value=\"allow\">Allow</button><button class=\"fg-btn fg-btn-ghost fg-btn-lg\" name=\"decision\" value=\"deny\">Cancel</button></form>",
                 escape(&client.name),
                 escape(self.org.org_name()),
             ),

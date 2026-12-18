@@ -1,19 +1,11 @@
 // Projects: each with its status, health, target date and how far its issues are; one opens on
 // its issues.
-import {
-  Badge,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  EmptyState,
-  ProgressRing,
-} from "@forgeron/ui";
+import { Badge, ProgressRing } from "@forgeron/ui";
 import { page } from "@stackforge/sdk";
 import { Link, useLocation, useQuery } from "@stackforge/sdk/pages";
 
 import { IssueGroups } from "../../../../shared/ui/issues.tsx";
-import { Loading, Shell } from "../../../../shared/ui/shell.tsx";
+import { Empty, Loading, Shell } from "../../../../shared/ui/shell.tsx";
 import type { listProjects } from "../../../planning/index.ts";
 import type { listIssues } from "../../queries/list-issues.query.ts";
 import type { projectProgress } from "../../queries/project-progress.query.ts";
@@ -41,54 +33,51 @@ function Projects() {
       title={
         chosen ? (
           <>
-            <Link to="/projects">Projects</Link> / {chosen.name}
+            <Link to="/projects">Projects</Link>
+            <span className="fg-faint">/</span>
+            <b>{chosen.name}</b>
           </>
         ) : (
-          "Projects"
+          <b>Projects</b>
         )
       }
+      flush={Boolean(chosen)}
     >
       <Loading error={projects.error} loading={projects.loading && !projects.data} />
       {chosen ? (
         issues.data ? (
-          <IssueGroups issues={issues.data} />
+          <div className="fg-list">
+            <IssueGroups issues={issues.data} />
+          </div>
         ) : null
       ) : (
         <>
           {projects.data?.length === 0 ? (
-            <div className="tk-pad">
-              <EmptyState
-                variant="hatch"
-                title="No projects yet"
-                description="A project gathers issues of one or more teams toward a date."
-              />
-            </div>
+            <Empty
+              scene="parts"
+              title="No projects yet"
+              description="A project gathers issues of one or more teams toward a date."
+            />
           ) : null}
-          <div className="tk-cards">
+          <div className="fg-ws-cards">
             {(projects.data ?? []).map((project) => (
-              <Link key={project.id} to={`/projects?project=${project.id}`} className="tk-plain">
-                <Card size="sm">
-                  <CardHeader>
-                    <CardTitle>
-                      <Progress projectId={project.id} name={project.name} /> {project.name}
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="tk-meta">
-                      <Badge>{project.status}</Badge>
-                      {project.health ? (
-                        <Badge
-                          tone={HEALTH[project.health as keyof typeof HEALTH] ?? "neutral"}
-                          dot
-                        >
-                          {project.health}
-                        </Badge>
-                      ) : null}
-                      {project.targetDate ? <span>Target {project.targetDate}</span> : null}
-                    </div>
-                    {project.summary ? <p className="tk-desc">{project.summary}</p> : null}
-                  </CardContent>
-                </Card>
+              <Link key={project.id} to={`/projects?project=${project.id}`} className="fg-slab">
+                <span className="fg-b-row">
+                  <Progress projectId={project.id} name={project.name} />
+                  <b>{project.name}</b>
+                </span>
+                <div className="fg-ws-line">
+                  <Badge variant="outline">{project.status}</Badge>
+                  {project.health ? (
+                    <Badge tone={HEALTH[project.health as keyof typeof HEALTH] ?? "neutral"} dot>
+                      {project.health}
+                    </Badge>
+                  ) : null}
+                  {project.targetDate ? (
+                    <span className="fg-faint">Target {project.targetDate}</span>
+                  ) : null}
+                </div>
+                {project.summary ? <p className="fg-muted">{project.summary}</p> : null}
               </Link>
             ))}
           </div>

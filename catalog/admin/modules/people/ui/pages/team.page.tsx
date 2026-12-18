@@ -5,7 +5,7 @@ import { page } from "@stackforge/sdk";
 import { Link, useAction, useParams, useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";
 
-import { Loading, Shell, failure } from "../../../../shared/ui/shell.tsx";
+import { Loading, Shell, failure, Crumbs, Head } from "../../../../shared/ui/shell.tsx";
 import type { setTeamMember } from "../../actions/set-team-member.action.ts";
 import type { listMembers } from "../../queries/list-members.query.ts";
 import type { listTeams } from "../../queries/list-teams.query.ts";
@@ -23,21 +23,24 @@ function Team() {
   const others = people.filter((p) => !team?.people.includes(p.id) && !p.disabled);
   const report = (e: unknown) => setError(failure(e));
   return (
-    <Shell title={team?.name ?? id}>
+    <Shell title={<Crumbs parts={[["Teams", "/teams"], [team?.name ?? id]]} />}>
+      <Head
+        title={team?.name ?? id}
+        sub="The people of this team. Its roles in apps are set on each app."
+      />
       <Loading error={teams.error} loading={teams.loading && !teams.data} />
-      {error ? <p className="ad-error">{error}</p> : null}
-      <div className="ad-stack">
+      {error ? <p className="fg-ws-error">{error}</p> : null}
+      <div className="fg-ws-stack">
         <Card>
           <CardHeader>
             <CardTitle>People</CardTitle>
           </CardHeader>
           <CardContent>
-            {inTeam.length === 0 ? <p className="ad-cell-dim">Nobody yet.</p> : null}
+            {inTeam.length === 0 ? <p className="fg-faint">Nobody yet.</p> : null}
             {inTeam.map((p) => (
-              <div key={p.id} className="ad-inline" style={{ justifyContent: "space-between" }}>
+              <div key={p.id} className="fg-ws-line" style={{ justifyContent: "space-between" }}>
                 <span>
-                  {p.name ?? p.email}{" "}
-                  {p.name ? <span className="ad-cell-dim">{p.email}</span> : null}
+                  {p.name ?? p.email} {p.name ? <span className="fg-faint">{p.email}</span> : null}
                 </span>
                 <Button
                   size="sm"
@@ -51,7 +54,7 @@ function Team() {
                 </Button>
               </div>
             ))}
-            <div className="ad-inline" style={{ marginTop: 12 }}>
+            <div className="fg-ws-line" style={{ marginTop: 12 }}>
               <SelectMenu
                 label="Add a person"
                 placeholder="Add a person"
@@ -75,7 +78,7 @@ function Team() {
             </div>
           </CardContent>
         </Card>
-        <p className="ad-cell-dim">
+        <p className="fg-faint">
           Give this team a role in an app from <Link to="/apps">Apps</Link>, on the app's Access
           tab.
         </p>
