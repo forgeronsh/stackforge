@@ -81,7 +81,7 @@ const at = (url: string, init: RequestInit & { cookie?: string } = {}) =>
     },
   });
 
-const APP = "https://hello.acme.forgeron.test";
+const APP = "https://hello-acme.forgeron.test";
 
 /** Signs Eve (admin) into hello by the handshake; the app's cookie. */
 async function signedIn(): Promise<string> {
@@ -91,7 +91,7 @@ async function signedIn(): Promise<string> {
   })) as string;
   await org("addToTeam", eve, "admin");
   const { token } = (await org("startSession", eve, "passkey")) as { token: string };
-  const handed = await at("https://sign-in.acme.forgeron.test/?app=hello", {
+  const handed = await at("https://acme.forgeron.test/?app=hello", {
     cookie: `__Host-sf_org=${token}`,
   });
   const traded = await at(handed.headers.get("location") ?? "");

@@ -1,5 +1,5 @@
 /**
- * The sign-in address of an Organization (`sign-in.<org>.<domain>`, C10): it proves who a person
+ * The sign-in address of an Organization (`<org>.<domain>`, C10): it proves who a person
  * is (a passkey, or a code by mail), keeps the Organization session in its own cookie, and hands
  * each app a one-time code for its own session (the handshake). Paths are the Rust runtime's:
  * `/`, `POST /code`, `POST /verify`, `POST /sign-out`, `/signed-out`, and the passkey calls.
@@ -7,8 +7,8 @@
  * A passkey belongs to this address alone (its relying party id is the sign-in host), so an
  * app's page, which runs code the Organization did not write, can never use one.
  */
+import { NAME, appOrigin } from "./address.ts";
 import {
-  LABEL,
   NO_STORE,
   ORG_COOKIE,
   cookie,
@@ -53,7 +53,7 @@ const orgCookie = (token: string, expires: number) =>
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
 function continueOf(app: unknown, back: unknown): Continue {
-  const slug = typeof app === "string" && LABEL.test(app) ? app : null;
+  const slug = typeof app === "string" && NAME.test(app) ? app : null;
   return { app: slug, return: safeReturn(typeof back === "string" ? back : null) };
 }
 
@@ -90,13 +90,18 @@ export async function signIn(
     const go = continueOf(url.searchParams.get("app"), url.searchParams.get("return"));
     const who = token === undefined ? null : await host.whoIs(token);
     if (who === null) return html(signInPage(org, go, nonce), nonce);
-    if (go.app === null) return html(signedInPage(who, nonce), nonce);
+    if (go.app === null) {
+      // Signed in, nowhere asked for: the Organization's hub, where it has one.
+      if ((await host.appAt("hub")) !== null)
+        return redirect(`${appOrigin("hub", org, door.domain)}/`, NO_STORE);
+      return html(signedInPage(who, nonce), nonce);
+    }
     // The handshake's first half: the Organization session gives a code for one app.
     const installed = await host.appAt(go.app);
     if (!installed) return json(404, "NOT_FOUND", "No such app in this Organization.");
     const handed = await host.handoff(token ?? "", installed.app);
     if (!handed.ok) return html(signInPage(org, go, nonce), nonce);
-    const back = new URL(`https://${go.app}.${org}.${door.domain}/_sf/session`);
+    const back = new URL(`${appOrigin(go.app, org, door.domain)}/_sf/session`);
     back.searchParams.set("code", handed.code);
     back.searchParams.set("return", go.return);
     return redirect(back.toString(), NO_STORE);

@@ -68,7 +68,7 @@ afterAll(async () => {
   await worker?.dispose();
 });
 
-const ACCOUNT = "https://account.forgeron.test";
+const ACCOUNT = "https://console.forgeron.test";
 
 const at = (path: string, init: RequestInit & { cookie?: string } = {}) =>
   worker.fetch("/", {
@@ -135,7 +135,7 @@ async function signUp(handle: string, name: string): Promise<string> {
     challenge: string;
     rpId: string;
   };
-  expect(options.rpId).toBe("account.forgeron.test");
+  expect(options.rpId).toBe("console.forgeron.test");
   const made = await create("ES256", {
     origin: ACCOUNT,
     rpId: options.rpId,

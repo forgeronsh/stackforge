@@ -14,8 +14,10 @@ use crate::cli::LoginArgs;
 use crate::codes;
 use crate::failure::Failure;
 
-/// The account address of Forgeron Cloud. Not built in until the service's domain is decided.
+/// Another address for Forgeron Cloud's console (a test deployment).
 const ACCOUNT_URL: &str = "STACKFORGE_ACCOUNT_URL";
+/// Where Forgeron Cloud's console answers.
+const DEFAULT_ACCOUNT_URL: &str = "https://console.forgeron.sh";
 
 fn home() -> Result<PathBuf, Failure> {
     let var = |name: &str| {
@@ -36,16 +38,11 @@ fn home() -> Result<PathBuf, Failure> {
 }
 
 pub(crate) fn settings() -> Result<(Settings, Client), Failure> {
+    // Forgeron Cloud's console, unless another address is set (a test deployment).
     let account_url = std::env::var(ACCOUNT_URL)
         .ok()
         .filter(|v| !v.is_empty())
-        .ok_or_else(|| {
-            Failure::new(
-                Finding::error(codes::NO_CLOUD_ADDRESS, "No Forgeron Cloud address is set.").help(
-                    format!("set {ACCOUNT_URL} to your account address (https://…)"),
-                ),
-            )
-        })?;
+        .unwrap_or_else(|| DEFAULT_ACCOUNT_URL.to_owned());
     let client = Client::new(&account_url).map_err(failure)?;
     let home = home()?;
     let store = KeyStore::default_for(&home);

@@ -1,7 +1,8 @@
 /**
- * The deployed platform worker (src/platform.ts) for the tests, with two stand-ins workerd has no
- * binding for: the code bucket is a Durable Object's storage, and a request that says
- * `x-test-mode: namespace` gets a dispatch namespace whose scripts are the same kept code. The
+ * The deployed platform worker (src/platform.ts) for the tests, with three stand-ins workerd has
+ * no binding for: the code bucket is a Durable Object's storage, Email Service keeps what it is
+ * given, and a request that says `x-test-mode: namespace` gets a dispatch namespace whose scripts
+ * are the same kept code. The
  * hosts and the door are the platform's own.
  */
 import { DurableObject } from "cloudflare:workers";
@@ -59,6 +60,14 @@ export class OrgHostObject extends PlatformOrgHost {
 
 /** The scripts the stand-in namespace was asked for, in order (`/__test/scripts`). */
 const scripts: string[] = [];
+/** The mails the platform sent through Email Service (`/__test/sent`). */
+const sent: unknown[] = [];
+const email = {
+  async send(message: unknown) {
+    sent.push(message);
+    return { messageId: `m${sent.length}` };
+  },
+} as unknown as SendEmail;
 
 type Context = ExecutionContext & {
   exports: { HostCapability(o: { props: CapabilityProps }): unknown };
@@ -69,6 +78,7 @@ export default {
     const url = new URL(request.url);
     const org = (handle: string) => env.SF_ORG_HOST.get(env.SF_ORG_HOST.idFromName(handle));
     if (url.pathname === "/__test/scripts") return Response.json(scripts.splice(0));
+    if (url.pathname === "/__test/sent") return Response.json(sent.splice(0));
     if (url.pathname === "/__test/kept") return Response.json(await storeOf(env).list("code/"));
     if (url.pathname === "/__test/install") {
       const { files } = (await request.json()) as { files: Record<string, string> };
@@ -89,7 +99,7 @@ export default {
       return Response.json({ result: (await target[method]?.(...args)) ?? null });
     }
 
-    let platform: Env = env;
+    let platform: Env = { ...env, SF_EMAIL: email };
     const loader = env.SF_LOADER;
     if (request.headers.get("x-test-mode") === "namespace" && loader !== undefined) {
       // A dispatch namespace whose script `sf-<digest>` is the kept code of that digest.
@@ -100,7 +110,7 @@ export default {
         keptBy.set(scriptName(digest), digest);
       }
       platform = {
-        ...env,
+        ...platform,
         SF_APP_CODE: "namespace",
         SF_APP_NAMESPACE: {
           get(script, args) {

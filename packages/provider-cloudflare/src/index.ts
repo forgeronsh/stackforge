@@ -1,5 +1,6 @@
 /** Forgeron Cloud's side of host-api/1 on Cloudflare: the hosts on Durable Objects, the dispatch. */
 export { dispatch, type Dispatch } from "./dispatch.ts";
+export { CONSOLE, NAME, addressOf, appOrigin, orgOrigin, type Address } from "./address.ts";
 export {
   appCode,
   codeMode,

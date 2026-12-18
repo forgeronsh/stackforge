@@ -1,5 +1,5 @@
 /**
- * The pages of the sign-in address (`sign-in.<org>.<domain>`): an address, a code by mail, a
+ * The pages of the sign-in address (`<org>.<domain>`): an address, a code by mail, a
  * passkey. Plain HTML that works without script, except the passkey, which needs WebAuthn. Every
  * page is served with a strict Content Security Policy: its one script and style carry a nonce.
  */

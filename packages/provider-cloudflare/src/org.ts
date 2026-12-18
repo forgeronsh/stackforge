@@ -31,6 +31,7 @@ import {
   sealBackup,
   type BackupStore,
 } from "./backup.ts";
+import { NAME } from "./address.ts";
 import { keepCode } from "./code.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
 import type { AppData, AppHostObject, HostBindings, RestorePoint } from "./hosts.ts";
@@ -549,9 +550,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
    * written.
    */
   installApp(app: string, access: unknown, address?: string | null): void {
-    // Its address in the Organization: by default the app's name, `crm` for `moreau.crm`.
-    const slug = address ?? app.slice(app.indexOf(".") + 1);
-    if (!/^[a-z][a-z0-9-]{0,38}$/.test(slug)) throw new Error(`\`${slug}\` is not an address.`);
+    // Its address in the Organization: by default the app's name, `crm` for `moreau.crm`, with
+    // no hyphen (`my-crm` is `mycrm`): the hyphen of an address separates app and Organization.
+    const slug = address ?? app.slice(app.indexOf(".") + 1).replaceAll("-", "");
+    if (!NAME.test(slug)) throw new Error(`\`${slug}\` is not an address.`);
     this.ctx.storage.sql.exec(
       "INSERT OR REPLACE INTO sf_app (app, access, slug) VALUES (?, ?, ?)",
       app,
@@ -563,7 +565,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       if (grant) this.setGrant(app, subject, grant);
   }
 
-  /** The app at an address of the Organization (`<slug>.<org>.<domain>`). */
+  /** The app at an address of the Organization (`<slug>-<org>.<domain>`). */
   appAt(slug: string): InstalledApp | null {
     const row = this.#rows(
       `SELECT a.app, a.slug, c.digest FROM sf_app a LEFT JOIN sf_app_code c ON c.app = a.app

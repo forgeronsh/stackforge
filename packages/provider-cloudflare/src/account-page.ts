@@ -1,5 +1,5 @@
 /**
- * The pages of `account.<domain>`: create a developer account or sign in with a passkey, then
+ * The pages of `console.<domain>`: create a developer account or sign in with a passkey, then
  * approve the device of a `stackforge login`. Same page frame and policy as the sign-in.
  */
 import { escape, page, type Rendered } from "./sign-in-page.ts";

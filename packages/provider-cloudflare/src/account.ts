@@ -1,8 +1,9 @@
 /**
- * `account.<domain>`: the developer account of Forgeron Cloud (P2-17). Pages for a person in a
+ * `console.<domain>`: the developer account of Forgeron Cloud (P2-17). Pages for a person in a
  * browser (passkey, devices), and the JSON calls of `stackforge login`, `whoami` and `logout`
  * under `/v1/`, which carry no cookie: the device proves itself by its key.
  */
+import { CONSOLE, appOrigin, orgOrigin } from "./address.ts";
 import type { AssertionResponse, RegistrationResponse } from "./passkey.ts";
 import type { AccountsObject } from "./accounts.ts";
 import type { ControlObject } from "./control.ts";
@@ -15,7 +16,6 @@ import {
 } from "./account-page.ts";
 import {
   NO_STORE,
-  SIGN_IN,
   cookie,
   html,
   json,
@@ -25,7 +25,6 @@ import {
   type PlatformMail,
 } from "./http.ts";
 
-export const ACCOUNT = "account";
 /** The browser session of the account address. */
 const ACCOUNT_COOKIE = "__Host-sf_account";
 
@@ -81,8 +80,8 @@ async function organizations(
       });
       if (!created.ok) return answer(created);
       const { handle } = created.organization;
-      const domain = url.hostname.slice(`${ACCOUNT}.`.length);
-      const link = `https://${SIGN_IN}.${handle}.${domain}/invite?token=${created.invitation.token}`;
+      const domain = url.hostname.slice(`${CONSOLE}.`.length);
+      const link = `${orgOrigin(handle, domain)}/invite?token=${created.invitation.token}`;
       await door.mail?.(handle, {
         to: created.invitation.email,
         subject: `You are invited to ${created.organization.name}`,
@@ -91,7 +90,7 @@ async function organizations(
       return answer({
         ok: true,
         organization: created.organization,
-        hub: `https://hub.${handle}.${domain}/`,
+        hub: `${appOrigin("hub", handle, domain)}/`,
         invited: created.invitation.email,
       });
     }
