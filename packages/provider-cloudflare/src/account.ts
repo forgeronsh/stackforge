@@ -1,20 +1,36 @@
 /**
- * `console.<domain>`: the developer account of Forgeron Cloud (P2-17). Pages for a person in a
- * browser (passkey, devices), and the JSON calls of `stackforge login`, `whoami` and `logout`
- * under `/v1/`, which carry no cookie: the device proves itself by its key.
+ * `console.<domain>`: the developer account of Forgeron Cloud (P2-17) and its console. A person
+ * does everything in the browser: creates an account (username, full name, mail address proven
+ * by a code, a passkey), creates an Organization and joins it as its admin, sees its apps and
+ * invites and manages its members. The JSON calls of `stackforge login`, `whoami`, `logout` and
+ * `org` live under `/v1/` and carry no cookie: the device proves itself by its key.
  */
-import { CONSOLE, appOrigin, orgOrigin } from "./address.ts";
+import { ADMIN_TEAM } from "@stackforge/host-core";
+
+import { CONSOLE, NAME, appOrigin, orgOrigin } from "./address.ts";
 import type { AssertionResponse, RegistrationResponse } from "./passkey.ts";
-import type { AccountsObject } from "./accounts.ts";
-import type { ControlObject } from "./control.ts";
+import type { AccountView, AccountsObject } from "./accounts.ts";
+import { EMAIL_CODE } from "./accounts.ts";
+import type { ControlObject, CreateRefusal } from "./control.ts";
 import { deployApi, type DeployDoor } from "./deploy-api.ts";
+import type { OrgHostObject } from "./org.ts";
 import {
-  accountPage,
   deviceCodePage,
   deviceConfirmPage,
   deviceDonePage,
+  newOrganizationPage,
+  signUpPage,
+  verifyEmailPage,
   welcomePage,
 } from "./account-page.ts";
+import {
+  accountPage,
+  organizationPage,
+  overviewPage,
+  unknownOrganizationPage,
+  type ConsoleOrganization,
+  type OrganizationView,
+} from "./console-page.ts";
 import {
   NO_STORE,
   cookie,
@@ -33,6 +49,8 @@ export interface AccountDoor {
   accounts(): DurableObjectStub<AccountsObject>;
   /** The control plane, where Organizations are created: absent, `/v1/organizations/*` is 404. */
   control?(): DurableObjectStub<ControlObject>;
+  /** An Organization's host, for the console's pages of the Organizations an account owns. */
+  orgHost?(org: string): DurableObjectStub<OrgHostObject>;
   /** Sends a mail of the platform for an Organization (its first admin's invitation). */
   mail?(org: string, message: PlatformMail): Promise<void>;
   /** The deploys (C7): absent, `/v1/orgs/*`, `/v1/blobs/*` and `/v1/deploys/*` are 404. */
@@ -52,7 +70,7 @@ const hex = (bytes: ArrayBuffer) =>
   Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
 
 /** The Organizations of the signed-in developer: create, list, delete. */
-async function organizations(
+async function organizationsApi(
   request: Request,
   url: URL,
   door: AccountDoor,
@@ -146,7 +164,7 @@ export async function accountService(
       return deployApi(request, url, accounts, control, door.deploys);
     if (request.method !== "POST") return json(405, "METHOD_NOT_ALLOWED", "POST only.");
     if (path.startsWith("/v1/organizations/") && control !== undefined)
-      return organizations(request, url, door, control);
+      return organizationsApi(request, url, door, control);
     const body = await readJson(request);
     switch (path) {
       case "/v1/device/code": {
@@ -178,11 +196,22 @@ export async function accountService(
   const token = cookie(request, ACCOUNT_COOKIE);
   const who = token === undefined ? null : await accounts.whoIs(token);
   const party = { origin: url.origin, rpId: url.hostname };
+  const domain = url.hostname.slice(`${CONSOLE}.`.length);
+  const control = door.control?.();
+  const owned = async (account: string): Promise<ConsoleOrganization[]> =>
+    control === undefined
+      ? []
+      : (await control.organizations(account)).map(({ handle, name }) => ({ handle, name }));
 
   if (request.method === "GET" || request.method === "HEAD") {
     if (path === "/") {
       if (who === null) return html(welcomePage(nonce, "/"), nonce);
-      return html(accountPage(who, nonce), nonce);
+      if (!who.emailVerified) return html(verifyEmailPage(who, nonce), nonce);
+      return html(overviewPage(who, await owned(who.id), domain, nonce), nonce);
+    }
+    if (path === "/sign-up") {
+      if (who !== null) return redirect("/", NO_STORE);
+      return html(signUpPage(nonce), nonce);
     }
     if (path === "/device") {
       const typed = url.searchParams.get("code") ?? "";
@@ -194,6 +223,28 @@ export async function accountService(
         );
       return html(deviceCodePage(nonce, typed), nonce);
     }
+    // Every other page is the console's: signed in, with a proven address.
+    if (who === null || !who.emailVerified) return redirect("/", NO_STORE);
+    if (path === "/account") return html(accountPage(who, await owned(who.id), nonce), nonce);
+    if (path === "/orgs/new") {
+      const first = (await owned(who.id)).length === 0;
+      return html(newOrganizationPage(domain, nonce, { first }), nonce);
+    }
+    const handle = /^\/orgs\/([a-z][a-z0-9]{0,38})$/.exec(path)?.[1];
+    if (handle !== undefined) {
+      const organizations = await owned(who.id);
+      const view = await organizationView(door, organizations, handle, who, domain);
+      if (view === null) return html(unknownOrganizationPage(who, organizations, nonce), nonce);
+      const invited = url.searchParams.get("invited");
+      return html(
+        organizationPage(who, organizations, view, nonce, {
+          ...(invited === null
+            ? {}
+            : { done: `${invited} is invited: the link is in their mail.` }),
+        }),
+        nonce,
+      );
+    }
     return json(404, "NOT_FOUND", "Nothing here.");
   }
 
@@ -203,15 +254,21 @@ export async function accountService(
   switch (path) {
     case "/passkey/create/options": {
       const body = await readJson(request);
-      const options = await accounts.createOptions(text(body.handle), text(body.name));
+      const options = await accounts.createOptions(
+        text(body.handle),
+        text(body.name),
+        text(body.email),
+      );
       return Response.json({ ...options, rpId: party.rpId }, { headers: NO_STORE });
     }
     case "/passkey/create": {
       const body = await readJson(request);
       const made = await accounts.createAccount(body.credential as RegistrationResponse, party);
       if (!made.ok) return Response.json(made, { status: 400, headers: NO_STORE });
+      // The address given at sign-up gets its code at once; the next page asks for it.
+      await sendEmailCode(door, accounts, made.token);
       return Response.json(
-        { ok: true, account: made.account },
+        { ok: true, account: made.account, next: "/" },
         { headers: { ...NO_STORE, "set-cookie": sessionCookie(made.token, made.expires) } },
       );
     }
@@ -261,7 +318,7 @@ export async function accountService(
         const form = await request.formData();
         await accounts.revokeFromAccount(token, text(form.get("device")));
       }
-      return redirect("/", NO_STORE, 303);
+      return redirect("/account", NO_STORE, 303);
     }
     case "/sign-out":
       if (token !== undefined) await accounts.signOut(token);
@@ -274,6 +331,217 @@ export async function accountService(
         303,
       );
     default:
+      break;
+  }
+
+  if (who === null || token === undefined) return redirect("/", NO_STORE, 303);
+  const form = await request.formData();
+
+  switch (path) {
+    case "/email/send": {
+      const sent = await sendEmailCode(door, accounts, token, text(form.get("email")));
+      const now = await accounts.whoIs(token);
+      if (sent !== null)
+        return html(verifyEmailPage(now ?? who, nonce, { error: EMAIL_REFUSED[sent] }), nonce);
+      return html(verifyEmailPage(now ?? who, nonce), nonce);
+    }
+    case "/email/verify": {
+      const checked = await accounts.verifyEmail(token, text(form.get("code")));
+      if (!checked.ok)
+        return html(
+          verifyEmailPage(who, nonce, {
+            error:
+              checked.reason === "email_taken"
+                ? "Another account checked this address first. Use another one."
+                : "This code is wrong or too old. Send a new one.",
+            sent: false,
+          }),
+          nonce,
+        );
+      return redirect("/orgs/new", NO_STORE, 303);
+    }
+    default:
+      break;
+  }
+
+  if (!who.emailVerified || who.email === null) return redirect("/", NO_STORE, 303);
+  if (control === undefined || door.orgHost === undefined)
+    return json(404, "NOT_FOUND", "Nothing here.");
+
+  if (path === "/orgs/new") {
+    const values = { name: text(form.get("name")), handle: text(form.get("handle")) };
+    const created = await control.create({
+      handle: values.handle,
+      name: values.name,
+      owner: who.id,
+      adminEmail: who.email,
+    });
+    if (!created.ok) {
+      const first = (await owned(who.id)).length === 0;
+      return html(
+        newOrganizationPage(domain, nonce, {
+          first,
+          values,
+          error: CREATE_REFUSED[created.reason],
+        }),
+        nonce,
+      );
+    }
+    // Its first admin is this account's own proven address: straight to the invitation.
+    return redirect(
+      inviteLink(created.organization.handle, domain, created.invitation.token, who.name),
+      NO_STORE,
+      303,
+    );
+  }
+
+  const match = /^\/orgs\/([a-z][a-z0-9]{0,38})\/([a-z/]+)$/.exec(path);
+  const handle = match?.[1];
+  const action = match?.[2];
+  const organizations = await owned(who.id);
+  if (handle === undefined || !organizations.some((o) => o.handle === handle))
+    return html(unknownOrganizationPage(who, organizations, nonce), nonce);
+  const org = door.orgHost(handle);
+  const base = `/orgs/${handle}`;
+  const fail = async (error: string) => {
+    const view = await organizationView(door, organizations, handle, who, domain);
+    return view === null
+      ? html(unknownOrganizationPage(who, organizations, nonce), nonce)
+      : html(organizationPage(who, organizations, view, nonce, { error }), nonce);
+  };
+
+  switch (action) {
+    case "join": {
+      if ((await org.memberByEmail(who.email)) !== null) return redirect(base, NO_STORE, 303);
+      const invited = await org.invite(who.email, [ADMIN_TEAM], null);
+      return redirect(inviteLink(handle, domain, invited.token, who.name), NO_STORE, 303);
+    }
+    case "invite": {
+      const email = text(form.get("email")).trim().toLowerCase();
+      if (!/^[^\s@]{1,64}@[^\s@]{1,255}$/.test(email)) return fail("Type a mail address.");
+      if ((await org.memberByEmail(email)) !== null) return fail(`${email} is already a member.`);
+      const by = await org.memberByEmail(who.email);
+      const teams = form.get("role") === "admin" ? [ADMIN_TEAM] : [];
+      const invited = await org.invite(email, teams, by?.id ?? null);
+      const named = organizations.find((o) => o.handle === handle)?.name ?? handle;
+      await door.mail?.(handle, {
+        to: invited.email,
+        subject: `You are invited to ${named}`,
+        text: `${who.name} (@${who.handle}) invited you to ${named} on Forgeron Cloud${teams.length > 0 ? ", as an admin" : ""}.\n\nJoin within 7 days: ${orgOrigin(handle, domain)}/invite?token=${invited.token}\n`,
+      });
+      return redirect(`${base}?invited=${encodeURIComponent(invited.email)}`, NO_STORE, 303);
+    }
+    case "invitations/revoke":
+      await org.revokeInvitation(text(form.get("invitation")));
+      return redirect(base, NO_STORE, 303);
+    case "members/disable":
+    case "members/enable": {
+      const person = text(form.get("person"));
+      const people = await org.people();
+      const target = people.find((p) => p.id === person);
+      if (target === undefined) return fail("No such member.");
+      const enable = action === "members/enable";
+      if (!enable) {
+        if (target.email === who.email) return fail("You cannot disable yourself.");
+        const admins = people.filter((p) => !p.disabled && p.teams.includes(ADMIN_TEAM));
+        if (target.teams.includes(ADMIN_TEAM) && admins.length <= 1)
+          return fail("This is the last admin: make someone else admin first.");
+      }
+      await org.setActive(person, enable);
+      return redirect(base, NO_STORE, 303);
+    }
+    default:
       return json(404, "NOT_FOUND", "Nothing here.");
   }
+}
+
+/** The link of an invitation, the name to give already typed. */
+const inviteLink = (org: string, domain: string, token: string, name: string) =>
+  `${orgOrigin(org, domain)}/invite?${new URLSearchParams({ token, name }).toString()}`;
+
+const CREATE_REFUSED: Record<CreateRefusal, string> = {
+  invalid_handle: "The address takes lowercase letters and digits, starting with a letter.",
+  reserved_handle: "This address is kept for Forgeron Cloud itself. Choose another.",
+  handle_taken: "This address is taken. Choose another.",
+  invalid_name: "Give the organization a name of at most 100 characters.",
+  invalid_email: "Your account's address cannot be its admin's. Check it in your account.",
+};
+
+type EmailRefusal = "bad_email" | "email_taken" | "too_many" | "verified" | "unknown_session";
+
+const EMAIL_REFUSED: Record<EmailRefusal, string> = {
+  bad_email: "Check the address.",
+  email_taken: "An account already uses this address.",
+  too_many: `${EMAIL_CODE.perHour} codes were sent this hour: wait a little, or use the last one.`,
+  verified: "This address is already checked.",
+  unknown_session: "Sign in again.",
+};
+
+/** Sends the code of the account's address (or of `email`): `null` when it went. */
+async function sendEmailCode(
+  door: AccountDoor,
+  accounts: DurableObjectStub<AccountsObject>,
+  token: string,
+  email?: string,
+): Promise<EmailRefusal | null> {
+  const made = await accounts.emailCode(token, email === "" ? undefined : email);
+  if (!made.ok) return made.reason;
+  await door.mail?.(CONSOLE, {
+    to: made.to,
+    subject: `${made.code} is your Forgeron Cloud code`,
+    text: [
+      `Hello ${made.name},`,
+      "",
+      `Your code to check this address for Forgeron Cloud: ${made.code}`,
+      "",
+      `It works for ${EMAIL_CODE.seconds / 60} minutes. If you did not ask for it, ignore this mail.`,
+    ].join("\n"),
+  });
+  return null;
+}
+
+/** An Organization of the account as its page shows it; `null` when not one of its own. */
+async function organizationView(
+  door: AccountDoor,
+  organizations: ConsoleOrganization[],
+  handle: string,
+  who: AccountView,
+  domain: string,
+): Promise<OrganizationView | null> {
+  const found = organizations.find((o) => o.handle === handle);
+  if (found === undefined || door.orgHost === undefined || !NAME.test(handle)) return null;
+  const org = door.orgHost(handle);
+  const [apps, people, invitations] = await Promise.all([
+    org.apps(),
+    org.people(),
+    org.pendingInvitations(),
+  ]);
+  const me = who.email === null ? null : who.email.toLowerCase();
+  return {
+    ...found,
+    signIn: orgOrigin(handle, domain),
+    joined: me !== null && people.some((p) => p.email === me),
+    apps: apps.map((a) => ({
+      app: a.app,
+      url: `${appOrigin(a.slug, handle, domain)}/`,
+      version: a.version,
+      live: a.digest !== null,
+      pending: a.pending,
+    })),
+    members: people
+      .filter((p) => p.kind === "member")
+      .map((p) => ({
+        id: p.id,
+        name: p.name ?? "",
+        email: p.email,
+        admin: p.teams.includes(ADMIN_TEAM),
+        disabled: p.disabled,
+      })),
+    invitations: invitations.map((i) => ({
+      id: i.id,
+      email: i.email,
+      admin: i.teams.includes(ADMIN_TEAM),
+      expires: i.expires,
+    })),
+  };
 }

@@ -29,9 +29,12 @@ export const continueUrl = (go: Continue): string => {
   return `/?${params.toString()}`;
 };
 
-/** A field of a form, as the kit's `Field` draws it: its label above its input. */
-export const field = (id: string, label: string, input: string): string =>
-  `<div class="fg-field"><label class="fg-field-label" for="${id}">${label}</label><input class="fg-input" id="${id}" ${input}></div>`;
+/**
+ * A field of a form, as the kit's `Field` draws it: its label above its input, and a line of help
+ * under it when `help` is given (HTML).
+ */
+export const field = (id: string, label: string, input: string, help?: string): string =>
+  `<div class="fg-field"><label class="fg-field-label" for="${id}">${label}</label><input class="fg-input" id="${id}"${help === undefined ? "" : ` aria-describedby="${id}-hint"`} ${input}>${help === undefined ? "" : `<p class="fg-field-hint" id="${id}-hint">${help}</p>`}</div>`;
 
 /** A key of the kit, full width in the card: `primary` for the one way on, `secondary` else. */
 export const key = (
@@ -125,6 +128,7 @@ export function page(
   nonce: string,
   script: string = SCRIPT,
   heading: string = title,
+  css: string = KIT_CSS,
 ): string {
   const data =
     go === null
@@ -134,7 +138,7 @@ export function page(
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>${escape(title)}</title><style nonce="${nonce}">${KIT_CSS}</style></head>
+<title>${escape(title)}</title><style nonce="${nonce}">${css}</style></head>
 <body class="fg-auth-page"><main class="fg-slab fg-auth">
 <div class="fg-auth-head"><span class="fg-auth-mark" aria-hidden="true"></span><h1 class="fg-b-h2">${escape(heading)}</h1></div>
 ${body}</main>
@@ -203,6 +207,7 @@ ${PASSKEY_ERROR}
 export const signedInPage = (
   who: { name: string; email: string; passkeys: number },
   nonce: string,
+  console?: string,
 ): Rendered => ({
   status: 200,
   html: page(
@@ -210,7 +215,9 @@ export const signedInPage = (
     `${lead(`Signed in as ${escape(who.email)}. ${who.passkeys === 0 ? "No passkey yet." : `${who.passkeys} passkey${who.passkeys === 1 ? "" : "s"}.`}`)}
 ${key("Add a passkey", "secondary", 'type="button" id="passkey-add"')}
 ${PASSKEY_ERROR}
-<form method="post" action="/sign-out">${key("Sign out")}</form>`,
+${console === undefined ? "" : keyLink(console, "Manage it in the console")}
+<form method="post" action="/sign-out">${key("Sign out")}</form>
+${hint("This Organization has no hub yet: once it has one, signing in here opens it.")}`,
     { app: null, return: "/" },
     nonce,
     undefined,
@@ -223,6 +230,7 @@ export const invitePage = (
   org: string,
   invitation: { email: string; token: string },
   nonce: string,
+  name = "",
 ): Rendered => ({
   status: 200,
   html: page(
@@ -230,7 +238,7 @@ export const invitePage = (
     `${lead(`You are invited as ${escape(invitation.email)}.`)}
 <form method="post" action="/invite">
 <input type="hidden" name="token" value="${escape(invitation.token)}">
-${field("name", "Your name", 'name="name" autocomplete="name" maxlength="100" required autofocus')}
+${field("name", "Your name", `name="name" value="${escape(name)}" autocomplete="name" maxlength="100" required autofocus`)}
 ${key("Join")}</form>`,
     null,
     nonce,

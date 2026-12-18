@@ -7,7 +7,7 @@
  * A passkey belongs to this address alone (its relying party id is the sign-in host), so an
  * app's page, which runs code the Organization did not write, can never use one.
  */
-import { NAME, appOrigin } from "./address.ts";
+import { CONSOLE, NAME, appOrigin } from "./address.ts";
 import {
   NO_STORE,
   ORG_COOKIE,
@@ -84,7 +84,8 @@ export async function signIn(
       const invited = url.searchParams.get("token") ?? "";
       const found = invited === "" ? null : await host.invitation(invited);
       if (found === null) return html(inviteGonePage(nonce), nonce);
-      return html(invitePage(org, { email: found.email, token: invited }, nonce), nonce);
+      const name = (url.searchParams.get("name") ?? "").slice(0, 100);
+      return html(invitePage(org, { email: found.email, token: invited }, nonce, name), nonce);
     }
     if (path !== "/") return json(404, "NOT_FOUND", "Nothing here.");
     const go = continueOf(url.searchParams.get("app"), url.searchParams.get("return"));
@@ -94,7 +95,7 @@ export async function signIn(
       // Signed in, nowhere asked for: the Organization's hub, where it has one.
       if ((await host.appAt("hub")) !== null)
         return redirect(`${appOrigin("hub", org, door.domain)}/`, NO_STORE);
-      return html(signedInPage(who, nonce), nonce);
+      return html(signedInPage(who, nonce, `https://${CONSOLE}.${door.domain}/orgs/${org}`), nonce);
     }
     // The handshake's first half: the Organization session gives a code for one app.
     const installed = await host.appAt(go.app);

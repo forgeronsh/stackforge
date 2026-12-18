@@ -130,8 +130,21 @@ async function device() {
   return { publicKey, sign };
 }
 
+/** The code of the last mail sent to `to`. */
+async function codeSentTo(to: string): Promise<string> {
+  const mails = (await (await worker.fetch("/__test/mail")).json()) as {
+    to: string;
+    text: string;
+  }[];
+  const mail = mails.filter((m) => m.to === to).at(-1);
+  return /: (\d{6})\n/.exec(mail?.text ?? "")?.[1] ?? "";
+}
+
 async function signUp(handle: string, name: string): Promise<string> {
-  const options = (await (await call("/passkey/create/options", { handle, name })).json()) as {
+  const email = `${handle}@example.test`;
+  const options = (await (
+    await call("/passkey/create/options", { handle, name, email })
+  ).json()) as {
     challenge: string;
     rpId: string;
   };
@@ -145,13 +158,19 @@ async function signUp(handle: string, name: string): Promise<string> {
   expect(created.status).toBe(200);
   const set = created.headers.get("set-cookie") ?? "";
   expect(set).toMatch(/^__Host-sf_account=.+; Path=\/; Secure; HttpOnly; SameSite=Lax/);
-  return set.split(";")[0] ?? "";
+  const cookie = set.split(";")[0] ?? "";
+  // The address comes next: its code was mailed at once.
+  expect(await (await at("/", { cookie })).text()).toContain("Check your mail");
+  const verified = await form("/email/verify", { code: await codeSentTo(email) }, cookie);
+  expect(verified.status).toBe(303);
+  expect(verified.headers.get("location")).toBe("/orgs/new");
+  return cookie;
 }
 
 describe("the developer account and stackforge login", () => {
   it("creates an account with a passkey, and keeps a handle to one account", async () => {
     const cookie = await signUp("lea", "Léa Moreau");
-    const home = await at("/", { cookie });
+    const home = await at("/account", { cookie });
     expect(await home.text()).toContain("@lea");
     expect(home.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     expect(
@@ -231,7 +250,7 @@ describe("the developer account and stackforge login", () => {
     expect(issued.body.identity).toEqual(identity);
     // The code is spent.
     expect((await poll()).body).toEqual({ ok: false, reason: "invalid_grant" });
-    expect(await (await at("/", { cookie })).text()).toContain("1 device.");
+    expect(await (await at("/account", { cookie })).text()).toContain("Noa&#39;s laptop");
 
     // Renewed by the device alone, while it holds its key; a stale or foreign signature fails.
     const id = identity.subject.kind === "person" ? identity.subject.device.id : "";
@@ -280,7 +299,7 @@ describe("the developer account and stackforge login", () => {
         })
       ).body,
     ).toEqual({ ok: false, reason: "revoked" });
-    expect(await (await at("/", { cookie })).text()).toContain("No device signed in yet");
+    expect(await (await at("/account", { cookie })).text()).toContain("No device");
   });
 
   it("tells the device when the person denies it, and refuses a code nobody asked for", async () => {

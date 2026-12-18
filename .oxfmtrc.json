@@ -16,6 +16,7 @@
     "crates/*/tests/fixtures/**",
     "schemas/**",
     "crates/sf-serve/src/sign-in.css",
-    "packages/provider-cloudflare/src/kit-css.ts"
+    "packages/provider-cloudflare/src/kit-css.ts",
+    "packages/provider-cloudflare/src/console-css.ts"
   ]
 }

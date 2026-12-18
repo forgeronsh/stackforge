@@ -1,7 +1,11 @@
 /**
- * The pages of `console.<domain>`: create a developer account or sign in with a passkey, then
- * approve the device of a `stackforge login`. Same page frame and policy as the sign-in.
+ * The card pages of `console.<domain>`, one step each: sign in with a passkey, create an account
+ * (username, full name, mail address, then a passkey), prove the mail address by its code,
+ * create an Organization; and the device steps of `stackforge login`. The console itself, once
+ * there, is console-page.ts. Same page frame and policy as the sign-in, the kit's stylesheet of
+ * the console.
  */
+import { CONSOLE_CSS } from "./console-css.ts";
 import {
   PASSKEY_ERROR,
   alert,
@@ -15,7 +19,10 @@ import {
   type Rendered,
 } from "./sign-in-page.ts";
 
-/** The passkey buttons of the account pages: create, or sign in. */
+/**
+ * The script of the account pages: the passkey keys (create an account, sign in), and the live
+ * previews under the fields that name an address (`data-preview`, `data-slug`).
+ */
 const SCRIPT = `
 const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)))
   .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
@@ -36,12 +43,34 @@ const fail = (text) => {
   error.hidden = false;
 };
 const next = JSON.parse(document.getElementById("continue")?.textContent ?? "{}").return ?? "/";
+for (const input of document.querySelectorAll("[data-preview]")) {
+  const out = document.getElementById(input.dataset.preview);
+  const show = () => { out.textContent = input.value.trim().toLowerCase() || input.placeholder; };
+  input.addEventListener("input", show);
+  show();
+}
+for (const input of document.querySelectorAll("[data-slug]")) {
+  const target = document.getElementById(input.dataset.slug);
+  let typed = target.value !== "";
+  target.addEventListener("input", () => { typed = target.value !== ""; });
+  input.addEventListener("input", () => {
+    if (typed) return;
+    target.value = input.value.normalize("NFD").replace(/[^A-Za-z0-9]/g, "").toLowerCase()
+      .replace(/^[0-9]+/, "").slice(0, 39);
+    target.dispatchEvent(new Event("input"));
+    typed = false;
+  });
+}
+const REFUSED = { handle_taken: "This username is taken.", bad_handle: "Check the username.",
+  bad_name: "Check your full name.", bad_email: "Check the mail address.",
+  email_taken: "An account already uses this mail address." };
 document.getElementById("account-create")?.addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = new FormData(event.target);
   try {
-    const o = await post("/passkey/create/options", { handle: form.get("handle"), name: form.get("name") });
-    if (o.ok === false) return fail(o.reason === "handle_taken" ? "This handle is taken." : "Check your name.");
+    const o = await post("/passkey/create/options", { handle: form.get("handle"),
+      name: form.get("name"), email: form.get("email") });
+    if (o.ok === false) return fail(REFUSED[o.reason] ?? "The account could not be created.");
     const c = await navigator.credentials.create({ publicKey: { challenge: bytes(o.challenge),
       rp: { id: o.rpId, name: "Forgeron Cloud" }, user: { id: bytes(o.user.id), name: o.user.name,
         displayName: o.user.displayName },
@@ -51,8 +80,8 @@ document.getElementById("account-create")?.addEventListener("submit", async (eve
     const r = await post("/passkey/create", { credential: { id: c.id, type: c.type,
       response: { clientDataJSON: b64(c.response.clientDataJSON),
         attestationObject: b64(c.response.attestationObject) } } });
-    if (r.ok) location.assign(next); else fail("The account could not be created.");
-  } catch { fail("No passkey was made."); }
+    if (r.ok) location.assign(r.next ?? "/"); else fail(REFUSED[r.reason] ?? "The account could not be created.");
+  } catch { fail("No passkey was made. Try again: your browser asks for your face, fingerprint or PIN."); }
 });
 document.getElementById("passkey-sign-in")?.addEventListener("click", async () => {
   try {
@@ -69,46 +98,128 @@ document.getElementById("passkey-sign-in")?.addEventListener("click", async () =
 `;
 
 const frame = (title: string, body: string, nonce: string, back = "/", heading = title) =>
-  page(title, body, { app: null, return: back }, nonce, SCRIPT, heading);
+  page(title, body, { app: null, return: back }, nonce, SCRIPT, heading, CONSOLE_CSS);
+
+/** The steps of a new account, as the kit's StepsBar draws them. */
+const STEPS = ["Account", "Email", "Organization"] as const;
+
+const stepsBar = (current: number): string =>
+  `<ol class="fg-stepsbar" aria-label="Steps">${STEPS.map(
+    (step, i) =>
+      `<li${i < current ? ' class="fg-done"' : i === current ? ' class="fg-on" aria-current="step"' : ""}><span aria-hidden="true">${i + 1}</span>${step}</li>`,
+  ).join("")}</ol>`;
+
+/** A link drawn as a key of the kit. */
+const keyLink = (href: string, label: string, kind: "primary" | "secondary" = "secondary") =>
+  `<a class="fg-btn fg-btn-${kind} fg-btn-lg" href="${escape(href)}">${escape(label)}</a>`;
 
 /** Not signed in: a passkey, or a new account. `back` is where to go once in. */
 export const welcomePage = (nonce: string, back: string): Rendered => ({
   status: 200,
   html: frame(
     "Forgeron Cloud",
-    `${lead("Your developer account. A passkey is all it takes: no password.")}
+    `${lead("Create your organization's apps and run them on Forgeron Cloud. A passkey signs you in: no password.")}
 ${key("Sign in with a passkey", "primary", 'type="button" id="passkey-sign-in"')}
 ${PASSKEY_ERROR}
-${or("or create an account")}
-<form id="account-create">
-${field("handle", "Handle", 'name="handle" pattern="[a-z][a-z0-9\\-]{0,38}" maxlength="39" autocomplete="username" required')}
-${field("name", "Name", 'name="name" maxlength="120" autocomplete="name" required')}
-${key("Create an account", "secondary")}</form>`,
+${or("new here?")}
+${keyLink("/sign-up", "Create an account")}`,
     nonce,
     back,
   ),
 });
 
-export const accountPage = (
-  who: { handle: string; name: string; devices: { id: string; name: string }[] },
-  nonce: string,
-): Rendered => ({
+/** A new account: who you are, then a passkey. */
+export const signUpPage = (nonce: string): Rendered => ({
   status: 200,
   html: frame(
-    "Forgeron Cloud",
-    `${lead(`@${escape(who.handle)} · ${who.devices.length === 0 ? "No device signed in yet: run <code>stackforge login</code>." : `${who.devices.length} device${who.devices.length === 1 ? "" : "s"}.`}`)}
-${who.devices
-  .map(
-    (
-      d,
-    ) => `<form method="post" action="/devices/revoke"><input type="hidden" name="device" value="${escape(d.id)}">
-<p>${escape(d.name)}</p>${key("Sign this device out", "secondary")}</form>`,
-  )
-  .join("\n")}
-<form method="post" action="/sign-out">${key("Sign out")}</form>`,
+    "Create your account",
+    `${stepsBar(0)}
+${lead("Three steps: your account, your mail address, your organization.")}
+<form id="account-create">
+${field(
+  "handle",
+  "Username",
+  'name="handle" pattern="[a-z][a-z0-9\\-]{0,38}" maxlength="39" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="ely" data-preview="handle-preview" required autofocus',
+  'Your name in Forgeron Cloud and in the terminal: <b>@<span id="handle-preview">ely</span></b>. Lowercase letters, digits and hyphens, starting with a letter.',
+)}
+${field(
+  "name",
+  "Full name",
+  'name="name" maxlength="120" autocomplete="name" placeholder="Ely Delva" required',
+  "As your colleagues know you. You can change it later.",
+)}
+${field(
+  "email",
+  "Work email",
+  'name="email" type="email" maxlength="255" autocomplete="email" placeholder="name@company.com" required',
+  "We send a code to check it. The organizations you create invite you at this address as their admin.",
+)}
+${PASSKEY_ERROR}
+${key("Create a passkey and continue")}</form>
+${hint('No password: your passkey is your face, your fingerprint or your device\'s PIN. Already have an account? <a href="/">Sign in</a>.')}`,
+    nonce,
+  ),
+});
+
+/** The code sent to the account's mail address, or the address to send one to. */
+export const verifyEmailPage = (
+  who: { email: string | null },
+  nonce: string,
+  message?: { error?: string; sent?: boolean },
+): Rendered => ({
+  status: message?.error === undefined ? 200 : 400,
+  html: frame(
+    "Check your mail",
+    who.email === null
+      ? `${stepsBar(1)}
+${alert(message?.error)}
+${lead("Add your work email: the organizations you create invite you there as their admin.")}
+<form method="post" action="/email/send">
+${field("email", "Work email", 'name="email" type="email" maxlength="255" autocomplete="email" placeholder="name@company.com" required autofocus')}
+${key("Send me a code")}</form>`
+      : `${stepsBar(1)}
+${alert(message?.error)}
+${lead(`${message?.sent === false ? "A code was sent" : "We sent a 6-digit code"} to <b>${escape(who.email)}</b>. Type it here to check the address.`)}
+<form method="post" action="/email/verify">
+${field("code", "Code", 'name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6 digits" required autofocus', "It works once, for 10 minutes.")}
+${key("Check my address")}</form>
+${or("no mail?")}
+<form method="post" action="/email/send"><input type="hidden" name="email" value="${escape(who.email)}">
+${key("Send a new code", "secondary")}</form>
+<form method="post" action="/email/send">
+${field("other", "Use another address", 'name="email" type="email" maxlength="255" autocomplete="email" placeholder="name@company.com" required')}
+${key("Send the code there", "secondary")}</form>`,
     nonce,
     "/",
-    who.name,
+    "Check your mail",
+  ),
+});
+
+/** A new Organization: its name, and the address its members sign in at. */
+export const newOrganizationPage = (
+  domain: string,
+  nonce: string,
+  options: { first: boolean; values?: { name: string; handle: string }; error?: string },
+): Rendered => ({
+  status: options.error === undefined ? 200 : 400,
+  html: frame(
+    "Create an organization",
+    `${options.first ? stepsBar(2) : ""}
+${alert(options.error)}
+${lead("An organization is your company or your team: its members, its apps, its data. You are its first admin.")}
+<form method="post" action="/orgs/new">
+${field(
+  "org-name",
+  "Organization name",
+  `name="name" maxlength="100" autocomplete="organization" placeholder="Edicia" data-slug="org-handle" value="${escape(options.values?.name ?? "")}" required autofocus`,
+  "As your members see it. You can change it later.",
+)}
+<div class="fg-field"><label class="fg-field-label" for="org-handle">Address</label>
+<div role="group" class="fg-input-group"><input class="fg-input-group-control" id="org-handle" aria-describedby="org-handle-hint" name="handle" pattern="[a-z][a-z0-9]{0,38}" maxlength="39" autocapitalize="none" spellcheck="false" placeholder="edicia" data-preview="org-preview" value="${escape(options.values?.handle ?? "")}" required><div role="group" class="fg-input-group-addon" data-align="inline-end"><span class="fg-input-group-text">.${escape(domain)}</span></div></div>
+<p class="fg-field-hint" id="org-handle-hint">Your members sign in at <b><span id="org-preview">edicia</span>.${escape(domain)}</b>, and each app gets its own address beside it. Lowercase letters and digits, starting with a letter: it cannot change.</p></div>
+${key("Create the organization")}</form>
+${options.first ? hint('You can also do it later, or from the terminal: <code>stackforge org create</code>. <a href="/">Later</a>') : hint('<a href="/">Back to the console</a>')}`,
+    nonce,
   ),
 });
 
@@ -153,7 +264,7 @@ export const deviceDonePage = (approved: boolean, nonce: string): Rendered => ({
   html: frame(
     approved ? "Device signed in" : "Device denied",
     approved
-      ? `${lead("Go back to your terminal: it goes on by itself.")}${hint("You can sign this device out from your account at any time.")}`
+      ? `${lead("Go back to your terminal: it goes on by itself.")}${hint('You can sign this device out from <a href="/account">your account</a> at any time.')}`
       : lead("The device was not signed in."),
     nonce,
   ),
