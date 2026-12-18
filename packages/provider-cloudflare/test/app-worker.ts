@@ -35,10 +35,12 @@ export { AccountsObject } from "../src/accounts.ts";
 export { ControlObject } from "../src/control.ts";
 import { BuildObject as BaseBuild } from "../src/builds.ts";
 import type { BuildRunner } from "../src/build.ts";
-import { localSigner } from "../src/kms.ts";
+import { localSigner } from "../src/signer.ts";
 import { sealRecordedBuild } from "../src/seal.ts";
 import type { LogObject } from "../src/log.ts";
 export { LogObject } from "../src/log.ts";
+// The Seal Worker, reached by the deploys through `SF_SEAL` (a binding to this same worker).
+export { default as SealService } from "../src/seal-worker.ts";
 import { DeployObject as BaseDeploy, type BlobStore, type DeployOrgHost } from "../src/deploys.ts";
 
 interface Env extends HostBindings {
@@ -166,13 +168,6 @@ export class DeployObject extends BaseDeploy {
   protected override blobs(): BlobStore | null {
     const ns = (this.env as Env).SF_BACKUP_BUCKET;
     return ns === undefined ? null : ns.get(ns.idFromName("blobs"));
-  }
-
-  protected override async sealBuild(name: string) {
-    const env = this.env as Env;
-    const signer = await localSigner("forgeron-release-test", env.SF_TEST_BUILD_KEY ?? "");
-    const sealed = await sealRecordedBuild(this.build(name), signer);
-    return sealed.ok ? { ok: true as const } : { ok: false as const, reason: sealed.reason };
   }
 }
 

@@ -21,6 +21,8 @@ export interface WorkerdOptions {
   text?: Record<string, string>;
   /** Names of Worker Loader bindings (Dynamic Workers). */
   loaders?: string[];
+  /** Service bindings to a named entrypoint of the worker itself (`env.NAME.method()`). */
+  entrypoints?: Record<string, string>;
   compatibilityDate?: string;
 }
 
@@ -65,6 +67,10 @@ export async function startWorkerd(options: WorkerdOptions): Promise<Workerd> {
       ([name, value]) => `(name = ${capnp(name)}, text = ${capnp(value)})`,
     ),
     ...(options.loaders ?? []).map((name) => `(name = ${capnp(name)}, workerLoader = ())`),
+    ...Object.entries(options.entrypoints ?? {}).map(
+      ([name, entrypoint]) =>
+        `(name = ${capnp(name)}, service = (name = "main", entrypoint = ${capnp(entrypoint)}))`,
+    ),
   ];
   const namespaces = Object.values(options.durableObjects).map(
     (className) =>

@@ -27,7 +27,7 @@ import {
 } from "./passkey.ts";
 import type { PasskeyOptions, RelyingParty } from "./org.ts";
 
-/** The identity-ca key, until the KMS of the signing service (P2-19) holds it. */
+/** The identity-ca key: a secret of the platform worker (D-056 keeps it there for now). */
 export interface AccountBindings {
   /** The authority's id in the Trust root. */
   SF_IDENTITY_CA_ID: string;

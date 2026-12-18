@@ -89,14 +89,18 @@ export async function deployCloud(org: string): Promise<Workerd> {
       SF_BACKUP_BUCKET: "BackupBucket",
       SF_BUILD: "BuildObject",
       SF_DEPLOY: "DeployObject",
+      SF_LOG: "LogObject",
     },
     text: {
       APP: "{}",
       SF_IDENTITY_CA_ID: "forgeron-identity-ca-test",
       SF_IDENTITY_CA_KEY: Buffer.from(pkcs8).toString("base64"),
       SF_TRUST_ROOT: JSON.stringify(trustRoot(org)),
-      SF_TEST_BUILD_KEY: BUILD_KEY,
+      SF_RELEASE_ID: "forgeron-release-test",
+      SF_RELEASE_KEY: BUILD_KEY,
+      SF_LOG_KEY: BUILD_KEY,
     },
     loaders: ["LOADER"],
+    entrypoints: { SF_SEAL: "SealService" },
   });
 }

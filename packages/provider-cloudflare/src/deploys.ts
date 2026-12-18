@@ -19,6 +19,7 @@ import { toBase64 } from "@stackforge/host-core";
 import type { BuildRequest, BuildEvent } from "./build.ts";
 import type { BuildObject } from "./builds.ts";
 import type { BuildSeal } from "./seal.ts";
+import type SealService from "./seal-worker.ts";
 import type { InstallResult, OrgHostObject } from "./org.ts";
 import { appOrigin } from "./address.ts";
 import { gzipTar } from "./tar.ts";
@@ -65,6 +66,8 @@ export interface DeployBindings {
   SF_BLOB_BUCKET?: R2Bucket;
   SF_BUILD?: DurableObjectNamespace<BuildObject>;
   SF_ORG_HOST?: DurableObjectNamespace<OrgHostObject>;
+  /** The Seal Worker (`forgeron-seal`, `seal-worker.ts`), the only holder of the key. */
+  SF_SEAL?: Service<SealService>;
 }
 
 /** How long the developer has to seal a built bundle (C7). */
@@ -155,11 +158,14 @@ export class DeployObject extends DurableObject<DeployBindings> {
   }
 
   /**
-   * Has the Seal Worker seal the build `name`: the build seal, or why not. Forgeron Cloud's
-   * deployment gives it; without one, a built bundle cannot go further.
+   * Has the Seal Worker (`SF_SEAL`) seal the build `name`: the build seal, or why not. Without
+   * one, a built bundle cannot go further.
    */
-  protected async sealBuild(_name: string): Promise<{ ok: true } | { ok: false; reason: string }> {
-    return { ok: false, reason: "no Seal Worker is bound" };
+  protected async sealBuild(name: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const seal = this.env.SF_SEAL;
+    if (seal === undefined) return { ok: false, reason: "no Seal Worker is bound" };
+    const sealed = await seal.seal(name);
+    return sealed.ok ? { ok: true } : { ok: false, reason: sealed.reason };
   }
 
   #row(): Row | null {
