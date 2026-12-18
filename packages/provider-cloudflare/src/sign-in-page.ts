@@ -137,7 +137,7 @@ export function page(
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="same-origin">
 <title>${escape(title)}</title><style nonce="${nonce}">${css}</style></head>
 <body class="fg-auth-page"><main class="fg-slab fg-auth">
 <div class="fg-auth-head"><span class="fg-auth-mark" aria-hidden="true"></span><h1 class="fg-b-h2">${escape(heading)}</h1></div>

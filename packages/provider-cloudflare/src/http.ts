@@ -62,7 +62,9 @@ export function html(
       ].join("; "),
       "x-frame-options": "DENY",
       "x-content-type-options": "nosniff",
-      "referrer-policy": "no-referrer",
+      // Not `no-referrer`: under it a browser posts a form with `Origin: null`, and `sameOrigin`
+      // refuses every form of the pages. `same-origin` sends nothing to another site.
+      "referrer-policy": "same-origin",
       ...headers,
     },
   });
