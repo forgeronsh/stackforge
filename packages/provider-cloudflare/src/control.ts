@@ -107,6 +107,11 @@ export class ControlObject extends DurableObject<ControlBindings> {
     return row !== undefined && Number(row[0]) === 0;
   }
 
+  /** The name of the Organization at `handle`, while it answers; `null` otherwise. */
+  nameOf(handle: string): string | null {
+    return this.exists(handle) ? (this.#find(handle)?.name ?? null) : null;
+  }
+
   /** The Organizations a developer account owns. */
   organizations(owner: string): Organization[] {
     return Array.from(

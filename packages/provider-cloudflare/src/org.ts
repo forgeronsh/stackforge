@@ -121,6 +121,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sf_install_history (seq INTEGER PRIMARY KEY, app TEXT NOT NULL,
     entry TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_app_code (app TEXT PRIMARY KEY, digest TEXT NOT NULL)`,
+  // Sign in with Forgeron: which member a Forgeron Cloud account is, made once at its first
+  // sign-in (by its proven address), then followed by the account id, never by the address.
+  `CREATE TABLE IF NOT EXISTS sf_account_link (account TEXT PRIMARY KEY,
+    person TEXT NOT NULL UNIQUE REFERENCES person(id) ON DELETE CASCADE, created INTEGER NOT NULL)`,
 ];
 
 /** A handshake code lives 30 seconds and is used once (C10). */
@@ -169,6 +173,14 @@ export interface PersonRow {
   /** Their team ids, sorted. */
   teams: string[];
 }
+
+/** The ways in an Organization allows besides passkey and code by mail. */
+export interface SignInMethods {
+  forgeron: boolean;
+}
+
+/** Why Sign in with Forgeron did not open a session. */
+export type ForgeronRefusal = "method_off" | "not_member" | "linked_elsewhere" | "person_disabled";
 
 /** Why a sign-in did not open a session. */
 export type SignInRefusal = "wrong_code" | "unknown_passkey" | PasskeyRefusal;
@@ -253,6 +265,7 @@ const DIRECTORY = new Set([
   "sf_install",
   "sf_install_history",
   "sf_app_code",
+  "sf_account_link",
 ]);
 const backedUp = (table: string) => DIRECTORY.has(table);
 /** A restore keeps the install history as it is: like the audit, it is never rewound. */
@@ -555,6 +568,13 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     const now = nowSeconds();
     const refusal = invitationRefusal(found, email, now);
     if (refusal !== null) return { ok: false, reason: refusal };
+    const person = this.#accept(found, name, now);
+    const opened = this.#open(person, "email_code");
+    return { ok: true, token: opened.token, expires: opened.expires };
+  }
+
+  /** The invited person joins the invited teams that still exist; returns their `per_` id. */
+  #accept(found: { id: string; email: string; teams: string[] }, name: string | null, now: number) {
     const person = this.addPerson({ email: found.email, name });
     for (const team of found.teams)
       if (this.#rows("SELECT 1 FROM team WHERE id = ?", team).length > 0)
@@ -565,8 +585,91 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       person,
       found.id,
     );
-    const opened = this.#open(person, "email_code");
-    return { ok: true, token: opened.token, expires: opened.expires };
+    return person;
+  }
+
+  // --- sign-in methods, and Sign in with Forgeron ---
+
+  /** The ways in this Organization allows besides passkey and code: Forgeron is on by default. */
+  signInMethods(): SignInMethods {
+    const row = this.#rows("SELECT v FROM sf_org_config WHERE k = 'sign_in_forgeron'")[0];
+    return { forgeron: row === undefined || String(row[0]) !== "off" };
+  }
+
+  /** An admin turns Sign in with Forgeron on or off. Off, the links made stay for later. */
+  setSignInMethod(method: "forgeron", on: boolean): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_org_config (k, v) VALUES (?, ?)",
+      `sign_in_${method}`,
+      on ? "on" : "off",
+    );
+  }
+
+  /** The members a Forgeron account is linked to: `per_` id to the account's `acct_` id. */
+  accountLinks(): Record<string, string> {
+    return Object.fromEntries(
+      this.#rows("SELECT person, account FROM sf_account_link").map((r) => [
+        String(r[0]),
+        String(r[1]),
+      ]),
+    );
+  }
+
+  /**
+   * Signs in a person whom Forgeron Cloud vouches for. Being a Forgeron account opens nothing:
+   * the account is a member already linked, or the first time a member (or a person invited)
+   * with the same proven address, then linked for good. The session keeps the proof Forgeron
+   * made, a passkey, at its own time.
+   */
+  signInWithForgeron(who: {
+    account: string;
+    email: string;
+    name: string;
+    authenticated: number;
+  }): (Opened & { linked: boolean }) | { ok: false; reason: ForgeronRefusal } {
+    if (!this.signInMethods().forgeron) return { ok: false, reason: "method_off" };
+    const now = nowSeconds();
+    const address = normalizeEmail(who.email);
+    let person: string;
+    let linked = false;
+    const link = this.#rows("SELECT person FROM sf_account_link WHERE account = ?", who.account)[0];
+    if (link !== undefined) person = String(link[0]);
+    else {
+      const member = this.#personByEmail(address);
+      if (member !== null) {
+        const taken = this.#rows("SELECT 1 FROM sf_account_link WHERE person = ?", member.id);
+        if (taken.length > 0) return { ok: false, reason: "linked_elsewhere" };
+        person = member.id;
+      } else {
+        const invited = this.#rows(
+          `SELECT id, email, teams FROM invitation WHERE email = ? AND accepted IS NULL
+           AND revoked = 0 AND expires > ? ORDER BY created DESC LIMIT 1`,
+          address,
+          now,
+        )[0];
+        if (invited === undefined) return { ok: false, reason: "not_member" };
+        person = this.#accept(
+          {
+            id: String(invited[0]),
+            email: String(invited[1]),
+            teams: JSON.parse(String(invited[2])) as string[],
+          },
+          who.name.trim().slice(0, 100) || null,
+          now,
+        );
+      }
+      this.ctx.storage.sql.exec(
+        "INSERT INTO sf_account_link (account, person, created) VALUES (?, ?, ?)",
+        who.account,
+        person,
+        now,
+      );
+      linked = true;
+    }
+    const row = this.#rows("SELECT disabled FROM person WHERE id = ?", person)[0];
+    if (!row || Number(row[0]) === 1) return { ok: false, reason: "person_disabled" };
+    const opened = this.#open(person, "passkey", who.authenticated);
+    return { ok: true, token: opened.token, expires: opened.expires, linked };
   }
 
   // --- apps and grants ---
@@ -684,12 +787,18 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return { session, token };
   }
 
-  #open(person: string, method: Method): { session: string; token: string; expires: number } {
+  #open(
+    person: string,
+    method: Method,
+    authenticated?: number,
+  ): { session: string; token: string; expires: number } {
     const row = this.#rows("SELECT disabled FROM person WHERE id = ?", person)[0];
     if (!row || Number(row[0]) === 1)
       throw new Error(`unknown_person: no active person \`${person}\`.`);
     const now = nowSeconds();
     const s = startSession(DEFAULT_SESSION_POLICY, method, now);
+    // A proof made elsewhere (Sign in with Forgeron) keeps its own time, never a later one.
+    if (authenticated !== undefined) s.assurance.at = Math.min(authenticated, now);
     const session = this.#id("ses_");
     const token = randomToken();
     this.ctx.storage.sql.exec(

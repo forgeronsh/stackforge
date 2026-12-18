@@ -26,6 +26,8 @@ export interface OrganizationView extends ConsoleOrganization {
   signIn: string;
   /** Whether the account's own address is a member of it. */
   joined: boolean;
+  /** Whether its members may sign in with their Forgeron account (on by default). */
+  forgeron: boolean;
   apps: {
     app: string;
     url: string;
@@ -33,7 +35,15 @@ export interface OrganizationView extends ConsoleOrganization {
     live: boolean;
     pending: boolean;
   }[];
-  members: { id: string; name: string; email: string; admin: boolean; disabled: boolean }[];
+  members: {
+    id: string;
+    name: string;
+    email: string;
+    admin: boolean;
+    disabled: boolean;
+    /** Whether a Forgeron account is linked to this member (Sign in with Forgeron). */
+    linked: boolean;
+  }[];
   invitations: { id: string; email: string; admin: boolean; expires: number }[];
 }
 
@@ -203,16 +213,17 @@ export function organizationPage(
     ? ""
     : notice(
         "blue",
-        `<b>You are not in ${escape(org.name)} yet.</b> Join it as its admin with ${escape(account.email ?? "your address")}: then you can sign in to its apps.`,
+        `<b>You are not in ${escape(org.name)} yet.</b> Join it as its admin with your Forgeron account (${escape(account.email ?? "your address")}): then you sign in to its apps with it.`,
       ) + post(`${base}/join`, "Join as admin", {}, "primary");
   const apps = org.apps.filter((a) => a.app !== HUB_APP && a.app !== ADMIN_APP);
   const role = (adminRole: boolean) => (adminRole ? badge("Admin", "blue") : badge("Member"));
   const members = table(
-    ["Member", "Role", "State", ""],
+    ["Member", "Role", "State", "Forgeron account", ""],
     org.members.map((m) => [
       who(m.name === "" ? m.email : m.name, m.email),
       role(m.admin),
       m.disabled ? badge("Disabled", "red") : badge("Active", "green", true),
+      m.linked ? badge("Linked", "blue") : '<span class="fg-faint">Not linked</span>',
       m.email === account.email
         ? '<span class="fg-faint">You</span>'
         : post(
@@ -272,7 +283,20 @@ ${heading("Members", "Invite by mail: the link lets them in once, at this organi
 <select class="fg-select" name="role" aria-label="Role"><option value="member">Member</option><option value="admin">Admin</option></select>
 ${button("Invite", "primary")}</form>
 ${org.members.length === 0 ? empty("No member yet", "Join it yourself, or invite someone.") : members}
-${invitations}`;
+${invitations}
+${heading("Sign-in methods", "How members prove who they are at this organization's address. Passkeys and codes by mail are always on.")}
+${table(
+  ["Method", "State", ""],
+  [
+    [
+      '<b>Forgeron account</b><br><span class="fg-faint">Members sign in with their Forgeron Cloud account. Only members and people invited get in.</span>',
+      org.forgeron ? badge("On", "green", true) : badge("Off"),
+      post(`${base}/methods/forgeron`, org.forgeron ? "Turn off" : "Turn on", {
+        on: org.forgeron ? "off" : "on",
+      }),
+    ],
+  ],
+)}`;
   return {
     status: message?.error === undefined ? 200 : 400,
     html: shell(
@@ -281,7 +305,9 @@ ${invitations}`;
       organizations,
       base,
       `<b>${escape(org.name)}</b>`,
-      link(`${org.signIn}/`, "Open its sign-in"),
+      org.joined && org.forgeron
+        ? link(`${org.signIn}/forgeron/start`, "Open", "primary")
+        : link(`${org.signIn}/`, "Open its sign-in"),
       body,
       nonce,
     ),
