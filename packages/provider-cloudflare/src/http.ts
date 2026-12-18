@@ -5,9 +5,6 @@ export const APP_COOKIE = "__Host-sf_session";
 /** The cookie of the Organization session, on the sign-in address only. */
 export const ORG_COOKIE = "__Host-sf_org";
 
-export const SIGN_IN = "sign-in";
-export const LABEL = /^[a-z][a-z0-9-]{0,38}$/;
-
 /** A mail the platform sends itself, in plain text. */
 export interface PlatformMail {
   to: string;

@@ -5,11 +5,12 @@
 //   bunx wrangler@4.176.0 deploy --env platforms        (Workers for Platforms: namespace mode)
 // The two differ only in SF_APP_CODE and its binding; every host, door and table is the same.
 //
-// Before a first deploy: set SF_DOMAIN, create the two buckets, and put the secrets
-//   wrangler secret put SF_BACKUP_KEY        32 random bytes or more, base64
-//   wrangler secret put SF_IDENTITY_CA_KEY   the account service's Ed25519 key, PKCS #8, base64
-//   wrangler secret put SF_TRUST_ROOT        the trust root new Organizations start from (JSON)
-// and give the domain's addresses (`<app>.<org>.<domain>`, `account.<domain>`) to this Worker.
+// Before a first deploy: create the two buckets, onboard forgeron.sh to Email Service (sending),
+// add a proxied DNS record `*` (AAAA 100::) so that every first-level name reaches the route,
+// and put the secrets with `bun scripts/production-secrets.ts` (it makes them and hands them to
+// `wrangler secret put` without showing them): SF_BACKUP_KEY, SF_IDENTITY_CA_KEY, SF_TRUST_ROOT.
+// Addresses (address.ts), one label under the domain: `console.`, `<org>.`, `<app>-<org>.`.
+// The apex is the landing's, and ui., font., icons. keep their own Workers.
 {
   "name": "forgeron-cloud",
   "main": "src/platform.ts",
@@ -17,11 +18,12 @@
   "workers_dev": false,
   "vars": {
     "SF_APP_CODE": "loader",
-    "SF_DOMAIN": "set-me.invalid",
+    "SF_DOMAIN": "forgeron.sh",
     "SF_IDENTITY_CA_ID": "forgeron-identity-ca",
-    // Until a mail Worker is bound as SF_MAIL: sign-in codes go to `wrangler tail`.
-    "SF_MAIL_TO_LOG": "1",
+    "SF_MAIL_FROM": "noreply@forgeron.sh",
   },
+  "routes": [{ "pattern": "*.forgeron.sh/*", "zone_name": "forgeron.sh" }],
+  "send_email": [{ "name": "SF_EMAIL" }],
   "worker_loaders": [{ "binding": "SF_LOADER" }],
   "durable_objects": {
     "bindings": [
@@ -58,10 +60,12 @@
       "name": "forgeron-cloud",
       "vars": {
         "SF_APP_CODE": "namespace",
-        "SF_DOMAIN": "set-me.invalid",
+        "SF_DOMAIN": "forgeron.sh",
         "SF_IDENTITY_CA_ID": "forgeron-identity-ca",
-        "SF_MAIL_TO_LOG": "1",
+        "SF_MAIL_FROM": "noreply@forgeron.sh",
       },
+      "routes": [{ "pattern": "*.forgeron.sh/*", "zone_name": "forgeron.sh" }],
+      "send_email": [{ "name": "SF_EMAIL" }],
       "dispatch_namespaces": [{ "binding": "SF_APP_NAMESPACE", "namespace": "forgeron-apps" }],
       "durable_objects": {
         "bindings": [

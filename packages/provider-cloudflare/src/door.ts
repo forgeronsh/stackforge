@@ -1,32 +1,20 @@
 /**
  * The front door of Forgeron Cloud (C10): every request of an Organization comes through here.
- * The address says which Organization and which app (`<app>.<org>.<domain>`; `sign-in.<org>`
- * is the sign-in's own). A person is let in by an app session in that app's own cookie, made by
+ * The address says which Organization and which app (`<app>-<org>.<domain>`; `<org>.<domain>`
+ * is the sign-in's own, see address.ts). A person is let in by an app session in that app's own cookie, made by
  * the handshake: the app's address sends the browser to the sign-in address, which holds the
  * Organization session and answers with a one-time code; the app's address trades it for its
  * cookie. The app never sees a cookie of the platform, nor a header it did not get from here.
  */
+import { addressOf, orgOrigin } from "./address.ts";
 import { dispatch } from "./dispatch.ts";
 import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
-import {
-  APP_COOKIE,
-  LABEL,
-  NO_STORE,
-  SIGN_IN,
-  cookie,
-  json,
-  redirect,
-  safeReturn,
-  sameOrigin,
-} from "./http.ts";
-import { ACCOUNT, accountService, type AccountDoor } from "./account.ts";
+import { APP_COOKIE, cookie, json, redirect, safeReturn, sameOrigin } from "./http.ts";
+import { accountService, type AccountDoor } from "./account.ts";
 import type { ControlObject } from "./control.ts";
 import { signIn, type SignInDoor } from "./sign-in.ts";
 
 export { APP_COOKIE, ORG_COOKIE, type PlatformMail } from "./http.ts";
-
-/** The label of an Organization's hub: `hub.<org>.<domain>`. */
-const HUB = "hub";
 
 export interface Door extends SignInDoor, Partial<Omit<AccountDoor, "mail">> {
   /** The control plane: where present, an Organization it does not list answers 404. */
@@ -49,38 +37,27 @@ function withoutPlatformCookies(request: Request): Headers {
   return headers;
 }
 
-/** Reads `<label>.<org>.<domain>`; `null` for any other address. */
-function addressOf(host: string, domain: string): { label: string; org: string } | null {
-  const suffix = `.${domain}`;
-  if (!host.endsWith(suffix)) return null;
-  const parts = host.slice(0, -suffix.length).split(".");
-  if (parts.length !== 2) return null;
-  const [label = "", org = ""] = parts;
-  return LABEL.test(label) && LABEL.test(org) ? { label, org } : null;
-}
-
 export async function frontDoor(request: Request, door: Door): Promise<Response> {
   const url = new URL(request.url);
   const hostname = url.hostname.toLowerCase();
+  const address = addressOf(hostname, door.domain);
+  if (!address) return json(404, "NOT_FOUND", "Nothing is served at this address.");
   // The developer accounts of Forgeron Cloud, outside every Organization.
-  if (hostname === `${ACCOUNT}.${door.domain}` && door.accounts)
+  if (address.kind === "console") {
+    if (!door.accounts) return json(404, "NOT_FOUND", "Nothing is served at this address.");
     return accountService(request, url, {
       accounts: door.accounts,
       ...(door.control ? { control: door.control } : {}),
       mail: door.mail,
     });
-  const address = addressOf(hostname, door.domain);
-  if (!address) return json(404, "NOT_FOUND", "Nothing is served at this address.");
+  }
   // An Organization answers only while the control plane lists it: deleted, it is gone.
   if (door.control && !(await door.control().exists(address.org)))
     return json(404, "NOT_FOUND", "No such Organization.");
   const org = door.orgHost(address.org);
 
-  if (address.label === SIGN_IN) return signIn(request, url, door, address.org);
-  // The hub (P2-15 builds it): until then, the sign-in address, where a person sees who they are.
-  if (address.label === HUB)
-    return redirect(`https://${SIGN_IN}.${address.org}.${door.domain}/`, NO_STORE);
-  const installed = await org.appAt(address.label);
+  if (address.kind === "org") return signIn(request, url, door, address.org);
+  const installed = await org.appAt(address.app);
   if (!installed) return json(404, "NOT_FOUND", "No such app in this Organization.");
 
   if (url.pathname === "/_sf/sign-out") {
@@ -90,7 +67,7 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
     const token = cookie(request, APP_COOKIE);
     if (token !== undefined) await org.signOutFromApp(token, installed.app);
     return redirect(
-      `https://${SIGN_IN}.${address.org}.${door.domain}/signed-out`,
+      `${orgOrigin(address.org, door.domain)}/signed-out`,
       {
         "cache-control": "no-store",
         "set-cookie": `${APP_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`,
@@ -113,8 +90,8 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
   const token = cookie(request, APP_COOKIE);
   const resolved = token === undefined ? null : await org.resolve(token, installed.app);
   if (!resolved?.ok) {
-    const there = new URL(`https://${SIGN_IN}.${address.org}.${door.domain}/`);
-    there.searchParams.set("app", address.label);
+    const there = new URL(`${orgOrigin(address.org, door.domain)}/`);
+    there.searchParams.set("app", address.app);
     there.searchParams.set("return", `${url.pathname}${url.search}`);
     // A page is sent to sign in; an API call is told why.
     const page =

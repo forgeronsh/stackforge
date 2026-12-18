@@ -48,7 +48,7 @@ afterAll(async () => {
   await worker?.dispose();
 });
 
-const ACCOUNT = "https://account.forgeron.test";
+const ACCOUNT = "https://console.forgeron.test";
 
 const at = (url: string, init: RequestInit & { cookie?: string } = {}) =>
   worker.fetch("/", {
@@ -156,7 +156,7 @@ const mails = async () =>
   }[];
 
 describe("creating and deleting an Organization", () => {
-  it("creates one through the API: its hub answers and its admin is invited", async () => {
+  it("creates one through the API: its sign-in answers and its admin is invited", async () => {
     const lea = await developer("lea");
     const created = await lea.call("/v1/organizations/create", {
       handle: "moreau",
@@ -168,23 +168,19 @@ describe("creating and deleting an Organization", () => {
       body: {
         ok: true,
         organization: { handle: "moreau", name: "Moreau Studio" },
-        hub: "https://hub.moreau.forgeron.test/",
+        hub: "https://hub-moreau.forgeron.test/",
         invited: "claire@moreau.test",
       },
     });
 
-    // Its addresses answer at once.
-    const hub = await at("https://hub.moreau.forgeron.test/");
-    expect(hub.status).toBe(302);
-    expect(hub.headers.get("location")).toBe("https://sign-in.moreau.forgeron.test/");
-    expect((await at("https://sign-in.moreau.forgeron.test/")).status).toBe(200);
+    // Its sign-in answers at once; its hub, once the hub app is installed there.
+    expect((await at("https://moreau.forgeron.test/")).status).toBe(200);
+    expect((await at("https://hub-moreau.forgeron.test/")).status).toBe(404);
 
     // The first admin joins by the mailed link, into the admin team.
     const [mail] = await mails();
     expect(mail).toMatchObject({ org: "moreau", to: "claire@moreau.test" });
-    const link = /https:\/\/sign-in\.moreau\.forgeron\.test\/invite\?token=\S+/.exec(
-      mail?.text ?? "",
-    )?.[0];
+    const link = /https:\/\/moreau\.forgeron\.test\/invite\?token=\S+/.exec(mail?.text ?? "")?.[0];
     expect(link).toBeDefined();
     const join = await at(link ?? "");
     expect(join.status).toBe(200);
@@ -203,6 +199,9 @@ describe("creating and deleting an Organization", () => {
     expect((await make("hub")).body).toEqual({ ok: false, reason: "reserved_handle" });
     expect((await make("moreau")).body).toEqual({ ok: false, reason: "handle_taken" });
     expect((await make("Not a handle")).body).toEqual({ ok: false, reason: "invalid_handle" });
+    // A hyphen would read as `<app>-<org>`.
+    expect((await make("moreau-studio")).body).toEqual({ ok: false, reason: "invalid_handle" });
+    expect((await make("ui")).body).toEqual({ ok: false, reason: "reserved_handle" });
     // A body signed by another key, or changed after signing, is refused.
     const other = await developer("other");
     expect((await noa.call("/v1/organizations/list", {}, other.sign)).status).toBe(401);
@@ -212,7 +211,7 @@ describe("creating and deleting an Organization", () => {
       reason: "unknown_organization",
     });
     // An address of no Organization answers 404.
-    expect((await at("https://hub.nobody.forgeron.test/")).status).toBe(404);
+    expect((await at("https://hub-nobody.forgeron.test/")).status).toBe(404);
   });
 
   it("deletes one: its addresses answer 404 and its handle is free again", async () => {
@@ -226,8 +225,8 @@ describe("creating and deleting an Organization", () => {
     expect((await sam.call("/v1/organizations/delete", { handle: "dupont" })).body).toEqual({
       ok: true,
     });
-    expect((await at("https://hub.dupont.forgeron.test/")).status).toBe(404);
-    expect((await at("https://sign-in.dupont.forgeron.test/")).status).toBe(404);
+    expect((await at("https://hub-dupont.forgeron.test/")).status).toBe(404);
+    expect((await at("https://dupont.forgeron.test/")).status).toBe(404);
     expect((await sam.call("/v1/organizations/list", {})).body).toEqual({
       ok: true,
       organizations: [],

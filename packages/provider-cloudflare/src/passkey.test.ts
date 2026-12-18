@@ -6,8 +6,8 @@ import { derToRaw, fromBase64Url, verifyAssertion, verifyRegistration } from "./
 
 const expected = {
   challenge: "Y2hhbGxlbmdlLW9uZQ",
-  origin: "https://sign-in.acme.forgeron.test",
-  rpId: "sign-in.acme.forgeron.test",
+  origin: "https://acme.forgeron.test",
+  rpId: "acme.forgeron.test",
 };
 
 describe("passkeys", () => {
@@ -39,11 +39,11 @@ describe("passkeys", () => {
     expect(
       await verifyRegistration(response, {
         ...expected,
-        origin: "https://hello.acme.forgeron.test",
+        origin: "https://hello-acme.forgeron.test",
       }),
     ).toMatchObject({ ok: false, reason: "wrong_origin" });
     expect(
-      await verifyRegistration(response, { ...expected, rpId: "acme.forgeron.test" }),
+      await verifyRegistration(response, { ...expected, rpId: "hello-acme.forgeron.test" }),
     ).toMatchObject({ ok: false, reason: "wrong_relying_party" });
     const lazy = await create("ES256", { ...expected, without: 0x04 });
     expect(await verifyRegistration(lazy.response, expected)).toMatchObject({

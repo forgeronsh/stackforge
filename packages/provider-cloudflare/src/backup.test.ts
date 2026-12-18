@@ -62,14 +62,11 @@ const at = (url: string, cookie?: string, init: RequestInit = {}) =>
     headers: { "x-test-url": url, ...(cookie === undefined ? {} : { cookie }) },
   });
 
-const APP = "https://hello.globex.forgeron.test";
+const APP = "https://hello-globex.forgeron.test";
 
 async function signIn(person: string): Promise<string> {
   const { token } = (await org("startSession", person, "passkey")) as { token: string };
-  const handed = await at(
-    "https://sign-in.globex.forgeron.test/?app=hello",
-    `__Host-sf_org=${token}`,
-  );
+  const handed = await at("https://globex.forgeron.test/?app=hello", `__Host-sf_org=${token}`);
   const traded = await at(handed.headers.get("location") ?? "");
   return (traded.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
 }

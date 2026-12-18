@@ -22,7 +22,7 @@ beforeAll(async () => {
       SF_ORG_HOST: "OrgHostObject",
       SF_TEST_BUCKET: "CodeBucket",
     },
-    text: { SF_DOMAIN: "forgeron.test" },
+    text: { SF_DOMAIN: "forgeron.test", SF_MAIL_FROM: "noreply@forgeron.test" },
     loaders: ["SF_LOADER"],
   });
 }, 60_000);
@@ -112,7 +112,7 @@ async function signedIn(handle: string): Promise<string> {
   })) as string;
   await org(handle, "addToTeam", person, "admin");
   const { token } = (await org(handle, "startSession", person, "passkey")) as { token: string };
-  const handed = await at(`https://sign-in.${handle}.forgeron.test/?app=cache`, {
+  const handed = await at(`https://${handle}.forgeron.test/?app=cache`, {
     cookie: `__Host-sf_org=${token}`,
   });
   const traded = await at(handed.headers.get("location") ?? "");
@@ -138,14 +138,14 @@ describe("the platform worker", () => {
   });
 
   it("serves an installed app through the Worker Loader", async () => {
-    const reply = await at("https://cache.acme.forgeron.test/", { cookie: acme.cookie });
+    const reply = await at("https://cache-acme.forgeron.test/", { cookie: acme.cookie });
     expect(reply.status).toBe(200);
     expect(await reply.json()).toMatchObject({ internet: "refused" });
   });
 
   it("serves the same app from the namespace's script of its digest", async () => {
     await worker.fetch("/__test/scripts");
-    const reply = await at("https://cache.beta.forgeron.test/", {
+    const reply = await at("https://cache-beta.forgeron.test/", {
       cookie: beta.cookie,
       via: "namespace",
     });
@@ -155,13 +155,13 @@ describe("the platform worker", () => {
   });
 
   it("gives apps no cache: what one Organization puts, no one reads back", async () => {
-    const put = await at("https://cache.acme.forgeron.test/put", { cookie: acme.cookie });
+    const put = await at("https://cache-acme.forgeron.test/put", { cookie: acme.cookie });
     expect(await put.json()).toEqual({ put: true });
     for (const [handle, cookie] of [
       ["acme", acme.cookie],
       ["beta", beta.cookie],
     ] as const) {
-      const read = await at(`https://cache.${handle}.forgeron.test/`, { cookie });
+      const read = await at(`https://cache-${handle}.forgeron.test/`, { cookie });
       // Nor can the app put the Cache API back: the platform's is fixed before its first line.
       expect(await read.json()).toEqual({
         default: null,
@@ -170,6 +170,33 @@ describe("the platform worker", () => {
         cacheReplaced: false,
       });
     }
+  });
+});
+
+describe("the platform's mail", () => {
+  it("sends a sign-in code through Email Service, from the platform's address", async () => {
+    await org("acme", "addPerson", { name: "Ada", email: "ada@acme.test" });
+    await worker.fetch("/__test/sent");
+    const reply = await worker.fetch("/", {
+      method: "POST",
+      headers: {
+        "x-test-url": "https://acme.forgeron.test/code",
+        origin: "https://acme.forgeron.test",
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({ email: "ada@acme.test" }),
+    });
+    expect(reply.status).toBe(200);
+    const [mail] = (await (await worker.fetch("/__test/sent")).json()) as {
+      from: unknown;
+      to: string;
+      subject: string;
+    }[];
+    expect(mail).toMatchObject({
+      from: { name: "Forgeron", email: "noreply@forgeron.test" },
+      to: "ada@acme.test",
+    });
+    expect(mail?.subject).toMatch(/^\d{6} is your sign-in code$/);
   });
 });
 
