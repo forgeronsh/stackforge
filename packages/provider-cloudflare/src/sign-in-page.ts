@@ -1,8 +1,10 @@
 /**
  * The pages of the sign-in address (`sign-in.<org>.<domain>`): an address, a code by mail, a
  * passkey. Plain HTML that works without script, except the passkey, which needs WebAuthn. Every
- * page is served with a strict Content Security Policy: its one script and style carry a nonce.
+ * page is a card of @forgeron/ui's sign-in block, served with a strict Content Security Policy:
+ * its one script and style carry a nonce.
  */
+import { KIT_CSS } from "./kit-css.ts";
 
 export const escape = (text: string): string =>
   text.replace(
@@ -27,22 +29,38 @@ export const continueUrl = (go: Continue): string => {
   return `/?${params.toString()}`;
 };
 
-const STYLE = `
-:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
-body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: Canvas; }
-main { width: min(22rem, 100% - 2rem); }
-h1 { font-size: 1.25rem; margin: 0 0 .25rem; }
-p { color: GrayText; margin: 0 0 1.25rem; line-height: 1.4; }
-form, .actions { display: grid; gap: .75rem; margin: 0 0 .75rem; }
-label { font-size: .875rem; }
-input { font: inherit; padding: .625rem .75rem; border: 1px solid GrayText; border-radius: .5rem; }
-button { font: inherit; padding: .625rem .75rem; border-radius: .5rem; border: 1px solid GrayText;
-  background: CanvasText; color: Canvas; cursor: pointer; }
-button.quiet, a.quiet { background: transparent; color: CanvasText; text-align: center; }
-.or { text-align: center; margin: .75rem 0; }
-.error { color: #c0392b; }
-[hidden] { display: none; }
-`;
+/** A field of a form, as the kit's `Field` draws it: its label above its input. */
+export const field = (id: string, label: string, input: string): string =>
+  `<div class="fg-field"><label class="fg-field-label" for="${id}">${label}</label><input class="fg-input" id="${id}" ${input}></div>`;
+
+/** A key of the kit, full width in the card: `primary` for the one way on, `secondary` else. */
+export const key = (
+  label: string,
+  kind: "primary" | "secondary" = "primary",
+  attributes = 'type="submit"',
+): string => `<button ${attributes} class="fg-btn fg-btn-${kind} fg-btn-lg">${label}</button>`;
+
+/** A link drawn as a secondary key, for the way on from a page. */
+const keyLink = (href: string, label: string): string =>
+  `<a class="fg-btn fg-btn-secondary fg-btn-lg" href="${escape(href)}">${escape(label)}</a>`;
+
+/** A line under the title. */
+export const lead = (html: string): string => `<p class="fg-muted">${html}</p>`;
+
+/** The small print at the foot of the card. */
+export const hint = (html: string): string => `<p class="fg-auth-hint">${html}</p>`;
+
+/** The dotted rule between two ways in. */
+export const or = (text = "or"): string => `<div class="fg-or">${escape(text)}</div>`;
+
+/** What went wrong, above the form, as the kit's alert. */
+export const alert = (message: string | undefined): string =>
+  message === undefined
+    ? ""
+    : `<div role="alert" class="fg-alert fg-c-red"><p class="fg-alert-body">${escape(message)}</p></div>`;
+
+/** Where the passkey script tells what went wrong: hidden until then, then the kit's alert. */
+export const PASSKEY_ERROR = '<div role="alert" id="passkey-error" hidden></div>';
 
 /** The script of the passkey buttons: WebAuthn, then the JSON calls of the sign-in. */
 const SCRIPT = `
@@ -55,7 +73,15 @@ const post = async (path, body) => {
   return r.json();
 };
 const error = document.getElementById("passkey-error");
-const fail = (text) => { if (error) { error.textContent = text; error.hidden = false; } };
+const fail = (text) => {
+  if (!error) return;
+  const body = document.createElement("p");
+  body.className = "fg-alert-body";
+  body.textContent = text;
+  error.className = "fg-alert fg-c-red";
+  error.replaceChildren(body);
+  error.hidden = false;
+};
 const go = JSON.parse(document.getElementById("continue")?.textContent ?? "{}");
 document.getElementById("passkey-sign-in")?.addEventListener("click", async () => {
   try {
@@ -87,12 +113,18 @@ document.getElementById("passkey-add")?.addEventListener("click", async () => {
 });
 `;
 
+/**
+ * A page of the sign-in, as a card of the kit's sign-in block in the middle of the page: the mark,
+ * `heading`, then `body` (paragraphs, a form of fields and keys, links). The kit's stylesheet is
+ * inline, under the page's nonce; its fonts are data: URLs.
+ */
 export function page(
   title: string,
   body: string,
   go: Continue | null,
   nonce: string,
   script: string = SCRIPT,
+  heading: string = title,
 ): string {
   const data =
     go === null
@@ -102,8 +134,10 @@ export function page(
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>${escape(title)}</title><style nonce="${nonce}">${STYLE}</style></head>
-<body><main>${body}</main>
+<title>${escape(title)}</title><style nonce="${nonce}">${KIT_CSS}</style></head>
+<body class="fg-auth-page"><main class="fg-slab fg-auth">
+<div class="fg-auth-head"><span class="fg-auth-mark" aria-hidden="true"></span><h1 class="fg-b-h2">${escape(heading)}</h1></div>
+${body}</main>
 <script type="application/json" id="continue">${data}</script>
 <script nonce="${nonce}">${script}</script></body></html>`;
 }
@@ -113,21 +147,21 @@ export interface Rendered {
   html: string;
 }
 
+const back = (go: Continue): string =>
+  `/?${new URLSearchParams({ ...(go.app === null ? {} : { app: go.app }), return: go.return }).toString()}`;
+
 /** The first page: a passkey, or an address to send a code to. */
 export const signInPage = (org: string, go: Continue, nonce: string, error?: string): Rendered => ({
   status: error === undefined ? 200 : 400,
   html: page(
-    "Sign in",
-    `<h1>Sign in to ${escape(org)}</h1>
-<p>Use your passkey, or get a code by mail.</p>
-<div class="actions"><button type="button" id="passkey-sign-in">Sign in with a passkey</button></div>
-<p class="error" id="passkey-error" hidden></p>
-<div class="or">or</div>
+    `Sign in to ${org}`,
+    `${alert(error)}${key("Sign in with a passkey", "secondary", 'type="button" id="passkey-sign-in"')}
+${PASSKEY_ERROR}
+${or()}
 <form method="post" action="/code">${hidden(go)}
-<label for="email">Work email</label>
-<input id="email" name="email" type="email" autocomplete="username webauthn" required>
-${error === undefined ? "" : `<p class="error">${escape(error)}</p>`}
-<button class="quiet" type="submit">Send me a code</button></form>`,
+${field("email", "Work email", 'name="email" type="email" placeholder="name@company.com" autocomplete="username webauthn" required')}
+${key("Send me a code")}</form>
+${hint(`No password: a passkey or the code we mail you signs you in to every app of ${escape(org)}.`)}`,
     go,
     nonce,
   ),
@@ -138,15 +172,12 @@ export const codePage = (email: string, go: Continue, nonce: string, error?: str
   status: error === undefined ? 200 : 400,
   html: page(
     "Check your mail",
-    `<h1>Check your mail</h1>
-<p>If ${escape(email)} belongs to a member, a 6-digit code is on its way. It works for 10 minutes.</p>
+    `${alert(error)}${lead(`If ${escape(email)} belongs to a member, a 6-digit code is on its way.`)}
 <form method="post" action="/verify">${hidden(go)}
 <input type="hidden" name="email" value="${escape(email)}">
-<label for="code">Code</label>
-<input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus>
-${error === undefined ? "" : `<p class="error">${escape(error)}</p>`}
-<button type="submit">Sign in</button></form>
-<a class="quiet" href="${escape(`/?${new URLSearchParams({ ...(go.app === null ? {} : { app: go.app }), return: go.return }).toString()}`)}">Use another address</a>`,
+${field("code", "Code", 'name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6 digits" required autofocus')}
+${key("Sign in")}</form>
+${hint(`It works once, for 10 minutes. <a href="${escape(back(go))}">Use another address</a>.`)}`,
     go,
     nonce,
   ),
@@ -157,13 +188,14 @@ export const offerPasskeyPage = (name: string, go: Continue, nonce: string): Ren
   status: 200,
   html: page(
     "Add a passkey",
-    `<h1>Welcome, ${escape(name)}</h1>
-<p>Next time, sign in with your face, your fingerprint or your device's PIN: add a passkey.</p>
-<div class="actions"><button type="button" id="passkey-add">Add a passkey</button></div>
-<p class="error" id="passkey-error" hidden></p>
-<form method="get" action="/">${hidden(go)}<button class="quiet" type="submit">Not now</button></form>`,
+    `${lead("Next time, sign in with your face, your fingerprint or your device's PIN: add a passkey.")}
+${key("Add a passkey", "primary", 'type="button" id="passkey-add"')}
+${PASSKEY_ERROR}
+<form method="get" action="/">${hidden(go)}${key("Not now", "secondary")}</form>`,
     go,
     nonce,
+    undefined,
+    `Welcome, ${name}`,
   ),
 });
 
@@ -175,13 +207,14 @@ export const signedInPage = (
   status: 200,
   html: page(
     "Signed in",
-    `<h1>${escape(who.name)}</h1>
-<p>Signed in as ${escape(who.email)}. ${who.passkeys === 0 ? "No passkey yet." : `${who.passkeys} passkey${who.passkeys === 1 ? "" : "s"}.`}</p>
-<div class="actions"><button type="button" id="passkey-add" class="quiet">Add a passkey</button></div>
-<p class="error" id="passkey-error" hidden></p>
-<form method="post" action="/sign-out"><button type="submit">Sign out</button></form>`,
+    `${lead(`Signed in as ${escape(who.email)}. ${who.passkeys === 0 ? "No passkey yet." : `${who.passkeys} passkey${who.passkeys === 1 ? "" : "s"}.`}`)}
+${key("Add a passkey", "secondary", 'type="button" id="passkey-add"')}
+${PASSKEY_ERROR}
+<form method="post" action="/sign-out">${key("Sign out")}</form>`,
     { app: null, return: "/" },
     nonce,
+    undefined,
+    who.name,
   ),
 });
 
@@ -193,14 +226,12 @@ export const invitePage = (
 ): Rendered => ({
   status: 200,
   html: page(
-    "Join",
-    `<h1>Join ${escape(org)}</h1>
-<p>You are invited as ${escape(invitation.email)}.</p>
+    `Join ${org}`,
+    `${lead(`You are invited as ${escape(invitation.email)}.`)}
 <form method="post" action="/invite">
 <input type="hidden" name="token" value="${escape(invitation.token)}">
-<label for="name">Your name</label>
-<input id="name" name="name" autocomplete="name" maxlength="100" required autofocus>
-<button type="submit">Join</button></form>`,
+${field("name", "Your name", 'name="name" autocomplete="name" maxlength="100" required autofocus')}
+${key("Join")}</form>`,
     null,
     nonce,
   ),
@@ -210,10 +241,9 @@ export const invitePage = (
 export const inviteGonePage = (nonce: string): Rendered => ({
   status: 410,
   html: page(
-    "Invitation",
-    `<h1>This invitation cannot be used</h1>
-<p>It was already used, withdrawn, or is more than seven days old. Ask the person who invited you for a new one.</p>
-<a class="quiet" href="/">Sign in</a>`,
+    "This invitation cannot be used",
+    `${lead("It was already used, withdrawn, or is more than seven days old. Ask the person who invited you for a new one.")}
+${keyLink("/", "Sign in")}`,
     null,
     nonce,
   ),
@@ -223,8 +253,8 @@ export const signedOutPage = (nonce: string): Rendered => ({
   status: 200,
   html: page(
     "Signed out",
-    `<h1>Signed out</h1><p>You are signed out of every app of this Organization.</p>
-<a class="quiet" href="/">Sign in again</a>`,
+    `${lead("You are signed out of every app of this Organization.")}
+${keyLink("/", "Sign in again")}`,
     null,
     nonce,
   ),
