@@ -30,9 +30,9 @@ export interface StoredPasskey {
 export interface Expected {
   /** The challenge it gave, base64url. */
   challenge: string;
-  /** `https://sign-in.<org>.<domain>`. */
+  /** `https://<org>.<domain>`. */
   origin: string;
-  /** `sign-in.<org>.<domain>`. */
+  /** `<org>.<domain>`. */
   rpId: string;
 }
 

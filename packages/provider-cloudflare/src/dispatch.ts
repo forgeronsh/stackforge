@@ -6,46 +6,6 @@
 import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
 import type { ResolvedPerson } from "./org.ts";
 
-/** An app version uploaded to a Workers for Platforms namespace, one script per version. */
-export function namespaceCode(
-  namespace: {
-    get(name: string, args?: { props?: unknown }): { fetch(request: Request): Promise<Response> };
-  },
-  script: string,
-): AppCode {
-  return { entrypoint: (props) => namespace.get(script, { props }) };
-}
-
-/** An app version loaded by a Worker Loader (Dynamic Workers): its modules by digest. */
-export function loadedCode(
-  loader: {
-    get(
-      id: string,
-      code: () => Promise<{
-        compatibilityDate: string;
-        mainModule: string;
-        modules: Record<string, string>;
-        globalOutbound: null;
-      }>,
-    ): {
-      getEntrypoint(
-        name?: string,
-        options?: { props?: unknown },
-      ): { fetch(request: Request): Promise<Response> };
-    };
-  },
-  id: string,
-  modules: () => Promise<{ mainModule: string; modules: Record<string, string> }>,
-): AppCode {
-  const worker = loader.get(id, async () => ({
-    compatibilityDate: "2026-12-01",
-    ...(await modules()),
-    // An app reaches nothing but its host: no fetch to the internet from its code.
-    globalOutbound: null,
-  }));
-  return { entrypoint: (props) => worker.getEntrypoint(undefined, { props }) };
-}
-
 export interface Dispatch {
   request: Request;
   /** The App Host of the installed app, and its name (`<org>/<app>`). */

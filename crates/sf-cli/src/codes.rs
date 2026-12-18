@@ -31,8 +31,6 @@ pub const NOT_SIGNED_IN: &str = "SF0013";
 pub const CLOUD_UNREACHABLE: &str = "SF0014";
 /// Forgeron Cloud refused to sign this computer in, or to renew its Identity.
 pub const CLOUD_REFUSED: &str = "SF0015";
-/// No Forgeron Cloud address is set.
-pub const NO_CLOUD_ADDRESS: &str = "SF0016";
 /// This system cannot confine the build: no Landlock, or too old.
 pub const NO_SANDBOX: &str = "SF0017";
 /// The project has no lockfile: a deploy installs exactly it.
@@ -101,7 +99,6 @@ pub const TITLES: &[(&str, &str)] = &[
         CLOUD_REFUSED,
         "Forgeron Cloud refused to sign this computer in or to renew its Identity",
     ),
-    (NO_CLOUD_ADDRESS, "No Forgeron Cloud address is set"),
     (
         BUNDLE_MISMATCH,
         "The written bundle does not match its bundle.json",

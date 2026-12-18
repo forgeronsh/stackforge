@@ -1,6 +1,6 @@
 /**
  * The developer accounts of Forgeron Cloud (P2-17), on one Durable Object: an account is made and
- * opened with a passkey only, on `account.<domain>`; a workstation joins it by the device flow
+ * opened with a passkey only, on `console.<domain>`; a workstation joins it by the device flow
  * (RFC 8628) of `stackforge login`, and gets an Identity certificate (C9) for the key it made: 7
  * days, renewed by the device itself while it is in use, revoked at `stackforge logout`.
  *
@@ -50,7 +50,7 @@ export const CERTIFICATE_SECONDS = 7 * 24 * 60 * 60;
 const IDLE_SECONDS = 30 * 24 * 60 * 60;
 /** How far a signed renewal or revocation may be from the service's clock. */
 const SKEW_SECONDS = 5 * 60;
-/** The browser session of `account.<domain>`. */
+/** The browser session of `console.<domain>`. */
 const SESSION_SECONDS = 12 * 60 * 60;
 const CHALLENGE_SECONDS = 5 * 60;
 

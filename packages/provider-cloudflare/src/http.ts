@@ -5,9 +5,6 @@ export const APP_COOKIE = "__Host-sf_session";
 /** The cookie of the Organization session, on the sign-in address only. */
 export const ORG_COOKIE = "__Host-sf_org";
 
-export const SIGN_IN = "sign-in";
-export const LABEL = /^[a-z][a-z0-9-]{0,38}$/;
-
 /** A mail the platform sends itself, in plain text. */
 export interface PlatformMail {
   to: string;
@@ -41,7 +38,8 @@ export const sameOrigin = (request: Request, url: URL): boolean =>
 
 export const NO_STORE = { "cache-control": "no-store" };
 
-/** A page of the platform: never cached, never framed, one script and style by nonce. */
+/** A page of the platform: never cached, never framed, one script and style by nonce, fonts
+ * from data: URLs (the kit's Geist, inline in its stylesheet). */
 export function html(
   { status, html: body }: { status: number; html: string },
   nonce: string,
@@ -56,6 +54,7 @@ export function html(
         "default-src 'none'",
         `script-src 'nonce-${nonce}'`,
         `style-src 'nonce-${nonce}'`,
+        "font-src data:",
         "connect-src 'self'",
         "form-action 'self'",
         "frame-ancestors 'none'",

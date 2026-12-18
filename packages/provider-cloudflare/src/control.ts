@@ -9,7 +9,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { TrustRoot } from "@stackforge/contracts/trust";
 
-import { LABEL } from "./http.ts";
+import { NAME } from "./address.ts";
 import type { OrgBindings, OrgHostObject } from "./org.ts";
 
 /** The bindings of the control plane. */
@@ -35,13 +35,17 @@ export const RESERVED_HANDLES = new Set([
   "docs",
   "forgeron",
   "help",
+  "font",
   "hub",
+  "icons",
   "login",
   "mail",
+  "mcp",
   "sign-in",
   "stackforge",
   "status",
   "support",
+  "ui",
   "www",
 ]);
 
@@ -135,7 +139,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
   }): Promise<Created | { ok: false; reason: CreateRefusal }> {
     const handle = input.handle.trim().toLowerCase();
     const name = input.name.trim();
-    if (!LABEL.test(handle) || handle.endsWith("-")) return { ok: false, reason: "invalid_handle" };
+    if (!NAME.test(handle)) return { ok: false, reason: "invalid_handle" };
     if (RESERVED_HANDLES.has(handle)) return { ok: false, reason: "reserved_handle" };
     if (name === "" || name.length > 100) return { ok: false, reason: "invalid_name" };
     if (!EMAIL.test(input.adminEmail.trim())) return { ok: false, reason: "invalid_email" };

@@ -7,7 +7,8 @@ import { DurableObject } from "cloudflare:workers";
 import type { RecordingHeader } from "@stackforge/contracts/host-api";
 import type { CronJob } from "@stackforge/host-core";
 
-import { dispatch, loadedCode } from "../src/dispatch.ts";
+import { loadedCode } from "../src/code.ts";
+import { dispatch } from "../src/dispatch.ts";
 import { frontDoor } from "../src/door.ts";
 import {
   AppHostObject as BaseAppHost,

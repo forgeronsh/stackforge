@@ -68,8 +68,8 @@ const at = (url: string, init: RequestInit & { cookie?: string } = {}) =>
     },
   });
 
-const APP = "https://hello.acme.forgeron.test";
-const SIGN_IN = "https://sign-in.acme.forgeron.test";
+const APP = "https://hello-acme.forgeron.test";
+const SIGN_IN = "https://acme.forgeron.test";
 
 describe("the front door of an Organization", () => {
   it("signs a person into an app by the handshake, and keeps everyone else out", async () => {
@@ -130,7 +130,7 @@ describe("the front door of an Organization", () => {
       cookie: `__Host-sf_org=${token}`,
     });
     expect(new URL(coded.headers.get("location") ?? "").searchParams.get("return")).toBe("/");
-    expect((await at("https://nope.acme.forgeron.test/")).status).toBe(404);
+    expect((await at("https://nope-acme.forgeron.test/")).status).toBe(404);
     expect((await at("https://hello.acme.other.test/")).status).toBe(404);
     expect((await at(`${SIGN_IN}/?app=nope`, { cookie: `__Host-sf_org=${token}` })).status).toBe(
       404,
@@ -227,7 +227,7 @@ describe("the sign-in address", () => {
     const handed = await at(`${SIGN_IN}/?app=hello&return=/x`, { cookie: orgCookie });
     expect(handed.status).toBe(302);
     expect(handed.headers.get("location")).toMatch(
-      /^https:\/\/hello\.acme\.forgeron\.test\/_sf\/session\?code=/,
+      /^https:\/\/hello-acme\.forgeron\.test\/_sf\/session\?code=/,
     );
 
     // Signing out of the sign-in address ends it.
@@ -254,7 +254,7 @@ describe("the sign-in address", () => {
     const ivy = (await org("addPerson", { name: "Ivy", email: "ivy@acme.test" })) as string;
     const { token } = (await org("startSession", ivy, "email_code")) as { token: string };
     const orgCookie = `__Host-sf_org=${token}`;
-    const party = { origin: SIGN_IN, rpId: "sign-in.acme.forgeron.test" };
+    const party = { origin: SIGN_IN, rpId: "acme.forgeron.test" };
 
     expect((await call("/passkey/register/options", {})).status).toBe(401);
     const options = (await (await call("/passkey/register/options", {}, orgCookie)).json()) as {
