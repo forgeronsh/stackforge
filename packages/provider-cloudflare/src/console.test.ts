@@ -296,6 +296,12 @@ describe("the console, without the CLI", () => {
     const page = await at(`${CONSOLE}/sign-up`);
     expect(page.headers.get("referrer-policy")).toBe("same-origin");
     expect(await page.text()).not.toContain("no-referrer");
+    // A new Organization's form ends on its own address: the browser follows that redirect only
+    // if form-action lets it.
+    const newOrg = await at(`${CONSOLE}/orgs/new`, { cookie: owner });
+    expect(newOrg.headers.get("content-security-policy")).toContain(
+      "form-action 'self' https://*.forgeron.test",
+    );
     // Its owner can join it later from the console.
     const join = await form(`${CONSOLE}/orgs/beta/join`, {}, owner);
     expect(join.headers.get("location")).toMatch(/^https:\/\/beta\.forgeron\.test\/invite\?token=/);
