@@ -592,7 +592,10 @@ export class AccountsObject extends DurableObject<AccountBindings> {
 
   /** The public key of a device that is neither revoked nor unknown (raw, base64url). */
   devicePublicKey(device: string): string | null {
-    const row = this.#rows("SELECT public_key FROM device WHERE id = ? AND revoked IS NULL", device)[0];
+    const row = this.#rows(
+      "SELECT public_key FROM device WHERE id = ? AND revoked IS NULL",
+      device,
+    )[0];
     return row ? String(row[0]) : null;
   }
 

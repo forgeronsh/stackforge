@@ -5,12 +5,15 @@
 //   bunx wrangler@4.176.0 deploy --env platforms        (Workers for Platforms: namespace mode)
 // The two differ only in SF_APP_CODE and its binding; every host, door and table is the same.
 //
-// Before a first deploy: create the two buckets, onboard forgeron.sh to Email Service (sending),
+// Before a first deploy: create the three buckets (code, backups, blobs: the files deploys send), onboard forgeron.sh to Email Service (sending),
 // add a proxied DNS record `*` (AAAA 100::) so that every first-level name reaches the route,
 // and put the secrets with `bun scripts/production-secrets.ts` (it makes them and hands them to
 // `wrangler secret put` without showing them): SF_BACKUP_KEY, SF_IDENTITY_CA_KEY, SF_TRUST_ROOT.
 // Addresses (address.ts), one label under the domain: `console.`, `<org>.`, `<app>-<org>.`.
 // The apex is the landing's, and ui., font., icons. keep their own Workers.
+// Deploys (C7, `stackforge deploy`) answer on console.; they build once SF_BUILD is bound to the
+// Builds service (P2-19, deployed apart with its containers): until then a deploy stops at its
+// build with SF7004.
 {
   "name": "forgeron-cloud",
   "main": "src/platform.ts",
@@ -32,6 +35,7 @@
       { "name": "SF_ORG_HOST", "class_name": "OrgHostObject" },
       { "name": "SF_ACCOUNTS", "class_name": "AccountsObject" },
       { "name": "SF_CONTROL", "class_name": "ControlObject" },
+      { "name": "SF_DEPLOY", "class_name": "DeployObject" },
     ],
   },
   "migrations": [
@@ -45,10 +49,12 @@
         "ControlObject",
       ],
     },
+    { "tag": "v2", "new_sqlite_classes": ["DeployObject"] },
   ],
   "r2_buckets": [
     { "binding": "SF_CODE_BUCKET", "bucket_name": "forgeron-code", "jurisdiction": "eu" },
     { "binding": "SF_BACKUP_BUCKET", "bucket_name": "forgeron-backups", "jurisdiction": "eu" },
+    { "binding": "SF_BLOB_BUCKET", "bucket_name": "forgeron-blobs", "jurisdiction": "eu" },
   ],
   "observability": { "enabled": true },
 
@@ -74,10 +80,12 @@
           { "name": "SF_ORG_HOST", "class_name": "OrgHostObject" },
           { "name": "SF_ACCOUNTS", "class_name": "AccountsObject" },
           { "name": "SF_CONTROL", "class_name": "ControlObject" },
+          { "name": "SF_DEPLOY", "class_name": "DeployObject" },
         ],
       },
       "r2_buckets": [
         { "binding": "SF_BACKUP_BUCKET", "bucket_name": "forgeron-backups", "jurisdiction": "eu" },
+        { "binding": "SF_BLOB_BUCKET", "bucket_name": "forgeron-blobs", "jurisdiction": "eu" },
       ],
     },
   },

@@ -27,13 +27,8 @@ import { fromBase64, ulid } from "@stackforge/host-core";
 
 import type { AccountsObject } from "./accounts.ts";
 import type { ControlObject } from "./control.ts";
-import {
-  appAddress,
-  blobKey,
-  type BlobStore,
-  type DeployObject,
-  type DeployOrgHost,
-} from "./deploys.ts";
+import { appOrigin } from "./address.ts";
+import { blobKey, type BlobStore, type DeployObject, type DeployOrgHost } from "./deploys.ts";
 import { NO_STORE } from "./http.ts";
 
 /** What the deploy API reaches. */
@@ -96,7 +91,7 @@ async function verifyEd25519(rawKey: Uint8Array, message: Uint8Array, signature:
   }
 }
 
-/** The address of an Organization's apps: `account.<domain>` serves `<app>.<org>.<domain>`. */
+/** The domain of the console's address (`console.<domain>`), the apps' too. */
 const domainOf = (url: URL) => url.hostname.slice(url.hostname.indexOf(".") + 1);
 
 export async function deployApi(
@@ -198,7 +193,11 @@ export async function deployApi(
     if (parts.length === 5 && parts[4] === "rollbacks" && request.method === "POST") {
       const parsed = RollbackRequestSchema.safeParse(body());
       if (!parsed.success)
-        return apiError(400, "SF7001", `The rollback request is malformed: ${parsed.error.message}`);
+        return apiError(
+          400,
+          "SF7001",
+          `The rollback request is malformed: ${parsed.error.message}`,
+        );
       const result = await door
         .orgHost(org)
         .rollbackInstall(
@@ -230,7 +229,7 @@ export async function deployApi(
       return ok({
         organization: org,
         app,
-        address: appAddress(slug, org, domain),
+        address: `${appOrigin(slug, org, domain)}/`,
         live: release(state?.current ?? null),
         waiting: state?.pending ? release(state.pending.release) : null,
         kept: (state?.kept ?? []).map((r) => release(r)),

@@ -91,7 +91,6 @@ export {
 export {
   DeployObject,
   SEAL_MINUTES,
-  appAddress,
   blobKey,
   r2BlobStore,
   type BlobStore,

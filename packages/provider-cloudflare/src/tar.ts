@@ -73,6 +73,8 @@ export async function gzipTar(
     parts.push(bytes, pad(bytes.length));
   }
   parts.push(new Uint8Array(BLOCK * 2));
-  const stream = new Blob(parts as Uint8Array<ArrayBuffer>[]).stream().pipeThrough(new CompressionStream("gzip"));
+  const stream = new Blob(parts as Uint8Array<ArrayBuffer>[])
+    .stream()
+    .pipeThrough(new CompressionStream("gzip"));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }

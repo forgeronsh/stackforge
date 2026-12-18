@@ -12,8 +12,7 @@ import { trustRoot } from "./sealed.ts";
 import { writeZip, type ZipEntry } from "./zip.ts";
 import { startWorkerd, type Workerd } from "../src/testing.ts";
 
-const sha256 = (bytes: Uint8Array) =>
-  `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+const sha256 = (bytes: Uint8Array) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 
 function filesOf(dir: string, prefix = ""): ZipEntry[] {
   return readdirSync(dir)
@@ -46,7 +45,7 @@ export async function notesBundle(version: string): Promise<Uint8Array> {
 }
 
 /** The build key of test/sealed.ts (seed 9), PKCS #8, base64. */
-export const BUILD_KEY = Buffer.from([
+const BUILD_KEY = Buffer.from([
   0x30,
   0x2e,
   0x02,
@@ -68,7 +67,7 @@ export const BUILD_KEY = Buffer.from([
 
 /**
  * Forgeron Cloud with accounts, Organizations, builds and deploys, the Organizations trusting
- * the build key of the tests. Its account address is `account.forgeron.test`; a call to
+ * the build key of the tests. Its account address is `console.forgeron.test`; a call to
  * `/v1/...` on the worker's own address reaches it too, as the CLI sends them.
  */
 export async function deployCloud(org: string): Promise<Workerd> {

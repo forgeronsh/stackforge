@@ -198,7 +198,7 @@ fn deploys_an_app_then_rolls_it_back() {
     assert_eq!(code, 0);
     assert_eq!(end(&events)["status"], "ok");
 
-    let app = "https://notes.moreau.forgeron.test/";
+    let app = "https://notes-moreau.forgeron.test/";
     assert_eq!(cloud.ask(&format!("get {app}"))["status"], 404);
 
     project(&mut cloud, dir, "1.0.0");

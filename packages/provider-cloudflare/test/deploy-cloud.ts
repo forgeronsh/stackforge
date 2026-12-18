@@ -17,7 +17,7 @@ import { createInterface } from "node:readline";
 import { create } from "./authenticator.ts";
 import { deployCloud, notesBundle } from "./deploy.ts";
 
-const ACCOUNT = "https://account.forgeron.test";
+const ACCOUNT = "https://console.forgeron.test";
 const [handle = "lea", org = "moreau"] = process.argv.slice(2);
 const worker = await deployCloud(org);
 
@@ -38,7 +38,9 @@ const page = (path: string, body: unknown) =>
     body: JSON.stringify(body),
   });
 
-const options = (await (await page("/passkey/create/options", { handle, name: handle })).json()) as {
+const options = (await (
+  await page("/passkey/create/options", { handle, name: handle })
+).json()) as {
   challenge: string;
   rpId: string;
 };

@@ -27,7 +27,7 @@ afterAll(async () => {
   await worker?.dispose();
 });
 
-const ACCOUNT = "https://account.forgeron.test";
+const ACCOUNT = "https://console.forgeron.test";
 
 const at = (url: string, init: RequestInit & { cookie?: string } = {}) =>
   worker.fetch("/", {
@@ -49,11 +49,17 @@ const page = (path: string, body: unknown) =>
 
 /** An account with a signed-in device, and the CLI's signed calls. */
 async function developer(handle: string) {
-  const options = (await (await page("/passkey/create/options", { handle, name: handle })).json()) as {
+  const options = (await (
+    await page("/passkey/create/options", { handle, name: handle })
+  ).json()) as {
     challenge: string;
     rpId: string;
   };
-  const made = await create("ES256", { origin: ACCOUNT, rpId: options.rpId, challenge: options.challenge });
+  const made = await create("ES256", {
+    origin: ACCOUNT,
+    rpId: options.rpId,
+    challenge: options.challenge,
+  });
   const created = await page("/passkey/create", { credential: made.response });
   const cookie = (created.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
   const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, [
@@ -73,7 +79,9 @@ async function developer(handle: string) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-  const started = (await (await plain("/v1/device/code", { name: "laptop", publicKey })).json()) as {
+  const started = (await (
+    await plain("/v1/device/code", { name: "laptop", publicKey })
+  ).json()) as {
     deviceCode: string;
     userCode: string;
   };
@@ -135,7 +143,11 @@ async function source(version: string) {
     ["bundle.sfb", await notesBundle(version)],
     ["package.json", new TextEncoder().encode('{"name":"notes"}\n')],
   ]);
-  const listed = [...files].map(([path, bytes]) => ({ path, size: bytes.length, digest: sha256(bytes) }));
+  const listed = [...files].map(([path, bytes]) => ({
+    path,
+    size: bytes.length,
+    digest: sha256(bytes),
+  }));
   return { files, listed };
 }
 
@@ -155,11 +167,11 @@ async function deploy(dev: Dev, version: string) {
   expect(created.status).toBe(201);
   const id = String(created.body.id);
   const missing = created.body.missing as string[];
-  for (const [, bytes] of files) {
-    const digest = sha256(bytes);
-    if (missing.includes(digest))
-      expect((await dev.call("PUT", `/v1/blobs/${digest}`, bytes)).status).toBe(200);
-  }
+  const sent: number[] = [];
+  for (const [, bytes] of files)
+    if (missing.includes(sha256(bytes)))
+      sent.push((await dev.call("PUT", `/v1/blobs/${sha256(bytes)}`, bytes)).status);
+  expect(sent).toEqual(missing.map(() => 200));
   const started = await dev.call("POST", `/v1/deploys/${id}/start`, {});
   expect(started.status).toBe(200);
   let deployState: Record<string, unknown> = started.body;
@@ -234,8 +246,9 @@ describe("stackforge deploy against Forgeron Cloud", () => {
       "live",
     ]);
     expect(lines.some((e) => e.type === "log")).toBe(true);
-    const later = (await lea.call("GET", `/v1/deploys/${first.id}/events?after=${lines.length - 1}`))
-      .body;
+    const later = (
+      await lea.call("GET", `/v1/deploys/${first.id}/events?after=${lines.length - 1}`)
+    ).body;
     expect(String(later).trim().split("\n")).toHaveLength(1);
 
     // A second deploy sends only what changed: the bundle and app.ts.
@@ -246,7 +259,7 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     const status = await lea.call("GET", "/v1/orgs/moreau/apps/lea.notes");
     expect(status.body).toMatchObject({
       app: "lea.notes",
-      address: "https://notes.moreau.forgeron.test/",
+      address: "https://notes-moreau.forgeron.test/",
       live: { version: "1.1.0" },
       kept: [{ version: "1.0.0" }],
       waiting: null,
@@ -304,7 +317,10 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect(created.status).toBe(201);
     const id = String(created.body.id);
     const early = await eve.call("POST", `/v1/deploys/${id}/start`, {});
-    expect(early).toMatchObject({ status: 409, body: { error: { code: "SF7003", retryable: true } } });
+    expect(early).toMatchObject({
+      status: 409,
+      body: { error: { code: "SF7003", retryable: true } },
+    });
     const forged = await eve.call("POST", `/v1/deploys/${id}/seal`, {
       entry: {
         role: "publisher",

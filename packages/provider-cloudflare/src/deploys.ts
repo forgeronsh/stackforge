@@ -12,12 +12,7 @@ import {
   type SignatureEnvelope,
   type SignatureEntry,
 } from "@stackforge/contracts/bundle";
-import type {
-  Deploy,
-  DeployEvent,
-  DeployRequest,
-  DeployState,
-} from "@stackforge/contracts/deploy";
+import type { Deploy, DeployEvent, DeployRequest, DeployState } from "@stackforge/contracts/deploy";
 import { DEPLOY_TRANSITIONS } from "@stackforge/contracts/deploy";
 import { toBase64 } from "@stackforge/host-core";
 
@@ -25,6 +20,7 @@ import type { BuildRequest, BuildEvent } from "./build.ts";
 import type { BuildObject } from "./builds.ts";
 import type { BuildSeal } from "./seal.ts";
 import type { InstallResult, OrgHostObject } from "./org.ts";
+import { appOrigin } from "./address.ts";
 import { gzipTar } from "./tar.ts";
 
 /** Where the files of deploys are kept, by digest (`blobs/<hex>`): shared by every deploy. */
@@ -45,14 +41,10 @@ export const r2BlobStore = (bucket: R2Bucket): BlobStore => ({
   },
 });
 
-/** The address of an app of an Organization, as the front door serves it. */
-export const appAddress = (slug: string, org: string, domain: string) =>
-  `https://${slug}.${org}.${domain}/`;
-
 export const blobKey = (digest: string) => `blobs/${digest.replace(/^sha256:/, "")}`;
 
 /** An object's methods as a stub reaches them: each answers a promise. */
-export type Remote<T> = {
+type Remote<T> = {
   [K in keyof T]: T[K] extends (...args: infer A) => infer R
     ? (...args: A) => Promise<Awaited<R>>
     : never;
@@ -129,7 +121,8 @@ type Row = Record<string, unknown>;
 export class DeployObject extends DurableObject<DeployBindings> {
   constructor(ctx: DurableObjectState, env: DeployBindings) {
     super(ctx, env);
-    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS deploy (one INTEGER PRIMARY KEY CHECK (one = 1),
+    ctx.storage.sql
+      .exec(`CREATE TABLE IF NOT EXISTS deploy (one INTEGER PRIMARY KEY CHECK (one = 1),
       id TEXT NOT NULL, account TEXT NOT NULL, identity TEXT NOT NULL, organization TEXT NOT NULL,
       app TEXT NOT NULL, kind TEXT NOT NULL, distribution TEXT NOT NULL, state TEXT NOT NULL,
       request TEXT, domain TEXT NOT NULL, url TEXT NOT NULL, created_at TEXT NOT NULL,
@@ -148,7 +141,10 @@ export class DeployObject extends DurableObject<DeployBindings> {
   /** The build of this deploy: one per deploy, named after it. */
   protected build(name: string): DeployBuild {
     const ns = this.env.SF_BUILD;
-    if (ns === undefined) throw new Error("No Builds service is bound (SF_BUILD).");
+    if (ns === undefined)
+      throw new Error(
+        "Forgeron Cloud builds nothing yet here: no Builds service is bound (SF_BUILD).",
+      );
     return ns.get(ns.idFromName(name)) as unknown as DeployBuild;
   }
 
@@ -167,7 +163,9 @@ export class DeployObject extends DurableObject<DeployBindings> {
   }
 
   #row(): Row | null {
-    return (this.ctx.storage.sql.exec("SELECT * FROM deploy").toArray()[0] as Row | undefined) ?? null;
+    return (
+      (this.ctx.storage.sql.exec("SELECT * FROM deploy").toArray()[0] as Row | undefined) ?? null
+    );
   }
 
   #set(fields: Record<string, string | number | null>): void {
@@ -180,7 +178,9 @@ export class DeployObject extends DurableObject<DeployBindings> {
   }
 
   #emit(event: Record<string, unknown>): void {
-    const count = Number(this.ctx.storage.sql.exec("SELECT count(*) AS n FROM deploy_event").one().n);
+    const count = Number(
+      this.ctx.storage.sql.exec("SELECT count(*) AS n FROM deploy_event").one().n,
+    );
     if (count >= EVENTS && event.type === "log") return;
     const seq = count + 1;
     this.ctx.storage.sql.exec(
@@ -320,7 +320,9 @@ export class DeployObject extends DurableObject<DeployBindings> {
   }
 
   /** Starts the build once every file is there (SF7003 otherwise). */
-  async start(): Promise<{ ok: true; deploy: Deploy } | { ok: false; code: string; message: string; missing?: string[] }> {
+  async start(): Promise<
+    { ok: true; deploy: Deploy } | { ok: false; code: string; message: string; missing?: string[] }
+  > {
     const row = this.#row();
     if (row === null) return { ok: false, code: "SF7001", message: "There is no such deploy." };
     if (row.state !== "uploading") return { ok: true, deploy: this.view() };
@@ -365,9 +367,20 @@ export class DeployObject extends DurableObject<DeployBindings> {
       signedFor: request.organization,
       requestedBy: String(row.identity),
     };
-    const started = await this.build(this.#buildName()).start(this.#buildName(), buildRequest, source);
+    let build: DeployBuild;
+    try {
+      build = this.build(this.#buildName());
+    } catch (error) {
+      this.#fail("SF7004", error instanceof Error ? error.message : String(error), "install-deps");
+      return { ok: true, deploy: this.view() };
+    }
+    const started = await build.start(this.#buildName(), buildRequest, source);
     if (!started.ok) {
-      this.#fail("SF7004", `The build could not start: ${started.reason}${started.detail ? ` (${started.detail})` : ""}.`, "install-deps");
+      this.#fail(
+        "SF7004",
+        `The build could not start: ${started.reason}${started.detail ? ` (${started.detail})` : ""}.`,
+        "install-deps",
+      );
       return { ok: true, deploy: this.view() };
     }
     this.#state("building");
@@ -476,7 +489,9 @@ export class DeployObject extends DurableObject<DeployBindings> {
    * The developer's seal on the built bundle (role publisher). The account service has checked
    * that the device that signed it is the one that asks.
    */
-  async seal(entry: SignatureEntry): Promise<{ ok: true; deploy: Deploy } | { ok: false; code: string; message: string }> {
+  async seal(
+    entry: SignatureEntry,
+  ): Promise<{ ok: true; deploy: Deploy } | { ok: false; code: string; message: string }> {
     const row = this.#row();
     if (row === null || row.state !== "waiting-seal")
       return { ok: false, code: "SF7005", message: "This deploy does not wait for a seal." };
@@ -496,10 +511,16 @@ export class DeployObject extends DurableObject<DeployBindings> {
   }
 
   /** The destructive migrations the developer accepts, by name. */
-  async confirm(names: string[]): Promise<{ ok: true; deploy: Deploy } | { ok: false; code: string; message: string }> {
+  async confirm(
+    names: string[],
+  ): Promise<{ ok: true; deploy: Deploy } | { ok: false; code: string; message: string }> {
     const row = this.#row();
     if (row === null || row.state !== "waiting-confirmation")
-      return { ok: false, code: "SF7006", message: "This deploy does not wait for a confirmation." };
+      return {
+        ok: false,
+        code: "SF7006",
+        message: "This deploy does not wait for a confirmation.",
+      };
     const needs = JSON.parse(String(row.needs ?? "{}")) as {
       confirm?: { migrations: { name: string }[] };
     };
@@ -578,7 +599,7 @@ export class DeployObject extends DurableObject<DeployBindings> {
       this.#state("waiting-approval", {
         approval: {
           added: result.added ?? [],
-          url: appAddress("admin", org, String(row.domain)),
+          url: `${appOrigin("admin", org, String(row.domain))}/`,
         },
       });
       return;
@@ -594,7 +615,12 @@ export class DeployObject extends DurableObject<DeployBindings> {
     this.#state("installing");
     this.#step("migrate", migrated.length > 0 ? "done" : "skipped");
     if (migrated.length > 0)
-      this.#emit({ type: "log", step: "migrate", stream: "stdout", line: `migrated ${migrated.join(", ")}` });
+      this.#emit({
+        type: "log",
+        step: "migrate",
+        stream: "stdout",
+        line: `migrated ${migrated.join(", ")}`,
+      });
     this.#step("install", "done");
     this.#state("live");
   }
@@ -607,7 +633,11 @@ export class DeployObject extends DurableObject<DeployBindings> {
     const state = await this.orgHost(String(row.organization)).installState(String(row.app));
     if (state?.current?.digest === digest) this.#live([]);
     else if (state?.pending?.release.digest !== digest)
-      this.#fail("SF7009", "An admin declined this version, or a newer one replaced it.", "install");
+      this.#fail(
+        "SF7009",
+        "An admin declined this version, or a newer one replaced it.",
+        "install",
+      );
   }
 
   /** The events after the `after`-th. */

@@ -39,11 +39,7 @@ import { localSigner } from "../src/kms.ts";
 import { sealRecordedBuild } from "../src/seal.ts";
 import type { LogObject } from "../src/log.ts";
 export { LogObject } from "../src/log.ts";
-import {
-  DeployObject as BaseDeploy,
-  type BlobStore,
-  type DeployOrgHost,
-} from "../src/deploys.ts";
+import { DeployObject as BaseDeploy, type BlobStore, type DeployOrgHost } from "../src/deploys.ts";
 
 interface Env extends HostBindings {
   /** Only where a test takes backups: the bucket, and the secret they are sealed under. */
@@ -110,7 +106,7 @@ async function fromTar(archive: Uint8Array<ArrayBuffer>, name: string) {
   const tar = new Uint8Array(await new Response(stream).arrayBuffer());
   const text = (from: number, to: number) =>
     new TextDecoder().decode(tar.subarray(from, to)).replace(/\0.*$/s, "");
-  for (let at = 0; at + 512 <= tar.length; ) {
+  for (let at = 0; at + 512 <= tar.length;) {
     const path = text(at, at + 100);
     if (path === "") return null;
     const prefix = text(at + 345, at + 500);
@@ -188,7 +184,8 @@ const deploysOf = (env: Env) => {
     : {
         deploys: {
           deploy: (id: string) => ns.get(ns.idFromName(id)),
-          blobs: (): BlobStore | null => (blobs === undefined ? null : blobs.get(blobs.idFromName("blobs"))),
+          blobs: (): BlobStore | null =>
+            blobs === undefined ? null : blobs.get(blobs.idFromName("blobs")),
           orgHost: (org: string) =>
             env.SF_ORG_HOST.get(env.SF_ORG_HOST.idFromName(org)) as unknown as DeployOrgHost,
         },
@@ -213,7 +210,7 @@ export default {
     const address =
       request.headers.get("x-test-url") ??
       (own.pathname.startsWith("/v1/")
-        ? `https://account.forgeron.test${own.pathname}${own.search}`
+        ? `https://console.forgeron.test${own.pathname}${own.search}`
         : null);
     if (address !== null)
       return frontDoor(new Request(address, request), {
