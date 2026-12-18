@@ -35,6 +35,20 @@ pub const CLOUD_REFUSED: &str = "SF0015";
 pub const NO_CLOUD_ADDRESS: &str = "SF0016";
 /// This system cannot confine the build: no Landlock, or too old.
 pub const NO_SANDBOX: &str = "SF0017";
+/// The project has no lockfile: a deploy installs exactly it.
+pub const NO_LOCKFILE: &str = "SF0018";
+/// No Organization to deploy to, or several and none named.
+pub const NO_ORGANIZATION: &str = "SF0019";
+/// A file listed for the deploy was never uploaded (C7): the CLI uploads it and starts again.
+pub const NOT_UPLOADED: &str = "SF7003";
+/// A destructive migration needs the developer's confirmation (C7).
+pub const CONFIRM_MIGRATIONS: &str = "SF7006";
+/// The version asks for more access: an admin must approve it (C7).
+pub const NEEDS_APPROVAL: &str = "SF7007";
+/// Rolling back needs restoring the data from before a migration (C7).
+pub const ROLLBACK_RESTORE: &str = "SF7008";
+/// The source is larger than a deploy allows (C7).
+pub const SOURCE_TOO_LARGE: &str = "SF7011";
 /// The written bundle does not match its bundle.json (the build worker's code too).
 pub const BUNDLE_MISMATCH: &str = "SF2003";
 /// A definition read in the code was not found when the app ran (D4 comparison).
@@ -105,6 +119,28 @@ pub const TITLES: &[(&str, &str)] = &[
         "The build worker stopped or could not start",
     ),
     (AUDIT_BROKEN, "The audit log chain is broken"),
+    (NO_LOCKFILE, "The project has no lockfile to deploy"),
+    (NO_ORGANIZATION, "No Organization to deploy to"),
+    (
+        NOT_UPLOADED,
+        "A file listed for the deploy was never uploaded",
+    ),
+    (
+        CONFIRM_MIGRATIONS,
+        "A destructive migration needs your confirmation",
+    ),
+    (
+        NEEDS_APPROVAL,
+        "The version asks for more access: an admin must approve it",
+    ),
+    (
+        ROLLBACK_RESTORE,
+        "Rolling back needs restoring the data from before a migration",
+    ),
+    (
+        SOURCE_TOO_LARGE,
+        "The source is larger than a deploy allows",
+    ),
     (BUG, "Stackforge failed: this is a bug"),
 ];
 

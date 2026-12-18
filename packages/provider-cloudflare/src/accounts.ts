@@ -590,6 +590,12 @@ export class AccountsObject extends DurableObject<AccountBindings> {
     return { ok: true, account: String(row[0]), handle: String(row[1]) };
   }
 
+  /** The public key of a device that is neither revoked nor unknown (raw, base64url). */
+  devicePublicKey(device: string): string | null {
+    const row = this.#rows("SELECT public_key FROM device WHERE id = ? AND revoked IS NULL", device)[0];
+    return row ? String(row[0]) : null;
+  }
+
   /** An account revokes one of its devices from the browser. */
   revokeFromAccount(token: string, device: string): { ok: boolean } {
     const who = this.whoIs(token);

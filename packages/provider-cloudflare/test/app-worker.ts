@@ -38,6 +38,11 @@ import { localSigner } from "../src/kms.ts";
 import { sealRecordedBuild } from "../src/seal.ts";
 import type { LogObject } from "../src/log.ts";
 export { LogObject } from "../src/log.ts";
+import {
+  DeployObject as BaseDeploy,
+  type BlobStore,
+  type DeployOrgHost,
+} from "../src/deploys.ts";
 
 interface Env extends HostBindings {
   /** Only where a test takes backups: the bucket, and the secret they are sealed under. */
@@ -51,6 +56,8 @@ interface Env extends HostBindings {
   /** Only where a test runs builds, and the build key (PKCS #8, base64) its Seal Worker uses. */
   SF_BUILD?: DurableObjectNamespace<BuildObject>;
   SF_TEST_BUILD_KEY?: string;
+  /** Only where a test deploys: the deploys, and where their files are kept. */
+  SF_DEPLOY?: DurableObjectNamespace<DeployObject>;
   /** Only where a test keeps the public log of seals (with `SF_LOG_KEY`). */
   SF_LOG?: DurableObjectNamespace<LogObject>;
   APP: string;
@@ -80,6 +87,10 @@ export class BackupBucket extends DurableObject {
   async delete(keys: string[]): Promise<void> {
     await this.ctx.storage.delete(keys);
   }
+
+  async has(key: string): Promise<boolean> {
+    return (await this.ctx.storage.get(key)) !== undefined;
+  }
 }
 
 export class OrgHostObject extends BaseOrgHost {
@@ -92,15 +103,45 @@ export class OrgHostObject extends BaseOrgHost {
 const controlOf = (ns: Env["SF_CONTROL"]) =>
   ns === undefined ? {} : { control: () => ns.get(ns.idFromName("control")) };
 
+/** The file `name` of a gzipped tar, or `null`. */
+async function fromTar(archive: Uint8Array<ArrayBuffer>, name: string) {
+  const stream = new Blob([archive]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const tar = new Uint8Array(await new Response(stream).arrayBuffer());
+  const text = (from: number, to: number) =>
+    new TextDecoder().decode(tar.subarray(from, to)).replace(/\0.*$/s, "");
+  for (let at = 0; at + 512 <= tar.length; ) {
+    const path = text(at, at + 100);
+    if (path === "") return null;
+    const prefix = text(at + 345, at + 500);
+    const size = parseInt(text(at + 124, at + 136), 8);
+    const full = prefix === "" ? path : `${prefix}/${path}`;
+    if (full === name) return tar.slice(at + 512, at + 512 + size);
+    at += 512 + Math.ceil(size / 512) * 512;
+  }
+  return null;
+}
+
 /**
  * A build without a container: the "source" is the bundle itself, which the stand-in reports
- * on and gives back; a source starting with `FAIL` is a failed build.
+ * on and gives back; a source starting with `FAIL` is a failed build. A gzipped tar (what a
+ * deploy sends) builds into its file `bundle.sfb`, or fails without one.
  */
 export class BuildObject extends BaseBuild {
   protected override runner(): BuildRunner {
     return {
       async run(source, report) {
         report({ event: "builder", step: "unpack", status: "ok" });
+        if (source[0] === 0x1f && source[1] === 0x8b) {
+          report({ event: "builder", step: "install", status: "ok" });
+          const bundle = await fromTar(source, "bundle.sfb");
+          if (bundle === null) {
+            report({ event: "builder", step: "build", status: "fail", detail: "no bundle.sfb" });
+            return null;
+          }
+          report({ line: "built bundle.sfb" });
+          report({ event: "builder", step: "build", status: "ok" });
+          return bundle;
+        }
         if (new TextDecoder().decode(source.subarray(0, 4)) === "FAIL") {
           report({ event: "builder", step: "build", status: "fail", detail: "type error" });
           return null;
@@ -123,6 +164,36 @@ const b64 = (bytes: Uint8Array) => {
   return btoa(text);
 };
 
+/** The deploys of the tests: their files in a bucket of the tests, sealed by the test key. */
+export class DeployObject extends BaseDeploy {
+  protected override blobs(): BlobStore | null {
+    const ns = (this.env as Env).SF_BACKUP_BUCKET;
+    return ns === undefined ? null : ns.get(ns.idFromName("blobs"));
+  }
+
+  protected override async sealBuild(name: string) {
+    const env = this.env as Env;
+    const signer = await localSigner("forgeron-release-test", env.SF_TEST_BUILD_KEY ?? "");
+    const sealed = await sealRecordedBuild(this.build(name), signer);
+    return sealed.ok ? { ok: true as const } : { ok: false as const, reason: sealed.reason };
+  }
+}
+
+const deploysOf = (env: Env) => {
+  const ns = env.SF_DEPLOY;
+  const blobs = env.SF_BACKUP_BUCKET;
+  return ns === undefined
+    ? {}
+    : {
+        deploys: {
+          deploy: (id: string) => ns.get(ns.idFromName(id)),
+          blobs: (): BlobStore | null => (blobs === undefined ? null : blobs.get(blobs.idFromName("blobs"))),
+          orgHost: (org: string) =>
+            env.SF_ORG_HOST.get(env.SF_ORG_HOST.idFromName(org)) as unknown as DeployOrgHost,
+        },
+      };
+};
+
 export class AppHostObject extends BaseAppHost {
   protected override appCode(): AppCode {
     return codeOf(this.env as Env);
@@ -135,14 +206,21 @@ export default {
     env: Env,
     ctx: ExecutionContext & { exports: { HostCapability(o: { props: CapabilityProps }): unknown } },
   ): Promise<Response> {
-    // The front door, at the address a test names (a browser would send it as Host).
-    const address = request.headers.get("x-test-url");
+    // The front door, at the address a test names (a browser would send it as Host). The CLI
+    // of an end-to-end test calls the account address's API on the worker's own address.
+    const own = new URL(request.url);
+    const address =
+      request.headers.get("x-test-url") ??
+      (own.pathname.startsWith("/v1/")
+        ? `https://account.forgeron.test${own.pathname}${own.search}`
+        : null);
     if (address !== null)
       return frontDoor(new Request(address, request), {
         domain: "forgeron.test",
         orgHost: (org) => env.SF_ORG_HOST.get(env.SF_ORG_HOST.idFromName(org)),
         ...accountsOf(env.SF_ACCOUNTS),
         ...controlOf(env.SF_CONTROL),
+        ...deploysOf(env),
         appHost: (name) => env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(name)),
         // Every version runs the bundled test app; the digest says which one the Org Host chose.
         code: (_org, _app, digest) => {

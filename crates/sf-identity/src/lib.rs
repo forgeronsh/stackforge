@@ -21,7 +21,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
-pub use client::Client;
+pub use client::{Client, RawCall};
 pub use sf_contract::identity::{Identity, IdentitySubject};
 pub use store::KeyStore;
 
@@ -283,6 +283,56 @@ pub fn signed_call(
     client
         .signed(path, raw, &device, &at, &proof)?
         .map_err(IdentityError::Refused)
+}
+
+/// A call of the deploy API in the name of this device, whatever its method and body: the path
+/// (without its query), the method and the body's SHA-256 are signed as `signed_call` does. The
+/// status and the body of the answer, as they came.
+///
+/// # Errors
+/// `NotSignedIn`, `Expired`, or `Unreachable`.
+pub fn signed_request(
+    settings: &Settings,
+    client: &Client,
+    call: &RawCall<'_>,
+    now: DateTime<Utc>,
+) -> Result<(u16, Vec<u8>), IdentityError> {
+    let saved = current(settings, client, now)?;
+    let device = saved.device().ok_or(IdentityError::NotSignedIn)?;
+    let secret = settings.store.load()?.ok_or(IdentityError::NotSignedIn)?;
+    let key = SigningKey::from_bytes(&secret);
+    let digest: String = Sha256::digest(call.body)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let path = call.path.split_once('?').map_or(call.path, |(p, _)| p);
+    let at = stamp(now);
+    let proof = signature(
+        &key,
+        &format!(
+            "stackforge-call\n{} {path}\n{digest}\n{device}\n{at}",
+            call.method
+        ),
+    );
+    client.signed_raw(call, &device, &at, &proof)
+}
+
+/// Signs `message` with this device's key, for a seal: the device's id and the signature
+/// (standard base64, as DSSE writes it).
+///
+/// # Errors
+/// `NotSignedIn`, or the key store failed.
+pub fn sign_with_device(
+    settings: &Settings,
+    client: &Client,
+    message: &[u8],
+    now: DateTime<Utc>,
+) -> Result<(String, String), IdentityError> {
+    let saved = current(settings, client, now)?;
+    let device = saved.device().ok_or(IdentityError::NotSignedIn)?;
+    let secret = settings.store.load()?.ok_or(IdentityError::NotSignedIn)?;
+    let key = SigningKey::from_bytes(&secret);
+    Ok((device, STANDARD.encode(key.sign(message).to_bytes())))
 }
 
 /// `stackforge logout`: the device revokes itself (when the service can be reached), then the

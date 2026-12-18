@@ -12,6 +12,18 @@ use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
 
 use crate::{IdentityError, Issued};
 
+/// A call of the deploy API: any method, any body.
+pub struct RawCall<'a> {
+    /// `GET`, `PUT` or `POST`.
+    pub method: &'a str,
+    /// With its query, if any; only the part before `?` is signed.
+    pub path: &'a str,
+    pub body: &'a [u8],
+    pub content_type: &'a str,
+    /// The most bytes of the answer read.
+    pub limit: u64,
+}
+
 /// The device flow's first answer (RFC 8628 §3.2).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -118,6 +130,51 @@ impl Client {
             .send(raw)
             .map_err(|e| IdentityError::Unreachable(e.to_string()))?;
         Self::read(path, response)
+    }
+
+    /// Any call signed by the device, whatever its method and body: the status and the body
+    /// (at most `limit` bytes), as they came.
+    pub(crate) fn signed_raw(
+        &self,
+        call: &RawCall<'_>,
+        device: &str,
+        at: &str,
+        signature: &str,
+    ) -> Result<(u16, Vec<u8>), IdentityError> {
+        let url = format!("{}{}", self.base, call.path);
+        let unreachable = |e: ureq::Error| IdentityError::Unreachable(e.to_string());
+        let response = match call.method {
+            "GET" => self
+                .agent
+                .get(&url)
+                .header("x-stackforge-device", device)
+                .header("x-stackforge-at", at)
+                .header("x-stackforge-signature", signature)
+                .call()
+                .map_err(unreachable)?,
+            method => {
+                let builder = match method {
+                    "PUT" => self.agent.put(&url),
+                    _ => self.agent.post(&url),
+                };
+                builder
+                    .header("x-stackforge-device", device)
+                    .header("x-stackforge-at", at)
+                    .header("x-stackforge-signature", signature)
+                    .content_type(call.content_type)
+                    .send(call.body)
+                    .map_err(unreachable)?
+            }
+        };
+        let mut response = response;
+        let status = response.status().as_u16();
+        let body = response
+            .body_mut()
+            .with_config()
+            .limit(call.limit)
+            .read_to_vec()
+            .map_err(unreachable)?;
+        Ok((status, body))
     }
 
     fn read<T: DeserializeOwned>(

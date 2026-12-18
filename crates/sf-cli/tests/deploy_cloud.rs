@@ -1,0 +1,261 @@
+//! `stackforge deploy`, `status` and `rollback` against Forgeron Cloud running on this computer
+//! (workerd, `packages/provider-cloudflare/test/deploy-cloud.ts`): the real binary logs in by the
+//! device flow, creates an Organization, deploys an app (Forgeron Cloud builds and seals it, the
+//! CLI seals it in turn), deploys a second version sending only what changed, says what is live,
+//! and goes back to the version before.
+//!
+//! It needs Bun and the workspace's packages (workerd among them), as the CI has: it never skips.
+
+#![cfg(test)]
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+use serde_json::{Value, json};
+
+const BIN: &str = env!("CARGO_BIN_EXE_stackforge");
+
+fn repo() -> PathBuf {
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .canonicalize()
+        .unwrap()
+}
+
+/// Forgeron Cloud on this computer, and a person at a browser who answers it.
+struct Cloud {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    stdout: BufReader<ChildStdout>,
+    url: String,
+}
+
+impl Cloud {
+    fn start() -> Self {
+        let bun = std::env::var("STACKFORGE_BUN").unwrap_or_else(|_| "bun".to_owned());
+        let mut child = Command::new(bun)
+            .arg("packages/provider-cloudflare/test/deploy-cloud.ts")
+            .args(["lea", "moreau"])
+            .current_dir(repo())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("Bun runs the cloud of the tests");
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut cloud = Self {
+            child,
+            stdin: Some(stdin),
+            stdout,
+            url: String::new(),
+        };
+        let ready = cloud.answer();
+        cloud.url = ready["url"].as_str().unwrap().to_owned();
+        cloud
+    }
+
+    fn answer(&mut self) -> Value {
+        let mut line = String::new();
+        self.stdout.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap_or_else(|_| panic!("the cloud said {line:?}"))
+    }
+
+    fn ask(&mut self, command: &str) -> Value {
+        let stdin = self.stdin.as_mut().unwrap();
+        writeln!(stdin, "{command}").unwrap();
+        stdin.flush().unwrap();
+        self.answer()
+    }
+}
+
+impl Drop for Cloud {
+    /// Closing stdin stops the cloud, workerd with it; killed only if it does not stop.
+    fn drop(&mut self) {
+        drop(self.stdin.take());
+        for _ in 0..100 {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let _killed = self.child.kill();
+        let _waited = self.child.wait();
+    }
+}
+
+fn stackforge(cloud: &Cloud, home: &Path, dir: &Path, args: &[&str]) -> (i32, Vec<Value>) {
+    let output = Command::new(BIN)
+        .args(args)
+        .arg("--json")
+        .current_dir(dir)
+        .env("STACKFORGE_ACCOUNT_URL", &cloud.url)
+        .env("STACKFORGE_HOME", home)
+        .env_remove("STACKFORGE_ORG")
+        .output()
+        .unwrap();
+    let events: Vec<Value> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    let code = output.status.code().unwrap_or(-1);
+    if code != 0 {
+        eprintln!(
+            "stackforge {args:?} exited {code}:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    (code, events)
+}
+
+fn end(events: &[Value]) -> &Value {
+    events.iter().rev().find(|e| e["event"] == "end").unwrap()
+}
+
+/// `stackforge login`: the code it shows, approved in the "browser".
+fn login(cloud: &mut Cloud, home: &Path) {
+    let mut child = Command::new(BIN)
+        .args(["login", "--name", "ci", "--json"])
+        .env("STACKFORGE_ACCOUNT_URL", &cloud.url)
+        .env("STACKFORGE_HOME", home)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    let code = loop {
+        line.clear();
+        assert!(out.read_line(&mut line).unwrap() > 0, "login ended early");
+        let event: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        if event["event"] == "device-code" {
+            break event["userCode"].as_str().unwrap().to_owned();
+        }
+    };
+    assert_eq!(
+        cloud.ask(&format!("approve {code}")),
+        json!({ "approved": true })
+    );
+    assert!(child.wait().unwrap().success(), "login succeeds");
+}
+
+/// The project of the app `lea.notes` at `version`.
+fn project(cloud: &mut Cloud, dir: &Path, version: &str) {
+    std::fs::write(
+        dir.join("app.ts"),
+        format!("export default app({{ id: \"lea.notes\", version: \"{version}\" }});\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("package.json"),
+        format!("{{\"name\":\"notes\",\"version\":\"{version}\"}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("bun.lock"), "{}\n").unwrap();
+    std::fs::write(dir.join(".env"), "SECRET=never-sent\n").unwrap();
+    let bundle = dir.join("bundle.sfb");
+    assert_eq!(
+        cloud.ask(&format!("bundle {version} {}", bundle.display()))["written"],
+        bundle.display().to_string()
+    );
+}
+
+fn phases(events: &[Value]) -> Vec<String> {
+    events
+        .iter()
+        .filter(|e| e["event"] == "phase")
+        .map(|e| {
+            format!(
+                "{}:{}",
+                e["name"].as_str().unwrap(),
+                e["status"].as_str().unwrap()
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn deploys_an_app_then_rolls_it_back() {
+    let mut cloud = Cloud::start();
+    let home = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    login(&mut cloud, home.path());
+
+    let (code, events) = stackforge(
+        &cloud,
+        home.path(),
+        dir,
+        &[
+            "org",
+            "create",
+            "moreau",
+            "--name",
+            "Moreau Studio",
+            "--admin",
+            "claire@moreau.test",
+        ],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(end(&events)["status"], "ok");
+
+    let app = "https://notes.moreau.forgeron.test/";
+    assert_eq!(cloud.ask(&format!("get {app}"))["status"], 404);
+
+    project(&mut cloud, dir, "1.0.0");
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["deploy", "-m", "first"]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        phases(&events),
+        [
+            "upload:ok",
+            "dependencies:ok",
+            "analyze:ok",
+            "build:ok",
+            "seal:ok",
+            "check:ok",
+            "migrate:ok",
+            "install:ok"
+        ]
+    );
+    let done = end(&events);
+    assert_eq!(done["address"], app);
+    assert_eq!(done["deploy"]["state"], "live");
+    assert_eq!(done["deploy"]["version"], "1.0.0");
+    let upload = events.iter().find(|e| e["name"] == "upload").unwrap();
+    assert!(
+        upload["detail"].as_str().unwrap().starts_with("4 files"),
+        ".env is never sent: {upload}"
+    );
+    // The app answers at its address: it sends a person to sign in.
+    let answered = cloud.ask(&format!("get {app}"));
+    assert_eq!(answered["status"], 302, "{answered}");
+
+    // A second version: only app.ts, package.json and the bundle go up.
+    project(&mut cloud, dir, "1.1.0");
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["deploy"]);
+    assert_eq!(code, 0);
+    assert_eq!(end(&events)["deploy"]["version"], "1.1.0");
+    let upload = events.iter().find(|e| e["name"] == "upload").unwrap();
+    assert!(
+        !upload["detail"].as_str().unwrap().contains("(0 B sent)")
+            && upload["detail"].as_str().unwrap().starts_with("4 files"),
+        "{upload}"
+    );
+
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["status"]);
+    assert_eq!(code, 0);
+    let status = &end(&events)["status"];
+    assert_eq!(status["live"]["version"], "1.1.0");
+    assert_eq!(status["kept"][0]["version"], "1.0.0");
+
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["rollback", "1.0.0"]);
+    assert_eq!(code, 0);
+    assert_eq!(end(&events)["deploy"]["kind"], "rollback");
+    let (_, events) = stackforge(&cloud, home.path(), dir, &["status"]);
+    assert_eq!(end(&events)["status"]["live"]["version"], "1.0.0");
+
+    // A version the Organization does not keep: refused, with the server's code.
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["rollback", "0.1.0"]);
+    assert_eq!(code, 1);
+    assert_eq!(end(&events)["code"], "SF7009");
+}

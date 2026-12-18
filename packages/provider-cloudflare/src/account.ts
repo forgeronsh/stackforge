@@ -6,6 +6,7 @@
 import type { AssertionResponse, RegistrationResponse } from "./passkey.ts";
 import type { AccountsObject } from "./accounts.ts";
 import type { ControlObject } from "./control.ts";
+import { deployApi, type DeployDoor } from "./deploy-api.ts";
 import {
   accountPage,
   deviceCodePage,
@@ -35,7 +36,11 @@ export interface AccountDoor {
   control?(): DurableObjectStub<ControlObject>;
   /** Sends a mail of the platform for an Organization (its first admin's invitation). */
   mail?(org: string, message: PlatformMail): Promise<void>;
+  /** The deploys (C7): absent, `/v1/orgs/*`, `/v1/blobs/*` and `/v1/deploys/*` are 404. */
+  deploys?: DeployDoor;
 }
+
+const DEPLOY_PATHS = ["/v1/orgs/", "/v1/blobs/", "/v1/deploys/"];
 
 /** The headers of a CLI call signed by its device (see `deviceMessage.call`). */
 export const SIGNED_CALL = {
@@ -137,8 +142,10 @@ export async function accountService(
 
   // The CLI's calls: JSON in, JSON out, no cookie.
   if (path.startsWith("/v1/")) {
-    if (request.method !== "POST") return json(405, "METHOD_NOT_ALLOWED", "POST only.");
     const control = door.control?.();
+    if (DEPLOY_PATHS.some((p) => path.startsWith(p)) && door.deploys && control !== undefined)
+      return deployApi(request, url, accounts, control, door.deploys);
+    if (request.method !== "POST") return json(405, "METHOD_NOT_ALLOWED", "POST only.");
     if (path.startsWith("/v1/organizations/") && control !== undefined)
       return organizations(request, url, door, control);
     const body = await readJson(request);
