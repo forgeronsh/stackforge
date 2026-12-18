@@ -150,27 +150,6 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
 const answer = <T extends { ok: boolean }>(result: T) =>
   Response.json(result, { status: result.ok ? 200 : 400, headers: NO_STORE });
 
-/**
- * The console's pages post to the console only, but some posts end at an Organization's own
- * address (a new Organization, Sign in with Forgeron): browsers hold a form's redirects to
- * `form-action` too, so the console's policy names the Organizations' addresses as well.
- */
-export async function accountService(
-  request: Request,
-  url: URL,
-  door: AccountDoor,
-): Promise<Response> {
-  const response = await consoleService(request, url, door);
-  const policy = response.headers.get("content-security-policy");
-  const domain = url.hostname.slice(`${CONSOLE}.`.length);
-  if (policy !== null && domain !== "")
-    response.headers.set(
-      "content-security-policy",
-      policy.replace("form-action 'self'", `form-action 'self' https://*.${domain}`),
-    );
-  return response;
-}
-
 /** Where Sign in with Forgeron goes back to: the Organization's own sign-in address only. */
 const callbackOf = (org: string, domain: string, code: string, state: string) =>
   `${orgOrigin(org, domain)}/forgeron/callback?${new URLSearchParams({ code, state }).toString()}`;
@@ -181,7 +160,11 @@ const forgeronStartOf = (org: string, domain: string) => `${orgOrigin(org, domai
 const STATE = /^[A-Za-z0-9_-]{16,64}$/;
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 
-async function consoleService(request: Request, url: URL, door: AccountDoor): Promise<Response> {
+export async function accountService(
+  request: Request,
+  url: URL,
+  door: AccountDoor,
+): Promise<Response> {
   const accounts = door.accounts();
   const path = url.pathname;
 
@@ -226,6 +209,9 @@ async function consoleService(request: Request, url: URL, door: AccountDoor): Pr
   const party = { origin: url.origin, rpId: url.hostname };
   const domain = url.hostname.slice(`${CONSOLE}.`.length);
   const control = door.control?.();
+  // Its forms go on to an Organization's address: a new one's invitation, "Join as admin".
+  const page = (rendered: Parameters<typeof html>[0], n: string) =>
+    html(rendered, n, {}, `https://*.${domain}`);
   const owned = async (account: string): Promise<ConsoleOrganization[]> =>
     control === undefined
       ? []
@@ -233,23 +219,23 @@ async function consoleService(request: Request, url: URL, door: AccountDoor): Pr
 
   if (request.method === "GET" || request.method === "HEAD") {
     if (path === "/") {
-      if (who === null) return html(welcomePage(nonce, "/"), nonce);
-      if (!who.emailVerified) return html(verifyEmailPage(who, nonce), nonce);
-      return html(overviewPage(who, await owned(who.id), domain, nonce), nonce);
+      if (who === null) return page(welcomePage(nonce, "/"), nonce);
+      if (!who.emailVerified) return page(verifyEmailPage(who, nonce), nonce);
+      return page(overviewPage(who, await owned(who.id), domain, nonce), nonce);
     }
     if (path === "/sign-up") {
       if (who !== null) return redirect("/", NO_STORE);
-      return html(signUpPage(nonce), nonce);
+      return page(signUpPage(nonce), nonce);
     }
     if (path === "/device") {
       const typed = url.searchParams.get("code") ?? "";
       // Signed out: the passkey first, then back here with the code.
       if (who === null)
-        return html(
+        return page(
           welcomePage(nonce, safeReturn(`/device?code=${encodeURIComponent(typed)}`)),
           nonce,
         );
-      return html(deviceCodePage(nonce, typed), nonce);
+      return page(deviceCodePage(nonce, typed), nonce);
     }
     if (path === "/authorize") {
       // Sign in with Forgeron (OAuth 2.0 with PKCE): an Organization asks who this person is.
@@ -264,13 +250,13 @@ async function consoleService(request: Request, url: URL, door: AccountDoor): Pr
       if (name === null || !STATE.test(state) || !CHALLENGE.test(challenge))
         return json(400, "BAD_REQUEST", "This sign-in request is not valid.");
       if (who === null || token === undefined)
-        return html(welcomePage(nonce, safeReturn(`${path}${url.search}`)), nonce);
-      if (!who.emailVerified || who.email === null) return html(verifyEmailPage(who, nonce), nonce);
+        return page(welcomePage(nonce, safeReturn(`${path}${url.search}`)), nonce);
+      if (!who.emailVerified || who.email === null) return page(verifyEmailPage(who, nonce), nonce);
       if (await accounts.consented(token, org)) {
         const issued = await accounts.orgCode(token, org, challenge);
         if (issued.ok) return redirect(callbackOf(org, domain, issued.code, state), NO_STORE);
       }
-      return html(
+      return page(
         authorizePage(
           { name: who.name, handle: who.handle, email: who.email },
           { handle: org, name },
@@ -282,18 +268,18 @@ async function consoleService(request: Request, url: URL, door: AccountDoor): Pr
     }
     // Every other page is the console's: signed in, with a proven address.
     if (who === null || !who.emailVerified) return redirect("/", NO_STORE);
-    if (path === "/account") return html(accountPage(who, await owned(who.id), nonce), nonce);
+    if (path === "/account") return page(accountPage(who, await owned(who.id), nonce), nonce);
     if (path === "/orgs/new") {
       const first = (await owned(who.id)).length === 0;
-      return html(newOrganizationPage(domain, nonce, { first }), nonce);
+      return page(newOrganizationPage(domain, nonce, { first }), nonce);
     }
     const handle = /^\/orgs\/([a-z][a-z0-9]{0,38})$/.exec(path)?.[1];
     if (handle !== undefined) {
       const organizations = await owned(who.id);
       const view = await organizationView(door, organizations, handle, who, domain);
-      if (view === null) return html(unknownOrganizationPage(who, organizations, nonce), nonce);
+      if (view === null) return page(unknownOrganizationPage(who, organizations, nonce), nonce);
       const invited = url.searchParams.get("invited");
-      return html(
+      return page(
         organizationPage(who, organizations, view, nonce, {
           ...(invited === null
             ? {}
@@ -349,7 +335,7 @@ async function consoleService(request: Request, url: URL, door: AccountDoor): Pr
       const typed = text(form.get("code"));
       const found = await accounts.deviceRequest(token, typed);
       if (!found.ok)
-        return html(
+        return page(
           deviceCodePage(
             nonce,
             typed,
@@ -359,7 +345,7 @@ async function consoleService(request: Request, url: URL, door: AccountDoor): Pr
           ),
           nonce,
         );
-      return html(deviceConfirmPage(found, nonce), nonce);
+      return page(deviceConfirmPage(found, nonce), nonce);
     }
     case "/device/answer": {
       if (who === null || token === undefined) return redirect("/device", NO_STORE, 303);
@@ -367,8 +353,8 @@ async function consoleService(request: Request, url: URL, door: AccountDoor): Pr
       const approve = form.get("answer") === "approve";
       const answered = await accounts.answerDevice(token, text(form.get("code")), approve);
       if (!answered.ok)
-        return html(deviceCodePage(nonce, "", "This code is no longer waiting."), nonce);
-      return html(deviceDonePage(approve, nonce), nonce);
+        return page(deviceCodePage(nonce, "", "This code is no longer waiting."), nonce);
+      return page(deviceDonePage(approve, nonce), nonce);
     }
     case "/devices/revoke": {
       if (token !== undefined) {
@@ -399,13 +385,13 @@ async function consoleService(request: Request, url: URL, door: AccountDoor): Pr
       const sent = await sendEmailCode(door, accounts, token, text(form.get("email")));
       const now = await accounts.whoIs(token);
       if (sent !== null)
-        return html(verifyEmailPage(now ?? who, nonce, { error: EMAIL_REFUSED[sent] }), nonce);
-      return html(verifyEmailPage(now ?? who, nonce), nonce);
+        return page(verifyEmailPage(now ?? who, nonce, { error: EMAIL_REFUSED[sent] }), nonce);
+      return page(verifyEmailPage(now ?? who, nonce), nonce);
     }
     case "/email/verify": {
       const checked = await accounts.verifyEmail(token, text(form.get("code")));
       if (!checked.ok)
-        return html(
+        return page(
           verifyEmailPage(who, nonce, {
             error:
               checked.reason === "email_taken"
@@ -449,7 +435,7 @@ async function consoleService(request: Request, url: URL, door: AccountDoor): Pr
     });
     if (!created.ok) {
       const first = (await owned(who.id)).length === 0;
-      return html(
+      return page(
         newOrganizationPage(domain, nonce, {
           first,
           values,
@@ -469,14 +455,14 @@ async function consoleService(request: Request, url: URL, door: AccountDoor): Pr
   const action = match?.[2];
   const organizations = await owned(who.id);
   if (handle === undefined || !organizations.some((o) => o.handle === handle))
-    return html(unknownOrganizationPage(who, organizations, nonce), nonce);
+    return page(unknownOrganizationPage(who, organizations, nonce), nonce);
   const org = door.orgHost(handle);
   const base = `/orgs/${handle}`;
   const fail = async (error: string) => {
     const view = await organizationView(door, organizations, handle, who, domain);
     return view === null
-      ? html(unknownOrganizationPage(who, organizations, nonce), nonce)
-      : html(organizationPage(who, organizations, view, nonce, { error }), nonce);
+      ? page(unknownOrganizationPage(who, organizations, nonce), nonce)
+      : page(organizationPage(who, organizations, view, nonce, { error }), nonce);
   };
 
   switch (action) {

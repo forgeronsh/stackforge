@@ -44,6 +44,7 @@ export function html(
   { status, html: body }: { status: number; html: string },
   nonce: string,
   headers: HeadersInit = {},
+  formTargets = "",
 ) {
   return new Response(body, {
     status,
@@ -56,7 +57,9 @@ export function html(
         `style-src 'nonce-${nonce}'`,
         "font-src data:",
         "connect-src 'self'",
-        "form-action 'self'",
+        // A form may land elsewhere only through a redirect to `formTargets`: browsers apply
+        // form-action to the redirects of a form too.
+        `form-action 'self'${formTargets === "" ? "" : ` ${formTargets}`}`,
         "frame-ancestors 'none'",
         "base-uri 'none'",
       ].join("; "),

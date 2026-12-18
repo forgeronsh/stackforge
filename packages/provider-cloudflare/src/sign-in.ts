@@ -131,6 +131,9 @@ export async function signIn(
 ): Promise<Response> {
   const host = door.orgHost(org);
   const nonce = crypto.randomUUID().replaceAll("-", "");
+  // Its forms go on to the app a person signs in for, or to the console: other addresses.
+  const page = (rendered: Parameters<typeof html>[0], n: string, headers: HeadersInit = {}) =>
+    html(rendered, n, headers, `https://*.${door.domain}`);
   const party = { origin: url.origin, rpId: url.hostname };
   const token = cookie(request, ORG_COOKIE);
   const path = url.pathname;
@@ -139,7 +142,7 @@ export async function signIn(
   const forgeron = async () => door.accounts !== undefined && (await host.signInMethods()).forgeron;
 
   if (request.method === "GET" || request.method === "HEAD") {
-    if (path === "/signed-out") return html(signedOutPage(nonce), nonce);
+    if (path === "/signed-out") return page(signedOutPage(nonce), nonce);
     if (path === "/forgeron/start") {
       // OAuth 2.0 with PKCE (RFC 7636): the verifier stays in this address's cookie, only its
       // S256 goes to the console, and the code comes back here alone.
@@ -161,8 +164,14 @@ export async function signIn(
       const flow = readFlow(request);
       const go = flow?.go ?? continueOf(null, null);
       const refused = (reason: ForgeronRefusal | "expired") => {
-        const page = signInPage(org, go, nonce, FORGERON_REFUSED[reason], reason !== "method_off");
-        return html(page, nonce, { "set-cookie": flowCookie(null) });
+        const refusal = signInPage(
+          org,
+          go,
+          nonce,
+          FORGERON_REFUSED[reason],
+          reason !== "method_off",
+        );
+        return page(refusal, nonce, { "set-cookie": flowCookie(null) });
       };
       const accounts = door.accounts?.();
       if (accounts === undefined || !(await forgeron())) return refused("method_off");
@@ -184,25 +193,25 @@ export async function signIn(
     if (path === "/invite") {
       const invited = url.searchParams.get("token") ?? "";
       const found = invited === "" ? null : await host.invitation(invited);
-      if (found === null) return html(inviteGonePage(nonce), nonce);
+      if (found === null) return page(inviteGonePage(nonce), nonce);
       const name = (url.searchParams.get("name") ?? "").slice(0, 100);
-      return html(invitePage(org, { email: found.email, token: invited }, nonce, name), nonce);
+      return page(invitePage(org, { email: found.email, token: invited }, nonce, name), nonce);
     }
     if (path !== "/") return json(404, "NOT_FOUND", "Nothing here.");
     const go = continueOf(url.searchParams.get("app"), url.searchParams.get("return"));
     const who = token === undefined ? null : await host.whoIs(token);
-    if (who === null) return html(signInPage(org, go, nonce, undefined, await forgeron()), nonce);
+    if (who === null) return page(signInPage(org, go, nonce, undefined, await forgeron()), nonce);
     if (go.app === null) {
       // Signed in, nowhere asked for: the Organization's hub, where it has one.
       if ((await host.appAt("hub")) !== null)
         return redirect(`${appOrigin("hub", org, door.domain)}/`, NO_STORE);
-      return html(signedInPage(who, nonce, `https://${CONSOLE}.${door.domain}/orgs/${org}`), nonce);
+      return page(signedInPage(who, nonce, `https://${CONSOLE}.${door.domain}/orgs/${org}`), nonce);
     }
     // The handshake's first half: the Organization session gives a code for one app.
     const installed = await host.appAt(go.app);
     if (!installed) return json(404, "NOT_FOUND", "No such app in this Organization.");
     const handed = await host.handoff(token ?? "", installed.app);
-    if (!handed.ok) return html(signInPage(org, go, nonce, undefined, await forgeron()), nonce);
+    if (!handed.ok) return page(signInPage(org, go, nonce, undefined, await forgeron()), nonce);
     const back = new URL(`${appOrigin(go.app, org, door.domain)}/_sf/session`);
     back.searchParams.set("code", handed.code);
     back.searchParams.set("return", go.return);
@@ -219,7 +228,7 @@ export async function signIn(
       const go = continueOf(form.get("app"), form.get("return"));
       const email = text(form.get("email")).trim().toLowerCase();
       if (!EMAIL.test(email))
-        return html(
+        return page(
           signInPage(org, go, nonce, "Type the address you use at work.", await forgeron()),
           nonce,
         );
@@ -236,7 +245,7 @@ export async function signIn(
             `It works for ${SIGN_IN_CODE.seconds / 60} minutes. If you did not ask for it, ignore this mail.`,
           ].join("\n"),
         });
-      return html(codePage(email, go, nonce), nonce);
+      return page(codePage(email, go, nonce), nonce);
     }
     case "/verify": {
       const form = await request.formData();
@@ -244,12 +253,12 @@ export async function signIn(
       const email = text(form.get("email"));
       const opened = await host.signInWithCode(email, text(form.get("code")));
       if (!opened.ok)
-        return html(codePage(email, go, nonce, "This code is wrong or too old."), nonce);
+        return page(codePage(email, go, nonce, "This code is wrong or too old."), nonce);
       const set = { "set-cookie": orgCookie(opened.token, opened.expires) };
       const who = await host.whoIs(opened.token);
       // Signed in by mail without a passkey: one is offered before going on.
       if (who !== null && who.passkeys === 0)
-        return html(offerPasskeyPage(who.name, go, nonce), nonce, set);
+        return page(offerPasskeyPage(who.name, go, nonce), nonce, set);
       return redirect(continueUrl(go), { ...NO_STORE, ...set }, 303);
     }
     case "/invite": {
@@ -258,13 +267,13 @@ export async function signIn(
       const invited = text(form.get("token"));
       const found = await host.invitation(invited);
       const name = text(form.get("name")).trim().slice(0, 100);
-      if (found === null) return html(inviteGonePage(nonce), nonce);
+      if (found === null) return page(inviteGonePage(nonce), nonce);
       if (name === "")
-        return html(invitePage(org, { email: found.email, token: invited }, nonce), nonce);
+        return page(invitePage(org, { email: found.email, token: invited }, nonce), nonce);
       const opened = await host.acceptInvitation(invited, found.email, name);
-      if (!opened.ok) return html(inviteGonePage(nonce), nonce);
+      if (!opened.ok) return page(inviteGonePage(nonce), nonce);
       const set = { "set-cookie": orgCookie(opened.token, opened.expires) };
-      return html(offerPasskeyPage(name, { app: null, return: "/" }, nonce), nonce, set);
+      return page(offerPasskeyPage(name, { app: null, return: "/" }, nonce), nonce, set);
     }
     case "/passkey/sign-in/options":
       return Response.json(

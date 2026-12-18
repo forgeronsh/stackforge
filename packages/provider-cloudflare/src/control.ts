@@ -33,7 +33,6 @@ export const RESERVED_HANDLES = new Set([
   "cloud",
   "console",
   "docs",
-  "forgeron",
   "help",
   "font",
   "hub",
