@@ -5,6 +5,8 @@
  * {@link ApiError} with the code, so a page can tell FORBIDDEN from INVALID_INPUT.
  */
 
+import { withBase } from "./base.ts";
+
 /** What travels as JSON: a date arrives as its RFC 3339 text. */
 export type Wire<T> = T extends Date
   ? string
@@ -62,7 +64,7 @@ export async function query<D = unknown>(
   init: { signal?: AbortSignal } = {},
 ): Promise<ResultOf<D>> {
   const search = input === undefined ? "" : `?input=${encodeURIComponent(JSON.stringify(input))}`;
-  const response = await fetch(`/api/${encodeURIComponent(name)}${search}`, {
+  const response = await fetch(withBase(`/api/${encodeURIComponent(name)}${search}`), {
     headers: { accept: "application/json" },
     credentials: "same-origin",
     ...(init.signal ? { signal: init.signal } : {}),
@@ -72,7 +74,7 @@ export async function query<D = unknown>(
 
 /** Runs an action. `action<typeof sayHello>("greetings.sayHello", { name: "Ada" })`. */
 export async function action<D = unknown>(name: string, input?: InputOf<D>): Promise<ResultOf<D>> {
-  const response = await fetch(`/api/${encodeURIComponent(name)}`, {
+  const response = await fetch(withBase(`/api/${encodeURIComponent(name)}`), {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/json" },
     credentials: "same-origin",

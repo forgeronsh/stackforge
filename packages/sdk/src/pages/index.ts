@@ -27,6 +27,7 @@ import { createRoot } from "react-dom/client";
 
 import type { PageDefinition } from "../declarations.ts";
 import { action, query, type InputOf, type ResultOf } from "./client.ts";
+import { withBase, withoutBase } from "./base.ts";
 import { compile, match } from "./router.ts";
 import { Shell } from "./shell.ts";
 
@@ -72,12 +73,12 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-const snapshot = (): string => window.location.pathname + window.location.search;
+const snapshot = (): string => withoutBase(window.location.pathname) + window.location.search;
 
 /** Opens another page of the app without reloading. */
 export function navigate(to: string, options: { replace?: boolean } = {}): void {
-  if (options.replace) window.history.replaceState(null, "", to);
-  else window.history.pushState(null, "", to);
+  if (options.replace) window.history.replaceState(null, "", withBase(to));
+  else window.history.pushState(null, "", withBase(to));
   for (const listener of listeners) listener();
   window.scrollTo(0, 0);
 }
@@ -100,7 +101,7 @@ export function Link(props: {
   return createElement(
     "a",
     {
-      href: props.to,
+      href: withBase(props.to),
       onClick,
       ...(props.className ? { className: props.className } : {}),
       ...(props["aria-current"] ? { "aria-current": props["aria-current"] } : {}),

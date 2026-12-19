@@ -31,5 +31,10 @@ export default app({
       level: "system",
       why: "Show the audit log of every app, by member and by app.",
     },
+    "system.address": {
+      level: "system",
+      why: "Open on the Organization's own address, under /admin.",
+      targets: ["/admin"],
+    },
   },
 });
