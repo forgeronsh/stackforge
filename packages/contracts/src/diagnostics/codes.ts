@@ -394,6 +394,11 @@ export const CODES = {
     severity: "error",
     fixes: [],
   },
+  SF7012: {
+    title: "The rebuild from your source is not the bundle you built",
+    severity: "error",
+    fixes: [],
+  },
   SF7001: { title: "The deploy request is malformed", severity: "error", fixes: [] },
   SF7002: {
     title: "You cannot deploy this app to this organization",

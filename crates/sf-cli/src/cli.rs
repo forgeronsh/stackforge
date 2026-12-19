@@ -123,6 +123,11 @@ pub struct DeployArgs {
     /// A destructive migration you accept, by its file name (once per migration)
     #[arg(long, value_name = "MIGRATION")]
     pub confirm_migrations: Vec<String>,
+
+    /// The digest of the bundle you built yourself (`sha256:…`): Forgeron Cloud rebuilds your
+    /// source and goes on only if it gets the same bundle
+    #[arg(long, value_name = "DIGEST")]
+    pub built: Option<String>,
 }
 
 #[derive(Debug, Args)]

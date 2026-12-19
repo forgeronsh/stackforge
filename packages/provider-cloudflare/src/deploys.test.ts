@@ -154,13 +154,19 @@ async function source(version: string) {
 type Dev = Awaited<ReturnType<typeof developer>>;
 
 /** `stackforge deploy`, as the CLI drives it: create, upload, start, follow, seal. */
-async function deploy(dev: Dev, version: string) {
+async function deploy(dev: Dev, version: string, built?: string) {
   const { files, listed } = await source(version);
   const created = await dev.call("POST", "/v1/orgs/moreau/apps/lea.notes/deploys", {
     format: "stackforge.deploy-request/1",
     organization: "moreau",
     app: "lea.notes",
-    from: { kind: "source", files: listed, lockfile: "bun.lock", distribution: "internal" },
+    from: {
+      kind: "source",
+      files: listed,
+      lockfile: "bun.lock",
+      distribution: "internal",
+      ...(built === undefined ? {} : { built: { digest: built } }),
+    },
     message: `notes ${version}`,
     cli: { version: "0.1.0" },
   });
@@ -200,7 +206,7 @@ async function deploy(dev: Dev, version: string) {
       },
     },
   });
-  return { id, missing, sealed };
+  return { id, missing, sealed, bundle: needs.seal.bundle };
 }
 
 describe("stackforge deploy against Forgeron Cloud", () => {
@@ -285,6 +291,18 @@ describe("stackforge deploy against Forgeron Cloud", () => {
       status: 409,
       body: { state: "failed", error: { code: "SF7009" } },
     });
+
+    // Builds is optional: the developer built 1.2.0 themselves and says which bundle they got.
+    // Forgeron Cloud rebuilds the same source and refuses a digest that is not the rebuild's.
+    const refused = await deploy(lea, "1.2.0", "sha256:" + "0".repeat(64)).catch((e: unknown) =>
+      String(e),
+    );
+    expect(refused).toContain("SF7012");
+    // The refusal names the rebuild's digest: with that one, the same source goes live.
+    const rebuild = /gives (sha256:[0-9a-f]{64})/.exec(refused as string)?.[1] ?? "";
+    expect(rebuild).not.toBe("");
+    const checked = await deploy(lea, "1.2.0", rebuild);
+    expect(checked.sealed.body).toMatchObject({ state: "live", version: "1.2.0" });
   });
 
   it("refuses another's Organization, a seal of another key, and files that lie", async () => {

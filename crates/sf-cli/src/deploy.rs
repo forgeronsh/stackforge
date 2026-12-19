@@ -482,6 +482,11 @@ pub fn run(term: &Term, args: &DeployArgs, verbose: bool) -> Result<Exit, Failur
         "from": { "kind": "source", "files": listed, "lockfile": lockfile, "distribution": "internal" },
         "cli": { "version": crate::cli::VERSION },
     });
+    if let Some(digest) = &args.built
+        && let Some(from) = request.get_mut("from").and_then(Value::as_object_mut)
+    {
+        from.insert("built".to_owned(), json!({ "digest": digest }));
+    }
     if let (Some(message), Some(map)) = (&args.message, request.as_object_mut()) {
         map.insert("message".to_owned(), json!(message));
     }
