@@ -253,6 +253,11 @@ pub struct ServeArgs {
     /// Where the members, the apps' data and the mail are kept (default: .stackforge/serve)
     #[arg(long, value_name = "DIR")]
     pub state: Option<PathBuf>,
+
+    /// The MCP address offers one tool per operation of every app, in place of `search` and
+    /// `execute` (code mode)
+    #[arg(long)]
+    pub classic_mcp: bool,
 }
 
 #[derive(Debug, Args)]
