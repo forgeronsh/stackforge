@@ -43,7 +43,7 @@ export interface HostBindings {
 }
 
 /** What an App Host reads of its Org Host. */
-export interface DirectoryHost extends DurableObject {
+interface DirectoryHost extends DurableObject {
   directory(): Promise<{
     people: Record<string, ListedPerson>;
     teams: Record<string, { name: string }>;
