@@ -706,7 +706,7 @@ async function readDocument(url: string): Promise<unknown> {
     throw new Error("not a public name");
   const response = await fetch(url, {
     headers: { accept: "application/json" },
-    redirect: "error",
+    redirect: "manual", // Workers refuse "error"; a 3xx comes back as is and the status check below refuses it
     signal: AbortSignal.timeout(5000),
   });
   if (response.status !== 200) throw new Error(`status ${response.status}`);
