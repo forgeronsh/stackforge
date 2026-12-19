@@ -3197,6 +3197,231 @@
           ],
           "additionalProperties": false
         },
+        "admin.marketplace.list": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "apps": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "app_id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "summary": {
+                        "type": "string"
+                      },
+                      "version": {
+                        "type": "string"
+                      },
+                      "publisher": {
+                        "type": "string"
+                      },
+                      "permissions": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "permission": {
+                              "type": "string"
+                            },
+                            "level": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "why": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "permission",
+                            "level",
+                            "why"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "installed": {
+                        "type": "boolean"
+                      },
+                      "requested": {
+                        "type": "boolean"
+                      },
+                      "requests": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "app_id",
+                      "name",
+                      "summary",
+                      "version",
+                      "publisher",
+                      "permissions",
+                      "installed",
+                      "requested",
+                      "requests"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "requests": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "app_id": {
+                        "type": "string"
+                      },
+                      "person": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "note": {
+                        "type": "string"
+                      },
+                      "requested_at": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "app_id",
+                      "person",
+                      "note",
+                      "requested_at"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "apps",
+                "requests"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "admin.marketplace.install": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "app_id": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "app_id"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "version": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "version"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "admin.marketplace.request": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "app_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "note": {
+                  "default": "",
+                  "type": "string",
+                  "maxLength": 280
+                }
+              },
+              "required": [
+                "app_id"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "admin.marketplace.dismiss": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "app_id": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "app_id"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "admin.audit.search": {
           "type": "object",
           "properties": {
@@ -3299,6 +3524,10 @@
         "admin.apps.approve",
         "admin.apps.decline",
         "admin.apps.rollback",
+        "admin.marketplace.list",
+        "admin.marketplace.install",
+        "admin.marketplace.request",
+        "admin.marketplace.dismiss",
         "admin.audit.search"
       ],
       "additionalProperties": false

@@ -222,6 +222,10 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         "admin.apps.approve" => typed::<ops::HostOpsAdminAppsApproveArgs>(args),
         "admin.apps.decline" => typed::<ops::HostOpsAdminAppsDeclineArgs>(args),
         "admin.apps.rollback" => typed::<ops::HostOpsAdminAppsRollbackArgs>(args),
+        "admin.marketplace.list" => typed::<ops::HostOpsAdminMarketplaceListArgs>(args),
+        "admin.marketplace.install" => typed::<ops::HostOpsAdminMarketplaceInstallArgs>(args),
+        "admin.marketplace.request" => typed::<ops::HostOpsAdminMarketplaceRequestArgs>(args),
+        "admin.marketplace.dismiss" => typed::<ops::HostOpsAdminMarketplaceDismissArgs>(args),
         "admin.audit.search" => typed::<ops::HostOpsAdminAuditSearchArgs>(args),
         "person.preferences.get" => typed::<ops::HostOpsPersonPreferencesGetArgs>(args),
         "person.preferences.put" => {

@@ -195,11 +195,33 @@ ${key("Send the code there", "secondary")}</form>`,
   ),
 });
 
+/** The base apps offered when an Organization is made: all ticked, an admin can remove them. */
+const essentialsFields = (
+  apps: { id: string; name: string; summary: string; available: boolean }[],
+) =>
+  apps.length === 0
+    ? ""
+    : `<fieldset class="fg-field" style="border:0;padding:0;margin:0 0 16px"><legend class="fg-field-label">Apps to start with</legend>
+<input type="hidden" name="apps" value="1">
+${apps
+  .map(
+    (a) =>
+      `<label style="display:flex;gap:10px;align-items:flex-start;padding:6px 0"><input type="checkbox" name="app" value="${escape(a.id)}"${a.available ? " checked" : " disabled"}><span><b>${escape(a.name)}</b>${a.available ? "" : ' <span class="fg-field-hint">Soon</span>'}<br><span class="fg-field-hint">${escape(a.summary)}</span></span></label>`,
+  )
+  .join("\n")}
+<p class="fg-field-hint">An admin can remove them, or add others, from the Marketplace in Administration.</p></fieldset>`;
+
 /** A new Organization: its name, and the address its members sign in at. */
 export const newOrganizationPage = (
   domain: string,
   nonce: string,
-  options: { first: boolean; values?: { name: string; handle: string }; error?: string },
+  options: {
+    first: boolean;
+    values?: { name: string; handle: string };
+    error?: string;
+    /** The Essentials offered: ticked when the app is released, "Soon" when it is not. */
+    essentials?: { id: string; name: string; summary: string; available: boolean }[];
+  },
 ): Rendered => ({
   status: options.error === undefined ? 200 : 400,
   html: frame(
@@ -217,6 +239,7 @@ ${field(
 <div class="fg-field"><label class="fg-field-label" for="org-handle">Address</label>
 <div role="group" class="fg-input-group"><input class="fg-input-group-control" id="org-handle" aria-describedby="org-handle-hint" name="handle" pattern="[a-z][a-z0-9]{0,38}" maxlength="39" autocapitalize="none" spellcheck="false" placeholder="edicia" data-preview="org-preview" value="${escape(options.values?.handle ?? "")}" required><div role="group" class="fg-input-group-addon" data-align="inline-end"><span class="fg-input-group-text">.${escape(domain)}</span></div></div>
 <p class="fg-field-hint" id="org-handle-hint">Your members sign in at <b><span id="org-preview">edicia</span>.${escape(domain)}</b>, and each app gets its own address beside it. Lowercase letters and digits, starting with a letter: it cannot change.</p></div>
+${essentialsFields(options.essentials ?? [])}
 ${key("Create the organization")}</form>
 ${options.first ? hint('You can also do it later, or from the terminal: <code>stackforge org create</code>. <a href="/">Later</a>') : hint('<a href="/">Back to the console</a>')}`,
     nonce,

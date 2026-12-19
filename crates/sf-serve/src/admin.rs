@@ -165,6 +165,12 @@ impl sf_host::Admin for AdminFor {
                 }
                 switch(admin, op, label, args, by)
             }
+            "admin.marketplace.list"
+            | "admin.marketplace.install"
+            | "admin.marketplace.request"
+            | "admin.marketplace.dismiss" => Err(refused(
+                "The Marketplace lives in an Organization on Forgeron Cloud: a local server has none.",
+            )),
             "admin.audit.search" => audit_search(admin, args),
             _ => Err(HostError::new(
                 ErrorKind::UnknownOp,

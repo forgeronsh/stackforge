@@ -241,6 +241,14 @@ pub enum HostCallOp {
     AdminAppsDecline,
     #[serde(rename = "admin.apps.rollback")]
     AdminAppsRollback,
+    #[serde(rename = "admin.marketplace.list")]
+    AdminMarketplaceList,
+    #[serde(rename = "admin.marketplace.install")]
+    AdminMarketplaceInstall,
+    #[serde(rename = "admin.marketplace.request")]
+    AdminMarketplaceRequest,
+    #[serde(rename = "admin.marketplace.dismiss")]
+    AdminMarketplaceDismiss,
     #[serde(rename = "admin.audit.search")]
     AdminAuditSearch,
 }
@@ -298,6 +306,10 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AdminAppsApprove => f.write_str("admin.apps.approve"),
             Self::AdminAppsDecline => f.write_str("admin.apps.decline"),
             Self::AdminAppsRollback => f.write_str("admin.apps.rollback"),
+            Self::AdminMarketplaceList => f.write_str("admin.marketplace.list"),
+            Self::AdminMarketplaceInstall => f.write_str("admin.marketplace.install"),
+            Self::AdminMarketplaceRequest => f.write_str("admin.marketplace.request"),
+            Self::AdminMarketplaceDismiss => f.write_str("admin.marketplace.dismiss"),
             Self::AdminAuditSearch => f.write_str("admin.audit.search"),
         }
     }
@@ -343,6 +355,10 @@ impl ::std::str::FromStr for HostCallOp {
             "admin.apps.approve" => Ok(Self::AdminAppsApprove),
             "admin.apps.decline" => Ok(Self::AdminAppsDecline),
             "admin.apps.rollback" => Ok(Self::AdminAppsRollback),
+            "admin.marketplace.list" => Ok(Self::AdminMarketplaceList),
+            "admin.marketplace.install" => Ok(Self::AdminMarketplaceInstall),
+            "admin.marketplace.request" => Ok(Self::AdminMarketplaceRequest),
+            "admin.marketplace.dismiss" => Ok(Self::AdminMarketplaceDismiss),
             "admin.audit.search" => Ok(Self::AdminAuditSearch),
             _ => Err("invalid value".into()),
         }

@@ -11,9 +11,14 @@ export default app({
   name: "Administration",
   summary:
     "Invite members, make teams, give them roles in each app, approve versions, read the audit.",
-  modules: ["home", "people", "apps", "audit"],
+  modules: ["home", "people", "apps", "marketplace", "audit"],
   interfaces: ["web", "api"],
-  // No profile: only the admin team, which gets every level of every app, opens it.
+  // The admin team gets every level of every app. Everyone else only opens the Marketplace, to
+  // ask for an app: the `request` level, and no other.
+  access: {
+    levels: { request: "Ask the admins for an app" },
+    profiles: { requester: { label: "Requester", levels: ["request"], default: true } },
+  },
   permissions: {
     "system.members.manage": {
       level: "system",

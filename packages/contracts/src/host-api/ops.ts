@@ -590,6 +590,66 @@ export const operations = {
     result: z.strictObject({ version: z.string() }),
   },
   /**
+   * The Forgeron apps the Organization can install, what each asks for, and the requests of its
+   * members. Any person may ask: an admin (`marketplace.write`) sees every request, anyone else
+   * only their own.
+   */
+  "admin.marketplace.list": {
+    kind: "admin",
+    args: z.strictObject({}),
+    result: z.strictObject({
+      apps: z.array(
+        z.strictObject({
+          app_id: z.string(),
+          name: z.string(),
+          summary: z.string(),
+          version: z.string(),
+          /** Who published it: `forgeron` for the apps Forgeron seals itself. */
+          publisher: z.string(),
+          /** What it asks for, in the manifest's words. */
+          permissions: z.array(
+            z.strictObject({
+              permission: z.string(),
+              level: z.string().nullable(),
+              why: z.string().nullable(),
+            }),
+          ),
+          installed: z.boolean(),
+          /** Whether the person of the ticket asked for it. */
+          requested: z.boolean(),
+          /** How many people asked for it (an admin sees the number, others 0 or 1). */
+          requests: z.int().min(0),
+        }),
+      ),
+      requests: z.array(
+        z.strictObject({
+          app_id: z.string(),
+          person: PersonId,
+          note: z.string(),
+          requested_at: z.string(),
+        }),
+      ),
+    }),
+  },
+  /** Installs a Forgeron app, as an admin (`marketplace.write`): its requests are answered. */
+  "admin.marketplace.install": {
+    kind: "admin",
+    args: z.strictObject({ app_id: z.string().min(1) }),
+    result: z.strictObject({ version: z.string() }),
+  },
+  /** Asks the admins for an app, as any person of the Organization. */
+  "admin.marketplace.request": {
+    kind: "admin",
+    args: z.strictObject({ app_id: z.string().min(1), note: z.string().max(280).default("") }),
+    result: z.strictObject({}),
+  },
+  /** Drops the requests for an app, as an admin (`marketplace.write`). */
+  "admin.marketplace.dismiss": {
+    kind: "admin",
+    args: z.strictObject({ app_id: z.string().min(1) }),
+    result: z.strictObject({}),
+  },
+  /**
    * The audit log of every app, newest first, under `system.audit.read`. `before` pages: the
    * `at` of the last event of the previous page.
    */
@@ -624,6 +684,10 @@ export const permissionOps = {
   "admin.apps.approve": "system.apps.manage",
   "admin.apps.decline": "system.apps.manage",
   "admin.apps.rollback": "system.apps.manage",
+  "admin.marketplace.list": "system.apps.manage",
+  "admin.marketplace.install": "system.apps.manage",
+  "admin.marketplace.request": "system.apps.manage",
+  "admin.marketplace.dismiss": "system.apps.manage",
   "admin.audit.search": "system.audit.read",
 } as const satisfies Partial<Record<keyof typeof operations, string>>;
 

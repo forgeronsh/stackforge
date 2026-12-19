@@ -9,7 +9,12 @@ import {
   BUILT_IN_TEAMS,
   Failure,
   adminOpPermission,
+  isMarketplaceOp,
+  isOpenMarketplaceOp,
+  marketplaceOp,
   platformPermissionsOf,
+  type MarketplaceApp,
+  type MarketplaceRequest,
   type Grant,
 } from "@stackforge/host-core";
 
@@ -51,6 +56,8 @@ export interface OrgFakeOptions {
   /** The audit of each app's host, read by `admin.audit.search`. */
   audit?: () => AuditEvent[];
   now?: () => string;
+  /** The Forgeron apps the Marketplace offers; installing one puts it in `apps`. */
+  marketplace?: MarketplaceApp[];
 }
 
 const refuse = (kind: Parameters<typeof hostError>[0], message: string): never => {
@@ -97,6 +104,8 @@ export class OrgFake {
     invited_by: string | null;
     expires_at: string;
   }[] = [];
+  readonly marketplaceApps: MarketplaceApp[];
+  readonly marketplaceRequests: MarketplaceRequest[] = [];
   readonly #audit: () => AuditEvent[];
   readonly #now: () => string;
 
@@ -119,6 +128,7 @@ export class OrgFake {
     for (const [id, t] of Object.entries(options.teams ?? {}))
       this.teams.set(id, { name: t.name, permissions: [...(t.permissions ?? [])] });
     this.apps = new Map(Object.entries(options.apps ?? {}));
+    this.marketplaceApps = options.marketplace ?? [];
     this.#audit = options.audit ?? (() => []);
     this.#now = options.now ?? (() => new Date().toISOString());
   }
@@ -134,10 +144,15 @@ export class OrgFake {
   admin = (op: string, input: unknown, by: string): unknown => {
     const needed = adminOpPermission(op);
     if (needed === undefined) return refuse("unknown_op", `No Administration op \`${op}\`.`);
-    if (!this.rights(by).includes(needed)) {
+    const held = this.rights(by);
+    const person = this.people.get(by);
+    const open = isOpenMarketplaceOp(op) && person !== undefined && !person.disabled;
+    if (!open && !held.includes(needed)) {
       return refuse("permission_denied", `You need the permission \`${needed}\` for this.`);
     }
     const args = input as Record<string, any>;
+    if (isMarketplaceOp(op))
+      return this.#marketplace(op, args, by, held.includes("marketplace.write"));
     switch (op) {
       case "admin.members.list":
         return {
@@ -270,6 +285,43 @@ export class OrgFake {
         return refuse("unknown_op", `No Administration op \`${op}\`.`);
     }
   };
+
+  #marketplace(op: string, args: Record<string, any>, by: string, admin: boolean): unknown {
+    const reply = marketplaceOp(
+      {
+        catalog: () => this.marketplaceApps,
+        installed: () => [...this.apps.values()].filter((a) => a.live).map((a) => a.appId ?? ""),
+        requests: () => this.marketplaceRequests,
+        addRequest: (r) => this.marketplaceRequests.push(r),
+        clearRequests: (app) => {
+          for (let i = this.marketplaceRequests.length - 1; i >= 0; i -= 1)
+            if (this.marketplaceRequests[i]?.app_id === app) this.marketplaceRequests.splice(i, 1);
+        },
+        install: async (app) => {
+          const found = this.marketplaceApps.find((a) => a.app_id === app);
+          if (found === undefined) return { ok: false, message: "Not in the Marketplace." };
+          const label = app.split(".")[1] ?? app;
+          this.apps.set(label, {
+            appId: app,
+            name: found.name,
+            live: { version: found.version },
+          });
+          return { ok: true, version: found.version };
+        },
+        now: this.#now,
+      },
+      op,
+      args,
+      by,
+      admin,
+    );
+    // The reply of a Promise-free store is still a promise: the op resolves it.
+    return reply.then((r) =>
+      r.ok
+        ? r.value
+        : refuse(r.kind === "unknown_op" ? "unknown_op" : "precondition_failed", r.message),
+    );
+  }
 
   #person(id: string) {
     return this.people.get(id) ?? refuse("precondition_failed", `No person ${id}.`);

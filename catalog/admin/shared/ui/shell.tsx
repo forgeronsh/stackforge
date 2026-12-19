@@ -12,6 +12,7 @@ import {
   Package01Icon,
   PlugSocketIcon,
   Settings01Icon,
+  Store01Icon,
   ShieldKeyIcon,
   Ticket01Icon,
   UserCircleIcon,
@@ -40,6 +41,7 @@ const PLACES = [
       { to: "/", label: "Overview", icon: Home01Icon },
       { to: "/analytics", label: "Analytics", icon: Analytics01Icon },
       { to: "/apps", label: "Apps", icon: Package01Icon },
+      { to: "/marketplace", label: "Marketplace", icon: Store01Icon },
       { to: "/consumption", label: "Consumption", icon: Activity01Icon },
     ],
   },
@@ -63,6 +65,13 @@ const PLACES = [
       { to: "/settings/billing", label: "Billing", icon: CreditCardIcon },
       { to: "/settings/data", label: "Data and backups", icon: Database01Icon },
     ],
+  },
+] as const;
+
+const MEMBER_PLACES = [
+  {
+    title: "Administration",
+    items: [{ to: "/marketplace", label: "Marketplace", icon: Store01Icon }],
   },
 ] as const;
 
@@ -98,6 +107,8 @@ export function Shell(props: { title: ReactNode; tools?: ReactNode; children: Re
   const { pathname } = useLocation();
   const launcher = useLauncher();
   const person = launcher?.person.name ?? launcher?.person.email ?? "You";
+  // Everyone opens the Marketplace, to ask for an app; the rest is for the admin team.
+  const admin = !launcher || launcher.person.teams.some((t) => t.id === "admin");
   return (
     <WorkspaceShell
       label="Administration"
@@ -111,7 +122,7 @@ export function Shell(props: { title: ReactNode; tools?: ReactNode; children: Re
           system={["admin"]}
         />
       }
-      nav={PLACES.map((section) => ({
+      nav={(admin ? PLACES : MEMBER_PLACES).map((section) => ({
         title: section.title,
         items: section.items.map((place) => ({
           label: place.label,

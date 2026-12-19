@@ -24,6 +24,14 @@ pub struct HostOps {
     pub admin_apps_versions: HostOpsAdminAppsVersions,
     #[serde(rename = "admin.audit.search")]
     pub admin_audit_search: HostOpsAdminAuditSearch,
+    #[serde(rename = "admin.marketplace.dismiss")]
+    pub admin_marketplace_dismiss: HostOpsAdminMarketplaceDismiss,
+    #[serde(rename = "admin.marketplace.install")]
+    pub admin_marketplace_install: HostOpsAdminMarketplaceInstall,
+    #[serde(rename = "admin.marketplace.list")]
+    pub admin_marketplace_list: HostOpsAdminMarketplaceList,
+    #[serde(rename = "admin.marketplace.request")]
+    pub admin_marketplace_request: HostOpsAdminMarketplaceRequest,
     #[serde(rename = "admin.members.invite")]
     pub admin_members_invite: HostOpsAdminMembersInvite,
     #[serde(rename = "admin.members.list")]
@@ -1892,6 +1900,550 @@ pub struct HostOpsAdminAuditSearchResult {
     pub events: ::std::vec::Vec<Schema7>,
     pub more: bool,
 }
+#[doc = "`HostOpsAdminMarketplaceDismiss`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMarketplaceDismiss {
+    pub args: HostOpsAdminMarketplaceDismissArgs,
+    pub result: HostOpsAdminMarketplaceDismissResult,
+}
+#[doc = "`HostOpsAdminMarketplaceDismissArgs`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMarketplaceDismissArgs {
+    pub app_id: HostOpsAdminMarketplaceDismissArgsAppId,
+}
+#[doc = "`HostOpsAdminMarketplaceDismissArgsAppId`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminMarketplaceDismissArgsAppId(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminMarketplaceDismissArgsAppId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminMarketplaceDismissArgsAppId> for ::std::string::String {
+    fn from(value: HostOpsAdminMarketplaceDismissArgsAppId) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminMarketplaceDismissArgsAppId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminMarketplaceDismissArgsAppId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminMarketplaceDismissArgsAppId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminMarketplaceDismissArgsAppId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminMarketplaceDismissArgsAppId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminMarketplaceDismissResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMarketplaceDismissResult {}
+#[doc = "`HostOpsAdminMarketplaceInstall`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMarketplaceInstall {
+    pub args: HostOpsAdminMarketplaceInstallArgs,
+    pub result: HostOpsAdminMarketplaceInstallResult,
+}
+#[doc = "`HostOpsAdminMarketplaceInstallArgs`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMarketplaceInstallArgs {
+    pub app_id: HostOpsAdminMarketplaceInstallArgsAppId,
+}
+#[doc = "`HostOpsAdminMarketplaceInstallArgsAppId`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminMarketplaceInstallArgsAppId(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminMarketplaceInstallArgsAppId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminMarketplaceInstallArgsAppId> for ::std::string::String {
+    fn from(value: HostOpsAdminMarketplaceInstallArgsAppId) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminMarketplaceInstallArgsAppId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminMarketplaceInstallArgsAppId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminMarketplaceInstallArgsAppId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminMarketplaceInstallArgsAppId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminMarketplaceInstallArgsAppId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminMarketplaceInstallResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMarketplaceInstallResult {
+    pub version: ::std::string::String,
+}
+#[doc = "`HostOpsAdminMarketplaceList`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMarketplaceList {
+    pub args: HostOpsAdminMarketplaceListArgs,
+    pub result: HostOpsAdminMarketplaceListResult,
+}
+#[doc = "`HostOpsAdminMarketplaceListArgs`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMarketplaceListArgs {}
+#[doc = "`HostOpsAdminMarketplaceListResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMarketplaceListResult {
+    pub apps: ::std::vec::Vec<HostOpsAdminMarketplaceListResultAppsItem>,
+    pub requests: ::std::vec::Vec<HostOpsAdminMarketplaceListResultRequestsItem>,
+}
+#[doc = "`HostOpsAdminMarketplaceListResultAppsItem`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMarketplaceListResultAppsItem {
+    pub app_id: ::std::string::String,
+    pub installed: bool,
+    pub name: ::std::string::String,
+    pub permissions: ::std::vec::Vec<HostOpsAdminMarketplaceListResultAppsItemPermissionsItem>,
+    pub publisher: ::std::string::String,
+    pub requested: bool,
+    pub requests: i64,
+    pub summary: ::std::string::String,
+    pub version: ::std::string::String,
+}
+#[doc = "`HostOpsAdminMarketplaceListResultAppsItemPermissionsItem`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMarketplaceListResultAppsItemPermissionsItem {
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub level: ::std::option::Option<::std::string::String>,
+    pub permission: ::std::string::String,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub why: ::std::option::Option<::std::string::String>,
+}
+#[doc = "`HostOpsAdminMarketplaceListResultRequestsItem`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMarketplaceListResultRequestsItem {
+    pub app_id: ::std::string::String,
+    pub note: ::std::string::String,
+    pub person: HostOpsAdminMarketplaceListResultRequestsItemPerson,
+    pub requested_at: ::std::string::String,
+}
+#[doc = "`HostOpsAdminMarketplaceListResultRequestsItemPerson`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminMarketplaceListResultRequestsItemPerson(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminMarketplaceListResultRequestsItemPerson {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminMarketplaceListResultRequestsItemPerson>
+    for ::std::string::String
+{
+    fn from(value: HostOpsAdminMarketplaceListResultRequestsItemPerson) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminMarketplaceListResultRequestsItemPerson {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsAdminMarketplaceListResultRequestsItemPerson
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminMarketplaceListResultRequestsItemPerson {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminMarketplaceListResultRequestsItemPerson {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminMarketplaceListResultRequestsItemPerson {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminMarketplaceRequest`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMarketplaceRequest {
+    pub args: HostOpsAdminMarketplaceRequestArgs,
+    pub result: HostOpsAdminMarketplaceRequestResult,
+}
+#[doc = "`HostOpsAdminMarketplaceRequestArgs`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMarketplaceRequestArgs {
+    pub app_id: HostOpsAdminMarketplaceRequestArgsAppId,
+    #[serde(default = "defaults::host_ops_admin_marketplace_request_args_note")]
+    pub note: HostOpsAdminMarketplaceRequestArgsNote,
+}
+#[doc = "`HostOpsAdminMarketplaceRequestArgsAppId`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminMarketplaceRequestArgsAppId(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminMarketplaceRequestArgsAppId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminMarketplaceRequestArgsAppId> for ::std::string::String {
+    fn from(value: HostOpsAdminMarketplaceRequestArgsAppId) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminMarketplaceRequestArgsAppId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminMarketplaceRequestArgsAppId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminMarketplaceRequestArgsAppId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminMarketplaceRequestArgsAppId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminMarketplaceRequestArgsAppId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminMarketplaceRequestArgsNote`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminMarketplaceRequestArgsNote(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminMarketplaceRequestArgsNote {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminMarketplaceRequestArgsNote> for ::std::string::String {
+    fn from(value: HostOpsAdminMarketplaceRequestArgsNote) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminMarketplaceRequestArgsNote {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 280usize {
+            return Err("longer than 280 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminMarketplaceRequestArgsNote {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::default::Default for HostOpsAdminMarketplaceRequestArgsNote {
+    fn default() -> Self {
+        HostOpsAdminMarketplaceRequestArgsNote("".to_string())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminMarketplaceRequestArgsNote {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminMarketplaceRequestArgsNote {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminMarketplaceRequestArgsNote {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminMarketplaceRequestResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMarketplaceRequestResult {}
 #[doc = "`HostOpsAdminMembersInvite`"]
 #[derive(
     :: serde :: Deserialize,
@@ -9918,6 +10470,10 @@ pub mod defaults {
     pub(super) fn host_ops_admin_apps_rollback_args_restore()
     -> super::HostOpsAdminAppsRollbackArgsRestore {
         super::HostOpsAdminAppsRollbackArgsRestore::CodeOnly
+    }
+    pub(super) fn host_ops_admin_marketplace_request_args_note()
+    -> super::HostOpsAdminMarketplaceRequestArgsNote {
+        super::HostOpsAdminMarketplaceRequestArgsNote("".to_string())
     }
     pub(super) fn host_ops_kv_get_args_encoding() -> super::HostOpsKvGetArgsEncoding {
         super::HostOpsKvGetArgsEncoding::Utf8

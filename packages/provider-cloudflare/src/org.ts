@@ -48,7 +48,7 @@ import { hasAssets, keepAssets } from "./assets.ts";
 import { keepCode } from "./code.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
 import type { AppData, AppHostObject, HostBindings, RestorePoint } from "./hosts.ts";
-import type { ListedPerson } from "@stackforge/host-core";
+import type { ListedPerson, MarketplaceApp } from "@stackforge/host-core";
 import {
   ALGORITHMS,
   fromBase64Url,
@@ -139,6 +139,10 @@ const SCHEMA = [
   // sign-in (by its proven address), then followed by the account id, never by the address.
   `CREATE TABLE IF NOT EXISTS sf_account_link (account TEXT PRIMARY KEY,
     person TEXT NOT NULL UNIQUE REFERENCES person(id) ON DELETE CASCADE, created INTEGER NOT NULL)`,
+  // The Marketplace: the Forgeron apps a member asked an admin to install.
+  `CREATE TABLE IF NOT EXISTS sf_app_request (app TEXT NOT NULL, person TEXT NOT NULL
+    REFERENCES person(id) ON DELETE CASCADE, note TEXT NOT NULL, requested INTEGER NOT NULL,
+    PRIMARY KEY (app, person))`,
   // The Organization's MCP address (oauth.ts): clients, grants, codes and tokens.
   ...OAUTH_SCHEMA,
   // What the Organization's MCP address did, as an admin reads it (kept short, never restored).
@@ -324,6 +328,7 @@ const DIRECTORY = new Set([
   "sf_install_history",
   "sf_app_code",
   "sf_account_link",
+  "sf_app_request",
 ]);
 const backedUp = (table: string) => DIRECTORY.has(table);
 /** A restore keeps the install history as it is: like the audit, it is never rewound. */
@@ -1751,12 +1756,55 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         rollbackInstall: (a, t, r) => this.rollbackInstall(a, t, r),
         sendInvitation: (invitation) => this.mailInvitation(this.#handle(), invitation),
         auditOfApps: () => this.#auditOfApps(),
+        isActive: (id) => this.person(id)?.disabled === false,
+        marketplace: () => ({
+          catalog: () => this.marketplaceCatalog(),
+          installed: () => this.apps().flatMap((a) => (a.version === null ? [] : [a.app])),
+          requests: () =>
+            this.#rows(
+              "SELECT app, person, note, requested FROM sf_app_request ORDER BY requested, app",
+            ).map((r) => ({
+              app_id: String(r[0]),
+              person: String(r[1]),
+              note: String(r[2]),
+              requested_at: new Date(Number(r[3]) * 1000).toISOString(),
+            })),
+          addRequest: (r) => {
+            this.ctx.storage.sql.exec(
+              "INSERT OR IGNORE INTO sf_app_request (app, person, note, requested) VALUES (?, ?, ?, ?)",
+              r.app_id,
+              r.person,
+              r.note,
+              nowSeconds(),
+            );
+          },
+          clearRequests: (app) => {
+            this.ctx.storage.sql.exec("DELETE FROM sf_app_request WHERE app = ?", app);
+          },
+          install: (app) => this.installMarketplaceApp(app),
+          now: () => new Date().toISOString(),
+        }),
       },
       op,
       args,
       by,
       caller,
     );
+  }
+
+  /**
+   * The Forgeron apps this Organization can install, as the control plane released them. The
+   * platform worker overrides it; here the Marketplace is empty.
+   */
+  protected async marketplaceCatalog(): Promise<MarketplaceApp[]> {
+    return [];
+  }
+
+  /** Installs one of them, as the control plane sealed it. The platform worker overrides it. */
+  protected async installMarketplaceApp(
+    _app: string,
+  ): Promise<{ ok: true; version: string } | { ok: false; message: string }> {
+    return { ok: false, message: "This server has no Marketplace." };
   }
 
   /**
@@ -1769,6 +1817,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   ): Promise<void> {}
 
   /** The handle of the Organization, or an empty one before it is set up. */
+  protected handle(): string {
+    return this.#handle();
+  }
+
   #handle(): string {
     const row = this.#rows("SELECT v FROM sf_org_config WHERE k = 'organization'")[0];
     return row ? (JSON.parse(String(row[0])) as OrganizationConfig).handle : "";

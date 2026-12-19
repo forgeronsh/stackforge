@@ -102,6 +102,38 @@ export class BackupBucket extends DurableObject {
 }
 
 export class OrgHostObject extends BaseOrgHost {
+  protected override async marketplaceCatalog() {
+    return [
+      {
+        app_id: "forgeron.tasks",
+        name: "Tasks",
+        summary: "Track the work of every team.",
+        version: "0.1.0",
+        publisher: "forgeron",
+        permissions: [
+          { permission: "mcp.expose", level: "sensitive", why: "Let Claude file issues." },
+        ],
+      },
+    ];
+  }
+
+  /** Installs the canned app as a sealed install would leave it: an address and a live version. */
+  protected override async installMarketplaceApp(app: string) {
+    this.installApp(app, { profiles: { member: { grants: ["read"], default: true } } });
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_install (app, state) VALUES (?, ?)",
+      app,
+      JSON.stringify({
+        current: { version: "0.1.0", permissions: {} },
+        kept: [],
+        pending: null,
+        applied: [],
+        lastSeq: 0,
+      }),
+    );
+    return { ok: true as const, version: "0.1.0" };
+  }
+
   protected override backupStore(): BackupStore | null {
     const ns = (this.env as Env).SF_BACKUP_BUCKET;
     return ns === undefined ? null : ns.get(ns.idFromName("backups"));

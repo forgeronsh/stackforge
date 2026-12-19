@@ -14,6 +14,7 @@ import { ControlObject, type ControlBindings } from "./control.ts";
 import type { BuildObject } from "./builds.ts";
 import { DeployObject, r2BlobStore, type DeployOrgHost } from "./deploys.ts";
 import { storeAssets } from "./assets.ts";
+import type { MarketplaceApp } from "@stackforge/host-core";
 import { orgOrigin } from "./address.ts";
 import { frontDoor, type Door } from "./door.ts";
 import {
@@ -82,6 +83,27 @@ export class AppHostObject extends BaseAppHost {
 export class OrgHostObject extends BaseOrgHost {
   protected override backupStore(): BackupStore | null {
     return bucket((this.env as PlatformBindings).SF_BACKUP_BUCKET);
+  }
+
+  protected override async marketplaceCatalog(): Promise<MarketplaceApp[]> {
+    const env = this.env as PlatformBindings;
+    const control = env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control"));
+    return (await control.marketplace()).map((a) => ({
+      app_id: a.app_id,
+      name: a.name,
+      summary: a.summary,
+      version: a.version,
+      publisher: "forgeron",
+      permissions: a.permissions,
+    }));
+  }
+
+  protected override async installMarketplaceApp(
+    app: string,
+  ): Promise<{ ok: true; version: string } | { ok: false; message: string }> {
+    const env = this.env as PlatformBindings;
+    const control = env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control"));
+    return control.installBaseApp(this.handle(), app);
   }
 
   protected override async mailInvitation(

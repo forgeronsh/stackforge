@@ -327,6 +327,10 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("admin.apps.approve", None),
     ("admin.apps.decline", None),
     ("admin.apps.rollback", None),
+    ("admin.marketplace.list", None),
+    ("admin.marketplace.install", None),
+    ("admin.marketplace.request", None),
+    ("admin.marketplace.dismiss", None),
     ("admin.audit.search", None),
 ];
 
@@ -348,6 +352,10 @@ pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("admin.apps.approve", "system.apps.manage"),
     ("admin.apps.decline", "system.apps.manage"),
     ("admin.apps.rollback", "system.apps.manage"),
+    ("admin.marketplace.list", "system.apps.manage"),
+    ("admin.marketplace.install", "system.apps.manage"),
+    ("admin.marketplace.request", "system.apps.manage"),
+    ("admin.marketplace.dismiss", "system.apps.manage"),
     ("admin.audit.search", "system.audit.read"),
 ];
 

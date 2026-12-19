@@ -194,6 +194,10 @@ const ADMIN_OPS: Record<string, string> = {
   "admin.apps.approve": "apps.approve",
   "admin.apps.decline": "apps.approve",
   "admin.apps.rollback": "apps.publish",
+  "admin.marketplace.list": "marketplace.read",
+  "admin.marketplace.request": "marketplace.read",
+  "admin.marketplace.install": "marketplace.write",
+  "admin.marketplace.dismiss": "marketplace.write",
   "admin.audit.search": "audit.read",
 };
 
