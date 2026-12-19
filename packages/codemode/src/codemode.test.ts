@@ -393,3 +393,14 @@ describe("the tool result", () => {
     expect(await callCodeMode("notes_list", {}, { catalog, bridge })).toBeUndefined();
   });
 });
+
+describe("the sandbox of the host", () => {
+  it("runs scripts on the QuickJS a host gives", async () => {
+    const { loadSandbox, useSandbox } = await import("./sandbox.ts");
+    const given = await loadSandbox();
+    useSandbox(given);
+    expect(await loadSandbox()).toBe(given);
+    const run = await runInSandbox({ code: "async () => 6 * 7" });
+    expect(run.result).toBe(42);
+  });
+});

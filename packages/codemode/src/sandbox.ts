@@ -64,6 +64,15 @@ export interface SandboxOptions {
 
 let module: Promise<QuickJSWASMModule> | undefined;
 
+/**
+ * Puts the QuickJS of the host in place of the default one. A Worker cannot compile WebAssembly
+ * at run time: it imports the `.wasm` file as a module, makes the variant with it
+ * (`newVariant(wasmfile, { wasmModule })`) and gives the loaded module here before any run.
+ */
+export function useSandbox(loaded: Promise<QuickJSWASMModule> | QuickJSWASMModule): void {
+  module = Promise.resolve(loaded);
+}
+
 /** Loads QuickJS once per process (about 25 ms); later runs only make a context. */
 export function loadSandbox(): Promise<QuickJSWASMModule> {
   module ??= newQuickJSWASMModuleFromVariant(variant);
