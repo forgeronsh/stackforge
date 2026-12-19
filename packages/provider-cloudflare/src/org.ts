@@ -145,6 +145,10 @@ const SCHEMA = [
     PRIMARY KEY (app, person))`,
   // The Organization's MCP address (oauth.ts): clients, grants, codes and tokens.
   ...OAUTH_SCHEMA,
+  // What the Organization's MCP address did, as an admin reads it (kept short, never restored).
+  `CREATE TABLE IF NOT EXISTS sf_mcp_log (seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    at INTEGER NOT NULL, person TEXT NOT NULL, session TEXT NOT NULL, op TEXT NOT NULL,
+    detail TEXT NOT NULL)`,
 ];
 
 /** A handshake code lives 30 seconds and is used once (C10). */
@@ -1292,16 +1296,66 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return this.#oauth().connections(person);
   }
 
-  revokeMcpConnection(id: string): void {
+  revokeMcpConnection(id: string, by: string | null = null): void {
     this.#oauth().revokeConnection(id);
+    if (by !== null) this.mcpRecord(by, "", "mcp.disconnect", JSON.stringify({ connection: id }));
+  }
+
+  /** Whether the MCP address lists one tool per operation (classic) instead of code mode. */
+  mcpClassic(): boolean {
+    return this.#rows("SELECT v FROM sf_org_config WHERE k = 'mcp_classic'")[0]?.[0] === "1";
+  }
+
+  /** An admin turns the classic tool list on, or off (code mode, the default). */
+  setMcpClassic(on: boolean): void {
+    if (on)
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO sf_org_config (k, v) VALUES ('mcp_classic', '1')",
+      );
+    else this.ctx.storage.sql.exec("DELETE FROM sf_org_config WHERE k = 'mcp_classic'");
+  }
+
+  /** A line of the MCP log; only the last 500 are kept. */
+  mcpRecord(person: string, session: string, op: string, detail: string): void {
+    this.ctx.storage.sql.exec(
+      "INSERT INTO sf_mcp_log (at, person, session, op, detail) VALUES (?, ?, ?, ?, ?)",
+      nowSeconds(),
+      person,
+      session,
+      op,
+      detail.slice(0, 2000),
+    );
+    this.ctx.storage.sql.exec(
+      "DELETE FROM sf_mcp_log WHERE seq <= (SELECT MAX(seq) FROM sf_mcp_log) - 500",
+    );
+  }
+
+  /** The latest lines of the MCP log, newest first. */
+  mcpLog(limit = 50): { at: number; person: string; op: string; detail: string }[] {
+    return this.#rows(
+      "SELECT at, person, op, detail FROM sf_mcp_log ORDER BY seq DESC LIMIT ?",
+      Math.min(Math.max(limit, 1), 200),
+    ).map((r) => ({
+      at: Number(r[0]),
+      person: String(r[1]),
+      op: String(r[2]),
+      detail: String(r[3]),
+    }));
   }
 
   /** The apps a person may open (the launcher's rule: one level at least), for the MCP address. */
   mcpApps(
     person: string,
   ): { app: string; slug: string; digest: string; name: string; summary: string | null }[] {
+    // Only the apps that offer MCP (the permission `mcp.expose`): asking the others is a 404 for nothing.
+    const offering = new Set(
+      this.#rows("SELECT app, state FROM sf_install").flatMap((row) => {
+        const state = row[1] === null ? null : (JSON.parse(String(row[1])) as InstallState);
+        return state?.current?.permissions["mcp.expose"] === undefined ? [] : [String(row[0])];
+      }),
+    );
     return this.launcherOf(person).apps.flatMap((a) =>
-      a.digest === null
+      a.digest === null || !offering.has(a.app)
         ? []
         : [{ app: a.app, slug: a.slug, digest: a.digest, name: a.name, summary: a.summary }],
     );

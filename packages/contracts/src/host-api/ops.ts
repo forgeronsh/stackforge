@@ -180,6 +180,10 @@ const AdminVersion = z.strictObject({
   live_since: Timestamp.nullable(),
   sealed_by: z.array(z.string()),
   distribution: z.string(),
+  /** Official, Partner or Developer (C9): the badge shown beside the version. */
+  trust_level: z.enum(["official", "partner", "developer"]).optional(),
+  /** SF6017 or SF6018 when a Partner approval did not apply. */
+  trust_note: z.string().optional(),
 });
 
 /** One permission of a waiting version, against the live one. */

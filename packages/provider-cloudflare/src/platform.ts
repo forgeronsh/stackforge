@@ -76,14 +76,7 @@ export class AppHostObject extends BaseAppHost {
 
   protected override appCode(): AppCode | null {
     const digest = this.codeDigest();
-    return digest === null
-      ? null
-      : appCode(
-          this.env as PlatformBindings,
-          this.codeStore(),
-          digest,
-          (this.ctx as unknown as { exports?: PlatformContext["exports"] }).exports,
-        );
+    return digest === null ? null : appCode(this.env as PlatformBindings, this.codeStore(), digest);
   }
 }
 

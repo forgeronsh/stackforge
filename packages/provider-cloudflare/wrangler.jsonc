@@ -40,7 +40,11 @@
   ],
   "routes": [{ "pattern": "*.forgeron.sh/*", "zone_name": "forgeron.sh" }],
   "send_email": [{ "name": "SF_EMAIL" }],
-  "services": [{ "binding": "SF_SEAL", "service": "forgeron-seal" }],
+  "services": [
+    { "binding": "SF_SEAL", "service": "forgeron-seal" },
+    // This worker's own tail, for the code a Durable Object loads (no props there).
+    { "binding": "SF_APP_TAIL", "service": "forgeron-cloud", "entrypoint": "AppLogTail" },
+  ],
   "worker_loaders": [{ "binding": "SF_LOADER" }],
   "durable_objects": {
     "bindings": [

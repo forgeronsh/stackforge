@@ -31,6 +31,10 @@ const CONTRACTS: &[(&str, RoundTrip)] = &[
     ),
     ("deploy", round_trip::<sf_contract::deploy::Deploy>),
     (
+        "partner-approval",
+        round_trip::<sf_contract::partner_approval::PartnerApproval>,
+    ),
+    (
         "deploy-confirm",
         round_trip::<sf_contract::deploy_confirm::DeployConfirm>,
     ),

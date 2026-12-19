@@ -1,0 +1,17 @@
+{
+  "format": "stackforge.partner-approval/1",
+  "id": "pap_01JFXAAAAAAAAAAAAAAPARTNER",
+  "app": "nordlys.crm",
+  "publisher": {
+    "account": "acct_01JFXAAAAAAAAAAAAAAAAAAAAA",
+    "handle": "nordlys"
+  },
+  "permissionCeiling": [
+    "data.read",
+    "data.write",
+    "email.send"
+  ],
+  "submission": "sub_01JFXAAAAAAAAAAAAAAPAYRMKK",
+  "issuedAt": "2026-12-19T09:00:00Z",
+  "expiresAt": "2027-12-19T09:00:00Z"
+}

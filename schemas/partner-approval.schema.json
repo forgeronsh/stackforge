@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/PartnerApproval",
+  "$defs": {
+    "PartnerApproval": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string",
+          "const": "stackforge.partner-approval/1"
+        },
+        "id": {
+          "$ref": "#/$defs/PartnerApprovalId"
+        },
+        "app": {
+          "$ref": "#/$defs/OwnedId"
+        },
+        "publisher": {
+          "type": "object",
+          "properties": {
+            "account": {
+              "$ref": "#/$defs/AccountId"
+            },
+            "handle": {
+              "$ref": "#/$defs/Handle"
+            }
+          },
+          "required": [
+            "account",
+            "handle"
+          ],
+          "additionalProperties": false
+        },
+        "permissionCeiling": {
+          "maxItems": 128,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "submission": {
+          "$ref": "#/$defs/SubmissionId"
+        },
+        "issuedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        }
+      },
+      "required": [
+        "format",
+        "id",
+        "app",
+        "publisher",
+        "permissionCeiling",
+        "submission",
+        "issuedAt",
+        "expiresAt"
+      ],
+      "additionalProperties": false,
+      "description": "Forgeron approves an app of a verified partner"
+    },
+    "PartnerApprovalId": {
+      "type": "string",
+      "pattern": "^pap_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "OwnedId": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 80,
+      "pattern": "^[a-z][a-z0-9-]{0,38}(\\.[a-z][a-z0-9-]{0,38}){1,2}$",
+      "description": "<owner>.<name>, like moreau.crm"
+    },
+    "AccountId": {
+      "type": "string",
+      "pattern": "^acct_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "Handle": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,38}$",
+      "description": "A person's or an organization's handle, like moreau"
+    },
+    "SubmissionId": {
+      "type": "string",
+      "pattern": "^sub_[0-9A-HJKMNP-TV-Z]{26}$"
+    }
+  }
+}

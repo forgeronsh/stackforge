@@ -498,7 +498,7 @@ class McpSite {
       case "ping":
         return rpcResult(id, {});
       case "tools/list":
-        return rpcResult(id, { tools: CODE_MODE_TOOLS });
+        return rpcResult(id, { tools: await this.#toolsOf(caller) });
       case "tools/call":
         return this.#callTool(id, params, caller);
       default:
@@ -508,6 +508,24 @@ class McpSite {
 
   async #serverInfo() {
     return { name: "stackforge", title: `${await this.#name()} apps`, version: "0.0.0" };
+  }
+
+  /**
+   * What `tools/list` answers: code mode's two tools, or with the admin setting "classic" one tool
+   * per operation of every app the person may open, named `<app>_<tool>`.
+   */
+  async #toolsOf(caller: Caller): Promise<unknown[]> {
+    if (!(await this.host.mcpClassic())) return CODE_MODE_TOOLS;
+    return (await this.#lists(caller)).flatMap((l) =>
+      l.tools.map((t) => ({ ...t, name: `${l.app}_${t.name}` })),
+    );
+  }
+
+  /** A line of the Organization's MCP log: who, through which connection, and what. */
+  async #record(caller: Caller, op: string, detail: Record<string, unknown>): Promise<void> {
+    await this.host
+      .mcpRecord(caller.person, caller.session, op, JSON.stringify(detail))
+      .catch(() => undefined);
   }
 
   async #instructions(caller: Caller): Promise<string> {
@@ -595,16 +613,38 @@ class McpSite {
 
   async #callTool(id: unknown, params: Record<string, unknown>, caller: Caller): Promise<unknown> {
     const name = typeof params["name"] === "string" ? params["name"] : "";
-    if (name === SEARCH_TOOL.name || name === EXECUTE_TOOL.name) {
+    if (
+      (name === SEARCH_TOOL.name || name === EXECUTE_TOOL.name) &&
+      !(await this.host.mcpClassic())
+    ) {
+      const calls: string[] = [];
+      const started = Date.now();
       try {
         useWorkerQuickJS();
         const catalog = buildCatalog(await this.#lists(caller));
         const bridge: Bridge = {
-          call: (operation, input) => this.#bridged(operation, input, caller),
+          call: (operation, input) => {
+            if (calls.length < MAX_LOGGED_CALLS) calls.push(`${operation.app}.${operation.tool}`);
+            return this.#bridged(operation, input, caller);
+          },
         };
         const report = await callCodeMode(name, params["arguments"], { catalog, bridge });
-        if (report !== undefined) return rpcResult(id, toToolResult(report));
+        if (report !== undefined) {
+          if (name === EXECUTE_TOOL.name)
+            await this.#record(caller, "mcp.execute", {
+              calls,
+              ms: Date.now() - started,
+              failed: toToolResult(report).isError === true,
+            });
+          return rpcResult(id, toToolResult(report));
+        }
       } catch (error) {
+        if (name === EXECUTE_TOOL.name)
+          await this.#record(caller, "mcp.execute", {
+            calls,
+            ms: Date.now() - started,
+            failed: true,
+          });
         return rpcResult(id, {
           content: [
             {
@@ -632,6 +672,7 @@ class McpSite {
         arguments_ === undefined ? { name: tool } : { name: tool, arguments: arguments_ },
         tool,
       )) as Record<string, unknown>;
+      await this.#record(caller, "mcp.call", { tool: name });
       return { ...answer, id };
     } catch (error) {
       return rpcError(
@@ -673,6 +714,9 @@ class McpSite {
  * The session an app sees for a connection: a ticket names one by `ses_` id, and the connection's
  * own id (`mcg_`) has the same ULID, so the audit of an app tells its calls apart from a browser's.
  */
+/** How many calls of a script one log line names. */
+const MAX_LOGGED_CALLS = 20;
+
 const sessionOf = (grant: string): string => `ses_${grant.slice("mcg_".length)}`;
 
 interface Caller {

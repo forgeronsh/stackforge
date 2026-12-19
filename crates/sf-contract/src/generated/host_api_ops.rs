@@ -1320,7 +1320,76 @@ pub struct HostOpsAdminAppsVersionsResultKeptItem {
     pub live_since: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     pub received_at: ::chrono::DateTime<::chrono::offset::Utc>,
     pub sealed_by: ::std::vec::Vec<::std::string::String>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub trust_level: ::std::option::Option<HostOpsAdminAppsVersionsResultKeptItemTrustLevel>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub trust_note: ::std::option::Option<::std::string::String>,
     pub version: ::std::string::String,
+}
+#[doc = "`HostOpsAdminAppsVersionsResultKeptItemTrustLevel`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsAdminAppsVersionsResultKeptItemTrustLevel {
+    #[serde(rename = "official")]
+    Official,
+    #[serde(rename = "partner")]
+    Partner,
+    #[serde(rename = "developer")]
+    Developer,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminAppsVersionsResultKeptItemTrustLevel {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsAdminAppsVersionsResultKeptItemTrustLevel
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminAppsVersionsResultKeptItemTrustLevel {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Official => f.write_str("official"),
+            Self::Partner => f.write_str("partner"),
+            Self::Developer => f.write_str("developer"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminAppsVersionsResultKeptItemTrustLevel {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "official" => Ok(Self::Official),
+            "partner" => Ok(Self::Partner),
+            "developer" => Ok(Self::Developer),
+            _ => Err("invalid value".into()),
+        }
+    }
 }
 #[doc = "`HostOpsAdminAppsVersionsResultLive`"]
 #[derive(
@@ -1342,7 +1411,76 @@ pub struct HostOpsAdminAppsVersionsResultLive {
     pub live_since: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     pub received_at: ::chrono::DateTime<::chrono::offset::Utc>,
     pub sealed_by: ::std::vec::Vec<::std::string::String>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub trust_level: ::std::option::Option<HostOpsAdminAppsVersionsResultLiveTrustLevel>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub trust_note: ::std::option::Option<::std::string::String>,
     pub version: ::std::string::String,
+}
+#[doc = "`HostOpsAdminAppsVersionsResultLiveTrustLevel`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsAdminAppsVersionsResultLiveTrustLevel {
+    #[serde(rename = "official")]
+    Official,
+    #[serde(rename = "partner")]
+    Partner,
+    #[serde(rename = "developer")]
+    Developer,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminAppsVersionsResultLiveTrustLevel {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsAdminAppsVersionsResultLiveTrustLevel
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminAppsVersionsResultLiveTrustLevel {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Official => f.write_str("official"),
+            Self::Partner => f.write_str("partner"),
+            Self::Developer => f.write_str("developer"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminAppsVersionsResultLiveTrustLevel {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "official" => Ok(Self::Official),
+            "partner" => Ok(Self::Partner),
+            "developer" => Ok(Self::Developer),
+            _ => Err("invalid value".into()),
+        }
+    }
 }
 #[doc = "`HostOpsAdminAppsVersionsResultWaiting`"]
 #[derive(
@@ -1460,7 +1598,76 @@ pub struct HostOpsAdminAppsVersionsResultWaitingVersion {
     pub live_since: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     pub received_at: ::chrono::DateTime<::chrono::offset::Utc>,
     pub sealed_by: ::std::vec::Vec<::std::string::String>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub trust_level: ::std::option::Option<HostOpsAdminAppsVersionsResultWaitingVersionTrustLevel>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub trust_note: ::std::option::Option<::std::string::String>,
     pub version: ::std::string::String,
+}
+#[doc = "`HostOpsAdminAppsVersionsResultWaitingVersionTrustLevel`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsAdminAppsVersionsResultWaitingVersionTrustLevel {
+    #[serde(rename = "official")]
+    Official,
+    #[serde(rename = "partner")]
+    Partner,
+    #[serde(rename = "developer")]
+    Developer,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminAppsVersionsResultWaitingVersionTrustLevel {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsAdminAppsVersionsResultWaitingVersionTrustLevel
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminAppsVersionsResultWaitingVersionTrustLevel {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Official => f.write_str("official"),
+            Self::Partner => f.write_str("partner"),
+            Self::Developer => f.write_str("developer"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminAppsVersionsResultWaitingVersionTrustLevel {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "official" => Ok(Self::Official),
+            "partner" => Ok(Self::Partner),
+            "developer" => Ok(Self::Developer),
+            _ => Err("invalid value".into()),
+        }
+    }
 }
 #[doc = "`HostOpsAdminAuditSearch`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]

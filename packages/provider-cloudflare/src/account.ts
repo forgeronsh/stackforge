@@ -186,14 +186,16 @@ const forgeronStartOf = (org: string, domain: string) => `${orgOrigin(org, domai
 const STATE = /^[A-Za-z0-9_-]{16,64}$/;
 /** An Organization's page: its handle, then the section (console-page.ts ORGANIZATION_SECTIONS). */
 const ORGANIZATION_PATH =
-  /^\/orgs\/([a-z][a-z0-9]{0,38})((?:\/usage|\/apps|\/updates|\/logs|\/audit|\/support|\/settings(?:\/domains|\/members|\/hosting|\/data)?)?)$/;
+  /^\/orgs\/([a-z][a-z0-9]{0,38})((?:\/usage|\/apps|\/updates|\/logs|\/audit|\/support|\/settings(?:\/domains|\/members|\/mcp|\/hosting|\/data)?)?)$/;
 /** The section a refused form of an Organization shows its error in. */
 const sectionOf = (action: string | undefined): OrganizationSection =>
   action === "join"
     ? ""
     : action === "methods/forgeron" || action === "default-app"
       ? "/settings"
-      : "/settings/members";
+      : action?.startsWith("mcp/")
+        ? "/settings/mcp"
+        : "/settings/members";
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 
 export async function accountService(
@@ -541,6 +543,15 @@ export async function accountService(
         return fail("That app is not live.");
       return redirect(`${base}/settings`, NO_STORE, 303);
     }
+    case "mcp/classic": {
+      await org.setMcpClassic(form.get("on") === "on");
+      return redirect(`${base}/settings/mcp`, NO_STORE, 303);
+    }
+    case "mcp/disconnect": {
+      const by = await org.memberByEmail(who.email);
+      await org.revokeMcpConnection(text(form.get("connection")), by?.id ?? null);
+      return redirect(`${base}/settings/mcp`, NO_STORE, 303);
+    }
     case "invite": {
       const email = text(form.get("email")).trim().toLowerCase();
       if (!/^[^\s@]{1,64}@[^\s@]{1,255}$/.test(email)) return fail("Type a mail address.");
@@ -636,13 +647,20 @@ async function organizationView(
   const found = organizations.find((o) => o.handle === handle);
   if (found === undefined || door.orgHost === undefined || !NAME.test(handle)) return null;
   const org = door.orgHost(handle);
-  const [apps, people, invitations, methods, links] = await Promise.all([
+  const [apps, people, invitations, methods, links, classic, connections, log] = await Promise.all([
     org.apps(),
     org.people(),
     org.pendingInvitations(),
     org.signInMethods(),
     org.accountLinks(),
+    org.mcpClassic(),
+    org.mcpConnections(),
+    org.mcpLog(30),
   ]);
+  const nameOf = (id: string) => {
+    const p = people.find((q) => q.id === id);
+    return p === undefined ? id : (p.name ?? p.email ?? id);
+  };
   const me = who.email === null ? null : who.email.toLowerCase();
   return {
     ...found,
@@ -650,6 +668,17 @@ async function organizationView(
     joined: me !== null && people.some((p) => p.email === me),
     forgeron: methods.forgeron,
     defaultApp: await org.defaultApp(),
+    mcp: {
+      classic,
+      connections: connections.map((c) => ({
+        id: c.id,
+        who: nameOf(c.person),
+        client: c.clientName,
+        created: c.created,
+        used: c.used,
+      })),
+      log: log.map((l) => ({ at: l.at, who: nameOf(l.person), op: l.op, detail: l.detail })),
+    },
     apps: apps.map((a) => ({
       app: a.app,
       slug: a.slug,

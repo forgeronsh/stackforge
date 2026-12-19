@@ -298,6 +298,8 @@
         "ok": {
           "distribution": "internal",
           "expiresAt": null,
+          "level": "developer",
+          "levelNote": null,
           "sealedBy": [
             "moreau-root"
           ]
@@ -567,6 +569,523 @@
     },
     {
       "asks": {
+        "appId": "nordlys.crm",
+        "permissions": [
+          "data.read",
+          "data.delete"
+        ],
+        "version": "1.0.0"
+      },
+      "clearances": [
+        {
+          "payload": "eyJhcHAiOiJub3JkbHlzLmNybSIsImV4cGlyZXNBdCI6IjIwMjctMTItMDFUMDk6MDA6MDBaIiwiZm9ybWF0Ijoic3RhY2tmb3JnZS5wYXJ0bmVyLWFwcHJvdmFsLzEiLCJpZCI6InBhcF8wMUpGWEFBQUFBQUFBQUFBQUFBUEFSVE5FUiIsImlzc3VlZEF0IjoiMjAyNi0xMi0wMVQwOTowMDowMFoiLCJwZXJtaXNzaW9uQ2VpbGluZyI6WyJkYXRhLnJlYWQiXSwicHVibGlzaGVyIjp7ImFjY291bnQiOiJhY2N0XzAxSkZYQUFBQUFBQUFBQUFBQUFBQUFBQUFBIiwiaGFuZGxlIjoibm9yZGx5cyJ9LCJzdWJtaXNzaW9uIjoic3ViXzAxSkZYQUFBQUFBQUFBQUFBQUFBQUFBQUFBIn0=",
+          "payloadType": "application/vnd.stackforge.partner-approval+json",
+          "signatures": [
+            {
+              "keyid": "forgeron-review-test",
+              "sig": "4/e9s/WldTsqiW911LneqeaV3b7reCKv4Q7ixeDFQqjxodnoziPCowBRBbgrNBaGumYMVssovDcKj2/b4obKCw=="
+            }
+          ]
+        }
+      ],
+      "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+      "expected": {
+        "ok": {
+          "distribution": "internal",
+          "expiresAt": null,
+          "level": "developer",
+          "levelNote": "SF6018",
+          "sealedBy": [
+            "moreau-root"
+          ]
+        }
+      },
+      "name": "a-partner-app-above-its-ceiling",
+      "now": "2026-12-17T12:00:00Z",
+      "policy": {
+        "developerMode": false,
+        "organization": "moreau",
+        "revoked": [],
+        "root": {
+          "authorities": [
+            {
+              "id": "moreau-root",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+              },
+              "owner": "moreau",
+              "role": "organization",
+              "validFrom": "2026-12-17T09:00:00Z"
+            },
+            {
+              "id": "forgeron-release-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg="
+              },
+              "role": "release-ca",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-review-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEAZr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+              },
+              "role": "review",
+              "validFrom": "2026-12-01T00:00:00Z"
+            }
+          ],
+          "expiresAt": "2027-12-17T09:00:00Z",
+          "format": "stackforge.trust-root/1",
+          "issuedAt": "2026-12-17T09:00:00Z",
+          "logs": [],
+          "version": 1
+        }
+      },
+      "signature": {
+        "format": "stackforge.signature/1",
+        "signatures": [
+          {
+            "dsseEnvelope": {
+              "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoibm9yZGx5cy5jcm0iLCJ2ZXJzaW9uIjoiMS4wLjAifSwiZGlzdHJpYnV0aW9uIjoiaW50ZXJuYWwiLCJncmFudHMiOltdLCJtYW5pZmVzdCI6eyJkaWdlc3QiOiJzaGEyNTY6MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInBlcm1pc3Npb25zIjoic2hhMjU2OjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIifSwib3duZXIiOnsiaGFuZGxlIjoibW9yZWF1Iiwia2luZCI6Im9yZ2FuaXphdGlvbiJ9LCJzaWduZWRGb3IiOiJtb3JlYXUiLCJzaWduZXIiOnsiaWRlbnRpdHkiOiJhY2N0XzAxSkZYQUFBQUFBQUFBQUFBQUFBQUFBQUFBIiwidmlhIjoid29ya3N0YXRpb24ifX0sInByZWRpY2F0ZVR5cGUiOiJodHRwczovL2dpdGh1Yi5jb20vZm9yZ2Vyb25zaC9zdGFja2ZvcmdlL2F0dGVzdGF0aW9uL3JlbGVhc2UvdjEiLCJzdWJqZWN0IjpbeyJkaWdlc3QiOnsic2hhMjU2IjoiNWYzYTlhMWMwYjhlN2Q2ZjRhMmIxYzBkOWU4ZjdhNmI1YzRkM2UyZjFhMGI5YzhkN2U2ZjVhNGIzYzJkMWUwZiJ9LCJuYW1lIjoiYnVuZGxlLmpzb24ifV19",
+              "payloadType": "application/vnd.in-toto+json",
+              "signatures": [
+                {
+                  "keyid": "moreau-root",
+                  "sig": "4vzfhnK/W4OTKb2BG8cWhqyRzhT+GNHTQLMAX+z4SU8u1NvV+X5gCjtpnp+cv3oGCLWK7o0hrPvj1e+83BMlDA=="
+                }
+              ]
+            },
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "role": "publisher",
+            "verificationMaterial": {
+              "publicKey": {
+                "hint": "moreau-root"
+              },
+              "tlogEntries": []
+            }
+          }
+        ],
+        "subject": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f"
+      }
+    },
+    {
+      "asks": {
+        "appId": "nordlys.crm",
+        "permissions": [
+          "data.read",
+          "email.send"
+        ],
+        "version": "1.0.0"
+      },
+      "clearances": [
+        {
+          "payload": "eyJhcHAiOiJub3JkbHlzLmNybSIsImV4cGlyZXNBdCI6IjIwMjctMTItMDFUMDk6MDA6MDBaIiwiZm9ybWF0Ijoic3RhY2tmb3JnZS5wYXJ0bmVyLWFwcHJvdmFsLzEiLCJpZCI6InBhcF8wMUpGWEFBQUFBQUFBQUFBQUFBUEFSVE5FUiIsImlzc3VlZEF0IjoiMjAyNi0xMi0wMVQwOTowMDowMFoiLCJwZXJtaXNzaW9uQ2VpbGluZyI6WyJkYXRhLnJlYWQiLCJlbWFpbC5zZW5kIl0sInB1Ymxpc2hlciI6eyJhY2NvdW50IjoiYWNjdF8wMUpGWEFBQUFBQUFBQUFBQUFBQUFBQUFBQSIsImhhbmRsZSI6Im5vcmRseXMifSwic3VibWlzc2lvbiI6InN1Yl8wMUpGWEFBQUFBQUFBQUFBQUFBQUFBQUFBQSJ9",
+          "payloadType": "application/vnd.stackforge.partner-approval+json",
+          "signatures": [
+            {
+              "keyid": "forgeron-review-test",
+              "sig": "QZjUIW8AChkwVpkkQe6joBtLLYBkGHaPP+zqtxq+G0H1I+NDL81gysrJG3muIOq318XSh8L54LhCRl6/U6wyCg=="
+            }
+          ]
+        }
+      ],
+      "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+      "expected": {
+        "ok": {
+          "distribution": "internal",
+          "expiresAt": null,
+          "level": "partner",
+          "levelNote": null,
+          "sealedBy": [
+            "moreau-root"
+          ]
+        }
+      },
+      "name": "a-partner-approval",
+      "now": "2026-12-17T12:00:00Z",
+      "policy": {
+        "developerMode": false,
+        "organization": "moreau",
+        "revoked": [],
+        "root": {
+          "authorities": [
+            {
+              "id": "moreau-root",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+              },
+              "owner": "moreau",
+              "role": "organization",
+              "validFrom": "2026-12-17T09:00:00Z"
+            },
+            {
+              "id": "forgeron-release-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg="
+              },
+              "role": "release-ca",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-review-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEAZr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+              },
+              "role": "review",
+              "validFrom": "2026-12-01T00:00:00Z"
+            }
+          ],
+          "expiresAt": "2027-12-17T09:00:00Z",
+          "format": "stackforge.trust-root/1",
+          "issuedAt": "2026-12-17T09:00:00Z",
+          "logs": [],
+          "version": 1
+        }
+      },
+      "signature": {
+        "format": "stackforge.signature/1",
+        "signatures": [
+          {
+            "dsseEnvelope": {
+              "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoibm9yZGx5cy5jcm0iLCJ2ZXJzaW9uIjoiMS4wLjAifSwiZGlzdHJpYnV0aW9uIjoiaW50ZXJuYWwiLCJncmFudHMiOltdLCJtYW5pZmVzdCI6eyJkaWdlc3QiOiJzaGEyNTY6MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInBlcm1pc3Npb25zIjoic2hhMjU2OjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIifSwib3duZXIiOnsiaGFuZGxlIjoibW9yZWF1Iiwia2luZCI6Im9yZ2FuaXphdGlvbiJ9LCJzaWduZWRGb3IiOiJtb3JlYXUiLCJzaWduZXIiOnsiaWRlbnRpdHkiOiJhY2N0XzAxSkZYQUFBQUFBQUFBQUFBQUFBQUFBQUFBIiwidmlhIjoid29ya3N0YXRpb24ifX0sInByZWRpY2F0ZVR5cGUiOiJodHRwczovL2dpdGh1Yi5jb20vZm9yZ2Vyb25zaC9zdGFja2ZvcmdlL2F0dGVzdGF0aW9uL3JlbGVhc2UvdjEiLCJzdWJqZWN0IjpbeyJkaWdlc3QiOnsic2hhMjU2IjoiNWYzYTlhMWMwYjhlN2Q2ZjRhMmIxYzBkOWU4ZjdhNmI1YzRkM2UyZjFhMGI5YzhkN2U2ZjVhNGIzYzJkMWUwZiJ9LCJuYW1lIjoiYnVuZGxlLmpzb24ifV19",
+              "payloadType": "application/vnd.in-toto+json",
+              "signatures": [
+                {
+                  "keyid": "moreau-root",
+                  "sig": "4vzfhnK/W4OTKb2BG8cWhqyRzhT+GNHTQLMAX+z4SU8u1NvV+X5gCjtpnp+cv3oGCLWK7o0hrPvj1e+83BMlDA=="
+                }
+              ]
+            },
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "role": "publisher",
+            "verificationMaterial": {
+              "publicKey": {
+                "hint": "moreau-root"
+              },
+              "tlogEntries": []
+            }
+          }
+        ],
+        "subject": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f"
+      }
+    },
+    {
+      "asks": {
+        "appId": "nordlys.crm",
+        "permissions": [
+          "data.read"
+        ],
+        "version": "1.0.0"
+      },
+      "clearances": [
+        {
+          "payload": "eyJhcHAiOiJub3JkbHlzLm90aGVyIiwiZXhwaXJlc0F0IjoiMjAyNy0xMi0wMVQwOTowMDowMFoiLCJmb3JtYXQiOiJzdGFja2ZvcmdlLnBhcnRuZXItYXBwcm92YWwvMSIsImlkIjoicGFwXzAxSkZYQUFBQUFBQUFBQUFBQUFQQVJUTkVSIiwiaXNzdWVkQXQiOiIyMDI2LTEyLTAxVDA5OjAwOjAwWiIsInBlcm1pc3Npb25DZWlsaW5nIjpbImRhdGEucmVhZCJdLCJwdWJsaXNoZXIiOnsiYWNjb3VudCI6ImFjY3RfMDFKRlhBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJoYW5kbGUiOiJub3JkbHlzIn0sInN1Ym1pc3Npb24iOiJzdWJfMDFKRlhBQUFBQUFBQUFBQUFBQUFBQUFBQUEifQ==",
+          "payloadType": "application/vnd.stackforge.partner-approval+json",
+          "signatures": [
+            {
+              "keyid": "forgeron-review-test",
+              "sig": "RbZFfc2qHCaEGyIjZXuKVvXZzsCmYd34ToO7n3Q3YqRyAQ0wF0zBV+75RMCp24MoqJtQA3zrKrulP+ywVOvlAA=="
+            }
+          ]
+        }
+      ],
+      "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+      "expected": {
+        "ok": {
+          "distribution": "internal",
+          "expiresAt": null,
+          "level": "developer",
+          "levelNote": null,
+          "sealedBy": [
+            "moreau-root"
+          ]
+        }
+      },
+      "name": "a-partner-approval-for-another-app",
+      "now": "2026-12-17T12:00:00Z",
+      "policy": {
+        "developerMode": false,
+        "organization": "moreau",
+        "revoked": [],
+        "root": {
+          "authorities": [
+            {
+              "id": "moreau-root",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+              },
+              "owner": "moreau",
+              "role": "organization",
+              "validFrom": "2026-12-17T09:00:00Z"
+            },
+            {
+              "id": "forgeron-release-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg="
+              },
+              "role": "release-ca",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-review-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEAZr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+              },
+              "role": "review",
+              "validFrom": "2026-12-01T00:00:00Z"
+            }
+          ],
+          "expiresAt": "2027-12-17T09:00:00Z",
+          "format": "stackforge.trust-root/1",
+          "issuedAt": "2026-12-17T09:00:00Z",
+          "logs": [],
+          "version": 1
+        }
+      },
+      "signature": {
+        "format": "stackforge.signature/1",
+        "signatures": [
+          {
+            "dsseEnvelope": {
+              "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoibm9yZGx5cy5jcm0iLCJ2ZXJzaW9uIjoiMS4wLjAifSwiZGlzdHJpYnV0aW9uIjoiaW50ZXJuYWwiLCJncmFudHMiOltdLCJtYW5pZmVzdCI6eyJkaWdlc3QiOiJzaGEyNTY6MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInBlcm1pc3Npb25zIjoic2hhMjU2OjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIifSwib3duZXIiOnsiaGFuZGxlIjoibW9yZWF1Iiwia2luZCI6Im9yZ2FuaXphdGlvbiJ9LCJzaWduZWRGb3IiOiJtb3JlYXUiLCJzaWduZXIiOnsiaWRlbnRpdHkiOiJhY2N0XzAxSkZYQUFBQUFBQUFBQUFBQUFBQUFBQUFBIiwidmlhIjoid29ya3N0YXRpb24ifX0sInByZWRpY2F0ZVR5cGUiOiJodHRwczovL2dpdGh1Yi5jb20vZm9yZ2Vyb25zaC9zdGFja2ZvcmdlL2F0dGVzdGF0aW9uL3JlbGVhc2UvdjEiLCJzdWJqZWN0IjpbeyJkaWdlc3QiOnsic2hhMjU2IjoiNWYzYTlhMWMwYjhlN2Q2ZjRhMmIxYzBkOWU4ZjdhNmI1YzRkM2UyZjFhMGI5YzhkN2U2ZjVhNGIzYzJkMWUwZiJ9LCJuYW1lIjoiYnVuZGxlLmpzb24ifV19",
+              "payloadType": "application/vnd.in-toto+json",
+              "signatures": [
+                {
+                  "keyid": "moreau-root",
+                  "sig": "4vzfhnK/W4OTKb2BG8cWhqyRzhT+GNHTQLMAX+z4SU8u1NvV+X5gCjtpnp+cv3oGCLWK7o0hrPvj1e+83BMlDA=="
+                }
+              ]
+            },
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "role": "publisher",
+            "verificationMaterial": {
+              "publicKey": {
+                "hint": "moreau-root"
+              },
+              "tlogEntries": []
+            }
+          }
+        ],
+        "subject": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f"
+      }
+    },
+    {
+      "asks": {
+        "appId": "nordlys.crm",
+        "permissions": [
+          "data.read"
+        ],
+        "version": "1.0.0"
+      },
+      "clearances": [
+        {
+          "payload": "eyJhcHAiOiJub3JkbHlzLmNybSIsImV4cGlyZXNBdCI6IjIwMjctMTItMDFUMDk6MDA6MDBaIiwiZm9ybWF0Ijoic3RhY2tmb3JnZS5wYXJ0bmVyLWFwcHJvdmFsLzEiLCJpZCI6InBhcF8wMUpGWEFBQUFBQUFBQUFBQUFBUEFSVE5FUiIsImlzc3VlZEF0IjoiMjAyNi0xMi0wMVQwOTowMDowMFoiLCJwZXJtaXNzaW9uQ2VpbGluZyI6WyJkYXRhLnJlYWQiXSwicHVibGlzaGVyIjp7ImFjY291bnQiOiJhY2N0XzAxSkZYQUFBQUFBQUFBQUFBQUFBQUFBQUFCIiwiaGFuZGxlIjoibm9yZGx5cyJ9LCJzdWJtaXNzaW9uIjoic3ViXzAxSkZYQUFBQUFBQUFBQUFBQUFBQUFBQUFBIn0=",
+          "payloadType": "application/vnd.stackforge.partner-approval+json",
+          "signatures": [
+            {
+              "keyid": "forgeron-review-test",
+              "sig": "gnz1MZVIschbb9u0mS6IVdRdnkx9LHcd5Gvu5s1hdCQ3E6BAyjG+oNqY0F8gWjonoSIBtBeIsYroIrldUFS4AA=="
+            }
+          ]
+        }
+      ],
+      "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+      "expected": {
+        "ok": {
+          "distribution": "internal",
+          "expiresAt": null,
+          "level": "developer",
+          "levelNote": "SF6017",
+          "sealedBy": [
+            "moreau-root"
+          ]
+        }
+      },
+      "name": "a-partner-approval-for-another-publisher",
+      "now": "2026-12-17T12:00:00Z",
+      "policy": {
+        "developerMode": false,
+        "organization": "moreau",
+        "revoked": [],
+        "root": {
+          "authorities": [
+            {
+              "id": "moreau-root",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+              },
+              "owner": "moreau",
+              "role": "organization",
+              "validFrom": "2026-12-17T09:00:00Z"
+            },
+            {
+              "id": "forgeron-release-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg="
+              },
+              "role": "release-ca",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-review-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEAZr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+              },
+              "role": "review",
+              "validFrom": "2026-12-01T00:00:00Z"
+            }
+          ],
+          "expiresAt": "2027-12-17T09:00:00Z",
+          "format": "stackforge.trust-root/1",
+          "issuedAt": "2026-12-17T09:00:00Z",
+          "logs": [],
+          "version": 1
+        }
+      },
+      "signature": {
+        "format": "stackforge.signature/1",
+        "signatures": [
+          {
+            "dsseEnvelope": {
+              "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoibm9yZGx5cy5jcm0iLCJ2ZXJzaW9uIjoiMS4wLjAifSwiZGlzdHJpYnV0aW9uIjoiaW50ZXJuYWwiLCJncmFudHMiOltdLCJtYW5pZmVzdCI6eyJkaWdlc3QiOiJzaGEyNTY6MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInBlcm1pc3Npb25zIjoic2hhMjU2OjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIifSwib3duZXIiOnsiaGFuZGxlIjoibW9yZWF1Iiwia2luZCI6Im9yZ2FuaXphdGlvbiJ9LCJzaWduZWRGb3IiOiJtb3JlYXUiLCJzaWduZXIiOnsiaWRlbnRpdHkiOiJhY2N0XzAxSkZYQUFBQUFBQUFBQUFBQUFBQUFBQUFBIiwidmlhIjoid29ya3N0YXRpb24ifX0sInByZWRpY2F0ZVR5cGUiOiJodHRwczovL2dpdGh1Yi5jb20vZm9yZ2Vyb25zaC9zdGFja2ZvcmdlL2F0dGVzdGF0aW9uL3JlbGVhc2UvdjEiLCJzdWJqZWN0IjpbeyJkaWdlc3QiOnsic2hhMjU2IjoiNWYzYTlhMWMwYjhlN2Q2ZjRhMmIxYzBkOWU4ZjdhNmI1YzRkM2UyZjFhMGI5YzhkN2U2ZjVhNGIzYzJkMWUwZiJ9LCJuYW1lIjoiYnVuZGxlLmpzb24ifV19",
+              "payloadType": "application/vnd.in-toto+json",
+              "signatures": [
+                {
+                  "keyid": "moreau-root",
+                  "sig": "4vzfhnK/W4OTKb2BG8cWhqyRzhT+GNHTQLMAX+z4SU8u1NvV+X5gCjtpnp+cv3oGCLWK7o0hrPvj1e+83BMlDA=="
+                }
+              ]
+            },
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "role": "publisher",
+            "verificationMaterial": {
+              "publicKey": {
+                "hint": "moreau-root"
+              },
+              "tlogEntries": []
+            }
+          }
+        ],
+        "subject": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f"
+      }
+    },
+    {
+      "asks": {
+        "appId": "nordlys.crm",
+        "permissions": [
+          "data.read"
+        ],
+        "version": "1.0.0"
+      },
+      "clearances": [
+        {
+          "payload": "eyJhcHAiOiJub3JkbHlzLmNybSIsImV4cGlyZXNBdCI6IjIwMjctMTItMDFUMDk6MDA6MDBaIiwiZm9ybWF0Ijoic3RhY2tmb3JnZS5wYXJ0bmVyLWFwcHJvdmFsLzEiLCJpZCI6InBhcF8wMUpGWEFBQUFBQUFBQUFBQUFBUEFSVE5FUiIsImlzc3VlZEF0IjoiMjAyNi0xMi0wMVQwOTowMDowMFoiLCJwZXJtaXNzaW9uQ2VpbGluZyI6WyJkYXRhLnJlYWQiXSwicHVibGlzaGVyIjp7ImFjY291bnQiOiJhY2N0XzAxSkZYQUFBQUFBQUFBQUFBQUFBQUFBQUFBIiwiaGFuZGxlIjoibm9yZGx5cyJ9LCJzdWJtaXNzaW9uIjoic3ViXzAxSkZYQUFBQUFBQUFBQUFBQUFBQUFBQUFBIn0=",
+          "payloadType": "application/vnd.stackforge.partner-approval+json",
+          "signatures": [
+            {
+              "keyid": "forgeron-review-test",
+              "sig": "CxjZAa+xCRitSw4MMftpmyrz1Pw760vNHhs9/fW8FhW3b1hXxMliPw63bY49fOklWhVDNI5v0HXslbyeOu2BCQ=="
+            }
+          ]
+        }
+      ],
+      "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+      "expected": {
+        "ok": {
+          "distribution": "internal",
+          "expiresAt": null,
+          "level": "developer",
+          "levelNote": "SF6017",
+          "sealedBy": [
+            "moreau-root"
+          ]
+        }
+      },
+      "name": "a-partner-approval-not-signed-by-review",
+      "now": "2026-12-17T12:00:00Z",
+      "policy": {
+        "developerMode": false,
+        "organization": "moreau",
+        "revoked": [],
+        "root": {
+          "authorities": [
+            {
+              "id": "moreau-root",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+              },
+              "owner": "moreau",
+              "role": "organization",
+              "validFrom": "2026-12-17T09:00:00Z"
+            },
+            {
+              "id": "forgeron-release-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg="
+              },
+              "role": "release-ca",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-review-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEAZr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+              },
+              "role": "review",
+              "validFrom": "2026-12-01T00:00:00Z"
+            }
+          ],
+          "expiresAt": "2027-12-17T09:00:00Z",
+          "format": "stackforge.trust-root/1",
+          "issuedAt": "2026-12-17T09:00:00Z",
+          "logs": [],
+          "version": 1
+        }
+      },
+      "signature": {
+        "format": "stackforge.signature/1",
+        "signatures": [
+          {
+            "dsseEnvelope": {
+              "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoibm9yZGx5cy5jcm0iLCJ2ZXJzaW9uIjoiMS4wLjAifSwiZGlzdHJpYnV0aW9uIjoiaW50ZXJuYWwiLCJncmFudHMiOltdLCJtYW5pZmVzdCI6eyJkaWdlc3QiOiJzaGEyNTY6MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInBlcm1pc3Npb25zIjoic2hhMjU2OjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIifSwib3duZXIiOnsiaGFuZGxlIjoibW9yZWF1Iiwia2luZCI6Im9yZ2FuaXphdGlvbiJ9LCJzaWduZWRGb3IiOiJtb3JlYXUiLCJzaWduZXIiOnsiaWRlbnRpdHkiOiJhY2N0XzAxSkZYQUFBQUFBQUFBQUFBQUFBQUFBQUFBIiwidmlhIjoid29ya3N0YXRpb24ifX0sInByZWRpY2F0ZVR5cGUiOiJodHRwczovL2dpdGh1Yi5jb20vZm9yZ2Vyb25zaC9zdGFja2ZvcmdlL2F0dGVzdGF0aW9uL3JlbGVhc2UvdjEiLCJzdWJqZWN0IjpbeyJkaWdlc3QiOnsic2hhMjU2IjoiNWYzYTlhMWMwYjhlN2Q2ZjRhMmIxYzBkOWU4ZjdhNmI1YzRkM2UyZjFhMGI5YzhkN2U2ZjVhNGIzYzJkMWUwZiJ9LCJuYW1lIjoiYnVuZGxlLmpzb24ifV19",
+              "payloadType": "application/vnd.in-toto+json",
+              "signatures": [
+                {
+                  "keyid": "moreau-root",
+                  "sig": "4vzfhnK/W4OTKb2BG8cWhqyRzhT+GNHTQLMAX+z4SU8u1NvV+X5gCjtpnp+cv3oGCLWK7o0hrPvj1e+83BMlDA=="
+                }
+              ]
+            },
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "role": "publisher",
+            "verificationMaterial": {
+              "publicKey": {
+                "hint": "moreau-root"
+              },
+              "tlogEntries": []
+            }
+          }
+        ],
+        "subject": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f"
+      }
+    },
+    {
+      "asks": {
         "appId": "forgeron.notes",
         "permissions": [
           "db.notes",
@@ -655,6 +1174,315 @@
             "verificationMaterial": {
               "publicKey": {
                 "hint": "moreau-root"
+              },
+              "tlogEntries": []
+            }
+          }
+        ],
+        "subject": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f"
+      }
+    },
+    {
+      "asks": {
+        "appId": "nordlys.crm",
+        "permissions": [
+          "data.read"
+        ],
+        "version": "1.0.0"
+      },
+      "clearances": [
+        {
+          "payload": "eyJhcHAiOiJub3JkbHlzLmNybSIsImV4cGlyZXNBdCI6IjIwMjctMTItMDFUMDk6MDA6MDBaIiwiZm9ybWF0Ijoic3RhY2tmb3JnZS5wYXJ0bmVyLWFwcHJvdmFsLzEiLCJpZCI6InBhcF8wMUpGWEFBQUFBQUFBQUFBQUFBUEFSVE5FUiIsImlzc3VlZEF0IjoiMjAyNi0xMi0wMVQwOTowMDowMFoiLCJwZXJtaXNzaW9uQ2VpbGluZyI6WyJkYXRhLnJlYWQiXSwicHVibGlzaGVyIjp7ImFjY291bnQiOiJhY2N0XzAxSkZYQUFBQUFBQUFBQUFBQUFBQUFBQUFBIiwiaGFuZGxlIjoibm9yZGx5cyJ9LCJzdWJtaXNzaW9uIjoic3ViXzAxSkZYQUFBQUFBQUFBQUFBQUFBQUFBQUFBIn0=",
+          "payloadType": "application/vnd.stackforge.partner-approval+json",
+          "signatures": [
+            {
+              "keyid": "forgeron-review-test",
+              "sig": "4/e9s/WldTsqiW911LneqeaV3b7reCKv4Q7ixeDFQqjxodnoziPCowBRBbgrNBaGumYMVssovDcKj2/b4obKCw=="
+            }
+          ]
+        }
+      ],
+      "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+      "expected": {
+        "ok": {
+          "distribution": "internal",
+          "expiresAt": null,
+          "level": "developer",
+          "levelNote": "SF6017",
+          "sealedBy": [
+            "moreau-root"
+          ]
+        }
+      },
+      "name": "a-revoked-partner-approval",
+      "now": "2026-12-17T12:00:00Z",
+      "policy": {
+        "developerMode": false,
+        "organization": "moreau",
+        "revoked": [
+          "partner-approval:pap_01JFXAAAAAAAAAAAAAAPARTNER"
+        ],
+        "root": {
+          "authorities": [
+            {
+              "id": "moreau-root",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+              },
+              "owner": "moreau",
+              "role": "organization",
+              "validFrom": "2026-12-17T09:00:00Z"
+            },
+            {
+              "id": "forgeron-release-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg="
+              },
+              "role": "release-ca",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-review-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEAZr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+              },
+              "role": "review",
+              "validFrom": "2026-12-01T00:00:00Z"
+            }
+          ],
+          "expiresAt": "2027-12-17T09:00:00Z",
+          "format": "stackforge.trust-root/1",
+          "issuedAt": "2026-12-17T09:00:00Z",
+          "logs": [],
+          "version": 1
+        }
+      },
+      "signature": {
+        "format": "stackforge.signature/1",
+        "signatures": [
+          {
+            "dsseEnvelope": {
+              "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoibm9yZGx5cy5jcm0iLCJ2ZXJzaW9uIjoiMS4wLjAifSwiZGlzdHJpYnV0aW9uIjoiaW50ZXJuYWwiLCJncmFudHMiOltdLCJtYW5pZmVzdCI6eyJkaWdlc3QiOiJzaGEyNTY6MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInBlcm1pc3Npb25zIjoic2hhMjU2OjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIifSwib3duZXIiOnsiaGFuZGxlIjoibW9yZWF1Iiwia2luZCI6Im9yZ2FuaXphdGlvbiJ9LCJzaWduZWRGb3IiOiJtb3JlYXUiLCJzaWduZXIiOnsiaWRlbnRpdHkiOiJhY2N0XzAxSkZYQUFBQUFBQUFBQUFBQUFBQUFBQUFBIiwidmlhIjoid29ya3N0YXRpb24ifX0sInByZWRpY2F0ZVR5cGUiOiJodHRwczovL2dpdGh1Yi5jb20vZm9yZ2Vyb25zaC9zdGFja2ZvcmdlL2F0dGVzdGF0aW9uL3JlbGVhc2UvdjEiLCJzdWJqZWN0IjpbeyJkaWdlc3QiOnsic2hhMjU2IjoiNWYzYTlhMWMwYjhlN2Q2ZjRhMmIxYzBkOWU4ZjdhNmI1YzRkM2UyZjFhMGI5YzhkN2U2ZjVhNGIzYzJkMWUwZiJ9LCJuYW1lIjoiYnVuZGxlLmpzb24ifV19",
+              "payloadType": "application/vnd.in-toto+json",
+              "signatures": [
+                {
+                  "keyid": "moreau-root",
+                  "sig": "4vzfhnK/W4OTKb2BG8cWhqyRzhT+GNHTQLMAX+z4SU8u1NvV+X5gCjtpnp+cv3oGCLWK7o0hrPvj1e+83BMlDA=="
+                }
+              ]
+            },
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "role": "publisher",
+            "verificationMaterial": {
+              "publicKey": {
+                "hint": "moreau-root"
+              },
+              "tlogEntries": []
+            }
+          }
+        ],
+        "subject": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f"
+      }
+    },
+    {
+      "asks": {
+        "appId": "nordlys.crm",
+        "permissions": [
+          "data.read"
+        ],
+        "version": "1.0.0"
+      },
+      "clearances": [
+        {
+          "payload": "eyJhcHAiOiJub3JkbHlzLmNybSIsImV4cGlyZXNBdCI6IjIwMjYtMTItMTBUMDk6MDA6MDBaIiwiZm9ybWF0Ijoic3RhY2tmb3JnZS5wYXJ0bmVyLWFwcHJvdmFsLzEiLCJpZCI6InBhcF8wMUpGWEFBQUFBQUFBQUFBQUFBUEFSVE5FUiIsImlzc3VlZEF0IjoiMjAyNi0xMi0wMVQwOTowMDowMFoiLCJwZXJtaXNzaW9uQ2VpbGluZyI6WyJkYXRhLnJlYWQiXSwicHVibGlzaGVyIjp7ImFjY291bnQiOiJhY2N0XzAxSkZYQUFBQUFBQUFBQUFBQUFBQUFBQUFBIiwiaGFuZGxlIjoibm9yZGx5cyJ9LCJzdWJtaXNzaW9uIjoic3ViXzAxSkZYQUFBQUFBQUFBQUFBQUFBQUFBQUFBIn0=",
+          "payloadType": "application/vnd.stackforge.partner-approval+json",
+          "signatures": [
+            {
+              "keyid": "forgeron-review-test",
+              "sig": "t7ZKX2SiahMZ6x8+npzPHveqgDySKdRl8m2kk2eSB4e/qIld/q7W7irRbAX+ZinEiLw+crh0xxjJcc6IRZIYBg=="
+            }
+          ]
+        }
+      ],
+      "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+      "expected": {
+        "ok": {
+          "distribution": "internal",
+          "expiresAt": null,
+          "level": "developer",
+          "levelNote": "SF6017",
+          "sealedBy": [
+            "moreau-root"
+          ]
+        }
+      },
+      "name": "an-expired-partner-approval",
+      "now": "2026-12-17T12:00:00Z",
+      "policy": {
+        "developerMode": false,
+        "organization": "moreau",
+        "revoked": [],
+        "root": {
+          "authorities": [
+            {
+              "id": "moreau-root",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+              },
+              "owner": "moreau",
+              "role": "organization",
+              "validFrom": "2026-12-17T09:00:00Z"
+            },
+            {
+              "id": "forgeron-release-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg="
+              },
+              "role": "release-ca",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-review-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEAZr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+              },
+              "role": "review",
+              "validFrom": "2026-12-01T00:00:00Z"
+            }
+          ],
+          "expiresAt": "2027-12-17T09:00:00Z",
+          "format": "stackforge.trust-root/1",
+          "issuedAt": "2026-12-17T09:00:00Z",
+          "logs": [],
+          "version": 1
+        }
+      },
+      "signature": {
+        "format": "stackforge.signature/1",
+        "signatures": [
+          {
+            "dsseEnvelope": {
+              "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoibm9yZGx5cy5jcm0iLCJ2ZXJzaW9uIjoiMS4wLjAifSwiZGlzdHJpYnV0aW9uIjoiaW50ZXJuYWwiLCJncmFudHMiOltdLCJtYW5pZmVzdCI6eyJkaWdlc3QiOiJzaGEyNTY6MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInBlcm1pc3Npb25zIjoic2hhMjU2OjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIifSwib3duZXIiOnsiaGFuZGxlIjoibW9yZWF1Iiwia2luZCI6Im9yZ2FuaXphdGlvbiJ9LCJzaWduZWRGb3IiOiJtb3JlYXUiLCJzaWduZXIiOnsiaWRlbnRpdHkiOiJhY2N0XzAxSkZYQUFBQUFBQUFBQUFBQUFBQUFBQUFBIiwidmlhIjoid29ya3N0YXRpb24ifX0sInByZWRpY2F0ZVR5cGUiOiJodHRwczovL2dpdGh1Yi5jb20vZm9yZ2Vyb25zaC9zdGFja2ZvcmdlL2F0dGVzdGF0aW9uL3JlbGVhc2UvdjEiLCJzdWJqZWN0IjpbeyJkaWdlc3QiOnsic2hhMjU2IjoiNWYzYTlhMWMwYjhlN2Q2ZjRhMmIxYzBkOWU4ZjdhNmI1YzRkM2UyZjFhMGI5YzhkN2U2ZjVhNGIzYzJkMWUwZiJ9LCJuYW1lIjoiYnVuZGxlLmpzb24ifV19",
+              "payloadType": "application/vnd.in-toto+json",
+              "signatures": [
+                {
+                  "keyid": "moreau-root",
+                  "sig": "4vzfhnK/W4OTKb2BG8cWhqyRzhT+GNHTQLMAX+z4SU8u1NvV+X5gCjtpnp+cv3oGCLWK7o0hrPvj1e+83BMlDA=="
+                }
+              ]
+            },
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "role": "publisher",
+            "verificationMaterial": {
+              "publicKey": {
+                "hint": "moreau-root"
+              },
+              "tlogEntries": []
+            }
+          }
+        ],
+        "subject": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f"
+      }
+    },
+    {
+      "asks": {
+        "appId": "forgeron.notes",
+        "permissions": [
+          "db.notes"
+        ],
+        "version": "1.0.0"
+      },
+      "clearances": [],
+      "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+      "expected": {
+        "ok": {
+          "distribution": "internal",
+          "expiresAt": null,
+          "level": "official",
+          "levelNote": null,
+          "sealedBy": [
+            "forgeron-official-test"
+          ]
+        }
+      },
+      "name": "an-official-seal",
+      "now": "2026-12-17T12:00:00Z",
+      "policy": {
+        "developerMode": false,
+        "organization": "moreau",
+        "revoked": [],
+        "root": {
+          "authorities": [
+            {
+              "id": "moreau-root",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+              },
+              "owner": "moreau",
+              "role": "organization",
+              "validFrom": "2026-12-17T09:00:00Z"
+            },
+            {
+              "id": "forgeron-release-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg="
+              },
+              "role": "release-ca",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-review-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEAZr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+              },
+              "role": "review",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-official-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA2b8hSHSKhcidparY7gsPwtEF/TnUGkx5ZTY1TwrikAw="
+              },
+              "role": "official",
+              "validFrom": "2026-12-01T00:00:00Z"
+            }
+          ],
+          "expiresAt": "2027-12-17T09:00:00Z",
+          "format": "stackforge.trust-root/1",
+          "issuedAt": "2026-12-17T09:00:00Z",
+          "logs": [],
+          "version": 1
+        }
+      },
+      "signature": {
+        "format": "stackforge.signature/1",
+        "signatures": [
+          {
+            "dsseEnvelope": {
+              "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoiZm9yZ2Vyb24ubm90ZXMiLCJ2ZXJzaW9uIjoiMS4wLjAifSwiZGlzdHJpYnV0aW9uIjoiaW50ZXJuYWwiLCJncmFudHMiOltdLCJtYW5pZmVzdCI6eyJkaWdlc3QiOiJzaGEyNTY6MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInBlcm1pc3Npb25zIjoic2hhMjU2OjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIifSwib3duZXIiOnsiaGFuZGxlIjoibW9yZWF1Iiwia2luZCI6Im9yZ2FuaXphdGlvbiJ9LCJzaWduZWRGb3IiOiJtb3JlYXUiLCJzaWduZXIiOnsiaWRlbnRpdHkiOiJtb3JlYXUtcm9vdCIsInZpYSI6IndvcmtzdGF0aW9uIn19LCJwcmVkaWNhdGVUeXBlIjoiaHR0cHM6Ly9naXRodWIuY29tL2Zvcmdlcm9uc2gvc3RhY2tmb3JnZS9hdHRlc3RhdGlvbi9yZWxlYXNlL3YxIiwic3ViamVjdCI6W3siZGlnZXN0Ijp7InNoYTI1NiI6IjVmM2E5YTFjMGI4ZTdkNmY0YTJiMWMwZDllOGY3YTZiNWM0ZDNlMmYxYTBiOWM4ZDdlNmY1YTRiM2MyZDFlMGYifSwibmFtZSI6ImJ1bmRsZS5qc29uIn1dfQ==",
+              "payloadType": "application/vnd.in-toto+json",
+              "signatures": [
+                {
+                  "keyid": "forgeron-official-test",
+                  "sig": "oVAMVZW4PlihOgwxHU4DT4sDfAXPNgUhuh7pVvX3gUCDFvpFbFKdSis7vUfWt+/9UyY65x74nxmE+FlyR3omAg=="
+                }
+              ]
+            },
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "role": "build",
+            "verificationMaterial": {
+              "publicKey": {
+                "hint": "forgeron-official-test"
               },
               "tlogEntries": []
             }
@@ -845,6 +1673,8 @@
         "ok": {
           "distribution": "development",
           "expiresAt": "2026-12-24T12:00:00Z",
+          "level": "developer",
+          "levelNote": null,
           "sealedBy": [
             "moreau-root"
           ]
@@ -1138,6 +1968,8 @@
         "ok": {
           "distribution": "unverified",
           "expiresAt": null,
+          "level": "developer",
+          "levelNote": null,
           "sealedBy": []
         }
       },
@@ -1709,6 +2541,8 @@
         "ok": {
           "distribution": "internal",
           "expiresAt": null,
+          "level": "developer",
+          "levelNote": null,
           "sealedBy": [
             "moreau-root",
             "forgeron-release-test"
@@ -1820,6 +2654,8 @@
         "ok": {
           "distribution": "internal",
           "expiresAt": null,
+          "level": "developer",
+          "levelNote": null,
           "sealedBy": [
             "moreau-root"
           ]
@@ -2186,6 +3022,8 @@
         "ok": {
           "distribution": "internal",
           "expiresAt": null,
+          "level": "developer",
+          "levelNote": null,
           "sealedBy": [
             "moreau-root"
           ]
@@ -2310,6 +3148,167 @@
                 "spki": "MCowBQYDK2VwAyEAZr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
               },
               "role": "review",
+              "validFrom": "2026-12-01T00:00:00Z"
+            }
+          ],
+          "expiresAt": "2027-12-17T09:00:00Z",
+          "format": "stackforge.trust-root/1",
+          "issuedAt": "2026-12-17T09:00:00Z",
+          "logs": [],
+          "version": 1
+        }
+      },
+      "signature": {
+        "format": "stackforge.signature/1",
+        "signatures": [
+          {
+            "dsseEnvelope": {
+              "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoiZm9yZ2Vyb24ubm90ZXMiLCJ2ZXJzaW9uIjoiMS4wLjAifSwiZGlzdHJpYnV0aW9uIjoiaW50ZXJuYWwiLCJncmFudHMiOltdLCJtYW5pZmVzdCI6eyJkaWdlc3QiOiJzaGEyNTY6MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInBlcm1pc3Npb25zIjoic2hhMjU2OjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIifSwib3duZXIiOnsiaGFuZGxlIjoibW9yZWF1Iiwia2luZCI6Im9yZ2FuaXphdGlvbiJ9LCJzaWduZWRGb3IiOiJtb3JlYXUiLCJzaWduZXIiOnsiaWRlbnRpdHkiOiJtb3JlYXUtcm9vdCIsInZpYSI6IndvcmtzdGF0aW9uIn19LCJwcmVkaWNhdGVUeXBlIjoiaHR0cHM6Ly9naXRodWIuY29tL2Zvcmdlcm9uc2gvc3RhY2tmb3JnZS9hdHRlc3RhdGlvbi9yZWxlYXNlL3YxIiwic3ViamVjdCI6W3siZGlnZXN0Ijp7InNoYTI1NiI6IjVmM2E5YTFjMGI4ZTdkNmY0YTJiMWMwZDllOGY3YTZiNWM0ZDNlMmYxYTBiOWM4ZDdlNmY1YTRiM2MyZDFlMGYifSwibmFtZSI6ImJ1bmRsZS5qc29uIn1dfQ==",
+              "payloadType": "application/vnd.in-toto+json",
+              "signatures": [
+                {
+                  "keyid": "moreau-root",
+                  "sig": "fxKg5G5Qo1Ngm5nPd21aJvMhg2LRgcjObxrAT7KdJbtJYxv0IktL3tBpqip4brvRKnZ6ZUP5aSFNvuVZ2yl/Cw=="
+                }
+              ]
+            },
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "role": "publisher",
+            "verificationMaterial": {
+              "publicKey": {
+                "hint": "moreau-root"
+              },
+              "tlogEntries": []
+            }
+          }
+        ],
+        "subject": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f"
+      }
+    },
+    {
+      "asks": {
+        "appId": "forgeron.notes",
+        "permissions": [
+          "db.notes"
+        ],
+        "version": "1.0.0"
+      },
+      "clearances": [],
+      "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+      "expected": {
+        "refused": "SF6019"
+      },
+      "name": "the-forgeron-prefix-unsigned-in-developer-mode",
+      "now": "2026-12-17T12:00:00Z",
+      "policy": {
+        "developerMode": true,
+        "organization": "moreau",
+        "revoked": [],
+        "root": {
+          "authorities": [
+            {
+              "id": "moreau-root",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+              },
+              "owner": "moreau",
+              "role": "organization",
+              "validFrom": "2026-12-17T09:00:00Z"
+            },
+            {
+              "id": "forgeron-release-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg="
+              },
+              "role": "release-ca",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-review-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEAZr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+              },
+              "role": "review",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-official-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA2b8hSHSKhcidparY7gsPwtEF/TnUGkx5ZTY1TwrikAw="
+              },
+              "role": "official",
+              "validFrom": "2026-12-01T00:00:00Z"
+            }
+          ],
+          "expiresAt": "2027-12-17T09:00:00Z",
+          "format": "stackforge.trust-root/1",
+          "issuedAt": "2026-12-17T09:00:00Z",
+          "logs": [],
+          "version": 1
+        }
+      },
+      "signature": null
+    },
+    {
+      "asks": {
+        "appId": "forgeron.notes",
+        "permissions": [
+          "db.notes"
+        ],
+        "version": "1.0.0"
+      },
+      "clearances": [],
+      "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+      "expected": {
+        "refused": "SF6019"
+      },
+      "name": "the-forgeron-prefix-without-the-official-seal",
+      "now": "2026-12-17T12:00:00Z",
+      "policy": {
+        "developerMode": false,
+        "organization": "moreau",
+        "revoked": [],
+        "root": {
+          "authorities": [
+            {
+              "id": "moreau-root",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+              },
+              "owner": "moreau",
+              "role": "organization",
+              "validFrom": "2026-12-17T09:00:00Z"
+            },
+            {
+              "id": "forgeron-release-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg="
+              },
+              "role": "release-ca",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-review-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEAZr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+              },
+              "role": "review",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-official-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA2b8hSHSKhcidparY7gsPwtEF/TnUGkx5ZTY1TwrikAw="
+              },
+              "role": "official",
               "validFrom": "2026-12-01T00:00:00Z"
             }
           ],
