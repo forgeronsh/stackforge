@@ -176,7 +176,6 @@ const NOTHING_LIVE: AppCode = {
 type PlatformContext = ExecutionContext & {
   exports: {
     HostCapability(o: { props: CapabilityProps }): unknown;
-    AppLogTail?(o: { props: { digest: string } }): unknown;
   };
 };
 
@@ -193,7 +192,7 @@ export function platformDoor(
     control: () => env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control")),
     appHost: (name) => env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(name)),
     code: (_org, _app, digest) =>
-      digest === null ? NOTHING_LIVE : appCode(env, codeStore, digest, ctx.exports),
+      digest === null ? NOTHING_LIVE : appCode(env, codeStore, digest),
     capability: (props) => ctx.exports.HostCapability({ props }),
     ...(codeStore === null ? {} : { assets: storeAssets(codeStore) }),
     mail: (org, message) => sendMail(env, org, message),

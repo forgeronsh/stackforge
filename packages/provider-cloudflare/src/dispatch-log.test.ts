@@ -84,22 +84,16 @@ describe("appCode tails", () => {
       return { getEntrypoint: () => ({ fetch: async () => new Response("") }) };
     },
   };
-  const run = async (exports?: Parameters<typeof appCode>[3], SF_APP_TAIL?: string) => {
-    await appCode({ SF_APP_CODE: "loader", SF_LOADER, SF_APP_TAIL }, store, "d1", exports)
+  const run = async (SF_APP_TAIL?: string) => {
+    await appCode({ SF_APP_CODE: "loader", SF_LOADER, SF_APP_TAIL }, store, "d1")
       .entrypoint({ host: null })
       .fetch(new Request("https://x/"));
     await new Promise((r) => setTimeout(r, 0));
   };
 
-  it("uses ctx.exports of a worker, with the digest as props", async () => {
+  it("passes the SF_APP_TAIL service binding, and none without it", async () => {
     seen.length = 0;
-    await run({ AppLogTail: (o) => ({ tail: o.props.digest }) }, "SERVICE");
-    expect(seen).toEqual([[{ tail: "d1" }]]);
-  });
-
-  it("uses the service binding where there is no ctx.exports (a Durable Object)", async () => {
-    seen.length = 0;
-    await run(undefined, "SERVICE");
+    await run("SERVICE");
     await run();
     expect(seen).toEqual([["SERVICE"], undefined]);
   });

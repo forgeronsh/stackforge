@@ -42,7 +42,7 @@
   "send_email": [{ "name": "SF_EMAIL" }],
   "services": [
     { "binding": "SF_SEAL", "service": "forgeron-seal" },
-    // This worker's own tail, for the code a Durable Object loads (no props there).
+    // This worker's own tail for the code it loads (a service binding: a real Fetcher).
     { "binding": "SF_APP_TAIL", "service": "forgeron-cloud", "entrypoint": "AppLogTail" },
   ],
   "worker_loaders": [{ "binding": "SF_LOADER" }],
