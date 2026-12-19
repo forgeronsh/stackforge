@@ -253,7 +253,7 @@ describe("the console, without the CLI", () => {
     expect(acme).not.toContain("Join as admin");
     expect(acme).toContain('href="https://acme.forgeron.test/forgeron/start"');
     expect(acme).toContain("No app yet");
-    expect(acme).toContain("build service is not deployed yet");
+    expect(acme).toContain("each build, with its steps and logs, is in Builds");
     expect(acme).toContain("acme.forgeron.test");
     // The sidebar of an Organization, as the prototype: Overview to Data and backups.
     for (const section of ["usage", "apps", "updates", "logs", "audit", "support", "settings"])
@@ -462,6 +462,12 @@ describe("Sign in with Forgeron", () => {
     // An app that is not live cannot be made the default.
     const notLive = await form(`${CONSOLE}/orgs/gamma/default-app`, { app: "nope" }, nina);
     expect(await notLive.text()).toContain("That app is not live.");
+    // The Builds page lists nothing yet, and no other build is found.
+    expect(await page("/orgs/gamma/builds", nina)).toContain("No build yet");
+    const noBuild = await at(`${CONSOLE}/orgs/gamma/builds/dep_00000000000000000000000000`, {
+      cookie: nina,
+    });
+    expect(noBuild.status).toBe(404);
     const pending = await at("https://gamma.forgeron.test/forgeron/start");
     const pendingFlow = first(pending.headers.get("set-cookie"));
     const pendingCode = (

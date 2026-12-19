@@ -12,6 +12,7 @@ import type { AssertionResponse, RegistrationResponse } from "./passkey.ts";
 import type { AccountView, AccountsObject } from "./accounts.ts";
 import { EMAIL_CODE } from "./accounts.ts";
 import type { ControlObject, CreateRefusal } from "./control.ts";
+import type { DeployEvent } from "@stackforge/contracts/deploy";
 import { deployApi, type DeployDoor } from "./deploy-api.ts";
 import { operatorApi } from "./operator.ts";
 import type { OrgHostObject } from "./org.ts";
@@ -27,9 +28,12 @@ import {
 } from "./account-page.ts";
 import {
   accountSectionPage,
+  buildPage,
+  buildsPage,
   organizationPage,
   overviewPage,
   unknownOrganizationPage,
+  type BuildSummary,
   type ConsoleOrganization,
   type OrganizationSection,
   type OrganizationView,
@@ -196,6 +200,8 @@ const sectionOf = (action: string | undefined): OrganizationSection =>
       : action?.startsWith("mcp/")
         ? "/settings/mcp"
         : "/settings/members";
+/** The Builds of an Organization, and one build of it. */
+const BUILDS_PATH = /^\/orgs\/([a-z][a-z0-9]{0,38})\/builds(?:\/(dep_[0-9A-HJKMNP-TV-Z]{26}))?$/;
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 
 export async function accountService(
@@ -320,6 +326,18 @@ export async function accountService(
     }
     const section = accountSectionPage(path, who, await owned(who.id), domain, nonce);
     if (section !== null) return page(section, nonce);
+    const builds = BUILDS_PATH.exec(path);
+    if (builds?.[1] !== undefined) {
+      const organizations = await owned(who.id);
+      const view = await organizationView(door, organizations, builds[1], who, domain);
+      if (view === null) return page(unknownOrganizationPage(who, organizations, nonce), nonce);
+      return page(
+        builds[2] === undefined
+          ? buildsPage(who, organizations, view, await buildsOf(door, builds[1]), nonce)
+          : buildPage(who, organizations, view, await buildOf(door, builds[1], builds[2]), nonce),
+        nonce,
+      );
+    }
     const match = ORGANIZATION_PATH.exec(path);
     const handle = match?.[1];
     if (handle !== undefined) {
@@ -634,6 +652,54 @@ async function sendEmailCode(
     ].join("\n"),
   });
   return null;
+}
+
+/** The latest deploys of an Organization, as the Builds page lists them. */
+async function buildsOf(door: AccountDoor, handle: string): Promise<BuildSummary[]> {
+  if (door.orgHost === undefined || door.deploys === undefined) return [];
+  const deploys = door.deploys;
+  const recorded = await door.orgHost(handle).deploys(30);
+  const found = await Promise.all(
+    recorded.map(async (r): Promise<BuildSummary | null> => {
+      try {
+        const d = await deploys.deploy(r.id).view();
+        if (d.organization !== handle) return null;
+        return {
+          id: d.id,
+          app: d.app,
+          state: d.state,
+          ...(d.version === undefined ? {} : { version: d.version }),
+          createdAt: d.createdAt,
+          updatedAt: d.updatedAt,
+          ...(d.error === undefined ? {} : { error: `${d.error.code} ${d.error.message}` }),
+        };
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return found.filter((b): b is BuildSummary => b !== null);
+}
+
+/** One deploy of an Organization with its events, moved forward first; `null` if not its own. */
+async function buildOf(door: AccountDoor, handle: string, id: string) {
+  if (door.orgHost === undefined || door.deploys === undefined) return null;
+  const recorded = await door.orgHost(handle).deploys(100);
+  if (!recorded.some((r) => r.id === id)) return null;
+  const stub = door.deploys.deploy(id);
+  try {
+    const deploy = await stub.advance();
+    if (deploy.organization !== handle) return null;
+    const events: DeployEvent[] = [];
+    for (let page = 0; page < 5; page += 1) {
+      const next = await stub.events(events.at(-1)?.seq ?? 0, 1000);
+      events.push(...next);
+      if (next.length < 1000) break;
+    }
+    return { deploy, events };
+  } catch {
+    return null;
+  }
 }
 
 /** An Organization of the account as its page shows it; `null` when not one of its own. */

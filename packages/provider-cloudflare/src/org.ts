@@ -131,6 +131,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sf_challenge (challenge TEXT PRIMARY KEY, purpose TEXT NOT NULL,
     session TEXT, expires INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_org_config (k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sf_deploy (id TEXT PRIMARY KEY, app TEXT NOT NULL, at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_install (app TEXT PRIMARY KEY, state TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_install_history (seq INTEGER PRIMARY KEY, app TEXT NOT NULL,
     entry TEXT NOT NULL)`,
@@ -1918,6 +1919,24 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     restore: "code-only" | "before-migration" = "code-only",
   ): Promise<InstallResult> {
     return this.#installing(app, (installer, now) => installer.rollback(to, restore, now));
+  }
+
+  /** Remembers a deploy of this Organization, for its console's Builds page to list. */
+  recordDeploy(id: string, app: string): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR IGNORE INTO sf_deploy (id, app, at) VALUES (?, ?, ?)",
+      id,
+      app,
+      Date.now(),
+    );
+  }
+
+  /** The latest deploys of this Organization, newest first. */
+  deploys(limit = 30): { id: string; app: string; at: number }[] {
+    return this.#rows(
+      "SELECT id, app, at FROM sf_deploy ORDER BY at DESC, id DESC LIMIT ?",
+      Math.min(Math.max(limit, 1), 100),
+    ).map((r) => ({ id: String(r[0]), app: String(r[1]), at: Number(r[2]) }));
   }
 
   /** The versions of `app` this Organization keeps, and the one waiting. */
