@@ -2,12 +2,22 @@
 // Organization's switcher on top of the places, the person at the bottom, and the page in the
 // raised panel under its title bar. Pages pass their crumbs, their actions and their body.
 import {
+  Analytics01Icon,
+  CreditCardIcon,
+  Database01Icon,
+  FingerPrintIcon,
   HistoryIcon,
   Home01Icon,
+  Key01Icon,
   Package01Icon,
+  PlugSocketIcon,
+  Settings01Icon,
+  ShieldKeyIcon,
+  Ticket01Icon,
   UserCircleIcon,
   UserGroupIcon,
   UsersIcon,
+  Activity01Icon,
 } from "@forgeron/icons";
 import {
   AccountMenu,
@@ -22,20 +32,42 @@ import "@forgeron/ui/styles.css";
 import { Link, useLauncher, useLocation } from "@stackforge/sdk/pages";
 import type { ReactNode } from "react";
 
+// The places of the workspace prototype (round 3): Administration, Organization, Settings.
 const PLACES = [
-  { title: "Administration", items: [{ to: "/apps", label: "Apps", icon: Package01Icon }] },
+  {
+    title: "Administration",
+    items: [
+      { to: "/", label: "Overview", icon: Home01Icon },
+      { to: "/analytics", label: "Analytics", icon: Analytics01Icon },
+      { to: "/apps", label: "Apps", icon: Package01Icon },
+      { to: "/consumption", label: "Consumption", icon: Activity01Icon },
+    ],
+  },
   {
     title: "Organization",
     items: [
-      { to: "/", label: "Members", icon: UsersIcon },
+      { to: "/members", label: "Members", icon: UsersIcon },
       { to: "/teams", label: "Teams", icon: UserGroupIcon },
+      { to: "/requests", label: "Access requests", icon: Ticket01Icon },
+      { to: "/roles", label: "Roles and permissions", icon: ShieldKeyIcon },
     ],
   },
-  { title: "Settings", items: [{ to: "/audit", label: "Audit log", icon: HistoryIcon }] },
+  {
+    title: "Settings",
+    items: [
+      { to: "/settings", label: "General", icon: Settings01Icon },
+      { to: "/settings/sign-in", label: "Sign-in and security", icon: FingerPrintIcon },
+      { to: "/settings/integrations", label: "Integrations", icon: PlugSocketIcon },
+      { to: "/settings/keys", label: "API and deploy keys", icon: Key01Icon },
+      { to: "/audit", label: "Audit log", icon: HistoryIcon },
+      { to: "/settings/billing", label: "Billing", icon: CreditCardIcon },
+      { to: "/settings/data", label: "Data and backups", icon: Database01Icon },
+    ],
+  },
 ] as const;
 
 const current = (to: string, pathname: string) =>
-  to === "/" ? pathname === "/" : pathname.startsWith(to);
+  to === "/" || to === "/settings" ? pathname === to : pathname.startsWith(to);
 
 /** The places' links go through the router of the pages. */
 const RouterLink: WorkspaceLink = (props) => (

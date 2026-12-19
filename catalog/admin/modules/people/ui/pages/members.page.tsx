@@ -199,6 +199,6 @@ function Members() {
 }
 
 export const membersPage = page(
-  { name: "members", path: "/", title: "Members", access: "read" },
+  { name: "members", path: "/members", title: "Members", access: "read" },
   Members,
 );
