@@ -53,6 +53,7 @@
             "service-key",
             "countersign",
             "clearance",
+            "partner-approval",
             "bundle",
             "runtime",
             "authority"

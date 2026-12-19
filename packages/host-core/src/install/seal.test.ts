@@ -46,6 +46,8 @@ describe("seal checks at install, the same as sf-install", () => {
               distribution: checked.distribution,
               sealedBy: checked.sealedBy,
               expiresAt: checked.expiresAt,
+              level: checked.level,
+              levelNote: checked.levelNote,
             },
           }
         : { refused: checked.code },

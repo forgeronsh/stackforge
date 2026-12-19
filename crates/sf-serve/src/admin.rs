@@ -431,6 +431,8 @@ fn version_json(r: &Release) -> Value {
         "live_since": r.live_since,
         "sealed_by": r.sealed_by,
         "distribution": r.distribution.as_str(),
+        "trust_level": r.trust_level.as_str(),
+        "trust_note": r.trust_note,
     })
 }
 

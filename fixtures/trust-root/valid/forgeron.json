@@ -58,6 +58,15 @@
       },
       "validFrom": "2026-12-01T00:00:00Z",
       "validUntil": "2027-12-01T00:00:00Z"
+    },
+    {
+      "id": "forgeron-official-2026",
+      "role": "official",
+      "key": {
+        "alg": "ed25519",
+        "spki": "MCowBQYDK2VwAyEAfEo6g0IyGhky1FkGYWp0hgrLdaQyIO6G2sAFeOnLN30="
+      },
+      "validFrom": "2026-12-01T00:00:00Z"
     }
   ],
   "logs": [

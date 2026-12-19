@@ -374,6 +374,21 @@ export const CODES = {
   SF6014: { title: "The audit log chain is broken", severity: "error", fixes: [] },
   SF6015: { title: "The host ticket is expired or for another app", severity: "error", fixes: [] },
   SF6016: { title: "Your Identity has expired: log in again", severity: "error", fixes: ["login"] },
+  SF6017: {
+    title: "The Partner approval of this app is not valid",
+    severity: "warning",
+    fixes: [],
+  },
+  SF6018: {
+    title: "The app asks for more than its Partner approval allows",
+    severity: "warning",
+    fixes: [],
+  },
+  SF6019: {
+    title: "The forgeron. identifiers belong to Official apps",
+    severity: "error",
+    fixes: [],
+  },
   SF7001: { title: "The deploy request is malformed", severity: "error", fixes: [] },
   SF7002: {
     title: "You cannot deploy this app to this organization",

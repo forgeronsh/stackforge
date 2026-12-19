@@ -117,6 +117,8 @@ pub enum ForgeronAuthorityRole {
     Runtime,
     #[serde(rename = "timestamp")]
     Timestamp,
+    #[serde(rename = "official")]
+    Official,
 }
 impl ::std::convert::TryFrom<&str> for ForgeronAuthorityRole {
     type Error = self::error::ConversionError;
@@ -141,6 +143,7 @@ impl ::std::fmt::Display for ForgeronAuthorityRole {
             Self::Revocation => f.write_str("revocation"),
             Self::Runtime => f.write_str("runtime"),
             Self::Timestamp => f.write_str("timestamp"),
+            Self::Official => f.write_str("official"),
         }
     }
 }
@@ -154,6 +157,7 @@ impl ::std::str::FromStr for ForgeronAuthorityRole {
             "revocation" => Ok(Self::Revocation),
             "runtime" => Ok(Self::Runtime),
             "timestamp" => Ok(Self::Timestamp),
+            "official" => Ok(Self::Official),
             _ => Err("invalid value".into()),
         }
     }

@@ -12,7 +12,7 @@
  * - Which migrations may run is the {@link MigrationRule}'s call: sf-install runs sf-migrate on
  *   the server; in Forgeron Cloud the build already ran it, and its seal says so.
  */
-import { compareSemver, type TrustEnvelope } from "@stackforge/contracts/trust";
+import { compareSemver, type TrustEnvelope, type TrustLevel } from "@stackforge/contracts/trust";
 import { migrationsDigest } from "@stackforge/contracts/deploy";
 
 import {
@@ -35,6 +35,10 @@ export interface Release {
   version: string;
   distribution: Distribution;
   sealedBy: string[];
+  /** Official, Partner or Developer (C9). Versions kept before the levels existed read as Developer. */
+  trustLevel?: TrustLevel;
+  /** SF6017 or SF6018 when a Partner approval did not apply. */
+  trustNote?: "SF6017" | "SF6018";
   expiresAt: string | null;
   migrations: Migration[];
   permissions: Record<string, unknown>;
@@ -269,6 +273,8 @@ export class Installer {
       version: p.version,
       distribution: sealed.distribution,
       sealedBy: sealed.sealedBy,
+      trustLevel: sealed.level,
+      ...(sealed.levelNote === null ? {} : { trustNote: sealed.levelNote }),
       expiresAt: sealed.expiresAt,
       migrations: p.migrations,
       permissions: p.permissions,

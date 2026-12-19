@@ -36,6 +36,9 @@ fn build_key() -> SigningKey {
 fn review_key() -> SigningKey {
     key(11)
 }
+fn official_key() -> SigningKey {
+    key(15)
+}
 fn stranger_key() -> SigningKey {
     key(13)
 }
@@ -101,6 +104,8 @@ struct Seal<'a> {
     signed_for: Option<&'a str>,
     expires_at: Option<&'a str>,
     subject: &'a str,
+    /// The account behind the signature: what a Partner approval names as its publisher.
+    identity: &'a str,
 }
 
 impl Default for Seal<'_> {
@@ -115,6 +120,7 @@ impl Default for Seal<'_> {
             signed_for: Some(ORG),
             expires_at: None,
             subject: DIGEST,
+            identity: "moreau-root",
         }
     }
 }
@@ -124,7 +130,7 @@ fn entry(s: &Seal<'_>) -> Value {
         "app": { "id": s.app, "version": s.version },
         "distribution": s.distribution,
         "owner": { "kind": "organization", "handle": ORG },
-        "signer": { "identity": "moreau-root", "via": "workstation" },
+        "signer": { "identity": s.identity, "via": "workstation" },
         "manifest": {
             "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
             "permissions": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
@@ -189,6 +195,58 @@ fn clearance(org: Option<&str>, permission: &str, versions: Option<Value>) -> Va
         "payload": STANDARD.encode(&payload),
         "signatures": [{ "keyid": "forgeron-review-test", "sig": STANDARD.encode(sig.to_bytes()) }]
     })
+}
+
+const PUBLISHER: &str = "acct_01JFXAAAAAAAAAAAAAAAAAAAAA";
+const PARTNER_APP: &str = "nordlys.crm";
+
+/// A Partner approval of `PARTNER_APP`, signed by `signer` as `keyid`.
+fn approval(
+    app: &str,
+    publisher: &str,
+    ceiling: &[&str],
+    expires_at: &str,
+    signer: &SigningKey,
+) -> Value {
+    let a = json!({
+        "format": "stackforge.partner-approval/1",
+        "id": "pap_01JFXAAAAAAAAAAAAAAPARTNER",
+        "app": app,
+        "publisher": { "account": publisher, "handle": "nordlys" },
+        "permissionCeiling": ceiling,
+        "submission": "sub_01JFXAAAAAAAAAAAAAAAAAAAAA",
+        "issuedAt": "2026-12-01T09:00:00Z",
+        "expiresAt": expires_at
+    });
+    let payload = serde_json::to_vec(&a).unwrap();
+    let sig = signer.sign(&pre_auth_encoding(
+        "application/vnd.stackforge.partner-approval+json",
+        &payload,
+    ));
+    json!({
+        "payloadType": "application/vnd.stackforge.partner-approval+json",
+        "payload": STANDARD.encode(&payload),
+        "signatures": [{ "keyid": "forgeron-review-test", "sig": STANDARD.encode(sig.to_bytes()) }]
+    })
+}
+
+/// A partner's own release, sealed by the key its identity holds.
+fn partner_seal() -> Option<Value> {
+    sealed(&[Seal {
+        app: PARTNER_APP,
+        identity: PUBLISHER,
+        ..Seal::default()
+    }])
+}
+
+fn official_root() -> Value {
+    root(vec![authority(
+        "forgeron-official-test",
+        "official",
+        &official_key(),
+        "2026-12-01T00:00:00Z",
+        None,
+    )])
 }
 
 struct Case {
@@ -425,6 +483,115 @@ fn cases() -> Vec<Case> {
             revoked: vec!["clearance:clr_01JFXAAAAAAAAAAAAAAAAAAAAA".into()],
             ..Case::new("a-revoked-clearance", internal.clone())
         },
+        Case {
+            root: official_root(),
+            ..Case::new(
+                "an-official-seal",
+                sealed(&[Seal {
+                    role: "build",
+                    hint: "forgeron-official-test",
+                    signer: official_key(),
+                    ..Seal::default()
+                }]),
+            )
+        },
+        Case {
+            root: official_root(),
+            ..Case::new(
+                "the-forgeron-prefix-without-the-official-seal",
+                internal.clone(),
+            )
+        },
+        Case {
+            root: official_root(),
+            developer_mode: true,
+            ..Case::new("the-forgeron-prefix-unsigned-in-developer-mode", None)
+        },
+        Case {
+            app: PARTNER_APP,
+            permissions: vec!["data.read", "email.send"],
+            clearances: vec![approval(
+                PARTNER_APP,
+                PUBLISHER,
+                &["data.read", "email.send"],
+                "2027-12-01T09:00:00Z",
+                &review_key(),
+            )],
+            ..Case::new("a-partner-approval", partner_seal())
+        },
+        Case {
+            app: PARTNER_APP,
+            permissions: vec!["data.read", "data.delete"],
+            clearances: vec![approval(
+                PARTNER_APP,
+                PUBLISHER,
+                &["data.read"],
+                "2027-12-01T09:00:00Z",
+                &review_key(),
+            )],
+            ..Case::new("a-partner-app-above-its-ceiling", partner_seal())
+        },
+        Case {
+            app: PARTNER_APP,
+            permissions: vec!["data.read"],
+            clearances: vec![approval(
+                PARTNER_APP,
+                PUBLISHER,
+                &["data.read"],
+                "2026-12-10T09:00:00Z",
+                &review_key(),
+            )],
+            ..Case::new("an-expired-partner-approval", partner_seal())
+        },
+        Case {
+            app: PARTNER_APP,
+            permissions: vec!["data.read"],
+            clearances: vec![approval(
+                PARTNER_APP,
+                PUBLISHER,
+                &["data.read"],
+                "2027-12-01T09:00:00Z",
+                &review_key(),
+            )],
+            revoked: vec!["partner-approval:pap_01JFXAAAAAAAAAAAAAAPARTNER".into()],
+            ..Case::new("a-revoked-partner-approval", partner_seal())
+        },
+        Case {
+            app: PARTNER_APP,
+            permissions: vec!["data.read"],
+            clearances: vec![approval(
+                PARTNER_APP,
+                "acct_01JFXAAAAAAAAAAAAAAAAAAAAB",
+                &["data.read"],
+                "2027-12-01T09:00:00Z",
+                &review_key(),
+            )],
+            ..Case::new("a-partner-approval-for-another-publisher", partner_seal())
+        },
+        Case {
+            app: PARTNER_APP,
+            permissions: vec!["data.read"],
+            clearances: vec![approval(
+                PARTNER_APP,
+                PUBLISHER,
+                &["data.read"],
+                "2027-12-01T09:00:00Z",
+                &stranger_key(),
+            )],
+            ..Case::new("a-partner-approval-not-signed-by-review", partner_seal())
+        },
+        Case {
+            app: PARTNER_APP,
+            permissions: vec!["data.read"],
+            clearances: vec![approval(
+                "nordlys.other",
+                PUBLISHER,
+                &["data.read"],
+                "2027-12-01T09:00:00Z",
+                &review_key(),
+            )],
+            ..Case::new("a-partner-approval-for-another-app", partner_seal())
+        },
     ];
     out.sort_by_key(|c| c.name);
     out
@@ -477,6 +644,8 @@ fn run(case: &Value) -> Value {
             "distribution": v.distribution.as_str(),
             "sealedBy": v.sealed_by,
             "expiresAt": v.expires_at,
+            "level": v.level.as_str(),
+            "levelNote": v.level_note,
         } }),
         Err(r) => json!({ "refused": r.code }),
     }
@@ -517,7 +686,7 @@ fn both_runtimes_check_seals_alike() {
     }
     let file: Value = serde_json::from_slice(&std::fs::read(path()).unwrap()).unwrap();
     let cases = file["cases"].as_array().unwrap();
-    assert!(cases.len() >= 25);
+    assert!(cases.len() >= 35);
     for case in cases {
         assert_eq!(run(case), case["expected"], "{}", case["name"]);
     }

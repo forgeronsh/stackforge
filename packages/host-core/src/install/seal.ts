@@ -18,9 +18,13 @@ import {
 } from "@stackforge/contracts/bundle";
 import {
   ClearanceSchema,
+  PartnerApprovalSchema,
   clearanceProblems,
+  isReservedAppId,
+  partnerApprovalProblems,
   preAuthEncoding,
   type Clearance,
+  type TrustLevel,
   type TrustEnvelope,
   type TrustRoot,
 } from "@stackforge/contracts/trust";
@@ -42,6 +46,10 @@ export type Distribution = "internal" | "catalog" | "development" | "unverified"
 
 /** A release whose seals passed. */
 export interface Sealed {
+  /** Official, Partner or Developer (C9). */
+  level: TrustLevel;
+  /** SF6017 or SF6018 when a Partner approval did not apply: shown, never a refusal. */
+  levelNote: "SF6017" | "SF6018" | null;
   distribution: Distribution;
   /** The authorities whose seals were recognized, by id. */
   sealedBy: string[];
@@ -90,9 +98,10 @@ function maySeal(role: string, authority: Authority, organization: string): bool
   if (role === "publisher")
     return (
       authority.role === "identity-ca" ||
+      authority.role === "official" ||
       (authority.role === "organization" && authority.owner === organization)
     );
-  if (role === "build") return authority.role === "release-ca";
+  if (role === "build") return authority.role === "release-ca" || authority.role === "official";
   return role === "review" && authority.role === "review";
 }
 
@@ -138,7 +147,14 @@ function unverified(asks: Asks, policy: SealPolicy): SealCheck {
       "SF6006",
       `An unverified bundle never gets \`${p}\`: no Clearance applies to it.`,
     );
-  return { ok: true, distribution: "unverified", sealedBy: [], expiresAt: null };
+  return {
+    ok: true,
+    level: "developer",
+    levelNote: null,
+    distribution: "unverified",
+    sealedBy: [],
+    expiresAt: null,
+  };
 }
 
 const CLEARANCE_TYPE = "application/vnd.stackforge.clearance+json";
@@ -157,7 +173,7 @@ export async function verifySeals(
   now: string,
 ): Promise<SealCheck> {
   if (policy.revoked.has(`bundle:${digest}`)) return refuse("SF6005", "This bundle was revoked.");
-  if (signature === null) return unverified(asks, policy);
+  if (signature === null) return reservedPrefix(asks, policy, false) ?? unverified(asks, policy);
   let parsed: unknown;
   try {
     parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(signature));
@@ -220,7 +236,7 @@ export async function verifySeals(
         "SF6004",
         "The bundle is sealed by certificate, which this server cannot check yet: seal it with a key of its trust root (`deploy --seal-with`).",
       );
-    return unverified(asks, policy);
+    return reservedPrefix(asks, policy, false) ?? unverified(asks, policy);
   }
   const predicate = release.predicate;
   if (predicate.app.id !== asks.appId || predicate.app.version !== asks.version)
@@ -245,12 +261,88 @@ export async function verifySeals(
     );
   const cleared = await checkClearances(asks, predicate.signedFor, clearances, policy, now, all);
   if (cleared) return cleared;
+  const official = sealedBy.some((id) =>
+    all.some((a) => a.id === id && a.role === "official" && inWindow(a, now)),
+  );
+  const reserved = reservedPrefix(asks, policy, official);
+  if (reserved) return reserved;
+  const { level, levelNote } = official
+    ? { level: "official" as const, levelNote: null }
+    : await partnerLevel(asks, predicate.signer.identity, clearances, policy, now, all);
   return {
     ok: true,
+    level,
+    levelNote,
     distribution: predicate.distribution,
     sealedBy,
     expiresAt: expiresAt === null ? null : new Date(expiresAt).toISOString().replace(".000Z", "Z"),
   };
+}
+
+/**
+ * The `forgeron.` identifiers belong to Official apps (SF6019). The rule applies once the
+ * server's root lists an `official` authority, i.e. on Forgeron's own root: a self-hosted root
+ * has none, and keeps its system apps as before.
+ */
+function reservedPrefix(asks: Asks, policy: SealPolicy, official: boolean): SealCheck | null {
+  if (official || !isReservedAppId(asks.appId)) return null;
+  if (!policy.root.authorities.some((a) => a.role === "official")) return null;
+  return refuse(
+    "SF6019",
+    `\`${asks.appId}\` is in the forgeron. namespace, which only Official apps use.`,
+  );
+}
+
+const PARTNER_TYPE = "application/vnd.stackforge.partner-approval+json";
+
+/**
+ * Partner when a valid approval, signed by a review authority, names this app and its publisher
+ * (the release's signer) and covers every permission the app asks for. An approval that does not
+ * apply never blocks: the release stays Developer, with SF6017 or SF6018.
+ */
+async function partnerLevel(
+  asks: Asks,
+  publisher: string,
+  envelopes: readonly TrustEnvelope[],
+  policy: SealPolicy,
+  now: string,
+  all: Authority[],
+): Promise<{ level: TrustLevel; levelNote: "SF6017" | "SF6018" | null }> {
+  let levelNote: "SF6017" | "SF6018" | null = null;
+  for (const envelope of envelopes) {
+    if (envelope.payloadType !== PARTNER_TYPE) continue;
+    const payload = base64(envelope.payload);
+    if (!payload) continue;
+    let approval;
+    try {
+      approval = PartnerApprovalSchema.parse(JSON.parse(new TextDecoder().decode(payload)));
+    } catch {
+      continue;
+    }
+    if (approval.app !== asks.appId) continue;
+    const message = preAuthEncoding(PARTNER_TYPE, payload);
+    let signed = false;
+    for (const s of envelope.signatures) {
+      const a = all.find((x) => x.id === s.keyid);
+      if (
+        a &&
+        a.role === "review" &&
+        inWindow(a, now) &&
+        (await verifyEd25519(a.spki, message, s.sig))
+      )
+        signed = true;
+    }
+    const problems = signed
+      ? partnerApprovalProblems(
+          approval,
+          { app: asks.appId, publisher, permissions: asks.permissions },
+          { now, revoked: policy.revoked },
+        )
+      : ["approval_unsigned"];
+    if (problems.length === 0) return { level: "partner", levelNote: null };
+    levelNote = problems.every((p) => p === "approval_above_ceiling") ? "SF6018" : "SF6017";
+  }
+  return { level: "developer", levelNote };
 }
 
 /** Every `system.*` or `feature.*` permission needs a Clearance signed by a review authority. */

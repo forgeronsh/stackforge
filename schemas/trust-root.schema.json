@@ -76,7 +76,8 @@
             "review",
             "revocation",
             "runtime",
-            "timestamp"
+            "timestamp",
+            "official"
           ]
         },
         "key": {

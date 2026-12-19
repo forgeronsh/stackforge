@@ -1389,6 +1389,8 @@ pub enum TrustEnvelopePayloadType {
     ApplicationVndStackforgeCountersignJson,
     #[serde(rename = "application/vnd.stackforge.clearance+json")]
     ApplicationVndStackforgeClearanceJson,
+    #[serde(rename = "application/vnd.stackforge.partner-approval+json")]
+    ApplicationVndStackforgePartnerApprovalJson,
     #[serde(rename = "application/vnd.stackforge.revocations+json")]
     ApplicationVndStackforgeRevocationsJson,
     #[serde(rename = "application/vnd.stackforge.runtime-release+json")]
@@ -1423,6 +1425,9 @@ impl ::std::fmt::Display for TrustEnvelopePayloadType {
             Self::ApplicationVndStackforgeClearanceJson => {
                 f.write_str("application/vnd.stackforge.clearance+json")
             }
+            Self::ApplicationVndStackforgePartnerApprovalJson => {
+                f.write_str("application/vnd.stackforge.partner-approval+json")
+            }
             Self::ApplicationVndStackforgeRevocationsJson => {
                 f.write_str("application/vnd.stackforge.revocations+json")
             }
@@ -1450,6 +1455,9 @@ impl ::std::str::FromStr for TrustEnvelopePayloadType {
             }
             "application/vnd.stackforge.clearance+json" => {
                 Ok(Self::ApplicationVndStackforgeClearanceJson)
+            }
+            "application/vnd.stackforge.partner-approval+json" => {
+                Ok(Self::ApplicationVndStackforgePartnerApprovalJson)
             }
             "application/vnd.stackforge.revocations+json" => {
                 Ok(Self::ApplicationVndStackforgeRevocationsJson)
