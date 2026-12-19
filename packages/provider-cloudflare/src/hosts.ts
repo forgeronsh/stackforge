@@ -31,6 +31,7 @@ import {
   type ListedPerson,
 } from "@stackforge/host-core";
 
+import type { AdminReply } from "./admin.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
 import { durableSql } from "./sql.ts";
 
@@ -48,6 +49,8 @@ interface DirectoryHost extends DurableObject {
     people: Record<string, ListedPerson>;
     teams: Record<string, { name: string }>;
   }>;
+  /** An Administration op for a person, asked by the host of the app `caller`. */
+  admin(op: string, args: unknown, by: string, caller: string): Promise<AdminReply>;
 }
 
 /** How long an App Host keeps the directory it read, in milliseconds. */
@@ -538,6 +541,13 @@ export class AppHostObject extends DurableObject<HostBindings> {
       : { kind: "job", id: actor.name };
   }
 
+  /** The Organization this host belongs to, when an Org Host serves it. */
+  #orgOf(config: AppHostConfig): string | null {
+    const org = config.name?.split("/")[0];
+    if (this.env.SF_ORG_HOST === undefined || org === undefined || org === "") return null;
+    return Object.keys(config.people ?? {}).length > 0 ? null : org;
+  }
+
   /**
    * Reads the directory from the Org Host when this host's own is older than a few seconds: the
    * host reads it synchronously, so it is fetched before each call. A host with a directory
@@ -656,6 +666,21 @@ export class AppHostObject extends DurableObject<HostBindings> {
       person: () => undefined,
       directory: () =>
         this.#directory ?? { people: config.people ?? {}, teams: config.teams ?? {} },
+      // The Organization's Administration ops, answered by its Org Host (absent: no Organization).
+      ...(this.#orgOf(config) === null
+        ? {}
+        : {
+            admin: async (op: string, args: unknown, by: string) => {
+              const org = this.#orgOf(config);
+              const ns = this.env.SF_ORG_HOST;
+              if (org === null || ns === undefined) return {};
+              const reply = (await ns
+                .get(ns.idFromName(org))
+                .admin(op, args, by, config.setup.app.id)) as AdminReply;
+              if (!reply.ok) throw new Failure(hostError(reply.kind, reply.message));
+              return reply.value;
+            },
+          }),
       // Until the mail provider is wired (P2-18), the cloud host keeps mail as development does.
       sender: (appId, fromName) => ({ email: `${appId}@apps.localhost`, name: fromName ?? appId }),
       mailStatus: "captured",

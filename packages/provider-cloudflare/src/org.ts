@@ -8,6 +8,7 @@
  * (C10): this object only starts the session once it is proven.
  */
 import { DurableObject } from "cloudflare:workers";
+import type { AuditEvent } from "@stackforge/contracts/host-api";
 import type { TrustRoot } from "@stackforge/contracts/trust";
 import {
   InstallError,
@@ -31,6 +32,7 @@ import {
   sealBackup,
   type BackupStore,
 } from "./backup.ts";
+import { adminOp, type AdminReply } from "./admin.ts";
 import { NAME } from "./address.ts";
 import {
   OAuthStore,
@@ -489,6 +491,11 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return platformPermissionsOf(this.#teams(person).flatMap((t) => this.#teamPermissions(t)));
   }
 
+  /** What a team gives in platform permissions, in catalog order. */
+  teamPlatformPermissions(team: string): string[] {
+    return platformPermissionsOf(this.#teamPermissions(team));
+  }
+
   /**
    * Gives a team platform permissions, as `by`, who must hold every permission given or taken
    * away (no escalation). The admin team cannot be changed. What is stored is the fewest grants
@@ -568,6 +575,27 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       email: String(r[1]),
       teams: JSON.parse(String(r[2])) as string[],
       expires: Number(r[3]),
+    }));
+  }
+
+  /** The invitations still waiting, with who invited: what Administration lists. */
+  waitingInvitations(): {
+    id: string;
+    email: string;
+    teams: string[];
+    invitedBy: string | null;
+    expires: number;
+  }[] {
+    return this.#rows(
+      `SELECT id, email, teams, invited_by, expires FROM invitation
+       WHERE accepted IS NULL AND revoked = 0 AND expires > ? ORDER BY created DESC`,
+      nowSeconds(),
+    ).map((r) => ({
+      id: String(r[0]),
+      email: String(r[1]),
+      teams: JSON.parse(String(r[2])) as string[],
+      invitedBy: r[3] === null ? null : String(r[3]),
+      expires: Number(r[4]),
     }));
   }
 
@@ -993,6 +1021,13 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     ))
       grants[String(subject) as Subject] = JSON.parse(String(grant)) as Grant;
     return { access: AppAccess.fromManifest(JSON.parse(String(row[0]))), grants };
+  }
+
+  /** What an app declares to grant from (its manifest's `access`) and who has what. */
+  appAccess(app: string): { access: unknown; grants: Grants } | null {
+    const row = this.#rows("SELECT access FROM sf_app WHERE app = ?", app)[0];
+    const found = this.#app(app);
+    return row && found ? { access: JSON.parse(String(row[0])), grants: found.grants } : null;
   }
 
   /** Whether a person may use what requires `level` in an app, and why. */
@@ -1631,6 +1666,68 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     const store = this.codeStore();
     const map = new Map(Object.entries(files));
     if (store !== null && (await parseRelease(map)).ok) await keepAssets(store, map);
+  }
+
+  /**
+   * An Administration op (`admin.*`) for the person `by`, asked by the host of the app `caller`:
+   * their platform permissions decide, then the Organization acts (see admin.ts).
+   */
+  admin(op: string, args: unknown, by: string, caller: string): Promise<AdminReply> {
+    return adminOp(
+      {
+        platformPermissions: (p) => this.platformPermissions(p),
+        teamPlatformPermissions: (t) => this.teamPlatformPermissions(t),
+        people: () => this.people(),
+        person: (id) => this.person(id),
+        teams: () => this.teams(),
+        putTeam: (id, name) => this.putTeam(id, name),
+        addToTeam: (p, t) => this.addToTeam(p, t),
+        removeFromTeam: (p, t) => this.removeFromTeam(p, t),
+        setActive: (p, a) => this.setActive(p, a),
+        invite: (e, t, by) => this.invite(e, t, by),
+        waitingInvitations: () => this.waitingInvitations(),
+        memberByEmail: (e) => this.memberByEmail(e),
+        apps: () => this.apps(),
+        appAccess: (a) => this.appAccess(a),
+        setGrant: (a, s, g) => this.setGrant(a, s, g),
+        installState: (a) => this.installState(a),
+        installHistory: (a) => this.installHistory(a),
+        approveInstall: (a, b) => this.approveInstall(a, b),
+        declineInstall: (a, b) => this.declineInstall(a, b),
+        rollbackInstall: (a, t, r) => this.rollbackInstall(a, t, r),
+        sendInvitation: (invitation) => this.mailInvitation(this.#handle(), invitation),
+        auditOfApps: () => this.#auditOfApps(),
+      },
+      op,
+      args,
+      by,
+      caller,
+    );
+  }
+
+  /**
+   * Mails an invitation's link. The platform worker overrides it with the mail it sends; here no
+   * mail goes out.
+   */
+  protected async mailInvitation(
+    _handle: string,
+    _invitation: { email: string; token: string; by: string; teams: string[] },
+  ): Promise<void> {}
+
+  /** The handle of the Organization, or an empty one before it is set up. */
+  #handle(): string {
+    const row = this.#rows("SELECT v FROM sf_org_config WHERE k = 'organization'")[0];
+    return row ? (JSON.parse(String(row[0])) as OrganizationConfig).handle : "";
+  }
+
+  /** The audit of every app's host, as Administration searches it. */
+  async #auditOfApps(): Promise<AuditEvent[]> {
+    const org = this.#handle();
+    if (org === "") return [];
+    const lists = await Promise.all(
+      this.#hostedApps().map((app) => this.#appHost(org, app).audit()),
+    );
+    return lists.flat();
   }
 
   /** An admin approves the version of `app` waiting for more access. */

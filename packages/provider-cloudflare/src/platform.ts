@@ -14,6 +14,7 @@ import { ControlObject, type ControlBindings } from "./control.ts";
 import type { BuildObject } from "./builds.ts";
 import { DeployObject, r2BlobStore, type DeployOrgHost } from "./deploys.ts";
 import { storeAssets } from "./assets.ts";
+import { orgOrigin } from "./address.ts";
 import { frontDoor, type Door } from "./door.ts";
 import {
   AppHostObject as BaseAppHost,
@@ -88,6 +89,20 @@ export class AppHostObject extends BaseAppHost {
 export class OrgHostObject extends BaseOrgHost {
   protected override backupStore(): BackupStore | null {
     return bucket((this.env as PlatformBindings).SF_BACKUP_BUCKET);
+  }
+
+  protected override async mailInvitation(
+    handle: string,
+    invitation: { email: string; token: string; by: string; teams: string[] },
+  ): Promise<void> {
+    const env = this.env as PlatformBindings;
+    const by = this.person(invitation.by);
+    const who = by?.name ?? by?.email ?? "An administrator";
+    await sendMail(env, handle, {
+      to: invitation.email,
+      subject: `You are invited to ${handle}`,
+      text: `${who} invited you to ${handle} on Forgeron Cloud${invitation.teams.includes("admin") ? ", as an admin" : ""}.\n\nJoin within 7 days: ${orgOrigin(handle, env.SF_DOMAIN)}/invite?token=${invitation.token}\n`,
+    });
   }
 
   protected override codeStore(): BackupStore | null {

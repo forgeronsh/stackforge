@@ -1,0 +1,362 @@
+/**
+ * The server side of the Administration ops (`admin.*`, P2-14) on Forgeron Cloud: the Org Host
+ * answers them for the person of the ticket, as the Local Runtime's sf-serve does and the
+ * in-memory Organization of @stackforge/testing does. The App Host of Administration checked the
+ * system permission, the integrity and the person; here that person's own platform permissions
+ * decide, then the Org Host acts.
+ *
+ * An app is named by its address (`tasks` for `tasks-moreau.<domain>`), as the local server names
+ * it by its label.
+ */
+import type { AuditEvent } from "@stackforge/contracts/host-api";
+import {
+  AppAccess,
+  adminOpPermission,
+  missingToGrant,
+  parseSubject,
+  type Grant,
+  type Grants,
+} from "@stackforge/host-core";
+import type { HistoryEntry, InstallState, Release } from "@stackforge/host-core/install";
+
+/** A person of the directory, as the Org Host lists them. */
+interface PersonRow {
+  id: string;
+  kind: "member" | "guest";
+  email: string;
+  name: string | null;
+  disabled: boolean;
+  teams: string[];
+}
+
+/** How an install step ended, as far as Administration reads it. */
+type InstallResult =
+  | { ok: true; version?: string }
+  | { ok: false; code: string; message: string; details?: string[] };
+
+/** What an Administration op answers: a value, or a refusal the host turns into an error. */
+export type AdminReply =
+  | { ok: true; value: unknown }
+  | {
+      ok: false;
+      kind: "permission_denied" | "precondition_failed" | "unknown_op";
+      message: string;
+    };
+
+/** What the ops need of an Organization. */
+export interface AdminOrg {
+  platformPermissions(person: string): string[];
+  teamPlatformPermissions(team: string): string[];
+  people(): PersonRow[];
+  person(id: string): PersonRow | null;
+  teams(): { id: string; name: string; builtIn: boolean }[];
+  putTeam(id: string, name: string): void;
+  addToTeam(person: string, team: string): void;
+  removeFromTeam(person: string, team: string): void;
+  setActive(person: string, active: boolean): void;
+  invite(
+    email: string,
+    teams: string[],
+    invitedBy: string | null,
+  ): { id: string; token: string; email: string; expires: number };
+  waitingInvitations(): {
+    id: string;
+    email: string;
+    teams: string[];
+    invitedBy: string | null;
+    expires: number;
+  }[];
+  memberByEmail(email: string): { id: string } | null;
+  apps(): { app: string; slug: string; version: string | null; pending: boolean }[];
+  appAccess(app: string): { access: unknown; grants: Grants } | null;
+  setGrant(app: string, subject: string, grant: Grant | null): void;
+  installState(app: string): InstallState | null;
+  installHistory(app: string): HistoryEntry[];
+  approveInstall(app: string, by: string): Promise<InstallResult>;
+  declineInstall(app: string, by: string): Promise<InstallResult>;
+  rollbackInstall(
+    app: string,
+    to: string,
+    restore: "code-only" | "before-migration",
+  ): Promise<InstallResult>;
+  /** Mails the link of an invitation to the invited address. */
+  sendInvitation(invitation: {
+    email: string;
+    token: string;
+    by: string;
+    teams: string[];
+  }): Promise<void>;
+  /** The audit of every app of the Organization, in no order. */
+  auditOfApps(): Promise<AuditEvent[]>;
+}
+
+const refuse = (message: string): AdminReply => ({
+  ok: false,
+  kind: "precondition_failed",
+  message,
+});
+
+const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
+
+/** The message of an error the Org Host threw with a `code: sentence` message. */
+const sentence = (error: unknown): string => {
+  const text = error instanceof Error ? error.message : String(error);
+  const at = text.indexOf(": ");
+  const body = at > 0 && at < 24 ? text.slice(at + 2) : text;
+  return body.charAt(0).toUpperCase() + body.slice(1);
+};
+
+const version = (release: Release, live: boolean) => ({
+  version: release.version,
+  digest: release.digest,
+  received_at: release.receivedAt,
+  live_since: live ? (release.liveSince ?? release.receivedAt) : null,
+  sealed_by: release.sealedBy,
+  distribution: release.distribution,
+});
+
+type Permissions = Record<string, { level?: string; why?: string; targets?: string[] }>;
+
+/** What each permission of `next` is, against `live`: new, widened (more targets) or the same. */
+function permissionChanges(live: Permissions = {}, next: Permissions = {}) {
+  return Object.entries(next)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([permission, p]) => {
+      const before = live[permission];
+      const widened =
+        before !== undefined && (p.targets ?? []).some((t) => !(before.targets ?? []).includes(t));
+      return {
+        permission,
+        level: p.level ?? null,
+        why: p.why ?? null,
+        change: before === undefined ? "new" : widened ? "widened" : "same",
+      } as const;
+    });
+}
+
+/**
+ * Answers one op as `by`, who must hold its platform permission. `caller` is the app whose host
+ * asks: an app cannot switch its own version from its own call.
+ */
+export async function adminOp(
+  org: AdminOrg,
+  op: string,
+  input: unknown,
+  by: string,
+  caller: string,
+): Promise<AdminReply> {
+  const needed = adminOpPermission(op);
+  if (needed === undefined)
+    return { ok: false, kind: "unknown_op", message: "Not an Administration op." };
+  if (!org.platformPermissions(by).includes(needed)) {
+    return {
+      ok: false,
+      kind: "permission_denied",
+      message: `You need the permission \`${needed}\` for this.`,
+    };
+  }
+  const args = (input ?? {}) as Record<string, any>;
+  try {
+    return await run(org, op, args, by, caller);
+  } catch (error) {
+    return refuse(sentence(error));
+  }
+}
+
+const ok = (value: unknown): AdminReply => ({ ok: true, value });
+
+/** A person may give a team only what they hold themselves (no escalation). */
+const escalation = (org: AdminOrg, by: string, teams: string[]): string | null => {
+  const held = org.platformPermissions(by);
+  const missing = missingToGrant(
+    held,
+    teams.flatMap((team) => org.teamPlatformPermissions(team)),
+  );
+  return missing.length > 0
+    ? `You cannot give what you do not hold yourself: ${missing.join(", ")}.`
+    : null;
+};
+
+/** The installed app at an address, as the row the Org Host keeps. */
+function find(org: AdminOrg, slug: unknown) {
+  const row = org.apps().find((a) => a.slug === slug);
+  return row ?? null;
+}
+
+async function run(
+  org: AdminOrg,
+  op: string,
+  args: Record<string, any>,
+  by: string,
+  caller: string,
+): Promise<AdminReply> {
+  switch (op) {
+    case "admin.members.list":
+      return ok({
+        people: org.people().map((p) => ({
+          id: p.id,
+          email: p.email,
+          name: p.name,
+          kind: p.kind,
+          teams: p.teams,
+          disabled: p.disabled,
+        })),
+        invitations: org.waitingInvitations().map((i) => ({
+          id: i.id,
+          email: i.email,
+          teams: i.teams,
+          invited_by: i.invitedBy,
+          expires_at: iso(i.expires),
+        })),
+      });
+    case "admin.members.invite": {
+      const email = String(args.email).trim().toLowerCase();
+      if (!/^[^\s@]{1,64}@[^\s@]{1,255}$/.test(email))
+        return refuse(`\`${email}\` is not a mail address.`);
+      if (org.memberByEmail(email) !== null) return refuse(`${email} is already a person here.`);
+      const teams = args.teams as string[];
+      const blocked = escalation(org, by, teams);
+      if (blocked !== null) return { ok: false, kind: "permission_denied", message: blocked };
+      const invited = org.invite(email, teams, by);
+      await org.sendInvitation({ email: invited.email, token: invited.token, by, teams });
+      return ok({
+        invitation: {
+          id: invited.id,
+          email: invited.email,
+          teams,
+          invited_by: by,
+          expires_at: iso(invited.expires),
+        },
+      });
+    }
+    case "admin.members.set_disabled": {
+      if (org.person(args.person) === null) return refuse(`No person ${args.person}.`);
+      if (args.person === by && args.disabled === true)
+        return refuse("You cannot turn yourself off.");
+      org.setActive(args.person, args.disabled !== true);
+      return ok({});
+    }
+    case "admin.teams.list": {
+      const people = org.people();
+      return ok({
+        teams: org.teams().map((t) => ({
+          id: t.id,
+          name: t.name,
+          people: people.filter((p) => p.teams.includes(t.id)).map((p) => p.id),
+        })),
+      });
+    }
+    case "admin.teams.put": {
+      if (org.teams().find((t) => t.id === args.id)?.builtIn === true)
+        return refuse(`The team \`${args.id}\` is built in: it cannot be renamed.`);
+      org.putTeam(args.id, args.name);
+      return ok({});
+    }
+    case "admin.teams.set_member": {
+      if (org.person(args.person) === null) return refuse(`No person ${args.person}.`);
+      if (args.member === true) {
+        const blocked = escalation(org, by, [args.team]);
+        if (blocked !== null) return { ok: false, kind: "permission_denied", message: blocked };
+        org.addToTeam(args.person, args.team);
+      } else {
+        org.removeFromTeam(args.person, args.team);
+      }
+      return ok({});
+    }
+    case "admin.apps.list":
+      return ok({
+        apps: org.apps().map((row) => {
+          const found = org.appAccess(row.app);
+          const access = AppAccess.fromManifest(found?.access);
+          const declared = (
+            (found?.access ?? {}) as { profiles?: Record<string, { label?: string }> }
+          ).profiles;
+          const state = org.installState(row.app);
+          const grants = found?.grants ?? {};
+          return {
+            id: row.slug,
+            app_id: row.app,
+            name: state?.current?.about?.name ?? row.app,
+            version: row.version ?? "0.0.0",
+            levels: access.allLevels(),
+            profiles: access.profiles.map(([name, p]) => ({
+              name,
+              label: declared?.[name]?.label ?? name,
+              levels: p.grants,
+              default: p.default,
+            })),
+            access: Object.entries(grants).map(([subject, grant]) => ({ subject, grant })),
+            installed: true,
+            waiting: row.pending,
+          };
+        }),
+      });
+    case "admin.apps.set_access": {
+      const row = find(org, args.app);
+      if (row === null) return refuse(`No app ${args.app} here.`);
+      if (parseSubject(args.subject) === null)
+        return refuse(`\`${args.subject}\` is not a subject.`);
+      const grant = args.grant as Grant;
+      const found = org.appAccess(row.app);
+      if (
+        grant.kind === "profile" &&
+        !AppAccess.fromManifest(found?.access).profiles.some(([name]) => name === grant.profile)
+      )
+        return refuse(`${args.app} has no role \`${grant.profile}\`.`);
+      org.setGrant(row.app, args.subject, grant.kind === "none" ? null : grant);
+      return ok({});
+    }
+    case "admin.apps.versions": {
+      const row = find(org, args.app);
+      if (row === null) return refuse(`No app ${args.app} here.`);
+      const state = org.installState(row.app);
+      if (state === null) return refuse(`${args.app} is not installed from sealed bundles.`);
+      return ok({
+        live: state.current ? version(state.current, true) : null,
+        kept: state.kept.map((r) => version(r, false)),
+        waiting: state.pending
+          ? {
+              version: version(state.pending.release, false),
+              added: state.pending.added,
+              permissions: permissionChanges(
+                state.current?.permissions as Permissions | undefined,
+                state.pending.release.permissions as Permissions,
+              ),
+            }
+          : null,
+        history: org.installHistory(row.app),
+      });
+    }
+    case "admin.apps.approve":
+    case "admin.apps.decline":
+    case "admin.apps.rollback": {
+      const row = find(org, args.app);
+      if (row === null) return refuse(`No app ${args.app} here.`);
+      if (row.app === caller)
+        return refuse("An app cannot switch its own version: it updates itself.");
+      const result =
+        op === "admin.apps.approve"
+          ? await org.approveInstall(row.app, by)
+          : op === "admin.apps.decline"
+            ? await org.declineInstall(row.app, by)
+            : await org.rollbackInstall(row.app, args.to, args.restore);
+      if (!result.ok) return refuse(`${result.code} ${result.message}`);
+      if (op === "admin.apps.decline") return ok({});
+      return ok({ version: result.version ?? org.installState(row.app)?.current?.version ?? "" });
+    }
+    case "admin.audit.search": {
+      const row = args.app === undefined ? null : find(org, args.app);
+      if (args.app !== undefined && row === null) return refuse(`No app ${args.app} here.`);
+      const matching = (await org.auditOfApps())
+        .filter((e) => row === null || e.app_id === row.app)
+        .filter((e) => args.person === undefined || e.actor.id === args.person)
+        .filter((e) => args.decision === undefined || e.decision === args.decision)
+        .filter((e) => args.before === undefined || e.at < args.before)
+        .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : b.seq - a.seq));
+      const limit = (args.limit as number | undefined) ?? 100;
+      return ok({ events: matching.slice(0, limit), more: matching.length > limit });
+    }
+    default:
+      return { ok: false, kind: "unknown_op", message: "Not an Administration op." };
+  }
+}
