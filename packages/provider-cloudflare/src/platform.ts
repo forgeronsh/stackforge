@@ -13,6 +13,7 @@ import { appCode, codeMode, type CodeBindings } from "./code.ts";
 import { ControlObject, type ControlBindings } from "./control.ts";
 import type { BuildObject } from "./builds.ts";
 import { DeployObject, r2BlobStore, type DeployOrgHost } from "./deploys.ts";
+import { storeAssets } from "./assets.ts";
 import { frontDoor, type Door } from "./door.ts";
 import {
   AppHostObject as BaseAppHost,
@@ -138,6 +139,7 @@ export function platformDoor(
     code: (_org, _app, digest) =>
       digest === null ? NOTHING_LIVE : appCode(env, codeStore, digest),
     capability: (props) => ctx.exports.HostCapability({ props }),
+    ...(codeStore === null ? {} : { assets: storeAssets(codeStore) }),
     mail: (org, message) => sendMail(env, org, message),
     ...(env.SF_OPERATOR_TOKEN === undefined ? {} : { operatorToken: env.SF_OPERATOR_TOKEN }),
     ...deploysOf(env),

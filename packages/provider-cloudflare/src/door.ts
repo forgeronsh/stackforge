@@ -7,6 +7,7 @@
  * cookie. The app never sees a cookie of the platform, nor a header it did not get from here.
  */
 import { addressOf, orgOrigin } from "./address.ts";
+import { serveAsset, type AssetReader } from "./assets.ts";
 import { dispatch } from "./dispatch.ts";
 import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
 import { APP_COOKIE, cookie, json, redirect, safeReturn, sameOrigin } from "./http.ts";
@@ -23,6 +24,8 @@ export interface Door extends SignInDoor, Partial<Omit<AccountDoor, "mail" | "or
   /** The code of an installed app: the bundle `digest` names, `null` before any install. */
   code(org: string, app: string, digest: string | null): AppCode | Promise<AppCode>;
   capability(props: CapabilityProps): unknown;
+  /** The pages and public files of installed versions, where they are kept. */
+  assets?: AssetReader;
 }
 
 /** The request's cookies, without the platform's own. */
@@ -105,6 +108,10 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
           "x-stackforge-sign-in": there.toString(),
         });
   }
+
+  // Its pages and public files, by the rules of the Local Runtime's front.
+  const served = await serveAsset(request, url, installed.digest, door.assets);
+  if (served !== null) return served;
 
   const hostName = `${address.org}/${installed.app}`;
   return dispatch({

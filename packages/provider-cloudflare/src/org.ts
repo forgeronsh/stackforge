@@ -32,6 +32,7 @@ import {
   type BackupStore,
 } from "./backup.ts";
 import { NAME } from "./address.ts";
+import { hasAssets, keepAssets } from "./assets.ts";
 import { keepCode } from "./code.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
 import type { AppData, AppHostObject, HostBindings, RestorePoint } from "./hosts.ts";
@@ -1287,8 +1288,24 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     // Its code is kept by digest before the version can serve: files that match their
     // bundle.json only, so a digest always names its own code (the seals are the installer's).
     const store = this.codeStore();
-    if (store !== null && (await parseRelease(map)).ok) await keepCode(store, map);
+    if (store !== null && (await parseRelease(map)).ok) {
+      await keepCode(store, map);
+      await keepAssets(store, map);
+    }
     return this.#installing(app, (installer, now) => installer.receive(map, update, policy(), now));
+  }
+
+  /** Whether the pages and files of `digest` are kept (always, where no code is kept here). */
+  async assetsKept(digest: string): Promise<boolean> {
+    const store = this.codeStore();
+    return store === null || (await hasAssets(store, digest));
+  }
+
+  /** Keeps the pages and files of a version installed before they were kept. */
+  async keepAssetsOf(files: Record<string, Uint8Array<ArrayBuffer>>): Promise<void> {
+    const store = this.codeStore();
+    const map = new Map(Object.entries(files));
+    if (store !== null && (await parseRelease(map)).ok) await keepAssets(store, map);
   }
 
   /** An admin approves the version of `app` waiting for more access. */

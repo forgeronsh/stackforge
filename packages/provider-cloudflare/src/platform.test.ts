@@ -80,6 +80,7 @@ const at = (url: string, init: RequestInit & { cookie?: string; via?: string } =
     ...init,
     redirect: "manual",
     headers: {
+      ...(init.headers as Record<string, string> | undefined),
       "x-test-url": url,
       ...(init.cookie === undefined ? {} : { cookie: init.cookie }),
       ...(init.via === undefined ? {} : { "x-test-mode": init.via }),
@@ -95,6 +96,11 @@ async function installed(handle: string): Promise<string> {
     version: "1.0.0",
     migrations: [["20261218000000_init.sql", 'CREATE TABLE "seen" ("id" TEXT PRIMARY KEY);']],
     worker: CACHE_APP,
+    assets: {
+      "index.html": '<!doctype html><script src="/_sf/pages/app-1.js"></script>',
+      "_sf/pages/app-1.js": "console.log('cache')",
+      "logo.svg": "<svg></svg>",
+    },
   });
   const reply = await worker.fetch(`/__test/install?org=${handle}`, {
     method: "POST",
@@ -138,14 +144,43 @@ describe("the platform worker", () => {
   });
 
   it("serves an installed app through the Worker Loader", async () => {
-    const reply = await at("https://cache-acme.forgeron.test/", { cookie: acme.cookie });
+    const reply = await at("https://cache-acme.forgeron.test/state", { cookie: acme.cookie });
     expect(reply.status).toBe(200);
     expect(await reply.json()).toMatchObject({ internet: "refused" });
   });
 
+  it("serves the app's pages and public files by the Local Runtime's rules", async () => {
+    const page = { cookie: acme.cookie, headers: { accept: "text/html" } };
+    const home = await at("https://cache-acme.forgeron.test/", page);
+    expect(home.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(await home.text()).toContain("/_sf/pages/app-1.js");
+    // A page of the app's router is a navigation: index.html too.
+    const deep = await at("https://cache-acme.forgeron.test/issues/42", page);
+    expect(await deep.text()).toContain("<!doctype html>");
+    const script = await at("https://cache-acme.forgeron.test/_sf/pages/app-1.js", page);
+    expect(script.headers.get("cache-control")).toContain("immutable");
+    const logo = await at("https://cache-acme.forgeron.test/logo.svg", { cookie: acme.cookie });
+    const etag = logo.headers.get("etag") ?? "";
+    expect(logo.headers.get("cache-control")).toBe("no-cache");
+    const again = await worker.fetch("/", {
+      redirect: "manual",
+      headers: {
+        "x-test-url": "https://cache-acme.forgeron.test/logo.svg",
+        cookie: acme.cookie,
+        "if-none-match": etag,
+      },
+    });
+    expect(again.status).toBe(304);
+    // Not a file, not a page: the app answers.
+    const api = await at("https://cache-acme.forgeron.test/put", { cookie: acme.cookie });
+    expect(await api.json()).toEqual({ put: true });
+    // Signed out, no file is served.
+    expect((await at("https://cache-acme.forgeron.test/logo.svg")).status).toBe(401);
+  });
+
   it("serves the same app from the namespace's script of its digest", async () => {
     await worker.fetch("/__test/scripts");
-    const reply = await at("https://cache-beta.forgeron.test/", {
+    const reply = await at("https://cache-beta.forgeron.test/state", {
       cookie: beta.cookie,
       via: "namespace",
     });
@@ -161,7 +196,7 @@ describe("the platform worker", () => {
       ["acme", acme.cookie],
       ["beta", beta.cookie],
     ] as const) {
-      const read = await at(`https://cache-${handle}.forgeron.test/`, { cookie });
+      const read = await at(`https://cache-${handle}.forgeron.test/state`, { cookie });
       // Nor can the app put the Cache API back: the platform's is fixed before its first line.
       expect(await read.json()).toEqual({
         default: null,
