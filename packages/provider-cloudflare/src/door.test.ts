@@ -587,3 +587,131 @@ describe("the directory of an Organization, as sf-members keeps it", () => {
     expect(reply.status).toBe(500);
   });
 });
+
+describe("the Administration ops of an Organization", () => {
+  const admin = (op: string, args: unknown, by: string) =>
+    org("admin", op, args, by, "forgeron.admin");
+
+  it("answers the ops for the person's own rights, and acts on the directory", async () => {
+    const root = (await org("addPerson", { name: "Ruth", email: "ruth@admin.test" })) as string;
+    await org("addToTeam", root, "admin");
+    const plain = (await org("addPerson", { name: "Paul", email: "paul@admin.test" })) as string;
+    // Someone without the permission is refused, and nothing changes.
+    expect(await admin("admin.members.list", {}, plain)).toMatchObject({
+      ok: false,
+      kind: "permission_denied",
+    });
+    // An admin lists the people, and invites an address into a team.
+    const listed = (await admin("admin.members.list", {}, root)) as {
+      ok: true;
+      value: { people: { id: string; email: string }[] };
+    };
+    expect(listed.value.people.map((p) => p.email)).toEqual(
+      expect.arrayContaining(["ruth@admin.test", "paul@admin.test"]),
+    );
+    await admin("admin.teams.put", { id: "ops", name: "Operations" }, root);
+    const invited = (await admin(
+      "admin.members.invite",
+      { email: "Ida@Admin.test", teams: ["ops"] },
+      root,
+    )) as { ok: true; value: { invitation: { email: string; invited_by: string } } };
+    expect(invited.value.invitation).toMatchObject({ email: "ida@admin.test", invited_by: root });
+    expect(
+      await admin("admin.members.invite", { email: "ida@admin.test", teams: [] }, root),
+    ).toMatchObject({ ok: true });
+    expect(
+      await admin("admin.members.invite", { email: "ruth@admin.test", teams: [] }, root),
+    ).toMatchObject({ ok: false, kind: "precondition_failed" });
+    // Teams: a person goes in and out; people cannot turn themselves off.
+    await admin("admin.teams.set_member", { team: "ops", person: plain, member: true }, root);
+    const teams = (await admin("admin.teams.list", {}, root)) as {
+      value: { teams: { id: string; people: string[] }[] };
+    };
+    expect(teams.value.teams.find((t) => t.id === "ops")?.people).toEqual([plain]);
+    expect(
+      await admin("admin.members.set_disabled", { person: root, disabled: true }, root),
+    ).toMatchObject({ ok: false, kind: "precondition_failed" });
+    expect(
+      await admin("admin.members.set_disabled", { person: plain, disabled: true }, root),
+    ).toEqual({
+      ok: true,
+      value: {},
+    });
+    expect(await org("person", plain)).toMatchObject({ disabled: true });
+  });
+
+  it("lists the apps with their roles, sets who gets what, and searches the audit", async () => {
+    const root = (await org("addPerson", { name: "Rex", email: "rex@admin.test" })) as string;
+    await org("addToTeam", root, "admin");
+    await org("installApp", "local.hello", {
+      profiles: { reader: { grants: ["read"], default: true } },
+    });
+    const apps = (await admin("admin.apps.list", {}, root)) as {
+      value: { apps: { id: string; profiles: { name: string }[] }[] };
+    };
+    const hello = apps.value.apps.find((a) => a.id === "hello");
+    expect(hello?.profiles.map((p) => p.name)).toEqual(["reader"]);
+    expect(
+      await admin(
+        "admin.apps.set_access",
+        { app: "hello", subject: "team:admin", grant: { kind: "profile", profile: "none-such" } },
+        root,
+      ),
+    ).toMatchObject({ ok: false, kind: "precondition_failed" });
+    expect(
+      await admin(
+        "admin.apps.set_access",
+        { app: "hello", subject: "team:admin", grant: { kind: "all" } },
+        root,
+      ),
+    ).toEqual({ ok: true, value: {} });
+    expect(await admin("admin.audit.search", { limit: 10 }, root)).toMatchObject({
+      ok: true,
+      value: { more: false },
+    });
+  });
+
+  it("reaches the Org Host from the App Host of Administration, for the person of the ticket", async () => {
+    await worker.fetch("/__test/open?host=acme/forgeron.admin", {
+      method: "POST",
+      body: JSON.stringify({
+        recording: "host-api/1",
+        name: "admin",
+        description: "Administration",
+        app: { id: "forgeron.admin", version: "0.1.0" },
+        grants: ["system.members.manage"],
+        resources: [],
+      }),
+    });
+    const app = async (method: string, ...args: unknown[]) =>
+      (
+        (await (
+          await worker.fetch("/__test/app-host?host=acme/forgeron.admin", {
+            method: "POST",
+            body: JSON.stringify({ method, args }),
+          })
+        ).json()) as { result: unknown }
+      ).result;
+    const boss = (await org("addPerson", { name: "Bea", email: "bea@admin.test" })) as string;
+    await org("addToTeam", boss, "admin");
+    const ticket = await app(
+      "issueRequestTicket",
+      {
+        kind: "user",
+        person: boss,
+        session: "ses_0123456789ABCDEFGHJKMNPQRS",
+        access: [],
+        assurance: { method: "passkey", at: Math.floor(Date.now() / 1000) },
+      },
+      "req-admin",
+    );
+    const reply = (await app("call", {
+      op: "admin.members.list",
+      resource: null,
+      args: {},
+      ctx: { request_id: "r", ticket },
+    })) as { ok: boolean; result?: { people: { id: string }[] } };
+    expect(reply.ok).toBe(true);
+    expect(reply.result?.people.map((p) => p.id)).toContain(boss);
+  });
+});
