@@ -10,12 +10,16 @@
     "./testing": "./src/testing.ts",
     "./pages": "./src/pages/index.ts",
     "./views": "./src/views/index.ts",
+    "./mobile": "./src/mobile.ts",
+    "./mobile/jsx-runtime": "./src/mobile-jsx-runtime.ts",
+    "./mobile/jsx-dev-runtime": "./src/mobile-jsx-runtime.ts",
     "./env": {
       "types": "./src/pages/env.d.ts"
     }
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.5.0",
+    "@stackforge/blocks": "workspace:*",
     "@stackforge/contracts": "workspace:*",
     "@stackforge/host-core": "workspace:*",
     "@stackforge/testing": "workspace:*",

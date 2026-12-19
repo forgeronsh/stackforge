@@ -19,6 +19,7 @@ export type DefinitionKind =
   | "message"
   | "page"
   | "view"
+  | "screen"
   | "table"
   | "entity"
   | "value_object"
