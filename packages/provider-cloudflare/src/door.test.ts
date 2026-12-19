@@ -268,7 +268,7 @@ describe("the front door of an Organization", () => {
           })
         ).json()) as { result: unknown }
       ).result;
-    const person = (await org("addPerson", { name: "Ines", email: "ines@acme.test" })) as string;
+    const person = (await org("addPerson", { name: "Nora", email: "nora@acme.test" })) as string;
     const ticket = await app(
       "issueRequestTicket",
       {
