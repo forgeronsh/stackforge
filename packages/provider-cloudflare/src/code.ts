@@ -85,6 +85,8 @@ export interface CodeBindings {
   SF_APP_CODE?: string;
   /** The Worker Loader (`loader` mode). */
   SF_LOADER?: Parameters<typeof loadedCode>[0];
+  /** This worker's own `AppLogTail`, as a service binding: the tail of a Durable Object's loads. */
+  SF_APP_TAIL?: unknown;
   /** The dispatch namespace (`namespace` mode). */
   SF_APP_NAMESPACE?: Parameters<typeof namespaceCode>[0];
 }
@@ -237,9 +239,17 @@ export function appCode(
     return namespaceCode(env.SF_APP_NAMESPACE, scriptName(digest));
   if (env.SF_LOADER === undefined || store === null)
     throw new Error("SF_APP_CODE=loader needs SF_LOADER and a code store (SF_CODE_BUCKET)");
-  // The tail stays off for now: online, the Worker Loader refused the value `ctx.exports.AppLogTail`
-  // gave ("not of type 'Fetcher'") and every app request failed. It comes back once it is proven
-  // on a test deployment. Namespace mode: Workers for Platforms has its own tail configuration.
-  void exports;
-  return loadedCode(env.SF_LOADER, `app@${digest}`, () => readCode(store, digest));
+  // Namespace mode (above): Workers for Platforms has its own tail configuration.
+  // A Worker's `ctx.exports.AppLogTail` carries the digest as props. A Durable Object's does not
+  // work as a tail (the loader refuses it: "not of type 'Fetcher'", proven on a test deployment),
+  // so a Durable Object uses the service binding `SF_APP_TAIL` (this worker's own `AppLogTail`),
+  // which has no props.
+  const fromExports = exports?.AppLogTail;
+  const tail =
+    fromExports !== undefined
+      ? () => fromExports.call(exports, { props: { digest } })
+      : env.SF_APP_TAIL !== undefined
+        ? () => env.SF_APP_TAIL
+        : undefined;
+  return loadedCode(env.SF_LOADER, `app@${digest}`, () => readCode(store, digest), tail);
 }

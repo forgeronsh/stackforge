@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { loadedCode } from "./code.ts";
+import type { BackupStore } from "./backup.ts";
+import { appCode, loadedCode } from "./code.ts";
 import { dispatch, type Dispatch } from "./dispatch.ts";
 
 const person = { id: "p1", session: "s1", levels: [], assurance: "none" };
@@ -69,5 +70,37 @@ describe("loadedCode tails", () => {
       .fetch(new Request("https://x/"));
     await new Promise((r) => setTimeout(r, 0));
     expect(seen).toEqual([["TAIL"], undefined]);
+  });
+});
+
+describe("appCode tails", () => {
+  const store = {
+    get: async () => new TextEncoder().encode('{"mainModule":"m.js","modules":{"m.js":{"js":""}}}'),
+  } as unknown as BackupStore;
+  const seen: unknown[] = [];
+  const SF_LOADER = {
+    get(_id: string, code: () => Promise<Record<string, unknown>>) {
+      void code().then((c) => seen.push(c.tails));
+      return { getEntrypoint: () => ({ fetch: async () => new Response("") }) };
+    },
+  };
+  const run = async (exports?: Parameters<typeof appCode>[3], SF_APP_TAIL?: string) => {
+    await appCode({ SF_APP_CODE: "loader", SF_LOADER, SF_APP_TAIL }, store, "d1", exports)
+      .entrypoint({ host: null })
+      .fetch(new Request("https://x/"));
+    await new Promise((r) => setTimeout(r, 0));
+  };
+
+  it("uses ctx.exports of a worker, with the digest as props", async () => {
+    seen.length = 0;
+    await run({ AppLogTail: (o) => ({ tail: o.props.digest }) }, "SERVICE");
+    expect(seen).toEqual([[{ tail: "d1" }]]);
+  });
+
+  it("uses the service binding where there is no ctx.exports (a Durable Object)", async () => {
+    seen.length = 0;
+    await run(undefined, "SERVICE");
+    await run();
+    expect(seen).toEqual([["SERVICE"], undefined]);
   });
 });
