@@ -261,7 +261,10 @@ export class ControlObject extends DurableObject<ControlBindings> {
     if (status.state === "built") {
       const seal = this.env.SF_SEAL;
       if (seal === undefined) return fail("no Seal Worker is bound (SF_SEAL)");
-      const sealed = await seal.seal(build);
+      // The system apps are Official: sealed with the official key once the Seal Worker holds
+      // it, and as before (the build seal) until then.
+      let sealed = await seal.sealOfficial(build);
+      if (!sealed.ok && sealed.reason === "not_configured") sealed = await seal.seal(build);
       if (!sealed.ok) return fail(`the Seal Worker did not seal it: ${sealed.reason}`);
     }
     const files = await stub.files();

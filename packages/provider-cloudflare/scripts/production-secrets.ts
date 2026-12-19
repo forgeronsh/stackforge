@@ -30,6 +30,14 @@
  *   bun scripts/production-secrets.ts --seal --keep-log --release-id forgeron-release-2 \
  *     --keep-release forgeron-release-1=<spki> --identity-ca-spki <spki>
  *
+ * The official key (C9, Niveaux) is what makes an app Official: `--official` makes SF_OFFICIAL_KEY
+ * and puts it on the Seal Worker only, then prints the authority to append to SF_AUTHORITIES (the
+ * platform's wrangler var) and the SF_OFFICIAL_ID to set. Until the key is set, system apps keep
+ * their build seal. Once the root lists it, the `forgeron.` identifiers install only when
+ * sealed by it (SF6019), so release the system apps again right after (scripts/release-system-app.ts):
+ *
+ *   bun scripts/production-secrets.ts --official
+ *
  * It prints only public keys.
  */
 import { spawn } from "node:child_process";
@@ -46,6 +54,8 @@ const option = (name: string) => {
 const dryRun = args.includes("--dry-run");
 const env = option("--env") ?? "";
 const seal = args.includes("--seal");
+const official = args.includes("--official");
+const officialId = option("--official-id") ?? "forgeron-official-1";
 const keepLog = args.includes("--keep-log");
 const releaseId = option("--release-id") ?? "forgeron-release-1";
 const identityId = option("--identity-ca-id") ?? "forgeron-identity-ca";
@@ -70,11 +80,12 @@ const pkcs8Of = async (pair: CryptoKeyPair) =>
 // The seal's keys, made here only with --seal: the release-ca of the trust root is then theirs.
 const release = seal ? await newKey() : null;
 const log = seal && !keepLog ? await newKey() : null;
+const officialKey = official ? await newKey() : null;
 const releaseCa = release === null ? option("--release-ca") : await spkiOf(release);
 
 const kept = option("--identity-ca-spki");
 const identity =
-  kept === undefined && !seal
+  kept === undefined && !seal && !official
     ? ((await crypto.subtle.generateKey({ name: "Ed25519" }, true, [
         "sign",
         "verify",
@@ -129,9 +140,10 @@ const SEAL_CONFIG = ["--config", "wrangler.seal.jsonc"];
 const sealSecrets: Record<string, string> = {
   ...(release === null ? {} : { SF_RELEASE_KEY: await pkcs8Of(release) }),
   ...(log === null ? {} : { SF_LOG_KEY: await pkcs8Of(log) }),
+  ...(officialKey === null ? {} : { SF_OFFICIAL_KEY: await pkcs8Of(officialKey) }),
 };
 const secrets: Record<string, string> =
-  seal && kept === undefined
+  (seal || official) && kept === undefined
     ? {}
     : identity === null
       ? { SF_TRUST_ROOT: JSON.stringify(root) }
@@ -169,13 +181,27 @@ for (const { name, value, where } of puts) {
   }
 }
 
+if (officialKey !== null) {
+  console.log(
+    `Add to SF_AUTHORITIES: ${JSON.stringify({
+      id: officialId,
+      role: "official",
+      key: { alg: "ed25519", spki: await spkiOf(officialKey) },
+      validFrom: time(now),
+    })}`,
+  );
+  if (officialId !== "forgeron-official-1")
+    console.log(`Set SF_OFFICIAL_ID to ${officialId} in wrangler.seal.jsonc, then deploy it.`);
+}
 if (release !== null) {
   console.log(`release-ca ${releaseId}, public key (spki): ${releaseCa}`);
   if (releaseId !== "forgeron-release-1")
     console.log(`Set SF_RELEASE_ID to ${releaseId} in wrangler.seal.jsonc, then deploy it.`);
 }
 if (log !== null) console.log(`log key, public key (spki): ${await spkiOf(log)}`);
-if (seal && kept === undefined)
+if (official && !seal) {
+  // Only the official key was made: nothing else is printed.
+} else if (seal && kept === undefined)
   console.log("SF_TRUST_ROOT unchanged: run with --identity-ca-spki to add this release-ca.");
 else {
   console.log(`identity-ca ${identityId}, public key (spki): ${identitySpki}`);

@@ -5,7 +5,7 @@ import { verifySeals } from "@stackforge/host-core/install";
 
 import { sealedBundle, trustRoot } from "../test/sealed.ts";
 import { localSigner } from "./signer.ts";
-import { sealBuild } from "./seal.ts";
+import { sealBuild, sealOfficialBuild } from "./seal.ts";
 
 /** The build key of test/sealed.ts (seed 9), PKCS #8. */
 const BUILD_KEY = btoa(
@@ -65,5 +65,33 @@ describe("the build seal", () => {
     );
     expect(checked).toMatchObject({ ok: true, distribution: "internal" });
     expect(checked.ok && checked.sealedBy).toContain("forgeron-release-test");
+  });
+});
+
+describe("the official seal", () => {
+  const statement = (app: string) => ({ predicate: { app: { id: app, version: "1.0.0" } } });
+  const build = (app: string, attached: unknown[]) => ({
+    record: async () => ({
+      state: "built",
+      digest: "sha256:" + "0".repeat(64),
+      statement: statement(app),
+    }),
+    attachSeal: async (seal: unknown) => {
+      attached.push(seal);
+      return { ok: true as const };
+    },
+  });
+
+  it("is made for a forgeron. app only", async () => {
+    const signer = await localSigner("forgeron-official-test", BUILD_KEY);
+    const attached: unknown[] = [];
+    expect(await sealOfficialBuild(build("moreau.crm", attached), signer)).toEqual({
+      ok: false,
+      reason: "not_official",
+    });
+    expect(attached).toEqual([]);
+    // A forgeron. app is then sealed like any build: the statement still has to be valid.
+    const forgeron = await sealOfficialBuild(build("forgeron.hub", attached), signer);
+    expect(forgeron).toMatchObject({ ok: false, reason: "invalid_statement" });
   });
 });

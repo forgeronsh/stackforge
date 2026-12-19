@@ -20,6 +20,7 @@
   "preview_urls": false,
   "vars": {
     "SF_RELEASE_ID": "forgeron-release-1",
+    "SF_OFFICIAL_ID": "forgeron-official-1",
     "SF_LOG_ORIGIN": "log.forgeron.sh/builds",
   },
   "durable_objects": {
