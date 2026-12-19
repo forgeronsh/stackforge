@@ -567,6 +567,18 @@ export const operations = {
       history: z.array(z.json()),
     }),
   },
+  /** Whether only Official and Partner versions install here (off by default). */
+  "admin.trust.get": {
+    kind: "admin",
+    args: z.strictObject({}),
+    result: z.strictObject({ only_trusted: z.boolean() }),
+  },
+  /** Turns "only Official and Partner apps" on or off. Apps already installed keep running. */
+  "admin.trust.set": {
+    kind: "admin",
+    args: z.strictObject({ only_trusted: z.boolean() }),
+    result: z.strictObject({ only_trusted: z.boolean() }),
+  },
   /** Puts the waiting version live, as the admin of the ticket. */
   "admin.apps.approve": {
     kind: "admin",
@@ -621,6 +633,8 @@ export const permissionOps = {
   "admin.apps.list": "system.roles.manage",
   "admin.apps.set_access": "system.roles.manage",
   "admin.apps.versions": "system.apps.manage",
+  "admin.trust.get": "system.apps.manage",
+  "admin.trust.set": "system.apps.manage",
   "admin.apps.approve": "system.apps.manage",
   "admin.apps.decline": "system.apps.manage",
   "admin.apps.rollback": "system.apps.manage",

@@ -12,7 +12,13 @@ interface Case {
   signature: unknown;
   asks: { appId: string; version: string; permissions: string[] };
   clearances: TrustEnvelope[];
-  policy: { root: unknown; revoked: string[]; organization: string; developerMode: boolean };
+  policy: {
+    root: unknown;
+    revoked: string[];
+    organization: string;
+    developerMode: boolean;
+    onlyTrusted?: boolean;
+  };
   now: string;
   expected: { ok: unknown } | { refused: string };
 }
@@ -36,6 +42,7 @@ describe("seal checks at install, the same as sf-install", () => {
         revoked: new Set(c.policy.revoked),
         organization: c.policy.organization,
         developerMode: c.policy.developerMode,
+        onlyTrusted: c.policy.onlyTrusted ?? false,
       },
       c.now,
     );

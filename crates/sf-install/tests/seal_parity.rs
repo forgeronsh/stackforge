@@ -258,6 +258,7 @@ struct Case {
     root: Value,
     revoked: Vec<String>,
     developer_mode: bool,
+    only_trusted: bool,
 }
 
 impl Case {
@@ -271,6 +272,7 @@ impl Case {
             root: root(vec![]),
             revoked: vec![],
             developer_mode: false,
+            only_trusted: false,
         }
     }
 }
@@ -613,6 +615,7 @@ fn run(case: &Value) -> Value {
             .collect::<BTreeSet<_>>(),
         organization: case["policy"]["organization"].as_str().unwrap().into(),
         developer_mode: case["policy"]["developerMode"].as_bool().unwrap(),
+        only_trusted: case["policy"]["onlyTrusted"].as_bool().unwrap_or(false),
     };
     let permissions: Vec<String> = case["asks"]["permissions"]
         .as_array()
@@ -666,7 +669,8 @@ fn both_runtimes_check_seals_alike() {
                     "root": c.root,
                     "revoked": c.revoked,
                     "organization": ORG,
-                    "developerMode": c.developer_mode
+                    "developerMode": c.developer_mode,
+                    "onlyTrusted": c.only_trusted
                 },
                 "now": NOW,
             });

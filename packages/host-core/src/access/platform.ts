@@ -191,6 +191,8 @@ const ADMIN_OPS: Record<string, string> = {
   "admin.apps.list": "access.read",
   "admin.apps.set_access": "access.write",
   "admin.apps.versions": "apps.read",
+  "admin.trust.get": "apps.read",
+  "admin.trust.set": "apps.approve",
   "admin.apps.approve": "apps.approve",
   "admin.apps.decline": "apps.approve",
   "admin.apps.rollback": "apps.publish",

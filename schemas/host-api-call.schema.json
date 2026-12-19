@@ -42,6 +42,8 @@
             "admin.apps.list",
             "admin.apps.set_access",
             "admin.apps.versions",
+            "admin.trust.get",
+            "admin.trust.set",
             "admin.apps.approve",
             "admin.apps.decline",
             "admin.apps.rollback",

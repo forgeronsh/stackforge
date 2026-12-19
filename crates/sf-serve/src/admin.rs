@@ -166,6 +166,10 @@ impl sf_host::Admin for AdminFor {
                 switch(admin, op, label, args, by)
             }
             "admin.audit.search" => audit_search(admin, args),
+            "admin.trust.get" => Ok(json!({ "only_trusted": false })),
+            "admin.trust.set" => Err(refused(
+                "Only Official and Partner apps is a Forgeron Cloud setting for now.",
+            )),
             _ => Err(HostError::new(
                 ErrorKind::UnknownOp,
                 "Not an Administration op.",

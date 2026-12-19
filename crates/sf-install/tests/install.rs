@@ -50,6 +50,7 @@ fn policy(developer_mode: bool) -> Policy {
         revoked: BTreeSet::new(),
         organization: ORG.into(),
         developer_mode,
+        only_trusted: false,
     }
 }
 

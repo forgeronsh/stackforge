@@ -456,6 +456,8 @@ export class Engine {
             setAccess: (app: string, subject: string, grant: unknown) =>
               call("admin.apps.set_access", { app, subject, grant }),
             versions: (app: string) => call("admin.apps.versions", { app }),
+            trust: () => call("admin.trust.get"),
+            setTrust: (only_trusted: boolean) => call("admin.trust.set", { only_trusted }),
             approve: (app: string) => call("admin.apps.approve", { app }),
             decline: (app: string) => call("admin.apps.decline", { app }),
             rollback: (app: string, to: string, restore = "code-only") =>

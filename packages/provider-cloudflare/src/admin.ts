@@ -70,6 +70,8 @@ export interface AdminOrg {
   apps(): { app: string; slug: string; version: string | null; pending: boolean }[];
   appAccess(app: string): { access: unknown; grants: Grants } | null;
   setGrant(app: string, subject: string, grant: Grant | null): void;
+  onlyTrusted(): boolean;
+  setOnlyTrusted(value: boolean): void;
   installState(app: string): InstallState | null;
   installHistory(app: string): HistoryEntry[];
   approveInstall(app: string, by: string): Promise<InstallResult>;
@@ -113,6 +115,8 @@ const version = (release: Release, live: boolean) => ({
   live_since: live ? (release.liveSince ?? release.receivedAt) : null,
   sealed_by: release.sealedBy,
   distribution: release.distribution,
+  trust_level: release.trustLevel ?? "developer",
+  ...(release.trustNote === undefined ? {} : { trust_note: release.trustNote }),
 });
 
 type Permissions = Record<string, { level?: string; why?: string; targets?: string[] }>;
@@ -327,6 +331,11 @@ async function run(
         history: org.installHistory(row.app),
       });
     }
+    case "admin.trust.get":
+      return ok({ only_trusted: org.onlyTrusted() });
+    case "admin.trust.set":
+      org.setOnlyTrusted(args.only_trusted);
+      return ok({ only_trusted: args.only_trusted });
     case "admin.apps.approve":
     case "admin.apps.decline":
     case "admin.apps.rollback": {

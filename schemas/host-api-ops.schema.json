@@ -3083,6 +3083,67 @@
           ],
           "additionalProperties": false
         },
+        "admin.trust.get": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "only_trusted": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "only_trusted"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "admin.trust.set": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "only_trusted": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "only_trusted"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "only_trusted": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "only_trusted"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "admin.apps.approve": {
           "type": "object",
           "properties": {
@@ -3296,6 +3357,8 @@
         "admin.apps.list",
         "admin.apps.set_access",
         "admin.apps.versions",
+        "admin.trust.get",
+        "admin.trust.set",
         "admin.apps.approve",
         "admin.apps.decline",
         "admin.apps.rollback",

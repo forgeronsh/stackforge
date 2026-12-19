@@ -36,6 +36,10 @@ pub struct HostOps {
     pub admin_teams_put: HostOpsAdminTeamsPut,
     #[serde(rename = "admin.teams.set_member")]
     pub admin_teams_set_member: HostOpsAdminTeamsSetMember,
+    #[serde(rename = "admin.trust.get")]
+    pub admin_trust_get: HostOpsAdminTrustGet,
+    #[serde(rename = "admin.trust.set")]
+    pub admin_trust_set: HostOpsAdminTrustSet,
     #[serde(rename = "blob.delete")]
     pub blob_delete: HostOpsBlobDelete,
     #[serde(rename = "blob.get")]
@@ -3214,6 +3218,109 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsAdminTeamsSetMemberArgsTeam {
 )]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminTeamsSetMemberResult {}
+#[doc = "`HostOpsAdminTrustGet`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminTrustGet {
+    pub args: HostOpsAdminTrustGetArgs,
+    pub result: HostOpsAdminTrustGetResult,
+}
+#[doc = "`HostOpsAdminTrustGetArgs`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminTrustGetArgs {}
+#[doc = "`HostOpsAdminTrustGetResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminTrustGetResult {
+    pub only_trusted: bool,
+}
+#[doc = "`HostOpsAdminTrustSet`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminTrustSet {
+    pub args: HostOpsAdminTrustSetArgs,
+    pub result: HostOpsAdminTrustSetResult,
+}
+#[doc = "`HostOpsAdminTrustSetArgs`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminTrustSetArgs {
+    pub only_trusted: bool,
+}
+#[doc = "`HostOpsAdminTrustSetResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminTrustSetResult {
+    pub only_trusted: bool,
+}
 #[doc = "`HostOpsBlobDelete`"]
 #[derive(
     :: serde :: Deserialize,

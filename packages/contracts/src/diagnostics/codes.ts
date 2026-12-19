@@ -389,6 +389,11 @@ export const CODES = {
     severity: "error",
     fixes: [],
   },
+  SF6020: {
+    title: "This organization accepts only Official and Partner apps",
+    severity: "error",
+    fixes: [],
+  },
   SF7001: { title: "The deploy request is malformed", severity: "error", fixes: [] },
   SF7002: {
     title: "You cannot deploy this app to this organization",
