@@ -81,6 +81,12 @@ export interface OrganizationView extends ConsoleOrganization {
     linked: boolean;
   }[];
   invitations: { id: string; email: string; admin: boolean; expires: number }[];
+  /** Its MCP address: the tool list mode, who is connected, and what it did lately. */
+  mcp: {
+    classic: boolean;
+    connections: { id: string; who: string; client: string; created: number; used: number }[];
+    log: { at: number; who: string; op: string; detail: string }[];
+  };
 }
 
 /** The ids of the apps the console names apart: the hub and the Administration. */
@@ -274,6 +280,7 @@ function organizationNav(org: OrganizationView): Nav {
           icon: UserMultiple02Icon,
           count: org.members.length,
         },
+        { href: `${base}/settings/mcp`, label: "AI access (MCP)", icon: Key01Icon },
         { href: `${base}/settings/hosting`, label: "Hosting and limits", icon: ServerStack01Icon },
         { href: `${base}/settings/data`, label: "Data and backups", icon: Database01Icon },
       ],
@@ -668,6 +675,7 @@ const ORGANIZATION_SECTIONS = [
   "/settings",
   "/settings/domains",
   "/settings/members",
+  "/settings/mcp",
   "/settings/hosting",
   "/settings/data",
 ] as const;
@@ -684,6 +692,7 @@ const SECTION_TITLES: Record<OrganizationSection, [string, string?]> = {
   "/settings": ["General", "Settings"],
   "/settings/domains": ["Domains", "Settings"],
   "/settings/members": ["Members", "Settings"],
+  "/settings/mcp": ["AI access (MCP)", "Settings"],
   "/settings/hosting": ["Hosting and limits", "Settings"],
   "/settings/data": ["Data and backups", "Settings"],
 };
@@ -888,6 +897,53 @@ ${table(
 ${button("Invite", "primary")}</form>
 ${org.members.length === 0 ? empty("No member yet", "Join it yourself, or invite someone.") : members}
 ${invitations}`;
+    },
+    "/settings/mcp": () => {
+      const day = (t: number) => new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ");
+      const connections =
+        org.mcp.connections.length === 0
+          ? empty("No connection", "Nobody has connected an AI client to this address yet.")
+          : table(
+              ["Member", "Client", "Connected", "Last used", ""],
+              org.mcp.connections.map((c) => [
+                escape(c.who),
+                escape(c.client),
+                `<span class="fg-faint">${day(c.created)}</span>`,
+                `<span class="fg-faint">${c.used === 0 ? "never" : day(c.used)}</span>`,
+                post(`${base}/mcp/disconnect`, "Disconnect", { connection: c.id }),
+              ]),
+            );
+      const log =
+        org.mcp.log.length === 0
+          ? ""
+          : `${heading("Lately", "The last calls through this address. Each app also keeps its own audit line.")}
+${table(
+  ["When", "Member", "What", "Detail"],
+  org.mcp.log.map((l) => [
+    `<span class="fg-faint">${day(l.at)}</span>`,
+    escape(l.who),
+    `<span class="fg-mono">${escape(l.op)}</span>`,
+    `<span class="fg-faint">${escape(l.detail)}</span>`,
+  ]),
+)}`;
+      return `${heading("Address", "Members connect an AI client (Claude, for example) here. It signs in as the member, with the member's rights.")}
+${table(["", ""], [["<b>MCP address</b>", address(`${org.signIn}/mcp`)]])}
+${heading("Tool list", "Code mode (the default) gives the client two tools, search and execute, which keeps its context small. The classic list gives one tool per operation of every app.")}
+${table(
+  ["Mode", "State", ""],
+  [
+    [
+      "<b>Classic tool list</b>",
+      org.mcp.classic ? badge("On", "green", true) : badge("Off"),
+      post(`${base}/mcp/classic`, org.mcp.classic ? "Back to code mode" : "Turn on", {
+        on: org.mcp.classic ? "off" : "on",
+      }),
+    ],
+  ],
+)}
+${heading("Connections", "Disconnecting ends the client's access at once.")}
+${connections}
+${log}`;
     },
     "/settings/hosting": () =>
       soon("One server for this Organization", "Its limits show here once its apps run online.", [
