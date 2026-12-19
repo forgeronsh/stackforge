@@ -49,6 +49,7 @@ export function loadedCode(
         mainModule: string;
         modules: Record<string, WorkerModule>;
         globalOutbound: null;
+        tails?: unknown[];
       }>,
     ): {
       getEntrypoint(
@@ -59,6 +60,8 @@ export function loadedCode(
   },
   id: string,
   modules: () => Promise<WorkerModules>,
+  /** Makes the tail that keeps this code's logs and errors (`ctx.exports.AppLogTail`), if any. */
+  tail?: () => unknown,
 ): AppCode {
   // Asked for only when a request or a job comes: an App Host merely checking that it has code
   // loads nothing (a Worker Loader keeps what it loaded by id; workerd keeps a failed load too).
@@ -68,6 +71,8 @@ export function loadedCode(
       ...(await modules()),
       // An app reaches nothing but its host: no fetch to the internet from its code.
       globalOutbound: null,
+      // Workers Logs holds only the platform's own logs: a tail brings the app's in.
+      ...(tail === undefined ? {} : { tails: [tail()] }),
     }));
   return { entrypoint: (props) => worker().getEntrypoint(undefined, { props }) };
 }
@@ -220,11 +225,24 @@ export async function readCode(store: BackupStore, digest: string): Promise<Work
 }
 
 /** The code of the version `digest`, the way `SF_APP_CODE` says. */
-export function appCode(env: CodeBindings, store: BackupStore | null, digest: string): AppCode {
+export function appCode(
+  env: CodeBindings,
+  store: BackupStore | null,
+  digest: string,
+  /** `ctx.exports` of the worker or Durable Object: its `AppLogTail`, when it has one. */
+  exports?: { AppLogTail?(o: { props: { digest: string } }): unknown },
+): AppCode {
   codeMode(env);
   if (env.SF_APP_NAMESPACE !== undefined && env.SF_APP_CODE === "namespace")
     return namespaceCode(env.SF_APP_NAMESPACE, scriptName(digest));
   if (env.SF_LOADER === undefined || store === null)
     throw new Error("SF_APP_CODE=loader needs SF_LOADER and a code store (SF_CODE_BUCKET)");
-  return loadedCode(env.SF_LOADER, `app@${digest}`, () => readCode(store, digest));
+  // Namespace mode: Workers for Platforms has its own tail configuration, on the namespace.
+  const tail = exports?.AppLogTail;
+  return loadedCode(
+    env.SF_LOADER,
+    `app@${digest}`,
+    () => readCode(store, digest),
+    tail === undefined ? undefined : () => tail.call(exports, { props: { digest } }),
+  );
 }
