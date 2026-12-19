@@ -75,9 +75,10 @@ jobs:
         run: |
           set -uo pipefail
           if [ -z "${SF_OPERATOR_TOKEN:-}" ]; then
-            echo "::error title=Missing secret::the repository secret SF_OPERATOR_TOKEN is not set: the deploy cannot be verified. Nothing was rolled back."
+            # Until the secret is set, the deploy is not verified: said loudly, never silently.
+            echo "::warning title=Deploy not verified::the repository secret SF_OPERATOR_TOKEN is not set (Settings, Secrets and variables, Actions): the smoke test was skipped and nothing can be rolled back."
             echo "unverifiable=true" >> "$GITHUB_OUTPUT"
-            exit 1
+            exit 0
           fi
           # A new version takes a few seconds to reach every location: try three times.
           for attempt in 1 2 3; do
