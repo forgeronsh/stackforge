@@ -274,6 +274,9 @@ describe("the console, without the CLI", () => {
       .map((m) => m[1] ?? m[2] ?? "")
       .filter((href) => href.startsWith("/"));
     expect(entries).toContain("/billing");
+    // On a phone the sidebar opens from the menu key of the title bar, without a script.
+    expect(home).toContain('<input type="checkbox" id="fc-nav" class="fc-nav-toggle"');
+    expect(home).toContain('<label for="fc-nav" class="fc-burger"');
     expect(entries).toContain("/developer/submissions");
     for (const href of [...entries, "/orgs/acme/logs", "/orgs/acme/settings/data"]) {
       const opened = await at(`${CONSOLE}${href}`, { cookie });
