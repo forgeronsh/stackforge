@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use sf_contract::trust_envelope::TrustEnvelope;
 
 use crate::release::{self, MigrationRef};
-use crate::seal::{self, Asks, Distribution, Policy};
+use crate::seal::{self, Asks, Distribution, Policy, TrustLevel};
 use crate::semver;
 use crate::{Refusal, data};
 
@@ -59,6 +59,13 @@ pub struct Release {
     pub version: String,
     pub distribution: Distribution,
     pub sealed_by: Vec<String>,
+    /// Official, Partner or Developer (C9); versions kept before the levels existed read as
+    /// Developer.
+    #[serde(default)]
+    pub trust_level: TrustLevel,
+    /// SF6017 or SF6018 when a Partner approval did not apply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
     pub migrations: Vec<MigrationRef>,
@@ -350,6 +357,8 @@ impl Installer {
             version: parsed.version.clone(),
             distribution: verified.distribution,
             sealed_by: verified.sealed_by,
+            trust_level: verified.level,
+            trust_note: verified.level_note.map(str::to_owned),
             expires_at: verified.expires_at,
             migrations: parsed.migrations.clone(),
             permissions,

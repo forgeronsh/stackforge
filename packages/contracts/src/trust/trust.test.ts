@@ -7,6 +7,8 @@ import {
   clearanceProblems,
   compareSemver,
   countersignProblems,
+  isReservedAppId,
+  partnerApprovalProblems,
   revocationsStale,
   revokedSet,
   trustRootProblems,
@@ -14,6 +16,7 @@ import {
 import {
   ClearanceSchema,
   CountersignSchema,
+  PartnerApprovalSchema,
   RevocationsSchema,
   TrustEnvelopeSchema,
   TrustRootSchema,
@@ -27,6 +30,7 @@ const TRUST = [
   "identity",
   "countersign",
   "clearance",
+  "partner-approval",
   "revocations",
   "ticket-claims",
   "runtime-release",
@@ -153,6 +157,53 @@ describe("Clearance", () => {
         },
       ),
     ).toEqual(["clearance_revoked", "clearance_version_outside", "clearance_permission_missing"]);
+  });
+});
+
+describe("Partner approval", () => {
+  const approval = PartnerApprovalSchema.parse(jsonCases("partner-approval/valid")[0]![1]);
+  const release = {
+    app: "nordlys.crm",
+    publisher: approval.publisher.account,
+    permissions: ["data.read", "email.send"],
+  };
+  const context = { now: "2026-12-20T00:00:00Z", revoked: new Set<string>() };
+
+  it("gives the badge to the app of its publisher, within the ceiling", () => {
+    expect(partnerApprovalProblems(approval, release, context)).toEqual([]);
+  });
+  it("is above the ceiling when the app asks for more", () => {
+    expect(
+      partnerApprovalProblems(
+        approval,
+        { ...release, permissions: ["data.read", "data.delete"] },
+        context,
+      ),
+    ).toEqual(["approval_above_ceiling"]);
+  });
+  it("is not for another app or another publisher", () => {
+    expect(
+      partnerApprovalProblems(
+        approval,
+        { ...release, app: "nordlys.other", publisher: "acct_x" },
+        context,
+      ),
+    ).toEqual(["approval_other_app", "approval_other_publisher"]);
+  });
+  it("lapses when expired or revoked, and lasts 12 months at most", () => {
+    expect(
+      partnerApprovalProblems(approval, release, {
+        now: "2028-01-01T00:00:00Z",
+        revoked: new Set([`partner-approval:${approval.id}`]),
+      }),
+    ).toEqual(["approval_revoked", "approval_expired"]);
+    expect(
+      partnerApprovalProblems({ ...approval, expiresAt: "2029-01-01T00:00:00Z" }, release, context),
+    ).toEqual(["approval_too_long"]);
+  });
+  it("reserves the forgeron. prefix", () => {
+    expect(isReservedAppId("forgeron.admin")).toBe(true);
+    expect(isReservedAppId("forgeronx.admin")).toBe(false);
   });
 });
 

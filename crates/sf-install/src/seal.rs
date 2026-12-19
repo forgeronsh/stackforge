@@ -17,6 +17,7 @@ use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde_json::Value;
 use sf_contract::clearance::Clearance;
+use sf_contract::partner_approval::PartnerApproval;
 use sf_contract::release_statement::{ReleasePredicateDistribution, ReleaseStatement};
 use sf_contract::signature::{
     SignatureEntryRole, SignatureEntryVerificationMaterial, SignatureEnvelope,
@@ -80,9 +81,35 @@ impl Distribution {
     }
 }
 
+/// What a release is shown as (C9, « Niveaux »): Official when Forgeron's `official` authority
+/// sealed it, Partner when it carries a valid Partner approval, Developer otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrustLevel {
+    Official,
+    Partner,
+    #[default]
+    Developer,
+}
+
+impl TrustLevel {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Official => "official",
+            Self::Partner => "partner",
+            Self::Developer => "developer",
+        }
+    }
+}
+
 /// A release whose seals passed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verified {
+    pub level: TrustLevel,
+    /// Why a Partner approval did not apply: SF6017 (not valid) or SF6018 (above its ceiling).
+    /// Never blocks the install: the release is shown as Developer.
+    pub level_note: Option<&'static str>,
     pub distribution: Distribution,
     /// The authorities whose seals were recognized, by id.
     pub sealed_by: Vec<String>,
@@ -173,6 +200,7 @@ fn forgeron_role(role: ForgeronAuthorityRole) -> &'static str {
         ForgeronAuthorityRole::Revocation => "revocation",
         ForgeronAuthorityRole::Runtime => "runtime",
         ForgeronAuthorityRole::Timestamp => "timestamp",
+        ForgeronAuthorityRole::Official => "official",
     }
 }
 
@@ -181,9 +209,10 @@ fn may_seal(entry: SignatureEntryRole, authority: &Authority<'_>, organization: 
     match entry {
         SignatureEntryRole::Publisher => {
             authority.role == "identity-ca"
+                || authority.role == "official"
                 || (authority.role == "organization" && authority.owner == Some(organization))
         }
-        SignatureEntryRole::Build => authority.role == "release-ca",
+        SignatureEntryRole::Build => authority.role == "release-ca" || authority.role == "official",
         SignatureEntryRole::Review => authority.role == "review",
     }
 }
@@ -223,6 +252,7 @@ pub fn verify(
         return Err(Refusal::new("SF6005", "This bundle was revoked."));
     }
     let Some(signature) = signature else {
+        reserved_prefix(asks, policy, false)?;
         return unverified(asks, policy, "The bundle has no signature.json.");
     };
     let envelope: SignatureEnvelope = serde_json::from_slice(signature).map_err(|e| {
@@ -328,6 +358,7 @@ pub fn verify(
                 "The bundle is sealed by certificate, which this server cannot check yet: seal it with a key of its trust root (`deploy --seal-with`).",
             ));
         }
+        reserved_prefix(asks, policy, false)?;
         return unverified(
             asks,
             policy,
@@ -382,11 +413,119 @@ pub fn verify(
         policy,
         now,
     )?;
+    let official = sealed_by.iter().any(|id| {
+        all.iter()
+            .any(|a| a.id == id && a.role == "official" && in_window(a, now))
+    });
+    reserved_prefix(asks, policy, official)?;
+    let (level, level_note) = if official {
+        (TrustLevel::Official, None)
+    } else {
+        partner_level(
+            asks,
+            &predicate.signer.identity,
+            clearances,
+            policy,
+            now,
+            &all,
+        )
+    };
     Ok(Verified {
+        level,
+        level_note,
         distribution,
         sealed_by,
         expires_at: expires_at.map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
     })
+}
+
+/// The `forgeron.` identifiers belong to Official apps (SF6019). The rule applies once the
+/// server's root lists an `official` authority, i.e. on Forgeron's own root: a self-hosted root
+/// has none, and keeps its system apps as before.
+fn reserved_prefix(asks: &Asks<'_>, policy: &Policy, official: bool) -> Result<(), Refusal> {
+    if official || !asks.app_id.starts_with(SYSTEM_OWNER) {
+        return Ok(());
+    }
+    if !authorities(&policy.root)
+        .iter()
+        .any(|a| a.role == "official")
+    {
+        return Ok(());
+    }
+    Err(Refusal::new(
+        "SF6019",
+        format!(
+            "`{}` is in the forgeron. namespace, which only Official apps use.",
+            asks.app_id
+        ),
+    ))
+}
+
+/// Partner when a valid approval, signed by a review authority, names this app and its
+/// publisher (the release's signer) and covers every permission the app asks for. An approval
+/// that does not apply never blocks: the release stays Developer, with SF6017 or SF6018.
+fn partner_level(
+    asks: &Asks<'_>,
+    publisher: &str,
+    envelopes: &[TrustEnvelope],
+    policy: &Policy,
+    now: DateTime<Utc>,
+    all: &[Authority<'_>],
+) -> (TrustLevel, Option<&'static str>) {
+    let mut note = None;
+    for envelope in envelopes {
+        if envelope.payload_type
+            != TrustEnvelopePayloadType::ApplicationVndStackforgePartnerApprovalJson
+        {
+            continue;
+        }
+        let Ok(payload) = STANDARD.decode(envelope.payload.as_str()) else {
+            continue;
+        };
+        let message =
+            pre_auth_encoding("application/vnd.stackforge.partner-approval+json", &payload);
+        let signed = envelope.signatures.iter().any(|s| {
+            all.iter().any(|a| {
+                a.id == s.keyid.as_str()
+                    && a.role == "review"
+                    && in_window(a, now)
+                    && verify_ed25519(a.spki, &message, &s.sig)
+            })
+        });
+        let Ok(approval) = serde_json::from_slice::<PartnerApproval>(&payload) else {
+            continue;
+        };
+        if *approval.app != asks.app_id {
+            continue;
+        }
+        if !signed {
+            note = Some("SF6017");
+            continue;
+        }
+        let revoked = policy
+            .revoked
+            .contains(&format!("partner-approval:{}", *approval.id));
+        let too_long = approval.expires_at - approval.issued_at > chrono::Duration::days(366);
+        if revoked
+            || approval.expires_at <= now
+            || too_long
+            || *approval.publisher.account != publisher
+        {
+            note = Some("SF6017");
+            continue;
+        }
+        if asks.permissions.iter().any(|p| {
+            !approval
+                .permission_ceiling
+                .iter()
+                .any(|c| **c == p.as_str())
+        }) {
+            note = Some("SF6018");
+            continue;
+        }
+        return (TrustLevel::Partner, None);
+    }
+    (TrustLevel::Developer, note)
 }
 
 const IN_TOTO_PAYLOAD_TYPE: &str = "application/vnd.in-toto+json";
@@ -411,6 +550,8 @@ fn unverified(asks: &Asks<'_>, policy: &Policy, why: &str) -> Result<Verified, R
         ));
     }
     Ok(Verified {
+        level: TrustLevel::Developer,
+        level_note: None,
         distribution: Distribution::Unverified,
         sealed_by: Vec::new(),
         expires_at: None,

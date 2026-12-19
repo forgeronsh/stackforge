@@ -111,6 +111,19 @@ function Versions(props: { app: AppView }) {
               It asks for more than the live version. Until you approve it, the live version keeps
               serving.
             </CardDescription>
+            <div className="fg-ws-line">
+              <TrustBadge level={waiting.version.trust_level} />
+              {waiting.version.trust_note === "SF6018" ? (
+                <span className="fg-faint">
+                  It asks for more than its Partner approval allows, so it shows as Developer.
+                </span>
+              ) : null}
+              {waiting.version.trust_note === "SF6017" ? (
+                <span className="fg-faint">
+                  Its Partner approval is not valid, so it shows as Developer.
+                </span>
+              ) : null}
+            </div>
             <CardAction>
               <div className="fg-ws-line">
                 <Button
@@ -183,6 +196,11 @@ function Versions(props: { app: AppView }) {
               header: "Received",
               render: (v) => <span className="fg-faint">{when(v.received_at)}</span>,
             },
+            {
+              key: "trust_level",
+              header: "Trust",
+              render: (v) => <TrustBadge level={v.trust_level} />,
+            },
             { key: "distribution", header: "Seal", render: (v) => v.distribution },
             {
               key: "actions",
@@ -207,6 +225,13 @@ function Versions(props: { app: AppView }) {
       ) : null}
     </div>
   );
+}
+
+/** Who stands behind a version: Forgeron (Official), a reviewed partner, or its developer. */
+function TrustBadge(props: { level: "official" | "partner" | "developer" | undefined }) {
+  if (props.level === "official") return <Badge tone="success">Official</Badge>;
+  if (props.level === "partner") return <Badge tone="info">Partner</Badge>;
+  return <Badge>Developer</Badge>;
 }
 
 function App() {

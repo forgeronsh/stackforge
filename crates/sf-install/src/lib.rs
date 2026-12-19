@@ -29,7 +29,7 @@ pub use installer::{
     Update,
 };
 pub use release::{MigrationRef, migrations_digest};
-pub use seal::{Distribution, Policy, Verified};
+pub use seal::{Distribution, Policy, TrustLevel, Verified};
 
 /// Why the installer refused, with the code of C7 or C9 (`SF6003`, `SF7008`…).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

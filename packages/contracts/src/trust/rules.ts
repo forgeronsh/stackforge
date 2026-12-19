@@ -1,5 +1,5 @@
 import type { ReleasePredicate } from "../bundle/signature.ts";
-import type { Clearance, Countersign, Revocations, TrustRoot } from "./schema.ts";
+import type { Clearance, Countersign, PartnerApproval, Revocations, TrustRoot } from "./schema.ts";
 
 // Rules of C9 that a JSON Schema cannot hold. Pure functions: the CLI, Forgeron Cloud and the
 // tests use them; the Rust runtime implements the same list (C9, "Vérifier").
@@ -152,4 +152,48 @@ export function countersignProblems(
 export function revocationsStale(list: Revocations, now: string, graceDays = 30): boolean {
   const limit = Date.parse(list.nextUpdate) + graceDays * 24 * 60 * 60 * 1000;
   return Date.parse(now) > limit;
+}
+
+/** What a release is shown as: Official (Forgeron's own seal), Partner, or Developer. */
+export type TrustLevel = "official" | "partner" | "developer";
+
+/** The owner prefix only Forgeron's own apps carry (C9, « Niveaux »). */
+export const RESERVED_APP_PREFIX = "forgeron.";
+
+/** Whether an app identifier is in the namespace reserved to Official apps. */
+export function isReservedAppId(app: string): boolean {
+  return app.startsWith(RESERVED_APP_PREFIX);
+}
+
+export type PartnerApprovalProblem =
+  | "approval_revoked"
+  | "approval_expired"
+  | "approval_too_long"
+  | "approval_other_app"
+  | "approval_other_publisher"
+  | "approval_above_ceiling";
+
+/** The longest a Partner approval lasts: 12 months. */
+const APPROVAL_MAX_MS = 366 * 24 * 60 * 60 * 1000;
+
+/**
+ * Whether a Partner approval lets the release (`app`, `publisher` = the account that sealed it,
+ * the `permissions` it asks for) show the Partner badge at `now`. Above the ceiling is not a
+ * refusal: the release installs as Developer (SF6018). Any other problem is SF6017.
+ */
+export function partnerApprovalProblems(
+  approval: PartnerApproval,
+  release: { app: string; publisher: string; permissions: readonly string[] },
+  context: { now: string; revoked: RevokedSet },
+): PartnerApprovalProblem[] {
+  const problems: PartnerApprovalProblem[] = [];
+  if (context.revoked.has(`partner-approval:${approval.id}`)) problems.push("approval_revoked");
+  if (approval.expiresAt <= context.now) problems.push("approval_expired");
+  if (Date.parse(approval.expiresAt) - Date.parse(approval.issuedAt) > APPROVAL_MAX_MS)
+    problems.push("approval_too_long");
+  if (approval.app !== release.app) problems.push("approval_other_app");
+  if (approval.publisher.account !== release.publisher) problems.push("approval_other_publisher");
+  if (release.permissions.some((p) => !approval.permissionCeiling.includes(p)))
+    problems.push("approval_above_ceiling");
+  return problems;
 }

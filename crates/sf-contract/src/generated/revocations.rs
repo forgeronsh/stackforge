@@ -46,6 +46,8 @@ pub enum RevocationKind {
     Countersign,
     #[serde(rename = "clearance")]
     Clearance,
+    #[serde(rename = "partner-approval")]
+    PartnerApproval,
     #[serde(rename = "bundle")]
     Bundle,
     #[serde(rename = "runtime")]
@@ -75,6 +77,7 @@ impl ::std::fmt::Display for RevocationKind {
             Self::ServiceKey => f.write_str("service-key"),
             Self::Countersign => f.write_str("countersign"),
             Self::Clearance => f.write_str("clearance"),
+            Self::PartnerApproval => f.write_str("partner-approval"),
             Self::Bundle => f.write_str("bundle"),
             Self::Runtime => f.write_str("runtime"),
             Self::Authority => f.write_str("authority"),
@@ -90,6 +93,7 @@ impl ::std::str::FromStr for RevocationKind {
             "service-key" => Ok(Self::ServiceKey),
             "countersign" => Ok(Self::Countersign),
             "clearance" => Ok(Self::Clearance),
+            "partner-approval" => Ok(Self::PartnerApproval),
             "bundle" => Ok(Self::Bundle),
             "runtime" => Ok(Self::Runtime),
             "authority" => Ok(Self::Authority),

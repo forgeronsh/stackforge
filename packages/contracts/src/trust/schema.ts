@@ -15,6 +15,7 @@ export const TRUST_ROOT_FORMAT = "stackforge.trust-root/1";
 export const IDENTITY_FORMAT = "stackforge.identity/1";
 export const COUNTERSIGN_FORMAT = "stackforge.countersign/1";
 export const CLEARANCE_FORMAT = "stackforge.clearance/1";
+export const PARTNER_APPROVAL_FORMAT = "stackforge.partner-approval/1";
 export const REVOCATIONS_FORMAT = "stackforge.revocations/1";
 export const RUNTIME_RELEASE_FORMAT = "stackforge.runtime-release/2";
 export const INTEGRITY_REPORT_FORMAT = "stackforge.integrity-report/1";
@@ -24,6 +25,7 @@ export const INTEGRITY_VERDICT_FORMAT = "stackforge.integrity-verdict/1";
 export const TRUST_PAYLOAD_TYPES = {
   countersign: "application/vnd.stackforge.countersign+json",
   clearance: "application/vnd.stackforge.clearance+json",
+  "partner-approval": "application/vnd.stackforge.partner-approval+json",
   revocations: "application/vnd.stackforge.revocations+json",
   "runtime-release": "application/vnd.stackforge.runtime-release+json",
   "integrity-report": "application/vnd.stackforge.integrity-report+json",
@@ -48,6 +50,7 @@ export const DeviceIdSchema = idOf("dev").meta({ id: "DeviceId" });
 export const ServiceKeyIdSchema = idOf("sk").meta({ id: "ServiceKeyId" });
 export const CountersignIdSchema = idOf("cs").meta({ id: "CountersignId" });
 export const ClearanceIdSchema = idOf("clr").meta({ id: "ClearanceId" });
+export const PartnerApprovalIdSchema = idOf("pap").meta({ id: "PartnerApprovalId" });
 export const SubmissionIdSchema = idOf("sub").meta({ id: "SubmissionId" });
 export const InstanceIdSchema = idOf("inst").meta({ id: "InstanceId" });
 
@@ -69,12 +72,21 @@ const AuthorityIdSchema = z.string().regex(/^[a-z][a-z0-9-]{1,62}$/);
  * minutes). identity-ca: Identity certificates of developers' device keys (7 days), and the
  * Forgeron signature on a Countersign. review: review statements and Clearances. revocation: the
  * revocation list. runtime: runtime releases and integrity verdicts. timestamp: RFC 3161 time,
- * since a tile-based log entry carries no signed time.
+ * since a tile-based log entry carries no signed time. official: the seal of Forgeron's own apps,
+ * held in the KMS and used by the release pipeline only; it is what makes an app Official.
  */
 export const ForgeronAuthoritySchema = z
   .strictObject({
     id: AuthorityIdSchema,
-    role: z.enum(["release-ca", "identity-ca", "review", "revocation", "runtime", "timestamp"]),
+    role: z.enum([
+      "release-ca",
+      "identity-ca",
+      "review",
+      "revocation",
+      "runtime",
+      "timestamp",
+      "official",
+    ]),
     key: PublicKeySchema,
     validFrom: TimeSchema,
     validUntil: TimeSchema.optional(),
@@ -277,6 +289,31 @@ export const ClearanceSchema = z
   })
   .meta({ id: "Clearance", description: "Exceptional access granted by Forgeron to an app" });
 
+// Partner approval -----------------------------------------------------------------------------
+
+/**
+ * Forgeron's approval of one app of a verified partner publisher, after the deeper review of a
+ * `partner-app` Submission. Signed by the review key. A release that carries it, sealed by the
+ * partner's own key, shows the Partner badge as long as the approval is valid, the app is the
+ * one named and every permission it asks for is within `permissionCeiling`. It grants no
+ * permission by itself: a system.* or feature.* one still needs its Clearance.
+ */
+export const PartnerApprovalSchema = z
+  .strictObject({
+    format: z.literal(PARTNER_APPROVAL_FORMAT),
+    id: PartnerApprovalIdSchema,
+    app: OwnedIdSchema,
+    /** The verified publisher: the account (or organization) that sealed it. */
+    publisher: z.strictObject({ account: AccountIdSchema, handle: HandleSchema }),
+    /** The permissions the app may ask for while it keeps the badge; more means a new review. */
+    permissionCeiling: z.array(z.string().min(1).max(100)).max(128),
+    submission: SubmissionIdSchema,
+    issuedAt: TimeSchema,
+    /** At most 12 months after `issuedAt` (`partnerApprovalProblems`). */
+    expiresAt: TimeSchema,
+  })
+  .meta({ id: "PartnerApproval", description: "Forgeron approves an app of a verified partner" });
+
 // Revocations ----------------------------------------------------------------------------------
 
 export const RevocationKindSchema = z.enum([
@@ -285,6 +322,7 @@ export const RevocationKindSchema = z.enum([
   "service-key",
   "countersign",
   "clearance",
+  "partner-approval",
   "bundle",
   "runtime",
   "authority",
@@ -506,6 +544,7 @@ export type TrustEnvelope = z.infer<typeof TrustEnvelopeSchema>;
 export type Identity = z.infer<typeof IdentitySchema>;
 export type Countersign = z.infer<typeof CountersignSchema>;
 export type Clearance = z.infer<typeof ClearanceSchema>;
+export type PartnerApproval = z.infer<typeof PartnerApprovalSchema>;
 export type Revocation = z.infer<typeof RevocationSchema>;
 export type Revocations = z.infer<typeof RevocationsSchema>;
 export type TicketClaims = z.infer<typeof TicketClaimsSchema>;
