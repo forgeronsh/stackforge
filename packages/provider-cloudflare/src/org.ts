@@ -288,6 +288,8 @@ export interface OrganizationConfig {
   /** Revoked things as `<kind>:<subject>`. */
   revoked?: string[];
   developerMode?: boolean;
+  /** Set by an admin: only Official and Partner versions install (SF6020). */
+  onlyTrusted?: boolean;
 }
 
 /** How an install request ended. */
@@ -1387,6 +1389,21 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       await this.ctx.storage.setAlarm(nextBackupAt(config.handle, Date.now()));
   }
 
+  /** Whether only Official and Partner versions install here. */
+  onlyTrusted(): boolean {
+    return this.#organization().onlyTrusted ?? false;
+  }
+
+  /** An admin turns "only Official and Partner apps" on or off. */
+  setOnlyTrusted(value: boolean): void {
+    const config = this.#organization();
+    config.onlyTrusted = value;
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_org_config (k, v) VALUES ('organization', ?)",
+      JSON.stringify(config),
+    );
+  }
+
   /**
    * Adds Forgeron's authorities the Organization does not trust yet (a release-ca or review key
    * made after it was created), as a phone's root store gains the vendor's new keys. Only
@@ -1702,6 +1719,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         revoked: new Set(org.revoked ?? []),
         organization: org.handle,
         developerMode: org.developerMode ?? false,
+        onlyTrusted: org.onlyTrusted ?? false,
       };
     };
     // Its code is kept by digest before the version can serve: files that match their
@@ -1749,6 +1767,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         apps: () => this.apps(),
         appAccess: (a) => this.appAccess(a),
         setGrant: (a, s, g) => this.setGrant(a, s, g),
+        onlyTrusted: () => this.onlyTrusted(),
+        setOnlyTrusted: (v) => this.setOnlyTrusted(v),
         installState: (a) => this.installState(a),
         installHistory: (a) => this.installHistory(a),
         approveInstall: (a, b) => this.approveInstall(a, b),

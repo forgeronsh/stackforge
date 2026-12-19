@@ -9,7 +9,7 @@ import {
   SIGSTORE_BUNDLE_MEDIA_TYPE,
   type ReleaseStatement,
 } from "@stackforge/contracts/bundle";
-import { preAuthEncoding } from "@stackforge/contracts/trust";
+import { isReservedAppId, preAuthEncoding } from "@stackforge/contracts/trust";
 
 import type { Signer } from "./signer.ts";
 
@@ -109,4 +109,25 @@ export async function sealRecordedBuild(
   }
   const attached = await build.attachSeal(sealed.seal, logIndex ?? undefined);
   return attached.ok ? { ...sealed, logIndex } : { ok: false, reason: "not_built" };
+}
+
+/**
+ * The official seal (C9, « Niveaux »): the same seal as a build's, made with the `official`
+ * authority's key, and only for a Forgeron app (`forgeron.` identifier) that the Builds service
+ * built. The caller is the platform's operator path (system apps); a user's build never gets it.
+ */
+export async function sealOfficialBuild(
+  build: RecordedBuild,
+  signer: Signer,
+  log?: SealLog,
+): Promise<
+  | { ok: true; seal: BuildSeal; logIndex: number | null }
+  | { ok: false; reason: SealRefusal | "not_built" | "not_logged" | "not_official" }
+> {
+  const record = await build.record();
+  const app = (record?.statement as { predicate?: { app?: { id?: unknown } } } | null | undefined)
+    ?.predicate?.app?.id;
+  if (typeof app !== "string" || !isReservedAppId(app))
+    return { ok: false, reason: "not_official" };
+  return sealRecordedBuild(build, signer, log);
 }

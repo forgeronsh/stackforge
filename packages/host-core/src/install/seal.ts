@@ -40,6 +40,8 @@ export interface SealPolicy {
   organization: string;
   /** Turned on by the organization's owner: development and unverified bundles may run. */
   developerMode: boolean;
+  /** Set by an admin: only Official and Partner versions install (SF6020). Off by default. */
+  onlyTrusted?: boolean;
 }
 
 export type Distribution = "internal" | "catalog" | "development" | "unverified";
@@ -139,7 +141,14 @@ const SYSTEM_OWNER = "forgeron.";
 const exceptional = (permission: string): boolean =>
   permission.startsWith("system.") || permission.startsWith("feature.");
 
+const onlyTrustedRefusal = (asks: Asks): SealCheck =>
+  refuse(
+    "SF6020",
+    `This organization accepts only Official and Partner apps: ${asks.appId} is a Developer app.`,
+  );
+
 function unverified(asks: Asks, policy: SealPolicy): SealCheck {
+  if (policy.onlyTrusted) return onlyTrustedRefusal(asks);
   if (!policy.developerMode) return refuse("SF6002", "The bundle has no seal this server trusts.");
   const p = asks.permissions.find(exceptional);
   if (p !== undefined)
@@ -269,6 +278,7 @@ export async function verifySeals(
   const { level, levelNote } = official
     ? { level: "official" as const, levelNote: null }
     : await partnerLevel(asks, predicate.signer.identity, clearances, policy, now, all);
+  if (policy.onlyTrusted && level === "developer") return onlyTrustedRefusal(asks);
   return {
     ok: true,
     level,

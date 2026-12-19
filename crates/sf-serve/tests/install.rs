@@ -47,6 +47,7 @@ fn policy() -> Policy {
         revoked: BTreeSet::new(),
         organization: "acme".into(),
         developer_mode: false,
+        only_trusted: false,
     }
 }
 

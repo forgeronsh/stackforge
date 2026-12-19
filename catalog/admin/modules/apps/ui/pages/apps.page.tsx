@@ -1,19 +1,41 @@
 // Apps: every app of the Organization, its version, and a mark on the ones whose new version
 // waits for an approval.
-import { AppMark, Badge } from "@forgeron/ui";
+import { AppMark, Badge, Switch } from "@forgeron/ui";
 import { page } from "@stackforge/sdk";
-import { Link, useQuery } from "@stackforge/sdk/pages";
+import { Link, useAction, useQuery } from "@stackforge/sdk/pages";
 
 import { Empty, Head, Loading, Shell } from "../../../../shared/ui/shell.tsx";
+import type { setTrustPolicy } from "../../actions/set-trust-policy.action.ts";
+import type { getTrustPolicy } from "../../queries/get-trust-policy.query.ts";
 import type { listApps } from "../../queries/list-apps.query.ts";
 
 function Apps() {
   const apps = useQuery<typeof listApps>("apps.list", {});
   const list = apps.data ?? [];
+  const policy = useQuery<typeof getTrustPolicy>("apps.trust", {});
+  const setPolicy = useAction<typeof setTrustPolicy>("apps.setTrust");
   return (
     <Shell title="Apps">
       <Head title="Apps" sub="Every app of the Organization, its version, and who opens it." />
       <Loading error={apps.error} loading={apps.loading && !apps.data} />
+      {policy.data ? (
+        <div className="fg-slab fg-ws-card">
+          <div className="fg-ws-row-link">
+            <span className="fg-ws-row-t">
+              <span>Only Official and Partner apps</span>
+              <span className="fg-faint">
+                Refuse versions made by a Developer. Apps already installed keep running.
+              </span>
+            </span>
+            <Switch
+              aria-label="Only Official and Partner apps"
+              checked={policy.data.only_trusted}
+              disabled={setPolicy.pending}
+              onCheckedChange={(on: boolean) => void setPolicy.run({ only_trusted: on })}
+            />
+          </div>
+        </div>
+      ) : null}
       {apps.data && list.length === 0 ? (
         <Empty scene="tray" title="No app yet" description="Deploy an app: it shows up here." />
       ) : null}

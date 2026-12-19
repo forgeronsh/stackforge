@@ -5,9 +5,11 @@ import { OrgFake, testApp, type TestApp } from "@stackforge/sdk/testing";
 
 import adminApp from "./app.ts";
 import { approveVersion } from "./modules/apps/actions/approve-version.action.ts";
+import { setTrustPolicy } from "./modules/apps/actions/set-trust-policy.action.ts";
 import { declineVersion } from "./modules/apps/actions/decline-version.action.ts";
 import { rollBack } from "./modules/apps/actions/roll-back.action.ts";
 import { setAccess } from "./modules/apps/actions/set-access.action.ts";
+import { getTrustPolicy } from "./modules/apps/queries/get-trust-policy.query.ts";
 import { getVersions } from "./modules/apps/queries/get-versions.query.ts";
 import { listApps } from "./modules/apps/queries/list-apps.query.ts";
 import { dismissRequests } from "./modules/marketplace/actions/dismiss-requests.action.ts";
@@ -31,6 +33,8 @@ const definitions = [
   setTeamMember,
   listApps,
   getVersions,
+  getTrustPolicy,
+  setTrustPolicy,
   setAccess,
   approveVersion,
   declineVersion,

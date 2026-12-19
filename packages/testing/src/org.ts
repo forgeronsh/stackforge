@@ -71,6 +71,7 @@ const version = (v: OrgVersion, now: string, live: boolean) => ({
   live_since: live ? (v.received_at ?? now) : null,
   sealed_by: ["forgeron"],
   distribution: "internal",
+  trust_level: "developer" as const,
 });
 
 /** What each permission of `next` is, against `live`: new, widened (more targets) or the same. */
@@ -94,6 +95,7 @@ export function permissionChanges(
 }
 
 export class OrgFake {
+  onlyTrusted = false;
   readonly people: Map<string, Required<Omit<OrgPerson, "name">> & { name: string | null }>;
   readonly teams: Map<string, { name: string; permissions: string[] }>;
   readonly apps: Map<string, OrgApp>;
@@ -228,6 +230,11 @@ export class OrgFake {
         app.access = access;
         return {};
       }
+      case "admin.trust.get":
+        return { only_trusted: this.onlyTrusted };
+      case "admin.trust.set":
+        this.onlyTrusted = Boolean(args.only_trusted);
+        return { only_trusted: this.onlyTrusted };
       case "admin.apps.versions": {
         const app = this.#installed(args.app);
         const now = this.#now();

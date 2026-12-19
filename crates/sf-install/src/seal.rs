@@ -38,6 +38,8 @@ pub struct Policy {
     pub organization: String,
     /// Turned on by the organization's owner: development and unverified bundles may run.
     pub developer_mode: bool,
+    /// Set by an admin: only Official and Partner versions install (SF6020). Off by default.
+    pub only_trusted: bool,
 }
 
 impl Policy {
@@ -430,6 +432,9 @@ pub fn verify(
             &all,
         )
     };
+    if policy.only_trusted && level == TrustLevel::Developer {
+        return Err(only_trusted_refusal(asks));
+    }
     Ok(Verified {
         level,
         level_note,
@@ -437,6 +442,16 @@ pub fn verify(
         sealed_by,
         expires_at: expires_at.map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
     })
+}
+
+fn only_trusted_refusal(asks: &Asks<'_>) -> Refusal {
+    Refusal::new(
+        "SF6020",
+        format!(
+            "This organization accepts only Official and Partner apps: {} is a Developer app.",
+            asks.app_id
+        ),
+    )
 }
 
 /// The `forgeron.` identifiers belong to Official apps (SF6019). The rule applies once the
@@ -538,6 +553,9 @@ fn exceptional(permission: &str) -> bool {
 }
 
 fn unverified(asks: &Asks<'_>, policy: &Policy, why: &str) -> Result<Verified, Refusal> {
+    if policy.only_trusted {
+        return Err(only_trusted_refusal(asks));
+    }
     if !policy.developer_mode {
         return Err(
             Refusal::new("SF6002", "The bundle has no seal this server trusts.").detail(why),

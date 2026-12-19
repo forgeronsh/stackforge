@@ -13,7 +13,12 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import type { BuildObject } from "./builds.ts";
 import type { LogObject } from "./log.ts";
 import { localSigner, type Signer } from "./signer.ts";
-import { sealRecordedBuild, type RecordedBuild, type SealRefusal } from "./seal.ts";
+import {
+  sealOfficialBuild,
+  sealRecordedBuild,
+  type RecordedBuild,
+  type SealRefusal,
+} from "./seal.ts";
 
 /** The bindings of the Seal Worker. */
 export interface SealBindings {
@@ -25,10 +30,19 @@ export interface SealBindings {
   SF_RELEASE_ID?: string;
   /** The release-ca's private key, Ed25519 PKCS #8 in base64: a secret. */
   SF_RELEASE_KEY?: string;
+  /** The official authority's id in the trust root (`forgeron-official-1`). */
+  SF_OFFICIAL_ID?: string;
+  /** The official authority's private key, Ed25519 PKCS #8 in base64: a secret. */
+  SF_OFFICIAL_KEY?: string;
 }
 
 /** Why the Seal Worker did not seal. */
-export type SealWorkerRefusal = SealRefusal | "not_built" | "not_logged" | "not_configured";
+export type SealWorkerRefusal =
+  | SealRefusal
+  | "not_built"
+  | "not_logged"
+  | "not_configured"
+  | "not_official";
 
 /** The log the seals go to: one per Seal Worker. */
 export const SEAL_LOG = "builds";
@@ -37,6 +51,12 @@ export const SEAL_LOG = "builds";
 export async function releaseSigner(env: SealBindings): Promise<Signer | null> {
   if (env.SF_RELEASE_KEY === undefined || env.SF_RELEASE_ID === undefined) return null;
   return localSigner(env.SF_RELEASE_ID, env.SF_RELEASE_KEY);
+}
+
+/** The official key of `env`, or `null` when the Worker does not hold it yet. */
+export async function officialSigner(env: SealBindings): Promise<Signer | null> {
+  if (env.SF_OFFICIAL_KEY === undefined || env.SF_OFFICIAL_ID === undefined) return null;
+  return localSigner(env.SF_OFFICIAL_ID, env.SF_OFFICIAL_KEY);
 }
 
 export default class SealService extends WorkerEntrypoint<SealBindings> {
@@ -55,6 +75,26 @@ export default class SealService extends WorkerEntrypoint<SealBindings> {
     const build = builds.get(builds.idFromName(name)) as unknown as RecordedBuild;
     const log = logs.get(logs.idFromName(SEAL_LOG));
     const sealed = await sealRecordedBuild(build, signer, log);
+    if (!sealed.ok) return sealed;
+    return { ok: true, logIndex: sealed.logIndex ?? 0 };
+  }
+
+  /**
+   * Seals the build `name` of a Forgeron app (`forgeron.` identifier) with the official key. Only
+   * the platform's operator path calls it, for the system apps. `not_configured` while the
+   * Worker holds no official key: the caller then seals as before.
+   */
+  async sealOfficial(
+    name: string,
+  ): Promise<{ ok: true; logIndex: number } | { ok: false; reason: SealWorkerRefusal }> {
+    const builds = this.env.SF_BUILD;
+    const logs = this.env.SF_LOG;
+    const signer = await officialSigner(this.env);
+    if (builds === undefined || logs === undefined || signer === null)
+      return { ok: false, reason: "not_configured" };
+    const build = builds.get(builds.idFromName(name)) as unknown as RecordedBuild;
+    const log = logs.get(logs.idFromName(SEAL_LOG));
+    const sealed = await sealOfficialBuild(build, signer, log);
     if (!sealed.ok) return sealed;
     return { ok: true, logIndex: sealed.logIndex ?? 0 };
   }

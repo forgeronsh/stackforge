@@ -109,6 +109,9 @@ export interface Administration {
       grant: OpArgs<"admin.apps.set_access">["grant"],
     ): Admin<"admin.apps.set_access">;
     versions(app: string): Admin<"admin.apps.versions">;
+    /** Whether only Official and Partner versions install here. */
+    trust(): Admin<"admin.trust.get">;
+    setTrust(onlyTrusted: boolean): Admin<"admin.trust.set">;
     approve(app: string): Admin<"admin.apps.approve">;
     decline(app: string): Admin<"admin.apps.decline">;
     rollback(
