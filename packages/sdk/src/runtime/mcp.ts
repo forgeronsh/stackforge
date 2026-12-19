@@ -157,15 +157,13 @@ export interface McpEndpointOptions {
 
 type Handler = { fetch(request: Request): Promise<Response> };
 
-/** The fetch of the app's MCP endpoint. The SDK is imported on the first request. */
+/**
+ * The fetch of the app's MCP endpoint, for the request it is made for: its `caller` holds that
+ * request's capability, which a Worker cannot use from another request. The SDK is imported on
+ * the first request, and only once.
+ */
 export function mcpEndpoint(options: McpEndpointOptions): Handler {
-  let handler: Promise<Handler> | undefined;
-  return {
-    fetch(request) {
-      handler ??= createHandler(options);
-      return handler.then((h) => h.fetch(request));
-    },
-  };
+  return { fetch: async (request) => (await createHandler(options)).fetch(request) };
 }
 
 async function createHandler({ engine, caller, audit }: McpEndpointOptions): Promise<Handler> {

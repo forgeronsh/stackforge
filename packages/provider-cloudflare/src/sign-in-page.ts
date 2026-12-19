@@ -24,7 +24,11 @@ const hidden = (go: Continue): string =>
 
 /** The address to go on to once signed in. */
 export const continueUrl = (go: Continue): string => {
-  if (go.app === null) return "/";
+  // Signing in for the MCP address goes back to its consent screen, whichever way the person signed in.
+  if (go.app === null)
+    return go.return.startsWith("/authorize?")
+      ? `/?${new URLSearchParams({ return: go.return }).toString()}`
+      : "/";
   const params = new URLSearchParams({ app: go.app, return: go.return });
   return `/?${params.toString()}`;
 };

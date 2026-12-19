@@ -9,8 +9,11 @@
   },
   "dependencies": {
     "@forgeron/icons": "https://github.com/forgeronsh/ui/releases/download/icons-v0.1.0/forgeron-icons-0.1.0.tgz",
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "@stackforge/codemode": "workspace:*",
     "@stackforge/contracts": "workspace:*",
-    "@stackforge/host-core": "workspace:*"
+    "@stackforge/host-core": "workspace:*",
+    "quickjs-emscripten-core": "0.32.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261216.1",

@@ -201,6 +201,8 @@ export async function signIn(
     const go = continueOf(url.searchParams.get("app"), url.searchParams.get("return"));
     const who = token === undefined ? null : await host.whoIs(token);
     if (who === null) return page(signInPage(org, go, nonce, undefined, await forgeron()), nonce);
+    if (go.app === null && go.return.startsWith("/authorize?"))
+      return redirect(go.return, NO_STORE);
     if (go.app === null) {
       // Signed in, nowhere asked for: the Organization's hub, where it has one.
       if ((await host.appAt("hub")) !== null)

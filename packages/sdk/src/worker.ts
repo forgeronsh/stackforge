@@ -116,7 +116,6 @@ export function createWorker(options: WorkerOptions) {
   const outbox: Delivery[] = [];
   const sinks = consoleSinks(outbox);
   let engine: Engine | undefined;
-  let mcp: ReturnType<typeof mcpEndpoint> | undefined;
   const engineFor = (env: WorkerEnv, capability: HostTransport | undefined) => {
     if (engine !== undefined) return engine;
     const transport =
@@ -159,7 +158,9 @@ export function createWorker(options: WorkerOptions) {
               'This app does not offer MCP: add "mcp" to the interfaces of app.ts.',
             );
           }
-          mcp ??= mcpEndpoint({
+          // One endpoint per request: it holds this request's caller and capability, which a
+          // Worker's isolate must not carry over to the next request.
+          const mcp = mcpEndpoint({
             engine: app,
             caller: callerOf,
             audit: ({ tool, caller: who, outcome }) =>
