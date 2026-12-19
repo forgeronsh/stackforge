@@ -11,7 +11,7 @@ export default app({
   name: "Administration",
   summary:
     "Invite members, make teams, give them roles in each app, approve versions, read the audit.",
-  modules: ["people", "apps", "audit"],
+  modules: ["home", "people", "apps", "audit"],
   interfaces: ["web", "api"],
   // No profile: only the admin team, which gets every level of every app, opens it.
   permissions: {

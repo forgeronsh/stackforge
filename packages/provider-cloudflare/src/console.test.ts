@@ -251,14 +251,35 @@ describe("the console, without the CLI", () => {
 
     let acme = await page("/orgs/acme", cookie);
     expect(acme).not.toContain("Join as admin");
-    expect(acme).toContain("lea@acme.test");
-    expect(acme).toContain(">Admin</span>");
-    expect(acme).toContain(">Linked</span>");
     expect(acme).toContain('href="https://acme.forgeron.test/forgeron/start"');
     expect(acme).toContain("No app yet");
     expect(acme).toContain("build service is not deployed yet");
     expect(acme).toContain("acme.forgeron.test");
+    // The sidebar of an Organization, as the prototype: Overview to Data and backups.
+    for (const section of ["usage", "apps", "updates", "logs", "audit", "support", "settings"])
+      expect(acme).toContain(`href="/orgs/acme/${section}"`);
+    for (const section of ["domains", "members", "hosting", "data"])
+      expect(acme).toContain(`href="/orgs/acme/settings/${section}"`);
+    expect(acme).toContain("All organizations");
+    acme = await page("/orgs/acme/settings/members", cookie);
+    expect(acme).toContain("lea@acme.test");
+    expect(acme).toContain(">Admin</span>");
+    expect(acme).toContain(">Linked</span>");
     expect(await page("/", cookie)).toContain('href="/orgs/acme"');
+    // Every entry of both sidebars opens a page of its own, lit in the sidebar.
+    const home = await page("/", cookie);
+    const entries = [
+      ...home.matchAll(/class="fg-nav-i"[^>]*?href="([^"]+)"|href="([^"]+)" class="fg-nav-i"/g),
+    ]
+      .map((m) => m[1] ?? m[2] ?? "")
+      .filter((href) => href.startsWith("/"));
+    expect(entries).toContain("/billing");
+    expect(entries).toContain("/developer/submissions");
+    for (const href of [...entries, "/orgs/acme/logs", "/orgs/acme/settings/data"]) {
+      const opened = await at(`${CONSOLE}${href}`, { cookie });
+      expect({ href, status: opened.status }).toEqual({ href, status: 200 });
+      expect(await opened.text()).toContain(`href="${href}" class="fg-nav-i" aria-current="page"`);
+    }
 
     // A member invited by mail.
     const invited = await form(
@@ -266,12 +287,14 @@ describe("the console, without the CLI", () => {
       { email: "Sam@Acme.test", role: "member" },
       cookie,
     );
-    expect(invited.headers.get("location")).toBe("/orgs/acme?invited=sam%40acme.test");
+    expect(invited.headers.get("location")).toBe(
+      "/orgs/acme/settings/members?invited=sam%40acme.test",
+    );
     const mail = (await mails()).find((m) => m.to === "sam@acme.test");
     expect(mail?.text).toContain("Léa Moreau (@lea) invited you to Acme");
     const link = /(https:\/\/acme\.forgeron\.test\/invite\?token=\S+)/.exec(mail?.text ?? "")?.[1];
     expect(link).toBeDefined();
-    acme = await page("/orgs/acme", cookie);
+    acme = await page("/orgs/acme/settings/members", cookie);
     expect(acme).toContain("Invitations waiting");
     expect(acme).toContain("sam@acme.test");
 
@@ -285,16 +308,16 @@ describe("the console, without the CLI", () => {
       "token",
     );
     await form("https://acme.forgeron.test/invite", { token: token ?? "", name: "Sam" });
-    acme = await page("/orgs/acme", cookie);
+    acme = await page("/orgs/acme/settings/members", cookie);
     expect(acme).not.toContain("Invitations waiting");
     const sam = /name="person" value="(per_[^"]+)"/.exec(acme)?.[1] ?? "";
     expect(sam).not.toBe("");
 
     // Disabled, then enabled again; the last admin and yourself cannot be disabled.
     await form(`${CONSOLE}/orgs/acme/members/disable`, { person: sam }, cookie);
-    expect(await page("/orgs/acme", cookie)).toContain(">Disabled</span>");
+    expect(await page("/orgs/acme/settings/members", cookie)).toContain(">Disabled</span>");
     await form(`${CONSOLE}/orgs/acme/members/enable`, { person: sam }, cookie);
-    expect(await page("/orgs/acme", cookie)).not.toContain(">Disabled</span>");
+    expect(await page("/orgs/acme/settings/members", cookie)).not.toContain(">Disabled</span>");
     const people = (await (
       await worker.fetch("/__test/install?org=acme", {
         method: "POST",
@@ -381,7 +404,7 @@ describe("Sign in with Forgeron", () => {
     expect(firstTime.callback.status).toBe(302);
     expect(firstTime.callback.headers.get("location")).toBe("/?app=tasks&return=%2Fissues");
     expect(orgCookieOf(firstTime.callback)).toMatch(/^__Host-sf_org=/);
-    let gamma = await page("/orgs/gamma", nina);
+    let gamma = await page("/orgs/gamma/settings/members", nina);
     expect(gamma).not.toContain("Invitations waiting");
     expect(gamma.match(/>Linked<\/span>/g)?.length).toBe(2);
 
@@ -425,7 +448,7 @@ describe("Sign in with Forgeron", () => {
     await form(`${CONSOLE}/orgs/gamma/members/enable`, { person: tomId }, nina);
 
     // Turned off by an admin: not offered, and a code still on its way is refused.
-    gamma = await page("/orgs/gamma", nina);
+    gamma = await page("/orgs/gamma/settings", nina);
     expect(gamma).toContain("Sign-in methods");
     const pending = await at("https://gamma.forgeron.test/forgeron/start");
     const pendingFlow = first(pending.headers.get("set-cookie"));
@@ -433,7 +456,7 @@ describe("Sign in with Forgeron", () => {
       await at(pending.headers.get("location") ?? "", { cookie: tom })
     ).headers.get("location");
     await form(`${CONSOLE}/orgs/gamma/methods/forgeron`, { on: "off" }, nina);
-    expect(await page("/orgs/gamma", nina)).toContain("Turn on");
+    expect(await page("/orgs/gamma/settings", nina)).toContain("Turn on");
     expect(await (await at("https://gamma.forgeron.test/")).text()).not.toContain(
       "Continue with Forgeron",
     );
