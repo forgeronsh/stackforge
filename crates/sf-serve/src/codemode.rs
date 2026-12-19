@@ -72,6 +72,8 @@ struct Runner {
     next: AtomicU64,
     alive: Arc<AtomicBool>,
     tools: Value,
+    /// The tools of the views and the two loaders, as the runner defines them.
+    views: Value,
 }
 
 impl CodeMode {
@@ -86,6 +88,11 @@ impl CodeMode {
     /// The two tools, as the runner defines them.
     pub(crate) async fn tools(&self) -> Result<Value, String> {
         Ok(self.runner().await?.tools.clone())
+    }
+
+    /// The views' tools and loaders (`{ tools, mime, card, panel }`), as the runner defines them.
+    pub(crate) async fn views(&self) -> Result<Value, String> {
+        Ok(self.runner().await?.views.clone())
     }
 
     /// Runs a `search` or `execute` script for one member: `apps` are the tool lists of the
@@ -186,6 +193,7 @@ impl CodeMode {
             return Err("the code mode runner did not say it was ready".to_owned());
         }
         let tools = ready.get("tools").cloned().unwrap_or_else(|| json!([]));
+        let views = ready.get("views").cloned().unwrap_or(Value::Null);
         let alive = Arc::new(AtomicBool::new(true));
         let runs: Runs = Arc::new(Mutex::new(HashMap::new()));
         listen(lines, Arc::clone(&runs), Arc::clone(&alive));
@@ -196,6 +204,7 @@ impl CodeMode {
             next: AtomicU64::new(1),
             alive,
             tools,
+            views,
         })
     }
 }

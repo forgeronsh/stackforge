@@ -6,7 +6,7 @@
 // runner → server  {"op":"call","id":1,"seq":0,"app":"tasks","tool":"issues_list","arguments":{...}}
 // server → runner  {"op":"answer","id":1,"seq":0,"result":{ToolResult}}
 // runner → server  {"op":"done","id":1,"result":{ToolResult},"calls":[CallRecord...]}
-// At start, the runner writes {"op":"ready","tools":[the two tool definitions]}.
+// At start, the runner writes {"op":"ready","tools":[the two tool definitions],"views":{tools,mime,card,panel}}.
 //
 // Bundled into one file with QuickJS inside (bun run codemode-runner), which sf-serve embeds.
 import { createInterface } from "node:readline";
@@ -14,8 +14,13 @@ import { createInterface } from "node:readline";
 import {
   buildCatalog,
   callCodeMode,
+  CARD_URI,
   CODE_MODE_TOOLS,
+  PANEL_URI,
+  UI_MIME,
+  VIEW_TOOLS,
   loadSandbox,
+  loaderHtml,
   toToolResult,
   type AppTools,
   type ToolResult,
@@ -67,7 +72,17 @@ async function run(message: Extract<Incoming, { op: "run" }>) {
 }
 
 await loadSandbox();
-write({ op: "ready", tools: CODE_MODE_TOOLS });
+// The views' tools and the two loaders, so that the Rust server answers as the Cloud address does.
+write({
+  op: "ready",
+  tools: CODE_MODE_TOOLS,
+  views: {
+    tools: VIEW_TOOLS,
+    mime: UI_MIME,
+    card: { uri: CARD_URI, html: loaderHtml("card") },
+    panel: { uri: PANEL_URI, html: loaderHtml("panel") },
+  },
+});
 
 const lines = createInterface({ input: process.stdin });
 lines.on("line", (line) => {

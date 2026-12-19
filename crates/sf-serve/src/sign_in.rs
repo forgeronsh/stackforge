@@ -207,6 +207,13 @@ impl Org {
         })
     }
 
+    /// The access levels a person holds in an app (none: they may not open it).
+    pub(crate) fn levels_of(&self, person: &str, app: &str) -> Vec<String> {
+        self.access(app)
+            .and_then(|access| self.members().levels(person, app, &access).ok())
+            .unwrap_or_default()
+    }
+
     /// The page of an app a person was given no access to.
     fn no_access_page(&self, app: &str) -> Response<Body> {
         let name = self

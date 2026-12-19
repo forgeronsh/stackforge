@@ -73,6 +73,11 @@ fn mcp(url: &str, host: &str, token: &str, method: &str, params: &Value) -> Valu
     serde_json::from_str(rest).unwrap_or_else(|_| panic!("not JSON: {head}\n{rest}"))
 }
 
+/// The `result` of a JSON-RPC answer.
+fn result(answer: Value) -> Value {
+    answer["result"].clone()
+}
+
 fn names(listed: &Value) -> Vec<String> {
     listed["result"]["tools"]
         .as_array()
@@ -331,7 +336,8 @@ fn script(f: &Fixture, token: &str, tool: &str, code: &str) -> Value {
 fn code_mode_on_the_same_address_with_each_members_rights() {
     let f = start(McpTools::Code);
 
-    // Two tools, whatever the apps.
+    // Code mode's two tools, and the tools of the views once an app the member may open has some
+    // (Tasks has two): never one tool per operation.
     let tools = names(&mcp(
         &f.url,
         &f.host,
@@ -339,7 +345,106 @@ fn code_mode_on_the_same_address_with_each_members_rights() {
         "tools/list",
         &json!({}),
     ));
-    assert_eq!(tools, ["search", "execute"]);
+    assert_eq!(
+        tools,
+        [
+            "search",
+            "execute",
+            "forgeron_show",
+            "forgeron_open",
+            "forgeron_view_source",
+            "forgeron_call"
+        ]
+    );
+    let carol = names(&mcp(
+        &f.url,
+        &f.host,
+        &f.carol_token,
+        "tools/list",
+        &json!({}),
+    ));
+    assert_eq!(
+        carol,
+        ["search", "execute"],
+        "Carol opens no app with views"
+    );
+
+    // The views: named in the instructions, a card shown, a panel opened, the sealed file given,
+    // and a view's call run as the member.
+    let init = result(mcp(
+        &f.url,
+        &f.host,
+        &f.ada_token,
+        "initialize",
+        &json!({ "protocolVersion": "2025-11-25" }),
+    ));
+    let said = init["instructions"].as_str().unwrap();
+    assert!(said.contains("tasks / issue-card (card)"), "{said}");
+    assert!(said.contains("tasks / my-day (panel)"), "{said}");
+    let loader = result(mcp(
+        &f.url,
+        &f.host,
+        &f.ada_token,
+        "resources/read",
+        &json!({ "uri": "ui://forgeron/card" }),
+    ));
+    assert!(
+        loader["contents"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("forgeron_view_source")
+    );
+    let call = |tool: &str, args: Value| {
+        result(mcp(
+            &f.url,
+            &f.host,
+            &f.ada_token,
+            "tools/call",
+            &json!({ "name": tool, "arguments": args }),
+        ))
+    };
+    let shown = call(
+        "forgeron_show",
+        json!({ "app": "tasks", "view": "issue-card", "params": { "key": "OPS-1" } }),
+    );
+    assert_eq!(
+        shown["structuredContent"],
+        json!({ "app": "tasks", "view": "issue-card", "params": { "key": "OPS-1" } })
+    );
+    assert_eq!(
+        call("forgeron_show", json!({ "app": "tasks", "view": "my-day" }))["isError"],
+        true,
+        "a panel is opened, not shown"
+    );
+    assert!(
+        call("forgeron_open", json!({ "app": "tasks", "view": "my-day" }))
+            .get("isError")
+            .is_none()
+    );
+    let source = call(
+        "forgeron_view_source",
+        json!({ "app": "tasks", "view": "issue-card" }),
+    );
+    assert!(
+        source["structuredContent"]["html"]
+            .as_str()
+            .unwrap()
+            .starts_with("<!doctype html>")
+    );
+    let teams = call(
+        "forgeron_call",
+        json!({ "app": "tasks", "operation": "teams.list", "input": {} }),
+    );
+    assert!(teams.get("isError").is_none(), "{teams}");
+    // Carol may not open Tasks: nothing of it reaches her, views included.
+    let denied = result(mcp(
+        &f.url,
+        &f.host,
+        &f.carol_token,
+        "tools/call",
+        &json!({ "name": "forgeron_show", "arguments": { "app": "tasks", "view": "issue-card" } }),
+    ));
+    assert_eq!(denied["isError"], true, "{denied}");
 
     // Each member's catalog holds only the apps they may open.
     let apps = |token: &str| {
@@ -435,7 +540,8 @@ fn code_mode_on_the_same_address_with_each_members_rights() {
     assert_eq!(notes[0]["actor"]["id"], ada.as_str());
     assert_eq!(notes[0]["resource"], "notes_create");
     let tasks = audit(work.path(), "tasks");
-    assert_eq!(tasks.len(), 2, "{tasks:#?}");
+    // The two calls of the script, and the view's call (`teams.list`): all Ada's, all allowed.
+    assert_eq!(tasks.len(), 3, "{tasks:#?}");
     assert!(
         tasks
             .iter()
