@@ -162,6 +162,12 @@ impl ::std::str::FromStr for DeployRequestFormat {
 pub enum DeployRequestFrom {
     #[serde(rename = "source")]
     Source {
+        #[serde(
+            default,
+            deserialize_with = "::json_serde::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        built: ::std::option::Option<DeployRequestFromBuilt>,
         distribution: SourceDistribution,
         files: ::std::vec::Vec<SourceFile>,
         #[serde(
@@ -177,6 +183,22 @@ pub enum DeployRequestFrom {
         bundle: DeployRequestFromBundle,
         distribution: BundleDistribution,
     },
+}
+#[doc = "`DeployRequestFromBuilt`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct DeployRequestFromBuilt {
+    pub digest: Digest,
 }
 #[doc = "`DeployRequestFromBundle`"]
 #[derive(

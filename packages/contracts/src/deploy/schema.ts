@@ -49,6 +49,13 @@ const SourceDeploySchema = z.strictObject({
       dirty: z.boolean(),
     })
     .optional(),
+  /**
+   * Builds is optional: the developer may build on their own machine and send the digest of the
+   * bundle they got. Forgeron Cloud rebuilds from this same source and goes on only when its
+   * bundle has the same digest (the build is reproducible): then it countersigns that bundle.
+   * Otherwise the deploy fails with SF7012.
+   */
+  built: z.strictObject({ digest: DigestSchema }).optional(),
   /** internal goes live in the organization; catalog also opens a Submission (listing, update). */
   distribution: z.enum(["internal", "catalog"]).meta({ id: "SourceDistribution" }),
 });

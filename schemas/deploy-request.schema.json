@@ -57,6 +57,18 @@
                   ],
                   "additionalProperties": false
                 },
+                "built": {
+                  "type": "object",
+                  "properties": {
+                    "digest": {
+                      "$ref": "#/$defs/Digest"
+                    }
+                  },
+                  "required": [
+                    "digest"
+                  ],
+                  "additionalProperties": false
+                },
                 "distribution": {
                   "$ref": "#/$defs/SourceDistribution"
                 }

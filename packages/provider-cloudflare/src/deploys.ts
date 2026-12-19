@@ -438,6 +438,18 @@ export class DeployObject extends DurableObject<DeployBindings> {
       return;
     }
     for (const step of ["install-deps", "analyze", "build"] as const) this.#step(step, "done");
+    // The developer built it too and says which bundle they got: the rebuild must be the same
+    // (C9, Builds optional), or Forgeron Cloud would countersign a bundle it did not check.
+    const asked = JSON.parse(String(row.request)) as DeployRequest;
+    const built = asked.from.kind === "source" ? asked.from.built?.digest : undefined;
+    if (built !== undefined && status.digest !== built) {
+      this.#fail(
+        "SF7012",
+        `The rebuild from your source gives ${status.digest ?? "no bundle"}, not ${built}: build again from the files you send, with the lockfile.`,
+        "build",
+      );
+      return;
+    }
     this.#step("seal", "running");
     if (status.state === "built") {
       const sealed = await this.sealBuild(this.#buildName());
