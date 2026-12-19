@@ -1,5 +1,5 @@
 {
   "extends": "@stackforge/tsconfig/base.json",
   "compilerOptions": { "types": ["node"] },
-  "include": ["src"]
+  "include": ["src", "runner"]
 }

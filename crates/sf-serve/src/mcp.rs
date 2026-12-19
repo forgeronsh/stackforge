@@ -38,6 +38,7 @@ use sf_members::{
     fingerprint, redirect_matches,
 };
 
+use crate::codemode::{Bridge, CodeMode};
 use crate::sign_in::{
     Org, SESSION_PATH, SIGN_IN_LABEL, encode, escape, now, page, parse_form, redirect, safe_return,
     session_cookie,
@@ -63,6 +64,9 @@ const APP_BODY_BYTES: usize = 16 * 1024 * 1024;
 const FORM_BYTES: usize = 16 * 1024;
 /// A tool name, as the Claude API takes it.
 const MAX_TOOL_NAME: usize = 64;
+/// The two tools of code mode.
+const SEARCH: &str = "search";
+const EXECUTE: &str = "execute";
 
 /// Reads a client's metadata document (CIMD) from its `https` address.
 pub type ReadDocument = dyn Fn(&str) -> Result<Value, String> + Send + Sync;
@@ -93,9 +97,12 @@ pub(crate) struct McpApp {
 }
 
 /// The MCP address of the Organization.
+#[derive(Clone)]
 pub(crate) struct McpSite {
     pub org: Arc<Org>,
     pub apps: BTreeMap<String, McpApp>,
+    /// Code mode (`search` and `execute`); `None`: one tool per operation.
+    pub code_mode: Option<Arc<CodeMode>>,
 }
 
 impl Site for McpSite {
@@ -731,8 +738,18 @@ impl McpSite {
                 }),
             ),
             "ping" => rpc_result(&id, json!({})),
-            "tools/list" => rpc_result(&id, json!({ "tools": self.tools(&caller).await })),
-            "tools/call" => self.call(&id, &params, &caller).await,
+            "tools/list" => rpc_result(&id, json!({ "tools": self.list(&caller).await })),
+            "tools/call" => match &self.code_mode {
+                Some(code_mode)
+                    if matches!(
+                        params.get("name").and_then(Value::as_str),
+                        Some(SEARCH | EXECUTE)
+                    ) =>
+                {
+                    self.run_script(code_mode, &id, &params, &caller).await
+                }
+                _ => self.call(&id, &params, &caller).await,
+            },
             _ => rpc_error(&id, -32601, &format!("Method not found: {method}")),
         };
         json_response(StatusCode::OK, &answer)
@@ -748,6 +765,17 @@ impl McpSite {
 
     fn instructions(&self, person: &str) -> String {
         let apps = self.reachable(person);
+        if self.code_mode.is_some() {
+            return format!(
+                "The apps of {} the member can open: {}. Use search to find what they can do and the signature of an operation, then execute to run a short JavaScript function that calls them (apps.<app>.<module>.<verb>), as the member and with their rights. A write is a preview until it goes through apps.apply: show the member what will change and wait for their agreement first.",
+                self.org.org_name(),
+                if apps.is_empty() {
+                    "none".to_owned()
+                } else {
+                    apps.join(", ")
+                }
+            );
+        }
         format!(
             "The apps of {} the member can open: {}. Each tool is named <app>_<tool> and acts as the member, with their rights in that app.",
             self.org.org_name(),
@@ -819,14 +847,13 @@ impl McpSite {
             .map_err(|_| format!("the app answered {status} without JSON"))
     }
 
-    async fn tools(&self, caller: &Caller) -> Vec<Value> {
+    /// The tools of every app the member may open, by app: each app keeps only those their
+    /// levels allow, as its API does.
+    async fn app_lists(&self, caller: &Caller) -> Vec<(String, Vec<Value>)> {
         let apps = self.reachable(&caller.person);
         let mut asks = tokio::task::JoinSet::new();
         for (order, app) in apps.into_iter().enumerate() {
-            let me = McpSite {
-                org: Arc::clone(&self.org),
-                apps: self.apps.clone(),
-            };
+            let me = self.clone();
             let caller = caller.clone();
             asks.spawn(async move {
                 let id = sf_front::request_id();
@@ -843,14 +870,35 @@ impl McpSite {
             }
         }
         lists.sort_by_key(|(order, _, _)| *order);
+        lists
+            .into_iter()
+            .filter_map(|(_, app, answer)| {
+                let listed = answer
+                    .ok()?
+                    .pointer("/result/tools")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                Some((app, listed))
+            })
+            .collect()
+    }
+
+    /// What `tools/list` answers: the two tools of code mode, or every app's tools.
+    async fn list(&self, caller: &Caller) -> Vec<Value> {
+        let Some(code_mode) = &self.code_mode else {
+            return self.tools(caller).await;
+        };
+        match code_mode.tools().await {
+            Ok(Value::Array(tools)) => tools,
+            // Without the runner, the address still serves: one tool per operation.
+            _ => self.tools(caller).await,
+        }
+    }
+
+    async fn tools(&self, caller: &Caller) -> Vec<Value> {
         let mut tools = Vec::new();
-        for (_, app, answer) in lists {
-            let Ok(answer) = answer else { continue };
-            let listed = answer
-                .pointer("/result/tools")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
+        for (app, listed) in self.app_lists(caller).await {
             for mut tool in listed {
                 let Some(name) = tool.get("name").and_then(Value::as_str) else {
                     continue;
@@ -875,6 +923,67 @@ impl McpSite {
             }
         }
         tools
+    }
+
+    /// A `search` or `execute` script, for the member: the runner gets the tool lists of their
+    /// apps, and each call of the script comes back through [`Self::call`], so it is checked
+    /// and written to the app's audit log like any tool call.
+    async fn run_script(
+        &self,
+        code_mode: &CodeMode,
+        id: &Value,
+        params: &Value,
+        caller: &Caller,
+    ) -> Value {
+        let tool = params.get("name").and_then(Value::as_str).unwrap_or("");
+        let code = params
+            .pointer("/arguments/code")
+            .cloned()
+            .unwrap_or(Value::Null);
+        let apps: Vec<Value> = self
+            .app_lists(caller)
+            .await
+            .into_iter()
+            .map(|(app, tools)| json!({ "app": app, "name": app, "tools": tools }))
+            .collect();
+        let me = self.clone();
+        let who = caller.clone();
+        let bridge: Bridge = Arc::new(move |app: String, tool: String, arguments: Value| {
+            let me = me.clone();
+            let who = who.clone();
+            Box::pin(async move { me.bridged(&app, &tool, arguments, &who).await })
+        });
+        match code_mode.run(tool, &code, Value::Array(apps), bridge).await {
+            Ok(result) => rpc_result(id, result),
+            Err(why) => rpc_result(
+                id,
+                json!({ "content": [{ "type": "text", "text": format!("The script could not run: {why}") }], "isError": true }),
+            ),
+        }
+    }
+
+    /// One call of a script: the tool result of the app, or the refusal as a tool error with a
+    /// code the script can test.
+    async fn bridged(&self, app: &str, tool: &str, arguments: Value, caller: &Caller) -> Value {
+        let params = json!({ "name": format!("{app}_{tool}"), "arguments": arguments });
+        let answer = self.call(&json!(0), &params, caller).await;
+        if let Some(result) = answer.get("result") {
+            return result.clone();
+        }
+        let code = match answer.pointer("/error/code").and_then(Value::as_i64) {
+            Some(-32602) => "UNKNOWN_TOOL",
+            Some(-32603) => "UNAVAILABLE",
+            _ => "ERROR",
+        };
+        let message = answer
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .unwrap_or("The call failed.");
+        json!({
+            "content": [{ "type": "text", "text": format!("{code}: {message}") }],
+            "structuredContent": { "error": { "code": code, "message": message } },
+            "isError": true,
+        })
     }
 
     async fn call(&self, id: &Value, params: &Value, caller: &Caller) -> Value {
