@@ -231,29 +231,17 @@ export async function readCode(store: BackupStore, digest: string): Promise<Work
 }
 
 /** The code of the version `digest`, the way `SF_APP_CODE` says. */
-export function appCode(
-  env: CodeBindings,
-  store: BackupStore | null,
-  digest: string,
-  /** `ctx.exports` of the worker or Durable Object: its `AppLogTail`, when it has one. */
-  exports?: { AppLogTail?(o: { props: { digest: string } }): unknown },
-): AppCode {
+export function appCode(env: CodeBindings, store: BackupStore | null, digest: string): AppCode {
   codeMode(env);
   if (env.SF_APP_NAMESPACE !== undefined && env.SF_APP_CODE === "namespace")
     return namespaceCode(env.SF_APP_NAMESPACE, scriptName(digest));
   if (env.SF_LOADER === undefined || store === null)
     throw new Error("SF_APP_CODE=loader needs SF_LOADER and a code store (SF_CODE_BUCKET)");
   // Namespace mode (above): Workers for Platforms has its own tail configuration.
-  // A Worker's `ctx.exports.AppLogTail` carries the digest as props. A Durable Object's does not
-  // work as a tail (the loader refuses it: "not of type 'Fetcher'", proven on a test deployment),
-  // so a Durable Object uses the service binding `SF_APP_TAIL` (this worker's own `AppLogTail`),
-  // which has no props.
-  const fromExports = exports?.AppLogTail;
-  const tail =
-    fromExports !== undefined
-      ? () => fromExports.call(exports, { props: { digest } })
-      : env.SF_APP_TAIL !== undefined
-        ? () => env.SF_APP_TAIL
-        : undefined;
+  // The tail is the service binding `SF_APP_TAIL` (this worker's own `AppLogTail`): a real
+  // Fetcher, from a Worker and from a Durable Object alike. A value taken from `ctx.exports`
+  // is refused by the loader ("not of type 'Fetcher'") from a Durable Object, and from a Worker
+  // when the member is detached before it is called (both proven on a test deployment).
+  const tail = env.SF_APP_TAIL === undefined ? undefined : () => env.SF_APP_TAIL;
   return loadedCode(env.SF_LOADER, `app@${digest}`, () => readCode(store, digest), tail);
 }
