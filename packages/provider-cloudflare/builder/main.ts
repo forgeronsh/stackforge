@@ -4,6 +4,7 @@
  * gives the bundle. A container builds once: Forgeron Cloud starts a new one for every build.
  */
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
@@ -16,13 +17,25 @@ const layout: Layout = {
   archive: "/work/source.tgz",
   bun: process.env.STACKFORGE_BUN ?? process.execPath,
   stackforge: "/usr/local/bin/stackforge",
+  confinement: process.env.STACKFORGE_CONFINEMENT === "vm" ? "vm" : "landlock",
 };
+
+/**
+ * The certificate Cloudflare writes once the container started, when its HTTPS calls go through
+ * the Worker (the registry): Bun trusts it on top of its own roots.
+ */
+const INTERCEPT_CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
 
 const run: Run = (program, args, options) =>
   new Promise((resolve) => {
     const child = spawn(program, args, {
       cwd: options.cwd,
-      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/work", ...options.env },
+      env: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        HOME: "/work",
+        ...(existsSync(INTERCEPT_CA) ? { NODE_EXTRA_CA_CERTS: INTERCEPT_CA } : {}),
+        ...options.env,
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     for (const stream of [child.stdout, child.stderr])
@@ -37,11 +50,15 @@ createServer((request, response) => {
   void (async () => {
     const path = new URL(request.url ?? "/", "http://builder").pathname;
     if (path === "/bundle" && request.method === "GET") {
+      // Read first: the status line goes out only once the answer is known.
+      let bundle: Buffer;
       try {
-        response.writeHead(200).end(await readFile(`${layout.out}/${BUNDLE}`));
+        bundle = await readFile(`${layout.out}/${BUNDLE}`);
       } catch {
         response.writeHead(404).end("No bundle.");
+        return;
       }
+      response.writeHead(200).end(bundle);
       return;
     }
     if (path !== "/build" || request.method !== "POST")

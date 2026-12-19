@@ -49,6 +49,7 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
       accounts: door.accounts,
       ...(door.control ? { control: door.control } : {}),
       ...(door.deploys ? { deploys: door.deploys } : {}),
+      ...(door.operatorToken === undefined ? {} : { operatorToken: door.operatorToken }),
       orgHost: door.orgHost,
       mail: door.mail,
     });

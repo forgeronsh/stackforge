@@ -14,3 +14,6 @@ target/
 # Scratch projects of the build worker tests
 .tmp-bin-*/
 .stackforge/
+
+# The CLI copied in the Builds image context (scripts/builder-context.ts)
+packages/provider-cloudflare/builder/stackforge

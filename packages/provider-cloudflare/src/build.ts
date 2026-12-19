@@ -69,6 +69,11 @@ export interface ContainerRunnerOptions {
   registry?: Fetcher;
   /** The registry's host name, as the lockfile names it. */
   registryHost?: string;
+  /**
+   * Other hosts the lockfile may fetch from (a GitHub release's tarball), routed through the
+   * same Worker, which decides what of them it lets through.
+   */
+  moreHosts?: string[];
   /** How long the builder's server may take to answer at all, in ms. */
   startMs?: number;
 }
@@ -89,20 +94,27 @@ export function containerRunner(
       container.start({ enableInternet: false });
       try {
         if (options.registry !== undefined)
-          await container.interceptOutboundHttps(
+          for (const host of [
             options.registryHost ?? "registry.npmjs.org",
-            options.registry,
-          );
+            ...(options.moreHosts ?? []),
+          ])
+            await container.interceptOutboundHttps(host, options.registry);
         const port = container.getTcpPort(8080);
         // Any answer means the server listens: before a build, GET /bundle is a 404.
-        const deadline = Date.now() + (options.startMs ?? 30_000);
+        // A cold start pulls the image first: give it time.
+        const deadline = Date.now() + (options.startMs ?? 120_000);
         for (;;) {
           try {
             await (await port.fetch("http://builder/bundle")).arrayBuffer();
             break;
-          } catch {
+          } catch (error) {
             if (Date.now() > deadline) {
-              report({ event: "builder", step: "start", status: "fail" });
+              report({
+                event: "builder",
+                step: "start",
+                status: "fail",
+                detail: error instanceof Error ? error.message : String(error),
+              });
               return null;
             }
             await sleep(250);

@@ -20,7 +20,6 @@ import {
 
 import type { PlatformMail } from "../src/http.ts";
 import type { AccountsObject } from "../src/accounts.ts";
-import type { ControlObject } from "../src/control.ts";
 import type { ResolvedPerson } from "../src/org.ts";
 
 /** The mails the platform sent, for the tests to read (`/__test/mail`). */
@@ -32,7 +31,15 @@ export { DatabaseObject, HostCapability } from "../src/hosts.ts";
 import { OrgHostObject as BaseOrgHost } from "../src/org.ts";
 import type { BackupStore } from "../src/backup.ts";
 export { AccountsObject } from "../src/accounts.ts";
-export { ControlObject } from "../src/control.ts";
+import { ControlObject as BaseControl } from "../src/control.ts";
+
+/** The control plane of the tests: the system apps' files in a bucket of the tests. */
+export class ControlObject extends BaseControl {
+  protected override systemStore(): BackupStore | null {
+    const ns = (this.env as unknown as Env).SF_BACKUP_BUCKET;
+    return ns === undefined ? null : ns.get(ns.idFromName("system"));
+  }
+}
 import { BuildObject as BaseBuild } from "../src/builds.ts";
 import type { BuildRunner } from "../src/build.ts";
 import { localSigner } from "../src/signer.ts";
@@ -61,6 +68,8 @@ interface Env extends HostBindings {
   SF_LOG?: DurableObjectNamespace<LogObject>;
   APP: string;
   LOADER: Parameters<typeof loadedCode>[0];
+  /** Only where a test calls the operator API. */
+  SF_OPERATOR_TOKEN?: string;
 }
 
 const codeOf = (env: Env): AppCode =>
@@ -214,6 +223,7 @@ export default {
         ...accountsOf(env.SF_ACCOUNTS),
         ...controlOf(env.SF_CONTROL),
         ...deploysOf(env),
+        ...(env.SF_OPERATOR_TOKEN === undefined ? {} : { operatorToken: env.SF_OPERATOR_TOKEN }),
         appHost: (name) => env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(name)),
         // Every version runs the bundled test app; the digest says which one the Org Host chose.
         code: (_org, _app, digest) => {

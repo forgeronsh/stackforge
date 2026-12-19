@@ -1,0 +1,76 @@
+/**
+ * The operator's calls of Forgeron Cloud, `console.<domain>/v1/operator/*`: releasing a system
+ * app (hub, Administration) and bringing every Organization up to date. They carry the
+ * platform's operator token (`SF_OPERATOR_TOKEN`, a secret, `Authorization: Bearer`), never a
+ * cookie; without the secret set, they answer 404. What they can do is bounded: a system app is
+ * still built by the Builds service and sealed by the Seal Worker, like any app.
+ */
+import type { TrustEnvelope } from "@stackforge/contracts/trust";
+
+import type { ControlObject } from "./control.ts";
+import { NO_STORE, json } from "./http.ts";
+
+/** Compares two strings in a time that does not depend on where they differ. */
+async function same(a: string, b: string): Promise<boolean> {
+  const digest = async (s: string) =>
+    new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+  const [x, y] = await Promise.all([digest(a), digest(b)]);
+  let diff = 0;
+  for (let i = 0; i < x.length; i += 1) diff |= (x[i] ?? 0) ^ (y[i] ?? 0);
+  return diff === 0;
+}
+
+const fromBase64 = (text: string): Uint8Array<ArrayBuffer> =>
+  Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+export async function operatorApi(
+  request: Request,
+  url: URL,
+  control: DurableObjectStub<ControlObject>,
+  token: string | undefined,
+): Promise<Response> {
+  if (token === undefined || token.length < 32) return json(404, "NOT_FOUND", "Nothing here.");
+  const given = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  if (!(await same(given, token))) return json(401, "UNAUTHORIZED", "The operator token is wrong.");
+  if (request.method !== "POST") return json(405, "METHOD_NOT_ALLOWED", "POST only.");
+  let body: Record<string, unknown>;
+  try {
+    body = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return json(400, "BAD_REQUEST", "The body is not JSON.");
+  }
+  const reply = (value: unknown) => Response.json(value, { headers: NO_STORE });
+  switch (url.pathname) {
+    case "/v1/operator/system-apps/release": {
+      if (typeof body.app !== "string" || typeof body.source !== "string")
+        return json(400, "BAD_REQUEST", "app and source (base64 of a gzipped tar) are needed.");
+      let source: Uint8Array<ArrayBuffer>;
+      try {
+        source = fromBase64(body.source);
+      } catch {
+        return json(400, "BAD_REQUEST", "source is not base64.");
+      }
+      const clearances = Array.isArray(body.clearances) ? (body.clearances as TrustEnvelope[]) : [];
+      return reply(await control.releaseSystemApp(body.app, source, clearances));
+    }
+    case "/v1/operator/system-apps/status":
+      return reply(
+        await control.systemRelease(
+          typeof body.build === "string" ? body.build : "",
+          typeof body.after === "number" ? body.after : 0,
+        ),
+      );
+    case "/v1/operator/system-apps/list":
+      return reply({ ok: true, apps: await control.systemApps() });
+    case "/v1/operator/reconcile":
+      return reply({
+        ok: true,
+        organizations:
+          typeof body.handle === "string"
+            ? [await control.reconcileOrganization(body.handle)]
+            : await control.reconcile(),
+      });
+    default:
+      return json(404, "NOT_FOUND", "Nothing here.");
+  }
+}

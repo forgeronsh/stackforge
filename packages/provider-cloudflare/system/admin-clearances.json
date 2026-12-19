@@ -1,0 +1,12 @@
+[
+  {
+    "payloadType": "application/vnd.stackforge.clearance+json",
+    "payload": "eyJmb3JtYXQiOiJzdGFja2ZvcmdlLmNsZWFyYW5jZS8xIiwiaWQiOiJjbHJfNDJLQTVLWTdNMkFCNTNYSjlEMFJQRVRFWDciLCJhcHAiOiJmb3JnZXJvbi5hZG1pbiIsInBlcm1pc3Npb25zIjpbInN5c3RlbS5tZW1iZXJzLm1hbmFnZSIsInN5c3RlbS5yb2xlcy5tYW5hZ2UiLCJzeXN0ZW0uYXBwcy5tYW5hZ2UiLCJzeXN0ZW0uYXVkaXQucmVhZCJdLCJ2ZXJzaW9ucyI6eyJmcm9tIjoiMC4xLjAifSwic3VibWlzc2lvbiI6InN1Yl9YWEUyOVpXSlFZS1YzRVpBUTZYOVJENkRaRyIsIm91dGNvbWUiOiJULTIwMCIsImlzc3VlZEF0IjoiMjAyNi0xMi0xOVQxNzozODoyM1oifQ==",
+    "signatures": [
+      {
+        "keyid": "forgeron-review-1",
+        "sig": "7BlKun/TWEdLDc8ocvqqk4YN73y4bJg3x6rDpD2nl2mNNmJVdUvaoGBuLdKQpw+ldPkUYzMt4D8o4WyOFstrCw=="
+      }
+    ]
+  }
+]

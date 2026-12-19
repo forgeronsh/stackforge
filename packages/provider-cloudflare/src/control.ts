@@ -7,17 +7,65 @@
  * One object for the whole platform in phase 2; the list moves to a database when it grows.
  */
 import { DurableObject } from "cloudflare:workers";
-import type { TrustRoot } from "@stackforge/contracts/trust";
+import type { TrustEnvelope, TrustRoot } from "@stackforge/contracts/trust";
 
 import { NAME } from "./address.ts";
+import { r2BackupStore, type BackupStore } from "./backup.ts";
+import type { BuildObject } from "./builds.ts";
 import type { OrgBindings, OrgHostObject } from "./org.ts";
+import type SealService from "./seal-worker.ts";
 
 /** The bindings of the control plane. */
 export interface ControlBindings extends OrgBindings {
   SF_ORG_HOST: DurableObjectNamespace<OrgHostObject>;
   /** The trust root every new Organization starts from (`stackforge.trust-root/1`, JSON). */
   SF_TRUST_ROOT: string;
+  /**
+   * Forgeron's public authorities added since SF_TRUST_ROOT was made (the build seal's
+   * release-ca, the review key of Clearances), a JSON array: they join every new Organization's
+   * root, and `reconcile` adds them to the older ones. Public keys only, so a plain variable.
+   */
+  SF_AUTHORITIES?: string;
+  /** The Builds service and the Seal Worker, which build and seal the system apps. */
+  SF_BUILD?: DurableObjectNamespace<BuildObject>;
+  SF_SEAL?: Service<SealService>;
+  /** Where the system apps' sealed files are kept. */
+  SF_BLOB_BUCKET?: R2Bucket;
 }
+
+/**
+ * Forgeron's system apps: every Organization has them, installed when it is created and updated
+ * by `reconcile`, like the apps a phone comes with. Built from source by the Builds service and
+ * sealed by the Seal Worker like any app, released by the operator (`/v1/operator/`).
+ */
+const SYSTEM_APPS = ["forgeron.hub", "forgeron.admin"] as const;
+
+/** Where a system release stands. */
+export interface SystemRelease {
+  build: string;
+  app: string;
+  state: "building" | "released" | "failed";
+  digest: string | null;
+  version: string | null;
+  error: string | null;
+}
+
+/** What `reconcile` did in each Organization. */
+export interface Reconciled {
+  handle: string;
+  trusted: string[];
+  apps: { app: string; outcome: string; message?: string }[];
+}
+
+type BuildStub = {
+  start: (...a: Parameters<BuildObject["start"]>) => ReturnType<BuildObject["start"]>;
+  status: () => Promise<ReturnType<BuildObject["status"]>>;
+  events: (after?: number, limit?: number) => Promise<ReturnType<BuildObject["events"]>>;
+  files: () => ReturnType<BuildObject["files"]>;
+};
+
+const systemKey = (digest: string, path: string) =>
+  `system/${digest.replace(/^sha256:/, "")}/${path}`;
 
 /**
  * Handles that would read as the platform's own addresses, or pass for it: never an
@@ -77,6 +125,243 @@ export class ControlObject extends DurableObject<ControlBindings> {
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS organization (handle TEXT PRIMARY KEY,
       name TEXT NOT NULL, owner TEXT NOT NULL, created INTEGER NOT NULL,
       deleting INTEGER NOT NULL DEFAULT 0)`);
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS system_release (build TEXT PRIMARY KEY,
+      app TEXT NOT NULL, state TEXT NOT NULL, clearances TEXT NOT NULL, digest TEXT,
+      version TEXT, error TEXT, created TEXT NOT NULL)`);
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS system_app (app TEXT PRIMARY KEY,
+      digest TEXT NOT NULL, version TEXT NOT NULL, paths TEXT NOT NULL, clearances TEXT NOT NULL,
+      released TEXT NOT NULL)`);
+  }
+
+  /** Forgeron's authorities added since the trust root was made (SF_AUTHORITIES). */
+  #extraAuthorities(): TrustRoot["authorities"] {
+    if (this.env.SF_AUTHORITIES === undefined || this.env.SF_AUTHORITIES.trim() === "") return [];
+    return JSON.parse(this.env.SF_AUTHORITIES) as TrustRoot["authorities"];
+  }
+
+  /** The trust root a new Organization starts from: SF_TRUST_ROOT and the authorities since. */
+  trustRoot(): TrustRoot {
+    const root = JSON.parse(this.env.SF_TRUST_ROOT) as TrustRoot;
+    const known = new Set(root.authorities.map((a) => a.id));
+    const extra = this.#extraAuthorities().filter((a) => !known.has(a.id));
+    return { ...root, authorities: [...root.authorities, ...extra] };
+  }
+
+  // --- system apps ---
+
+  #build(name: string): BuildStub {
+    const ns = this.env.SF_BUILD;
+    if (ns === undefined) throw new Error("No Builds service is bound (SF_BUILD).");
+    return ns.get(ns.idFromName(name)) as unknown as BuildStub;
+  }
+
+  /** Where the system apps' sealed files are kept; the tests give their own. */
+  protected systemStore(): BackupStore | null {
+    return this.env.SF_BLOB_BUCKET === undefined ? null : r2BackupStore(this.env.SF_BLOB_BUCKET);
+  }
+
+  #blobs(): BackupStore {
+    const store = this.systemStore();
+    if (store === null) throw new Error("No bucket keeps the system apps (SF_BLOB_BUCKET).");
+    return store;
+  }
+
+  /**
+   * Starts a release of the system app `app` from `source` (a gzipped tar of its project, its
+   * dependencies' lockfile in it): the Builds service builds it, `systemRelease` follows it.
+   * `clearances` go with it to every install (Administration's `system.*` permissions).
+   */
+  async releaseSystemApp(
+    app: string,
+    source: Uint8Array<ArrayBuffer>,
+    clearances: TrustEnvelope[] = [],
+  ): Promise<{ ok: true; build: string } | { ok: false; reason: string }> {
+    if (!(SYSTEM_APPS as readonly string[]).includes(app))
+      return { ok: false, reason: `${app} is not a system app` };
+    const build = `system-${app.replace(".", "-")}-${Date.now().toString(36)}`;
+    const started = await this.#build(build).start(
+      build,
+      {
+        app,
+        owner: { kind: "organization", handle: "forgeron" },
+        distribution: "internal",
+        requestedBy: "forgeron-operator",
+      },
+      source,
+    );
+    if (!started.ok)
+      return {
+        ok: false,
+        reason: `${started.reason}${started.detail ? ` (${started.detail})` : ""}`,
+      };
+    this.ctx.storage.sql.exec(
+      `INSERT INTO system_release (build, app, state, clearances, created) VALUES (?, ?, 'building', ?, ?)`,
+      build,
+      app,
+      JSON.stringify(clearances),
+      new Date().toISOString(),
+    );
+    return { ok: true, build };
+  }
+
+  #release(build: string): SystemRelease | null {
+    const row = this.ctx.storage.sql
+      .exec(
+        "SELECT build, app, state, digest, version, error FROM system_release WHERE build = ?",
+        build,
+      )
+      .toArray()[0];
+    if (row === undefined) return null;
+    return {
+      build: String(row.build),
+      app: String(row.app),
+      state: row.state as SystemRelease["state"],
+      digest: row.digest === null ? null : String(row.digest),
+      version: row.version === null ? null : String(row.version),
+      error: row.error === null ? null : String(row.error),
+    };
+  }
+
+  /**
+   * Where the release `build` stands, moving it on: once built, the Seal Worker seals it, its
+   * files are kept, it becomes the system app's version, and every Organization gets it.
+   * `events` are the builder's lines after `after`, for the operator's terminal.
+   */
+  async systemRelease(
+    build: string,
+    after = 0,
+  ): Promise<{ release: SystemRelease | null; events: { seq: number; event: unknown }[] }> {
+    const release = this.#release(build);
+    if (release === null) return { release: null, events: [] };
+    const stub = this.#build(build);
+    const events = (await stub.events(after, 500)).map(({ seq, event }) => ({ seq, event }));
+    if (release.state !== "building") return { release, events };
+    const status = await stub.status();
+    const fail = (error: string) => {
+      this.ctx.storage.sql.exec(
+        "UPDATE system_release SET state = 'failed', error = ? WHERE build = ?",
+        error,
+        build,
+      );
+      return { release: this.#release(build), events };
+    };
+    if (status === null) return fail("the build is gone");
+    if (status.state === "queued" || status.state === "running") return { release, events };
+    if (status.state === "failed")
+      return fail(
+        `the build failed (${status.failure?.reason ?? "unknown"})${status.failure?.detail ? `: ${status.failure.detail}` : ""}`,
+      );
+    if (status.state === "built") {
+      const seal = this.env.SF_SEAL;
+      if (seal === undefined) return fail("no Seal Worker is bound (SF_SEAL)");
+      const sealed = await seal.seal(build);
+      if (!sealed.ok) return fail(`the Seal Worker did not seal it: ${sealed.reason}`);
+    }
+    const files = await stub.files();
+    if (files === null) return fail("the sealed build has no files");
+    const digest = String((await stub.status())?.digest ?? "");
+    let version = "";
+    try {
+      const manifest = JSON.parse(new TextDecoder().decode(files["manifest.json"])) as {
+        app?: { version?: string };
+      };
+      version = String(manifest.app?.version ?? "");
+    } catch {
+      return fail("the bundle has no readable manifest.json");
+    }
+    const bucket = this.#blobs();
+    for (const [path, bytes] of Object.entries(files))
+      await bucket.put(systemKey(digest, path), bytes);
+    const clearances = String(
+      this.ctx.storage.sql
+        .exec("SELECT clearances FROM system_release WHERE build = ?", build)
+        .one().clearances,
+    );
+    this.ctx.storage.sql.exec(
+      `INSERT OR REPLACE INTO system_app (app, digest, version, paths, clearances, released)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      release.app,
+      digest,
+      version,
+      JSON.stringify(Object.keys(files)),
+      clearances,
+      new Date().toISOString(),
+    );
+    this.ctx.storage.sql.exec(
+      "UPDATE system_release SET state = 'released', digest = ?, version = ? WHERE build = ?",
+      digest,
+      version,
+      build,
+    );
+    await this.reconcile();
+    return { release: this.#release(build), events };
+  }
+
+  /** The system apps as released: id, digest, version. */
+  systemApps(): { app: string; digest: string; version: string }[] {
+    return this.ctx.storage.sql
+      .exec("SELECT app, digest, version FROM system_app ORDER BY app")
+      .toArray()
+      .map((r) => ({ app: String(r.app), digest: String(r.digest), version: String(r.version) }));
+  }
+
+  /**
+   * Brings one Organization up to date: Forgeron's newer authorities in its trust root, and
+   * each system app at its released version. Never removes or downgrades anything.
+   */
+  async reconcileOrganization(handle: string): Promise<Reconciled> {
+    const org = this.#org(handle);
+    const trusted = await org.trustForgeronAuthorities(this.#extraAuthorities());
+    const apps: Reconciled["apps"] = [];
+    const rows = this.ctx.storage.sql
+      .exec("SELECT app, digest, paths, clearances FROM system_app ORDER BY app")
+      .toArray();
+    for (const row of rows) {
+      const app = String(row.app);
+      const digest = String(row.digest);
+      const state = (await org.installState(app)) as { current: { digest: string } | null } | null;
+      if (state?.current?.digest === digest) {
+        apps.push({ app, outcome: "already-live" });
+        continue;
+      }
+      try {
+        const bucket = this.#blobs();
+        const files: Record<string, Uint8Array<ArrayBuffer>> = {};
+        for (const path of JSON.parse(String(row.paths)) as string[]) {
+          const bytes = await bucket.get(systemKey(digest, path));
+          if (bytes === null) throw new Error(`${path} of ${app} is gone from the bucket`);
+          files[path] = bytes;
+        }
+        const clearances = JSON.parse(String(row.clearances)) as TrustEnvelope[];
+        const result = await org.install(files, {
+          approval: "forgeron",
+          ...(clearances.length > 0 ? { clearances } : {}),
+        });
+        apps.push(
+          result.ok
+            ? { app, outcome: result.outcome }
+            : { app, outcome: "refused", message: `${result.code}: ${result.message}` },
+        );
+      } catch (error) {
+        apps.push({
+          app,
+          outcome: "error",
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return { handle, trusted, apps };
+  }
+
+  /** Brings every Organization up to date (see `reconcileOrganization`). */
+  async reconcile(): Promise<Reconciled[]> {
+    const handles = this.ctx.storage.sql
+      .exec("SELECT handle FROM organization WHERE deleting = 0 ORDER BY handle")
+      .toArray()
+      .map((r) => String(r.handle));
+    const done: Reconciled[] = [];
+    for (const handle of handles) done.push(await this.reconcileOrganization(handle));
+    return done;
   }
 
   #org(handle: string): DurableObjectStub<OrgHostObject> {
@@ -147,13 +432,10 @@ export class ControlObject extends DurableObject<ControlBindings> {
     if (RESERVED_HANDLES.has(handle)) return { ok: false, reason: "reserved_handle" };
     if (name === "" || name.length > 100) return { ok: false, reason: "invalid_name" };
     if (!EMAIL.test(input.adminEmail.trim())) return { ok: false, reason: "invalid_email" };
-    return this.ctx.blockConcurrencyWhile(async () => {
+    const created = await this.ctx.blockConcurrencyWhile(async () => {
       if (this.#find(handle)) return { ok: false, reason: "handle_taken" } as const;
       const org = this.#org(handle);
-      await org.configureOrganization({
-        handle,
-        root: JSON.parse(this.env.SF_TRUST_ROOT) as TrustRoot,
-      });
+      await org.configureOrganization({ handle, root: this.trustRoot() });
       const invited = await org.invite(input.adminEmail, ["admin"], null);
       const organization = {
         handle,
@@ -174,6 +456,15 @@ export class ControlObject extends DurableObject<ControlBindings> {
         invitation: { email: invited.email, token: invited.token, expires: invited.expires },
       } as const;
     });
+    // Its system apps come with it; an Organization made without them still works, and the
+    // next `reconcile` installs them.
+    if (created.ok)
+      await this.reconcileOrganization(created.organization.handle).catch((error: unknown) =>
+        console.error(
+          JSON.stringify({ reconcile: created.organization.handle, error: String(error) }),
+        ),
+      );
+    return created;
   }
 
   /**

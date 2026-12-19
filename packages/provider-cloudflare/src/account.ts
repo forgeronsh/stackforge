@@ -13,6 +13,7 @@ import type { AccountView, AccountsObject } from "./accounts.ts";
 import { EMAIL_CODE } from "./accounts.ts";
 import type { ControlObject, CreateRefusal } from "./control.ts";
 import { deployApi, type DeployDoor } from "./deploy-api.ts";
+import { operatorApi } from "./operator.ts";
 import type { OrgHostObject } from "./org.ts";
 import {
   authorizePage,
@@ -57,6 +58,8 @@ export interface AccountDoor {
   mail?(org: string, message: PlatformMail): Promise<void>;
   /** The deploys (C7): absent, `/v1/orgs/*`, `/v1/blobs/*` and `/v1/deploys/*` are 404. */
   deploys?: DeployDoor;
+  /** The operator's token (`SF_OPERATOR_TOKEN`): absent, `/v1/operator/*` is 404. */
+  operatorToken?: string;
 }
 
 const DEPLOY_PATHS = ["/v1/orgs/", "/v1/blobs/", "/v1/deploys/"];
@@ -180,6 +183,8 @@ export async function accountService(
     const control = door.control?.();
     if (DEPLOY_PATHS.some((p) => path.startsWith(p)) && door.deploys && control !== undefined)
       return deployApi(request, url, accounts, control, door.deploys);
+    if (path.startsWith("/v1/operator/") && control !== undefined)
+      return operatorApi(request, url, control, door.operatorToken);
     if (request.method !== "POST") return json(405, "METHOD_NOT_ALLOWED", "POST only.");
     if (path.startsWith("/v1/organizations/") && control !== undefined)
       return organizationsApi(request, url, door, control);
