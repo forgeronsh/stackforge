@@ -250,7 +250,7 @@ describe("the developer account and stackforge login", () => {
     expect(issued.body.identity).toEqual(identity);
     // The code is spent.
     expect((await poll()).body).toEqual({ ok: false, reason: "invalid_grant" });
-    expect(await (await at("/account", { cookie })).text()).toContain("Noa&#39;s laptop");
+    expect(await (await at("/developer/keys", { cookie })).text()).toContain("Noa&#39;s laptop");
 
     // Renewed by the device alone, while it holds its key; a stale or foreign signature fails.
     const id = identity.subject.kind === "person" ? identity.subject.device.id : "";
@@ -299,7 +299,7 @@ describe("the developer account and stackforge login", () => {
         })
       ).body,
     ).toEqual({ ok: false, reason: "revoked" });
-    expect(await (await at("/account", { cookie })).text()).toContain("No device");
+    expect(await (await at("/developer/keys", { cookie })).text()).toContain("No device");
   });
 
   it("tells the device when the person denies it, and refuses a code nobody asked for", async () => {

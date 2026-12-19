@@ -170,6 +170,7 @@
       "name": "@stackforge/provider-cloudflare",
       "version": "0.0.0",
       "dependencies": {
+        "@forgeron/icons": "https://github.com/forgeronsh/ui/releases/download/icons-v0.1.0/forgeron-icons-0.1.0.tgz",
         "@stackforge/contracts": "workspace:*",
         "@stackforge/host-core": "workspace:*",
       },
