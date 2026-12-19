@@ -213,8 +213,10 @@ export async function keepCode(
 
 /** A kept version's modules, as a Worker Loader takes them, behind the platform's own. */
 export async function readCode(store: BackupStore, digest: string): Promise<WorkerModules> {
+  const started = Date.now();
   const bytes = await store.get(codeKey(digest));
   if (bytes === null) throw new Error(`no code kept for ${digest}`);
+  const fetched = Date.now();
   const kept = JSON.parse(decoder.decode(bytes)) as {
     mainModule: string;
     modules: Record<string, Stored>;
@@ -227,6 +229,17 @@ export async function readCode(store: BackupStore, digest: string): Promise<Work
     else if (name.endsWith(".wasm")) modules[name] = { wasm: fromBase64(m.bytes) };
     else modules[name] = { data: fromBase64(m.bytes) };
   }
+  // Where a cold start spends its time: the store's answer, then decoding what it gave.
+  console.log(
+    JSON.stringify({
+      source: "platform",
+      event: "app.code.read",
+      digest,
+      bytes: bytes.byteLength,
+      storeMs: fetched - started,
+      decodeMs: Date.now() - fetched,
+    }),
+  );
   return withPlatformModules(kept.mainModule, { mainModule: kept.mainModule, modules });
 }
 

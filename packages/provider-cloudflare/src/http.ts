@@ -2,6 +2,10 @@
 
 /** The cookie of an app session: host-only, so each app address has its own. */
 export const APP_COOKIE = "__Host-sf_session";
+
+/** The app session's cookie: one name per app on the Organization's address (`base` is `/admin`). */
+export const appCookie = (base: string): string =>
+  base === "" ? APP_COOKIE : `${APP_COOKIE}_${base.slice(1)}`;
 /** The cookie of the Organization session, on the sign-in address only. */
 export const ORG_COOKIE = "__Host-sf_org";
 
@@ -16,7 +20,12 @@ export const json = (status: number, code: string, message: string, headers: Hea
   Response.json({ ok: false, error: { code, message } }, { status, headers });
 
 export function cookie(request: Request, name: string): string | undefined {
-  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
+  return cookieIn(request.headers.get("cookie"), name);
+}
+
+/** The value of cookie `name` in a `Cookie` header. */
+export function cookieIn(header: string | null, name: string): string | undefined {
+  for (const part of (header ?? "").split(";")) {
     const [key, ...value] = part.trim().split("=");
     if (key === name) return value.join("=");
   }

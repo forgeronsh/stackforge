@@ -7,6 +7,7 @@
  * Builds are not here: the builder runs in a container, with its Seal Worker and the public log of
  * seals, deployed apart.
  */
+import { euStub } from "./jurisdiction.ts";
 import { AccountsObject, type AccountBindings } from "./accounts.ts";
 import { r2BackupStore, type BackupStore } from "./backup.ts";
 import { appCode, codeMode, type CodeBindings } from "./code.ts";
@@ -91,7 +92,7 @@ export class OrgHostObject extends BaseOrgHost {
 
   protected override async marketplaceCatalog(): Promise<MarketplaceApp[]> {
     const env = this.env as PlatformBindings;
-    const control = env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control"));
+    const control = euStub(env.SF_CONTROL, "control");
     return (await control.marketplace()).map((a) => ({
       app_id: a.app_id,
       name: a.name,
@@ -106,7 +107,7 @@ export class OrgHostObject extends BaseOrgHost {
     app: string,
   ): Promise<{ ok: true; version: string } | { ok: false; message: string }> {
     const env = this.env as PlatformBindings;
-    const control = env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control"));
+    const control = euStub(env.SF_CONTROL, "control");
     return control.installBaseApp(this.handle(), app);
   }
 
@@ -187,10 +188,10 @@ export function platformDoor(
 ): Door {
   return {
     domain: env.SF_DOMAIN,
-    orgHost: (org) => env.SF_ORG_HOST.get(env.SF_ORG_HOST.idFromName(org)),
+    orgHost: (org) => euStub(env.SF_ORG_HOST, org),
     accounts: () => env.SF_ACCOUNTS.get(env.SF_ACCOUNTS.idFromName("accounts")),
-    control: () => env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control")),
-    appHost: (name) => env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(name)),
+    control: () => euStub(env.SF_CONTROL, "control"),
+    appHost: (name) => euStub(env.SF_APP_HOST, name),
     code: (_org, _app, digest) =>
       digest === null ? NOTHING_LIVE : appCode(env, codeStore, digest),
     capability: (props) => ctx.exports.HostCapability({ props }),
@@ -210,8 +211,7 @@ function deploysOf(env: PlatformBindings): Pick<Door, "deploys"> {
     deploys: {
       deploy: (id) => ns.get(ns.idFromName(id)),
       blobs: () => (blobs === undefined ? null : r2BlobStore(blobs)),
-      orgHost: (org) =>
-        env.SF_ORG_HOST.get(env.SF_ORG_HOST.idFromName(org)) as unknown as DeployOrgHost,
+      orgHost: (org) => euStub(env.SF_ORG_HOST, org) as unknown as DeployOrgHost,
     },
   };
 }

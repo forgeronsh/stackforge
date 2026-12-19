@@ -7,6 +7,8 @@
  * alike. Proving who a person is (passkey, mail code, company sign-in) is the sign-in's work
  * (C10): this object only starts the session once it is proven.
  */
+import { euStub } from "./jurisdiction.ts";
+import { appCookie, cookieIn } from "./http.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { AuditEvent } from "@stackforge/contracts/host-api";
 import type { TrustRoot } from "@stackforge/contracts/trust";
@@ -909,6 +911,50 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return root === null ? null : { installed: root, base: "" };
   }
 
+  /**
+   * Everything the front door asks of this host to serve one request at the Organization's own
+   * address, in one call: the default app, the app of the root, the app that serves `pathname`
+   * and, when the browser holds its session cookie, who that is (`Cookie` header as sent).
+   */
+  routePath(
+    pathname: string,
+    cookieHeader: string | null,
+  ): {
+    chosen: string | null;
+    root: { installed: InstalledApp; base: string } | null;
+    found: { installed: InstalledApp; base: string } | null;
+    resolved: Resolution | null;
+  } {
+    const chosen = pathname === "/" ? this.defaultApp() : null;
+    const root = pathname === "/" ? this.appForPath("/") : null;
+    const found = pathname === "/" ? root : this.appForPath(pathname);
+    return { chosen, root, found, resolved: this.#resolveCookie(found, cookieHeader) };
+  }
+
+  /** The app at an address of the Organization, and who the browser's cookie is in it. */
+  routeApp(
+    slug: string,
+    cookieHeader: string | null,
+  ): { installed: InstalledApp | null; resolved: Resolution | null } {
+    const installed = this.appAt(slug);
+    return {
+      installed,
+      resolved: this.#resolveCookie(
+        installed === null ? null : { installed, base: "" },
+        cookieHeader,
+      ),
+    };
+  }
+
+  #resolveCookie(
+    found: { installed: InstalledApp; base: string } | null,
+    cookieHeader: string | null,
+  ): Resolution | null {
+    if (found === null) return null;
+    const token = cookieIn(cookieHeader, appCookie(found.base));
+    return token === undefined ? null : this.resolve(token, found.installed.app);
+  }
+
   #installed(row: unknown[]): InstalledApp {
     return {
       app: String(row[0]),
@@ -1462,7 +1508,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   }
 
   #appHost(org: string, app: string): DurableObjectStub<AppHostObject> {
-    return this.env.SF_APP_HOST.get(this.env.SF_APP_HOST.idFromName(`${org}/${app}`));
+    return euStub(this.env.SF_APP_HOST, `${org}/${app}`);
   }
 
   /**

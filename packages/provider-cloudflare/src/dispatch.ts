@@ -13,7 +13,8 @@ export interface Dispatch {
   hostName: string;
   /** Makes the capability for these props (`ctx.exports.HostCapability`). */
   capability(props: CapabilityProps): unknown;
-  code: AppCode;
+  /** The app's code; read while the ticket is signed, since the two are independent. */
+  code: AppCode | Promise<AppCode>;
   /** Who is asking, as the Org Host resolved their session for this app. */
   person: ResolvedPerson;
 }
@@ -25,11 +26,21 @@ export async function dispatch(d: Dispatch): Promise<Response> {
   const requestId = crypto.randomUUID();
   const p = d.person;
   let ticket: string;
+  let code: AppCode;
   try {
-    ticket = await d.host.issueRequestTicket(
-      { kind: "user", person: p.id, session: p.session, access: p.levels, assurance: p.assurance },
-      requestId,
-    );
+    [ticket, code] = await Promise.all([
+      d.host.issueRequestTicket(
+        {
+          kind: "user",
+          person: p.id,
+          session: p.session,
+          access: p.levels,
+          assurance: p.assurance,
+        },
+        requestId,
+      ),
+      d.code,
+    ]);
   } catch (error) {
     // The app is not installed on this host (yet, or any more), or the host failed: say which.
     console.error(
@@ -52,7 +63,7 @@ export async function dispatch(d: Dispatch): Promise<Response> {
   headers.set("x-stackforge-actor", JSON.stringify({ kind: "user", id: p.id, levels: p.levels }));
   const host = d.capability({ host: d.hostName, ticket });
   const started = Date.now();
-  const response = await d.code.entrypoint({ host }).fetch(new Request(d.request, { headers }));
+  const response = await code.entrypoint({ host }).fetch(new Request(d.request, { headers }));
   // Method, path and status only: a query string, a cookie or a body can hold personal data.
   console.log(
     JSON.stringify({

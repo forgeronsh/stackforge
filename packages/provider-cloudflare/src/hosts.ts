@@ -3,6 +3,7 @@
  * host-core on its own SQLite, and a Database object per database resource, so that the SQL of
  * an app never reaches the host's tables. The platform worker exports these classes.
  */
+import { euStub } from "./jurisdiction.ts";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import {
   hostError,
@@ -54,7 +55,7 @@ interface DirectoryHost extends DurableObject {
 }
 
 /** How long an App Host keeps the directory it read, in milliseconds. */
-const DIRECTORY_TTL = 5_000;
+const DIRECTORY_TTL = 30_000;
 
 /** The code of an app as the platform reaches it, whatever loads it. */
 export interface AppCode {
@@ -563,7 +564,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (!force && this.#directory !== null && Date.now() - this.#directoryAt < DIRECTORY_TTL)
       return;
     try {
-      this.#directory = await ns.get(ns.idFromName(org)).directory();
+      this.#directory = await euStub(ns, org).directory();
       this.#directoryAt = Date.now();
     } catch {
       // The Org Host did not answer: the last directory stands, or none.
@@ -600,7 +601,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   #database(name: string): DurableObjectStub<DatabaseObject> {
     const ns = this.env.SF_DATABASE;
-    return ns.get(ns.idFromName(`${this.ctx.id.toString()}/${name}`));
+    return euStub(ns, `${this.ctx.id.toString()}/${name}`);
   }
 
   #open(): Host | null {
@@ -674,9 +675,12 @@ export class AppHostObject extends DurableObject<HostBindings> {
               const org = this.#orgOf(config);
               const ns = this.env.SF_ORG_HOST;
               if (org === null || ns === undefined) return {};
-              const reply = (await ns
-                .get(ns.idFromName(org))
-                .admin(op, args, by, config.setup.app.id)) as AdminReply;
+              const reply = (await euStub(ns, org).admin(
+                op,
+                args,
+                by,
+                config.setup.app.id,
+              )) as AdminReply;
               if (!reply.ok) throw new Failure(hostError(reply.kind, reply.message));
               return reply.value;
             },
@@ -723,6 +727,6 @@ export class HostCapability extends WorkerEntrypoint<HostBindings, CapabilityPro
       (call as Record<string, unknown>).ctx =
         Object.keys(ctx).length === 0 ? undefined : { request_id: crypto.randomUUID(), ...ctx };
     }
-    return ns.get(ns.idFromName(host)).call(call);
+    return euStub(ns, host).call(call);
   }
 }
