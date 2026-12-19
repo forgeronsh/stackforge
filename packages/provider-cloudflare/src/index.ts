@@ -14,6 +14,8 @@ export {
   type WorkerModule,
   type WorkerModules,
 } from "./code.ts";
+export { AppLogTail } from "./app-log-tail.ts";
+export { appLogLines, type AppLogLine, type AppLogProps, type TraceItemLike } from "./app-logs.ts";
 export {
   AppHostObject,
   DatabaseObject,

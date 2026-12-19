@@ -27,6 +27,7 @@ import { OrgHostObject as BaseOrgHost } from "./org.ts";
 export { AccountsObject } from "./accounts.ts";
 export { DeployObject } from "./deploys.ts";
 export { ControlObject } from "./control.ts";
+export { AppLogTail } from "./app-log-tail.ts";
 export { DatabaseObject, HostCapability } from "./hosts.ts";
 
 export interface PlatformBindings
@@ -73,7 +74,14 @@ export class AppHostObject extends BaseAppHost {
 
   protected override appCode(): AppCode | null {
     const digest = this.codeDigest();
-    return digest === null ? null : appCode(this.env as PlatformBindings, this.codeStore(), digest);
+    return digest === null
+      ? null
+      : appCode(
+          this.env as PlatformBindings,
+          this.codeStore(),
+          digest,
+          (this.ctx as unknown as { exports?: PlatformContext["exports"] }).exports,
+        );
   }
 }
 
@@ -112,16 +120,30 @@ async function sendMail(env: PlatformBindings, org: string, message: PlatformMai
 /** An app listed in its Organization before any version of it is live. */
 const NOTHING_LIVE: AppCode = {
   entrypoint: () => ({
-    fetch: async () =>
-      Response.json(
+    fetch: async (request) => {
+      // The path only, never the query: it can hold personal data.
+      console.error(
+        JSON.stringify({
+          source: "platform",
+          event: "app.nothing_live",
+          host: request.headers.get("host") ?? new URL(request.url).host,
+          requestId: request.headers.get("x-stackforge-request-id"),
+          path: new URL(request.url).pathname,
+        }),
+      );
+      return Response.json(
         { ok: false, error: { code: "UNAVAILABLE", message: "This app is not available." } },
         { status: 503 },
-      ),
+      );
+    },
   }),
 };
 
 type PlatformContext = ExecutionContext & {
-  exports: { HostCapability(o: { props: CapabilityProps }): unknown };
+  exports: {
+    HostCapability(o: { props: CapabilityProps }): unknown;
+    AppLogTail?(o: { props: { digest: string } }): unknown;
+  };
 };
 
 /** The front door over these bindings; `codeStore` is the loader's, the tests give their own. */
@@ -137,7 +159,7 @@ export function platformDoor(
     control: () => env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control")),
     appHost: (name) => env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(name)),
     code: (_org, _app, digest) =>
-      digest === null ? NOTHING_LIVE : appCode(env, codeStore, digest),
+      digest === null ? NOTHING_LIVE : appCode(env, codeStore, digest, ctx.exports),
     capability: (props) => ctx.exports.HostCapability({ props }),
     ...(codeStore === null ? {} : { assets: storeAssets(codeStore) }),
     mail: (org, message) => sendMail(env, org, message),
