@@ -450,6 +450,10 @@ describe("Sign in with Forgeron", () => {
     // Turned off by an admin: not offered, and a code still on its way is refused.
     gamma = await page("/orgs/gamma/settings", nina);
     expect(gamma).toContain("Sign-in methods");
+    expect(gamma).toContain("Default app");
+    // An app that is not live cannot be made the default.
+    const notLive = await form(`${CONSOLE}/orgs/gamma/default-app`, { app: "nope" }, nina);
+    expect(await notLive.text()).toContain("That app is not live.");
     const pending = await at("https://gamma.forgeron.test/forgeron/start");
     const pendingFlow = first(pending.headers.get("set-cookie"));
     const pendingCode = (

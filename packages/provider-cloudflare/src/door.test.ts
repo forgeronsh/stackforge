@@ -242,6 +242,70 @@ describe("the front door of an Organization", () => {
     expect((await at(`${SIGN_IN}/api/greetings.sayHello`, { method: "POST" })).status).toBe(403);
     await org("openAtForTest", "local.hello", []);
   });
+
+  it("opens the default app at the Organization's address, when an admin picks one", async () => {
+    await org("installApp", "local.hello", {});
+    await org("openAtForTest", "local.hello", []);
+    // Not live apps and unknown ones are refused; the hub (null) is always accepted.
+    expect(await org("setDefaultApp", "nope")).toBe(false);
+    expect(await org("setDefaultApp", "hello")).toBe(true);
+    const there = await at(`${SIGN_IN}/`);
+    const to = new URL(there.headers.get("location") ?? "");
+    expect(`${to.origin}${to.pathname}`).toBe(`${SIGN_IN}/`);
+    expect(to.searchParams.get("app")).toBe("hello");
+    expect(to.searchParams.get("return")).toBe("/");
+    expect(await org("setDefaultApp", null)).toBe(true);
+    expect((await at(`${SIGN_IN}/`)).status).toBe(200);
+  });
+
+  it("lets an app read the Organization's directory for a person's own ops", async () => {
+    const app = async (method: string, ...args: unknown[]) =>
+      (
+        (await (
+          await worker.fetch("/__test/app-host?host=acme/local.hello", {
+            method: "POST",
+            body: JSON.stringify({ method, args }),
+          })
+        ).json()) as { result: unknown }
+      ).result;
+    const person = (await org("addPerson", { name: "Ines", email: "ines@acme.test" })) as string;
+    const ticket = await app(
+      "issueRequestTicket",
+      {
+        kind: "user",
+        person,
+        session: "ses_0123456789ABCDEFGHJKMNPQRS",
+        access: [],
+        assurance: { method: "passkey", at: Math.floor(Date.now() / 1000) },
+      },
+      "req-directory",
+    );
+    const call = (op: string, args: unknown) =>
+      app("call", { op, resource: null, args, ctx: { request_id: "r", ticket } });
+    // The person is listed by the Org Host, so their own ops answer.
+    const reply = await call("person.preferences.get", {});
+    expect(JSON.stringify(reply)).toContain('"ok":true');
+    // A person it does not list is unknown.
+    const ghost = await app(
+      "issueRequestTicket",
+      {
+        kind: "user",
+        person: "per_0123456789ABCDEFGHJKMNPQRS",
+        session: "ses_0123456789ABCDEFGHJKMNPQRS",
+        access: [],
+        assurance: { method: "passkey", at: Math.floor(Date.now() / 1000) },
+      },
+      "req-ghost",
+    );
+    expect(
+      await app("call", {
+        op: "person.preferences.get",
+        resource: null,
+        args: {},
+        ctx: { request_id: "r", ticket: ghost },
+      }),
+    ).toMatchObject({ ok: false, error: { kind: "person_unknown" } });
+  });
 });
 
 /** The `name=value` a response sets, to send back. */

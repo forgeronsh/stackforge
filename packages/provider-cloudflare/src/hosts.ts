@@ -38,7 +38,20 @@ import { durableSql } from "./sql.ts";
 export interface HostBindings {
   SF_APP_HOST: DurableObjectNamespace<AppHostObject>;
   SF_DATABASE: DurableObjectNamespace<DatabaseObject>;
+  /** The Organization's Org Host, which serves the directory of people and teams. */
+  SF_ORG_HOST?: DurableObjectNamespace<DirectoryHost>;
 }
+
+/** What an App Host reads of its Org Host. */
+export interface DirectoryHost extends DurableObject {
+  directory(): Promise<{
+    people: Record<string, ListedPerson>;
+    teams: Record<string, { name: string }>;
+  }>;
+}
+
+/** How long an App Host keeps the directory it read, in milliseconds. */
+const DIRECTORY_TTL = 5_000;
 
 /** The code of an app as the platform reaches it, whatever loads it. */
 export interface AppCode {
@@ -259,6 +272,12 @@ export class AppHostObject extends DurableObject<HostBindings> {
   #state: HostState | null = null;
   #config: AppHostConfig | null = null;
   #key: Promise<CryptoKey> | null = null;
+  /** The Organization's directory, as the Org Host last gave it. */
+  #directory: {
+    people: Record<string, ListedPerson>;
+    teams: Record<string, { name: string }>;
+  } | null = null;
+  #directoryAt = 0;
 
   constructor(ctx: DurableObjectState, env: HostBindings) {
     super(ctx, env);
@@ -519,6 +538,28 @@ export class AppHostObject extends DurableObject<HostBindings> {
       : { kind: "job", id: actor.name };
   }
 
+  /**
+   * Reads the directory from the Org Host when this host's own is older than a few seconds: the
+   * host reads it synchronously, so it is fetched before each call. A host with a directory
+   * given by its config (the conformance suite) or without an Organization keeps its own.
+   */
+  async #refreshDirectory(force = false): Promise<void> {
+    const config = this.#config;
+    const ns = this.env.SF_ORG_HOST;
+    const org = config?.name?.split("/")[0];
+    // A directory given by the config (the conformance suite's recordings) is kept as it is.
+    if (ns === undefined || org === undefined || org === "") return;
+    if (Object.keys(config?.people ?? {}).length > 0) return;
+    if (!force && this.#directory !== null && Date.now() - this.#directoryAt < DIRECTORY_TTL)
+      return;
+    try {
+      this.#directory = await ns.get(ns.idFromName(org)).directory();
+      this.#directoryAt = Date.now();
+    } catch {
+      // The Org Host did not answer: the last directory stands, or none.
+    }
+  }
+
   async call(input: unknown): Promise<HostReply> {
     const host = this.#open();
     if (!host) {
@@ -527,7 +568,13 @@ export class AppHostObject extends DurableObject<HostBindings> {
         error: hostError("unavailable", "No app is installed on this host yet."),
       };
     }
-    const reply = await host.call(input);
+    await this.#refreshDirectory();
+    let reply = await host.call(input);
+    // Someone just joined: the directory read a moment ago does not list them yet.
+    if (!reply.ok && reply.error.kind === "person_unknown" && Date.now() - this.#directoryAt > 0) {
+      await this.#refreshDirectory(true);
+      reply = await host.call(input);
+    }
     // A timer set or cancelled moves the alarm.
     const op = typeof input === "object" && input !== null ? (input as { op?: unknown }).op : null;
     if (op === "schedule.at" || op === "schedule.cancel") await this.#arm();
@@ -607,7 +654,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
       },
       secret: (name) => config.secrets?.[name],
       person: () => undefined,
-      directory: () => ({ people: config.people ?? {}, teams: config.teams ?? {} }),
+      directory: () =>
+        this.#directory ?? { people: config.people ?? {}, teams: config.teams ?? {} },
       // Until the mail provider is wired (P2-18), the cloud host keeps mail as development does.
       sender: (appId, fromName) => ({ email: `${appId}@apps.localhost`, name: fromName ?? appId }),
       mailStatus: "captured",

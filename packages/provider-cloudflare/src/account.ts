@@ -167,7 +167,11 @@ const ORGANIZATION_PATH =
   /^\/orgs\/([a-z][a-z0-9]{0,38})((?:\/usage|\/apps|\/updates|\/logs|\/audit|\/support|\/settings(?:\/domains|\/members|\/hosting|\/data)?)?)$/;
 /** The section a refused form of an Organization shows its error in. */
 const sectionOf = (action: string | undefined): OrganizationSection =>
-  action === "join" ? "" : action === "methods/forgeron" ? "/settings" : "/settings/members";
+  action === "join"
+    ? ""
+    : action === "methods/forgeron" || action === "default-app"
+      ? "/settings"
+      : "/settings/members";
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 
 export async function accountService(
@@ -467,7 +471,7 @@ export async function accountService(
     return redirect(forgeronStartOf(created.organization.handle, domain), NO_STORE, 303);
   }
 
-  const match = /^\/orgs\/([a-z][a-z0-9]{0,38})\/([a-z/]+)$/.exec(path);
+  const match = /^\/orgs\/([a-z][a-z0-9]{0,38})\/([a-z/-]+)$/.exec(path);
   const handle = match?.[1];
   const action = match?.[2];
   const organizations = await owned(who.id);
@@ -497,6 +501,12 @@ export async function accountService(
     }
     case "methods/forgeron": {
       await org.setSignInMethod("forgeron", form.get("on") === "on");
+      return redirect(`${base}/settings`, NO_STORE, 303);
+    }
+    case "default-app": {
+      const slug = text(form.get("app"));
+      if (!(await org.setDefaultApp(slug === "" ? null : slug)))
+        return fail("That app is not live.");
       return redirect(`${base}/settings`, NO_STORE, 303);
     }
     case "invite": {
@@ -607,8 +617,10 @@ async function organizationView(
     signIn: orgOrigin(handle, domain),
     joined: me !== null && people.some((p) => p.email === me),
     forgeron: methods.forgeron,
+    defaultApp: await org.defaultApp(),
     apps: apps.map((a) => ({
       app: a.app,
+      slug: a.slug,
       url: `${appOrigin(a.slug, handle, domain)}/`,
       version: a.version,
       live: a.digest !== null,
