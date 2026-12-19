@@ -461,6 +461,13 @@ export class Engine {
             rollback: (app: string, to: string, restore = "code-only") =>
               call("admin.apps.rollback", { app, to, restore }),
           },
+          marketplace: {
+            list: () => call("admin.marketplace.list"),
+            install: (app: string) => call("admin.marketplace.install", { app_id: app }),
+            request: (app: string, note = "") =>
+              call("admin.marketplace.request", { app_id: app, note }),
+            dismiss: (app: string) => call("admin.marketplace.dismiss", { app_id: app }),
+          },
           audit: {
             search: (filter: Record<string, unknown> = {}) => call("admin.audit.search", filter),
           },

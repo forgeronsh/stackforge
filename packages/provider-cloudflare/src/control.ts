@@ -40,6 +40,21 @@ export interface ControlBindings extends OrgBindings {
  */
 const SYSTEM_APPS = ["forgeron.hub", "forgeron.admin"] as const;
 
+/**
+ * Forgeron's base apps: sealed once per version like the system apps and kept the same way, but
+ * an Organization installs them (offered, ticked, when it is created, or from its Marketplace)
+ * and an admin can remove them. `ESSENTIALS` are the ones offered ticked at creation.
+ */
+const BASE_APPS = ["forgeron.tasks"] as const;
+const ESSENTIALS: readonly string[] = ["forgeron.tasks"];
+
+/** What the Marketplace shows of a base app, read from its sealed manifest at release. */
+interface About {
+  name: string;
+  summary: string;
+  permissions: { permission: string; level: string | null; why: string | null }[];
+}
+
 /** Where a system release stands. */
 export interface SystemRelease {
   build: string;
@@ -63,6 +78,27 @@ type BuildStub = {
   events: (after?: number, limit?: number) => Promise<ReturnType<BuildObject["events"]>>;
   files: () => ReturnType<BuildObject["files"]>;
 };
+
+/** Reads what the Marketplace shows from the sealed manifest. */
+function aboutOf(files: Record<string, Uint8Array<ArrayBuffer>>): About {
+  try {
+    const manifest = JSON.parse(new TextDecoder().decode(files["manifest.json"])) as {
+      app?: { name?: string; summary?: string };
+      permissions?: Record<string, { level?: string; why?: string }>;
+    };
+    return {
+      name: manifest.app?.name ?? "",
+      summary: manifest.app?.summary ?? "",
+      permissions: Object.entries(manifest.permissions ?? {}).map(([permission, p]) => ({
+        permission,
+        level: p.level ?? null,
+        why: p.why ?? null,
+      })),
+    };
+  } catch {
+    return { name: "", summary: "", permissions: [] };
+  }
+}
 
 const systemKey = (digest: string, path: string) =>
   `system/${digest.replace(/^sha256:/, "")}/${path}`;
@@ -131,6 +167,17 @@ export class ControlObject extends DurableObject<ControlBindings> {
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS system_app (app TEXT PRIMARY KEY,
       digest TEXT NOT NULL, version TEXT NOT NULL, paths TEXT NOT NULL, clearances TEXT NOT NULL,
       released TEXT NOT NULL)`);
+    // A base app is released like a system app but installed on request (kind 'base').
+    for (const column of [
+      "ALTER TABLE system_app ADD COLUMN kind TEXT NOT NULL DEFAULT 'system'",
+      "ALTER TABLE system_app ADD COLUMN about TEXT NOT NULL DEFAULT '{}'",
+    ]) {
+      try {
+        ctx.storage.sql.exec(column);
+      } catch {
+        // the column is there already
+      }
+    }
   }
 
   /** Forgeron's authorities added since the trust root was made (SF_AUTHORITIES). */
@@ -176,8 +223,8 @@ export class ControlObject extends DurableObject<ControlBindings> {
     source: Uint8Array<ArrayBuffer>,
     clearances: TrustEnvelope[] = [],
   ): Promise<{ ok: true; build: string } | { ok: false; reason: string }> {
-    if (!(SYSTEM_APPS as readonly string[]).includes(app))
-      return { ok: false, reason: `${app} is not a system app` };
+    if (![...SYSTEM_APPS, ...BASE_APPS].includes(app as never))
+      return { ok: false, reason: `${app} is not a system app nor a base app` };
     const build = `system-${app.replace(".", "-")}-${Date.now().toString(36)}`;
     const started = await this.#build(build).start(
       build,
@@ -285,14 +332,16 @@ export class ControlObject extends DurableObject<ControlBindings> {
         .one().clearances,
     );
     this.ctx.storage.sql.exec(
-      `INSERT OR REPLACE INTO system_app (app, digest, version, paths, clearances, released)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO system_app (app, digest, version, paths, clearances, released, kind, about)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       release.app,
       digest,
       version,
       JSON.stringify(Object.keys(files)),
       clearances,
       new Date().toISOString(),
+      (BASE_APPS as readonly string[]).includes(release.app) ? "base" : "system",
+      JSON.stringify(aboutOf(files)),
     );
     this.ctx.storage.sql.exec(
       "UPDATE system_release SET state = 'released', digest = ?, version = ? WHERE build = ?",
@@ -300,7 +349,8 @@ export class ControlObject extends DurableObject<ControlBindings> {
       version,
       build,
     );
-    await this.reconcile();
+    // A base app is installed where an admin asks, never by the release.
+    if ((SYSTEM_APPS as readonly string[]).includes(release.app)) await this.reconcile();
     return { release: this.#release(build), events };
   }
 
@@ -312,6 +362,42 @@ export class ControlObject extends DurableObject<ControlBindings> {
       .map((r) => ({ app: String(r.app), digest: String(r.digest), version: String(r.version) }));
   }
 
+  /** The base apps as released, for the Marketplace: what each is and asks for. */
+  marketplace(): (About & { app_id: string; version: string; essential: boolean })[] {
+    return this.ctx.storage.sql
+      .exec("SELECT app, version, about FROM system_app WHERE kind = 'base' ORDER BY app")
+      .toArray()
+      .map((r) => ({
+        app_id: String(r.app),
+        version: String(r.version),
+        essential: ESSENTIALS.includes(String(r.app)),
+        ...(JSON.parse(String(r.about)) as About),
+      }));
+  }
+
+  /** Installs a released base app in an Organization, as its admin asks. */
+  async installBaseApp(
+    handle: string,
+    app: string,
+  ): Promise<{ ok: true; version: string } | { ok: false; message: string }> {
+    const row = this.ctx.storage.sql
+      .exec(
+        "SELECT digest, version, paths, clearances FROM system_app WHERE app = ? AND kind = 'base'",
+        app,
+      )
+      .toArray()[0];
+    if (row === undefined) return { ok: false, message: `${app} is not released yet.` };
+    const files = await this.#systemFiles(app, String(row.digest), String(row.paths));
+    const clearances = JSON.parse(String(row.clearances)) as TrustEnvelope[];
+    const result = await this.#org(handle).install(files, {
+      approval: "forgeron",
+      ...(clearances.length > 0 ? { clearances } : {}),
+    });
+    return result.ok
+      ? { ok: true, version: String(row.version) }
+      : { ok: false, message: `${result.code}: ${result.message}` };
+  }
+
   /**
    * Brings one Organization up to date: Forgeron's newer authorities in its trust root, and
    * each system app at its released version. Never removes or downgrades anything.
@@ -321,7 +407,9 @@ export class ControlObject extends DurableObject<ControlBindings> {
     const trusted = await org.trustForgeronAuthorities(this.#extraAuthorities());
     const apps: Reconciled["apps"] = [];
     const rows = this.ctx.storage.sql
-      .exec("SELECT app, digest, paths, clearances FROM system_app ORDER BY app")
+      .exec(
+        "SELECT app, digest, paths, clearances FROM system_app WHERE kind = 'system' ORDER BY app",
+      )
       .toArray();
     for (const row of rows) {
       const app = String(row.app);
@@ -445,6 +533,8 @@ export class ControlObject extends DurableObject<ControlBindings> {
     name: string;
     owner: string;
     adminEmail: string;
+    /** The base apps ticked at creation; absent, the Essentials. */
+    apps?: string[];
   }): Promise<Created | { ok: false; reason: CreateRefusal }> {
     const handle = input.handle.trim().toLowerCase();
     const name = input.name.trim();
@@ -478,12 +568,19 @@ export class ControlObject extends DurableObject<ControlBindings> {
     });
     // Its system apps come with it; an Organization made without them still works, and the
     // next `reconcile` installs them.
-    if (created.ok)
-      await this.reconcileOrganization(created.organization.handle).catch((error: unknown) =>
-        console.error(
-          JSON.stringify({ reconcile: created.organization.handle, error: String(error) }),
-        ),
+    if (created.ok) {
+      const handle = created.organization.handle;
+      await this.reconcileOrganization(handle).catch((error: unknown) =>
+        console.error(JSON.stringify({ reconcile: handle, error: String(error) })),
       );
+      // The base apps ticked at creation: the ones released only, the others wait in the Marketplace.
+      const wanted = input.apps ?? [...ESSENTIALS];
+      const released = new Set(this.marketplace().map((a) => a.app_id));
+      for (const app of wanted.filter((a) => released.has(a)))
+        await this.installBaseApp(handle, app).catch((error: unknown) =>
+          console.error(JSON.stringify({ install: app, handle, error: String(error) })),
+        );
+    }
     return created;
   }
 

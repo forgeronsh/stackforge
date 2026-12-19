@@ -34,6 +34,9 @@ function Home() {
       </main>
     );
   }
+  // The Marketplace is a page of Administration, open to everyone: members ask for an app there.
+  const admin = launcher.apps.find((a) => a.id === "admin");
+  const marketplace = admin ? `${admin.url.replace(/\/$/, "")}/marketplace` : null;
   const first = (launcher.person.name ?? "").split(/\s+/)[0];
   const hello = greeting(new Date().getHours());
   return (
@@ -70,6 +73,18 @@ function Home() {
           </nav>
         )}
       </section>
+      {marketplace ? (
+        <section>
+          <div className="fg-ws-sec">Marketplace</div>
+          <a href={marketplace} className="fg-ws-app-tile">
+            <b>Find an app</b>
+            <span className="fg-muted">
+              Forgeron's apps for your Organization. Install one if you are an admin, or ask the
+              admins for it.
+            </span>
+          </a>
+        </section>
+      ) : null}
       {launcher.mcp && launcher.apps.length > 0 ? (
         <div className="fg-ws-cols">
           <Assistants mcp={launcher.mcp} />

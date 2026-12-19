@@ -10,6 +10,10 @@ import { rollBack } from "./modules/apps/actions/roll-back.action.ts";
 import { setAccess } from "./modules/apps/actions/set-access.action.ts";
 import { getVersions } from "./modules/apps/queries/get-versions.query.ts";
 import { listApps } from "./modules/apps/queries/list-apps.query.ts";
+import { dismissRequests } from "./modules/marketplace/actions/dismiss-requests.action.ts";
+import { installApp } from "./modules/marketplace/actions/install-app.action.ts";
+import { requestApp } from "./modules/marketplace/actions/request-app.action.ts";
+import { listMarketplace } from "./modules/marketplace/queries/list-marketplace.query.ts";
 import { searchAudit } from "./modules/audit/queries/search-audit.query.ts";
 import { inviteMember } from "./modules/people/actions/invite-member.action.ts";
 import { putTeam } from "./modules/people/actions/put-team.action.ts";
@@ -31,6 +35,10 @@ const definitions = [
   approveVersion,
   declineVersion,
   rollBack,
+  listMarketplace,
+  installApp,
+  requestApp,
+  dismissRequests,
   searchAudit,
 ];
 
@@ -70,6 +78,18 @@ export function mount() {
         },
       },
     },
+    marketplace: [
+      {
+        app_id: "forgeron.tasks",
+        name: "Tasks",
+        summary: "Track the work of every team.",
+        version: "0.1.0",
+        publisher: "forgeron",
+        permissions: [
+          { permission: "mcp.expose", level: "sensitive", why: "Let an assistant file issues." },
+        ],
+      },
+    ],
     audit: () => host?.audit ?? [],
     now: () => "2027-01-01T09:00:00Z",
   });

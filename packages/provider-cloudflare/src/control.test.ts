@@ -310,4 +310,45 @@ describe("creating and deleting an Organization", () => {
       { handle: "carre", trusted: [], apps: [{ app: "forgeron.hub", outcome: "already-live" }] },
     ]);
   });
+  it("releases a base app: reconcile leaves it out, the Essentials ticked at creation get it", async () => {
+    const operator = async (path: string, body: unknown) => {
+      const reply = await at(`${ACCOUNT}/v1/operator/${path}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${OPERATOR}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: reply.status, body: (await reply.json()) as Record<string, unknown> };
+    };
+    const ana = await developer("base");
+    await ana.call("/v1/organizations/create", {
+      handle: "avant",
+      name: "Avant",
+      adminEmail: "ana@avant.test",
+    });
+    await mails();
+    const source = toBase64(await notesBundle("0.2.0", "forgeron.tasks"));
+    const started = await operator("system-apps/release", { app: "forgeron.tasks", source });
+    expect(started.body).toMatchObject({ ok: true });
+    for (let i = 0; i < 100; i += 1) {
+      const status = await operator("system-apps/status", { build: started.body.build });
+      if ((status.body.release as { state: string }).state !== "building") break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    // A release of a base app installs nowhere: Avant was made before it.
+    const avant = (await operator("reconcile", { handle: "avant" })).body.organizations as {
+      apps: { app: string }[];
+    }[];
+    expect(avant[0]?.apps.map((a) => a.app)).not.toContain("forgeron.tasks");
+    // Made after it, an Organization with the Essentials ticked has it.
+    await ana.call("/v1/organizations/create", {
+      handle: "apres",
+      name: "Après",
+      adminEmail: "ana@apres.test",
+    });
+    await mails();
+    const listed = await operator("system-apps/list", {});
+    expect(listed.body.apps).toEqual(
+      expect.arrayContaining([expect.objectContaining({ app: "forgeron.tasks" })]),
+    );
+  });
 });

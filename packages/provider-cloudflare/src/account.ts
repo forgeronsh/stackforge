@@ -150,6 +150,28 @@ async function readJson(request: Request): Promise<Record<string, unknown>> {
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
+/** The Essentials of the Marketplace, offered when an Organization is made: the released ones tick. */
+const ESSENTIAL_APPS = [
+  ["forgeron.tasks", "Tasks", "Track the work of every team: issues, triage, cycles, projects."],
+  [
+    "forgeron.knowledge",
+    "Knowledge",
+    "Write and find what the company knows: pages, spaces, search.",
+  ],
+  ["forgeron.people", "People", "The directory, the org chart, time off and onboarding."],
+  ["forgeron.requests", "Requests", "Ask and approve: leave, purchases, access, equipment."],
+] as const;
+
+async function essentials(control: DurableObjectStub<ControlObject>) {
+  const released = new Set((await control.marketplace()).map((a) => a.app_id));
+  return ESSENTIAL_APPS.map(([id, name, summary]) => ({
+    id,
+    name,
+    summary,
+    available: released.has(id),
+  }));
+}
+
 /** What the CLI gets: 200 with the answer, or 400 with `{ ok: false, reason }`. */
 const answer = <T extends { ok: boolean }>(result: T) =>
   Response.json(result, { status: result.ok ? 200 : 400, headers: NO_STORE });
@@ -286,7 +308,13 @@ export async function accountService(
     if (who === null || !who.emailVerified) return redirect("/", NO_STORE);
     if (path === "/orgs/new") {
       const first = (await owned(who.id)).length === 0;
-      return page(newOrganizationPage(domain, nonce, { first }), nonce);
+      return page(
+        newOrganizationPage(domain, nonce, {
+          first,
+          essentials: control === undefined ? [] : await essentials(control),
+        }),
+        nonce,
+      );
     }
     const section = accountSectionPage(path, who, await owned(who.id), domain, nonce);
     if (section !== null) return page(section, nonce);
@@ -448,11 +476,14 @@ export async function accountService(
 
   if (path === "/orgs/new") {
     const values = { name: text(form.get("name")), handle: text(form.get("handle")) };
+    // Unticked boxes send nothing: the hidden `apps` field says the form had them.
+    const apps = form.get("apps") === null ? undefined : form.getAll("app").map((a) => text(a));
     const created = await control.create({
       handle: values.handle,
       name: values.name,
       owner: who.id,
       adminEmail: who.email,
+      ...(apps === undefined ? {} : { apps }),
     });
     if (!created.ok) {
       const first = (await owned(who.id)).length === 0;
@@ -460,6 +491,7 @@ export async function accountService(
         newOrganizationPage(domain, nonce, {
           first,
           values,
+          essentials: await essentials(control),
           error: CREATE_REFUSED[created.reason],
         }),
         nonce,

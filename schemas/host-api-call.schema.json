@@ -45,6 +45,10 @@
             "admin.apps.approve",
             "admin.apps.decline",
             "admin.apps.rollback",
+            "admin.marketplace.list",
+            "admin.marketplace.install",
+            "admin.marketplace.request",
+            "admin.marketplace.dismiss",
             "admin.audit.search"
           ]
         },

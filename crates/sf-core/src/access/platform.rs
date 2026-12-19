@@ -216,6 +216,8 @@ pub fn admin_op_permission(op: &str) -> Option<&'static str> {
         "admin.apps.versions" => "apps.read",
         "admin.apps.approve" | "admin.apps.decline" => "apps.approve",
         "admin.apps.rollback" => "apps.publish",
+        "admin.marketplace.list" | "admin.marketplace.request" => "marketplace.read",
+        "admin.marketplace.install" | "admin.marketplace.dismiss" => "marketplace.write",
         "admin.audit.search" => "audit.read",
         _ => return None,
     })

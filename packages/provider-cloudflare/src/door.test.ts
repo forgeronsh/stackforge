@@ -640,6 +640,45 @@ describe("the Administration ops of an Organization", () => {
     expect(await org("person", plain)).toMatchObject({ disabled: true });
   });
 
+  it("lists the Marketplace for anyone, takes requests, and lets only an admin install", async () => {
+    const root = (await org("addPerson", { name: "Mia", email: "mia@market.test" })) as string;
+    await org("addToTeam", root, "admin");
+    const plain = (await org("addPerson", { name: "Noe", email: "noe@market.test" })) as string;
+    const listed = (await admin("admin.marketplace.list", {}, plain)) as {
+      value: { apps: { app_id: string; installed: boolean; permissions: unknown[] }[] };
+    };
+    expect(listed.value.apps).toMatchObject([
+      { app_id: "forgeron.tasks", installed: false, permissions: [{ permission: "mcp.expose" }] },
+    ]);
+    expect(
+      await admin(
+        "admin.marketplace.request",
+        { app_id: "forgeron.tasks", note: "Our sprint" },
+        plain,
+      ),
+    ).toEqual({ ok: true, value: {} });
+    expect(
+      await admin("admin.marketplace.request", { app_id: "forgeron.tasks", note: "" }, plain),
+    ).toMatchObject({ ok: false, kind: "precondition_failed" });
+    // The admin sees the request; the member may not install.
+    expect(
+      await admin("admin.marketplace.install", { app_id: "forgeron.tasks" }, plain),
+    ).toMatchObject({ ok: false, kind: "permission_denied" });
+    const seen = (await admin("admin.marketplace.list", {}, root)) as {
+      value: { requests: { note: string }[] };
+    };
+    expect(seen.value.requests.map((r) => r.note)).toEqual(["Our sprint"]);
+    expect(await admin("admin.marketplace.install", { app_id: "forgeron.tasks" }, root)).toEqual({
+      ok: true,
+      value: { version: "0.1.0" },
+    });
+    const after = (await admin("admin.marketplace.list", {}, root)) as {
+      value: { apps: { installed: boolean }[]; requests: unknown[] };
+    };
+    expect(after.value.apps[0]?.installed).toBe(true);
+    expect(after.value.requests).toEqual([]);
+  });
+
   it("lists the apps with their roles, sets who gets what, and searches the audit", async () => {
     const root = (await org("addPerson", { name: "Rex", email: "rex@admin.test" })) as string;
     await org("addToTeam", root, "admin");

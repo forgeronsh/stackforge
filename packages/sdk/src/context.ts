@@ -117,6 +117,12 @@ export interface Administration {
       restore?: "code-only" | "before-migration",
     ): Admin<"admin.apps.rollback">;
   };
+  readonly marketplace: {
+    list(): Admin<"admin.marketplace.list">;
+    install(app: string): Admin<"admin.marketplace.install">;
+    request(app: string, note?: string): Admin<"admin.marketplace.request">;
+    dismiss(app: string): Admin<"admin.marketplace.dismiss">;
+  };
   readonly audit: {
     search(filter?: OpArgs<"admin.audit.search">): Admin<"admin.audit.search">;
   };

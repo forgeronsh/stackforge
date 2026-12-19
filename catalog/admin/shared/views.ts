@@ -98,3 +98,33 @@ const AuditEvent = z.object({
 export const AuditPage = z.object({ events: z.array(AuditEvent), more: z.boolean() });
 
 export const LiveVersion = z.object({ version: z.string() });
+
+export const Marketplace = z.object({
+  apps: z.array(
+    z.object({
+      app_id: z.string(),
+      name: z.string(),
+      summary: z.string(),
+      version: z.string(),
+      publisher: z.string(),
+      permissions: z.array(
+        z.object({
+          permission: z.string(),
+          level: z.string().nullable(),
+          why: z.string().nullable(),
+        }),
+      ),
+      installed: z.boolean(),
+      requested: z.boolean(),
+      requests: z.number(),
+    }),
+  ),
+  requests: z.array(
+    z.object({
+      app_id: z.string(),
+      person: z.string(),
+      note: z.string(),
+      requested_at: z.string(),
+    }),
+  ),
+});

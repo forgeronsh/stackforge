@@ -31,6 +31,15 @@ export {
 } from "./host.ts";
 export { Cron, CronError } from "./cron.ts";
 export {
+  isMarketplaceOp,
+  isOpenMarketplaceOp,
+  marketplaceOp,
+  type MarketplaceApp,
+  type MarketplaceReply,
+  type MarketplaceRequest,
+  type MarketplaceStore,
+} from "./marketplace.ts";
+export {
   HostState,
   MAX_TIMER_ATTEMPTS,
   type CronFire,

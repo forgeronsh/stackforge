@@ -12,10 +12,14 @@ import type { AuditEvent } from "@stackforge/contracts/host-api";
 import {
   AppAccess,
   adminOpPermission,
+  isMarketplaceOp,
+  isOpenMarketplaceOp,
+  marketplaceOp,
   missingToGrant,
   parseSubject,
   type Grant,
   type Grants,
+  type MarketplaceStore,
 } from "@stackforge/host-core";
 import type { HistoryEntry, InstallState, Release } from "@stackforge/host-core/install";
 
@@ -88,6 +92,10 @@ export interface AdminOrg {
   }): Promise<void>;
   /** The audit of every app of the Organization, in no order. */
   auditOfApps(): Promise<AuditEvent[]>;
+  /** The Marketplace of the Organization: Forgeron's apps, who asked, the install. */
+  marketplace(): MarketplaceStore;
+  /** Whether `person` is an active person of the Organization (anyone may ask for an app). */
+  isActive(person: string): boolean;
 }
 
 const refuse = (message: string): AdminReply => ({
@@ -148,7 +156,8 @@ export async function adminOp(
   const needed = adminOpPermission(op);
   if (needed === undefined)
     return { ok: false, kind: "unknown_op", message: "Not an Administration op." };
-  if (!org.platformPermissions(by).includes(needed)) {
+  const held = org.platformPermissions(by);
+  if (!(isOpenMarketplaceOp(op) && org.isActive(by)) && !held.includes(needed)) {
     return {
       ok: false,
       kind: "permission_denied",
@@ -157,6 +166,14 @@ export async function adminOp(
   }
   const args = (input ?? {}) as Record<string, any>;
   try {
+    if (isMarketplaceOp(op))
+      return await marketplaceOp(
+        org.marketplace(),
+        op,
+        args,
+        by,
+        held.includes("marketplace.write"),
+      );
     return await run(org, op, args, by, caller);
   } catch (error) {
     return refuse(sentence(error));
