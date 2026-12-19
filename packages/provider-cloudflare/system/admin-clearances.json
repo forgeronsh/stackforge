@@ -8,5 +8,15 @@
         "sig": "7BlKun/TWEdLDc8ocvqqk4YN73y4bJg3x6rDpD2nl2mNNmJVdUvaoGBuLdKQpw+ldPkUYzMt4D8o4WyOFstrCw=="
       }
     ]
+  },
+  {
+    "payloadType": "application/vnd.stackforge.clearance+json",
+    "payload": "eyJmb3JtYXQiOiJzdGFja2ZvcmdlLmNsZWFyYW5jZS8xIiwiaWQiOiJjbHJfNkY5SkdLN05LSjdSNksxUFhFOFpQQ1hYTkYiLCJhcHAiOiJmb3JnZXJvbi5hZG1pbiIsInBlcm1pc3Npb25zIjpbInN5c3RlbS5hZGRyZXNzIl0sInZlcnNpb25zIjp7ImZyb20iOiIwLjEuMCJ9LCJzdWJtaXNzaW9uIjoic3ViXzQyMjBTSkRNUTdIN0JRSlJRNktTTVFTTjBBIiwib3V0Y29tZSI6IlQtMjAwIiwiaXNzdWVkQXQiOiIyMDI2LTEyLTE5VDE4OjIzOjE5WiJ9",
+    "signatures": [
+      {
+        "keyid": "forgeron-review-2",
+        "sig": "npsxeP1CoLEzSbI+YI+EBdkW0cAEAaXntvyvPRqiIO+DIxaCtcffpw/ZvMI8GYQ5AaSJxAPQfxYva0HesI47DA=="
+      }
+    ]
   }
 ]

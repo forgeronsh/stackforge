@@ -136,6 +136,43 @@ describe("the front door of an Organization", () => {
       404,
     );
   });
+
+  it("serves an app cleared for the Organization's root there, around the sign-in", async () => {
+    await org("installApp", "local.hello", {});
+    await org("openAtForTest", "local.hello", ["/"]);
+    const ada = (await org("addPerson", { name: "Ada", email: "ada-root@acme.test" })) as string;
+    await org("addToTeam", ada, "admin");
+    const { token } = (await org("startSession", ada, "passkey")) as { token: string };
+    const orgCookie = `__Host-sf_org=${token}`;
+
+    // Its own address sends a page to the Organization's.
+    const moved = await at(`${APP}/greetings?x=1`, { headers: { accept: "text/html" } });
+    expect(moved.headers.get("location")).toBe(`${SIGN_IN}/greetings?x=1`);
+
+    // At the root, the handshake happens on this one address.
+    const page = await at(`${SIGN_IN}/greetings`, { headers: { accept: "text/html" } });
+    const handoff = new URL(page.headers.get("location") ?? "");
+    expect(`${handoff.origin}${handoff.pathname}`).toBe(`${SIGN_IN}/`);
+    expect(handoff.searchParams.get("app")).toBe("hello");
+    // Signed out, the sign-in page stays the sign-in's.
+    expect(await (await at(handoff.toString())).text()).toContain("Sign in to acme");
+    const coded = await at(handoff.toString(), { cookie: orgCookie });
+    const session = new URL(coded.headers.get("location") ?? "");
+    expect(`${session.origin}${session.pathname}`).toBe(`${SIGN_IN}/_sf/session`);
+    const traded = await at(session.toString(), { cookie: orgCookie });
+    expect(traded.headers.get("location")).toBe("/greetings");
+    const appCookie = setCookie(traded);
+
+    const said = await at(`${SIGN_IN}/api/greetings.sayHello`, {
+      method: "POST",
+      body: JSON.stringify({ name: "Bob" }),
+      cookie: `${orgCookie}; ${appCookie}`,
+    });
+    expect(await said.json()).toMatchObject({ ok: true, result: { message: "Hello, Bob!" } });
+    // The sign-in's own paths are still the sign-in's.
+    expect(await (await at(`${SIGN_IN}/signed-out`)).text()).toContain("signed out");
+    await org("openAtForTest", "local.hello", []);
+  });
 });
 
 /** The `name=value` a response sets, to send back. */

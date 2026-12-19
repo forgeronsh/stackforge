@@ -1031,7 +1031,7 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
                 "SF1026",
                 app.path,
                 request.range,
-                format!("\"{id}\" needs targets: the hosts it reaches"),
+                format!("\"{id}\" needs targets: the hosts or paths it reaches"),
             ));
         }
         if !catalog::needs_targets(id) && request.get("targets").is_some() {

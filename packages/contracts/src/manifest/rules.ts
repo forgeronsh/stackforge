@@ -178,7 +178,7 @@ export function manifestIssues(manifest: Manifest): Issue[] {
     }
     const wantsTargets = permissionNeedsTargets(id);
     if (wantsTargets && (request.targets === undefined || request.targets.length === 0)) {
-      add([...path, "targets"], `"${id}" needs targets: the hosts it reaches.`);
+      add([...path, "targets"], `"${id}" needs targets: the hosts or paths it reaches.`);
     }
     if (!wantsTargets && request.targets !== undefined) {
       add([...path, "targets"], `"${id}" takes no targets.`);

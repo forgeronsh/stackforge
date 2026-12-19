@@ -212,7 +212,9 @@ export async function signIn(
     if (!installed) return json(404, "NOT_FOUND", "No such app in this Organization.");
     const handed = await host.handoff(token ?? "", installed.app);
     if (!handed.ok) return page(signInPage(org, go, nonce, undefined, await forgeron()), nonce);
-    const back = new URL(`${appOrigin(go.app, org, door.domain)}/_sf/session`);
+    // An app at the Organization's root trades its code here, on this address.
+    const at = installed.paths.includes("/") ? url.origin : appOrigin(go.app, org, door.domain);
+    const back = new URL(`${at}/_sf/session`);
     back.searchParams.set("code", handed.code);
     back.searchParams.set("return", go.return);
     return redirect(back.toString(), NO_STORE);

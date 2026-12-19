@@ -106,6 +106,24 @@ export class OrgHostObject extends BaseOrgHost {
     const ns = (this.env as Env).SF_BACKUP_BUCKET;
     return ns === undefined ? null : ns.get(ns.idFromName("backups"));
   }
+
+  /**
+   * Makes `app` live as a version cleared for `paths` of the Organization's address, as an
+   * install of a sealed version with its Clearance would (`system.address`).
+   */
+  openAtForTest(app: string, paths: string[]): void {
+    const current = { permissions: { "system.address": { level: "system", targets: paths } } };
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_app_code (app, digest) VALUES (?, ?)",
+      app,
+      `sha256:${"0".repeat(64)}`,
+    );
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_install (app, state) VALUES (?, ?)",
+      app,
+      JSON.stringify({ current, kept: [], pending: null, applied: [], lastSeq: 0 }),
+    );
+  }
 }
 
 const controlOf = (ns: Env["SF_CONTROL"]) =>

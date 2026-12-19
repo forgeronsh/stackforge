@@ -217,6 +217,22 @@ export interface InstalledApp {
   slug: string;
   /** The bundle that serves (`sha256:` of its bundle.json); `null` before any install. */
   digest: string | null;
+  /**
+   * The paths of the Organization's own address the live version opens at (`system.address`,
+   * a Clearance's): `/` for the hub. Every other app has only its own address.
+   */
+  paths: string[];
+}
+
+/** A path an app may open at on the Organization's address: `/`, or `/<name>`. */
+const ADDRESS_PATH = /^\/(?:[a-z][a-z0-9-]{0,38})?$/;
+
+/** The `system.address` paths of a live version's permissions. */
+function addressPaths(state: unknown): string[] {
+  const current = (state as InstallState | null)?.current;
+  const request = current?.permissions["system.address"] as { targets?: unknown } | undefined;
+  const targets = Array.isArray(request?.targets) ? (request.targets as unknown[]) : [];
+  return targets.filter((t): t is string => typeof t === "string" && ADDRESS_PATH.test(t));
 }
 
 /** What the Organization trusts, and who it is: set by Forgeron Cloud's control plane. */
@@ -726,17 +742,38 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   /** The app at an address of the Organization (`<slug>-<org>.<domain>`). */
   appAt(slug: string): InstalledApp | null {
     const row = this.#rows(
-      `SELECT a.app, a.slug, c.digest FROM sf_app a LEFT JOIN sf_app_code c ON c.app = a.app
+      `SELECT a.app, a.slug, c.digest, i.state FROM sf_app a
+       LEFT JOIN sf_app_code c ON c.app = a.app LEFT JOIN sf_install i ON i.app = a.app
        WHERE a.slug = ?`,
       slug,
     )[0];
-    return row
-      ? {
-          app: String(row[0]),
-          slug: String(row[1]),
-          digest: row[2] === null ? null : String(row[2]),
-        }
-      : null;
+    return row ? this.#installed(row) : null;
+  }
+
+  /**
+   * The app that opens at `path` of the Organization's own address (`system.address`), if any:
+   * the first by id when two ask for the same path.
+   */
+  appMountedAt(path: string): InstalledApp | null {
+    const rows = this.#rows(
+      `SELECT a.app, a.slug, c.digest, i.state FROM sf_app a
+       JOIN sf_app_code c ON c.app = a.app JOIN sf_install i ON i.app = a.app
+       ORDER BY a.app`,
+    );
+    for (const row of rows) {
+      const installed = this.#installed(row);
+      if (installed.paths.includes(path)) return installed;
+    }
+    return null;
+  }
+
+  #installed(row: unknown[]): InstalledApp {
+    return {
+      app: String(row[0]),
+      slug: String(row[1]),
+      digest: row[2] === null ? null : String(row[2]),
+      paths: addressPaths(row[3] === null ? null : JSON.parse(String(row[3]))),
+    };
   }
 
   /** What a subject is given in an app; `null` takes it away. */
