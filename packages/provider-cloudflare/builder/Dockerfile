@@ -5,6 +5,8 @@ FROM oven/bun:1.4.4-debian
 RUN useradd --uid 10001 --home-dir /work --create-home builder
 COPY stackforge /usr/local/bin/stackforge
 COPY main.ts steps.ts /opt/builder/
+# Cloudflare Containers' kernel has no Landlock: the VM, used once, is the sandbox (steps.ts).
+ENV STACKFORGE_CONFINEMENT=vm
 USER builder
 WORKDIR /work
 EXPOSE 8080

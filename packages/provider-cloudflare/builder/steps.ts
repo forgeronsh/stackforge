@@ -23,6 +23,12 @@ export interface Layout {
   archive: string;
   bun: string;
   stackforge: string;
+  /**
+   * What confines the app's code while it builds: `landlock` (`stackforge sandbox`, Linux 6.7 or
+   * later), or `vm` where the kernel has no Landlock (Cloudflare Containers): the container is
+   * then the sandbox, a VM used once, with no secret and no Internet but package reads.
+   */
+  confinement?: "landlock" | "vm";
 }
 
 /** One line of what the builder reports: its own steps, then `stackforge build --json`'s. */
@@ -98,6 +104,9 @@ export async function build(
   await mkdir(`${layout.source}/.stackforge`, { recursive: true });
   await mkdir(layout.out, { recursive: true });
   const bunDir = layout.bun.slice(0, layout.bun.lastIndexOf("/"));
+  const buildArgs = ["build", "-C", layout.source, "-o", `${layout.out}/${BUNDLE}`, "--json"];
+  if (layout.confinement === "vm")
+    return step("build", layout.stackforge, buildArgs, layout.source, true);
   return step(
     "build",
     layout.stackforge,
@@ -115,12 +124,7 @@ export async function build(
       layout.out,
       "--",
       layout.stackforge,
-      "build",
-      "-C",
-      layout.source,
-      "-o",
-      `${layout.out}/${BUNDLE}`,
-      "--json",
+      ...buildArgs,
     ],
     layout.source,
     true,

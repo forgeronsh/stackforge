@@ -17,6 +17,7 @@ const layout: Layout = {
   archive: "/work/source.tgz",
   bun: process.env.STACKFORGE_BUN ?? process.execPath,
   stackforge: "/usr/local/bin/stackforge",
+  confinement: process.env.STACKFORGE_CONFINEMENT === "vm" ? "vm" : "landlock",
 };
 
 /**

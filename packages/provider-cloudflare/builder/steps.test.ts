@@ -71,4 +71,17 @@ describe("the builder's steps", () => {
       detail: "error: lockfile had changes, but lockfile is frozen",
     });
   });
+
+  it("builds without `stackforge sandbox` where the VM is the sandbox", async () => {
+    const at = { ...layout(), confinement: "vm" as const };
+    const calls: string[][] = [];
+    const run: Run = async (program, args, options) => {
+      calls.push([program, ...args]);
+      if (args.includes("build")) options.line?.('{"event":"end","exit":0}');
+      return 0;
+    };
+    expect(await build(at, run, () => undefined)).toBe(true);
+    expect(calls[2]?.slice(0, 2)).toEqual([at.stackforge, "build"]);
+    expect(calls[2]).not.toContain("sandbox");
+  });
 });
