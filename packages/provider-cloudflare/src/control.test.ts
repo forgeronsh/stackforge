@@ -8,10 +8,20 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { create } from "../test/authenticator.ts";
+import { BUILD_KEY, notesBundle } from "../test/deploy.ts";
 import { trustRoot } from "../test/sealed.ts";
 import { startWorkerd, type Workerd } from "./testing.ts";
 
 let worker: Workerd;
+
+/** The operator's token of the tests, and a review key Forgeron added after its trust root. */
+const OPERATOR = "operator-token-of-the-tests-0123456789abcdef";
+const REVIEW = {
+  id: "forgeron-review-test",
+  role: "review",
+  key: { alg: "ed25519", spki: "MCowBQYDK2VwAyEAL7GMksR4Isndr/TZoS5TrYyMmf7uB1nqocfWjpu63Xk=" },
+  validFrom: "2026-12-01T00:00:00Z",
+};
 
 const toBase64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const toBase64Url = (bytes: Uint8Array) =>
@@ -33,14 +43,23 @@ beforeAll(async () => {
       SF_ORG_HOST: "OrgHostObject",
       SF_ACCOUNTS: "AccountsObject",
       SF_CONTROL: "ControlObject",
+      SF_BACKUP_BUCKET: "BackupBucket",
+      SF_BUILD: "BuildObject",
+      SF_LOG: "LogObject",
     },
     text: {
       APP: "{}",
       SF_IDENTITY_CA_ID: "forgeron-identity-ca-test",
       SF_IDENTITY_CA_KEY: toBase64(pkcs8),
       SF_TRUST_ROOT: JSON.stringify(trustRoot("forgeron")),
+      SF_AUTHORITIES: JSON.stringify([REVIEW]),
+      SF_OPERATOR_TOKEN: OPERATOR,
+      SF_RELEASE_ID: "forgeron-release-test",
+      SF_RELEASE_KEY: BUILD_KEY,
+      SF_LOG_KEY: BUILD_KEY,
     },
     loaders: ["LOADER"],
+    entrypoints: { SF_SEAL: "SealService" },
   });
 }, 60_000);
 
@@ -242,5 +261,53 @@ describe("creating and deleting an Organization", () => {
         })
       ).body,
     ).toMatchObject({ ok: true });
+  });
+
+  it("releases a system app through Builds and the Seal, and installs it in every Organization", async () => {
+    const operator = async (path: string, body: unknown, token = OPERATOR) => {
+      const reply = await at(`${ACCOUNT}/v1/operator/${path}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: reply.status, body: (await reply.json()) as Record<string, unknown> };
+    };
+    expect((await operator("reconcile", {}, "wrong")).status).toBe(401);
+    const ana = await developer("ana");
+    await ana.call("/v1/organizations/create", {
+      handle: "berger",
+      name: "Berger",
+      adminEmail: "ana@berger.test",
+    });
+    await mails();
+    expect(
+      (await operator("system-apps/release", { app: "lea.notes", source: "" })).body,
+    ).toMatchObject({ ok: false });
+    const source = toBase64(await notesBundle("0.1.0", "forgeron.hub"));
+    const started = await operator("system-apps/release", { app: "forgeron.hub", source });
+    expect(started.body).toMatchObject({ ok: true });
+    let release: Record<string, unknown> = {};
+    for (let i = 0; i < 100; i += 1) {
+      const status = await operator("system-apps/status", { build: started.body.build });
+      release = status.body.release as Record<string, unknown>;
+      if (release.state !== "building") break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(release).toMatchObject({ app: "forgeron.hub", state: "released", version: "0.1.0" });
+    // The release installed it in Berger, which already trusted the review key from its birth.
+    const again = await operator("reconcile", { handle: "berger" });
+    expect(again.body.organizations).toEqual([
+      { handle: "berger", trusted: [], apps: [{ app: "forgeron.hub", outcome: "already-live" }] },
+    ]);
+    // A new Organization gets it at once.
+    await ana.call("/v1/organizations/create", {
+      handle: "carre",
+      name: "Carré",
+      adminEmail: "ana@carre.test",
+    });
+    await mails();
+    expect((await operator("reconcile", { handle: "carre" })).body.organizations).toEqual([
+      { handle: "carre", trusted: [], apps: [{ app: "forgeron.hub", outcome: "already-live" }] },
+    ]);
   });
 });

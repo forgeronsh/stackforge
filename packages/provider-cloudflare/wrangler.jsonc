@@ -11,9 +11,13 @@
 // `wrangler secret put` without showing them): SF_BACKUP_KEY, SF_IDENTITY_CA_KEY, SF_TRUST_ROOT.
 // Addresses (address.ts), one label under the domain: `console.`, `<org>.`, `<app>-<org>.`.
 // The apex is the landing's, and ui., font., icons. keep their own Workers.
-// Deploys (C7, `stackforge deploy`) answer on console.; they build once SF_BUILD is bound to the
-// Builds service (P2-19, deployed apart with its containers): until then a deploy stops at its
-// build with SF7004.
+// Deploys (C7, `stackforge deploy`) answer on console.; they build in the Builds service
+// (forgeron-builds, wrangler.builds.jsonc, SF_BUILD) and are sealed by the Seal Worker
+// (forgeron-seal, SF_SEAL): deploy those two first.
+// SF_AUTHORITIES: Forgeron's public keys made after SF_TRUST_ROOT (the build seal's release-ca,
+// the review key of system Clearances): new Organizations start with them, and
+// `/v1/operator/reconcile` adds them to the older ones. SF_OPERATOR_TOKEN (a secret) opens
+// `/v1/operator/*`: system apps (scripts/release-system-app.ts) and reconcile.
 {
   "name": "forgeron-cloud",
   "main": "src/platform.ts",
@@ -24,9 +28,11 @@
     "SF_DOMAIN": "forgeron.sh",
     "SF_IDENTITY_CA_ID": "forgeron-identity-ca",
     "SF_MAIL_FROM": "noreply@forgeron.sh",
+    "SF_AUTHORITIES": "[{\"id\": \"forgeron-release-1\", \"role\": \"release-ca\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEASyurymqshYEKygpG3/Q0o5cNNYc0U2PcwN+v5hcizqM=\"}, \"validFrom\": \"2026-12-19T17:00:00Z\"}, {\"id\": \"forgeron-review-1\", \"role\": \"review\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEA2xdgkBVAaBj+ZLpYx2woS3gXCu5jfVJoSuZp03HH3Ag=\"}, \"validFrom\": \"2026-12-19T17:38:23Z\"}]",
   },
   "routes": [{ "pattern": "*.forgeron.sh/*", "zone_name": "forgeron.sh" }],
   "send_email": [{ "name": "SF_EMAIL" }],
+  "services": [{ "binding": "SF_SEAL", "service": "forgeron-seal" }],
   "worker_loaders": [{ "binding": "SF_LOADER" }],
   "durable_objects": {
     "bindings": [
@@ -36,6 +42,7 @@
       { "name": "SF_ACCOUNTS", "class_name": "AccountsObject" },
       { "name": "SF_CONTROL", "class_name": "ControlObject" },
       { "name": "SF_DEPLOY", "class_name": "DeployObject" },
+      { "name": "SF_BUILD", "class_name": "BuildObject", "script_name": "forgeron-builds" },
     ],
   },
   "migrations": [
@@ -69,9 +76,11 @@
         "SF_DOMAIN": "forgeron.sh",
         "SF_IDENTITY_CA_ID": "forgeron-identity-ca",
         "SF_MAIL_FROM": "noreply@forgeron.sh",
+        "SF_AUTHORITIES": "[{\"id\": \"forgeron-release-1\", \"role\": \"release-ca\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEASyurymqshYEKygpG3/Q0o5cNNYc0U2PcwN+v5hcizqM=\"}, \"validFrom\": \"2026-12-19T17:00:00Z\"}, {\"id\": \"forgeron-review-1\", \"role\": \"review\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEA2xdgkBVAaBj+ZLpYx2woS3gXCu5jfVJoSuZp03HH3Ag=\"}, \"validFrom\": \"2026-12-19T17:38:23Z\"}]",
       },
       "routes": [{ "pattern": "*.forgeron.sh/*", "zone_name": "forgeron.sh" }],
       "send_email": [{ "name": "SF_EMAIL" }],
+      "services": [{ "binding": "SF_SEAL", "service": "forgeron-seal" }],
       "dispatch_namespaces": [{ "binding": "SF_APP_NAMESPACE", "namespace": "forgeron-apps" }],
       "durable_objects": {
         "bindings": [
@@ -81,6 +90,7 @@
           { "name": "SF_ACCOUNTS", "class_name": "AccountsObject" },
           { "name": "SF_CONTROL", "class_name": "ControlObject" },
           { "name": "SF_DEPLOY", "class_name": "DeployObject" },
+          { "name": "SF_BUILD", "class_name": "BuildObject", "script_name": "forgeron-builds" },
         ],
       },
       "r2_buckets": [

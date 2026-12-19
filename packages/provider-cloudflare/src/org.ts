@@ -967,6 +967,26 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       await this.ctx.storage.setAlarm(nextBackupAt(config.handle, Date.now()));
   }
 
+  /**
+   * Adds Forgeron's authorities the Organization does not trust yet (a release-ca or review key
+   * made after it was created), as a phone's root store gains the vendor's new keys. Only
+   * Forgeron's own roles: an organization authority is never added this way. Gives the ids added.
+   */
+  trustForgeronAuthorities(authorities: TrustRoot["authorities"]): string[] {
+    const row = this.#rows("SELECT v FROM sf_org_config WHERE k = 'organization'")[0];
+    if (!row) return [];
+    const config = JSON.parse(String(row[0])) as OrganizationConfig;
+    const known = new Set(config.root.authorities.map((a) => a.id));
+    const added = authorities.filter((a) => a.role !== "organization" && !known.has(a.id));
+    if (added.length === 0) return [];
+    config.root = { ...config.root, authorities: [...config.root.authorities, ...added] };
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_org_config (k, v) VALUES ('organization', ?)",
+      JSON.stringify(config),
+    );
+    return added.map((a) => a.id);
+  }
+
   // --- backups, restore and deletion (P2-18) ---
 
   /**

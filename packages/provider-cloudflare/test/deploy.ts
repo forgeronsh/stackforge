@@ -25,16 +25,21 @@ function filesOf(dir: string, prefix = ""): ZipEntry[] {
     .sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
-/** The notes bundle of the fixtures (`lea.notes`) at `version`, unsealed, zipped. */
-export async function notesBundle(version: string): Promise<Uint8Array> {
+/**
+ * The notes bundle of the fixtures (`lea.notes`) at `version`, unsealed, zipped; under another
+ * app id when `app` is given.
+ */
+export async function notesBundle(version: string, app?: string): Promise<Uint8Array> {
   const files = filesOf(join(root, "fixtures/bundle/valid/notes"));
   const manifest = files.find((f) => f.path === "manifest.json")!;
   const parsed = JSON.parse(new TextDecoder().decode(manifest.bytes));
   parsed.app.version = version;
+  if (app !== undefined) parsed.app.id = app;
   manifest.bytes = new TextEncoder().encode(JSON.stringify(parsed));
   const index = files.find((f) => f.path === "bundle.json")!;
   const bundle = JSON.parse(new TextDecoder().decode(index.bytes));
   bundle.version = version;
+  if (app !== undefined) bundle.id = app;
   for (const file of bundle.files)
     if (file.path === "manifest.json") {
       file.size = manifest.bytes.length;
@@ -45,7 +50,7 @@ export async function notesBundle(version: string): Promise<Uint8Array> {
 }
 
 /** The build key of test/sealed.ts (seed 9), PKCS #8, base64. */
-const BUILD_KEY = Buffer.from([
+export const BUILD_KEY = Buffer.from([
   0x30,
   0x2e,
   0x02,

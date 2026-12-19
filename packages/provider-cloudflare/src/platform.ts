@@ -56,6 +56,8 @@ export interface PlatformBindings
    * instead, sign-in codes included, as `stackforge serve` prints them in its terminal.
    */
   SF_MAIL_TO_LOG?: string;
+  /** The operator's token for `/v1/operator/*` (system apps, reconcile): a secret. */
+  SF_OPERATOR_TOKEN?: string;
 }
 
 const bucket = (b: R2Bucket | undefined): BackupStore | null =>
@@ -137,6 +139,7 @@ export function platformDoor(
       digest === null ? NOTHING_LIVE : appCode(env, codeStore, digest),
     capability: (props) => ctx.exports.HostCapability({ props }),
     mail: (org, message) => sendMail(env, org, message),
+    ...(env.SF_OPERATOR_TOKEN === undefined ? {} : { operatorToken: env.SF_OPERATOR_TOKEN }),
     ...deploysOf(env),
   };
 }

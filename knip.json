@@ -22,6 +22,7 @@
         "builder/main.ts",
         "src/platform.ts",
         "src/seal-worker.ts",
+        "src/builds-worker.ts",
         "scripts/*.ts"
       ],
       "ignoreDependencies": ["cloudflare"]

@@ -4,6 +4,7 @@
  * gives the bundle. A container builds once: Forgeron Cloud starts a new one for every build.
  */
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
@@ -18,11 +19,22 @@ const layout: Layout = {
   stackforge: "/usr/local/bin/stackforge",
 };
 
+/**
+ * The certificate Cloudflare writes once the container started, when its HTTPS calls go through
+ * the Worker (the registry): Bun trusts it on top of its own roots.
+ */
+const INTERCEPT_CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
+
 const run: Run = (program, args, options) =>
   new Promise((resolve) => {
     const child = spawn(program, args, {
       cwd: options.cwd,
-      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/work", ...options.env },
+      env: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        HOME: "/work",
+        ...(existsSync(INTERCEPT_CA) ? { NODE_EXTRA_CA_CERTS: INTERCEPT_CA } : {}),
+        ...options.env,
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     for (const stream of [child.stdout, child.stderr])

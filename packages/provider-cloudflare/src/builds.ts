@@ -77,7 +77,9 @@ export class BuildObject extends DurableObject<BuildsBindings> {
     const container = this.ctx.container;
     if (container === undefined) throw new Error("This Durable Object has no container.");
     return containerRunner(container, {
-      ...(this.env.SF_REGISTRY === undefined ? {} : { registry: this.env.SF_REGISTRY }),
+      ...(this.env.SF_REGISTRY === undefined
+        ? {}
+        : { registry: this.env.SF_REGISTRY, moreHosts: ["github.com"] }),
     });
   }
 

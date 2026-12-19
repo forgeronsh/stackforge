@@ -1,0 +1,40 @@
+// The Builds service of Forgeron Cloud (src/builds-worker.ts, P2-19): one Durable Object per
+// build, each with its container (builder/), a fresh VM that builds once with no Internet. No
+// route and no workers.dev address: the platform (SF_BUILD) and the Seal Worker reach the builds
+// through Durable Object bindings to this script. Deploy it first, then forgeron-seal, then the
+// platform.
+//
+//   bun scripts/builder-context.ts     (puts the CLI built for linux/amd64 musl next to builder/)
+//   bunx wrangler@4.176.0 deploy --config wrangler.builds.jsonc --dry-run
+//   bunx wrangler@4.176.0 deploy --config wrangler.builds.jsonc
+//
+// The image is built by wrangler from builder/Dockerfile (Docker must run) and kept in the
+// account's registry. Before a first deploy: the bucket `forgeron-builds` (EU jurisdiction), where
+// sources wait for their build and bundles wait for their seal.
+{
+  "name": "forgeron-builds",
+  "main": "src/builds-worker.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "containers": [
+    {
+      "class_name": "BuildObject",
+      "image": "./builder/Dockerfile",
+      "image_build_context": "./builder",
+      "instance_type": "standard-1",
+      "max_instances": 10,
+    },
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "SF_BUILD", "class_name": "BuildObject" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BuildObject"] }],
+  "services": [
+    { "binding": "SF_REGISTRY", "service": "forgeron-builds", "entrypoint": "Registry" },
+  ],
+  "r2_buckets": [
+    { "binding": "SF_BUILD_BUCKET", "bucket_name": "forgeron-builds", "jurisdiction": "eu" },
+  ],
+  "observability": { "enabled": true },
+}
