@@ -65,7 +65,7 @@ const orgKey = await keyPair(7);
 const buildKey = await keyPair(9);
 
 /** The trust root of the Organization `org`: its own key and a Forgeron build key. */
-export const trustRoot = (org: string) => ({
+export const trustRoot = (org: string, buildRole: "release-ca" | "official" = "release-ca") => ({
   format: "stackforge.trust-root/1",
   version: 1,
   issuedAt: "2026-12-17T09:00:00Z",
@@ -80,7 +80,7 @@ export const trustRoot = (org: string) => ({
     },
     {
       id: "forgeron-release-test",
-      role: "release-ca",
+      role: buildRole,
       key: { alg: "ed25519", spki: buildKey.spki },
       validFrom: "2026-12-01T00:00:00Z",
     },

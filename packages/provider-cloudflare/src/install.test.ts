@@ -207,4 +207,31 @@ describe("installing versions in the Organization Host", () => {
       version: "3.1.0",
     });
   });
+
+  it("accepts migrations sealed by Forgeron's official key, like Tasks from the Marketplace", async () => {
+    const v1 = await sealedBundle({
+      org: "beta",
+      app: "local.hello",
+      version: "1.0.0",
+      migrations: [GREETINGS],
+    });
+    const send = async (body: unknown) =>
+      (await (
+        await worker.fetch("/__test/install?org=beta", {
+          method: "POST",
+          body: JSON.stringify(body),
+        })
+      ).json()) as unknown;
+    await send({
+      call: {
+        method: "configureOrganization",
+        args: [{ handle: "beta", root: trustRoot("beta", "official") }],
+      },
+    });
+    expect(await send({ files: v1.files, update: { seq: 1 } })).toMatchObject({
+      ok: true,
+      outcome: "live",
+      migrated: [GREETINGS[0]],
+    });
+  });
 });
