@@ -18,6 +18,7 @@ export type DefinitionKind =
   | "event"
   | "message"
   | "page"
+  | "view"
   | "table"
   | "entity"
   | "value_object"

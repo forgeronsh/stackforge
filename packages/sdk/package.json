@@ -9,6 +9,7 @@
     "./worker": "./src/worker.ts",
     "./testing": "./src/testing.ts",
     "./pages": "./src/pages/index.ts",
+    "./views": "./src/views/index.ts",
     "./env": {
       "types": "./src/pages/env.d.ts"
     }

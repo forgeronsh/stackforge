@@ -68,6 +68,17 @@
             "$ref": "#/$defs/Page"
           }
         },
+        "views": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/View"
+          }
+        },
         "tables": {
           "type": "object",
           "propertyNames": {
@@ -431,6 +442,46 @@
         "module",
         "title",
         "path",
+        "access"
+      ],
+      "additionalProperties": false
+    },
+    "View": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,39}$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "card",
+            "panel"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "access": {
+          "$ref": "#/$defs/AccessLevel"
+        },
+        "params": {
+          "$ref": "#/$defs/SchemaRef"
+        }
+      },
+      "required": [
+        "module",
+        "kind",
+        "title",
+        "description",
         "access"
       ],
       "additionalProperties": false

@@ -38,7 +38,7 @@ fn the_crm_reads_clean() {
     let diagnostics = serde_json::to_value(&analysis.diagnostics).unwrap();
     assert_eq!(diagnostics, json!([]), "{diagnostics:#}");
     assert!(!analysis.has_errors());
-    assert_eq!(analysis.files_checked, 23);
+    assert_eq!(analysis.files_checked, 24);
     let names: Vec<&str> = analysis
         .migrations
         .iter()
@@ -105,6 +105,7 @@ fn the_skeleton_lists_definitions_as_the_worker_compares_them() {
         ("job", "deals", "remind-stale"),
         ("schedule", "deals", "deal-follow-up"),
         ("page", "deals", "deals.board"),
+        ("view", "deals", "deal-card"),
         ("bridge", "app", "bridge"),
     ]
     .into_iter()
@@ -182,6 +183,16 @@ fn the_manifest_reads_the_literals_and_resolves_the_defaults() {
     assert_eq!(
         m["pages"]["deals-board"],
         json!({ "module": "deals", "title": "Deals", "path": "/deals", "access": "read" })
+    );
+    assert_eq!(
+        m["views"]["deal-card"],
+        json!({
+            "module": "deals",
+            "kind": "card",
+            "title": "Deal",
+            "description": "One deal with its stage and amount.",
+            "access": "read",
+        })
     );
     assert_eq!(m["jobs"]["remind-stale"]["timezone"], "Europe/Paris");
     assert_eq!(

@@ -77,6 +77,7 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
           appHost: door.appHost,
           code: door.code,
           capability: door.capability,
+          ...(door.assets ? { assets: door.assets } : {}),
           nameOf: async (name) => (door.control ? await door.control().nameOf(name) : null),
         },
         address.org,

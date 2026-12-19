@@ -13,14 +13,28 @@
  * - Stateless, as MCP revision 2026-07-28 is: one POST per request, JSON answers, no session.
  */
 import {
+  CARD_URI,
   CODE_MODE_TOOLS,
   EXECUTE_TOOL,
+  OPEN_TOOL,
+  PANEL_URI,
   SEARCH_TOOL,
+  SHOW_TOOL,
+  UI_MIME,
+  VIEW_SOURCE_TOOL,
+  VIEW_TOOLS,
+  CALL_TOOL,
   buildCatalog,
   callCodeMode,
   instructions,
+  loaderHtml,
+  parseViewIndex,
+  shownResult,
   toToolResult,
+  viewsInstructions,
   type AppTools,
+  type AppViews,
+  type ViewEntry,
   type Bridge,
   type McpTool,
   type Operation,
@@ -29,6 +43,7 @@ import {
 import { sha256, type Assurance } from "@stackforge/host-core";
 
 import { orgOrigin } from "./address.ts";
+import type { AssetReader } from "./assets.ts";
 import { dispatch } from "./dispatch.ts";
 import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
 import type { OrgHostObject } from "./org.ts";
@@ -59,6 +74,9 @@ const FORM_BYTES = 16 * 1024;
 const DOCUMENT_BYTES = 64 * 1024;
 /** What a tool name is at most, as the Claude API takes it. */
 const MAX_TOOL_NAME = 64;
+/** Where the build writes the list of an app's sealed views, in the app's assets. */
+const VIEWS_INDEX = "_sf/views/index.json";
+const viewFile = (name: string) => `_sf/views/${name}.html`;
 
 /** The paths of `<org>.<domain>` that are the MCP address's, never an app's. */
 const PATHS = new Set([
@@ -87,6 +105,8 @@ export interface McpDoor {
   capability(props: CapabilityProps): unknown;
   /** Reads a client's metadata document (CIMD); tests give their own. */
   readDocument?: (url: string) => Promise<unknown>;
+  /** The kept files of installed versions: where the sealed views are read. */
+  assets?: AssetReader;
   /** The Organization's name, for the consent screen and the server's title. */
   nameOf?: (org: string) => Promise<string | null>;
 }
@@ -483,7 +503,7 @@ class McpSite {
           typeof params["protocolVersion"] === "string" ? params["protocolVersion"] : "";
         return rpcResult(id, {
           protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : LEGACY_DEFAULT,
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, resources: {} },
           serverInfo: await this.#serverInfo(),
           instructions: await this.#instructions(caller),
         });
@@ -491,14 +511,43 @@ class McpSite {
       case "server/discover":
         return rpcResult(id, {
           supportedVersions: PROTOCOL_VERSIONS,
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, resources: {} },
           serverInfo: await this.#serverInfo(),
           instructions: await this.#instructions(caller),
         });
       case "ping":
         return rpcResult(id, {});
       case "tools/list":
-        return rpcResult(id, { tools: CODE_MODE_TOOLS });
+        return rpcResult(id, {
+          tools:
+            (await this.#views(caller)).length > 0
+              ? [...CODE_MODE_TOOLS, ...VIEW_TOOLS]
+              : CODE_MODE_TOOLS,
+        });
+      case "resources/list":
+        return rpcResult(id, {
+          resources: [
+            { uri: CARD_URI, name: "Forgeron card", mimeType: UI_MIME },
+            { uri: PANEL_URI, name: "Forgeron panel", mimeType: UI_MIME },
+          ],
+        });
+      case "resources/read": {
+        const uri = typeof params["uri"] === "string" ? params["uri"] : "";
+        if (uri !== CARD_URI && uri !== PANEL_URI)
+          return rpcError(id, -32002, `Unknown resource: ${uri}`);
+        const panel = uri === PANEL_URI;
+        return rpcResult(id, {
+          contents: [
+            {
+              uri,
+              mimeType: UI_MIME,
+              text: loaderHtml(panel ? "panel" : "card"),
+              // No network, no outside domain: a view reaches data only through the host.
+              _meta: { ui: { csp: {}, ...(panel ? { preferredDisplayMode: "fullscreen" } : {}) } },
+            },
+          ],
+        });
+      }
       case "tools/call":
         return this.#callTool(id, params, caller);
       default:
@@ -511,7 +560,65 @@ class McpSite {
   }
 
   async #instructions(caller: Caller): Promise<string> {
-    return instructions(await this.#name(), buildCatalog(await this.#lists(caller)));
+    const base = instructions(await this.#name(), buildCatalog(await this.#lists(caller)));
+    const views = viewsInstructions(await this.#views(caller));
+    return views === "" ? base : `${base}\n${views}`;
+  }
+
+  /** The views of every app the person may open, with the levels the person has in each. */
+  async #views(caller: Caller): Promise<AppViews[]> {
+    const assets = this.door.assets;
+    if (assets === undefined) return [];
+    const apps = await this.host.mcpApps(caller.person);
+    const found = await Promise.all(
+      apps.map(async (a): Promise<AppViews | null> => {
+        const person = await this.host.mcpPerson(
+          caller.person,
+          a.app,
+          caller.session,
+          caller.assurance,
+        );
+        if (person === null) return null;
+        const file = await assets.file(a.digest, VIEWS_INDEX).catch(() => null);
+        if (file === null) return null;
+        const views = parseViewIndex(new TextDecoder().decode(file)).filter((v) =>
+          person.levels.includes(v.access),
+        );
+        return views.length === 0 ? null : { app: a.slug, name: a.name, views };
+      }),
+    );
+    return found.filter((v): v is AppViews => v !== null);
+  }
+
+  /** One view the person may open, or why not. */
+  async #view(
+    caller: Caller,
+    args: unknown,
+  ): Promise<
+    | {
+        ok: true;
+        app: { app: string; slug: string; digest: string };
+        view: ViewEntry;
+        params: Record<string, unknown>;
+      }
+    | { ok: false; reason: string }
+  > {
+    const a = (typeof args === "object" && args !== null ? args : {}) as Record<string, unknown>;
+    const slug = typeof a["app"] === "string" ? a["app"] : "";
+    const name = typeof a["view"] === "string" ? a["view"] : "";
+    const listed = (await this.#views(caller)).find((v) => v.app === slug);
+    const view = listed?.views.find((v) => v.name === name);
+    const app = (await this.host.mcpApps(caller.person)).find((x) => x.slug === slug);
+    if (app === undefined || view === undefined)
+      return { ok: false, reason: `No view ${name} in ${slug} for you.` };
+    const params = a["params"];
+    return {
+      ok: true,
+      app,
+      view,
+      params:
+        typeof params === "object" && params !== null ? (params as Record<string, unknown>) : {},
+    };
   }
 
   /** The tools of every app the person may open, each app keeping only what their levels allow. */
@@ -616,6 +723,8 @@ class McpSite {
         });
       }
     }
+    if (VIEW_TOOLS.some((t) => t.name === name))
+      return rpcResult(id, await this.#viewTool(name, params, caller));
     // A tool of one app by its own name, `<app>_<tool>`: the form of the classic address.
     const at = name.indexOf("_");
     const apps = await this.host.mcpApps(caller.person);
@@ -640,6 +749,57 @@ class McpSite {
         `The app ${target.slug} could not answer: ${error instanceof Error ? error.message : "error"}`,
       );
     }
+  }
+
+  /** The four tools of the views: show, open, the view's file, and a view's call. */
+  async #viewTool(
+    name: string,
+    params: Record<string, unknown>,
+    caller: Caller,
+  ): Promise<ToolResult> {
+    const fail = (text: string): ToolResult => ({
+      content: [{ type: "text", text }],
+      isError: true,
+    });
+    if (name === CALL_TOOL.name) {
+      const args = (params["arguments"] ?? {}) as Record<string, unknown>;
+      const app = typeof args["app"] === "string" ? args["app"] : "";
+      const operation = typeof args["operation"] === "string" ? args["operation"] : "";
+      if (!/^[a-z][a-zA-Z0-9-]*(\.[a-z][a-zA-Z0-9-]*){1,2}$/.test(operation))
+        return fail("UNKNOWN_TOOL: not an operation name.");
+      return this.#bridged(
+        {
+          call: `${app}.${operation}`,
+          app,
+          tool: operation.replaceAll(".", "_"),
+          access: "read",
+          summary: "",
+          description: "",
+          signature: "",
+        },
+        args["input"] ?? {},
+        caller,
+      );
+    }
+    const found = await this.#view(caller, params["arguments"]);
+    if (!found.ok) return fail(`UNKNOWN_VIEW: ${found.reason}`);
+    if (name === SHOW_TOOL.name || name === OPEN_TOOL.name) {
+      const kind = name === SHOW_TOOL.name ? "card" : "panel";
+      if (found.view.kind !== kind)
+        return fail(
+          `${found.view.name} is a ${found.view.kind}: use ${found.view.kind === "card" ? SHOW_TOOL.name : OPEN_TOOL.name}.`,
+        );
+      return shownResult(kind, found.app.slug, found.view, found.params);
+    }
+    if (name === VIEW_SOURCE_TOOL.name) {
+      const file = await this.door.assets?.file(found.app.digest, viewFile(found.view.name));
+      if (file === null || file === undefined) return fail("UNKNOWN_VIEW: the file is missing.");
+      return {
+        content: [{ type: "text", text: "Loaded." }],
+        structuredContent: { html: new TextDecoder().decode(file) },
+      };
+    }
+    return fail(`Unknown tool: ${name}`);
   }
 
   /** One call of a script: the app's tool result, or its refusal as a tool error with a code. */

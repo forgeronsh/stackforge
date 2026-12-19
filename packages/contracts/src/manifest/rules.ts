@@ -111,6 +111,13 @@ export function manifestIssues(manifest: Manifest): Issue[] {
     else paths.set(page.path, name);
   }
 
+  for (const [name, view] of Object.entries(manifest.views)) {
+    const path = ["views", name];
+    module([...path, "module"], view.module);
+    level([...path, "access"], view.access);
+    ref([...path, "params"], view.params);
+  }
+
   for (const [name, table] of Object.entries(manifest.tables)) {
     module(["tables", name, "module"], table.module);
     ref(["tables", name, "row"], table.row);
