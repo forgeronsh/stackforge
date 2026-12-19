@@ -121,6 +121,7 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
         "handler" => &["name", "event", "mode", "from"],
         "message" => &["name", "description"],
         "page" => &["name", "path", "title", "access"],
+        "view" => &["name", "kind", "title", "description", "access"],
         "event" => &["name", "description"],
         "table" => &["description", "indexes"],
         "module" => &["name", "uses", "description"],
@@ -138,6 +139,7 @@ fn required_fields(function: &str) -> &'static [&'static str] {
         "handler" => &["name", "event"],
         "message" => &["name", "payload"],
         "page" => &["name", "path", "title", "access"],
+        "view" => &["name", "kind", "title", "description", "access"],
         "event" => &["name", "payload"],
         "table" => &["row"],
         "module" => &["name"],
@@ -155,6 +157,7 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
         "handler" => &["handlers/"],
         "message" => &["messages/"],
         "page" => &["ui/pages/"],
+        "view" => &["ui/views/"],
         "table" => &["data/tables/"],
         "policy" => &["policies/"],
         "vo" => &["domain/value-objects/"],
@@ -172,6 +175,7 @@ fn skeleton_kind(function: &str) -> Option<&'static str> {
         "query" => "query",
         "job" => "job",
         "page" => "page",
+        "view" => "view",
         "table" => "table",
         "entity" => "entity",
         "vo" => "value_object",
@@ -965,7 +969,7 @@ fn unknown_level(path: &str, range: Range, level: &str) -> Finding {
 
 fn check_access(decls: &[Decl<'_>], levels: &HashSet<String>, findings: &mut Vec<Finding>) {
     for d in decls {
-        if !matches!(d.function, "action" | "query" | "page") {
+        if !matches!(d.function, "action" | "query" | "page" | "view") {
             continue;
         }
         if let Some(node) = d.field("access")
@@ -1408,6 +1412,7 @@ fn build_manifest(
 
     let mut actions = Map::new();
     let mut pages = Map::new();
+    let mut views = Map::new();
     let mut tables = Map::new();
     let mut jobs = Map::new();
     let mut emits = Map::new();
@@ -1484,6 +1489,17 @@ fn build_manifest(
                     p.insert("params".to_owned(), json!(sref(params, &name, "params", d)));
                 }
                 pages.insert(key_of(&name), Json::Object(p));
+            }
+            "view" => {
+                let mut v = Map::new();
+                v.insert("module".to_owned(), json!(d.folder));
+                for k in ["kind", "title", "description", "access"] {
+                    insert_opt(&mut v, k, d.field(k));
+                }
+                if let Some(params) = d.field("params") {
+                    v.insert("params".to_owned(), json!(sref(params, &name, "params", d)));
+                }
+                views.insert(key_of(&name), Json::Object(v));
             }
             "table" => {
                 database = true;
@@ -1636,6 +1652,7 @@ fn build_manifest(
         "access": { "levels": levels, "profiles": profiles },
         "actions": actions,
         "pages": pages,
+        "views": views,
         "tables": tables,
         "jobs": jobs,
         "events": { "emits": emits, "handlers": handlers },

@@ -216,6 +216,45 @@ export function page<P extends z.ZodType | undefined = undefined>(
   );
 }
 
+// Views
+
+/** Where a view is shown: a card in the conversation, or a panel beside it. */
+export type ViewKind = "card" | "panel";
+
+export interface ViewOptions<P extends z.ZodType | undefined> {
+  /** Lowercase and dashes, like a page: `issue-card`. */
+  name: string;
+  kind: ViewKind;
+  title: string;
+  /** What the view shows and when to open it: the assistant reads this to choose. */
+  description: string;
+  /** The level a person needs to open it. */
+  access: string;
+  params?: P;
+}
+
+export type ViewDefinition = Branded & {
+  readonly name: string;
+  readonly options: Readonly<ViewOptions<z.ZodType | undefined>>;
+  readonly component: unknown;
+};
+
+/**
+ * A view is a page for the conversation: the same components and the same queries and actions,
+ * shown by an assistant as a card or a side panel (MCP Apps). The build seals it into one HTML
+ * file; it reaches data only through the app's queries and actions, as the person's own rights.
+ */
+export function view<P extends z.ZodType | undefined = undefined>(
+  options: ViewOptions<P>,
+  component: unknown,
+): ViewDefinition {
+  const { literal, schemas } = splitOptions({ ...options }, ["params"]);
+  return brand(
+    Object.freeze({ name: options.name, options: Object.freeze({ ...options }), component }),
+    { kind: "view", name: options.name, options: literal, schemas },
+  );
+}
+
 // Screens (the Forgeron phone app)
 
 export interface ScreenOptions<P extends z.ZodType | undefined = undefined> {

@@ -463,3 +463,25 @@ describe("jobs, timers, secrets and Trust permissions", () => {
     expect(app.audit.some((e) => e.op === "secret.get" && e.decision === "allow")).toBe(true);
   });
 });
+
+describe("a view is a page for the conversation", () => {
+  it("carries its kind, its words and its params schema for the build", async () => {
+    const { view, z } = await import("./index.ts");
+    const card = view(
+      {
+        name: "deal-card",
+        kind: "card",
+        title: "Deal",
+        description: "One deal.",
+        access: "read",
+        params: z.object({ id: z.string() }),
+      },
+      () => null,
+    );
+    const info = definitionOf(card)!;
+    expect(info.kind).toBe("view");
+    expect(info.name).toBe("deal-card");
+    expect(info.options).toMatchObject({ kind: "card", title: "Deal", access: "read" });
+    expect(Object.keys(info.schemas)).toEqual(["params"]);
+  });
+});

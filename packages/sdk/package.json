@@ -9,6 +9,7 @@
     "./worker": "./src/worker.ts",
     "./testing": "./src/testing.ts",
     "./pages": "./src/pages/index.ts",
+    "./views": "./src/views/index.ts",
     "./mobile": "./src/mobile.ts",
     "./mobile/jsx-runtime": "./src/mobile-jsx-runtime.ts",
     "./mobile/jsx-dev-runtime": "./src/mobile-jsx-runtime.ts",

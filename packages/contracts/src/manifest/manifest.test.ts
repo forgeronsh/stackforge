@@ -14,8 +14,8 @@ import {
 const valid = jsonCases("manifest/valid");
 
 describe("manifest", () => {
-  it("has the three reference manifests", () => {
-    expect(valid.map(([name]) => name)).toEqual(["crm", "invoices", "notes"]);
+  it("has the reference manifests", () => {
+    expect(valid.map(([name]) => name)).toEqual(["crm", "invoices", "notes", "views"]);
   });
 
   it.each(valid)("accepts %s", async (_, value) => {
@@ -38,6 +38,7 @@ describe("manifest", () => {
     "unknown-access-level": 'Access level "exporter"',
     "unknown-permission": 'Unknown permission "files.everything"',
     "unknown-schema-ref": 'Schema "DealView"',
+    "unknown-view-access": 'Access level "nope"',
     "wrong-level": '"email.send" is sensitive, not standard',
   };
 

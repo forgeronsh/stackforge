@@ -21,6 +21,10 @@ its members and the admins only.
 Every migration adds and never removes: one file per step in `migrations/`, never changed once
 merged, so an installed app updates itself without losing data.
 
+Two views show Tasks in a conversation with an assistant (`modules/issues/ui/views/`): the card
+`issue-card` (`{ key }`, shown by `forgeron_show`) and the panel `my-day` (opened by
+`forgeron_open`). They use the same components and queries as the pages and work as the person.
+
 Every declaration has its test next to it, on `testApp` (`test-app.ts` mounts the modules).
 
 ```sh

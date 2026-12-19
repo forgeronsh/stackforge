@@ -361,6 +361,140 @@ describe("the MCP address of an Organization", () => {
     expect((await rpc(grant.access_token, "ping")).status).toBe(401);
   });
 
+  it("shows an app's views: a card in the chat, a panel beside it, as the person", async () => {
+    const views = {
+      "_sf/views/index.json": JSON.stringify({
+        format: "stackforge.views/1",
+        views: [
+          {
+            name: "greeting-card",
+            kind: "card",
+            title: "Greeting",
+            description: "One greeting.",
+            access: "read",
+          },
+          {
+            name: "greeting-board",
+            kind: "panel",
+            title: "Greetings",
+            description: "All greetings.",
+            access: "read",
+          },
+          {
+            name: "secret-board",
+            kind: "panel",
+            title: "Secret",
+            description: "Admins only.",
+            access: "admin-only",
+          },
+        ],
+      }),
+      "_sf/views/greeting-card.html": "<!doctype html><head></head><body>card</body>",
+      "_sf/views/greeting-board.html": "<!doctype html><head></head><body>board</body>",
+    };
+    await worker.fetch("/__test/views", { method: "POST", body: JSON.stringify(views) });
+    try {
+      const ada = await member("views@acme.test");
+      const { client, code } = await connect(ada.cookie);
+      const tokens = (await (
+        await token({
+          grant_type: "authorization_code",
+          client_id: client,
+          code,
+          redirect_uri: REDIRECT,
+          code_verifier: VERIFIER,
+        })
+      ).json()) as { access_token: string };
+      const bearer = tokens.access_token;
+      const call = async (name: string, args: unknown) =>
+        (
+          (await (await rpc(bearer, "tools/call", { name, arguments: args })).json()) as {
+            result: {
+              content: { text: string }[];
+              structuredContent?: Record<string, unknown>;
+              isError?: boolean;
+            };
+          }
+        ).result;
+
+      const listed = (await (await rpc(bearer, "tools/list")).json()) as {
+        result: {
+          tools: {
+            name: string;
+            _meta?: { ui?: { resourceUri?: string; visibility?: string[] } };
+          }[];
+        };
+      };
+      const names = listed.result.tools.map((t) => t.name);
+      expect(names).toEqual([
+        "search",
+        "execute",
+        "forgeron_show",
+        "forgeron_open",
+        "forgeron_view_source",
+        "forgeron_call",
+      ]);
+      const byName = Object.fromEntries(listed.result.tools.map((t) => [t.name, t._meta?.ui]));
+      expect(byName["forgeron_show"]?.resourceUri).toBe("ui://forgeron/card");
+      expect(byName["forgeron_open"]?.resourceUri).toBe("ui://forgeron/panel");
+      expect(byName["forgeron_call"]?.visibility).toEqual(["app"]);
+
+      const init = (await (
+        await rpc(bearer, "initialize", { protocolVersion: "2025-11-25" })
+      ).json()) as {
+        result: { instructions: string };
+      };
+      expect(init.result.instructions).toContain("hello / greeting-card (card)");
+      // A view the person's levels do not reach is not even named.
+      expect(init.result.instructions).not.toContain("secret-board");
+
+      const resource = (await (
+        await rpc(bearer, "resources/read", { uri: "ui://forgeron/panel" })
+      ).json()) as { result: { contents: { mimeType: string; text: string }[] } };
+      expect(resource.result.contents[0]?.mimeType).toBe("text/html;profile=mcp-app");
+      expect(resource.result.contents[0]?.text).toContain("forgeron_view_source");
+
+      const card = await call("forgeron_show", {
+        app: "hello",
+        view: "greeting-card",
+        params: { id: "1" },
+      });
+      expect(card.structuredContent).toEqual({
+        app: "hello",
+        view: "greeting-card",
+        params: { id: "1" },
+      });
+      // A panel opens with forgeron_open, a card shows with forgeron_show.
+      expect((await call("forgeron_show", { app: "hello", view: "greeting-board" })).isError).toBe(
+        true,
+      );
+      expect(
+        (await call("forgeron_open", { app: "hello", view: "greeting-board" })).isError,
+      ).toBeUndefined();
+      expect((await call("forgeron_open", { app: "hello", view: "secret-board" })).isError).toBe(
+        true,
+      );
+      expect((await call("forgeron_show", { app: "nope", view: "greeting-card" })).isError).toBe(
+        true,
+      );
+
+      const source = await call("forgeron_view_source", { app: "hello", view: "greeting-card" });
+      expect(source.structuredContent).toEqual({ html: views["_sf/views/greeting-card.html"] });
+
+      // The view's own calls go to the app as the person: a query reads, a bad name is refused.
+      const read = await call("forgeron_call", {
+        app: "hello",
+        operation: "greetings.list",
+        input: {},
+      });
+      expect(read.isError).toBeUndefined();
+      const refused = await call("forgeron_call", { app: "hello", operation: "not-an-operation" });
+      expect(refused.isError).toBe(true);
+    } finally {
+      await worker.fetch("/__test/views", { method: "DELETE" });
+    }
+  });
+
   it("keeps out an app the member holds no level in, and ends a connection on revoke", async () => {
     const guest = await member("guest@acme.test", null);
     const { client, code } = await connect(guest.cookie);

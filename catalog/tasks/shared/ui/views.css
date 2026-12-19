@@ -1,0 +1,55 @@
+/* What the Tasks views add to the kit: spacing and the two-column panel, with the kit's tokens. */
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+.tk-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+}
+.tk-view-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tk-view-desc {
+  margin: 0;
+  color: var(--ink-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.tk-view-input {
+  flex: 1;
+  min-width: 140px;
+  padding: 6px 10px;
+  border: var(--border-width) solid var(--line);
+  border-radius: var(--r2);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+.tk-panel {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(260px, 1.2fr);
+  min-height: 100vh;
+}
+.tk-panel-list {
+  border-right: var(--border-width) solid var(--line);
+  overflow: auto;
+}
+@media (max-width: 640px) {
+  .tk-panel {
+    grid-template-columns: 1fr;
+  }
+  .tk-panel-list {
+    border-right: 0;
+    border-bottom: var(--border-width) solid var(--line);
+  }
+}

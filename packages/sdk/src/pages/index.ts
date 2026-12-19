@@ -12,12 +12,9 @@
 import {
   createContext,
   createElement,
-  useCallback,
   useContext,
   useEffect,
   useMemo,
-  useRef,
-  useState,
   useSyncExternalStore,
   type ComponentType,
   type MouseEvent,
@@ -26,7 +23,8 @@ import {
 import { createRoot } from "react-dom/client";
 
 import type { PageDefinition } from "../declarations.ts";
-import { action, query, type InputOf, type ResultOf } from "./client.ts";
+import { createHooks } from "../hooks.ts";
+import { action, query } from "./client.ts";
 import { withBase, withoutBase } from "./base.ts";
 import { compile, match } from "./router.ts";
 import { Shell } from "./shell.ts";
@@ -123,92 +121,22 @@ export function useLocation(): { pathname: string; search: URLSearchParams } {
 
 // Queries and actions.
 
-/** Fired after every action that succeeded: the queries on screen read again. */
-const changes = new EventTarget();
+export type { ActionState, QueryState } from "../hooks.ts";
 
-export interface QueryState<T> {
-  data: T | undefined;
-  error: Error | undefined;
-  loading: boolean;
-  /** Reads again, keeping the data shown meanwhile. */
-  refresh: () => void;
-}
+const hooks = createHooks({
+  query: (name, input, init) => query(name, input, init),
+  action: (name, input) => action(name, input),
+});
 
 /**
  * Runs a query and keeps its result; it reads again when its input changes and after any action
  * of the page succeeds. Types come from the declaration, imported as a type only:
  * `useQuery<typeof listGreetings>("greetings.list", { limit: 10 })`.
  */
-export function useQuery<D = unknown>(name: string, input?: InputOf<D>): QueryState<ResultOf<D>> {
-  const key = JSON.stringify(input ?? null);
-  const [state, setState] = useState<{ data?: ResultOf<D>; error?: Error; loading: boolean }>({
-    loading: true,
-  });
-  const [tick, setTick] = useState(0);
-  const refresh = useCallback(() => setTick((t) => t + 1), []);
-
-  useEffect(() => {
-    const onChange = () => refresh();
-    changes.addEventListener("change", onChange);
-    return () => changes.removeEventListener("change", onChange);
-  }, [refresh]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setState((s) => ({ ...s, loading: true }));
-    query<D>(name, JSON.parse(key) ?? undefined, { signal: controller.signal }).then(
-      (data) => setState({ data, loading: false }),
-      (error: unknown) => {
-        if (controller.signal.aborted) return;
-        setState((s) => ({ ...s, error: asError(error), loading: false }));
-      },
-    );
-    return () => controller.abort();
-  }, [name, key, tick]);
-
-  return { data: state.data, error: state.error, loading: state.loading, refresh };
-}
-
-export interface ActionState<D> {
-  /** Runs the action; rejects with an `ApiError` the page may show. */
-  run: (input?: InputOf<D>) => Promise<ResultOf<D>>;
-  pending: boolean;
-  error: Error | undefined;
-}
+export const useQuery = hooks.useQuery;
 
 /** An action to run from a page: `const say = useAction<typeof sayHello>("greetings.sayHello")`. */
-export function useAction<D = unknown>(name: string): ActionState<D> {
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<Error | undefined>(undefined);
-  const mounted = useRef(true);
-  useEffect(
-    () => () => {
-      mounted.current = false;
-    },
-    [],
-  );
-  const run = useCallback(
-    async (input?: InputOf<D>) => {
-      setPending(true);
-      setError(undefined);
-      try {
-        const result = await action<D>(name, input);
-        changes.dispatchEvent(new Event("change"));
-        return result;
-      } catch (caught) {
-        if (mounted.current) setError(asError(caught));
-        throw caught;
-      } finally {
-        if (mounted.current) setPending(false);
-      }
-    },
-    [name],
-  );
-  return { run, pending, error };
-}
-
-const asError = (value: unknown): Error =>
-  value instanceof Error ? value : new Error(String(value));
+export const useAction = hooks.useAction;
 
 // The app.
 

@@ -183,6 +183,16 @@ async function fromDefinitions(
         params: refsOf(d)["params"],
       }),
     ),
+    views: named("view", (d) =>
+      optional({
+        module: d.module,
+        kind: d.options["kind"] === "panel" ? "panel" : "card",
+        title: text(d.options["title"]) ?? d.name,
+        description: text(d.options["description"]) ?? d.name,
+        access: text(d.options["access"]) ?? "read",
+        params: refsOf(d)["params"],
+      }),
+    ),
     tables,
     jobs: named(
       "job",

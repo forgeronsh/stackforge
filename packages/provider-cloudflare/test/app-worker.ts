@@ -26,6 +26,8 @@ import type { ResolvedPerson } from "../src/org.ts";
 const outbox: (PlatformMail & { org: string })[] = [];
 /** The bundle digest of each request the front door served (`/__test/served`). */
 const served: (string | null)[] = [];
+/** The sealed views the installed apps hold, once a test turns them on (`/__test/views`). */
+let viewFiles: Record<string, string> | null = null;
 
 export { DatabaseObject, HostCapability } from "../src/hosts.ts";
 import { OrgHostObject as BaseOrgHost } from "../src/org.ts";
@@ -283,6 +285,14 @@ export default {
           return codeOf(env);
         },
         capability: (props) => ctx.exports.HostCapability({ props }),
+        assets: {
+          index: async () =>
+            viewFiles === null
+              ? null
+              : Object.fromEntries(Object.keys(viewFiles).map((p) => [p, "sha256:00"])),
+          file: async (_digest, path) =>
+            viewFiles?.[path] === undefined ? null : new TextEncoder().encode(viewFiles[path]),
+        },
         mail: async (org, message) => {
           outbox.push({ org, ...message });
         },
@@ -364,6 +374,11 @@ export default {
     const org = env.SF_ORG_HOST.get(
       env.SF_ORG_HOST.idFromName(url.searchParams.get("org") ?? "acme"),
     );
+    if (url.pathname === "/__test/views") {
+      viewFiles =
+        request.method === "DELETE" ? null : ((await request.json()) as Record<string, string>);
+      return Response.json({ ok: true });
+    }
     if (url.pathname === "/__test/org") {
       // The tests drive the Org Host by its RPC methods.
       const { method, args } = (await request.json()) as { method: string; args: unknown[] };

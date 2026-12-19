@@ -56,6 +56,7 @@ export {
   schedule,
   screen,
   service,
+  view,
   type BridgeDefinition,
   type BridgeOptions,
   type PageOptions,
@@ -70,6 +71,9 @@ export {
   type ScreenDefinition,
   type ScreenOptions,
   type ServiceDefinition,
+  type ViewDefinition,
+  type ViewKind,
+  type ViewOptions,
 } from "./declarations.ts";
 export {
   DEFINITION,

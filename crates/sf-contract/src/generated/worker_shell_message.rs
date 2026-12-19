@@ -212,6 +212,8 @@ pub enum ShellMessageVariant1SkeletonDefinitionsItemKind {
     Job,
     #[serde(rename = "page")]
     Page,
+    #[serde(rename = "view")]
+    View,
     #[serde(rename = "table")]
     Table,
     #[serde(rename = "entity")]
@@ -248,6 +250,7 @@ impl ::std::fmt::Display for ShellMessageVariant1SkeletonDefinitionsItemKind {
             Self::Query => f.write_str("query"),
             Self::Job => f.write_str("job"),
             Self::Page => f.write_str("page"),
+            Self::View => f.write_str("view"),
             Self::Table => f.write_str("table"),
             Self::Entity => f.write_str("entity"),
             Self::ValueObject => f.write_str("value_object"),
@@ -265,6 +268,7 @@ impl ::std::str::FromStr for ShellMessageVariant1SkeletonDefinitionsItemKind {
             "query" => Ok(Self::Query),
             "job" => Ok(Self::Job),
             "page" => Ok(Self::Page),
+            "view" => Ok(Self::View),
             "table" => Ok(Self::Table),
             "entity" => Ok(Self::Entity),
             "value_object" => Ok(Self::ValueObject),

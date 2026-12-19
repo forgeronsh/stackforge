@@ -111,6 +111,18 @@ export const PageSchema = z
   })
   .meta({ id: "Page" });
 
+/** A page for the conversation: a card or a side panel an assistant shows (MCP Apps). */
+export const ViewSchema = z
+  .strictObject({
+    module: NameSchema,
+    kind: z.enum(["card", "panel"]),
+    title: z.string().min(1).max(80),
+    description: TextSchema,
+    access: AccessLevelSchema,
+    params: SchemaRefSchema.optional(),
+  })
+  .meta({ id: "View" });
+
 export const TableSchema = z
   .strictObject({
     module: NameSchema,
@@ -318,6 +330,8 @@ export const ManifestShapeSchema = z
     access: AccessSchema,
     actions: z.record(ActionNameSchema, ActionSchema),
     pages: z.record(NameSchema, PageSchema),
+    /** Absent in a manifest written before views: none. */
+    views: z.record(NameSchema, ViewSchema).default({}),
     tables: z.record(NameSchema, TableSchema),
     jobs: z.record(NameSchema, JobSchema),
     events: EventsSchema,
