@@ -49,7 +49,8 @@ jobs:
         run: |
           set -euo pipefail
           title="Forgeron Cloud: server errors"
-          body="$(printf 'The 5xx alert fired.\n\n```\n%s\n```\n\nRun: %s/%s/actions/runs/%s' "$(cat report.txt)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")"
+          fence="$(printf '\140\140\140')"
+          body="$(printf 'The 5xx alert fired.\n\n%s\n%s\n%s\n\nRun: %s/%s/actions/runs/%s' "$fence" "$(cat report.txt)" "$fence" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")"
           number="$(gh api -X GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f per_page=100 --jq ".[] | select(.title == \"$title\") | .number" | head -n1)"
           if [ -n "$number" ]; then
             gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -f body="$body"
