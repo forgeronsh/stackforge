@@ -1605,7 +1605,11 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       }
       const row = this.#rows("SELECT state FROM sf_install WHERE app = ?", app)[0];
       const state = row ? (JSON.parse(String(row[0])) as InstallState) : emptyInstallState();
-      const builders = org.root.authorities.filter((a) => a.role === "release-ca").map((a) => a.id);
+      // The build seals that vouch for migrations: Forgeron's release key, and its official key,
+      // which only seals what the Builds service built (sealOfficialBuild).
+      const builders = org.root.authorities
+        .filter((a) => a.role === "release-ca" || a.role === "official")
+        .map((a) => a.id);
       const installer = new Installer(
         state,
         this.#runtime(org.handle, app),
