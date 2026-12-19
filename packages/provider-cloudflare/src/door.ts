@@ -8,6 +8,7 @@
  */
 import { addressOf, orgOrigin } from "./address.ts";
 import { serveAsset, type AssetReader } from "./assets.ts";
+import { hubAnswer, isHubPath } from "./hub.ts";
 import { dispatch } from "./dispatch.ts";
 import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
 import { APP_COOKIE, cookie, json, redirect, safeReturn, sameOrigin } from "./http.ts";
@@ -150,6 +151,18 @@ async function app(
           "x-stackforge-sign-in": there.toString(),
         });
   }
+
+  // What the shared bar and the hub read: the door's own answers, with this app's cookie.
+  if (isHubPath(url.pathname))
+    return hubAnswer(request, url, {
+      org: orgName,
+      domain: door.domain,
+      host: org,
+      installed,
+      person: resolved.person,
+      name: async () => (door.control ? await door.control().nameOf(orgName) : null),
+      assets: door.assets,
+    });
 
   // Its pages and public files, by the rules of the Local Runtime's front.
   const served = await serveAsset(request, url, installed.digest, door.assets);
