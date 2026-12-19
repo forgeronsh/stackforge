@@ -183,6 +183,10 @@ async function bundleCode(
     const bytes = files.get(file.path);
     if (bytes === undefined) return null;
     const name = file.path.slice("worker/".length);
+    // A source map is for people reading a trace, never run: kept in the bundle, not in the
+    // stored code, where its megabytes (as base64, then JSON, then bytes) ran an Org Host out of
+    // memory while it installed.
+    if (name.endsWith(".map")) continue;
     if (/\.m?js$/.test(name)) modules[name] = { js: decoder.decode(bytes) };
     else if (name.endsWith(".json")) modules[name] = { json: decoder.decode(bytes) };
     else if (/\.(txt|html|css|sql)$/.test(name)) modules[name] = { text: decoder.decode(bytes) };
