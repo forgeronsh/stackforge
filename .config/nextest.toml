@@ -5,3 +5,13 @@ fail-fast = false
 
 [profile.ci.junit]
 path = "junit.xml"
+
+# The tests that build or serve an app of the catalog share its `.stackforge/dist`: two of them at
+# once corrupt each other's build (a failed `build notes`, a `serve` that dies on Ctrl+C). They run
+# one at a time; the other tests keep running in parallel.
+[test-groups]
+catalog-apps = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = 'package(sf-cli) and (binary(admin_local) or binary(hub_browser) or binary(mcp_address) or binary(notes_local) or binary(serve_local) or binary(tasks_local))'
+test-group = 'catalog-apps'
