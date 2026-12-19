@@ -61,8 +61,11 @@ export interface OrganizationView extends ConsoleOrganization {
   joined: boolean;
   /** Whether its members may sign in with their Forgeron account (on by default). */
   forgeron: boolean;
+  /** The app its address opens by default (slug); `null`: the hub. */
+  defaultApp: string | null;
   apps: {
     app: string;
+    slug: string;
     url: string;
     version: string | null;
     live: boolean;
@@ -811,6 +814,26 @@ ${admin === undefined ? "" : `<div class="fg-b-row">${link(`${admin.url.replace(
         ["<b>Address</b>", address(`${org.signIn}/`)],
       ],
     )}
+${heading("Default app", "What opens at this organization's address. The hub, unless an admin picks another app.")}
+${table(
+  ["App", "State", ""],
+  [
+    [
+      "<b>Hub</b>",
+      org.defaultApp === null ? badge("Default", "green", true) : "",
+      org.defaultApp === null ? "" : post(`${base}/default-app`, "Make default", { app: "" }),
+    ],
+    ...org.apps
+      .filter((a) => a.live && a.slug !== "hub")
+      .map((a) => [
+        `<b>${escape(a.slug)}</b>`,
+        org.defaultApp === a.slug ? badge("Default", "green", true) : "",
+        org.defaultApp === a.slug
+          ? ""
+          : post(`${base}/default-app`, "Make default", { app: a.slug }),
+      ]),
+  ],
+)}
 ${heading("Sign-in methods", "How members prove who they are at this organization's address. Passkeys and codes by mail are always on.")}
 ${table(
   ["Method", "State", ""],
