@@ -16,6 +16,7 @@ export {
   DEFAULT_LIMITS,
   loadSandbox,
   runInSandbox,
+  useSandbox,
   type SandboxLimits,
   type SandboxRun,
 } from "./sandbox.ts";
