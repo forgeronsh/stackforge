@@ -288,6 +288,33 @@ describe("the MCP address of an Organization", () => {
     );
     expect(read.content[0]?.text).toContain('"result": 1');
 
+    // The Organization keeps a line per script: who, and which operations it called.
+    const log = (await org("mcpLog", 50)) as { op: string; detail: string }[];
+    const executed = log.filter((l) => l.op === "mcp.execute");
+    expect(executed.length).toBe(3);
+    expect(executed.map((l) => l.detail).join(" ")).toContain("hello.greetings_sayHello");
+
+    // With the classic setting, one tool per operation and no code mode.
+    await org("setMcpClassic", true);
+    const classic = (await (await rpc(tokens.access_token, "tools/list")).json()) as {
+      result: { tools: { name: string }[] };
+    };
+    const names = classic.result.tools.map((t) => t.name);
+    expect(names).toContain("hello_greetings_sayHello");
+    expect(names).not.toContain("execute");
+    const called = (await (
+      await rpc(tokens.access_token, "tools/call", {
+        name: "hello_greetings_list",
+        arguments: {},
+      })
+    ).json()) as { result?: unknown };
+    expect(called.result).toBeDefined();
+    const refused = (await (
+      await rpc(tokens.access_token, "tools/call", { name: "execute", arguments: { code: "1" } })
+    ).json()) as { error?: { code: number } };
+    expect(refused.error?.code).toBe(-32602);
+    await org("setMcpClassic", false);
+
     // The refresh token gives new tokens once; used twice, it ends the connection.
     const refreshed = await token({
       grant_type: "refresh_token",

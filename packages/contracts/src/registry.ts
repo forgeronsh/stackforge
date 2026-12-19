@@ -30,6 +30,7 @@ import { RecordingExchange, RecordingHeader } from "./host-api/recording.ts";
 import { ManifestShapeSchema } from "./manifest/schema.ts";
 import {
   ClearanceSchema,
+  PartnerApprovalSchema,
   CountersignSchema,
   IdentitySchema,
   IntegrityReportSchema,
@@ -76,6 +77,7 @@ export const CONTRACT_SCHEMAS: Record<string, z.ZodType> = {
   identity: IdentitySchema,
   countersign: CountersignSchema,
   clearance: ClearanceSchema,
+  "partner-approval": PartnerApprovalSchema,
   revocations: RevocationsSchema,
   "ticket-claims": TicketClaimsSchema,
   "runtime-release": RuntimeReleaseSchema,

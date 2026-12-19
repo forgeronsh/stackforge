@@ -10,6 +10,7 @@
           "enum": [
             "application/vnd.stackforge.countersign+json",
             "application/vnd.stackforge.clearance+json",
+            "application/vnd.stackforge.partner-approval+json",
             "application/vnd.stackforge.revocations+json",
             "application/vnd.stackforge.runtime-release+json",
             "application/vnd.stackforge.integrity-report+json",

@@ -278,7 +278,12 @@ describe("the console, without the CLI", () => {
     expect(home).toContain('<input type="checkbox" id="fc-nav" class="fc-nav-toggle"');
     expect(home).toContain('<label for="fc-nav" class="fc-burger"');
     expect(entries).toContain("/developer/submissions");
-    for (const href of [...entries, "/orgs/acme/logs", "/orgs/acme/settings/data"]) {
+    for (const href of [
+      ...entries,
+      "/orgs/acme/logs",
+      "/orgs/acme/settings/data",
+      "/orgs/acme/settings/mcp",
+    ]) {
       const opened = await at(`${CONSOLE}${href}`, { cookie });
       expect({ href, status: opened.status }).toEqual({ href, status: 200 });
       expect(await opened.text()).toContain(`href="${href}" class="fg-nav-i" aria-current="page"`);

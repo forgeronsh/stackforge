@@ -58,6 +58,8 @@ const Version = z.object({
   live_since: z.string().nullable(),
   sealed_by: z.array(z.string()),
   distribution: z.string(),
+  trust_level: z.enum(["official", "partner", "developer"]).optional(),
+  trust_note: z.string().optional(),
 });
 
 export const Versions = z.object({
