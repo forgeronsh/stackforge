@@ -67,6 +67,13 @@ const MAX_TOOL_NAME: usize = 64;
 /// The two tools of code mode.
 const SEARCH: &str = "search";
 const EXECUTE: &str = "execute";
+/// The tools of the views: a card in the chat, a panel beside it, and the two a view calls.
+const SHOW: &str = "forgeron_show";
+const OPEN: &str = "forgeron_open";
+const VIEW_SOURCE: &str = "forgeron_view_source";
+const VIEW_CALL: &str = "forgeron_call";
+/// Where an app's build writes its sealed views, under `assets/`.
+const VIEWS_DIR: &str = "_sf/views";
 
 /// Reads a client's metadata document (CIMD) from its `https` address.
 pub type ReadDocument = dyn Fn(&str) -> Result<Value, String> + Send + Sync;
@@ -722,7 +729,7 @@ impl McpSite {
                     &id,
                     json!({
                         "protocolVersion": version,
-                        "capabilities": { "tools": {} },
+                        "capabilities": { "tools": {}, "resources": {} },
                         "serverInfo": self.server_info(),
                         "instructions": self.instructions(&caller.person),
                     }),
@@ -732,14 +739,24 @@ impl McpSite {
                 &id,
                 json!({
                     "supportedVersions": PROTOCOL_VERSIONS,
-                    "capabilities": { "tools": {} },
+                    "capabilities": { "tools": {}, "resources": {} },
                     "serverInfo": self.server_info(),
                     "instructions": self.instructions(&caller.person),
                 }),
             ),
             "ping" => rpc_result(&id, json!({})),
             "tools/list" => rpc_result(&id, json!({ "tools": self.list(&caller).await })),
+            "resources/list" => self.resources_list(&id).await,
+            "resources/read" => self.resources_read(&id, &params).await,
             "tools/call" => match &self.code_mode {
+                Some(_)
+                    if matches!(
+                        params.get("name").and_then(Value::as_str),
+                        Some(SHOW | OPEN | VIEW_SOURCE | VIEW_CALL)
+                    ) =>
+                {
+                    self.view_tool(&id, &params, &caller).await
+                }
                 Some(code_mode)
                     if matches!(
                         params.get("name").and_then(Value::as_str),
@@ -766,7 +783,7 @@ impl McpSite {
     fn instructions(&self, person: &str) -> String {
         let apps = self.reachable(person);
         if self.code_mode.is_some() {
-            return format!(
+            let mut text = format!(
                 "The apps of {} the member can open: {}. Use search to find what they can do and the signature of an operation, then execute to run a short JavaScript function that calls them (apps.<app>.<module>.<verb>), as the member and with their rights. A write is a preview until it goes through apps.apply: show the member what will change and wait for their agreement first.",
                 self.org.org_name(),
                 if apps.is_empty() {
@@ -775,6 +792,22 @@ impl McpSite {
                     apps.join(", ")
                 }
             );
+            let views = self.app_views(person);
+            if !views.is_empty() {
+                text.push_str("\nViews: forgeron_show draws a card in the chat, forgeron_open a panel beside it. Pass app, view and params.");
+                for (app, listed) in views {
+                    for v in listed {
+                        text.push_str(&format!(
+                            "\n- {app} / {} ({}): {}. {}",
+                            text_at(&v, "/name"),
+                            text_at(&v, "/kind"),
+                            text_at(&v, "/title"),
+                            text_at(&v, "/description")
+                        ));
+                    }
+                }
+            }
+            return text;
         }
         format!(
             "The apps of {} the member can open: {}. Each tool is named <app>_<tool> and acts as the member, with their rights in that app.",
@@ -890,9 +923,201 @@ impl McpSite {
             return self.tools(caller).await;
         };
         match code_mode.tools().await {
-            Ok(Value::Array(tools)) => tools,
+            Ok(Value::Array(mut tools)) => {
+                if !self.app_views(&caller.person).is_empty()
+                    && let Ok(Value::Object(views)) = code_mode.views().await
+                    && let Some(Value::Array(extra)) = views.get("tools")
+                {
+                    tools.extend(extra.iter().cloned());
+                }
+                tools
+            }
             // Without the runner, the address still serves: one tool per operation.
             _ => self.tools(caller).await,
+        }
+    }
+
+    /// The sealed views of the apps a member may open, by app label: what each app's build wrote
+    /// in `assets/_sf/views/index.json`, keeping the views the member's levels reach.
+    fn app_views(&self, person: &str) -> Vec<(String, Vec<Value>)> {
+        let mut found = Vec::new();
+        for app in self.reachable(person) {
+            let Some(dir) = self.apps.get(&app).and_then(|a| a.front.assets.as_ref()) else {
+                continue;
+            };
+            let Ok(text) = std::fs::read_to_string(dir.join(VIEWS_DIR).join("index.json")) else {
+                continue;
+            };
+            let Ok(index) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            if index.get("format").and_then(Value::as_str) != Some("stackforge.views/1") {
+                continue;
+            }
+            let levels = self.org.levels_of(person, &app);
+            let views: Vec<Value> = index
+                .get("views")
+                .and_then(Value::as_array)
+                .map(|all| {
+                    all.iter()
+                        .filter(|v| {
+                            v.get("name").and_then(Value::as_str).is_some_and(safe_name)
+                                && matches!(
+                                    v.get("kind").and_then(Value::as_str),
+                                    Some("card" | "panel")
+                                )
+                                && v.get("access")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|a| levels.iter().any(|l| l == a))
+                        })
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !views.is_empty() {
+                found.push((app, views));
+            }
+        }
+        found
+    }
+
+    async fn resources_list(&self, id: &Value) -> Value {
+        let Some(views) = self.loaders().await else {
+            return rpc_result(id, json!({ "resources": [] }));
+        };
+        let mime = text_at(&views, "/mime").to_owned();
+        rpc_result(
+            id,
+            json!({ "resources": [
+                { "uri": value_at(&views, "/card/uri"), "name": "Forgeron card", "mimeType": mime },
+                { "uri": value_at(&views, "/panel/uri"), "name": "Forgeron panel", "mimeType": mime },
+            ] }),
+        )
+    }
+
+    async fn resources_read(&self, id: &Value, params: &Value) -> Value {
+        let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
+        let Some(views) = self.loaders().await else {
+            return rpc_error(id, -32002, &format!("Unknown resource: {uri}"));
+        };
+        for kind in ["card", "panel"] {
+            if text_at(&views, &format!("/{kind}/uri")) == uri {
+                let ui = if kind == "panel" {
+                    json!({ "csp": {}, "preferredDisplayMode": "fullscreen" })
+                } else {
+                    json!({ "csp": {} })
+                };
+                return rpc_result(
+                    id,
+                    json!({ "contents": [{
+                        "uri": uri,
+                        "mimeType": value_at(&views, "/mime"),
+                        "text": value_at(&views, &format!("/{kind}/html")),
+                        "_meta": { "ui": ui },
+                    }] }),
+                );
+            }
+        }
+        rpc_error(id, -32002, &format!("Unknown resource: {uri}"))
+    }
+
+    /// The runner's description of the views: their tools and the two loaders.
+    async fn loaders(&self) -> Option<Value> {
+        match self.code_mode.as_ref()?.views().await {
+            Ok(views) if views.is_object() => Some(views),
+            _ => None,
+        }
+    }
+
+    /// `forgeron_show`, `forgeron_open`, `forgeron_view_source` and `forgeron_call`.
+    async fn view_tool(&self, id: &Value, params: &Value, caller: &Caller) -> Value {
+        let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+        let args = params.get("arguments").cloned().unwrap_or(Value::Null);
+        let text = |key: &str| {
+            args.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned()
+        };
+        let fail = |message: String| {
+            rpc_result(
+                id,
+                json!({ "content": [{ "type": "text", "text": message }], "isError": true }),
+            )
+        };
+        let app = text("app");
+        if name == VIEW_CALL {
+            let operation = text("operation");
+            let valid = !operation.is_empty()
+                && operation.split('.').count() >= 2
+                && operation.split('.').count() <= 3
+                && operation
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+            if !valid || !self.reachable(&caller.person).contains(&app) {
+                return fail("UNKNOWN_TOOL: not an operation of an app you may open.".to_owned());
+            }
+            let input = args.get("input").cloned().unwrap_or_else(|| json!({}));
+            let result = self
+                .bridged(&app, &operation.replace('.', "_"), input, caller)
+                .await;
+            return rpc_result(id, result);
+        }
+        let view_name = text("view");
+        let found = self
+            .app_views(&caller.person)
+            .into_iter()
+            .find(|(label, _)| *label == app)
+            .and_then(|(_, listed)| {
+                listed
+                    .into_iter()
+                    .find(|v| text_at(v, "/name") == view_name)
+            });
+        let Some(view) = found else {
+            return fail(format!(
+                "UNKNOWN_VIEW: No view {view_name} in {app} for you."
+            ));
+        };
+        let kind = text_at(&view, "/kind");
+        match name {
+            SHOW | OPEN => {
+                let wanted = if name == SHOW { "card" } else { "panel" };
+                if kind != wanted {
+                    let use_instead = if kind == "card" { SHOW } else { OPEN };
+                    return fail(format!("{view_name} is a {kind}: use {use_instead}."));
+                }
+                let params = match args.get("params") {
+                    Some(p) if p.is_object() => p.clone(),
+                    _ => json!({}),
+                };
+                let verb = if name == SHOW { "Showing" } else { "Opened" };
+                rpc_result(
+                    id,
+                    json!({
+                        "content": [{ "type": "text", "text": format!(
+                            "{verb} {} ({app}). The person sees it now.",
+                            text_at(&view, "/title")
+                        ) }],
+                        "structuredContent": { "app": app, "view": view_name, "params": params },
+                    }),
+                )
+            }
+            _ => {
+                let Some(dir) = self.apps.get(&app).and_then(|a| a.front.assets.as_ref()) else {
+                    return fail("UNKNOWN_VIEW: the file is missing.".to_owned());
+                };
+                match std::fs::read_to_string(dir.join(VIEWS_DIR).join(format!("{view_name}.html")))
+                {
+                    Ok(html) => rpc_result(
+                        id,
+                        json!({
+                            "content": [{ "type": "text", "text": "Loaded." }],
+                            "structuredContent": { "html": html },
+                        }),
+                    ),
+                    Err(_) => fail("UNKNOWN_VIEW: the file is missing.".to_owned()),
+                }
+            }
         }
     }
 
@@ -1074,6 +1299,26 @@ struct Caller {
 }
 
 // HTTP helpers.
+
+/// The text at a JSON pointer, or empty.
+fn text_at<'a>(value: &'a Value, pointer: &str) -> &'a str {
+    value.pointer(pointer).and_then(Value::as_str).unwrap_or("")
+}
+
+/// The value at a JSON pointer, or null.
+fn value_at(value: &Value, pointer: &str) -> Value {
+    value.pointer(pointer).cloned().unwrap_or(Value::Null)
+}
+
+/// A view's name as the manifest keeps it: lowercase letters, digits and dashes, so that it
+/// names a file under `_sf/views/` and nothing else.
+fn safe_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 40
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
 
 fn json_response(status: StatusCode, body: &Value) -> Response<Body> {
     (
