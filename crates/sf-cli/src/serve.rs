@@ -103,6 +103,11 @@ pub fn run(term: &Term, args: &ServeArgs) -> Result<Exit, Failure> {
         sign_in: Some(SignInConfig {
             scheme: "http".into(),
             org_name: args.name.clone(),
+            mcp_tools: if args.classic_mcp {
+                sf_serve::McpTools::Classic
+            } else {
+                sf_serve::McpTools::Code
+            },
             ..SignInConfig::default()
         }),
     };

@@ -15,6 +15,9 @@
       "entry": ["app.ts", "modules/**/*.{ts,tsx}"],
       "ignoreDependencies": ["@stackforge/build"]
     },
+    "packages/codemode": {
+      "entry": ["runner/stdio.ts"]
+    },
     "packages/provider-cloudflare": {
       "entry": [
         "test/worker.ts",

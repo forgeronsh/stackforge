@@ -1,0 +1,130 @@
+/**
+ * What the shared bar and the hub read (P2-15), answered by the front door on the address of
+ * each app and with that app's own cookie, so that no page reaches another origin. The same
+ * paths and answers as the Local Runtime (crates/sf-serve, hub.rs):
+ *
+ * - `GET /_sf/launcher`: the Organization, the person, the hub's address, and the apps where the
+ *   person holds at least one level (the hub aside).
+ * - `GET /_sf/icons/<app>`: the mark of an app the person may open, from its bundle.
+ * - On the hub only, the person's account: `GET /_sf/account` (profile and open sessions),
+ *   `POST /_sf/account/sessions/<id>/sign-out` and `POST /_sf/account/sign-out-others`. A POST
+ *   needs the `x-stackforge-request` header, which a page of another site cannot send without a
+ *   preflight the door never grants.
+ */
+import { appOrigin, orgOrigin } from "./address.ts";
+import type { AssetReader } from "./assets.ts";
+import type { InstalledApp, OrgHostObject, ResolvedPerson } from "./org.ts";
+
+const LAUNCHER_PATH = "/_sf/launcher";
+const ACCOUNT_PATH = "/_sf/account";
+const ICONS_PREFIX = "/_sf/icons/";
+const SESSIONS_PREFIX = "/_sf/account/sessions/";
+const SIGN_OUT_OTHERS_PATH = "/_sf/account/sign-out-others";
+const REQUEST_HEADER = "x-stackforge-request";
+/** The largest icon the door serves. */
+const ICON_BYTES = 256 * 1024;
+
+/** Whether the door answers this path itself. */
+export const isHubPath = (path: string) =>
+  path === LAUNCHER_PATH ||
+  path === ACCOUNT_PATH ||
+  path.startsWith("/_sf/account/") ||
+  path.startsWith(ICONS_PREFIX);
+
+/** Where an installed app opens: the Organization's address when cleared for it, else its own. */
+function addressOfApp(app: InstalledApp, org: string, domain: string): string {
+  if (app.paths.includes("/")) return `${orgOrigin(org, domain)}/`;
+  const path = app.paths[0];
+  if (path !== undefined) return `${orgOrigin(org, domain)}${path}/`;
+  return `${appOrigin(app.slug, org, domain)}/`;
+}
+
+const reply = (status: number, body: unknown) =>
+  Response.json(body, { status, headers: { "cache-control": "no-store" } });
+const notFound = () =>
+  reply(404, { ok: false, error: { code: "NOT_FOUND", message: "Not found." } });
+
+export interface HubContext {
+  org: string;
+  domain: string;
+  host: DurableObjectStub<OrgHostObject>;
+  /** The app whose address the request came to. */
+  installed: InstalledApp;
+  person: ResolvedPerson;
+  /** The Organization's name, where the control plane knows it. */
+  name: () => Promise<string | null>;
+  assets: AssetReader | undefined;
+}
+
+/** The answer of one of `isHubPath`'s paths. */
+export async function hubAnswer(request: Request, url: URL, c: HubContext): Promise<Response> {
+  const path = url.pathname;
+  const read = request.method === "GET" || request.method === "HEAD";
+  if (path === LAUNCHER_PATH && read) {
+    const launcher = await c.host.launcherOf(c.person.id);
+    const hub = launcher.hub === null ? null : addressOfApp(launcher.hub, c.org, c.domain);
+    return reply(200, {
+      organization: { name: (await c.name()) ?? c.org },
+      person: launcher.person,
+      current: c.installed.slug,
+      hub,
+      account: hub === null ? null : `${hub}account`,
+      signOut: "/_sf/sign-out",
+      mcp: null,
+      apps: launcher.apps.map((a) => ({
+        id: a.slug,
+        name: a.name,
+        summary: a.summary,
+        url: addressOfApp(a, c.org, c.domain),
+        icon: a.icon === null ? null : `${ICONS_PREFIX}${a.slug}`,
+      })),
+    });
+  }
+  if (path.startsWith(ICONS_PREFIX) && read) {
+    const slug = path.slice(ICONS_PREFIX.length);
+    const launcher = await c.host.launcherOf(c.person.id);
+    const app = launcher.apps.find((a) => a.slug === slug);
+    const file = app?.icon?.startsWith("assets/") ? app.icon.slice("assets/".length) : null;
+    if (!app || file === null || app.digest === null || c.assets === undefined) return notFound();
+    const bytes = await c.assets.file(app.digest, file);
+    if (bytes === null || bytes.byteLength > ICON_BYTES) return notFound();
+    const kind = file.toLowerCase().endsWith(".svg")
+      ? "image/svg+xml"
+      : file.toLowerCase().endsWith(".png")
+        ? "image/png"
+        : "image/webp";
+    return new Response(bytes, {
+      headers: {
+        "content-type": kind,
+        "cache-control": "private, max-age=3600",
+        "x-content-type-options": "nosniff",
+        // An SVG opened on its own runs nothing.
+        "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      },
+    });
+  }
+  // The account answers on the hub's address only.
+  const onHub = c.installed.slug === "hub" || c.installed.paths.includes("/");
+  if (!onHub) return notFound();
+  if (path === ACCOUNT_PATH && read) {
+    const launcher = await c.host.launcherOf(c.person.id);
+    const sessions = await c.host.sessionsOf(c.person.id);
+    return reply(200, {
+      person: launcher.person,
+      sessions: sessions.map((s) => ({ ...s, current: s.id === c.person.session })),
+    });
+  }
+  if (request.method !== "POST") return notFound();
+  if (!request.headers.has(REQUEST_HEADER))
+    return reply(403, {
+      ok: false,
+      error: { code: "FORBIDDEN", message: "Send this from the account page." },
+    });
+  let which: { session: string } | "others" | null = null;
+  if (path === SIGN_OUT_OTHERS_PATH) which = "others";
+  else if (path.startsWith(SESSIONS_PREFIX) && path.endsWith("/sign-out"))
+    which = { session: path.slice(SESSIONS_PREFIX.length, -"/sign-out".length) };
+  if (which === null) return notFound();
+  const done = await c.host.endOwnSessions(c.person.id, c.person.session, which);
+  return done ? reply(200, { ok: true }) : notFound();
+}

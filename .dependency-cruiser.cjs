@@ -4,11 +4,12 @@
 // The layers, from the bottom: contracts (the Zod source of every contract), then host-core
 // (host-api/1 in TypeScript), then sdk, testing, bridges and the providers, then kernel, then
 // socle. build reads definitions through the sdk;
-// rules stands alone. Rust and TypeScript never import each other: they meet in schemas/ and
+// rules and codemode stand alone. Rust and TypeScript never import each other: they meet in schemas/ and
 // fixtures/ only. A package's own tests may import more (`testing`, `node:*`) than its code.
 
 // What runs in the isolate (workerd, Cloudflare): no Node or Bun module there.
-const ISOLATE = "^packages/(contracts|host-core|sdk|kernel|socle|bridges|provider-[^/]+)/src/";
+const ISOLATE =
+  "^packages/(contracts|host-core|sdk|kernel|socle|bridges|codemode|provider-[^/]+)/src/";
 // A test file, or a package's test helpers (`src/testing.ts`), which only its tests import.
 const TEST = "\\.test\\.ts$|/src/testing\\.ts$";
 
@@ -111,6 +112,12 @@ module.exports = {
       "conformance",
       ["contracts", "testing"],
       "A conformance suite tests a provider through the contract only.",
+    ),
+    importsOnly(
+      "codemode-stands-alone",
+      "codemode",
+      [],
+      "Code mode reads app tool lists as plain MCP data, so every host can run it: the Rust server through its runner, the cloud in a Worker.",
     ),
     importsOnly("harness-has-no-code-imports", "harness", [], "The harness ships text, not code."),
     {

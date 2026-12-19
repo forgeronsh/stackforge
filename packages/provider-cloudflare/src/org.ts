@@ -224,6 +224,28 @@ export interface InstalledApp {
   paths: string[];
 }
 
+/** What the shared bar reads, addresses aside (see `OrgHostObject.launcherOf`). */
+export interface Launcher {
+  person: {
+    id: string;
+    name: string | null;
+    email: string | null;
+    teams: { id: string; name: string }[];
+  };
+  hub: InstalledApp | null;
+  apps: (InstalledApp & { name: string; summary: string | null; icon: string | null })[];
+}
+
+/** A session of a person, as their account shows it. */
+export interface OpenSession {
+  id: string;
+  method: string;
+  created: number;
+  lastUsed: number;
+  expires: number;
+  apps: string[];
+}
+
 /** A path an app may open at on the Organization's address: `/`, or `/<name>`. */
 const ADDRESS_PATH = /^\/(?:[a-z][a-z0-9-]{0,38})?$/;
 
@@ -767,6 +789,20 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return null;
   }
 
+  /**
+   * The app of the Organization's own address that serves `pathname`: one cleared for its first
+   * segment (`/admin/members` for `/admin`), else the one at the root; and the path it is under.
+   */
+  appForPath(pathname: string): { installed: InstalledApp; base: string } | null {
+    const segment = `/${pathname.split("/")[1] ?? ""}`;
+    if (segment !== "/") {
+      const under = this.appMountedAt(segment);
+      if (under !== null) return { installed: under, base: segment };
+    }
+    const root = this.appMountedAt("/");
+    return root === null ? null : { installed: root, base: "" };
+  }
+
   #installed(row: unknown[]): InstalledApp {
     return {
       app: String(row[0]),
@@ -774,6 +810,95 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       digest: row[2] === null ? null : String(row[2]),
       paths: addressPaths(row[3] === null ? null : JSON.parse(String(row[3]))),
     };
+  }
+
+  /**
+   * What the shared bar and the hub read for `person` (P2-15), without addresses: who they are,
+   * and the apps where they hold at least one level, the hub aside (the bar links it apart).
+   */
+  launcherOf(person: string): Launcher {
+    const rows = this.#rows(
+      `SELECT a.app, a.slug, c.digest, i.state FROM sf_app a
+       LEFT JOIN sf_app_code c ON c.app = a.app LEFT JOIN sf_install i ON i.app = a.app
+       ORDER BY a.app`,
+    );
+    const subjects = subjectsOf(this.#teams(person));
+    let hub: InstalledApp | null = null;
+    const apps: Launcher["apps"] = [];
+    for (const row of rows) {
+      const installed = this.#installed(row);
+      if (installed.slug === "hub" || installed.paths.includes("/")) {
+        hub = installed;
+        continue;
+      }
+      if (installed.digest === null) continue;
+      const found = this.#app(installed.app);
+      if (!found || found.access.levelsOf(subjects, found.grants).length === 0) continue;
+      const state = row[3] === null ? null : (JSON.parse(String(row[3])) as InstallState);
+      const about = state?.current?.about;
+      apps.push({
+        ...installed,
+        name: about?.name || installed.slug,
+        summary: about?.summary ?? null,
+        icon: about?.icon ?? null,
+      });
+    }
+    apps.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+    const row = this.person(person);
+    const names = new Map(this.teams().map((t) => [t.id, t.name]));
+    return {
+      person: {
+        id: person,
+        name: row?.name ?? null,
+        email: row?.email ?? null,
+        teams: (row?.teams ?? []).map((id) => ({ id, name: names.get(id) ?? id })),
+      },
+      hub,
+      apps,
+    };
+  }
+
+  /** The open sessions of `person`, newest first, with the names of the apps each opened. */
+  sessionsOf(person: string): OpenSession[] {
+    const now = nowSeconds();
+    const names = new Map<string, string>();
+    for (const r of this.#rows(
+      "SELECT a.app, a.slug, i.state FROM sf_app a LEFT JOIN sf_install i ON i.app = a.app",
+    )) {
+      const state = r[2] === null ? null : (JSON.parse(String(r[2])) as InstallState);
+      names.set(String(r[0]), state?.current?.about?.name || String(r[1]));
+    }
+    return this.#rows(
+      `SELECT id, method, created, touched, expires FROM org_session
+       WHERE person = ? AND revoked = 0 AND expires > ? ORDER BY created DESC`,
+      person,
+      now,
+    ).map((r) => ({
+      id: String(r[0]),
+      method: String(r[1]),
+      created: Number(r[2]),
+      lastUsed: Number(r[3]),
+      expires: Number(r[4]),
+      apps: this.#rows(
+        "SELECT DISTINCT app FROM app_session WHERE org_session = ? AND expires > ? ORDER BY app",
+        r[0],
+        now,
+      ).map((a) => names.get(String(a[0])) ?? String(a[0])),
+    }));
+  }
+
+  /**
+   * Ends sessions of `person` from their account: one by id, or every other one (`others`).
+   * Never the session in use, which the bar's sign-out ends. Gives whether one was ended.
+   */
+  endOwnSessions(person: string, current: string, which: { session: string } | "others"): boolean {
+    const mine = this.sessionsOf(person).map((s) => s.id);
+    const ending =
+      which === "others"
+        ? mine.filter((id) => id !== current)
+        : mine.filter((id) => id === which.session && id !== current);
+    for (const session of ending) this.endSession({ session });
+    return which === "others" || ending.length > 0;
   }
 
   /** What a subject is given in an app; `null` takes it away. */

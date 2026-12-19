@@ -96,6 +96,10 @@ const cases: Case[] = [
     files: { [`packages/conformance/src/${F}.ts`]: `import "${to("socle")}";\n` },
   },
   {
+    rule: "codemode-stands-alone",
+    files: { [`packages/codemode/src/${F}.ts`]: `import "${to("sdk")}";\n` },
+  },
+  {
     rule: "harness-has-no-code-imports",
     files: { [`packages/harness/src/${F}.ts`]: `import "${to("sdk")}";\n` },
   },

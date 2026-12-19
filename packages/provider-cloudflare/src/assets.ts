@@ -126,6 +126,18 @@ function fileOf(pathname: string, index: AssetIndex): string | null {
 }
 
 /**
+ * The index.html of an app that lives under `base` (`/admin`): its own absolute paths go under
+ * it, and `<meta name="stackforge-base">` tells the SDK's router and calls (pages/base.ts).
+ */
+export function underBase(html: string, base: string): string {
+  const moved = html.replace(/(\s(?:src|href)=")\/(?!\/)/g, `$1${base}/`);
+  const meta = `<meta name="stackforge-base" content="${base}">`;
+  return /<head[^>]*>/i.test(moved)
+    ? moved.replace(/<head[^>]*>/i, (head) => `${head}${meta}`)
+    : `${meta}${moved}`;
+}
+
+/**
  * Answers `request` with a file of the version `digest` when the rules say a file answers;
  * `null` when the app does.
  */
@@ -134,6 +146,7 @@ export async function serveAsset(
   url: URL,
   digest: string | null,
   reader: AssetReader | undefined,
+  base = "",
 ): Promise<Response | null> {
   if (digest === null || reader === undefined) return null;
   if (APP_PATHS.some((p) => url.pathname === p || url.pathname.startsWith(`${p}/`))) return null;
@@ -148,7 +161,9 @@ export async function serveAsset(
     if (!navigation || !("index.html" in index)) return null;
     path = "index.html";
   }
-  const etag = `"${hex(index[path] ?? "")}"`;
+  // Under a path of the Organization's address, index.html names it (see `underBase`).
+  const rewrite = base !== "" && path === "index.html";
+  const etag = `"${hex(index[path] ?? "")}${rewrite ? base.replaceAll("/", "-") : ""}"`;
   const headers = new Headers({
     "content-type": typeOf(path),
     etag,
@@ -162,5 +177,7 @@ export async function serveAsset(
   if (request.method === "HEAD") return new Response(null, { status: 200, headers });
   const bytes = await reader.file(digest, path);
   if (bytes === null) return null;
+  if (rewrite)
+    return new Response(underBase(decoder.decode(bytes), base), { status: 200, headers });
   return new Response(bytes, { status: 200, headers });
 }

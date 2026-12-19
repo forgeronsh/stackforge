@@ -1,6 +1,12 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "ignorePatterns": ["**/dist/**", "**/.wrangler/**", "assets/**", "crates/*/tests/fixtures/**"],
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/.wrangler/**",
+    "assets/**",
+    "crates/*/tests/fixtures/**",
+    "crates/sf-serve/src/codemode-runner.mjs"
+  ],
   "plugins": ["typescript", "import", "vitest"],
   "categories": { "correctness": "error" }
 }

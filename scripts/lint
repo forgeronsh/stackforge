@@ -20,6 +20,7 @@ bun run deps
 bun run deps:selftest
 bun run layers
 bun run sign-in-css --check
+bun run codemode-runner --check
 
 cargo fmt --all --check
 if [ "${GITHUB_ACTIONS:-}" = "true" ]; then

@@ -8,6 +8,7 @@
  */
 import { addressOf, orgOrigin } from "./address.ts";
 import { serveAsset, type AssetReader } from "./assets.ts";
+import { hubAnswer, isHubPath } from "./hub.ts";
 import { dispatch } from "./dispatch.ts";
 import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
 import { APP_COOKIE, cookie, json, redirect, safeReturn, sameOrigin } from "./http.ts";
@@ -64,23 +65,34 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
   const org = door.orgHost(address.org);
 
   if (address.kind === "org") {
-    // An app cleared for the Organization's own address (the hub) answers there, around the
-    // sign-in's own paths.
+    // Apps cleared for the Organization's own address answer there, around the sign-in's own
+    // paths: the hub at the root, Administration under /admin.
     if (!signInPath(url)) {
-      const root = await org.appMountedAt("/");
-      if (root !== null) return app(request, url, door, address.org, root);
+      const found = await org.appForPath(url.pathname);
+      if (found !== null) return app(request, url, door, address.org, found.installed, found.base);
     }
     return signIn(request, url, door, address.org);
   }
   const installed = await org.appAt(address.app);
   if (!installed) return json(404, "NOT_FOUND", "No such app in this Organization.");
-  // An app that opens at the Organization's root has that address alone: the same pages there.
-  if (installed.paths.includes("/") && (request.method === "GET" || request.method === "HEAD"))
-    return redirect(`${orgOrigin(address.org, door.domain)}${url.pathname}${url.search}`, {
+  // An app that opens at the Organization's address has that address alone: the same pages there.
+  const moved = installed.paths.includes("/") ? "" : installed.paths[0];
+  if (moved !== undefined && (request.method === "GET" || request.method === "HEAD"))
+    return redirect(`${orgOrigin(address.org, door.domain)}${moved}${url.pathname}${url.search}`, {
       "cache-control": "no-store",
     });
   return app(request, url, door, address.org, installed);
 }
+
+/** The app session's cookie: one name per app on the Organization's address. */
+const appCookie = (base: string) => (base === "" ? APP_COOKIE : `${APP_COOKIE}_${base.slice(1)}`);
+
+/** What a request carries, to send it on at another URL. */
+const requestInit = (request: Request): RequestInit => ({
+  method: request.method,
+  body: request.body,
+  redirect: "manual",
+});
 
 /** The paths of `<org>.<domain>` that are the sign-in's, never an app's. */
 const SIGN_IN_PATHS = new Set([
@@ -99,26 +111,36 @@ function signInPath(url: URL): boolean {
   return url.pathname === "/" && url.searchParams.has("app");
 }
 
-/** A request to an installed app: at its own address, or at the Organization's root. */
+/**
+ * A request to an installed app: at its own address, or at the Organization's under `base`
+ * (`""` at the root, `/admin`). The app sees its own paths, the base taken off; on the
+ * Organization's address each app there has its own cookie.
+ */
 async function app(
   request: Request,
-  url: URL,
+  full: URL,
   door: Door,
   orgName: string,
   installed: InstalledApp,
+  base = "",
 ): Promise<Response> {
   const org = door.orgHost(orgName);
+  if (base !== "" && full.pathname === base)
+    return redirect(`${base}/${full.search}`, { "cache-control": "no-store" });
+  const url = new URL(full);
+  if (base !== "") url.pathname = full.pathname.slice(base.length);
+  const sessionCookie = appCookie(base);
   if (url.pathname === "/_sf/sign-out") {
     // Signing out from an app ends the Organization session, so every app's.
     if (request.method !== "POST" || !sameOrigin(request, url))
       return json(405, "METHOD_NOT_ALLOWED", "Sign out with a POST from this address.");
-    const token = cookie(request, APP_COOKIE);
+    const token = cookie(request, sessionCookie);
     if (token !== undefined) await org.signOutFromApp(token, installed.app);
     return redirect(
       `${orgOrigin(orgName, door.domain)}/signed-out`,
       {
         "cache-control": "no-store",
-        "set-cookie": `${APP_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`,
+        "set-cookie": `${sessionCookie}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`,
       },
       303,
     );
@@ -131,16 +153,16 @@ async function app(
     const maxAge = Math.max(0, traded.expires - Math.floor(Date.now() / 1000));
     return redirect(safeReturn(url.searchParams.get("return")), {
       "cache-control": "no-store",
-      "set-cookie": `${APP_COOKIE}=${traded.token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`,
+      "set-cookie": `${sessionCookie}=${traded.token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`,
     });
   }
 
-  const token = cookie(request, APP_COOKIE);
+  const token = cookie(request, sessionCookie);
   const resolved = token === undefined ? null : await org.resolve(token, installed.app);
   if (!resolved?.ok) {
     const there = new URL(`${orgOrigin(orgName, door.domain)}/`);
     there.searchParams.set("app", installed.slug);
-    there.searchParams.set("return", `${url.pathname}${url.search}`);
+    there.searchParams.set("return", `${full.pathname}${full.search}`);
     // A page is sent to sign in; an API call is told why.
     const page =
       request.method === "GET" && (request.headers.get("accept") ?? "").includes("text/html");
@@ -151,13 +173,28 @@ async function app(
         });
   }
 
+  // What the shared bar and the hub read: the door's own answers, with this app's cookie.
+  if (isHubPath(url.pathname))
+    return hubAnswer(request, url, {
+      org: orgName,
+      domain: door.domain,
+      host: org,
+      installed,
+      person: resolved.person,
+      name: async () => (door.control ? await door.control().nameOf(orgName) : null),
+      assets: door.assets,
+    });
+
   // Its pages and public files, by the rules of the Local Runtime's front.
-  const served = await serveAsset(request, url, installed.digest, door.assets);
+  const served = await serveAsset(request, url, installed.digest, door.assets, base);
   if (served !== null) return served;
 
   const hostName = `${orgName}/${installed.app}`;
   return dispatch({
-    request: new Request(request, { headers: withoutPlatformCookies(request) }),
+    request:
+      base === ""
+        ? new Request(request, { headers: withoutPlatformCookies(request) })
+        : new Request(url, { ...requestInit(request), headers: withoutPlatformCookies(request) }),
     host: door.appHost(hostName),
     hostName,
     capability: door.capability,

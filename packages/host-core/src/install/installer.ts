@@ -44,6 +44,8 @@ export interface Release {
   resources: DeclaredResource[];
   crons: CronJob[];
   receivedAt: string;
+  /** What people see of the app: its manifest's name, summary and icon (under assets/). */
+  about?: { name: string; summary?: string; icon?: string };
   liveSince?: string;
   /** Taken just before the first migration this version brought. */
   restorePoint?: { before: string; takenAt: string; point: unknown };
@@ -69,6 +71,21 @@ export interface InstallState {
   applied: { name: string; digest: string }[];
   /** The last install package applied, by its position in the organization's queue. */
   lastSeq: number;
+}
+
+/** The name, summary and icon of a manifest's app section. */
+function aboutOf(manifest: { app?: unknown }): NonNullable<Release["about"]> {
+  const app = (manifest.app ?? {}) as {
+    id?: string;
+    name?: string;
+    summary?: string;
+    icon?: string;
+  };
+  return {
+    name: app.name ?? app.id ?? "",
+    ...(app.summary === undefined ? {} : { summary: app.summary }),
+    ...(app.icon === undefined ? {} : { icon: app.icon }),
+  };
 }
 
 export const emptyInstallState = (): InstallState => ({
@@ -260,6 +277,7 @@ export class Installer {
       resources: p.resources,
       crons: p.crons,
       receivedAt: now,
+      about: aboutOf(p.manifest),
       destructive: ruled.destructive,
     };
     // The first install of an app is approved when the admin installs it.
