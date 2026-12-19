@@ -1,0 +1,61 @@
+# Alerts when Forgeron Cloud's server errors rise: every 10 minutes it reads the platform
+# Worker's requests of the last 10 minutes (telemetry API, scripts/alert-cloud.ts). At least 5
+# server errors AND 20% of the requests fail the run, and the run opens (or comments on) the
+# issue `Forgeron Cloud: server errors`; GitHub mails the people who watch the repository.
+#
+# Secrets (already there for the deploy): CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID; the
+# token must also be allowed to read Workers Observability.
+name: Alert Forgeron Cloud
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: alert-cloud
+  cancel-in-progress: true
+
+jobs:
+  errors:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Read the last 10 minutes
+        id: check
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -uo pipefail
+          bun scripts/alert-cloud.ts | tee report.txt
+          echo "code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+      - name: Open or update the issue
+        if: steps.check.outputs.code == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          title="Forgeron Cloud: server errors"
+          body="$(printf 'The 5xx alert fired.\n\n```\n%s\n```\n\nRun: %s/%s/actions/runs/%s' "$(cat report.txt)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")"
+          number="$(gh api -X GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f per_page=100 --jq ".[] | select(.title == \"$title\") | .number" | head -n1)"
+          if [ -n "$number" ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -f body="$body"
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -f body="$body"
+          fi
+      - name: Fail the run when the alert fired
+        if: steps.check.outputs.code != '0'
+        run: exit 1

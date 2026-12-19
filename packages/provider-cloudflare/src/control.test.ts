@@ -310,6 +310,31 @@ describe("creating and deleting an Organization", () => {
       { handle: "carre", trusted: [], apps: [{ app: "forgeron.hub", outcome: "already-live" }] },
     ]);
   });
+  it("mints smoke sessions for a smokeci* Organization only", async () => {
+    const operator = async (body: unknown) => {
+      const reply = await at(`${ACCOUNT}/v1/operator/smoke-sessions`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${OPERATOR}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: reply.status, body: (await reply.json()) as Record<string, unknown> };
+    };
+    const ana = await developer("smoker");
+    for (const handle of ["realorg"])
+      await ana.call("/v1/organizations/create", {
+        handle,
+        name: handle,
+        adminEmail: `ana@${handle}.test`,
+      });
+    await mails();
+    expect((await operator({ handle: "realorg", apps: [] })).body).toMatchObject({ ok: false });
+    expect((await operator({ handle: "smokeno", apps: [] })).body).toMatchObject({ ok: false });
+    // The test Organization makes itself on first use.
+    const minted = await operator({ handle: "smokeci", apps: ["forgeron.hub", "lea.absent"] });
+    expect(minted.body).toMatchObject({ ok: true });
+    // Only an installed app gets a session.
+    expect(Object.keys(minted.body.tokens as object)).not.toContain("lea.absent");
+  });
   it("releases a base app: reconcile leaves it out, the Essentials ticked at creation get it", async () => {
     const operator = async (path: string, body: unknown) => {
       const reply = await at(`${ACCOUNT}/v1/operator/${path}`, {

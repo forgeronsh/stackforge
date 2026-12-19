@@ -17,3 +17,4 @@ target/
 
 # The CLI copied in the Builds image context (scripts/builder-context.ts)
 packages/provider-cloudflare/builder/stackforge
+packages/provider-cloudflare/builder/contracts.sha256

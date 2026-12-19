@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+
+import { runSmoke } from "./smoke-cloud.ts";
+
+const page = (status: number, type = "text/html") =>
+  new Response(type === "application/json" ? "[]" : "<html></html>", {
+    status,
+    headers: { "content-type": type },
+  });
+
+/** A fake platform: `broken` lists path prefixes that answer 503. */
+function platform(broken: string[] = []): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (broken.some((p) => url.pathname.startsWith(p))) return page(503);
+    if (url.pathname === "/v1/operator/smoke-sessions")
+      return Response.json({ ok: true, tokens: { "forgeron.hub": "h", "forgeron.admin": "a" } });
+    const cookie = new Headers(init?.headers).get("cookie") ?? "";
+    if (url.pathname.startsWith("/admin/api/"))
+      return cookie.includes("=a") ? page(200, "application/json") : page(401, "application/json");
+    if (url.pathname === "/mcp") return page(401, "application/json");
+    return page(200);
+  }) as typeof fetch;
+}
+
+const config = { org: "smokeci", domain: "forgeron.sh", operatorToken: "t".repeat(40) };
+
+describe("smoke test", () => {
+  it("passes on a healthy platform", async () => {
+    const checks = await runSmoke({ ...config, fetch: platform() });
+    expect(checks.filter((c) => !c.ok)).toEqual([]);
+    expect(checks.length).toBeGreaterThan(6);
+  });
+
+  it("fails when the app API answers 503", async () => {
+    const checks = await runSmoke({ ...config, fetch: platform(["/admin/api/"]) });
+    expect(checks.filter((c) => !c.ok).map((c) => c.name)).toEqual(
+      expect.arrayContaining([expect.stringContaining("/admin/api/apps.list")]),
+    );
+  });
+
+  it("fails when the sessions cannot be minted", async () => {
+    const checks = await runSmoke({ ...config, fetch: platform(["/v1/operator"]) });
+    expect(checks[0]?.ok).toBe(false);
+  });
+
+  it("fails an answer slower than the limit", async () => {
+    const slow: typeof fetch = async (input, init) => {
+      await new Promise((r) => setTimeout(r, 20));
+      return platform()(input, init);
+    };
+    const checks = await runSmoke({ ...config, fetch: slow, maxMs: 5 });
+    expect(checks.some((c) => !c.ok && c.detail.includes("took"))).toBe(true);
+  });
+});

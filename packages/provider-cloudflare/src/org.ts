@@ -1092,6 +1092,34 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return { session, token, expires: s.expires };
   }
 
+  /**
+   * Sessions for the post-deploy smoke test (scripts/smoke-cloud.ts): a fixed test person in the admin
+   * team, one fresh Organization session, and one app session per installed app asked for.
+   * Only a test Organization reaches this (`smokeci*`, checked by the Control object).
+   */
+  smokeSessions(apps: string[]): { tokens: Record<string, string> } {
+    const email = "smoke@forgeron.sh";
+    const person = this.#personByEmail(email)?.id ?? this.addPerson({ name: "Smoke test", email });
+    this.addToTeam(person, ADMIN_TEAM);
+    const { session } = this.#open(person, "email_code");
+    const org = this.#orgSession("id", session);
+    if (typeof org === "string") throw new Error(`smoke_session: ${org}`);
+    const tokens: Record<string, string> = {};
+    for (const app of apps) {
+      if (!this.#app(app)) continue;
+      const token = randomToken();
+      this.ctx.storage.sql.exec(
+        "INSERT INTO app_session (token_sha256, org_session, app, expires) VALUES (?, ?, ?, ?)",
+        sha256(token),
+        org.id,
+        app,
+        appSessionExpiry(org.s, DEFAULT_SESSION_POLICY),
+      );
+      tokens[app] = token;
+    }
+    return { tokens };
+  }
+
   /** Signs out (by token) or ends a session (by id, an admin): its app sessions go with it. */
   endSession(by: { token: string } | { session: string }): void {
     const id =

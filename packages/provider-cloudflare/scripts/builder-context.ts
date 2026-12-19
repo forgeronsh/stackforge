@@ -6,7 +6,15 @@
  *   cargo build --release --locked -p sf-cli --target x86_64-unknown-linux-musl
  *   bun scripts/builder-context.ts
  */
-import { chmodSync, copyFileSync, existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,3 +32,18 @@ if (!existsSync(from)) {
 copyFileSync(from, to);
 chmodSync(to, 0o755);
 console.log(`builder/stackforge is ${from}`);
+
+// The fingerprint of the contracts this image is made with (same rule as
+// scripts/contracts-fingerprint.ts): the builder serves it at GET /contracts, so that a builder
+// older than the contracts shows (`bun scripts/contracts-fingerprint.ts --check <url>`).
+const schemas = join(here, "..", "..", "..", "schemas");
+const hash = createHash("sha256");
+for (const name of readdirSync(schemas)
+  .filter((n) => n.endsWith(".json"))
+  .sort()) {
+  hash.update(`${name}\0`);
+  hash.update(readFileSync(join(schemas, name)));
+  hash.update("\0");
+}
+writeFileSync(join(here, "..", "builder", "contracts.sha256"), `${hash.digest("hex")}\n`);
+console.log("builder/contracts.sha256 written");

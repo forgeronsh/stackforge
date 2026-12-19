@@ -70,6 +70,15 @@ export async function operatorApi(
             ? [await control.reconcileOrganization(body.handle)]
             : await control.reconcile(),
       });
+    case "/v1/operator/smoke-sessions":
+      return reply(
+        await control.smokeSessions(
+          typeof body.handle === "string" ? body.handle : "",
+          Array.isArray(body.apps)
+            ? body.apps.filter((a): a is string => typeof a === "string")
+            : [],
+        ),
+      );
     default:
       return json(404, "NOT_FOUND", "Nothing here.");
   }

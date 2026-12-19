@@ -37,3 +37,11 @@ Run `./scripts/check` before every commit: the CI runs the same script, and the 
 - The layers of the crates are in `scripts/rust-layers.ts` (`bun run layers`): a new crate gets its line there. `sf-core` does no I/O: `crates/sf-core/clippy.toml` refuses files, network, processes, environment, clock and printing.
 - Libraries use thiserror, binaries anyhow.
 - `cargo fmt` what you touched; `scripts/lint` runs `cargo fmt --check` and `cargo clippy -- -D warnings`, and `cargo deny check` (licences, sources) when cargo-deny is installed.
+
+## Forgeron Cloud (production)
+
+- A pull request that touches what runs in production (`packages/provider-cloudflare`, `packages/host-core`, `packages/contracts`, `catalog/*` system apps) is not finished when it is merged: it is finished when production answers well. After the deploy, check that the smoke test of `deploy-cloud.yml` is green (`scripts/smoke-cloud.ts`: page, `/admin/api`, `/mcp` on the test Organization `smokeci`); if it rolled the deploy back, the change is not done, fix it before anything else.
+- Batch deploys: each merge to `main` that changes the cloud deploys at 100%. Group related changes in one pull request, and do not merge several cloud pull requests one after the other without waiting for the smoke test of the previous one.
+- A fix to a bug seen in production comes with a test that fails without it, on the real thing (workerd, the real `AppLogTail` and loader, big fixtures such as `platform.test.ts` "a big bundle"), never only on a fake of the platform.
+- The 5xx alert (`alert-cloud.yml`) opens the issue `Forgeron Cloud: server errors`; an open one is looked at before new work.
+- The Builds and Seal Workers are deployed by hand: after `scripts/builder-context.ts` and `wrangler deploy -c wrangler.builds.jsonc`, check the builder with `bun scripts/contracts-fingerprint.ts --check <builder>/contracts`.
