@@ -49,11 +49,15 @@ createServer((request, response) => {
   void (async () => {
     const path = new URL(request.url ?? "/", "http://builder").pathname;
     if (path === "/bundle" && request.method === "GET") {
+      // Read first: the status line goes out only once the answer is known.
+      let bundle: Buffer;
       try {
-        response.writeHead(200).end(await readFile(`${layout.out}/${BUNDLE}`));
+        bundle = await readFile(`${layout.out}/${BUNDLE}`);
       } catch {
         response.writeHead(404).end("No bundle.");
+        return;
       }
+      response.writeHead(200).end(bundle);
       return;
     }
     if (path !== "/build" || request.method !== "POST")

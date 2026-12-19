@@ -101,14 +101,20 @@ export function containerRunner(
             await container.interceptOutboundHttps(host, options.registry);
         const port = container.getTcpPort(8080);
         // Any answer means the server listens: before a build, GET /bundle is a 404.
-        const deadline = Date.now() + (options.startMs ?? 30_000);
+        // A cold start pulls the image first: give it time.
+        const deadline = Date.now() + (options.startMs ?? 120_000);
         for (;;) {
           try {
             await (await port.fetch("http://builder/bundle")).arrayBuffer();
             break;
-          } catch {
+          } catch (error) {
             if (Date.now() > deadline) {
-              report({ event: "builder", step: "start", status: "fail" });
+              report({
+                event: "builder",
+                step: "start",
+                status: "fail",
+                detail: error instanceof Error ? error.message : String(error),
+              });
               return null;
             }
             await sleep(250);
