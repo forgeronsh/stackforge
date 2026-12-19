@@ -169,9 +169,43 @@ describe("the front door of an Organization", () => {
       cookie: `${orgCookie}; ${appCookie}`,
     });
     expect(await said.json()).toMatchObject({ ok: true, result: { message: "Hello, Bob!" } });
+    // The shared bar's data and, at the root (the hub), the person's account.
+    const cookie = `${orgCookie}; ${appCookie}`;
+    const launcher = (await (await at(`${SIGN_IN}/_sf/launcher`, { cookie })).json()) as Record<
+      string,
+      unknown
+    >;
+    expect(launcher).toMatchObject({
+      organization: { name: "acme" },
+      person: { id: ada, email: "ada-root@acme.test" },
+      current: "hello",
+      hub: `${SIGN_IN}/`,
+      account: `${SIGN_IN}/account`,
+      signOut: "/_sf/sign-out",
+    });
+    const other = (await org("startSession", ada, "passkey")) as { session: string };
+    const account = (await (await at(`${SIGN_IN}/_sf/account`, { cookie })).json()) as {
+      sessions: { id: string; current: boolean }[];
+    };
+    expect(account.sessions.map((s) => s.current).sort()).toEqual([false, true]);
+    const signOut = `${SIGN_IN}/_sf/account/sessions/${other.session}/sign-out`;
+    expect((await at(signOut, { method: "POST", cookie })).status).toBe(403);
+    const ended = await at(signOut, {
+      method: "POST",
+      cookie,
+      headers: { "x-stackforge-request": "1" },
+    });
+    expect(await ended.json()).toEqual({ ok: true });
+    const after = (await (await at(`${SIGN_IN}/_sf/account`, { cookie })).json()) as {
+      sessions: unknown[];
+    };
+    expect(after.sessions).toHaveLength(1);
+
     // The sign-in's own paths are still the sign-in's.
     expect(await (await at(`${SIGN_IN}/signed-out`)).text()).toContain("signed out");
     await org("openAtForTest", "local.hello", []);
+    // An app that is not the hub has no account.
+    expect((await at(`${APP}/_sf/account`, { cookie: appCookie })).status).not.toBe(200);
   });
 });
 
