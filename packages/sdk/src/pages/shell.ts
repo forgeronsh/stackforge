@@ -26,6 +26,8 @@ import {
   type ReactNode,
 } from "react";
 
+import { withBase } from "./base.ts";
+
 /** One app of the launcher. */
 export interface LauncherApp {
   /** Its address label: `notes` for `notes.<domain>`. */
@@ -65,7 +67,7 @@ const LAUNCHER_PATH = "/_sf/launcher";
 /** Reads the bar's data; `null` where the app runs without members (development) or signed out. */
 export async function loadLauncher(fetcher: typeof fetch = fetch): Promise<Launcher | null> {
   try {
-    const response = await fetcher(LAUNCHER_PATH, {
+    const response = await fetcher(withBase(LAUNCHER_PATH), {
       headers: { accept: "application/json" },
       credentials: "same-origin",
     });
@@ -216,7 +218,7 @@ export function AppMark(props: { app: Pick<LauncherApp, "id" | "name" | "icon">;
   if (props.app.icon) {
     return createElement("img", {
       className: "sf-shell-icon",
-      src: props.app.icon,
+      src: withBase(props.app.icon),
       alt: "",
       width: size,
       height: size,
@@ -354,7 +356,7 @@ export function ShellBar(props: { launcher: Launcher }): ReactNode {
               : null,
             createElement(
               "a",
-              { href: launcher.signOut, className: "sf-shell-item", role: "menuitem" },
+              { href: withBase(launcher.signOut), className: "sf-shell-item", role: "menuitem" },
               "Sign out of every app",
             ),
           )

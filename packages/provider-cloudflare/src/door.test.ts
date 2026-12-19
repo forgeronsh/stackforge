@@ -207,6 +207,41 @@ describe("the front door of an Organization", () => {
     // An app that is not the hub has no account.
     expect((await at(`${APP}/_sf/account`, { cookie: appCookie })).status).not.toBe(200);
   });
+
+  it("serves an app cleared for a path of the Organization's address under it", async () => {
+    await org("installApp", "local.hello", {});
+    await org("openAtForTest", "local.hello", ["/hello"]);
+    const ada = (await org("addPerson", { name: "Ada", email: "ada-path@acme.test" })) as string;
+    await org("addToTeam", ada, "admin");
+    const { token } = (await org("startSession", ada, "passkey")) as { token: string };
+    const orgCookie = `__Host-sf_org=${token}`;
+
+    expect(
+      (await at(`${APP}/greetings`, { headers: { accept: "text/html" } })).headers.get("location"),
+    ).toBe(`${SIGN_IN}/hello/greetings`);
+    expect((await at(`${SIGN_IN}/hello`)).headers.get("location")).toBe("/hello/");
+    const page = await at(`${SIGN_IN}/hello/greetings`, { headers: { accept: "text/html" } });
+    const handoff = new URL(page.headers.get("location") ?? "");
+    expect(handoff.searchParams.get("return")).toBe("/hello/greetings");
+    const coded = await at(handoff.toString(), { cookie: orgCookie });
+    const session = new URL(coded.headers.get("location") ?? "");
+    expect(`${session.origin}${session.pathname}`).toBe(`${SIGN_IN}/hello/_sf/session`);
+    const traded = await at(session.toString());
+    expect(traded.headers.get("location")).toBe("/hello/greetings");
+    // Its own cookie, beside the root app's.
+    const appCookie = setCookie(traded);
+    expect(appCookie).toMatch(/^__Host-sf_session_hello=/);
+
+    const said = await at(`${SIGN_IN}/hello/api/greetings.sayHello`, {
+      method: "POST",
+      body: JSON.stringify({ name: "Bob" }),
+      cookie: `${orgCookie}; ${appCookie}`,
+    });
+    expect(await said.json()).toMatchObject({ ok: true, result: { message: "Hello, Bob!" } });
+    // The root is not its: without an app there, the sign-in answers, and refuses.
+    expect((await at(`${SIGN_IN}/api/greetings.sayHello`, { method: "POST" })).status).toBe(403);
+    await org("openAtForTest", "local.hello", []);
+  });
 });
 
 /** The `name=value` a response sets, to send back. */

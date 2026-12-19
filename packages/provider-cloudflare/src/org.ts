@@ -789,6 +789,20 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return null;
   }
 
+  /**
+   * The app of the Organization's own address that serves `pathname`: one cleared for its first
+   * segment (`/admin/members` for `/admin`), else the one at the root; and the path it is under.
+   */
+  appForPath(pathname: string): { installed: InstalledApp; base: string } | null {
+    const segment = `/${pathname.split("/")[1] ?? ""}`;
+    if (segment !== "/") {
+      const under = this.appMountedAt(segment);
+      if (under !== null) return { installed: under, base: segment };
+    }
+    const root = this.appMountedAt("/");
+    return root === null ? null : { installed: root, base: "" };
+  }
+
   #installed(row: unknown[]): InstalledApp {
     return {
       app: String(row[0]),
