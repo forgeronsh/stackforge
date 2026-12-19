@@ -1260,8 +1260,15 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   mcpApps(
     person: string,
   ): { app: string; slug: string; digest: string; name: string; summary: string | null }[] {
+    // Only the apps that offer MCP (the permission `mcp.expose`): asking the others is a 404 for nothing.
+    const offering = new Set(
+      this.#rows("SELECT app, state FROM sf_install").flatMap((row) => {
+        const state = row[1] === null ? null : (JSON.parse(String(row[1])) as InstallState);
+        return state?.current?.permissions["mcp.expose"] === undefined ? [] : [String(row[0])];
+      }),
+    );
     return this.launcherOf(person).apps.flatMap((a) =>
-      a.digest === null
+      a.digest === null || !offering.has(a.app)
         ? []
         : [{ app: a.app, slug: a.slug, digest: a.digest, name: a.name, summary: a.summary }],
     );

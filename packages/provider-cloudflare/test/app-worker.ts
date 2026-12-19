@@ -112,7 +112,9 @@ export class OrgHostObject extends BaseOrgHost {
    * install of a sealed version with its Clearance would (`system.address`).
    */
   openAtForTest(app: string, paths: string[]): void {
-    const current = { permissions: { "system.address": { level: "system", targets: paths } } };
+    const current = {
+      permissions: { "system.address": { level: "system", targets: paths }, "mcp.expose": {} },
+    };
     this.ctx.storage.sql.exec(
       "INSERT OR REPLACE INTO sf_app_code (app, digest) VALUES (?, ?)",
       app,
