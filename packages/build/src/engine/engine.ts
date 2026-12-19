@@ -72,8 +72,11 @@ export function createEngine(options: RealEngineOptions): Engine {
       loaded = null;
       const files = await sourceFiles(root, request.entry, request.skeleton);
       progress(ctx, "bundle", `Bundling ${files.length} files to run them`);
-      const n = (loads += 1);
-      const dir = join(work(root), "load", String(n));
+      // Two engines can work in one project at once (tests build the same app in parallel
+      // processes): the process id keeps their scratch files apart.
+      const count = (loads += 1);
+      const n = `${process.pid}-${count}`;
+      const dir = join(work(root), "load", n);
       const input = join(work(root), `load-entry-${n}.ts`);
       await mkdir(dir, { recursive: true });
       const viaSdk = hasSdk(root) || options.alias?.["@stackforge/sdk"] !== undefined;
@@ -111,7 +114,7 @@ export function createEngine(options: RealEngineOptions): Engine {
           },
         ]);
       } finally {
-        void pruneLoads(join(work(root), "load"), n);
+        void pruneLoads(join(work(root), "load"), count);
       }
       if (typeof mod.toJSONSchema !== "function") {
         throw new EngineFailure("The app has no zod 4.", [
@@ -454,9 +457,10 @@ function checkCancel(ctx: EngineContext): void {
 /** Keeps only the newest load folder: older ones are already imported or useless. */
 async function pruneLoads(dir: string, keep: number): Promise<void> {
   const names = await readdir(dir).catch(() => [] as string[]);
+  const mine = `${process.pid}-`;
   await Promise.all(
     names
-      .filter((name) => Number(name) < keep)
+      .filter((name) => name.startsWith(mine) && Number(name.slice(mine.length)) < keep)
       .map((name) => rm(join(dir, name), { recursive: true, force: true })),
   );
 }

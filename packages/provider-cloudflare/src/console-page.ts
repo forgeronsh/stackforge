@@ -23,6 +23,7 @@ import {
   Home01Icon,
   Key01Icon,
   LockKeyholeIcon,
+  Menu01Icon,
   Notification01Icon,
   Package02Icon,
   PackageProcess01Icon,
@@ -167,6 +168,14 @@ a.fg-stat{text-decoration:none;color:inherit}a.fg-stat:hover{box-shadow:var(--el
 .fc-soon li::before{content:"·";margin-right:8px;color:var(--ink-3)}
 .fc-steps{display:flex;flex-direction:column}.fc-step{display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:1px solid var(--line)}.fc-step:first-child{border-top:0}
 .fc-step .fg-grow{flex:1;min-width:0}.fc-step-n{color:var(--ink-3);font-size:12px}
+.fc-nav-toggle{position:absolute;opacity:0;pointer-events:none}.fc-burger,.fc-scrim{display:none}
+@media (max-width:760px){.fc-burger{display:inline-grid;place-items:center;width:32px;height:32px;margin-left:-6px;border-radius:var(--r2);color:var(--ink-2);cursor:pointer}
+.fc-burger:hover{background:var(--fill-2)}.fc-nav-toggle:focus-visible~.fg-main .fc-burger{box-shadow:0 0 0 3px var(--ring)}
+.fg-ws-app .fg-tb{padding-left:10px}.fg-ws-crumbs{overflow:hidden;text-overflow:ellipsis}.fg-ws-crumbs>*:not(:last-child){display:none}
+.fc-nav-toggle:checked~.fg-side{display:flex;position:fixed;z-index:40;inset:0 auto 0 0;width:min(300px,86vw);background:var(--bg);border-right:1px solid var(--line-2);box-shadow:var(--elev-float,var(--elev-slab))}
+.fc-nav-toggle:checked~.fc-scrim{display:block;position:fixed;z-index:39;inset:0;background:rgb(0 0 0 / .4)}
+.fg-ws-app .fg-nav-i{height:36px}.fg-members{padding:16px 12px 12px}.fc-facts{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.fg-members form.fg-b-row{flex-wrap:wrap}.fg-members form.fg-b-row>input{flex:1 1 100%}.fg-table-wrap{overflow-x:auto}}
 .fg-ws-app .fg-members-in{max-width:944px}.fg-members a:not([data-slot]),.fg-ws-switch{text-decoration:none;color:inherit}.fg-members a:not([data-slot]):hover{text-decoration:underline}
 .fc-logo{display:inline-grid;place-items:center;width:22px;height:22px;color:var(--ink)}
 .fc-stats .fg-stat-label{font:400 12.5px/1.4 var(--ui);text-transform:none;letter-spacing:0;color:var(--ink-2)}.fc-stats .fg-stat-value{font-weight:600;font-size:22px}`;
@@ -309,6 +318,7 @@ function shell(frame: Frame): string {
 <meta name="referrer" content="same-origin">
 <title>${escape(frame.title)} · Forgeron Cloud</title><style nonce="${nonce}">${CONSOLE_CSS}${CONSOLE_EXTRA}</style></head>
 <body><div class="fg-app fg-ws-app">
+<input type="checkbox" id="fc-nav" class="fc-nav-toggle" aria-label="Menu">
 <aside class="fg-side" aria-label="Console">
 ${top}
 <nav class="fg-ws-side-scroll" aria-label="Console">
@@ -316,8 +326,9 @@ ${nav.map((s) => `<div>${s.title === undefined ? "" : `<div class="fg-nav-l">${e
 </nav>
 <form class="fg-ws-side-foot" method="get" action="/account"><button type="submit" class="fg-ws-acct fg-ws-acct-wide" aria-label="${escape(account.name)}: account">${avatar(account.name)}<span class="fg-ws-acct-n">${escape(account.name)}<span class="fg-faint">@${escape(account.handle)}</span></span></button></form>
 </aside>
+<label for="fc-nav" class="fc-scrim" aria-hidden="true"></label>
 <section class="fg-main">
-<div class="fg-tb"><span class="fg-ws-crumbs">${crumbs}</span>${frame.actions === undefined || frame.actions === "" ? "" : `<span class="fg-tb-end">${frame.actions}</span>`}</div>
+<div class="fg-tb"><label for="fc-nav" class="fc-burger" title="Menu">${icon(Menu01Icon)}</label><span class="fg-ws-crumbs">${crumbs}</span>${frame.actions === undefined || frame.actions === "" ? "" : `<span class="fg-tb-end">${frame.actions}</span>`}</div>
 <div class="fg-ws-scroll"><div class="fg-members"><div class="fg-members-in">
 ${frame.body}
 </div></div></div>
