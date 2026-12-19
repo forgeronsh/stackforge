@@ -274,6 +274,9 @@ describe("the console, without the CLI", () => {
       .map((m) => m[1] ?? m[2] ?? "")
       .filter((href) => href.startsWith("/"));
     expect(entries).toContain("/billing");
+    // On a phone the sidebar opens from the menu key of the title bar, without a script.
+    expect(home).toContain('<input type="checkbox" id="fc-nav" class="fc-nav-toggle"');
+    expect(home).toContain('<label for="fc-nav" class="fc-burger"');
     expect(entries).toContain("/developer/submissions");
     for (const href of [...entries, "/orgs/acme/logs", "/orgs/acme/settings/data"]) {
       const opened = await at(`${CONSOLE}${href}`, { cookie });
@@ -450,6 +453,10 @@ describe("Sign in with Forgeron", () => {
     // Turned off by an admin: not offered, and a code still on its way is refused.
     gamma = await page("/orgs/gamma/settings", nina);
     expect(gamma).toContain("Sign-in methods");
+    expect(gamma).toContain("Default app");
+    // An app that is not live cannot be made the default.
+    const notLive = await form(`${CONSOLE}/orgs/gamma/default-app`, { app: "nope" }, nina);
+    expect(await notLive.text()).toContain("That app is not live.");
     const pending = await at("https://gamma.forgeron.test/forgeron/start");
     const pendingFlow = first(pending.headers.get("set-cookie"));
     const pendingCode = (

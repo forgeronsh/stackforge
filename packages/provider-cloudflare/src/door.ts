@@ -84,6 +84,17 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
     // Apps cleared for the Organization's own address answer there, around the sign-in's own
     // paths: the hub at the root, Administration under /admin.
     if (!signInPath(url)) {
+      // The Organization's default app: its address opens it, through the sign-in handshake.
+      if (url.pathname === "/" && (request.method === "GET" || request.method === "HEAD")) {
+        const chosen = await org.defaultApp();
+        const root = await org.appForPath("/");
+        if (chosen !== null && chosen !== root?.installed.slug) {
+          const to = new URL(`${orgOrigin(address.org, door.domain)}/`);
+          to.searchParams.set("app", chosen);
+          to.searchParams.set("return", "/");
+          return redirect(to.toString(), { "cache-control": "no-store" });
+        }
+      }
       const found = await org.appForPath(url.pathname);
       if (found !== null) return app(request, url, door, address.org, found.installed, found.base);
     }

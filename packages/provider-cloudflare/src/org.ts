@@ -46,6 +46,7 @@ import { hasAssets, keepAssets } from "./assets.ts";
 import { keepCode } from "./code.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
 import type { AppData, AppHostObject, HostBindings, RestorePoint } from "./hosts.ts";
+import type { ListedPerson } from "@stackforge/host-core";
 import {
   ALGORITHMS,
   fromBase64Url,
@@ -654,6 +655,56 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       `sign_in_${method}`,
       on ? "on" : "off",
     );
+  }
+
+  /**
+   * The app `<org>.<domain>` opens by default, as its address slug; `null` is the Organization's
+   * hub (the app mounted at the root), or the sign-in's own page where there is none.
+   */
+  defaultApp(): string | null {
+    const row = this.#rows("SELECT v FROM sf_org_config WHERE k = 'default_app'")[0];
+    const slug = row === undefined ? null : String(row[0]);
+    return slug !== null && this.appAt(slug)?.digest != null ? slug : null;
+  }
+
+  /** An admin picks the default app, or `null` for the hub. Gives whether it is accepted. */
+  setDefaultApp(slug: string | null): boolean {
+    if (slug !== null && this.appAt(slug)?.digest == null) return false;
+    if (slug === null)
+      this.ctx.storage.sql.exec("DELETE FROM sf_org_config WHERE k = 'default_app'");
+    else
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO sf_org_config (k, v) VALUES ('default_app', ?)",
+        slug,
+      );
+    return true;
+  }
+
+  /**
+   * The directory an App Host reads (host-api people.* and the person ops): everyone of the
+   * Organization with their teams, disabled ones too, and the teams by id.
+   */
+  directory(): {
+    people: Record<string, ListedPerson>;
+    teams: Record<string, { name: string }>;
+  } {
+    return {
+      people: Object.fromEntries(
+        this.people().map((p) => [
+          p.id,
+          {
+            email: p.email,
+            ...(p.name === null ? {} : { name: p.name }),
+            kind: p.kind,
+            teams: p.teams,
+            ...(p.locale === null ? {} : { locale: p.locale }),
+            ...(p.timeZone === null ? {} : { time_zone: p.timeZone }),
+            disabled: p.disabled,
+          },
+        ]),
+      ),
+      teams: Object.fromEntries(this.teams().map((t) => [t.id, { name: t.name }])),
+    };
   }
 
   /** The members a Forgeron account is linked to: `per_` id to the account's `acct_` id. */
