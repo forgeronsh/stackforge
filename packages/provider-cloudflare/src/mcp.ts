@@ -293,7 +293,7 @@ class McpSite {
     if (field("response_type") !== "code") return back("unsupported_response_type");
     if (field("code_challenge_method") !== "S256" || field("code_challenge").length !== 43)
       return back("invalid_request");
-    const asked = field("resource").replace(/\/+$/, "").toLowerCase();
+    const asked = trimSlashes(field("resource")).toLowerCase();
     if (
       asked !== "" &&
       asked !== this.resource.toLowerCase() &&
@@ -388,7 +388,7 @@ class McpSite {
     const form = await readForm(request);
     if (form === null) return oauthError(413, "invalid_request", "too large");
     const field = (name: string) => form.get(name) ?? "";
-    const asked = field("resource").replace(/\/+$/, "");
+    const asked = trimSlashes(field("resource"));
     const resource =
       asked === ""
         ? null
@@ -713,4 +713,11 @@ async function readDocument(url: string): Promise<unknown> {
   const text = await response.text();
   if (text.length > DOCUMENT_BYTES) throw new Error("too large");
   return JSON.parse(text) as unknown;
+}
+
+/** Drops the slashes at the end of a string, in one pass (no regular expression on input we do not control). */
+function trimSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return value.slice(0, end);
 }
