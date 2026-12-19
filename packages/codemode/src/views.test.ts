@@ -61,7 +61,8 @@ describe("views of the Organization's address", () => {
   it("gives a loader that is a script the host can run", () => {
     const html = loaderHtml("panel");
     expect(html).toContain("forgeron_view_source");
-    const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? "";
+    const open = html.indexOf("<script>") + "<script>".length;
+    const script = html.slice(open, html.lastIndexOf("</script>"));
     expect(() => new Function(script)).not.toThrow();
   });
 });
