@@ -32,6 +32,16 @@ import {
   type BackupStore,
 } from "./backup.ts";
 import { NAME } from "./address.ts";
+import {
+  OAuthStore,
+  type Bearer,
+  type Consent,
+  type McpConnection,
+  type OAuthClient,
+  type Result,
+  type Tokens,
+  OAUTH_SCHEMA,
+} from "./oauth.ts";
 import { hasAssets, keepAssets } from "./assets.ts";
 import { keepCode } from "./code.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
@@ -127,6 +137,8 @@ const SCHEMA = [
   // sign-in (by its proven address), then followed by the account id, never by the address.
   `CREATE TABLE IF NOT EXISTS sf_account_link (account TEXT PRIMARY KEY,
     person TEXT NOT NULL UNIQUE REFERENCES person(id) ON DELETE CASCADE, created INTEGER NOT NULL)`,
+  // The Organization's MCP address (oauth.ts): clients, grants, codes and tokens.
+  ...OAUTH_SCHEMA,
 ];
 
 /** A handshake code lives 30 seconds and is used once (C10). */
@@ -1169,6 +1181,106 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       },
     };
   }
+  // --- the MCP address (oauth.ts): sign-in, clients, grants ---
+
+  #oauthStore?: OAuthStore;
+
+  #oauth(): OAuthStore {
+    this.#oauthStore ??= new OAuthStore(
+      this.ctx.storage.sql,
+      (person) =>
+        Number(this.#rows("SELECT disabled FROM person WHERE id = ?", person)[0]?.[0] ?? 1) === 0,
+    );
+    return this.#oauthStore;
+  }
+
+  /** The person of an Organization session token, with how they proved it; `null` if it does not hold. */
+  orgSessionOf(
+    orgToken: string,
+  ): { person: string; name: string; session: string; assurance: Assurance } | null {
+    const org = this.#orgSession("token_sha256", sha256(orgToken));
+    if (typeof org === "string") return null;
+    const row = this.#rows("SELECT name FROM person WHERE id = ?", org.person)[0];
+    return {
+      person: org.person,
+      name: String(row?.[0] ?? ""),
+      session: org.id,
+      assurance: org.s.assurance,
+    };
+  }
+
+  oauthRegister(metadata: unknown): Result<OAuthClient> {
+    return this.#oauth().register(metadata);
+  }
+
+  oauthClient(id: string): OAuthClient | null {
+    return this.#oauth().client(id);
+  }
+
+  oauthRemember(client: OAuthClient): void {
+    this.#oauth().remember(client);
+  }
+
+  oauthCode(consent: Consent): string | null {
+    return this.#oauth().authorizationCode(consent);
+  }
+
+  oauthRedeem(
+    code: string,
+    client: string,
+    redirectUri: string,
+    verifier: string,
+    resource: string | null,
+  ): Promise<Result<Tokens>> {
+    return this.#oauth().redeemCode(code, client, redirectUri, verifier, resource);
+  }
+
+  oauthRefresh(refresh: string, client: string, resource: string | null): Result<Tokens> {
+    return this.#oauth().refresh(refresh, client, resource);
+  }
+
+  oauthBearer(token: string, resource: string): Result<Bearer> {
+    return this.#oauth().bearer(token, resource);
+  }
+
+  oauthRevoke(token: string): void {
+    this.#oauth().revokeToken(token);
+  }
+
+  /** The MCP connections of a person, or of everyone with `null`. */
+  mcpConnections(person: string | null = null): McpConnection[] {
+    return this.#oauth().connections(person);
+  }
+
+  revokeMcpConnection(id: string): void {
+    this.#oauth().revokeConnection(id);
+  }
+
+  /** The apps a person may open (the launcher's rule: one level at least), for the MCP address. */
+  mcpApps(
+    person: string,
+  ): { app: string; slug: string; digest: string; name: string; summary: string | null }[] {
+    return this.launcherOf(person).apps.flatMap((a) =>
+      a.digest === null
+        ? []
+        : [{ app: a.app, slug: a.slug, digest: a.digest, name: a.name, summary: a.summary }],
+    );
+  }
+
+  /** Who a call of the MCP address is for one app: the person's levels there, `null` with none. */
+  mcpPerson(
+    person: string,
+    app: string,
+    session: string,
+    assurance: Assurance,
+  ): ResolvedPerson | null {
+    const found = this.#app(app);
+    if (!found) return null;
+    const levels = found.access.levelsOf(subjectsOf(this.#teams(person)), found.grants);
+    if (levels.length === 0) return null;
+    return { kind: "user", id: person, session, levels, assurance };
+  }
+
   // --- installing versions (C7): the same rules as sf-install ---
 
   /** Who the Organization is and what it trusts; its nightly backup is planned from then. */

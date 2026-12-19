@@ -4,13 +4,16 @@
  * Cloudflare account and no network: what runs is the open source workerd binary.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { build } from "rolldown";
+
+/** The QuickJS of code mode: a `.wasm` module of the Worker, as wrangler makes it when bundling. */
+const QUICKJS_WASM = "@jitl/quickjs-wasmfile-release-sync/wasm";
 
 export interface WorkerdOptions {
   /** The entry of the platform worker (TypeScript). */
@@ -49,13 +52,17 @@ export async function startWorkerd(options: WorkerdOptions): Promise<Workerd> {
   const out = await build({
     input: options.entry,
     platform: "neutral",
-    external: [/^cloudflare:/],
+    // What a Worker is bundled with (wrangler's conditions): the QuickJS comes as a wasm module.
+    resolve: { conditionNames: ["workerd", "worker", "import", "module", "default"] },
+    external: [/^cloudflare:/, QUICKJS_WASM],
     write: false,
-    output: { format: "esm" },
+    output: { format: "esm", codeSplitting: false },
   });
   const chunk = out.output.find((o) => o.type === "chunk" && o.isEntry);
   if (!chunk || chunk.type !== "chunk") throw new Error("rolldown made no entry chunk");
   writeFileSync(join(dir, "worker.js"), chunk.code);
+  const wasm = createRequire(import.meta.url).resolve(QUICKJS_WASM);
+  copyFileSync(wasm, join(dir, "quickjs.wasm"));
   mkdirSync(join(dir, "storage"));
   const port = await freePort();
   const bindings = [
@@ -87,7 +94,10 @@ const config :Workerd.Config = (
   sockets = [(name = "http", address = "127.0.0.1:${port}", http = (), service = "main")],
 );
 const worker :Workerd.Worker = (
-  modules = [(name = "worker.js", esModule = embed "worker.js")],
+  modules = [
+    (name = "worker.js", esModule = embed "worker.js"),
+    (name = ${capnp(QUICKJS_WASM)}, wasm = embed "quickjs.wasm"),
+  ],
   compatibilityDate = ${capnp(options.compatibilityDate ?? "2026-12-01")},
   bindings = [${bindings.join(", ")}],
   durableObjectNamespaces = [${namespaces.join(", ")}],

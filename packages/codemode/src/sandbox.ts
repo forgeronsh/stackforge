@@ -6,7 +6,7 @@
 // built-ins. No fetch, no require, no process, no file system, no timers. The one door out is a
 // host function (`__host`) that the caller decides about. CPU is bounded by an interrupt handler,
 // memory and stack by the runtime limits, wall time by a deadline that also covers host awaits.
-import variant from "@jitl/quickjs-singlefile-mjs-release-sync";
+import variant from "#variant";
 import {
   newQuickJSWASMModuleFromVariant,
   shouldInterruptAfterDeadline,
@@ -75,6 +75,9 @@ export function useSandbox(loaded: Promise<QuickJSWASMModule> | QuickJSWASMModul
 
 /** Loads QuickJS once per process (about 25 ms); later runs only make a context. */
 export function loadSandbox(): Promise<QuickJSWASMModule> {
+  const given: unknown = variant;
+  if (module === undefined && given === undefined)
+    return Promise.reject(new Error("No QuickJS in this host: give one with useSandbox first."));
   module ??= newQuickJSWASMModuleFromVariant(variant);
   return module;
 }

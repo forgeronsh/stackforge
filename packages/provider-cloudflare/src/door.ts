@@ -9,6 +9,7 @@
 import { addressOf, orgOrigin } from "./address.ts";
 import { serveAsset, type AssetReader } from "./assets.ts";
 import { hubAnswer, isHubPath } from "./hub.ts";
+import { isMcpPath, mcpService } from "./mcp.ts";
 import { dispatch } from "./dispatch.ts";
 import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
 import { APP_COOKIE, cookie, json, redirect, safeReturn, sameOrigin } from "./http.ts";
@@ -65,6 +66,21 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
   const org = door.orgHost(address.org);
 
   if (address.kind === "org") {
+    // The MCP address of the Organization: its tools, and the OAuth that opens them.
+    if (isMcpPath(url.pathname))
+      return mcpService(
+        request,
+        url,
+        {
+          domain: door.domain,
+          orgHost: door.orgHost,
+          appHost: door.appHost,
+          code: door.code,
+          capability: door.capability,
+          nameOf: async (name) => (door.control ? await door.control().nameOf(name) : null),
+        },
+        address.org,
+      );
     // Apps cleared for the Organization's own address answer there, around the sign-in's own
     // paths: the hub at the root, Administration under /admin.
     if (!signInPath(url)) {

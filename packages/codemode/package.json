@@ -4,6 +4,13 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
+  "imports": {
+    "#variant": {
+      "workerd": "./src/variant-none.ts",
+      "worker": "./src/variant-none.ts",
+      "default": "./src/variant-node.ts"
+    }
+  },
   "exports": {
     ".": "./src/index.ts"
   },
