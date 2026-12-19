@@ -293,6 +293,10 @@ export interface OrganizationConfig {
 }
 
 /** How an install request ended. */
+/** Where a system app's sealed file is kept: by digest, then path. */
+export const systemKey = (digest: string, path: string) =>
+  `system/${digest.replace(/^sha256:/, "")}/${path}`;
+
 export type InstallResult =
   | {
       ok: true;
@@ -1730,6 +1734,44 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       await keepAssets(store, map);
     }
     return this.#installing(app, (installer, now) => installer.receive(map, update, policy(), now));
+  }
+
+  /**
+   * Where Forgeron's system apps are kept sealed, by the control plane. The platform worker
+   * overrides it; here there is none.
+   */
+  protected systemStore(): BackupStore | null {
+    return null;
+  }
+
+  /** The sealed files of a system app, read from the control plane's store by their keys. */
+  async #stored(digest: string, paths: string[]): Promise<Record<string, Uint8Array<ArrayBuffer>>> {
+    const store = this.systemStore();
+    if (store === null) throw new Error("No store keeps the system apps.");
+    const files: Record<string, Uint8Array<ArrayBuffer>> = {};
+    for (const path of paths) {
+      const bytes = await store.get(systemKey(digest, path));
+      if (bytes === null) throw new Error(`${path} is gone from the store`);
+      files[path] = bytes;
+    }
+    return files;
+  }
+
+  /**
+   * Installs a system app the control plane sealed, reading its files here instead of receiving
+   * them: they never pass through the control plane's memory, nor cross the call.
+   */
+  async installStored(
+    digest: string,
+    paths: string[],
+    update: Update = {},
+  ): Promise<InstallResult> {
+    return this.install(await this.#stored(digest, paths), update);
+  }
+
+  /** Keeps the pages and files of a stored version installed before they were kept. */
+  async keepStoredAssets(digest: string, paths: string[]): Promise<void> {
+    await this.keepAssetsOf(await this.#stored(digest, paths));
   }
 
   /** Whether the pages and files of `digest` are kept (always, where no code is kept here). */

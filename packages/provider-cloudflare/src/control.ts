@@ -12,7 +12,7 @@ import type { TrustEnvelope, TrustRoot } from "@stackforge/contracts/trust";
 import { NAME } from "./address.ts";
 import { r2BackupStore, type BackupStore } from "./backup.ts";
 import type { BuildObject } from "./builds.ts";
-import type { OrgBindings, OrgHostObject } from "./org.ts";
+import { systemKey, type OrgBindings, type OrgHostObject } from "./org.ts";
 import type SealService from "./seal-worker.ts";
 
 /** The bindings of the control plane. */
@@ -99,9 +99,6 @@ function aboutOf(files: Record<string, Uint8Array<ArrayBuffer>>): About {
     return { name: "", summary: "", permissions: [] };
   }
 }
-
-const systemKey = (digest: string, path: string) =>
-  `system/${digest.replace(/^sha256:/, "")}/${path}`;
 
 /**
  * Handles that would read as the platform's own addresses, or pass for it: never an
@@ -390,12 +387,15 @@ export class ControlObject extends DurableObject<ControlBindings> {
       )
       .toArray()[0];
     if (row === undefined) return { ok: false, message: `${app} is not released yet.` };
-    const files = await this.#systemFiles(app, String(row.digest), String(row.paths));
     const clearances = JSON.parse(String(row.clearances)) as TrustEnvelope[];
-    const result = await this.#org(handle).install(files, {
-      approval: "forgeron",
-      ...(clearances.length > 0 ? { clearances } : {}),
-    });
+    const result = await this.#org(handle).installStored(
+      String(row.digest),
+      JSON.parse(String(row.paths)) as string[],
+      {
+        approval: "forgeron",
+        ...(clearances.length > 0 ? { clearances } : {}),
+      },
+    );
     return result.ok
       ? { ok: true, version: String(row.version) }
       : { ok: false, message: `${result.code}: ${result.message}` };
@@ -422,13 +422,12 @@ export class ControlObject extends DurableObject<ControlBindings> {
         if (state?.current?.digest === digest) {
           // Installed before pages were kept: they are kept now.
           if (!(await org.assetsKept(digest)))
-            await org.keepAssetsOf(await this.#systemFiles(app, digest, String(row.paths)));
+            await org.keepStoredAssets(digest, JSON.parse(String(row.paths)) as string[]);
           apps.push({ app, outcome: "already-live" });
           continue;
         }
-        const files = await this.#systemFiles(app, digest, String(row.paths));
         const clearances = JSON.parse(String(row.clearances)) as TrustEnvelope[];
-        const result = await org.install(files, {
+        const result = await org.installStored(digest, JSON.parse(String(row.paths)) as string[], {
           approval: "forgeron",
           ...(clearances.length > 0 ? { clearances } : {}),
         });
@@ -446,22 +445,6 @@ export class ControlObject extends DurableObject<ControlBindings> {
       }
     }
     return { handle, trusted, apps };
-  }
-
-  /** The sealed files of a released system app, from the bucket. */
-  async #systemFiles(
-    app: string,
-    digest: string,
-    paths: string,
-  ): Promise<Record<string, Uint8Array<ArrayBuffer>>> {
-    const bucket = this.#blobs();
-    const files: Record<string, Uint8Array<ArrayBuffer>> = {};
-    for (const path of JSON.parse(paths) as string[]) {
-      const bytes = await bucket.get(systemKey(digest, path));
-      if (bytes === null) throw new Error(`${path} of ${app} is gone from the bucket`);
-      files[path] = bytes;
-    }
-    return files;
   }
 
   /** Brings every Organization up to date (see `reconcileOrganization`). */

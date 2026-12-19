@@ -85,6 +85,10 @@ export class OrgHostObject extends BaseOrgHost {
     return bucket((this.env as PlatformBindings).SF_BACKUP_BUCKET);
   }
 
+  protected override systemStore(): BackupStore | null {
+    return bucket((this.env as PlatformBindings).SF_BLOB_BUCKET);
+  }
+
   protected override async marketplaceCatalog(): Promise<MarketplaceApp[]> {
     const env = this.env as PlatformBindings;
     const control = env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control"));
