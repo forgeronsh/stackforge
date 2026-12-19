@@ -54,6 +54,7 @@ export {
   policy,
   publicApi,
   schedule,
+  screen,
   service,
   type BridgeDefinition,
   type BridgeOptions,
@@ -66,6 +67,8 @@ export {
   type PageDefinition,
   type PolicyDefinition,
   type ScheduleDefinition,
+  type ScreenDefinition,
+  type ScreenOptions,
   type ServiceDefinition,
 } from "./declarations.ts";
 export {
