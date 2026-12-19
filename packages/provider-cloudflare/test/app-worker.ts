@@ -102,6 +102,11 @@ export class BackupBucket extends DurableObject {
 }
 
 export class OrgHostObject extends BaseOrgHost {
+  protected override systemStore(): BackupStore | null {
+    const ns = (this.env as Env).SF_BACKUP_BUCKET;
+    return ns === undefined ? null : ns.get(ns.idFromName("system"));
+  }
+
   protected override async marketplaceCatalog() {
     return [
       {
