@@ -115,6 +115,18 @@
         "@types/node": "24.19.2",
       },
     },
+    "packages/codemode": {
+      "name": "@stackforge/codemode",
+      "version": "0.0.0",
+      "dependencies": {
+        "@jitl/quickjs-singlefile-mjs-release-sync": "0.32.0",
+        "quickjs-emscripten-core": "0.32.0",
+      },
+      "devDependencies": {
+        "@stackforge/tsconfig": "workspace:*",
+        "@types/node": "24.19.2",
+      },
+    },
     "packages/conformance": {
       "name": "@stackforge/conformance",
       "version": "0.0.0",
@@ -291,6 +303,10 @@
     "@forgeron/shaders": ["@forgeron/shaders@https://github.com/forgeronsh/ui/releases/download/shaders-v0.1.0/forgeron-shaders-0.1.0.tgz", {}, "sha512-F1HDRLEFCndQQSRM8COdCpLPYtz591u9up4ZECkk2GG53F7EScdTSN5pXApoG/SLM1l4MjYHRaC9GrZGHkYBCA=="],
 
     "@forgeron/ui": ["@forgeron/ui@https://github.com/forgeronsh/ui/releases/download/ui-v0.3.0/forgeron-ui-0.3.0.tgz", { "dependencies": { "@base-ui/react": "1.9.0", "@forgeron/font": "0.1.1", "@forgeron/icons": "0.1.1", "@forgeron/shaders": "0.1.0" }, "peerDependencies": { "react": "19.3.1" } }, "sha512-tCEAMP7k4RldfhLoFwe1aRKyyzoW/SDUjff6Wns7cEeSO3krZbz0T8bOudfVErGMRyTXuZn/aREM7fG2fxjWgw=="],
+
+    "@jitl/quickjs-ffi-types": ["@jitl/quickjs-ffi-types@0.32.0", "", {}, "sha512-v9T+GQpmk43VDJ7d72sf0Nexhk+ArvtUihW27dy7lqAl0zBObFKtSBBIm5RBjwIhE8VwsPPm9PNuvPvNqLWUEg=="],
+
+    "@jitl/quickjs-singlefile-mjs-release-sync": ["@jitl/quickjs-singlefile-mjs-release-sync@0.32.0", "", { "dependencies": { "@jitl/quickjs-ffi-types": "0.32.0" } }, "sha512-h9g2Dri6WxKNjX6a1+sFAafOVxj1n5YIA1GAzMoSdIqK1M8cG07tz3GxKVC3Gbdutz14uQ3oc3Q2lll8otInhA=="],
 
     "@jridgewell/resolve-uri": ["@jridgewell/resolve-uri@3.1.3", "", {}, "sha512-lhTtjtoEArWBjismtfS761S9Hlyn+nIZqOZVYoZ1Xn82PMNMVnk+jj/NhC4fAXGTs7ydONcJiR5vyQBTMDu27g=="],
 
@@ -514,6 +530,8 @@
 
     "@stackforge/build": ["@stackforge/build@workspace:packages/build"],
 
+    "@stackforge/codemode": ["@stackforge/codemode@workspace:packages/codemode"],
+
     "@stackforge/conformance": ["@stackforge/conformance@workspace:packages/conformance"],
 
     "@stackforge/contracts": ["@stackforge/contracts@workspace:packages/contracts"],
@@ -709,6 +727,8 @@
     "postcss": ["postcss@8.5.35", "", { "dependencies": { "nanoid": "^3.3.20", "picocolors": "^1.1.1", "source-map-js": "^1.3.0" } }, "sha512-BcO2AITrmcLMT9E6ePMePF2b8zIO3bDQrwcojnCZFncJ0V5cdITS09TOST7mj1wm/lCCMPmwkYUX3kY5zdLifA=="],
 
     "prompts": ["prompts@2.4.2", "", { "dependencies": { "kleur": "^3.0.3", "sisteransi": "^1.0.5" } }, "sha512-NxNv/kLguCA7p3jE8oL2aEBsrJWgAakBpgmgK6lpPWV+WuOmY6r2/zbAVnP+T8bQlA0nzHXSJSJW0Hq7ylaD2Q=="],
+
+    "quickjs-emscripten-core": ["quickjs-emscripten-core@0.32.0", "", { "dependencies": { "@jitl/quickjs-ffi-types": "0.32.0" } }, "sha512-QFnPfjFey8EqknSrSxe1hZrf1/8z7/6s1QzGOmKo6++02r7QRRX7ZoyNaZh7JuVjWsVW87KnQrbZqnHkOAzUyg=="],
 
     "react": ["react@19.3.1", "", {}, "sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw=="],
 
