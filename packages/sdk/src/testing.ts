@@ -3,6 +3,7 @@
 // exactly as the Rust host must, with a fixed clock, fake outboxes and the Trust permissions
 // in play: a permission taken away in a test is refused as on a real host, and the refusal is
 // in the audit.
+import type { Screen } from "@stackforge/blocks";
 import type { AuditEvent } from "@stackforge/contracts/host-api";
 import { HostFake } from "@stackforge/testing";
 import type { z } from "zod";
@@ -10,7 +11,7 @@ import type { z } from "zod";
 import type { AppOptions } from "./app.ts";
 import type { Person } from "./context.ts";
 import type { TableDefinition } from "./data.ts";
-import type { JobDefinition, ScheduleDefinition } from "./declarations.ts";
+import type { JobDefinition, ScheduleDefinition, ScreenDefinition } from "./declarations.ts";
 import type { Branded } from "./definition.ts";
 import type { OperationDefinition } from "./operations.ts";
 import { shapeOf, unwrap } from "./runtime/codec.ts";
@@ -91,6 +92,11 @@ export interface TestApp {
   readonly clock: { now(): Date; set(at: string | Date): void; advance(ms: number): void };
   /** Runs an action or a query as the current person. */
   run<D extends OperationDefinition<any, any>>(definition: D, input: Input<D>): Promise<Output<D>>;
+  /** Renders a screen as the current person: checked against blocks/1, as the phone gets it. */
+  screen<P extends z.ZodType | undefined>(
+    definition: ScreenDefinition<P>,
+    params?: P extends z.ZodType ? z.input<P> : undefined,
+  ): Promise<Screen>;
   /** The same app, as another person: `app.as({ profile: "sales" })`. */
   as(person: TestPerson): TestApp;
   /** A valid row from the table's schema, with `values` on top, written straight to the database. */
@@ -284,6 +290,8 @@ export function testApp(options: TestAppOptions): TestApp {
         },
       },
       run: (definition, input) => engine.run(definition, input, caller()) as never,
+      screen: (definition, params) =>
+        engine.renderScreen(definition.name, params, caller()) as Promise<never>,
       as: (who) => {
         if (who.member !== undefined) {
           const given = typeof who.member === "string" ? { id: who.member } : who.member;

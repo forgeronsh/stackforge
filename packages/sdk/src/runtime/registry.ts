@@ -7,6 +7,7 @@ import type {
   MessageDefinition,
   PolicyDefinition,
   ScheduleDefinition,
+  ScreenDefinition,
   ServiceDefinition,
 } from "../declarations.ts";
 import { definitionOf, definitionsIn, type Branded, type DefinitionKind } from "../definition.ts";
@@ -21,6 +22,7 @@ export type Source = Branded | Record<string, unknown>;
 export class Registry {
   readonly app: AppOptions;
   readonly operations = new Map<string, OperationDefinition>();
+  readonly screens = new Map<string, ScreenDefinition>();
   readonly tables = new Map<string, TableDefinition>();
   readonly policies = new Map<string, PolicyDefinition>();
   readonly jobs = new Map<string, JobDefinition>();
@@ -67,6 +69,8 @@ export class Registry {
       case "action":
       case "query":
         return this.operations;
+      case "screen":
+        return this.screens;
       case "table":
         return this.tables;
       case "policy":

@@ -60,8 +60,12 @@ const cases: Case[] = [
     files: { [`packages/host-core/src/${F}.ts`]: `import "${to("sdk")}";\n` },
   },
   {
-    rule: "sdk-sees-only-contracts",
+    rule: "sdk-sees-contracts-and-blocks",
     files: { [`packages/sdk/src/${F}.ts`]: `import "${to("kernel")}";\n` },
+  },
+  {
+    rule: "blocks-see-nothing",
+    files: { [`packages/blocks/src/${F}.ts`]: `import "${to("contracts")}";\n` },
   },
   {
     rule: "testing-sees-contracts-and-host-core",

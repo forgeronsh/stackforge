@@ -9,7 +9,7 @@
 
 // What runs in the isolate (workerd, Cloudflare): no Node or Bun module there.
 const ISOLATE =
-  "^packages/(contracts|host-core|sdk|kernel|socle|bridges|codemode|provider-[^/]+)/src/";
+  "^packages/(contracts|host-core|sdk|blocks|kernel|socle|bridges|codemode|provider-[^/]+)/src/";
 // A test file, or a package's test helpers (`src/testing.ts`), which only its tests import.
 const TEST = "\\.test\\.ts$|/src/testing\\.ts$";
 
@@ -69,7 +69,18 @@ module.exports = {
       ["contracts"],
       "The host code that the fake and the cloud share stands on the contracts alone.",
     ),
-    importsOnly("sdk-sees-only-contracts", "sdk", ["contracts"], "The author's API stays thin."),
+    importsOnly(
+      "sdk-sees-contracts-and-blocks",
+      "sdk",
+      ["contracts", "blocks"],
+      "The author's API stays thin; blocks/1 is the one other package it re-exports.",
+    ),
+    importsOnly(
+      "blocks-see-nothing",
+      "blocks",
+      [],
+      "blocks/1 is a format: the phone, the preview and the SDK read it, it reads no part.",
+    ),
     importsOnly(
       "testing-sees-contracts-and-host-core",
       "testing",

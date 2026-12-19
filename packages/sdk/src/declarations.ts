@@ -1,3 +1,4 @@
+import type { ScreenBody } from "@stackforge/blocks";
 import type { z } from "zod";
 
 import type { Context, JobRun, Person } from "./context.ts";
@@ -213,6 +214,48 @@ export function page<P extends z.ZodType | undefined = undefined>(
       schemas,
     },
   );
+}
+
+// Screens (the Forgeron phone app)
+
+export interface ScreenOptions<P extends z.ZodType | undefined = undefined> {
+  /** `module.name`, literal, starts with the module of the file: `tasks.inbox`. */
+  name: string;
+  /** English, one sentence: what the screen shows. */
+  description: string;
+  /** The access level a person needs to open it: read, write, delete, admin or one of the app's. */
+  access: string;
+  /** Parameters the screen is opened with (a `go()` action, a link, a notification). */
+  params?: P;
+  /** The screen the phone opens for the app: one per app, the first one in the grid. */
+  home?: boolean;
+}
+
+export type ScreenDefinition<P extends z.ZodType | undefined = z.ZodType | undefined> = Branded & {
+  readonly name: string;
+  readonly options: Readonly<ScreenOptions<P>>;
+  readonly run: (
+    params: P extends z.ZodType ? z.output<P> : undefined,
+    ctx: Context,
+  ) => Promise<ScreenBody> | ScreenBody;
+};
+
+/**
+ * A screen of the Forgeron phone app: the code returns a title and blocks (blocks/1), the
+ * phone draws them with native controls. It reads with the same context as a `query()` and
+ * never writes: a button names an `action()`, which runs with the person's rights and the audit.
+ */
+export function screen<P extends z.ZodType | undefined = undefined>(
+  options: ScreenOptions<P>,
+  run: ScreenDefinition<P>["run"],
+): ScreenDefinition<P> {
+  const { literal, schemas } = splitOptions({ ...options }, ["params"]);
+  return brand(Object.freeze({ name: options.name, options: Object.freeze({ ...options }), run }), {
+    kind: "screen",
+    name: options.name,
+    options: literal,
+    schemas,
+  });
 }
 
 // Bridges

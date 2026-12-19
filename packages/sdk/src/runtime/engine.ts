@@ -1,4 +1,7 @@
+import { parseScreen, type Screen } from "@stackforge/blocks";
 import { operations, permissionOps } from "@stackforge/contracts/host-api";
+
+import type { z } from "zod";
 
 import type { Context, DirectoryPerson, JobRun, Mail, MailAddress, Person } from "../context.ts";
 
@@ -181,6 +184,44 @@ export class Engine {
     const value = output === undefined ? result : output.parse(decode(result, output));
     await this.#after(scope);
     return value;
+  }
+
+  /**
+   * Renders a screen for `caller`: access, parameters, code (read only, nothing is written),
+   * then the blocks are checked against blocks/1 so a bad tree never reaches a phone.
+   */
+  async renderScreen(name: string, params: unknown, caller: Caller): Promise<Screen> {
+    const definition = this.registry.screens.get(name);
+    if (definition === undefined)
+      throw new StackforgeError("NOT_FOUND", `No screen named \`${name}\`.`);
+    if (!caller.person.levels.includes(definition.options.access)) {
+      throw new StackforgeError(
+        "FORBIDDEN",
+        `Screen \`${name}\` needs the access level \`${definition.options.access}\`.`,
+      );
+    }
+    const schema = definition.options.params as z.ZodType | undefined;
+    let input: unknown = undefined;
+    if (schema !== undefined) {
+      const parsed = schema.safeParse(decode(params ?? {}, schema));
+      if (!parsed.success) {
+        throw new StackforgeError("INVALID_INPUT", `Invalid parameters for screen \`${name}\`.`, {
+          issues: parsed.error.issues.map((i) => ({
+            path: i.path.filter((p): p is string | number => typeof p !== "symbol"),
+            message: i.message,
+          })),
+        });
+      }
+      input = parsed.data;
+    }
+    const scope = this.#scope(caller, "forbid", []);
+    const body = await definition.run(input as never, this.context(scope));
+    await this.#commit(scope);
+    try {
+      return parseScreen({ format: "blocks/1", ...body });
+    } catch (error) {
+      throw new StackforgeError("INTERNAL", (error as Error).message);
+    }
   }
 
   /** Runs a cron job, as the host fires it. */
