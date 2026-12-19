@@ -643,7 +643,7 @@ describe("the Administration ops of an Organization", () => {
   it("lists the Marketplace for anyone, takes requests, and lets only an admin install", async () => {
     const root = (await org("addPerson", { name: "Mia", email: "mia@market.test" })) as string;
     await org("addToTeam", root, "admin");
-    const plain = (await org("addPerson", { name: "Noe", email: "noe@market.test" })) as string;
+    const plain = (await org("addPerson", { name: "Ona", email: "ona@market.test" })) as string;
     const listed = (await admin("admin.marketplace.list", {}, plain)) as {
       value: { apps: { app_id: string; installed: boolean; permissions: unknown[] }[] };
     };
