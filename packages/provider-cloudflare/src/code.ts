@@ -237,12 +237,9 @@ export function appCode(
     return namespaceCode(env.SF_APP_NAMESPACE, scriptName(digest));
   if (env.SF_LOADER === undefined || store === null)
     throw new Error("SF_APP_CODE=loader needs SF_LOADER and a code store (SF_CODE_BUCKET)");
-  // Namespace mode: Workers for Platforms has its own tail configuration, on the namespace.
-  const tail = exports?.AppLogTail;
-  return loadedCode(
-    env.SF_LOADER,
-    `app@${digest}`,
-    () => readCode(store, digest),
-    tail === undefined ? undefined : () => tail.call(exports, { props: { digest } }),
-  );
+  // The tail stays off for now: online, the Worker Loader refused the value `ctx.exports.AppLogTail`
+  // gave ("not of type 'Fetcher'") and every app request failed. It comes back once it is proven
+  // on a test deployment. Namespace mode: Workers for Platforms has its own tail configuration.
+  void exports;
+  return loadedCode(env.SF_LOADER, `app@${digest}`, () => readCode(store, digest));
 }
