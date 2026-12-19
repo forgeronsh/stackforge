@@ -24,6 +24,7 @@ pub const PERMISSIONS: &[(&str, &str, bool)] = &[
     ("system.apps.manage", "system", false),
     ("system.audit.read", "system", false),
     ("system.auth.manage", "system", false),
+    ("system.address", "system", true),
 ];
 
 pub const FEATURE_PREFIX: &str = "feature.";

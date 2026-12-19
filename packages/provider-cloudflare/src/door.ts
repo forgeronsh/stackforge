@@ -7,11 +7,13 @@
  * cookie. The app never sees a cookie of the platform, nor a header it did not get from here.
  */
 import { addressOf, orgOrigin } from "./address.ts";
+import { serveAsset, type AssetReader } from "./assets.ts";
 import { dispatch } from "./dispatch.ts";
 import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
 import { APP_COOKIE, cookie, json, redirect, safeReturn, sameOrigin } from "./http.ts";
 import { accountService, type AccountDoor } from "./account.ts";
 import type { ControlObject } from "./control.ts";
+import type { InstalledApp } from "./org.ts";
 import { signIn, type SignInDoor } from "./sign-in.ts";
 
 export { APP_COOKIE, ORG_COOKIE, type PlatformMail } from "./http.ts";
@@ -23,6 +25,8 @@ export interface Door extends SignInDoor, Partial<Omit<AccountDoor, "mail" | "or
   /** The code of an installed app: the bundle `digest` names, `null` before any install. */
   code(org: string, app: string, digest: string | null): AppCode | Promise<AppCode>;
   capability(props: CapabilityProps): unknown;
+  /** The pages and public files of installed versions, where they are kept. */
+  assets?: AssetReader;
 }
 
 /** The request's cookies, without the platform's own. */
@@ -59,10 +63,51 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
     return json(404, "NOT_FOUND", "No such Organization.");
   const org = door.orgHost(address.org);
 
-  if (address.kind === "org") return signIn(request, url, door, address.org);
+  if (address.kind === "org") {
+    // An app cleared for the Organization's own address (the hub) answers there, around the
+    // sign-in's own paths.
+    if (!signInPath(url)) {
+      const root = await org.appMountedAt("/");
+      if (root !== null) return app(request, url, door, address.org, root);
+    }
+    return signIn(request, url, door, address.org);
+  }
   const installed = await org.appAt(address.app);
   if (!installed) return json(404, "NOT_FOUND", "No such app in this Organization.");
+  // An app that opens at the Organization's root has that address alone: the same pages there.
+  if (installed.paths.includes("/") && (request.method === "GET" || request.method === "HEAD"))
+    return redirect(`${orgOrigin(address.org, door.domain)}${url.pathname}${url.search}`, {
+      "cache-control": "no-store",
+    });
+  return app(request, url, door, address.org, installed);
+}
 
+/** The paths of `<org>.<domain>` that are the sign-in's, never an app's. */
+const SIGN_IN_PATHS = new Set([
+  "/signed-out",
+  "/invite",
+  "/code",
+  "/verify",
+  "/sign-out",
+  "/forgeron/start",
+  "/forgeron/callback",
+]);
+
+function signInPath(url: URL): boolean {
+  if (SIGN_IN_PATHS.has(url.pathname) || url.pathname.startsWith("/passkey/")) return true;
+  // The handshake's first half: `/?app=<slug>` hands a code to an app.
+  return url.pathname === "/" && url.searchParams.has("app");
+}
+
+/** A request to an installed app: at its own address, or at the Organization's root. */
+async function app(
+  request: Request,
+  url: URL,
+  door: Door,
+  orgName: string,
+  installed: InstalledApp,
+): Promise<Response> {
+  const org = door.orgHost(orgName);
   if (url.pathname === "/_sf/sign-out") {
     // Signing out from an app ends the Organization session, so every app's.
     if (request.method !== "POST" || !sameOrigin(request, url))
@@ -70,7 +115,7 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
     const token = cookie(request, APP_COOKIE);
     if (token !== undefined) await org.signOutFromApp(token, installed.app);
     return redirect(
-      `${orgOrigin(address.org, door.domain)}/signed-out`,
+      `${orgOrigin(orgName, door.domain)}/signed-out`,
       {
         "cache-control": "no-store",
         "set-cookie": `${APP_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`,
@@ -93,8 +138,8 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
   const token = cookie(request, APP_COOKIE);
   const resolved = token === undefined ? null : await org.resolve(token, installed.app);
   if (!resolved?.ok) {
-    const there = new URL(`${orgOrigin(address.org, door.domain)}/`);
-    there.searchParams.set("app", address.app);
+    const there = new URL(`${orgOrigin(orgName, door.domain)}/`);
+    there.searchParams.set("app", installed.slug);
     there.searchParams.set("return", `${url.pathname}${url.search}`);
     // A page is sent to sign in; an API call is told why.
     const page =
@@ -106,13 +151,17 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
         });
   }
 
-  const hostName = `${address.org}/${installed.app}`;
+  // Its pages and public files, by the rules of the Local Runtime's front.
+  const served = await serveAsset(request, url, installed.digest, door.assets);
+  if (served !== null) return served;
+
+  const hostName = `${orgName}/${installed.app}`;
   return dispatch({
     request: new Request(request, { headers: withoutPlatformCookies(request) }),
     host: door.appHost(hostName),
     hostName,
     capability: door.capability,
-    code: await door.code(address.org, installed.app, installed.digest),
+    code: await door.code(orgName, installed.app, installed.digest),
     person: resolved.person,
   });
 }

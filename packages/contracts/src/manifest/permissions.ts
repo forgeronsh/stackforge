@@ -67,6 +67,11 @@ export const PERMISSIONS = {
   "system.apps.manage": { level: "system", summary: "Install, update and remove apps" },
   "system.audit.read": { level: "system", summary: "Read the audit log" },
   "system.auth.manage": { level: "system", summary: "Manage sign-in and single sign-on" },
+  "system.address": {
+    level: "system",
+    summary: "Open on the organization's own address, at the listed paths",
+    targets: true,
+  },
 } as const satisfies Record<string, PermissionInfo>;
 
 export type KnownPermission = keyof typeof PERMISSIONS;

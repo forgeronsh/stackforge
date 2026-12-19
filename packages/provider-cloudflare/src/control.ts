@@ -230,11 +230,18 @@ export class ControlObject extends DurableObject<ControlBindings> {
   async systemRelease(
     build: string,
     after = 0,
-  ): Promise<{ release: SystemRelease | null; events: { seq: number; event: unknown }[] }> {
+  ): Promise<{
+    release: SystemRelease | null;
+    events: { seq: number; at: string; event: unknown }[];
+  }> {
     const release = this.#release(build);
     if (release === null) return { release: null, events: [] };
     const stub = this.#build(build);
-    const events = (await stub.events(after, 500)).map(({ seq, event }) => ({ seq, event }));
+    const events = (await stub.events(after, 500)).map(({ seq, at, event }) => ({
+      seq,
+      at,
+      event,
+    }));
     if (release.state !== "building") return { release, events };
     const status = await stub.status();
     const fail = (error: string) => {
@@ -320,18 +327,15 @@ export class ControlObject extends DurableObject<ControlBindings> {
       const app = String(row.app);
       const digest = String(row.digest);
       const state = (await org.installState(app)) as { current: { digest: string } | null } | null;
-      if (state?.current?.digest === digest) {
-        apps.push({ app, outcome: "already-live" });
-        continue;
-      }
       try {
-        const bucket = this.#blobs();
-        const files: Record<string, Uint8Array<ArrayBuffer>> = {};
-        for (const path of JSON.parse(String(row.paths)) as string[]) {
-          const bytes = await bucket.get(systemKey(digest, path));
-          if (bytes === null) throw new Error(`${path} of ${app} is gone from the bucket`);
-          files[path] = bytes;
+        if (state?.current?.digest === digest) {
+          // Installed before pages were kept: they are kept now.
+          if (!(await org.assetsKept(digest)))
+            await org.keepAssetsOf(await this.#systemFiles(app, digest, String(row.paths)));
+          apps.push({ app, outcome: "already-live" });
+          continue;
         }
+        const files = await this.#systemFiles(app, digest, String(row.paths));
         const clearances = JSON.parse(String(row.clearances)) as TrustEnvelope[];
         const result = await org.install(files, {
           approval: "forgeron",
@@ -351,6 +355,22 @@ export class ControlObject extends DurableObject<ControlBindings> {
       }
     }
     return { handle, trusted, apps };
+  }
+
+  /** The sealed files of a released system app, from the bucket. */
+  async #systemFiles(
+    app: string,
+    digest: string,
+    paths: string,
+  ): Promise<Record<string, Uint8Array<ArrayBuffer>>> {
+    const bucket = this.#blobs();
+    const files: Record<string, Uint8Array<ArrayBuffer>> = {};
+    for (const path of JSON.parse(paths) as string[]) {
+      const bytes = await bucket.get(systemKey(digest, path));
+      if (bytes === null) throw new Error(`${path} of ${app} is gone from the bucket`);
+      files[path] = bytes;
+    }
+    return files;
   }
 
   /** Brings every Organization up to date (see `reconcileOrganization`). */

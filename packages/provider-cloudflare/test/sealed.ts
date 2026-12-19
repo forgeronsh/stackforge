@@ -97,6 +97,8 @@ export interface Version {
   permissions?: Record<string, unknown>;
   /** The code of `worker/index.js`; an empty default export otherwise. */
   worker?: string;
+  /** Pages and public files: path under `assets/` to its text. */
+  assets?: Record<string, string>;
 }
 
 /** A bundle sealed by the organization and the build, its files in base64 by path. */
@@ -116,6 +118,8 @@ export async function sealedBundle(
   );
   files.set("worker/index.js", text(v.worker ?? `export default {} // ${v.version}`));
   for (const [name, sql] of v.migrations) files.set(`migrations/${name}`, text(sql));
+  for (const [path, body] of Object.entries(v.assets ?? {}))
+    files.set(`assets/${path}`, text(body));
   const index = {
     format: "stackforge.bundle/1",
     kind: "app",

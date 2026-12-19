@@ -1,0 +1,166 @@
+/**
+ * An app's pages and public files on Forgeron Cloud (P2-04): the `assets/` of its bundle, kept
+ * by bundle digest beside its code, and served by the front door with the rules of the Local
+ * Runtime's front (crates/sf-front, assets.rs):
+ *
+ *  1. `/api`, `/mcp`, `/cli`, `/__stackforge` go to the app;
+ *  2. a GET or HEAD of a file the bundle has answers with it (`/` and `dir/` give index.html);
+ *  3. a navigation (`Sec-Fetch-Mode: navigate`, or a GET that accepts HTML) gets index.html;
+ *  4. anything else goes to the app.
+ *
+ * `/_sf/pages/*` (hashed names) are cached a year; the rest is revalidated by ETag (the file's
+ * digest in bundle.json).
+ */
+import { BUNDLE_INDEX, BundleSchema, bundleDigest } from "@stackforge/contracts/bundle";
+
+import type { BackupStore } from "./backup.ts";
+
+/** The files of one version's `assets/`: path (without `assets/`) to its `sha256:` digest. */
+type AssetIndex = Record<string, string>;
+
+const hex = (digest: string) => digest.replace(/^sha256:/, "");
+const assetIndexKey = (digest: string) => `assets/${hex(digest)}/index.json`;
+const assetKey = (digest: string, path: string) => `assets/${hex(digest)}/files/${path}`;
+
+const decoder = new TextDecoder();
+
+/**
+ * Keeps the `assets/` of a bundle by its digest, once: every file, then the index that says
+ * they are there. Gives the bundle's digest, or `null` for files that are not an app bundle.
+ */
+export async function keepAssets(
+  store: BackupStore,
+  files: ReadonlyMap<string, Uint8Array>,
+): Promise<string | null> {
+  const parsed = BundleSchema.safeParse(
+    JSON.parse(decoder.decode(files.get(BUNDLE_INDEX) ?? new TextEncoder().encode("null"))),
+  );
+  if (!parsed.success || parsed.data.kind !== "app") return null;
+  const digest = await bundleDigest(parsed.data);
+  if ((await store.get(assetIndexKey(digest))) !== null) return digest;
+  const index: AssetIndex = {};
+  for (const file of parsed.data.files) {
+    if (!file.path.startsWith("assets/")) continue;
+    const bytes = files.get(file.path);
+    if (bytes === undefined) continue;
+    const path = file.path.slice("assets/".length);
+    await store.put(assetKey(digest, path), new Uint8Array(bytes));
+    index[path] = file.digest;
+  }
+  await store.put(assetIndexKey(digest), new TextEncoder().encode(JSON.stringify(index)));
+  return digest;
+}
+
+/** Whether the assets of `digest` are kept. */
+export async function hasAssets(store: BackupStore, digest: string): Promise<boolean> {
+  return (await store.get(assetIndexKey(digest))) !== null;
+}
+
+/** How the door reads one version's assets. */
+export interface AssetReader {
+  index(digest: string): Promise<AssetIndex | null>;
+  file(digest: string, path: string): Promise<Uint8Array<ArrayBuffer> | null>;
+}
+
+/** An asset reader over a store, its indexes remembered (a digest's files never change). */
+const indexes = new Map<string, AssetIndex>();
+
+export function storeAssets(store: BackupStore): AssetReader {
+  return {
+    async index(digest) {
+      const known = indexes.get(digest);
+      if (known !== undefined) return known;
+      const bytes = await store.get(assetIndexKey(digest));
+      if (bytes === null) return null;
+      const index = JSON.parse(decoder.decode(bytes)) as AssetIndex;
+      if (indexes.size > 200) indexes.clear();
+      indexes.set(digest, index);
+      return index;
+    },
+    file: (digest, path) => store.get(assetKey(digest, path)),
+  };
+}
+
+const APP_PATHS = ["/api", "/mcp", "/cli", "/__stackforge"];
+
+const TYPES: Record<string, string> = {
+  html: "text/html; charset=utf-8",
+  js: "text/javascript; charset=utf-8",
+  mjs: "text/javascript; charset=utf-8",
+  css: "text/css; charset=utf-8",
+  json: "application/json",
+  map: "application/json",
+  svg: "image/svg+xml",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  avif: "image/avif",
+  ico: "image/x-icon",
+  txt: "text/plain; charset=utf-8",
+  woff: "font/woff",
+  woff2: "font/woff2",
+  otf: "font/otf",
+  ttf: "font/ttf",
+  wasm: "application/wasm",
+  webmanifest: "application/manifest+json",
+  xml: "application/xml",
+  pdf: "application/pdf",
+};
+
+const typeOf = (path: string) =>
+  TYPES[path.slice(path.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream";
+
+/** The file a path names in the index, `/` and `dir/` as their index.html. */
+function fileOf(pathname: string, index: AssetIndex): string | null {
+  let path: string;
+  try {
+    path = decodeURIComponent(pathname).replace(/^\/+/, "");
+  } catch {
+    return null;
+  }
+  if (path.split("/").some((part) => part === ".." || part === ".")) return null;
+  if (path === "" || path.endsWith("/")) path = `${path}index.html`;
+  return path in index ? path : null;
+}
+
+/**
+ * Answers `request` with a file of the version `digest` when the rules say a file answers;
+ * `null` when the app does.
+ */
+export async function serveAsset(
+  request: Request,
+  url: URL,
+  digest: string | null,
+  reader: AssetReader | undefined,
+): Promise<Response | null> {
+  if (digest === null || reader === undefined) return null;
+  if (APP_PATHS.some((p) => url.pathname === p || url.pathname.startsWith(`${p}/`))) return null;
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  const index = await reader.index(digest);
+  if (index === null) return null;
+  let path = fileOf(url.pathname, index);
+  if (path === null) {
+    const navigation =
+      request.headers.get("sec-fetch-mode") === "navigate" ||
+      (request.method === "GET" && (request.headers.get("accept") ?? "").includes("text/html"));
+    if (!navigation || !("index.html" in index)) return null;
+    path = "index.html";
+  }
+  const etag = `"${hex(index[path] ?? "")}"`;
+  const headers = new Headers({
+    "content-type": typeOf(path),
+    etag,
+    "cache-control": path.startsWith("_sf/pages/")
+      ? "public, max-age=31536000, immutable"
+      : "no-cache",
+    "x-content-type-options": "nosniff",
+  });
+  if (request.headers.get("if-none-match") === etag)
+    return new Response(null, { status: 304, headers });
+  if (request.method === "HEAD") return new Response(null, { status: 200, headers });
+  const bytes = await reader.file(digest, path);
+  if (bytes === null) return null;
+  return new Response(bytes, { status: 200, headers });
+}
