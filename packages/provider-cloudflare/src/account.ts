@@ -25,11 +25,12 @@ import {
   welcomePage,
 } from "./account-page.ts";
 import {
-  accountPage,
+  accountSectionPage,
   organizationPage,
   overviewPage,
   unknownOrganizationPage,
   type ConsoleOrganization,
+  type OrganizationSection,
   type OrganizationView,
 } from "./console-page.ts";
 import {
@@ -158,6 +159,12 @@ const callbackOf = (org: string, domain: string, code: string, state: string) =>
 const forgeronStartOf = (org: string, domain: string) => `${orgOrigin(org, domain)}/forgeron/start`;
 
 const STATE = /^[A-Za-z0-9_-]{16,64}$/;
+/** An Organization's page: its handle, then the section (console-page.ts ORGANIZATION_SECTIONS). */
+const ORGANIZATION_PATH =
+  /^\/orgs\/([a-z][a-z0-9]{0,38})((?:\/usage|\/apps|\/updates|\/logs|\/audit|\/support|\/settings(?:\/domains|\/members|\/hosting|\/data)?)?)$/;
+/** The section a refused form of an Organization shows its error in. */
+const sectionOf = (action: string | undefined): OrganizationSection =>
+  action === "join" ? "" : action === "methods/forgeron" ? "/settings" : "/settings/members";
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 
 export async function accountService(
@@ -268,23 +275,28 @@ export async function accountService(
     }
     // Every other page is the console's: signed in, with a proven address.
     if (who === null || !who.emailVerified) return redirect("/", NO_STORE);
-    if (path === "/account") return page(accountPage(who, await owned(who.id), nonce), nonce);
     if (path === "/orgs/new") {
       const first = (await owned(who.id)).length === 0;
       return page(newOrganizationPage(domain, nonce, { first }), nonce);
     }
-    const handle = /^\/orgs\/([a-z][a-z0-9]{0,38})$/.exec(path)?.[1];
+    const section = accountSectionPage(path, who, await owned(who.id), domain, nonce);
+    if (section !== null) return page(section, nonce);
+    const match = ORGANIZATION_PATH.exec(path);
+    const handle = match?.[1];
     if (handle !== undefined) {
       const organizations = await owned(who.id);
       const view = await organizationView(door, organizations, handle, who, domain);
       if (view === null) return page(unknownOrganizationPage(who, organizations, nonce), nonce);
       const invited = url.searchParams.get("invited");
       return page(
-        organizationPage(who, organizations, view, nonce, {
-          ...(invited === null
-            ? {}
-            : { done: `${invited} is invited: the link is in their mail.` }),
-        }),
+        organizationPage(
+          who,
+          organizations,
+          view,
+          nonce,
+          invited === null ? {} : { done: `${invited} is invited: the link is in their mail.` },
+          (match?.[2] ?? "") as OrganizationSection,
+        ),
         nonce,
       );
     }
@@ -361,7 +373,7 @@ export async function accountService(
         const form = await request.formData();
         await accounts.revokeFromAccount(token, text(form.get("device")));
       }
-      return redirect("/account", NO_STORE, 303);
+      return redirect("/developer/keys", NO_STORE, 303);
     }
     case "/sign-out":
       if (token !== undefined) await accounts.signOut(token);
@@ -462,7 +474,10 @@ export async function accountService(
     const view = await organizationView(door, organizations, handle, who, domain);
     return view === null
       ? page(unknownOrganizationPage(who, organizations, nonce), nonce)
-      : page(organizationPage(who, organizations, view, nonce, { error }), nonce);
+      : page(
+          organizationPage(who, organizations, view, nonce, { error }, sectionOf(action)),
+          nonce,
+        );
   };
 
   switch (action) {
@@ -477,7 +492,7 @@ export async function accountService(
     }
     case "methods/forgeron": {
       await org.setSignInMethod("forgeron", form.get("on") === "on");
-      return redirect(base, NO_STORE, 303);
+      return redirect(`${base}/settings`, NO_STORE, 303);
     }
     case "invite": {
       const email = text(form.get("email")).trim().toLowerCase();
@@ -492,11 +507,15 @@ export async function accountService(
         subject: `You are invited to ${named}`,
         text: `${who.name} (@${who.handle}) invited you to ${named} on Forgeron Cloud${teams.length > 0 ? ", as an admin" : ""}.\n\nJoin within 7 days: ${orgOrigin(handle, domain)}/invite?token=${invited.token}\n`,
       });
-      return redirect(`${base}?invited=${encodeURIComponent(invited.email)}`, NO_STORE, 303);
+      return redirect(
+        `${base}/settings/members?invited=${encodeURIComponent(invited.email)}`,
+        NO_STORE,
+        303,
+      );
     }
     case "invitations/revoke":
       await org.revokeInvitation(text(form.get("invitation")));
-      return redirect(base, NO_STORE, 303);
+      return redirect(`${base}/settings/members`, NO_STORE, 303);
     case "members/disable":
     case "members/enable": {
       const person = text(form.get("person"));
@@ -511,7 +530,7 @@ export async function accountService(
           return fail("This is the last admin: make someone else admin first.");
       }
       await org.setActive(person, enable);
-      return redirect(base, NO_STORE, 303);
+      return redirect(`${base}/settings/members`, NO_STORE, 303);
     }
     default:
       return json(404, "NOT_FOUND", "Nothing here.");
