@@ -188,6 +188,7 @@ export async function deployApi(
         url: `${url.origin}/v1/deploys/${id}`,
         missing,
       });
+      await door.orgHost(org).recordDeploy(id, app);
       return ok(deploy, 201);
     }
     if (parts.length === 5 && parts[4] === "rollbacks" && request.method === "POST") {
@@ -217,6 +218,7 @@ export async function deployApi(
         domain,
         result,
       });
+      await door.orgHost(org).recordDeploy(id, app);
       return ok(deploy, result.ok ? 201 : 409);
     }
     if (parts.length === 4 && request.method === "GET") {

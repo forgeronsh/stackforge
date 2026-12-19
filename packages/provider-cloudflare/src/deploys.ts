@@ -58,7 +58,10 @@ export type DeployBuild = Remote<
 
 /** What a deploy (and the deploy API) calls of the Org Host. */
 export type DeployOrgHost = Remote<
-  Pick<OrgHostObject, "install" | "installState" | "installHistory" | "rollbackInstall">
+  Pick<
+    OrgHostObject,
+    "install" | "installState" | "installHistory" | "rollbackInstall" | "recordDeploy"
+  >
 >;
 
 /** The bindings of the deploys. */

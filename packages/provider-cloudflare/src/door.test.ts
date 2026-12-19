@@ -754,3 +754,17 @@ describe("the Administration ops of an Organization", () => {
     expect(reply.result?.people.map((p) => p.id)).toContain(boss);
   });
 });
+
+describe("the deploys an Organization remembers", () => {
+  it("lists the latest first, once each", async () => {
+    await org("recordDeploy", "dep_AAAAAAAAAAAAAAAAAAAAAAAAAA", "acme.crm");
+    await new Promise((r) => setTimeout(r, 5));
+    await org("recordDeploy", "dep_BBBBBBBBBBBBBBBBBBBBBBBBBB", "acme.tasks");
+    await org("recordDeploy", "dep_BBBBBBBBBBBBBBBBBBBBBBBBBB", "acme.tasks");
+    const listed = (await org("deploys", 10)) as { id: string; app: string }[];
+    expect(listed.map((d) => d.id)).toEqual([
+      "dep_BBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "dep_AAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ]);
+  });
+});

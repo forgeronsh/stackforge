@@ -37,6 +37,7 @@ import {
   type IconDefinition,
 } from "@forgeron/icons";
 import { toSvg } from "@forgeron/icons/render";
+import type { Deploy, DeployEvent } from "@stackforge/contracts/deploy";
 import { CONSOLE_CSS } from "./console-css.ts";
 import { escape, type Rendered } from "./sign-in-page.ts";
 
@@ -159,7 +160,7 @@ const who = (name: string, line: string) =>
   `<div class="fg-b-row">${avatar(name)}<div class="fg-members-who"><span>${escape(name)}</span><span>${escape(line)}</span></div></div>`;
 
 /** What the console adds to the kit's stylesheet: the icons of the sidebar, the figures, facts. */
-const CONSOLE_EXTRA = `.fc-ico{flex:none;color:var(--ink-3)}.fg-nav-i[aria-current=page] .fc-ico{color:var(--ink)}
+const CONSOLE_EXTRA = `.fc-step{border:1px solid var(--line);border-radius:var(--radius-3);background:var(--surface);margin:0 0 var(--space-2)}.fc-step>summary{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-3) var(--space-4);cursor:pointer;list-style:none}.fc-step>summary::-webkit-details-marker{display:none}.fc-step-n{flex:1;font-weight:500}.fc-step-t{color:var(--ink-dim);font-family:var(--font-mono);font-size:12.5px}.fc-log{margin:0;padding:var(--space-3) var(--space-4);border-top:1px solid var(--line);background:var(--bg-sunk);font:12.5px/20px var(--font-mono);white-space:pre-wrap;word-break:break-word;max-height:420px;overflow:auto}.fc-log .err{color:var(--danger)}.fc-log .at{color:var(--ink-dim);margin-right:var(--space-3)}.fc-find{padding:var(--space-3) var(--space-4);border-top:1px solid var(--line);font-size:13px}.fc-find b{font-family:var(--font-mono)}.fc-ico{flex:none;color:var(--ink-3)}.fg-nav-i[aria-current=page] .fc-ico{color:var(--ink)}
 .fc-back{color:var(--ink-3)}.fc-org{display:flex;flex-direction:column;gap:2px;padding:0 0 4px}
 .fc-switch{position:relative;margin:4px 0}.fc-switch>summary{width:100%;padding:6px 8px;border:1px solid var(--line-2);background:var(--surface);box-shadow:var(--elev-key)}.fc-switch>summary .fc-ico{margin-left:auto}
 .fc-split{display:flex;align-items:baseline;justify-content:space-between;gap:12px}.fc-switch>summary{list-style:none}.fc-switch>summary::-webkit-details-marker{display:none}
@@ -258,6 +259,7 @@ function organizationNav(org: OrganizationView): Nav {
         { href: base, label: "Overview", icon: Home01Icon },
         { href: `${base}/usage`, label: "Usage", icon: Analytics01Icon },
         { href: `${base}/apps`, label: "Apps", icon: Package02Icon, count: org.apps.length },
+        { href: `${base}/builds`, label: "Builds", icon: PackageProcess01Icon },
         { href: `${base}/updates`, label: "Updates", icon: RefreshIcon },
       ],
     },
@@ -347,7 +349,7 @@ ${frame.body}
 
 /** Why no app is live yet, said as it is. */
 const BUILDS_NOTE =
-  "Installing an app online stops at its build for now: Forgeron Cloud's build service is not deployed yet. <code>stackforge deploy</code> uploads an app and waits at the same step.";
+  "Apps come from the Marketplace, or from a terminal with <code>stackforge deploy</code>: each build, with its steps and logs, is in Builds.";
 
 /** The kit's Stat: a label, a figure, a line; a link when it leads somewhere. */
 const stat = (label: string, value: string, hint: string, href?: string) => {
@@ -1001,4 +1003,254 @@ export function unknownOrganizationPage(
       nonce,
     }),
   };
+}
+
+// --- Builds: what a deploy of the Organization did, step by step ---
+
+const STEP_LABELS: Record<string, string> = {
+  upload: "Upload",
+  "install-deps": "Install dependencies",
+  analyze: "Analyze",
+  build: "Build",
+  seal: "Seal",
+  check: "Check",
+  migrate: "Migrate",
+  install: "Install",
+};
+
+/** What a deploy shows in the list: where it is, in one line. */
+export interface BuildSummary {
+  id: string;
+  app: string;
+  state: Deploy["state"];
+  version?: string;
+  createdAt: string;
+  updatedAt: string;
+  error?: string;
+}
+
+const FINAL_STATES = new Set<Deploy["state"]>(["live", "failed", "cancelled", "superseded"]);
+
+/** Whether the page of this deploy still changes (and so reloads itself). */
+const buildRuns = (state: Deploy["state"]) => !FINAL_STATES.has(state);
+
+function stateBadge(state: Deploy["state"]): string {
+  switch (state) {
+    case "live":
+      return badge("Live", "green", true);
+    case "failed":
+      return badge("Failed", "red", true);
+    case "cancelled":
+    case "superseded":
+      return badge(state === "cancelled" ? "Cancelled" : "Replaced");
+    case "waiting-seal":
+      return badge("Waiting for the developer's seal", "amber", true);
+    case "waiting-confirmation":
+      return badge("Waiting for a confirmation", "amber", true);
+    case "waiting-approval":
+      return badge("Waiting for approval", "amber", true);
+    case "uploading":
+      return badge("Uploading", "blue", true);
+    case "queued":
+      return badge("Queued", "blue", true);
+    case "building":
+      return badge("Building", "blue", true);
+    case "installing":
+      return badge("Installing", "blue", true);
+  }
+}
+
+/** 12 s, 1 min 05 s, 340 ms. */
+export function duration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  const seconds = ms / 1000;
+  if (seconds < 10) return `${seconds.toFixed(1)} s`;
+  if (seconds < 60) return `${Math.round(seconds)} s`;
+  return `${Math.floor(seconds / 60)} min ${String(Math.round(seconds % 60)).padStart(2, "0")} s`;
+}
+
+const clock = (at: string) => at.slice(11, 19);
+const ago = (at: string, now: number) => {
+  const seconds = Math.max(0, Math.round((now - Date.parse(at)) / 1000));
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`;
+  return `${Math.floor(seconds / 86400)} d ago`;
+};
+
+function buildsFrame(
+  account: ConsoleAccount,
+  organizations: ConsoleOrganization[],
+  org: OrganizationView,
+  nonce: string,
+  title: string,
+  body: string,
+  crumbs: [string, string?][],
+  status = 200,
+): Rendered {
+  const base = `/orgs/${org.handle}`;
+  return {
+    status,
+    html: shell({
+      title: `${title} · ${org.name}`,
+      account,
+      organizations,
+      here: `${base}/builds`,
+      crumbs: [[org.name, base], ...crumbs],
+      body,
+      nonce,
+      org,
+    }),
+  };
+}
+
+/** The Builds of an Organization, newest first. */
+export function buildsPage(
+  account: ConsoleAccount,
+  organizations: ConsoleOrganization[],
+  org: OrganizationView,
+  builds: BuildSummary[],
+  nonce: string,
+  now = Date.now(),
+): Rendered {
+  const base = `/orgs/${org.handle}/builds`;
+  const body =
+    builds.length === 0
+      ? `${pageHeading("Builds", "Every deploy of this Organization, with its steps and logs.")}
+${empty("No build yet", "An app deployed with <code>stackforge deploy</code> shows up here the moment it is uploaded: its steps, its logs and how long each took.")}`
+      : `${pageHeading("Builds", "Every deploy of this Organization, with its steps and logs.")}
+${table(
+  ["App", "State", "Version", "When"],
+  builds.map((b) => [
+    `<a href="${base}/${escape(b.id)}"><b>${escape(b.app)}</b></a>`,
+    `${stateBadge(b.state)}${b.error === undefined ? "" : `<br><span class="fg-faint">${escape(b.error)}</span>`}`,
+    b.version === undefined ? '<span class="fg-faint">-</span>' : escape(b.version),
+    `<span class="fg-muted">${escape(ago(b.createdAt, now))}</span>`,
+  ]),
+)}`;
+  return buildsFrame(account, organizations, org, nonce, "Builds", body, [["Builds"]]);
+}
+
+/** One build: its steps (open while they run or when they failed), their logs and findings. */
+export function buildPage(
+  account: ConsoleAccount,
+  organizations: ConsoleOrganization[],
+  org: OrganizationView,
+  detail: { deploy: Deploy; events: DeployEvent[] } | null,
+  nonce: string,
+  now = Date.now(),
+): Rendered {
+  const base = `/orgs/${org.handle}/builds`;
+  if (detail === null)
+    return buildsFrame(
+      account,
+      organizations,
+      org,
+      nonce,
+      "Build",
+      empty(
+        "No such build",
+        "This Organization has no build with this number.",
+        link(base, "All builds"),
+      ),
+      [["Builds", base], ["Not found"]],
+      404,
+    );
+  const { deploy, events } = detail;
+  const running = buildRuns(deploy.state);
+  const total = (running ? now : Date.parse(deploy.updatedAt)) - Date.parse(deploy.createdAt);
+  const logs = events.filter((e) => e.type === "log");
+  const findings = events.filter((e) => e.type === "diagnostics");
+  const steps = deploy.steps.map((step) => {
+    const lines = logs.filter((e) => e.step === step.name);
+    const found = findings.filter((e) => e.step === step.name);
+    const took =
+      step.startedAt === undefined
+        ? ""
+        : duration(
+            (step.endedAt === undefined ? now : Date.parse(step.endedAt)) -
+              Date.parse(step.startedAt),
+          );
+    const led =
+      step.state === "done"
+        ? "success"
+        : step.state === "failed"
+          ? "danger"
+          : step.state === "running"
+            ? "current"
+            : "idle";
+    const open = step.state === "running" || step.state === "failed";
+    const label = `${step.state === "skipped" ? "Skipped" : step.state === "pending" ? "Waiting" : ""}`;
+    const content = [
+      ...(found.length === 0
+        ? []
+        : found.flatMap((e) =>
+            e.diagnostics.map((d) => {
+              const where =
+                d.location === null || d.location === undefined
+                  ? ""
+                  : ` ${escape(String(d.location.path))}${d.location.line === null || d.location.line === undefined ? "" : `:${d.location.line}`}`;
+              return `<div class="fc-find"><b>${escape(d.code ?? d.rule)}</b> ${escape(d.severity)}${where}<br>${escape(d.message)}</div>`;
+            }),
+          )),
+      lines.length === 0
+        ? ""
+        : `<pre class="fc-log">${lines.map((l) => `<span class="at">${escape(clock(l.at))}</span>${l.stream === "stderr" ? `<span class="err">${escape(l.line)}</span>` : escape(l.line)}`).join("\n")}</pre>`,
+    ].join("");
+    const head = `<span data-slot="led" class="fg-led fg-led-${led}" aria-hidden="true"></span><span class="fc-step-n">${escape(STEP_LABELS[step.name] ?? step.name)}</span><span class="fc-step-t">${escape(took === "" ? label : took)}</span>`;
+    return content === ""
+      ? `<div class="fc-step"><div class="fc-step-row" style="display:flex;align-items:center;gap:var(--space-3);padding:var(--space-3) var(--space-4)">${head}</div></div>`
+      : `<details class="fc-step"${open ? " open" : ""}><summary>${head}</summary>${content}</details>`;
+  });
+  const needs = deploy.needs;
+  const waiting =
+    deploy.state === "waiting-seal"
+      ? notice(
+          "amber",
+          "Waiting for the developer to seal this build: <code>stackforge deploy</code> does it from their terminal.",
+        )
+      : deploy.state === "waiting-confirmation"
+        ? notice(
+            "amber",
+            `Waiting for the developer to confirm ${needs?.confirm?.migrations.length ?? 0} destructive migration(s).`,
+          )
+        : deploy.state === "waiting-approval"
+          ? notice(
+              "amber",
+              `Waiting for an admin to approve what this version adds: ${escape((needs?.approval?.added ?? []).join(", "))}.`,
+            )
+          : "";
+  const failure =
+    deploy.error === undefined
+      ? ""
+      : notice("red", `<b>${escape(deploy.error.code)}</b> ${escape(deploy.error.message)}`);
+  const body = `<div class="fc-split"><div class="fg-b-col"><h2 class="fg-b-h2">${escape(deploy.app)}${deploy.version === undefined ? "" : ` <span class="fg-faint">${escape(deploy.version)}</span>`}</h2><span class="fc-meta">${stateBadge(deploy.state)}<span class="fg-faint">·</span>${escape(duration(total))}<span class="fg-faint">·</span>by ${escape(deploy.requestedBy.identity)}</span></div>${link(base, "All builds")}</div>
+${failure}${waiting}
+${facts([
+  ["Kind", deploy.kind === "rollback" ? "Rollback" : "Deploy"],
+  ["Started", escape(deploy.createdAt.replace("T", " ").replace("Z", " UTC"))],
+  ["Distribution", escape(deploy.distribution)],
+  ...(deploy.bundle === undefined
+    ? []
+    : [
+        [
+          "Bundle",
+          `<span class="fg-mono">${escape(deploy.bundle.digest.slice(0, 19))}…</span>`,
+        ] as [string, string],
+      ]),
+])}
+${heading("Steps", running ? "This page refreshes every two seconds while the build runs." : undefined)}
+${steps.join("\n")}`;
+  const rendered = buildsFrame(account, organizations, org, nonce, `${deploy.app} build`, body, [
+    ["Builds", base],
+    [deploy.app],
+  ]);
+  // A running build reloads the page: the console serves no script.
+  return running
+    ? {
+        ...rendered,
+        html: rendered.html.replace("<title>", '<meta http-equiv="refresh" content="2">\n<title>'),
+      }
+    : rendered;
 }
