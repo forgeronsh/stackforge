@@ -1,0 +1,18 @@
+{
+  "name": "@stackforge/codemode",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@jitl/quickjs-singlefile-mjs-release-sync": "0.32.0",
+    "quickjs-emscripten-core": "0.32.0"
+  },
+  "devDependencies": {
+    "@stackforge/tsconfig": "workspace:*",
+    "@types/node": "24.19.2"
+  }
+}

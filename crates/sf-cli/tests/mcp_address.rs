@@ -28,6 +28,7 @@ use common::{end, repo, stackforge};
 use serde_json::{Value, json};
 use sf_core::access::{Assurance, Grant, Method, Subject};
 use sf_members::Consent;
+use sf_serve::McpTools;
 use sf_serve::serve::{AppConfig, ServeConfig, quick_policy, serve};
 use sf_serve::sign_in::SignInConfig;
 use sha2::{Digest, Sha256};
@@ -35,7 +36,13 @@ use sha2::{Digest, Sha256};
 const VERIFIER: &str = "the-verifier-of-the-mcp-address-e2e-test-0123456789";
 
 /// Builds a catalog app with the real binary and unpacks its bundle into `into`.
+/// The two tests build into the same `catalog/<app>/.stackforge`: one build at a time.
+static BUILDS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn build(app: &str, into: &Path) {
+    let _one = BUILDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (code, events) = stackforge(&repo().join("catalog").join(app), &["build"]);
     assert_eq!(code, 0, "build {app}: {events:#?}");
     let sfb = end(&events)["bundle"].as_str().unwrap().to_owned();
@@ -75,8 +82,20 @@ fn names(listed: &Value) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn one_mcp_address_for_notes_and_tasks_with_each_members_rights() {
+/// Ada (team Operations, may use Tasks) and Carol (Notes only), each with a client connected
+/// to the address of a server that runs the real Notes and Tasks.
+struct Fixture {
+    work: tempfile::TempDir,
+    server: sf_serve::serve::ServeHandle,
+    url: String,
+    host: String,
+    ada: String,
+    carol: String,
+    ada_token: String,
+    carol_token: String,
+}
+
+fn start(mcp_tools: McpTools) -> Fixture {
     let work = tempfile::tempdir().unwrap();
     let root = work.path();
     for app in ["notes", "tasks"] {
@@ -105,6 +124,7 @@ fn one_mcp_address_for_notes_and_tasks_with_each_members_rights() {
             sign_in: Some(SignInConfig {
                 scheme: "http".into(),
                 org_name: "Acme".into(),
+                mcp_tools,
                 ..SignInConfig::default()
             }),
         },
@@ -188,6 +208,44 @@ fn one_mcp_address_for_notes_and_tasks_with_each_members_rights() {
     let ada_token = token_of(&ada);
     let carol_token = token_of(&carol);
     drop(members);
+    Fixture {
+        work,
+        server,
+        url,
+        host,
+        ada,
+        carol,
+        ada_token,
+        carol_token,
+    }
+}
+
+/// The audit lines `mcp.call` of an app, once the server has stopped.
+fn audit(root: &Path, app: &str) -> Vec<Value> {
+    let db = rusqlite::Connection::open(root.join(format!("state/apps/{app}/data/host.sqlite")))
+        .unwrap();
+    let mut statement = db.prepare("SELECT event FROM audit ORDER BY seq").unwrap();
+    statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(|t| serde_json::from_str::<Value>(&t.unwrap()).unwrap())
+        .filter(|e| e["op"] == "mcp.call")
+        .collect()
+}
+
+#[test]
+fn one_mcp_address_for_notes_and_tasks_with_each_members_rights() {
+    let Fixture {
+        work,
+        server,
+        url,
+        host,
+        ada,
+        carol,
+        ada_token,
+        carol_token,
+    } = start(McpTools::Classic);
+    let root = work.path();
 
     // One address: Ada lists the tools of Notes and of Tasks, Carol those of Notes only.
     let ada_tools = names(&mcp(&url, &host, &ada_token, "tools/list", &json!({})));
@@ -238,26 +296,149 @@ fn one_mcp_address_for_notes_and_tasks_with_each_members_rights() {
 
     // Both calls of Tasks and Notes are in the audit logs, with the member.
     drop(server);
-    let audit = |app: &str| -> Vec<Value> {
-        let db =
-            rusqlite::Connection::open(root.join(format!("state/apps/{app}/data/host.sqlite")))
-                .unwrap();
-        let mut statement = db.prepare("SELECT event FROM audit ORDER BY seq").unwrap();
-        statement
-            .query_map([], |row| row.get::<_, String>(0))
-            .unwrap()
-            .map(|t| serde_json::from_str::<Value>(&t.unwrap()).unwrap())
-            .filter(|e| e["op"] == "mcp.call")
-            .collect()
-    };
-    let notes = audit("notes");
+    let notes = audit(root, "notes");
     assert_eq!(notes.len(), 1, "{notes:#?}");
     assert_eq!(notes[0]["actor"]["id"], ada.as_str());
     assert_eq!(notes[0]["resource"], "notes_create");
     assert_eq!(notes[0]["decision"], "allow");
-    let tasks = audit("tasks");
+    let tasks = audit(root, "tasks");
     assert_eq!(tasks.len(), 1, "{tasks:#?}");
     assert_eq!(tasks[0]["actor"]["id"], carol.as_str());
     assert_eq!(tasks[0]["decision"], "deny");
     assert_eq!(tasks[0]["reason"], "no_access");
+}
+
+/// One `search` or `execute` call; what the script returned, or its error.
+fn script(f: &Fixture, token: &str, tool: &str, code: &str) -> Value {
+    let answer = mcp(
+        &f.url,
+        &f.host,
+        token,
+        "tools/call",
+        &json!({ "name": tool, "arguments": { "code": code } }),
+    );
+    let text = answer["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{answer}"));
+    let body: Value = serde_json::from_str(text).unwrap_or_else(|_| panic!("{text}"));
+    if answer["result"]["isError"] == true {
+        return json!({ "error": body["error"] });
+    }
+    body["result"].clone()
+}
+
+#[test]
+fn code_mode_on_the_same_address_with_each_members_rights() {
+    let f = start(McpTools::Code);
+
+    // Two tools, whatever the apps.
+    let tools = names(&mcp(
+        &f.url,
+        &f.host,
+        &f.ada_token,
+        "tools/list",
+        &json!({}),
+    ));
+    assert_eq!(tools, ["search", "execute"]);
+
+    // Each member's catalog holds only the apps they may open.
+    let apps = |token: &str| {
+        script(
+            &f,
+            token,
+            "search",
+            "async () => catalog.apps.map((a) => a.app)",
+        )
+    };
+    assert_eq!(apps(&f.ada_token), json!(["notes", "tasks"]));
+    assert_eq!(apps(&f.carol_token), json!(["notes"]));
+    let found = script(
+        &f,
+        &f.ada_token,
+        "search",
+        r#"async () => catalog.find("create a note", 3).map((o) => o.call)"#,
+    );
+    assert!(
+        found.as_array().unwrap().contains(&json!("notes.create")),
+        "{found}"
+    );
+    let described = script(
+        &f,
+        &f.ada_token,
+        "search",
+        r#"async () => catalog.describe("notes.create").signature"#,
+    );
+    assert!(
+        described.as_str().unwrap().contains("title: string"),
+        "{described}"
+    );
+
+    // A write is a preview: nothing reaches Notes.
+    let preview = script(
+        &f,
+        &f.ada_token,
+        "execute",
+        r#"async () => apps.notes.create({ title: "Teams", body: "" })"#,
+    );
+    assert_eq!(preview["preview"], true, "{preview}");
+    assert_eq!(preview["call"], "notes.create");
+
+    // One script across two apps: a team in Tasks (Operations runs Tasks), then a note about it,
+    // both as Ada.
+    f.server
+        .org()
+        .unwrap()
+        .members()
+        .set_app_grant(
+            "tasks",
+            &Subject::Team("ops".into()),
+            &Grant::Profile("admin".into()),
+        )
+        .unwrap();
+    let done = script(
+        &f,
+        &f.ada_token,
+        "execute",
+        r#"async () => {
+          await apps.apply.tasks.teams.create({ key: "OPS", name: "Operations" });
+          const teams = await apps.tasks.teams.list({});
+          const list = Array.isArray(teams) ? teams : teams.items ?? teams.teams;
+          const note = await apps.apply.notes.create({ title: "Teams", body: list.map((t) => t.key).join(", ") });
+          return { body: note.body, author: note.authorId };
+        }"#,
+    );
+    assert_eq!(done["body"], "OPS", "{done}");
+    assert_eq!(done["author"], f.ada.as_str(), "the note is Ada's: {done}");
+
+    // Carol cannot reach Tasks from a script either: the call is not in her catalog.
+    let refused = script(
+        &f,
+        &f.carol_token,
+        "execute",
+        "async () => apps.tasks.teams.list({})",
+    );
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Unknown call apps.tasks.teams.list"),
+        "{refused}"
+    );
+
+    // The calls that reached the apps are in their audit logs, as Ada's.
+    let Fixture {
+        work, server, ada, ..
+    } = f;
+    drop(server);
+    let notes = audit(work.path(), "notes");
+    assert_eq!(notes.len(), 1, "{notes:#?}");
+    assert_eq!(notes[0]["actor"]["id"], ada.as_str());
+    assert_eq!(notes[0]["resource"], "notes_create");
+    let tasks = audit(work.path(), "tasks");
+    assert_eq!(tasks.len(), 2, "{tasks:#?}");
+    assert!(
+        tasks
+            .iter()
+            .all(|e| e["actor"]["id"] == ada.as_str() && e["decision"] == "allow")
+    );
 }

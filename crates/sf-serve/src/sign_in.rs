@@ -56,6 +56,9 @@ pub struct SignInConfig {
     /// How the MCP address reads the metadata document of a client (`client_id` an https
     /// address): over HTTPS by default.
     pub client_documents: crate::mcp::ClientDocuments,
+    /// What the MCP address offers: code mode (`search` and `execute`) by default, or one tool
+    /// per operation.
+    pub mcp_tools: crate::McpTools,
 }
 
 impl Default for SignInConfig {
@@ -66,6 +69,7 @@ impl Default for SignInConfig {
             policy: SessionPolicy::default(),
             org_name: "Organization".to_owned(),
             client_documents: crate::mcp::ClientDocuments::default(),
+            mcp_tools: crate::McpTools::default(),
         }
     }
 }

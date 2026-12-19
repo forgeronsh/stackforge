@@ -5,6 +5,7 @@
 
 mod admin;
 mod app;
+mod codemode;
 pub mod dev;
 pub mod host_http;
 pub mod hub;
@@ -20,4 +21,5 @@ pub const LOCAL_HOST: &str = "local";
 /// The person every request of the Local Runtime acts for, until members reach it (C10).
 pub const LOCAL_PERSON: &str = "per_0000000000000000000000DEV0";
 
+pub use codemode::McpTools;
 pub use dev::{DEFAULT_PORT, DevConfig, DevError, DevEvent, DevHandle, LogStream, start};

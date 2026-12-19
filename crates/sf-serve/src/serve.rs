@@ -33,8 +33,10 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle as Task;
 
+use crate::McpTools;
 use crate::admin::{AdminApp, OrgAdmin};
 use crate::app;
+use crate::codemode::CodeMode;
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::install::{self, InstallConfig, LiveApp};
 use crate::manifest::AppBundle;
@@ -670,9 +672,17 @@ impl Server {
             org.listening_on(address.port());
             let site: Arc<dyn sf_front::Site> = Arc::new(SignInSite(Arc::clone(org)));
             sites.insert(SIGN_IN_LABEL.to_owned(), site);
+            let code_mode = match config.sign_in.as_ref().map(|s| s.mcp_tools) {
+                Some(McpTools::Classic) => None,
+                _ => Some(Arc::new(CodeMode::new(
+                    config.js_runtime.clone(),
+                    config.state_dir.join("codemode"),
+                ))),
+            };
             let mcp: Arc<dyn sf_front::Site> = Arc::new(McpSite {
                 org: Arc::clone(org),
                 apps: mcp_apps,
+                code_mode,
             });
             sites.insert(MCP_LABEL.to_owned(), mcp);
         }

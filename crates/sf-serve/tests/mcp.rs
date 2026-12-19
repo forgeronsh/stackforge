@@ -220,6 +220,7 @@ fn start(name: &str) -> Org {
             scheme: "http".into(),
             org_name: "Acme".into(),
             client_documents: documents,
+            mcp_tools: sf_serve::McpTools::Classic,
             ..SignInConfig::default()
         }),
     };
