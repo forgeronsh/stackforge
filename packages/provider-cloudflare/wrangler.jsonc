@@ -30,6 +30,14 @@
     "SF_MAIL_FROM": "noreply@forgeron.sh",
     "SF_AUTHORITIES": "[{\"id\": \"forgeron-release-1\", \"role\": \"release-ca\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEASyurymqshYEKygpG3/Q0o5cNNYc0U2PcwN+v5hcizqM=\"}, \"validFrom\": \"2026-12-19T17:00:00Z\"}, {\"id\": \"forgeron-review-1\", \"role\": \"review\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEA2xdgkBVAaBj+ZLpYx2woS3gXCu5jfVJoSuZp03HH3Ag=\"}, \"validFrom\": \"2026-12-19T17:38:23Z\"}, {\"id\": \"forgeron-review-2\", \"role\": \"review\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEAzMXOyI4kwUefKI+WmT5HOKcQzQIAaXfD4in4iNU3QlE=\"}, \"validFrom\": \"2026-12-19T18:23:19Z\"}]",
   },
+  // QuickJS of code mode (src/quickjs.ts): its `.wasm` is imported as a compiled module.
+  "rules": [
+    {
+      "type": "CompiledWasm",
+      "globs": ["**/*.wasm", "@jitl/quickjs-wasmfile-release-sync/wasm"],
+      "fallthrough": true,
+    },
+  ],
   "routes": [{ "pattern": "*.forgeron.sh/*", "zone_name": "forgeron.sh" }],
   "send_email": [{ "name": "SF_EMAIL" }],
   "services": [{ "binding": "SF_SEAL", "service": "forgeron-seal" }],
@@ -78,6 +86,13 @@
         "SF_MAIL_FROM": "noreply@forgeron.sh",
         "SF_AUTHORITIES": "[{\"id\": \"forgeron-release-1\", \"role\": \"release-ca\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEASyurymqshYEKygpG3/Q0o5cNNYc0U2PcwN+v5hcizqM=\"}, \"validFrom\": \"2026-12-19T17:00:00Z\"}, {\"id\": \"forgeron-review-1\", \"role\": \"review\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEA2xdgkBVAaBj+ZLpYx2woS3gXCu5jfVJoSuZp03HH3Ag=\"}, \"validFrom\": \"2026-12-19T17:38:23Z\"}, {\"id\": \"forgeron-review-2\", \"role\": \"review\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEAzMXOyI4kwUefKI+WmT5HOKcQzQIAaXfD4in4iNU3QlE=\"}, \"validFrom\": \"2026-12-19T18:23:19Z\"}]",
       },
+      "rules": [
+        {
+          "type": "CompiledWasm",
+          "globs": ["**/*.wasm", "@jitl/quickjs-wasmfile-release-sync/wasm"],
+          "fallthrough": true,
+        },
+      ],
       "routes": [{ "pattern": "*.forgeron.sh/*", "zone_name": "forgeron.sh" }],
       "send_email": [{ "name": "SF_EMAIL" }],
       "services": [{ "binding": "SF_SEAL", "service": "forgeron-seal" }],
