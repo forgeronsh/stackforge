@@ -1,0 +1,19 @@
+/* Page states (Trame's b-etats): not found, no result, all done. A blueprint scene, a sentence that
+   says what is going on, and one action to get out. From kit.css (.states, .empty). */
+
+.fg-states {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  font: 13px/1.45 var(--ui);
+}
+.fg-states > .fg-bempty {
+  height: auto;
+  padding: 20px 16px 22px;
+}
+.fg-states .fg-bempty > .fg-btn {
+  margin-top: 6px;
+}
+.fg-states > .fg-bempty {
+  justify-content: flex-start;
+}

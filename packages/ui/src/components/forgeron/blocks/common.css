@@ -1,0 +1,117 @@
+/* What several blocks share: the frame of a block, the slab a block's cards sit on, the headings,
+   the quiet texts and the state of a thing (a dot and a word). From kit.css (page chrome, generic
+   surfaces, foundations). */
+
+/* The frame of a block that is not a whole app: a raised panel holding bars and a table or a board. */
+.fg-frame {
+  position: relative;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-slab);
+  overflow: hidden;
+  text-align: left;
+  width: 100%;
+  font: 13px/1.45 var(--ui);
+  color: var(--ink);
+}
+.fg-frame-title {
+  margin-right: 6px;
+  font: 500 15px/1.3 var(--ui);
+}
+
+/* A card of a block: a surface that holds others, a slab (Trame's .card). */
+.fg-slab {
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-slab);
+}
+.fg-b-h2 {
+  margin: 0;
+  font: 600 18px/1.25 var(--ui);
+  letter-spacing: -0.01em;
+}
+.fg-b-h2-lg {
+  font-size: 22px;
+}
+.fg-b-h3 {
+  margin: 0;
+  font: 600 14px/1.3 var(--ui);
+}
+.fg-muted {
+  margin: 0;
+  color: var(--ink-2);
+}
+.fg-faint {
+  color: var(--ink-3);
+}
+.fg-mono {
+  font-family: var(--mono);
+}
+.fg-b-col {
+  display: flex;
+  flex-direction: column;
+}
+.fg-b-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fg-b-row > .fg-sp {
+  margin-left: auto;
+}
+.fg-grow {
+  flex: 1;
+  min-width: 0;
+}
+.fg-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+.fg-state > .fg-led[class*="fg-c-"] {
+  background: var(--c);
+}
+.fg-blueprint {
+  display: block;
+  image-rendering: pixelated;
+  flex: none;
+}
+
+/* An empty or finished state: a blueprint scene, a bold line, what to do (Trame's .empty). */
+.fg-bempty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+  height: 100%;
+  padding: 24px;
+  color: var(--ink-2);
+}
+.fg-bempty > .fg-blueprint {
+  margin-bottom: 8px;
+}
+.fg-bempty b {
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 14px;
+}
+.fg-bempty p {
+  margin: 0;
+  max-width: 34ch;
+}
+/* The footer of a block: a bar of actions under a line (Trame's .modal-f). */
+.fg-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+}
+.fg-foot > .fg-sp {
+  margin-left: auto;
+}

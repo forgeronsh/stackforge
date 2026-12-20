@@ -1,0 +1,175 @@
+/* The Tree primitive (tree.tsx): the list, a row, the chevron. The blocks that draw a tree add their own marks. */
+
+.fg-tree,
+.fg-tree-group {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fg-tree {
+  font: 400 13px/18px var(--font-sans);
+  color: var(--ink);
+}
+/* Trame `.tree ul`: a nested level hangs off a dashed guide. */
+.fg-tree-group {
+  margin-left: 11px;
+  padding-left: 5px;
+  border-left: 1px dashed var(--line-2);
+  animation: fg-tree-in var(--t2);
+}
+.fg-tree-item {
+  outline: none;
+}
+.fg-tree-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px 0 2px;
+  border: 1px solid transparent;
+  border-radius: var(--r2);
+  color: var(--ink);
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+  transition:
+    background-color var(--t1),
+    color var(--t1),
+    box-shadow var(--t1),
+    border-color var(--t1);
+}
+.fg-tree-row:hover {
+  border-color: var(--line-2);
+  background: var(--surface);
+  box-shadow: var(--key);
+}
+.fg-tree-item:focus-visible > .fg-tree-row {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: calc(-1 * var(--focus-width));
+}
+/* The current row is a key resting in the tree (Trame `.tree-i.on`). */
+.fg-tree-current,
+.fg-tree-current:hover {
+  border-color: var(--line-2);
+  background: var(--surface);
+  box-shadow: var(--key);
+  font-weight: 500;
+}
+.fg-tree-off {
+  color: var(--ink-dim);
+  cursor: not-allowed;
+}
+.fg-tree-off:hover {
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-dim);
+}
+.fg-tree-twisty {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  color: var(--ink-3);
+}
+.fg-tree-twisty:hover {
+  background: var(--line);
+  color: var(--ink);
+}
+.fg-tree-twisty .fg-icon {
+  transition: transform var(--t2) var(--ease);
+}
+.fg-tree-twisty-open .fg-icon {
+  transform: rotate(90deg);
+}
+.fg-tree-icon {
+  flex: none;
+  color: var(--ink-2);
+}
+.fg-tree-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The props-driven Tree: drag and drop, rename, search marks, counts, loading. */
+.fg-tree-area {
+  display: contents;
+}
+.fg-tree-dragging {
+  opacity: 0.45;
+}
+.fg-tree-row.fg-tree-drop-inside {
+  border: 1px dashed var(--accent);
+  border-radius: var(--radius-3);
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+  color: var(--ink);
+}
+.fg-tree-drop-before::after,
+.fg-tree-drop-after::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.fg-tree-drop-before::after {
+  top: -1px;
+}
+.fg-tree-drop-after::after {
+  bottom: -1px;
+}
+.fg-tree-mark {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--ink);
+}
+.fg-tree-lock {
+  color: var(--ink-dim);
+}
+.fg-tree-count {
+  flex: none;
+  margin-left: auto;
+}
+.fg-tree-badge {
+  flex: none;
+}
+.fg-tree-rename {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-2);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  outline: none;
+}
+.fg-tree-loading {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  color: var(--ink-dim);
+  font-size: 12px;
+}
+.fg-tree-empty {
+  padding: var(--space-3);
+  color: var(--ink-dim);
+  font-size: 13px;
+}
+@keyframes fg-tree-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fg-tree-group {
+    animation: none;
+  }
+}

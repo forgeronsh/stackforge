@@ -1,0 +1,89 @@
+/* shadcn parts of the "forms" group (D-156). */
+/* Slider (shadcn shape): the root is the wrapper. */
+.fg-slider[data-orientation="vertical"] {
+  min-width: 0;
+  height: 160px;
+}
+
+/* Progress (shadcn shape): the bare bar. */
+.fg-progress > .fg-progress-track {
+  width: 100%;
+}
+.fg-progress-fill[style*="width: 0%"] {
+  visibility: hidden;
+}
+
+/* Toggle and ToggleGroup. */
+.fg-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0 10px;
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--ink-muted);
+  font: 500 13px/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast),
+    color var(--motion-fast),
+    transform var(--motion-fast) var(--motion-ease);
+}
+.fg-toggle-outline {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-key);
+}
+.fg-toggle-sm {
+  height: 24px;
+  min-width: 24px;
+  padding: 0 var(--space-2);
+  font-size: 12px;
+}
+.fg-toggle-lg {
+  height: 34px;
+  min-width: 34px;
+  padding: 0 14px;
+}
+.fg-toggle:hover:not([data-pressed]):not([data-disabled]) {
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: var(--shadow-key-flat);
+}
+.fg-toggle:active {
+  transform: translateY(1px);
+}
+.fg-toggle[data-pressed] {
+  border-color: var(--ink-face);
+  background: var(--ink-face);
+  box-shadow: var(--shadow-key-ink);
+  color: var(--inv);
+}
+.fg-toggle[data-disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.fg-toggle:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: var(--focus-offset);
+}
+.fg-toggle-group {
+  display: inline-flex;
+  align-items: stretch;
+}
+.fg-toggle-group > .fg-toggle-outline + .fg-toggle-outline {
+  margin-left: calc(var(--border-width) * -1);
+}
+.fg-toggle-group > .fg-toggle-outline:not(:first-child) {
+  border-top-left-radius: var(--radius-none);
+  border-bottom-left-radius: var(--radius-none);
+}
+.fg-toggle-group > .fg-toggle-outline:not(:last-child) {
+  border-top-right-radius: var(--radius-none);
+  border-bottom-right-radius: var(--radius-none);
+}

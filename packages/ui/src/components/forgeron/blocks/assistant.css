@@ -1,0 +1,99 @@
+/* Assistant (Trame's b-assistant): a conversation, a structured answer with actions, suggestions
+   in one click; the wait reads in a shimmering text. From kit.css (.chat, .msg, .chat-s, .think). */
+
+.fg-chat {
+  display: flex;
+  flex-direction: column;
+  height: 540px;
+  max-width: 720px;
+  margin: 0 auto;
+}
+.fg-chat-l {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 16px;
+}
+.fg-msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 88%;
+  animation: var(--motion-enter);
+}
+.fg-msg p {
+  margin: 0;
+}
+.fg-msg.fg-me {
+  align-self: flex-end;
+  padding: 8px 12px;
+  border-radius: var(--r3) var(--r3) 2px var(--r3);
+  background: var(--fill-2);
+  box-shadow: var(--elev-key);
+}
+.fg-msg > .fg-avatar {
+  margin-top: 1px;
+}
+.fg-msg .fg-sub {
+  cursor: default;
+}
+.fg-msg .fg-slab > .fg-sub {
+  /* flush in its slab (1px of border): inner = outer - gap */
+  border-radius: calc(var(--r3) - 1px);
+}
+.fg-bot {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border-radius: var(--r1);
+  background: var(--ink);
+  color: var(--surface);
+  box-shadow: var(--elev-key-ink);
+}
+.fg-think {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 19px;
+}
+.fg-chat-s {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 14px 10px;
+}
+.fg-chat-s > button {
+  font: inherit;
+  cursor: pointer;
+  transition:
+    background-color var(--t1, 0.12s),
+    border-color var(--t1, 0.12s),
+    color var(--t1, 0.12s),
+    transform var(--t1, 0.12s);
+}
+.fg-chat-s > button:hover {
+  background: var(--fill-1);
+  border-color: var(--ink-3);
+  color: var(--ink);
+}
+.fg-chat-s > button:active {
+  transform: translateY(1px);
+  box-shadow: var(--elev-press);
+}
+.fg-chat > .fg-composer {
+  margin: 0 14px 14px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fg-msg {
+    animation: none;
+  }
+}
+.fg-chat .fg-composer-bar > .fg-sp + :last-child {
+  margin-left: 0;
+}

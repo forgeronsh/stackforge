@@ -1,0 +1,105 @@
+/* Build run (from the Forgeron Cloud prototype): the phases of a run in order, each with its
+   duration. The running phase holds a pixel loader, a failed one opens on its own on the line that
+   broke, the others open on demand onto their part of the log. */
+
+.fg-build {
+  display: flex;
+  flex-direction: column;
+  max-width: 640px;
+  margin: 0 auto;
+}
+.fg-build-h {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.fg-build-h .fg-sp,
+.fg-build-f .fg-sp {
+  margin-left: auto;
+}
+.fg-build-h .fg-b-col {
+  gap: 2px;
+}
+.fg-build-phases {
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+}
+.fg-build-phase {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-radius: var(--r2);
+}
+.fg-build-phase > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r2);
+  background: transparent;
+  font: inherit;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.fg-build-phase > button:hover:not(:disabled) {
+  background: var(--fill-1);
+}
+.fg-build-phase > button:disabled {
+  color: var(--ink-3);
+  cursor: default;
+}
+.fg-build-phase > .fg-log {
+  margin: 0 6px 8px 30px;
+  animation: var(--motion-enter);
+}
+/* The mark of a phase: the timeline's node, small. */
+.fg-build-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 3px;
+  background: var(--surface);
+  box-shadow: var(--elev-key);
+}
+.fg-build-phase[data-state="current"] .fg-build-mark {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.fg-build-phase[data-state="done"] .fg-build-mark {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+/* Done: the pixel tick of the timeline, as a mask so that it takes the inverse ink. */
+.fg-build-phase[data-state="done"] .fg-build-mark::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: var(--inv);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M7 1h1v1h-1zM6 2h1v1h-1zM7 2h1v1h-1zM1 3h1v1h-1zM5 3h1v1h-1zM6 3h1v1h-1zM1 4h1v1h-1zM2 4h1v1h-1zM4 4h1v1h-1zM5 4h1v1h-1zM2 5h1v1h-1zM3 5h1v1h-1zM4 5h1v1h-1zM3 6h1v1h-1z'/%3E%3C/svg%3E")
+    center / 8px 8px no-repeat;
+  image-rendering: pixelated;
+}
+.fg-build-phase[data-state="declined"] .fg-build-mark {
+  border-color: var(--bad);
+  background: var(--bad);
+}
+.fg-build-phase[data-state="declined"] > button {
+  color: var(--bad);
+}
+.fg-build-f {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+}

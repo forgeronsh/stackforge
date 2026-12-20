@@ -5,6 +5,9 @@
       "ignoreDependencies": ["playwright-core", "@forgeron/ui"]
     },
     "packages/*": {},
+    "packages/ui": {
+      "entry": ["src/components/forgeron/*.{ts,tsx}", "src/components/forgeron/**/*.{ts,tsx}"]
+    },
     "packages/contracts": {
       "entry": ["scripts/*.ts"]
     },

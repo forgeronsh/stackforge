@@ -1,0 +1,23 @@
+{
+  "name": "@stackforge/ui",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./*": "./src/components/forgeron/*.tsx",
+    "./styles.css": "./src/components/forgeron/styles.css"
+  },
+  "dependencies": {
+    "@base-ui/react": "1.9.0",
+    "@forgeron/font": "https://github.com/forgeronsh/ui/releases/download/font-v0.1.1/forgeron-font-0.1.1.tgz",
+    "@forgeron/icons": "https://github.com/forgeronsh/ui/releases/download/icons-v0.1.1/forgeron-icons-0.1.1.tgz",
+    "@forgeron/shaders": "https://github.com/forgeronsh/ui/releases/download/shaders-v0.1.0/forgeron-shaders-0.1.0.tgz",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "@stackforge/tsconfig": "workspace:*",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0"
+  }
+}

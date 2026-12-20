@@ -1,0 +1,45 @@
+/* Motion: one way in, one way out. Whatever appears (dialog, alert dialog, sheet, popover, menu,
+   toast, panel, chip) fades in from a light blur and fades out into it, in place: nothing slides in
+   from a side. Collapsible and accordion keep their own sequenced height animation. */
+@keyframes fg-enter {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+  }
+}
+@keyframes fg-exit {
+  to {
+    opacity: 0;
+    filter: blur(6px);
+  }
+}
+:root {
+  --motion-enter: fg-enter var(--t2) var(--ease) both;
+  --motion-exit: fg-exit 0.14s ease-in forwards;
+}
+
+/* Stepped motion: a control you act on moves in a few whole steps, clac, clac, clac, like an
+   old machine or a sprite, instead of one smooth glide. Few steps and short durations, so it stays
+   quick in daily use. Each token is a duration and a steps() timing, to drop into a transition or an
+   animation after the property: `transition: transform var(--steps-travel)`.
+     --steps-press   a key going down or coming back up: 2 steps
+     --steps-travel  a piece crossing its track (switch knob, a moving key): 4 steps
+     --steps-draw    a mark drawn in (a tick, a pin, a glyph's fill): 4 steps
+     --steps-fill    a colour or a fill changing state (track, box, segment): 3 steps
+   Waiting is not this: it is a PixelLoader. */
+:root {
+  --steps-press: 90ms steps(2, jump-end);
+  --steps-travel: 200ms steps(4, jump-end);
+  --steps-draw: 180ms steps(4, jump-end);
+  --steps-fill: 120ms steps(3, jump-end);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-enter: none;
+    --motion-exit: none;
+    --steps-press: 0s;
+    --steps-travel: 0s;
+    --steps-draw: 0s;
+    --steps-fill: 0s;
+  }
+}

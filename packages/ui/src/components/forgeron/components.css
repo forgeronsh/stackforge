@@ -1,0 +1,330 @@
+/* Composite components (dialogs, tabs, menus, empty states…), on top of atoms.css. */
+
+/* EmptyState */
+.fg-empty {
+  padding: var(--space-12) var(--space-6);
+  text-align: center;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-3);
+  background: var(--bg-raised);
+}
+.fg-empty-title {
+  margin: 0;
+  font: 600 15px/22px var(--font-sans);
+}
+.fg-empty-text {
+  max-width: 44ch;
+  margin: var(--space-1) auto 0;
+  color: var(--ink-muted);
+}
+.fg-empty-action {
+  margin-top: var(--space-4);
+}
+
+/* Dialog */
+.fg-dialog-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 12vh var(--space-4) var(--space-4);
+  background: var(--elev-scrim);
+  overflow-y: auto;
+}
+.fg-dialog {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 480px;
+  padding: var(--space-6);
+  background: var(--surface);
+  border: 0;
+  border-radius: var(--r3);
+  box-shadow: var(--elev-overlay);
+  color: var(--ink);
+  font: 400 13px/20px var(--ui);
+  animation: var(--motion-enter);
+}
+.fg-dialog[data-ending-style] {
+  animation: var(--motion-exit);
+}
+.fg-dialog:focus {
+  outline: none;
+}
+.fg-dialog-title {
+  margin: 0;
+  font: 600 17px/24px var(--font-sans);
+  letter-spacing: -0.01em;
+}
+.fg-dialog-desc {
+  margin: var(--space-1) 0 0;
+  color: var(--ink-muted);
+}
+.fg-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+.fg-dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-6);
+}
+/* The shadcn parts (D-156): the scrim and the box are siblings, the box is placed on its own. */
+.fg-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: var(--elev-scrim);
+  animation: var(--motion-enter);
+}
+.fg-dialog-backdrop[data-ending-style] {
+  animation: var(--motion-exit);
+}
+.fg-dialog-popup {
+  position: fixed;
+  top: 12vh;
+  left: 50%;
+  z-index: 41;
+  display: grid;
+  gap: var(--space-4);
+  width: calc(100% - 2 * var(--space-4));
+  max-height: 80vh;
+  overflow-y: auto;
+  transform: translateX(-50%);
+}
+.fg-dialog-popup .fg-dialog-foot {
+  margin-top: var(--space-2);
+}
+.fg-dialog-header {
+  display: grid;
+  gap: var(--space-1);
+  padding-right: var(--space-6);
+}
+.fg-dialog-header .fg-dialog-desc {
+  margin: 0;
+}
+.fg-dialog-x {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-4);
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.fg-dialog-x:hover {
+  background: var(--fill-2);
+  color: var(--ink);
+}
+.fg-dialog-x:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: var(--focus-offset);
+}
+
+/* CopyBlock: Trame's code block. A sunken well, a quiet head, the copy button a ghost key. */
+.fg-copy {
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--fill-1);
+  box-shadow: var(--sink);
+}
+.fg-copy-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 36px;
+  padding: 0 5px 0 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-3);
+  font: 12px var(--mono);
+}
+.fg-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-2);
+  font: 500 12px/1 var(--ui);
+  cursor: pointer;
+  transition:
+    background-color var(--t1),
+    color var(--t1),
+    box-shadow var(--t1),
+    border-color var(--t1);
+}
+.fg-copy-btn:hover {
+  border-color: var(--line-2);
+  background: var(--surface);
+  box-shadow: var(--key);
+  color: var(--ink);
+}
+.fg-copy-btn:active {
+  box-shadow: var(--elev-press);
+  transform: translateY(1px);
+}
+.fg-copy-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.fg-copy-pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+}
+.fg-copy-text {
+  display: block;
+  color: var(--ink);
+  font: 12px/1.65 var(--mono);
+  white-space: pre;
+}
+.fg-copy-prefix {
+  color: var(--ink-3);
+  user-select: none;
+}
+
+/* Tabs */
+.fg-tablist {
+  display: flex;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+.fg-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 10px;
+  margin-bottom: -1px;
+  background: transparent;
+  color: var(--ink-muted);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  font: 500 13px/20px var(--font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color var(--motion-fast),
+    border-color var(--motion-slow) var(--motion-ease);
+}
+.fg-tab:hover {
+  color: var(--ink);
+}
+.fg-tab[aria-selected="true"] {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+}
+.fg-tabpanel {
+  padding-top: var(--space-6);
+}
+
+/* Menu */
+.fg-menu {
+  position: relative;
+  min-width: 0;
+}
+.fg-menu-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 36px;
+  padding: var(--space-1) var(--space-2);
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid transparent;
+  border-radius: var(--radius-2);
+  font: 500 14px/20px var(--font-sans);
+  text-align: start;
+  cursor: pointer;
+  transition:
+    background-color 0.12s,
+    border-color 0.12s;
+}
+.fg-menu-trigger:hover,
+.fg-menu-trigger[aria-expanded="true"] {
+  background: var(--surface);
+  box-shadow: var(--shadow-key-flat);
+}
+.fg-menu-list {
+  min-width: max(200px, var(--anchor-width, 0px));
+  max-width: min(320px, 90vw);
+}
+/* The rows, headings and separators are the DropdownMenu's (fg-pop-*); these classes are hooks. */
+.fg-menu-text {
+  padding: var(--space-2) var(--space-3);
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+
+/* Empty state in the hatched field: the words sit on the background colour, as on a band. */
+.fg-empty-hatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  min-height: 240px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-3);
+  background: var(--surface);
+  background-image: repeating-linear-gradient(-45deg, var(--line) 0 1px, transparent 1px 9px);
+  color: var(--ink-muted);
+  box-shadow: var(--shadow-slab);
+}
+.fg-empty-hatch > * {
+  margin: 0;
+  padding: 2px 8px;
+  background: var(--bg);
+}
+.fg-empty-hatch .fg-empty-title {
+  font: 500 14px/20px var(--font-sans);
+  color: var(--ink);
+}
+.fg-empty-hatch .fg-empty-action {
+  margin: 0;
+  padding: 0;
+}
+.fg-empty-hatch .fg-empty-text a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+.fg-empty-hatch .fg-empty-text a:hover {
+  color: var(--accent);
+  text-decoration-color: var(--accent);
+}
+.fg-empty-icon {
+  color: var(--ink-dim);
+}
+.fg-empty:not(.fg-empty-hatch) .fg-empty-icon {
+  margin: 0 auto var(--space-3);
+}
+.fg-empty-hatch .fg-empty-icon {
+  padding: 8px;
+  box-sizing: content-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fg-dialog {
+    animation: none;
+  }
+}

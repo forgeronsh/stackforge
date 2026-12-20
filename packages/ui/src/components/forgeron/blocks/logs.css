@@ -1,0 +1,284 @@
+/* Log explorer (from the Forgeron Cloud prototype): fields on the left with the count of each
+   value, a query bar where filters sit as chips, a histogram stacked by level where a click zooms
+   into a slice, and lines that open into their fields, each one a filter away. */
+
+.fg-logs {
+  display: grid;
+  grid-template-columns: 188px minmax(0, 1fr);
+  max-width: 980px;
+  height: 560px;
+  margin: 0 auto;
+}
+/* The levels: info is the quiet grey, the two others the states' colours. */
+.fg-logs [data-level="info"] {
+  --lv: var(--line-2);
+}
+.fg-logs [data-level="warn"] {
+  --lv: var(--warn);
+}
+.fg-logs [data-level="error"] {
+  --lv: var(--bad);
+}
+
+.fg-logs-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow: auto;
+  padding: 14px 12px;
+  border-right: 1px solid var(--line);
+  background: var(--fill-1);
+}
+.fg-logs-side section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.fg-logs-side b {
+  margin-bottom: 2px;
+  font: 500 10px/1 var(--px);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.fg-logs-val {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.fg-logs-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.fg-logs-q {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-3);
+}
+.fg-logs-q input {
+  flex: 1;
+  min-width: 140px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--ink);
+}
+.fg-logs-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 2px 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--surface);
+  box-shadow: var(--elev-key);
+  font: 12px/1 var(--mono);
+  color: var(--ink);
+  animation: var(--motion-enter);
+}
+.fg-logs-chip b {
+  font-weight: 500;
+}
+.fg-logs-chip button {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.fg-logs-chip button:hover {
+  background: var(--fill-2);
+  color: var(--ink);
+}
+
+.fg-logs-hist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 12px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.fg-logs-hist .fg-sp {
+  margin-left: auto;
+}
+.fg-logs-legend,
+.fg-logs-tip > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.fg-logs-legend > span,
+.fg-logs-tip > span[data-level] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.fg-logs-legend i,
+.fg-logs-tip i {
+  width: 8px;
+  height: 8px;
+  background: var(--lv);
+}
+.fg-logs-bars {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 2px;
+  height: 72px;
+  /* The floor of the chart, dotted like the rules of the kit. */
+  background: linear-gradient(90deg, var(--line-2) 50%, transparent 0) 0 100% / 4px 1px repeat-x;
+}
+.fg-logs-bars > button {
+  display: flex;
+  align-items: flex-end;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 1px;
+  background: transparent;
+  cursor: zoom-in;
+}
+.fg-logs-bars > button:hover,
+.fg-logs-bars > button:focus-visible {
+  background: var(--fill-1);
+  outline: none;
+}
+.fg-logs-bars > button[data-dim] {
+  opacity: 0.35;
+}
+.fg-logs-bars > button > span {
+  display: flex;
+  flex-direction: column-reverse;
+  width: 100%;
+  min-height: 1px;
+  overflow: hidden;
+  border-radius: 1px 1px 0 0;
+  transition: height var(--steps-fill);
+}
+.fg-logs-bars i {
+  display: block;
+  min-height: 1px;
+  background: var(--lv);
+}
+.fg-logs-tip {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 6px);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 150px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-float);
+  font-size: 12px;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+.fg-logs-tip > span[data-level] .fg-mono {
+  margin-left: auto;
+  color: var(--ink);
+}
+
+.fg-logs-rows {
+  flex: 1;
+  overflow: auto;
+}
+.fg-logs-row {
+  border-bottom: 1px solid var(--line);
+}
+.fg-logs-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  /* A warning or an error: a square of its colour at the edge of the line. */
+  box-shadow: inset 2px 0 0 var(--lv);
+}
+.fg-logs-row[data-level="info"] .fg-logs-line {
+  box-shadow: none;
+}
+.fg-logs-line:hover,
+.fg-logs-line[aria-expanded="true"] {
+  background: var(--fill-1);
+}
+.fg-logs-line .fg-grow {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-logs-lv {
+  width: 44px;
+  font: 500 10px/1 var(--px);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.fg-logs-row[data-level="warn"] .fg-logs-lv {
+  color: var(--warn);
+}
+.fg-logs-row[data-level="error"] .fg-logs-lv {
+  color: var(--bad);
+}
+.fg-logs-kv {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 4px 12px 10px 32px;
+  background: var(--fill-1);
+  animation: var(--motion-enter);
+}
+.fg-logs-kv > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+}
+.fg-logs-kv dt {
+  color: var(--ink-3);
+}
+.fg-logs-kv dd {
+  margin: 0;
+}
+.fg-logs-kv > div > button {
+  opacity: 0;
+}
+.fg-logs-kv > div:hover > button,
+.fg-logs-kv > div > button:focus-visible {
+  opacity: 1;
+}
+.fg-logs-none {
+  margin: 0;
+  padding: 24px;
+  text-align: center;
+}

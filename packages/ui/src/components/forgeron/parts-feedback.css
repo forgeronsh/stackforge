@@ -1,0 +1,405 @@
+/* Feedback primitives, ported from Trame (packages/trame/src/kit.css) with the cascade of its layers
+   resolved: tags and badges (.tag, .badge, .dot, .count), toasts (.toast, #toasts), the banner
+   (.banner), alerts (.alert) and the skeleton (.sk). Trame's variables come from trame-vars.css. */
+
+/* Hues: a tone sets the colour (--c) and its wash (--cw), as Trame's .c-* classes do. */
+.fg-c-gray {
+  --c: var(--ink-2);
+  --cw: var(--fill-2);
+}
+.fg-c-red {
+  --c: var(--bad);
+  --cw: var(--bad-wash);
+}
+.fg-c-amber {
+  --c: var(--warn);
+  --cw: var(--warn-wash);
+}
+.fg-c-green {
+  --c: var(--ok);
+  --cw: var(--ok-wash);
+}
+.fg-c-blue {
+  --c: var(--info);
+  --cw: var(--info-wash);
+}
+.fg-c-vio {
+  --c: var(--vio);
+  --cw: var(--vio-wash);
+}
+
+/* ───────── Badge, tag: a key in the tag's own hue (Trame .tag) ───────── */
+.fg-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 21px;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--c, var(--ink-3)) 30%, var(--surface));
+  border-radius: 4px;
+  background: var(--cw, var(--fill-2));
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--c, var(--ink-3)) 46%, var(--surface)),
+    inset 0 1px 0 var(--elev-hi);
+  color: var(--c, var(--ink-2));
+  font: 500 12px/1 var(--ui);
+  white-space: nowrap;
+  text-decoration: none;
+}
+.fg-badge-ink {
+  border-color: var(--ink);
+  background: var(--ink);
+  box-shadow: var(--elev-key-ink);
+  color: var(--inv);
+}
+.fg-badge .fg-icon,
+.fg-badge-outline .fg-icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+.fg-badge > button {
+  display: flex;
+  margin-right: -2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+  transition: opacity var(--t1);
+}
+.fg-badge > button:hover {
+  opacity: 1;
+}
+.fg-badge > button:focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: 1px;
+  opacity: 1;
+}
+
+/* A badge that is a link or a button is pressed like a key: it goes down a pixel onto its edge. */
+a.fg-badge,
+a.fg-badge-outline,
+button.fg-badge,
+button.fg-badge-outline {
+  cursor: pointer;
+  transition:
+    transform var(--t1) var(--ease),
+    box-shadow var(--t1);
+}
+a.fg-badge:active,
+button.fg-badge:active {
+  transform: translateY(1px);
+  box-shadow: var(--elev-press);
+}
+a.fg-badge-outline:hover,
+button.fg-badge-outline:hover {
+  border-color: var(--ink-3);
+  color: var(--ink);
+}
+a.fg-badge-outline:active,
+button.fg-badge-outline:active {
+  transform: translateY(1px);
+  box-shadow: none;
+}
+
+/* ───────── Chosen values in a field (Combobox chips, TagInput tags): Trame's tags in a .tokens
+   field, the same tinted key with its edge and light, popping in when added. Nested radius: a tag
+   sits 4px inside the field (3px of padding, 1px of border), so its corners follow the field's (--combo-r),
+   inner = outer - inset, never below 2px. */
+.fg-combo-chips {
+  --nest-r: var(--combo-r, var(--r2));
+  --nest-pad: 4px;
+  --r-in: max(var(--r-min), calc(var(--nest-r) - var(--nest-pad)));
+  gap: 4px;
+  padding: 3px;
+}
+.fg-combo-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 21px;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--c, var(--ink-3)) 30%, var(--surface));
+  border-radius: var(--r-in);
+  background: var(--cw, var(--fill-2));
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--c, var(--ink-3)) 46%, var(--surface)),
+    inset 0 1px 0 var(--elev-hi);
+  color: var(--c, var(--ink-2));
+  font: 500 12px/1 var(--ui);
+  white-space: nowrap;
+  animation: var(--motion-enter);
+}
+.fg-combo-chip[data-highlighted],
+.fg-combo-chip:focus-within {
+  border-color: color-mix(in srgb, var(--c, var(--ink-3)) 70%, var(--surface));
+}
+.fg-combo-chip .fg-combo-chip-x {
+  display: flex;
+  width: auto;
+  height: auto;
+  margin-right: -2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+  transition: opacity var(--t1);
+}
+.fg-combo-chip .fg-combo-chip-x:hover,
+.fg-combo-chip .fg-combo-chip-x:focus-visible {
+  border: 0;
+  color: inherit;
+  opacity: 1;
+}
+.fg-combo-chip .fg-combo-chip-x .fg-icon {
+  width: 12px;
+  height: 12px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fg-combo-chip {
+    animation: none;
+  }
+}
+
+/* ───────── Badge, outline: the bordered badge on the surface (Trame .badge) ───────── */
+.fg-badge-outline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--surface);
+  box-shadow: var(--elev-key);
+  color: var(--ink-2);
+  font: 400 12px/1 var(--ui);
+  white-space: nowrap;
+  text-decoration: none;
+}
+.fg-badge-mono {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+/* The dot (Trame .dot): a 6px square in the tone's colour. */
+.fg-badge > .fg-led,
+.fg-badge-outline > .fg-led {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  background: var(--c, var(--ink-3));
+}
+.fg-badge-ink > .fg-led {
+  background: currentColor;
+}
+
+/* ───────── Count (Trame .count) ───────── */
+.fg-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 17px;
+  padding: 0 4px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r1);
+  background: var(--fill-2);
+  box-shadow: var(--elev-key);
+  color: var(--ink-2);
+  font: 500 10.5px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.fg-count-ink {
+  border-color: var(--ink-rim);
+  background: var(--ink-face);
+  box-shadow: var(--elev-key-ink);
+  color: var(--inv);
+}
+
+/* ───────── Toast: a floating slab (Trame .toast) ───────── */
+.fg-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 320px;
+  max-width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-float);
+  color: var(--ink);
+  font: 400 13px/1.45 var(--ui);
+}
+.fg-toast > .fg-icon,
+.fg-banner > .fg-icon,
+.fg-alert > .fg-icon {
+  box-sizing: content-box;
+  padding: 1px;
+}
+.fg-toast > .fg-icon,
+.fg-toast > .fg-pxl {
+  flex: none;
+  margin-top: 3px;
+}
+.fg-toast-ok > .fg-icon {
+  color: var(--ok);
+}
+.fg-toast-bad > .fg-icon {
+  color: var(--bad);
+}
+.fg-toast-content {
+  flex: 1;
+  min-width: 0;
+}
+.fg-toast-title,
+.fg-toast-word {
+  display: block;
+  margin: 0;
+  font: inherit;
+}
+.fg-toast-title {
+  font-weight: 600;
+}
+.fg-toast-text {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.fg-toast-text:empty {
+  display: none;
+}
+/* The short toast, in ink: a word that confirms the action (Trame .toast--ink). */
+.fg-toast-ink {
+  align-items: center;
+  width: auto;
+  background: var(--ink-face);
+  box-shadow:
+    0 1px 0 1px var(--ink-edge),
+    0 16px 28px -16px var(--elev-drop),
+    inset 0 1px 0 var(--hi-ink);
+  color: var(--inv);
+}
+.fg-toast-ink > .fg-icon {
+  margin-top: 0;
+  color: inherit;
+}
+
+/* The live stack, bottom right (Trame #toasts). */
+.fg-toasts {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  outline: none;
+}
+.fg-toasts-inline {
+  position: static;
+  flex-flow: row wrap;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: none;
+}
+.fg-toasts .fg-toast {
+  margin-bottom: 2px;
+  animation: var(--motion-enter);
+}
+.fg-toasts .fg-toast[data-ending-style] {
+  animation: var(--motion-exit);
+}
+
+/* ───────── Banner: a slab that stays while the situation lasts (Trame .banner) ───────── */
+.fg-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-slab);
+  color: var(--ink);
+  font: 400 13px/1.45 var(--ui);
+}
+.fg-banner > .fg-icon {
+  flex: none;
+}
+.fg-banner-text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ───────── Alert: a tinted slab in its hue (Trame .alert) ───────── */
+.fg-alert {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--c) 32%, var(--surface));
+  border-radius: var(--r3);
+  background: var(--cw);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--c) 48%, var(--surface)),
+    0 3px 6px -3px var(--elev-ambient),
+    inset 0 1px 0 var(--elev-hi);
+  color: var(--c);
+  font: 400 13px/1.45 var(--ui);
+}
+.fg-alert > .fg-icon {
+  flex: none;
+  margin-top: 2px;
+}
+.fg-alert-body {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+}
+.fg-alert-title {
+  font-weight: 600;
+}
+
+/* ───────── Skeleton: the dither shimmer (Trame .sk) ─────────
+   skeleton-shimmer.ts renders the wave into looping 256px tiles and sets the current one as --skimg;
+   each skeleton gets its offset in its group (--sx, --sy) so all of them show the same wave. */
+.fg-skeleton {
+  position: relative;
+  display: block;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 2px;
+  background-color: var(--fill-2);
+}
+.fg-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--ink-3);
+  opacity: 0.6;
+  pointer-events: none;
+  image-rendering: pixelated;
+  mask: var(--skimg, linear-gradient(transparent, transparent)) var(--sx, 0px) var(--sy, 0px) /
+    256px 256px repeat;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fg-skeleton::after {
+    display: none;
+  }
+}
+.fg-skeleton-text {
+  display: grid;
+  gap: 6px;
+}
+.fg-skeleton-group {
+  display: grid;
+  gap: 12px;
+}

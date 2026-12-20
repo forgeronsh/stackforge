@@ -1,0 +1,757 @@
+/* Form fields, ported from Trame (packages/trame/src/kit.css) rule for rule, with Trame's own
+   variables (trame-vars.css). Each block names the Trame rules it carries; where Trame overrides a
+   rule in a later layer (relief, v3, v5), the rule here is the final one.
+   Trame class -> ours: .field -> .fg-field, .label -> .fg-field-label, .hint -> .fg-field-hint,
+   .err -> .fg-field-error, .input -> .fg-input, select.input -> .fg-select, .select -> .fg-selm-trigger,
+   .pbtn -> .fg-selm-chip, .check/.radio/.switch -> .fg-check/.fg-radio/.fg-switch (and the Base UI
+   roots .fg-checkbox, .fg-radio-item, .fg-sw), .seg -> .fg-seg, .cal -> .fg-cal / .fg-datepop. */
+
+/* ───────── raised fields ─────────
+   Ely's rule: pieces stand out of the page, they do not sink into it. A field is a low key: the
+   surface face, a 1px edge under its border and a line of light inside its top (the key of
+   elevation.css). Focused, the border goes to ink and a washed ring wraps it, the edge stays; in
+   error the ring is washed red. Only what is held down sinks (--elev-press).
+   Pieces nested in a frame take the frame's radius minus the gap between them (--r-in). */
+:root:root,
+.t-light,
+.t-dark {
+  --field-raise: var(--elev-field);
+  --field-focus: var(--elev-field-focus);
+  --field-error: var(--elev-field), 0 0 0 3px var(--bad-wash);
+}
+
+/* ───────── field: .field .label .hint .err ───────── */
+.fg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.fg-field-label {
+  color: var(--ink);
+  font: 500 12.5px/1.45 var(--ui);
+}
+.fg-field-label small {
+  margin-left: 4px;
+  color: var(--ink-3);
+  font-weight: 400;
+  font-size: 12px;
+}
+.fg-field-hint {
+  margin: 0;
+  color: var(--ink-3);
+  font: 400 12px/1.45 var(--ui);
+}
+.fg-field-error {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin: 0;
+  color: var(--bad);
+  font: 400 12px/1.45 var(--ui);
+}
+.fg-field-error > [data-slot="icon"] {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+/* ───────── input: .input, textarea.input, .input.mono ───────── */
+.fg-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 30px;
+  margin: 0;
+  padding: 0 9px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--surface);
+  box-shadow: var(--field-raise);
+  color: var(--ink);
+  font: 400 13px/1.45 var(--ui);
+  outline: 0;
+  transition:
+    border-color var(--t1),
+    box-shadow var(--t1),
+    background-color var(--t1);
+}
+.fg-input::placeholder {
+  color: var(--ink-3);
+}
+.fg-input:hover {
+  border-color: var(--ink-3);
+}
+.fg-input:focus,
+.fg-input:focus-visible {
+  border-color: var(--ink);
+  background: var(--surface);
+  box-shadow: var(--field-focus);
+  outline: 0;
+}
+.fg-input[aria-invalid="true"] {
+  border-color: var(--bad);
+  box-shadow: var(--field-error);
+}
+.fg-input:disabled {
+  border-color: var(--line);
+  background: var(--fill-1);
+  box-shadow: none;
+  color: var(--ink-3);
+}
+.fg-input-mono {
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+.fg-textarea {
+  height: auto;
+  min-height: 72px;
+  padding: 7px 9px;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+/* ───────── native select: select.input ───────── */
+.fg-select {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 280px;
+  height: 30px;
+  margin: 0;
+  padding: 0 4px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--surface);
+  box-shadow: var(--field-raise);
+  color: var(--ink);
+  font: 400 13px/1.45 var(--ui);
+  outline: 0;
+  appearance: auto;
+  transition:
+    border-color var(--t1),
+    box-shadow var(--t1),
+    background-color var(--t1);
+}
+.fg-select:hover {
+  border-color: var(--ink-3);
+}
+.fg-select:focus,
+.fg-select:focus-visible {
+  border-color: var(--ink);
+  background: var(--surface);
+  box-shadow: var(--field-focus);
+  outline: 0;
+}
+.fg-select:disabled {
+  border-color: var(--line);
+  background: var(--fill-1);
+  box-shadow: none;
+  color: var(--ink-3);
+}
+
+/* ───────── select trigger: .select, a key ───────── */
+.fg-selm {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fg-selm-trigger {
+  display: inline-flex;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 30px;
+  margin: 0;
+  padding: 0 8px 0 9px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--surface);
+  box-shadow: var(--key);
+  color: var(--ink);
+  font: 400 13px/1.45 var(--ui);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--t1),
+    transform var(--steps-press),
+    box-shadow var(--steps-press);
+}
+.fg-selm-trigger:hover,
+.fg-selm-trigger[data-popup-open] {
+  background: var(--fill-1);
+}
+.fg-selm-trigger:active {
+  transform: translateY(1px);
+  box-shadow: var(--elev-press);
+}
+.fg-selm-trigger:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.fg-selm-trigger[data-disabled],
+.fg-selm-trigger:disabled {
+  color: var(--ink-3);
+  cursor: default;
+  opacity: 0.45;
+}
+.fg-selm-trigger[data-disabled]:active,
+.fg-selm-trigger:disabled:active {
+  transform: none;
+  box-shadow: var(--key);
+}
+.fg-selm-trigger > [data-slot="icon"] {
+  color: var(--ink-2);
+}
+.fg-selm-value {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.fg-selm-value[data-placeholder],
+.fg-selm-empty {
+  color: var(--ink-3);
+}
+/* the last icon, the caret, is pushed to the end and reads faint */
+.fg-selm-trigger > .fg-selm-caret,
+.fg-selm-trigger > [data-slot="icon"]:last-child:not(:first-child) {
+  display: inline-grid;
+  margin-left: auto;
+  color: var(--ink-3);
+}
+/* a form field takes the width of its column (.select--block) */
+.fg-selm-block {
+  display: flex;
+  width: 100%;
+}
+/* next to small buttons (24 px) */
+.fg-selm-sm {
+  height: 24px;
+  padding: 0 6px 0 8px;
+  font-size: 12px;
+  border-radius: 4px;
+}
+/* a value on a record (.pbtn): flat at rest, a key on hover */
+.fg-selm-chip {
+  gap: 7px;
+  height: 26px;
+  padding: 0 7px;
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+  transition:
+    background-color var(--t1),
+    border-color var(--t1),
+    box-shadow var(--t1),
+    transform var(--t1) var(--ease);
+}
+.fg-selm-chip:hover,
+.fg-selm-chip[data-popup-open],
+.fg-selm-chip[aria-expanded="true"] {
+  border-color: var(--line-2);
+  background: var(--surface);
+  box-shadow: var(--key);
+}
+.fg-selm-chip:active {
+  transform: translateY(1px);
+  box-shadow: var(--elev-press);
+}
+.fg-selm-chip.fg-selm-empty {
+  color: var(--ink-3);
+}
+.fg-selm-chip .fg-selm-value {
+  flex: none;
+}
+
+/* ───────── checkbox, radio, switch: .check .radio .switch ─────────
+   Native: <label class="fg-check"><input><span></span>text</label>, the span is the box.
+   Base UI: the root button is the box (.fg-checkbox, .fg-radio-item, .fg-sw). */
+.fg-check,
+.fg-radio,
+.fg-switch {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font: 400 13px/1.45 var(--ui);
+  cursor: pointer;
+}
+.fg-check > input,
+.fg-radio > input,
+.fg-switch > input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+}
+.fg-check:has(> input:disabled),
+.fg-radio:has(> input:disabled),
+.fg-switch:has(> input:disabled) {
+  color: var(--ink-3);
+  cursor: default;
+}
+
+/* the box */
+.fg-check > input + span,
+.fg-radio > input + span,
+.fg-checkbox,
+.fg-radio-item {
+  display: inline-block;
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line-2);
+  border-radius: 3px;
+  background: var(--surface);
+  box-shadow: var(--field-raise);
+  transition:
+    background-color var(--steps-fill),
+    border-color var(--steps-fill),
+    box-shadow var(--steps-fill);
+}
+.fg-checkbox,
+.fg-radio-item {
+  cursor: pointer;
+}
+.fg-check:hover > input + span,
+.fg-radio:hover > input + span,
+.fg-checkbox:hover,
+.fg-radio-item:hover {
+  border-color: var(--ink-3);
+}
+
+/* checked: a full box, a tick of four pixels */
+.fg-check > input:checked + span,
+.fg-check > input:indeterminate + span,
+.fg-check.mixed > input + span,
+.fg-checkbox[data-checked],
+.fg-checkbox[data-indeterminate] {
+  border-color: var(--ink);
+  background: var(--ink);
+  box-shadow: 0 1px 0 var(--edge-ink);
+}
+@keyframes fg-tick {
+  from {
+    clip-path: inset(-6px 100% -6px 0);
+  }
+  to {
+    clip-path: inset(-6px -8px -6px 0);
+  }
+}
+.fg-check > input:checked + span::after,
+.fg-checkbox[data-checked]::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 5px;
+  width: 2px;
+  height: 2px;
+  background: var(--inv);
+  box-shadow:
+    2px 2px var(--inv),
+    4px 0 var(--inv),
+    6px -2px var(--inv);
+  animation: fg-tick var(--steps-draw) both;
+}
+.fg-check > input:indeterminate + span::after,
+.fg-check.mixed > input + span::after,
+.fg-checkbox[data-indeterminate]::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 5px;
+  width: 6px;
+  height: 2px;
+  background: var(--inv);
+  box-shadow: none;
+  animation: none;
+}
+.fg-checkbox-indicator {
+  display: none;
+}
+.fg-checkbox[data-invalid] {
+  border-color: var(--bad);
+}
+
+/* radio: a square socket, a square pin */
+.fg-radio > input + span,
+.fg-radio-item {
+  border-radius: 4px;
+}
+.fg-radio > input:checked + span,
+.fg-radio-item[data-checked] {
+  border-color: var(--ink);
+  box-shadow: 0 1px 0 var(--edge);
+}
+@keyframes fg-pin-in {
+  from {
+    inset: 6px;
+  }
+}
+.fg-radio > input:checked + span::after,
+.fg-radio-item-dot {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 1px;
+  background: var(--ink);
+  animation: fg-pin-in var(--steps-draw) both;
+}
+
+/* switch: a square track, dithered when off; its key slides and the track fills with ink */
+.fg-switch > input + span,
+.fg-sw {
+  display: inline-block;
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: 28px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  background-color: var(--fill-2);
+  background-image: conic-gradient(
+    var(--line-2) 25%,
+    transparent 0 50%,
+    var(--line-2) 0 75%,
+    transparent 0
+  );
+  background-size: 2px 2px;
+  cursor: pointer;
+  transition:
+    background-color var(--steps-fill),
+    border-color var(--steps-fill);
+}
+.fg-switch > input + span::after,
+.fg-sw-thumb {
+  content: "";
+  display: block;
+  position: absolute;
+  left: 1px;
+  top: 1px;
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    0 1px 0 1px var(--edge);
+  transition:
+    transform var(--steps-travel),
+    background-color var(--steps-fill);
+}
+.fg-switch > input:checked + span,
+.fg-sw[data-checked] {
+  border-color: var(--ink);
+  background-color: var(--ink);
+  background-image: none;
+}
+.fg-switch > input:checked + span::after,
+.fg-sw[data-checked] .fg-sw-thumb {
+  transform: translateX(12px);
+  background: var(--inv);
+  box-shadow: 0 1px 0 var(--edge-ink);
+}
+/* the small one keeps the proportions: a 22 by 12 track, an 8 px key */
+.fg-sw-sm {
+  width: 22px;
+  height: 12px;
+}
+.fg-sw-sm .fg-sw-thumb {
+  width: 8px;
+  height: 8px;
+}
+.fg-sw-sm[data-checked] .fg-sw-thumb {
+  transform: translateX(10px);
+}
+
+/* focus and disabled, for all three */
+.fg-check > input:focus-visible + span,
+.fg-radio > input:focus-visible + span,
+.fg-switch > input:focus-visible + span,
+.fg-checkbox:focus-visible,
+.fg-radio-item:focus-visible,
+.fg-sw:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.fg-check > input:disabled + span,
+.fg-radio > input:disabled + span,
+.fg-switch > input:disabled + span,
+.fg-checkbox[data-disabled],
+.fg-radio-item[data-disabled],
+.fg-sw[data-disabled] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* a group of radios: the question, then the choices */
+.fg-radios {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.fg-radios legend {
+  margin-bottom: 8px;
+  padding: 0;
+}
+.fg-radios-list,
+.fg-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fg-radios-row .fg-radios-list {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+.fg-radio:has(.fg-radio-hint) {
+  align-items: flex-start;
+}
+.fg-radio:has(.fg-radio-hint) > input + span {
+  margin-top: 3px;
+}
+.fg-radio-text {
+  display: flex;
+  flex-direction: column;
+}
+.fg-radio-hint {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* ───────── segmented: Trame's button group ─────────
+   Every segment is a key, joined to its neighbours (.btn-group); the chosen one is held down: one
+   pixel lower, its edge gone, the shade on top (--elev-press), its face a step below the others.
+   Pressing a key feels like pushing it below the row. */
+.fg-seg {
+  display: inline-flex;
+  position: relative;
+  isolation: isolate;
+}
+.fg-seg-block {
+  display: flex;
+}
+.fg-seg-item {
+  display: inline-flex;
+  position: relative;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  margin: 0 0 0 -1px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 0;
+  background: var(--surface);
+  box-shadow: var(--elev-key);
+  color: var(--ink-2);
+  font: 500 12.5px/1 var(--ui);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--steps-fill),
+    background-color var(--steps-fill),
+    box-shadow var(--steps-press),
+    transform var(--steps-press);
+}
+.fg-seg-item:first-child {
+  margin-left: 0;
+  border-radius: var(--r2) 0 0 var(--r2);
+}
+.fg-seg-item:last-child {
+  border-radius: 0 var(--r2) var(--r2) 0;
+}
+.fg-seg-item:only-child {
+  border-radius: var(--r2);
+}
+.fg-seg-icons .fg-seg-item {
+  width: 28px;
+  padding: 0;
+}
+.fg-seg-block .fg-seg-item {
+  flex: 1;
+}
+.fg-seg-item:hover:not([data-pressed]) {
+  z-index: 1;
+  background: var(--fill-1);
+  color: var(--ink);
+}
+.fg-seg-item:active:not([data-pressed]) {
+  transform: translateY(1px);
+  box-shadow: var(--elev-press);
+}
+.fg-seg-item[data-pressed] {
+  z-index: 0;
+  background: var(--fill-2);
+  box-shadow: var(--elev-press);
+  color: var(--ink);
+  transform: translateY(1px);
+}
+.fg-seg-item:focus-visible {
+  z-index: 2;
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.fg-seg-item[data-disabled] {
+  opacity: 0.45;
+  cursor: default;
+}
+/* the small one, next to small buttons */
+.fg-seg-sm .fg-seg-item {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.fg-seg-sm.fg-seg-icons .fg-seg-item {
+  width: 24px;
+  padding: 0;
+}
+
+/* ───────── calendar: .cal .cal-h .cal-g ───────── */
+.fg-cal {
+  width: 212px;
+  color: var(--ink);
+  font: 400 13px/1.45 var(--ui);
+}
+.fg-cal-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 0 6px 6px;
+}
+.fg-cal-title {
+  flex: 1;
+  font-weight: 600;
+}
+.fg-cal-grid {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 1px;
+  table-layout: fixed;
+  margin: -1px;
+  width: calc(100% + 2px);
+}
+.fg-cal-grid th {
+  height: 20px;
+  padding: 0;
+  color: var(--ink-3);
+  font: 500 10px/1 var(--px);
+  text-align: center;
+}
+.fg-cal-grid td {
+  padding: 0;
+}
+.fg-cal-day {
+  display: block;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--ink);
+  font: 400 13px/1 var(--ui);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  /* the chosen day fills in a few steps, like a key going down */
+  transition:
+    background-color var(--steps-fill),
+    color var(--steps-fill),
+    box-shadow var(--steps-fill),
+    border-color var(--steps-fill);
+}
+/* a month that turns plays its days in, row by row, in steps */
+.fg-cal-grid tbody[data-turned] td {
+  animation: fg-cal-turn var(--steps-fill) both;
+  animation-delay: calc(var(--i, 0) * 5ms);
+}
+@keyframes fg-cal-turn {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fg-cal-grid tbody[data-turned] td {
+    animation: none;
+  }
+}
+.fg-cal-day:hover:not(.fg-cal-on):not(:disabled) {
+  background: var(--surface);
+  box-shadow: var(--key-flat);
+  color: var(--ink);
+}
+.fg-cal-day:active:not(.fg-cal-on):not(:disabled) {
+  background: var(--fill-2);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.fg-cal-out {
+  color: var(--ink-3);
+}
+.fg-cal-today {
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.fg-cal-on,
+.fg-cal-on:hover {
+  border-color: var(--ink-rim);
+  background: var(--ink-face);
+  box-shadow: var(--key-ink);
+  color: var(--inv);
+}
+.fg-cal-day:disabled {
+  color: var(--ink-3);
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ───────── date picker: the trigger is a .select, the panel a .pop .cal ───────── */
+.fg-datepop,
+.fg-pop.fg-popover.fg-datepop {
+  box-sizing: border-box;
+  width: 228px;
+  min-width: 0;
+  max-width: none;
+  padding: 4px;
+  border-radius: var(--r3);
+  --r-in: max(var(--r-min, 2px), calc(var(--r3) - 4px));
+  background: var(--surface);
+  box-shadow: var(--pop);
+}
+.fg-datepop .fg-cal {
+  width: auto;
+  padding: 4px 0 0;
+}
+/* nested radii: the days sit 4px inside the panel's 8px corners */
+.fg-datepop .fg-cal-day {
+  border-radius: var(--r-in);
+}
+.fg-datepop .fg-cal-head {
+  padding: 0 0 6px 8px;
+}
+/* the shortcuts sit under the month, as a menu: label, rows, separator, clear */
+.fg-datepop .fg-pop-list {
+  margin: 6px -4px -4px;
+  padding: 4px;
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}

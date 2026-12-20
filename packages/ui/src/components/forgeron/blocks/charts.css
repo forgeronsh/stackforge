@@ -1,0 +1,451 @@
+/* Charts: an area over time, stacked columns, a ranked list of bars, a year of activity. Series are
+   told apart by ink, dither and outline rather than by colour, readable in print and for colour
+   blindness; colour is kept for the four states (a rise, a fall). Points are squares, the crosshair
+   a dotted line, the tooltip a floating card. A chart that waits shows a pixel loader. */
+
+.fg-charts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 960px;
+  width: 100%;
+  margin: 0 auto;
+  text-align: left;
+  font: 13px/1.45 var(--ui);
+  color: var(--ink);
+}
+.fg-plotcard {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.fg-chart-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.fg-chart-head > .fg-sp {
+  margin-left: auto;
+}
+.fg-chart-big {
+  font: 600 24px/1.1 var(--ui);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The plot: an SVG drawn at its real size (so a dither cell is two real pixels), a scale on the
+   left, the periods under it. */
+.fg-plot {
+  position: relative;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 0 8px;
+}
+.fg-plot-y {
+  position: relative;
+  font: 10.5px var(--mono);
+  color: var(--ink-3);
+  text-align: right;
+}
+.fg-plot-y > span {
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+}
+.fg-plot-area {
+  position: relative;
+  min-width: 0;
+  touch-action: none;
+}
+.fg-plot-area > svg {
+  display: block;
+  overflow: visible;
+}
+.fg-plot-x {
+  grid-column: 2;
+  display: flex;
+  justify-content: space-between;
+  padding-top: 6px;
+  font: 10.5px var(--mono);
+  color: var(--ink-3);
+}
+.fg-plot-grid {
+  stroke: var(--line-2);
+  stroke-dasharray: 2 2;
+  shape-rendering: crispEdges;
+}
+.fg-plot-base {
+  stroke: var(--line-2);
+  shape-rendering: crispEdges;
+}
+.fg-plot-line {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.fg-plot-line-b {
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 3;
+}
+.fg-plot-cross {
+  stroke: var(--ink-3);
+  stroke-dasharray: 2 2;
+  shape-rendering: crispEdges;
+}
+/* A point: a square with an edge, never a dot. */
+.fg-plot-pt {
+  fill: var(--ink);
+  stroke: var(--surface);
+  stroke-width: 1.5;
+  shape-rendering: crispEdges;
+}
+.fg-plot-pt-b {
+  fill: var(--surface);
+  stroke: var(--ink-3);
+  stroke-width: 1.5;
+  shape-rendering: crispEdges;
+}
+/* The wait: the plot is washed and a pixel loader sits in its middle. */
+.fg-plot-wait {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  backdrop-filter: blur(1px);
+  animation: fg-plot-in var(--t1, 120ms) var(--ease) both;
+}
+@keyframes fg-plot-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The tooltip: a floating card that follows the crosshair, flipped past the middle. */
+.fg-tip {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  min-width: 150px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--surface);
+  box-shadow: var(--elev-float);
+  pointer-events: none;
+  font-size: 12px;
+  white-space: nowrap;
+  animation: fg-plot-in var(--t1, 120ms) var(--ease) both;
+}
+.fg-tip-h {
+  margin-bottom: 6px;
+  font: 500 10px/1 var(--px);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.fg-tip-r {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 20px;
+}
+.fg-tip-r > b {
+  margin-left: auto;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.fg-tip-r.fg-tip-sum {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+/* The key of a series: a small square, ink, dithered, hatched or outlined. */
+.fg-key {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  background: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.fg-key-b {
+  background: conic-gradient(var(--ink-2) 25%, transparent 0 50%, var(--ink-2) 0 75%, transparent 0)
+    0 0 / 2px 2px;
+  box-shadow: inset 0 0 0 1px var(--ink-2);
+}
+.fg-key-c {
+  background: repeating-linear-gradient(135deg, var(--ink-2) 0 1px, transparent 0 3px);
+  box-shadow: inset 0 0 0 1px var(--ink-2);
+}
+.fg-key-d {
+  background: var(--fill-2);
+  box-shadow: inset 0 0 0 1px var(--ink-3);
+}
+.fg-key-line {
+  width: 14px;
+  height: 2px;
+  background: var(--ink);
+  box-shadow: none;
+}
+.fg-key-dash {
+  width: 14px;
+  height: 2px;
+  background: linear-gradient(90deg, var(--ink-3) 50%, transparent 0) 0 0 / 4px 2px;
+  box-shadow: none;
+}
+
+/* A static legend: a key, then its name. */
+.fg-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.fg-keys > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The legend of the stacked columns: each key is a toggle that hides its series. */
+.fg-legend-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fg-legend-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--surface);
+  box-shadow: var(--elev-key);
+  font: 12px var(--ui);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.fg-legend-key:hover {
+  color: var(--ink);
+}
+.fg-legend-key:active {
+  box-shadow: var(--elev-press);
+  transform: translateY(1px);
+}
+.fg-legend-key[aria-pressed="false"] {
+  color: var(--ink-3);
+  box-shadow: var(--elev-flat, none);
+}
+.fg-legend-key[aria-pressed="false"] .fg-key {
+  opacity: 0.25;
+}
+.fg-legend-key:focus-visible {
+  outline: none;
+  box-shadow:
+    var(--elev-key),
+    0 0 0 3px var(--ring);
+}
+
+/* Stacked columns: one column per period, its segments bottom up, the hovered column in front. */
+.fg-cols {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 100%;
+}
+.fg-cols > div {
+  flex: 1;
+  display: flex;
+  flex-direction: column-reverse;
+  height: 100%;
+  min-width: 0;
+  cursor: crosshair;
+}
+.fg-cols > div > i {
+  display: block;
+  flex: none;
+  transition: height 0.45s var(--ease);
+}
+.fg-cols > div > i + i {
+  margin-bottom: 1px;
+}
+.fg-cols[data-hover] > div:not([data-on]) {
+  opacity: 0.4;
+}
+.fg-seg-a {
+  background: var(--ink);
+}
+.fg-seg-b {
+  background: conic-gradient(var(--ink-2) 25%, transparent 0 50%, var(--ink-2) 0 75%, transparent 0)
+    0 0 / 2px 2px;
+  box-shadow: inset 0 0 0 1px var(--ink-2);
+}
+.fg-seg-c {
+  background: repeating-linear-gradient(135deg, var(--ink-2) 0 1px, transparent 0 3px);
+  box-shadow: inset 0 0 0 1px var(--ink-2);
+}
+.fg-seg-d {
+  background: var(--fill-2);
+  box-shadow: inset 0 0 0 1px var(--ink-3);
+}
+
+/* A ranked list: each row a bar behind its label, the value on the right. */
+.fg-barlist {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fg-barlist li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--r1);
+  font-size: 12.5px;
+}
+.fg-barlist li > .fg-bar {
+  position: absolute;
+  inset: 3px auto 3px 0;
+  border-radius: var(--r1);
+  background: var(--fill-1);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition:
+    width 0.45s var(--ease),
+    background-color var(--t1, 120ms) var(--ease);
+}
+.fg-barlist li:hover > .fg-bar {
+  background: var(--fill-2);
+}
+.fg-barlist li > :not(.fg-bar) {
+  position: relative;
+}
+.fg-barlist .fg-v {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.fg-barlist .fg-pct {
+  width: 44px;
+  text-align: right;
+  font: 11px var(--mono);
+  color: var(--ink-3);
+  opacity: 0;
+  transition: opacity var(--t1, 120ms) var(--ease);
+}
+.fg-barlist li:hover .fg-pct {
+  opacity: 1;
+}
+.fg-barlist-h {
+  display: flex;
+  padding: 0 8px 6px;
+  font: 500 10px/1 var(--px);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.fg-barlist-h > :last-child {
+  margin-left: auto;
+}
+
+/* A year of activity: one square per day, five levels from an empty socket to solid ink. */
+.fg-heat {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 4px 6px;
+  font: 10.5px var(--mono);
+  color: var(--ink-3);
+}
+.fg-heat-months {
+  grid-column: 2;
+  display: grid;
+  gap: 3px;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.fg-heat-days {
+  display: grid;
+  grid-template-rows: repeat(7, 1fr);
+  gap: 3px;
+  align-items: center;
+}
+.fg-heat-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, auto);
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 3px;
+}
+.fg-heat-grid > i {
+  aspect-ratio: 1;
+  border-radius: 1px;
+  background: var(--fill-1);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.fg-heat-grid > i[data-l="1"] {
+  background: conic-gradient(var(--ink-3) 25%, transparent 0) 0 0 / 2px 2px;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.fg-heat-grid > i[data-l="2"] {
+  background: conic-gradient(var(--ink-2) 25%, transparent 0 50%, var(--ink-2) 0 75%, transparent 0)
+    0 0 / 2px 2px;
+  box-shadow: inset 0 0 0 1px var(--ink-3);
+}
+.fg-heat-grid > i[data-l="3"] {
+  background: var(--ink-2);
+  box-shadow: inset 0 0 0 1px var(--ink-2);
+}
+.fg-heat-grid > i[data-l="4"] {
+  background: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.fg-heat-grid > i[data-off] {
+  visibility: hidden;
+}
+.fg-heat-grid > i:hover,
+.fg-heat-grid > i[data-on] {
+  outline: 1px solid var(--ink);
+  outline-offset: 1px;
+}
+.fg-heat-scale {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.fg-heat-scale > i {
+  width: 10px;
+  height: 10px;
+}
+.fg-heat-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.fg-heat-foot > .fg-sp {
+  margin-left: auto;
+  font: 10.5px var(--mono);
+  color: var(--ink-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fg-cols > div > i,
+  .fg-barlist li > .fg-bar {
+    transition: none;
+  }
+}

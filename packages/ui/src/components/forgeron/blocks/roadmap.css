@@ -1,0 +1,119 @@
+/* Roadmap (Trame's b-feuille): one row per project, a bar for its span whose dithered part is
+   what is left to do; --fg-z zooms the time scale (1 a half year, 2 a quarter). From kit.css (.road). */
+
+.fg-road {
+  --fg-z: 1;
+}
+.fg-road-b {
+  position: relative;
+}
+.fg-road-r {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  align-items: center;
+  height: 40px;
+  border-bottom: 1px solid var(--line);
+}
+.fg-road-r:nth-last-child(2) {
+  border-bottom: 0;
+}
+.fg-road-h {
+  height: 30px;
+  font-size: 12px;
+}
+.fg-road-l {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  min-width: 0;
+  padding: 0 12px 0 14px;
+  border-right: 1px solid var(--line);
+}
+.fg-road-l > [data-slot="icon"] {
+  color: var(--ink-3);
+}
+.fg-road-l > .fg-avatar {
+  margin-left: auto;
+}
+.fg-trunc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.fg-road-t {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  background: linear-gradient(90deg, var(--line) 1px, transparent 0) -1px 0 /
+    calc(100% * var(--fg-z) / 6) 100%;
+  transition: background-size 0.4s var(--ease, ease);
+}
+.fg-road-m {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  align-items: center;
+  width: calc(100% * var(--fg-z));
+  height: 100%;
+  color: var(--ink-3);
+  transition: width 0.4s var(--ease, ease);
+}
+.fg-road-m span {
+  padding-left: 8px;
+}
+.fg-road-bar {
+  position: absolute;
+  top: 10px;
+  height: 20px;
+  left: calc(var(--s) * 1% * var(--fg-z));
+  width: calc((var(--e) - var(--s)) * 1% * var(--fg-z));
+  border: 1px solid var(--ink);
+  border-radius: var(--r1);
+  box-shadow: var(--elev-key);
+  background:
+    linear-gradient(var(--ink), var(--ink)) 0 0 / var(--p) 100% no-repeat,
+    conic-gradient(var(--ink-3) 25%, transparent 0 50%, var(--ink-3) 0 75%, transparent 0) 0 0 / 2px
+      2px,
+    var(--surface);
+  transition:
+    left 0.4s var(--ease, ease),
+    width 0.4s var(--ease, ease);
+}
+.fg-road-bar > b {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 8px);
+  font: 500 11px/18px var(--mono);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.fg-road-bar.fg-ghost {
+  border-style: dashed;
+  border-color: var(--line-2);
+  background: none;
+  box-shadow: none;
+}
+.fg-road-now {
+  position: absolute;
+  top: 30px;
+  bottom: 0;
+  left: calc(240px + (100% - 240px) * 0.09 * var(--fg-z));
+  width: 1px;
+  background: linear-gradient(var(--ink) 50%, transparent 0) 0 0 / 1px 4px;
+  pointer-events: none;
+  transition: left 0.4s var(--ease, ease);
+}
+.fg-road-now > span {
+  position: absolute;
+  bottom: 3px;
+  left: 4px;
+  padding: 2px 3px;
+  /* 4px inside the frame's corner: inner = outer - gap */
+  border-radius: max(var(--r-min), calc(var(--r3) - 4px));
+  background: var(--surface);
+  font: 500 10px/1 var(--px);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
