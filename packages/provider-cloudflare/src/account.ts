@@ -357,6 +357,25 @@ export async function accountService(
             } as const);
       return page(installPage(shown, viewer, share, nonce), nonce);
     }
+    const chooseOf = /^\/m\/([a-z][a-z0-9-]{0,38}\.[a-z][a-z0-9-]{0,62})\/install$/.exec(path)?.[1];
+    if (chooseOf !== undefined && control !== undefined) {
+      // "Install on forgeron.sh": sign in if needed, then pick the Organization.
+      if (who === null || !who.emailVerified)
+        return page(welcomePage(nonce, safeReturn(`${path}${url.search}`)), nonce);
+      const share = url.searchParams.get("share");
+      const organizations = (await owned(who.id)).map((o) => ({ handle: o.handle, name: o.name }));
+      return page(
+        installPage(
+          await control.publicApp(chooseOf, share),
+          { kind: "member", organizations },
+          share,
+          nonce,
+          undefined,
+          "choose",
+        ),
+        nonce,
+      );
+    }
     if (path === "/") {
       if (who === null) return page(welcomePage(nonce, "/"), nonce);
       if (!who.emailVerified) return page(verifyEmailPage(who, nonce), nonce);
@@ -600,6 +619,7 @@ export async function accountService(
           share,
           nonce,
           "Choose one of your Organizations.",
+          "choose",
         ),
         nonce,
       );
@@ -612,7 +632,14 @@ export async function accountService(
     return installed.ok
       ? redirect(`/orgs/${org}/apps`, NO_STORE, 303)
       : page(
-          installPage(shown, { kind: "member", organizations }, share, nonce, installed.message),
+          installPage(
+            shown,
+            { kind: "member", organizations },
+            share,
+            nonce,
+            installed.message,
+            "choose",
+          ),
           nonce,
         );
   }

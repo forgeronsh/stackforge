@@ -98,6 +98,8 @@ export const installPage = (
   share: string | null,
   nonce: string,
   error?: string,
+  /** `view`: what the app is, one button. `choose`: the Organization to install it on. */
+  step: "view" | "choose" = "view",
 ): Rendered => {
   if (app === null)
     return {
@@ -145,7 +147,14 @@ export const installPage = (
             ])}
           />
         )}
-        {viewer.kind === "anonymous" ? (
+        {step === "view" ? (
+          <KeyLink
+            href={`/m/${app.app}/install${share === null ? "" : `?share=${encodeURIComponent(share)}`}`}
+            kind="primary"
+          >
+            Install on forgeron.sh
+          </KeyLink>
+        ) : viewer.kind === "anonymous" ? (
           <>
             <KeyLink href="/" kind="primary">
               Sign in to Forgeron Cloud to install it
@@ -159,6 +168,7 @@ export const installPage = (
         ) : (
           <form method="post" action={`/m/${app.app}/install`} className="fg-b-col">
             {share === null ? null : <input type="hidden" name="share" value={share} />}
+            <Lead>Where do you want to install it?</Lead>
             <Select
               name="org"
               aria-label="Organization"
@@ -168,7 +178,7 @@ export const installPage = (
               }))}
             />
             <Button type="submit" size="lg" variant="primary">
-              Install on Forgeron Cloud
+              Install
             </Button>
           </form>
         )}

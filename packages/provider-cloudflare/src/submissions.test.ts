@@ -345,15 +345,19 @@ describe("the Developer Program", () => {
     expect((await at(`${ACCOUNT}/m/lea.notes?share=wrong`)).status).toBe(404);
     const opened = await at(`${ACCOUNT}/m/lea.notes?share=${secret}`);
     expect(opened.status).toBe(200);
-    expect(await opened.text()).toContain("Sign in to Forgeron Cloud to install it");
+    expect(await opened.text()).toContain("Install on forgeron.sh");
+    // The button asks to sign in first, then comes back to the Organization choice.
+    const signedOut = await at(`${ACCOUNT}/m/lea.notes/install?share=${secret}`);
+    expect(signedOut.status).toBe(200);
+    expect(await signedOut.text()).not.toContain("Where do you want to install it?");
     // A member installs from it, in an Organization of theirs.
     const viaPage = await rita.console("/m/lea.notes/install", {
       org: "atelier",
       share: secret,
     });
     expect(viaPage.headers.get("location")).toBe("/orgs/atelier/apps");
-    expect(await (await rita.console(`/m/lea.notes?share=${secret}`)).text()).toContain(
-      "Install on Forgeron Cloud",
+    expect(await (await rita.console(`/m/lea.notes/install?share=${secret}`)).text()).toContain(
+      "Where do you want to install it?",
     );
 
     // Public, then the Marketplace: the first version is read by a person.
