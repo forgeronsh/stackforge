@@ -265,12 +265,15 @@ export async function accountService(
   const owned = async (account: string): Promise<ConsoleOrganization[]> =>
     control === undefined
       ? []
-      : (await control.organizations(account)).map(({ handle, name, icon, setupHidden }) => ({
-          handle,
-          name,
-          icon,
-          setupHidden,
-        }));
+      : (await control.organizations(account)).map(
+          ({ handle, name, icon, setupHidden, region }) => ({
+            handle,
+            name,
+            icon,
+            setupHidden,
+            region,
+          }),
+        );
 
   if (request.method === "GET" || request.method === "HEAD") {
     if (path === "/") {

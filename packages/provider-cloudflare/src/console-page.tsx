@@ -10,6 +10,9 @@
  * on the server: no hand-written markup for what the kit draws. Same policy as the sign-in: no
  * script, forms only.
  */
+import type { Region } from "./region.tsx";
+import { HostingPage } from "./console-hosting.tsx";
+import { UpdatesPage } from "./console-updates.tsx";
 import { UsagePage } from "./console-usage.tsx";
 import {
   Activity01Icon,
@@ -86,6 +89,8 @@ export interface ConsoleOrganization {
   icon?: boolean;
   /** Whether its owner hid its "Finish setting up" card, or skipped its setup. */
   setupHidden?: boolean;
+  /** Where its servers are; absent, Europe. */
+  region?: Region;
 }
 
 /** One Organization's page, as account.ts reads it from its control plane and Org Host. */
@@ -1153,13 +1158,9 @@ export function organizationPage(
     "/usage": () => <UsagePage org={org} builds={org.builds ?? []} now={Date.now()} />,
     "/apps": () => appsTable,
     "/updates": () => (
-      <Soon
-        title="Up to date"
-        text="Forgeron Cloud keeps the Organization's runtime current."
-        holds={[
-          "New versions of the runtime, what they change, and when they are planned",
-          "Updates of the apps that wait for an admin's approval",
-        ]}
+      <UpdatesPage
+        apps={org.apps}
+        adminUrl={admin === undefined ? null : `${admin.url.replace(/\/$/, "")}/`}
       />
     ),
     "/logs": () => (
@@ -1493,13 +1494,7 @@ export function organizationPage(
         )}
       </>
     ),
-    "/settings/hosting": () => (
-      <Soon
-        title="One server for this Organization"
-        text="Its limits show here once its apps run online."
-        holds={["Where its data lives", "The limits of its database, files and compute"]}
-      />
-    ),
+    "/settings/hosting": () => <HostingPage region={org.region ?? "eu"} />,
     "/settings/data": () => (
       <Soon
         title="No backup yet"
