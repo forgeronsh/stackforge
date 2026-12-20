@@ -1612,6 +1612,11 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     }
   }
 
+  /** Whether this Org Host was set up for an Organization (an object made anew is not). */
+  configured(): boolean {
+    return this.#rows("SELECT v FROM sf_org_config WHERE k = 'organization'").length > 0;
+  }
+
   /**
    * Deletes the Organization for good: every app's host and databases, every backup, then this
    * object's own storage. Nothing of it is left to restore.

@@ -471,6 +471,10 @@ export class ControlObject extends DurableObject<ControlBindings> {
       return { ok: false, message: "Only a smokeci* Organization has smoke sessions." };
     // The test Organization makes itself the first time, owned by the operator, with the
     // Essentials and the system apps like any other.
+    // If the control plane lists it but its Org Host is new and empty (the Organizations moved
+    // to the EU jurisdiction, ids that start empty), the row goes and it is made again.
+    if (this.#find(handle) && !(await this.#org(handle).configured()))
+      this.ctx.storage.sql.exec("DELETE FROM organization WHERE handle = ?", handle);
     if (!this.#find(handle)) {
       const made = await this.create({
         handle,
@@ -482,6 +486,12 @@ export class ControlObject extends DurableObject<ControlBindings> {
         return { ok: false, message: `The test Organization is refused: ${made.reason}.` };
     }
     return { ok: true, ...(await this.#org(handle).smokeSessions(apps)) };
+  }
+
+  /** An Organization's name and owner, for the operator. */
+  describe(handle: string): { name: string; owner: string } | null {
+    const found = this.#find(handle);
+    return found === null ? null : { name: found.name, owner: found.owner };
   }
 
   #org(handle: string): DurableObjectStub<OrgHostObject> {
