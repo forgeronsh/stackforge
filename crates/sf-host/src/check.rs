@@ -190,6 +190,7 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             typed::<ops::HostOpsStepPutArgs>(args)?;
             ok(args.get("value").is_some())
         }
+        "realtime.publish" => typed::<ops::HostOpsRealtimePublishArgs>(args),
         "email.send" => {
             typed::<ops::HostOpsEmailSendArgs>(args)?;
             let (to, cc, bcc) = (len(args, "to"), len(args, "cc"), len(args, "bcc"));

@@ -813,6 +813,7 @@ fn boot_app(
     });
     let mut setup = bundle.setup(&spec.secrets, people);
     setup.integrity = integrity.current();
+    let realtime = Arc::new(sf_front::realtime::Hub::new(bundle.realtime.clone()));
     let opened = app::open_host(
         setup,
         None,
@@ -820,7 +821,10 @@ fn boot_app(
         &host_socket,
         &tickets,
         &app_sink,
-        admin.map(|a| a.for_app(&spec.name)),
+        app::Extras {
+            admin: admin.map(|a| a.for_app(&spec.name)),
+            realtime: Some(Arc::clone(&realtime)),
+        },
     )?;
     integrity.adopt(&opened.host);
     let launch = Launch {
@@ -878,6 +882,7 @@ fn boot_app(
         }),
         // A server's pages do not reload themselves: only `stackforge dev` rebuilds.
         live_reload: None,
+        realtime: Some(realtime),
     });
     let jobs = tokio::spawn(app::jobs_loop(
         opened.jobs,

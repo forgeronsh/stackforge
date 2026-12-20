@@ -24,6 +24,7 @@ export const reorderIssue = action(
     if (anchor.teamId !== issue.teamId)
       throw domainError("CONFLICT", "Issues are ordered inside their team.");
     if (anchor.id === issue.id) return issue;
+    await tracker.changed(issue.id);
     const neighbour = await db
       .selectFrom("issues")
       .select(["id", "sortOrder"])

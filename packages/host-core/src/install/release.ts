@@ -10,6 +10,8 @@ import {
   bundleDigest,
 } from "@stackforge/contracts/bundle";
 
+import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
+
 import type { CronJob } from "../state.ts";
 import type { InstallRefusal } from "./seal.ts";
 
@@ -25,7 +27,7 @@ export interface Migration {
 
 /** A resource the host gives the app, as host-api/1's setup lists it. */
 export interface DeclaredResource {
-  kind: "database" | "kv" | "blob" | "queue" | "job" | "schedule" | "secret";
+  kind: "database" | "kv" | "blob" | "queue" | "job" | "schedule" | "secret" | "realtime";
   name: string;
 }
 
@@ -41,6 +43,8 @@ export interface Parsed {
   bridges: unknown;
   resources: DeclaredResource[];
   crons: CronJob[];
+  /** The realtime channels the manifest declares, by name (`resources.realtime`). */
+  realtime: Record<string, RealtimeChannelRule>;
 }
 
 /** The name the host gives the app's single database, kv, blob store and queue. */
@@ -108,6 +112,7 @@ export async function parseRelease(
 function resourcesOf(manifest: Record<string, unknown>): {
   resources: DeclaredResource[];
   crons: CronJob[];
+  realtime: Record<string, RealtimeChannelRule>;
 } {
   const declared = objectOr(manifest.resources);
   const has = (key: string) => declared[key] !== undefined && declared[key] !== null;
@@ -120,6 +125,8 @@ function resourcesOf(manifest: Record<string, unknown>): {
     resources.push({ kind: "schedule", name }, { kind: "job", name });
   for (const name of Object.keys(objectOr(declared.secrets)))
     resources.push({ kind: "secret", name });
+  for (const name of Object.keys(objectOr(declared.realtime)))
+    resources.push({ kind: "realtime", name });
   const crons: CronJob[] = [];
   for (const [name, job] of Object.entries(objectOr(manifest.jobs))) {
     const j = objectOr(job);
@@ -130,7 +137,23 @@ function resourcesOf(manifest: Record<string, unknown>): {
       timezone: typeof j.timezone === "string" ? j.timezone : "UTC",
     });
   }
-  return { resources, crons };
+  return { resources, crons, realtime: realtimeOf(declared.realtime) };
+}
+
+/** The channels of `resources.realtime`, as the host checks a join against them. */
+function realtimeOf(value: unknown): Record<string, RealtimeChannelRule> {
+  const channels: Record<string, RealtimeChannelRule> = {};
+  for (const [name, channel] of Object.entries(objectOr(value))) {
+    const c = objectOr(channel);
+    if (typeof c.access !== "string") continue;
+    channels[name] = {
+      access: c.access,
+      presence: c.presence === true,
+      ...(typeof c.send === "string" ? { send: c.send } : {}),
+      ...(typeof c.authorize === "string" ? { authorize: c.authorize } : {}),
+    };
+  }
+  return channels;
 }
 
 /**

@@ -45,6 +45,8 @@ export class HostFake {
   readonly audit: AuditEvent[] = [];
   /** Every mail sent, oldest first: a fake host never sends, it keeps them. */
   readonly outbox: CapturedMail[] = [];
+  /** Every realtime message the app published, oldest first: nobody is connected to a fake. */
+  readonly published: { channel: string; key: string | null; event: string; data: unknown }[] = [];
   readonly #host: Host;
   /** Tickets issued by `ticket`, beside the header's. */
   readonly #tickets = new Map<string, Actor>();
@@ -105,6 +107,10 @@ export class HostFake {
         sender: (appId, fromName) => ({ email: devSender(appId), name: fromName ?? appId }),
         mailStatus: "captured",
         ...(options.admin === undefined ? {} : { admin: options.admin }),
+        realtime: (channel, key, event, data) => {
+          this.published.push({ channel, key: key ?? null, event, data });
+          return 0;
+        },
         mail: (m) =>
           this.outbox.push({
             ...m,

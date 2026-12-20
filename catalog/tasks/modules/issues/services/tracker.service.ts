@@ -33,7 +33,7 @@ interface Planning {
 }
 
 export const tracker = service("tracker", (ctx: Context) => {
-  const { db, issues, identifiers, history, ids, clock, person, authorize, events } = ctx;
+  const { db, issues, identifiers, history, ids, clock, person, authorize, events, realtime } = ctx;
   const teams = (): Teams => ctx.modules.teams as Teams;
   const planning = (): Planning => ctx.modules.planning as Planning;
 
@@ -205,11 +205,20 @@ export const tracker = service("tracker", (ctx: Context) => {
       if (!status) throw domainError("CONFLICT", `The team ${team.key} has no ${family} status.`);
       return status;
     },
+    /**
+     * Tells the pages open on the issue lists, and on this issue, that it changed: they read
+     * again once the action's writes are saved (realtime, M03).
+     */
+    async changed(issueId: string): Promise<void> {
+      await realtime.publish("issues", "changed", { issueId });
+      await realtime.publish("issue", "changed", { issueId }, { key: issueId });
+    },
     async record(
       issueId: string,
       kind: HistoryEntryRow["kind"],
       changes: Change[] = [],
     ): Promise<void> {
+      await self.changed(issueId);
       await history.insert(
         HistoryEntry.create({
           id: ids.next("ih"),

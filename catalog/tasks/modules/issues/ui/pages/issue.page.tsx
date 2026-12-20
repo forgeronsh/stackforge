@@ -8,10 +8,11 @@ import { Icon } from "@stackforge/ui/icon";
 import { OptionPicker, PriorityPicker } from "@stackforge/ui/pickers";
 import { StatusGlyph, type PriorityLevel } from "@stackforge/ui/glyphs";
 import { page } from "@stackforge/sdk";
-import { Link, useAction, useParams, useQuery } from "@stackforge/sdk/pages";
+import { Link, useAction, useLauncher, useParams, useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";
 
 import { glyphOf, IssueRow } from "../../../../shared/ui/issues.tsx";
+import { Watchers } from "../../../../shared/ui/presence.tsx";
 import { Loading, Shell } from "../../../../shared/ui/shell.tsx";
 import type { getTeam } from "../../../teams/index.ts";
 import type { commentIssue } from "../../actions/comment-issue.action.ts";
@@ -29,10 +30,15 @@ const when = (at: string) =>
 
 function IssuePage() {
   const { key } = useParams<{ key: string }>();
-  const found = useQuery<typeof getIssue>("issues.get", { issue: key });
+  const [liveId, setLiveId] = useState<string | undefined>(undefined);
+  // Read again whenever someone else changes this issue or comments on it.
+  const live = liveId === undefined ? undefined : { channel: "issue", key: liveId };
+  const found = useQuery<typeof getIssue>("issues.get", { issue: key }, { live });
   const issue = found.data?.issue;
+  if (issue && issue.id !== liveId) setLiveId(issue.id);
   const team = useQuery<typeof getTeam>("teams.get", { team: issue?.teamId ?? "" });
-  const activity = useQuery<typeof issueActivity>("issues.activity", { issue: key });
+  const activity = useQuery<typeof issueActivity>("issues.activity", { issue: key }, { live });
+  const launcher = useLauncher();
   const update = useAction<typeof updateIssue>("issues.update");
   const comment = useAction<typeof commentIssue>("issues.comment");
   const [body, setBody] = useState("");
@@ -56,6 +62,15 @@ function IssuePage() {
           <span className="fg-faint">/</span>
           <b>{issue?.key ?? key}</b>
         </>
+      }
+      tools={
+        issue ? (
+          <Watchers
+            issueId={issue.id}
+            me={launcher?.person.id ?? null}
+            typing={body.trim() !== ""}
+          />
+        ) : null
       }
       flush
     >
