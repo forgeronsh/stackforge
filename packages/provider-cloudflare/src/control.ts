@@ -471,10 +471,14 @@ export class ControlObject extends DurableObject<ControlBindings> {
       return { ok: false, message: "Only a smokeci* Organization has smoke sessions." };
     // The test Organization makes itself the first time, owned by the operator, with the
     // Essentials and the system apps like any other.
-    // If the control plane lists it but its Org Host is new and empty (the Organizations moved
-    // to the EU jurisdiction, ids that start empty), the row goes and it is made again.
-    if (this.#find(handle) && !(await this.#org(handle).configured()))
+    // The test Organization is made again whenever the control plane and its Org Host disagree:
+    // listed but the Org Host is new and empty (the move to the EU jurisdiction), or the Org Host
+    // holds what a half-made one left. Only a smokeci* handle reaches here, so nothing is lost.
+    const listed = this.#find(handle) !== null;
+    if (!listed || !(await this.#org(handle).configured())) {
       this.ctx.storage.sql.exec("DELETE FROM organization WHERE handle = ?", handle);
+      await this.#org(handle).destroy();
+    }
     if (!this.#find(handle)) {
       const made = await this.create({
         handle,
