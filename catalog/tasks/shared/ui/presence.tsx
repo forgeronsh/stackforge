@@ -1,6 +1,6 @@
 // Who else has this issue open, live (realtime, M03): their avatars in the title bar, and a
 // line when someone is writing a comment. The person themselves is left out.
-import { Avatar } from "@forgeron/ui";
+import { Avatar } from "@stackforge/ui/avatar";
 import { usePresence } from "@stackforge/sdk/pages";
 
 export function Watchers(props: { issueId: string; me: string | null; typing: boolean }) {
