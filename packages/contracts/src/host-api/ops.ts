@@ -615,13 +615,20 @@ export const operations = {
   "admin.trust.get": {
     kind: "admin",
     args: z.strictObject({}),
-    result: z.strictObject({ only_trusted: z.boolean() }),
+    result: z.strictObject({ only_trusted: z.boolean(), official_builds_only: z.boolean() }),
   },
-  /** Turns "only Official and Partner apps" on or off. Apps already installed keep running. */
+  /**
+   * Turns "only Official and Partner apps" on or off, and, when given, "only apps built by
+   * Forgeron Cloud" (a version a developer built themselves and Forgeron counter-signed is then
+   * refused). Apps already installed keep running.
+   */
   "admin.trust.set": {
     kind: "admin",
-    args: z.strictObject({ only_trusted: z.boolean() }),
-    result: z.strictObject({ only_trusted: z.boolean() }),
+    args: z.strictObject({
+      only_trusted: z.boolean(),
+      official_builds_only: z.boolean().optional(),
+    }),
+    result: z.strictObject({ only_trusted: z.boolean(), official_builds_only: z.boolean() }),
   },
   /** Puts the waiting version live, as the admin of the ticket. */
   "admin.apps.approve": {

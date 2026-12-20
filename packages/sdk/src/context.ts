@@ -111,7 +111,7 @@ export interface Administration {
     versions(app: string): Admin<"admin.apps.versions">;
     /** Whether only Official and Partner versions install here. */
     trust(): Admin<"admin.trust.get">;
-    setTrust(onlyTrusted: boolean): Admin<"admin.trust.set">;
+    setTrust(onlyTrusted: boolean, officialBuildsOnly?: boolean): Admin<"admin.trust.set">;
     approve(app: string): Admin<"admin.apps.approve">;
     decline(app: string): Admin<"admin.apps.decline">;
     rollback(

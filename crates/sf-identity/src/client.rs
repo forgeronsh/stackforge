@@ -132,6 +132,50 @@ impl Client {
         Self::read(path, response)
     }
 
+    /// A call of a CI job, which carries a service key instead of a device's signature.
+    pub(crate) fn bearer_raw(
+        &self,
+        call: &RawCall<'_>,
+        token: &str,
+    ) -> Result<(u16, Vec<u8>), IdentityError> {
+        let url = format!("{}{}", self.base, call.path);
+        let unreachable = |e: ureq::Error| IdentityError::Unreachable(e.to_string());
+        let auth = format!("Bearer {token}");
+        let mut response = match call.method {
+            "GET" => self
+                .agent
+                .get(&url)
+                .header("authorization", &auth)
+                .call()
+                .map_err(unreachable)?,
+            "DELETE" => self
+                .agent
+                .delete(&url)
+                .header("authorization", &auth)
+                .call()
+                .map_err(unreachable)?,
+            method => {
+                let builder = match method {
+                    "PUT" => self.agent.put(&url),
+                    _ => self.agent.post(&url),
+                };
+                builder
+                    .header("authorization", &auth)
+                    .content_type(call.content_type)
+                    .send(call.body)
+                    .map_err(unreachable)?
+            }
+        };
+        let status = response.status().as_u16();
+        let body = response
+            .body_mut()
+            .with_config()
+            .limit(call.limit)
+            .read_to_vec()
+            .map_err(unreachable)?;
+        Ok((status, body))
+    }
+
     /// Any call signed by the device, whatever its method and body: the status and the body
     /// (at most `limit` bytes), as they came.
     pub(crate) fn signed_raw(
@@ -147,6 +191,14 @@ impl Client {
             "GET" => self
                 .agent
                 .get(&url)
+                .header("x-stackforge-device", device)
+                .header("x-stackforge-at", at)
+                .header("x-stackforge-signature", signature)
+                .call()
+                .map_err(unreachable)?,
+            "DELETE" => self
+                .agent
+                .delete(&url)
                 .header("x-stackforge-device", device)
                 .header("x-stackforge-at", at)
                 .header("x-stackforge-signature", signature)

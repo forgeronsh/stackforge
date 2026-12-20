@@ -136,6 +136,24 @@ export async function signedCall(
   return { raw, signed: { account: signed.account, handle: signed.handle }, proof };
 }
 
+/** `PUT /v1/blobs/{digest}` by a service key: the same check, no device. */
+export async function serviceBlob(
+  request: Request,
+  path: string,
+  door: DeployDoor,
+): Promise<Response> {
+  const digest = decodeURIComponent(path.slice("/v1/blobs/".length));
+  if (!DIGEST.test(digest)) return apiError(400, "SF7001", "This is not a sha256 digest.");
+  const raw = new Uint8Array(await request.arrayBuffer());
+  if (raw.length > BLOB_BYTES) return apiError(413, "SF7011", "The file is too large.");
+  if (`sha256:${hex(await crypto.subtle.digest("SHA-256", raw))}` !== digest)
+    return apiError(400, "SF7001", "The file does not match its digest.");
+  const store = door.blobs();
+  if (store === null) return apiError(503, "SF7009", "Forgeron Cloud keeps no files.");
+  await store.put(blobKey(digest), raw);
+  return ok({ digest, size: raw.length });
+}
+
 export async function deployApi(
   request: Request,
   url: URL,

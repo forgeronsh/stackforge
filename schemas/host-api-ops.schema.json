@@ -3211,10 +3211,14 @@
               "properties": {
                 "only_trusted": {
                   "type": "boolean"
+                },
+                "official_builds_only": {
+                  "type": "boolean"
                 }
               },
               "required": [
-                "only_trusted"
+                "only_trusted",
+                "official_builds_only"
               ],
               "additionalProperties": false
             }
@@ -3233,6 +3237,9 @@
               "properties": {
                 "only_trusted": {
                   "type": "boolean"
+                },
+                "official_builds_only": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -3245,10 +3252,14 @@
               "properties": {
                 "only_trusted": {
                   "type": "boolean"
+                },
+                "official_builds_only": {
+                  "type": "boolean"
                 }
               },
               "required": [
-                "only_trusted"
+                "only_trusted",
+                "official_builds_only"
               ],
               "additionalProperties": false
             }

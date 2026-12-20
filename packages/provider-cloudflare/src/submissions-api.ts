@@ -9,6 +9,7 @@
  *                                            this call; the files Forgeron Cloud lacks come back
  *                                            in `missing`, sent with `PUT /v1/blobs/{digest}`
  *   POST /v1/marketplace {app, note}         asks for a place in the Marketplace
+ *   POST /v1/countersign {app, bundle, analysis}   Forgeron counter-signs a bundle you built
  *   POST /v1/partner {note}                  asks to become a Partner (Forgeron checks the organization)
  *   GET  /v1/apps                            the apps of the profile, with their releases
  *   POST /v1/apps/{app}/visibility           {visibility}: private, shared or public
@@ -104,6 +105,27 @@ export async function submissionsApi(
     return requested.ok
       ? ok({ ...publicSubmission(requested.submission), listed: requested.listed }, 201)
       : apiError(403, requested.code, requested.message);
+  }
+  if (parts[0] === "countersign" && parts.length === 1)
+    return countersignCall(request, body, signed, control, "workstation");
+  if (parts[0] === "service-keys") {
+    if (parts.length === 1 && request.method === "GET")
+      return ok({ keys: await control.serviceKeys(signed.account) });
+    if (parts.length === 1 && request.method === "POST") {
+      const given = (body() ?? {}) as Record<string, unknown>;
+      const made = await control.createServiceKey(
+        signed.account,
+        typeof given.name === "string" ? given.name : "",
+      );
+      return made.ok
+        ? ok({ key: made.key, secret: made.secret }, 201)
+        : apiError(made.code === "SF7001" ? 400 : 403, made.code, made.message);
+    }
+    if (parts.length === 2 && request.method === "DELETE")
+      return (await control.revokeServiceKey(signed.account, parts[1] ?? ""))
+        ? ok({ revoked: parts[1] })
+        : apiError(404, "SF7004", "No such key, or it is already revoked.");
+    return apiError(405, "SF7001", "GET, POST {name}, or DELETE /v1/service-keys/{id}.");
   }
   if (parts[0] === "partner" && parts.length === 1) {
     if (request.method !== "POST") return apiError(405, "SF7001", "POST {note}.");
@@ -212,4 +234,47 @@ export async function submissionsApi(
     return ok(publicSubmission(withdrawn.submission));
   }
   return apiError(404, "SF7001", "Nothing here.");
+}
+
+/** `POST /v1/countersign`, from a workstation (device-signed) or a CI job (a service key). */
+export async function countersignCall(
+  request: Request,
+  body: () => unknown,
+  signed: { account: string; handle: string },
+  control: DurableObjectStub<ControlObject>,
+  via: "workstation" | "service-key",
+): Promise<Response> {
+  if (request.method !== "POST") return apiError(405, "SF7001", "POST {app, bundle, analysis}.");
+  const given = (body() ?? {}) as Record<string, unknown>;
+  const a = (given.analysis ?? {}) as Record<string, unknown>;
+  if (
+    typeof given.app !== "string" ||
+    typeof given.bundle !== "string" ||
+    !DIGEST.test(given.bundle) ||
+    typeof a.analyzer !== "string" ||
+    typeof a.errors !== "number" ||
+    typeof a.warnings !== "number" ||
+    typeof a.bundle !== "string"
+  )
+    return apiError(400, "SF7001", "countersign needs app, bundle and analysis.");
+  const done = await control.countersign({
+    account: signed.account,
+    handle: signed.handle,
+    app: given.app,
+    bundle: given.bundle,
+    via,
+    analysis: {
+      analyzer: a.analyzer.slice(0, 40),
+      errors: a.errors,
+      warnings: a.warnings,
+      bundle: a.bundle,
+    },
+  });
+  if (!done.ok)
+    return apiError(
+      done.code === "SF7003" ? 409 : done.code === "SF7012" ? 503 : 403,
+      done.code,
+      done.message,
+    );
+  return ok(done);
 }
