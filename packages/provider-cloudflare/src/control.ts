@@ -6,7 +6,8 @@
  *
  * One object for the whole platform in phase 2; the list moves to a database when it grows.
  */
-import { euStub } from "./jurisdiction.ts";
+import { regionStub } from "./jurisdiction.ts";
+import { DEFAULT_REGION, REGIONS, parseRegion, type Region } from "./region.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { TrustEnvelope, TrustRoot } from "@stackforge/contracts/trust";
 
@@ -138,6 +139,8 @@ export interface Organization {
   name: string;
   owner: string;
   created: number;
+  /** Where its servers are, chosen when it was created. */
+  region: Region;
   /** Whether it has set an icon of its own. */
   icon: boolean;
   /** Whether its owner hid the "Finish setting up" card of the console. */
@@ -149,7 +152,8 @@ export type CreateRefusal =
   | "reserved_handle"
   | "handle_taken"
   | "invalid_name"
-  | "invalid_email";
+  | "invalid_email"
+  | "region_unavailable";
 
 /** What creating an Organization gives: the first admin's invitation, for the mail. */
 export interface Created {
@@ -176,6 +180,8 @@ export class ControlObject extends DurableObject<ControlBindings> {
       "ALTER TABLE organization ADD COLUMN icon_type TEXT",
       // Set once its owner hides the setup card of the console, or skips the whole setup.
       "ALTER TABLE organization ADD COLUMN setup_hidden INTEGER NOT NULL DEFAULT 0",
+      // Where its servers are; every Organization made before the choice is in Europe.
+      "ALTER TABLE organization ADD COLUMN region TEXT NOT NULL DEFAULT 'eu'",
     ]) {
       try {
         ctx.storage.sql.exec(column);
@@ -516,15 +522,23 @@ export class ControlObject extends DurableObject<ControlBindings> {
     return found === null ? null : { name: found.name, owner: found.owner };
   }
 
-  #org(handle: string): DurableObjectStub<OrgHostObject> {
-    return euStub(this.env.SF_ORG_HOST, handle);
+  #org(handle: string, region?: Region): DurableObjectStub<OrgHostObject> {
+    return regionStub(this.env.SF_ORG_HOST, handle, region ?? this.#regionOf(handle));
+  }
+
+  /** The region of the Organization at `handle`; Europe while it is not listed. */
+  #regionOf(handle: string): Region {
+    const row = Array.from(
+      this.ctx.storage.sql.exec("SELECT region FROM organization WHERE handle = ?", handle).raw(),
+    )[0];
+    return parseRegion(row?.[0]) ?? DEFAULT_REGION;
   }
 
   #find(handle: string): Organization | null {
     const row = Array.from(
       this.ctx.storage.sql
         .exec(
-          "SELECT handle, name, owner, created, icon_type, setup_hidden FROM organization WHERE handle = ?",
+          "SELECT handle, name, owner, created, icon_type, setup_hidden, region FROM organization WHERE handle = ?",
           handle,
         )
         .raw(),
@@ -535,6 +549,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
           name: String(row[1]),
           owner: String(row[2]),
           created: Number(row[3]),
+          region: parseRegion(row[6]) ?? DEFAULT_REGION,
           icon: row[4] !== null,
           setupHidden: Number(row[5]) === 1,
         }
@@ -592,16 +607,17 @@ export class ControlObject extends DurableObject<ControlBindings> {
     return Array.from(
       this.ctx.storage.sql
         .exec(
-          `SELECT handle, name, owner, created, icon_type, setup_hidden FROM organization
+          `SELECT handle, name, owner, created, icon_type, setup_hidden, region FROM organization
            WHERE owner = ? AND deleting = 0 ORDER BY handle`,
           owner,
         )
         .raw(),
-      ([handle, name, by, created, iconType, hidden]) => ({
+      ([handle, name, by, created, iconType, hidden, region]) => ({
         handle: String(handle),
         name: String(name),
         owner: String(by),
         created: Number(created),
+        region: parseRegion(region) ?? DEFAULT_REGION,
         icon: iconType !== null,
         setupHidden: Number(hidden) === 1,
       }),
@@ -621,6 +637,8 @@ export class ControlObject extends DurableObject<ControlBindings> {
     apps?: string[];
     /** Its icon, already checked by `readIcon`. */
     icon?: StoredIcon;
+    /** Where its servers are; absent, Europe. Only an open region is accepted. */
+    region?: Region;
   }): Promise<Created | { ok: false; reason: CreateRefusal }> {
     const handle = input.handle.trim().toLowerCase();
     const name = input.name.trim();
@@ -628,9 +646,11 @@ export class ControlObject extends DurableObject<ControlBindings> {
     if (RESERVED_HANDLES.has(handle)) return { ok: false, reason: "reserved_handle" };
     if (name === "" || name.length > 100) return { ok: false, reason: "invalid_name" };
     if (!EMAIL.test(input.adminEmail.trim())) return { ok: false, reason: "invalid_email" };
+    const region = input.region ?? DEFAULT_REGION;
+    if (!REGIONS[region].available) return { ok: false, reason: "region_unavailable" };
     const created = await this.ctx.blockConcurrencyWhile(async () => {
       if (this.#find(handle)) return { ok: false, reason: "handle_taken" } as const;
-      const org = this.#org(handle);
+      const org = this.#org(handle, region);
       await org.configureOrganization({ handle, root: this.trustRoot() });
       const invited = await org.invite(input.adminEmail, ["admin"], null);
       const organization = {
@@ -638,17 +658,19 @@ export class ControlObject extends DurableObject<ControlBindings> {
         name,
         owner: input.owner,
         created: Math.floor(Date.now() / 1000),
+        region,
         icon: input.icon !== undefined,
         setupHidden: false,
       };
       this.ctx.storage.sql.exec(
-        "INSERT INTO organization (handle, name, owner, created, icon, icon_type) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO organization (handle, name, owner, created, icon, icon_type, region) VALUES (?, ?, ?, ?, ?, ?, ?)",
         handle,
         name,
         input.owner,
         organization.created,
         input.icon?.bytes ?? null,
         input.icon?.type ?? null,
+        region,
       );
       return {
         ok: true,

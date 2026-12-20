@@ -10,6 +10,8 @@
  * made without it, so a name moved here starts empty.
  */
 
+import { REGIONS, type Region } from "./region.ts";
+
 /** The same namespace, restricted to the EU jurisdiction (a namespace without one stays as is). */
 export function eu<T extends DurableObjectNamespace<never>>(ns: T): T {
   const restricted = (ns as unknown as { jurisdiction?: (jurisdiction: "eu") => T }).jurisdiction;
@@ -20,6 +22,23 @@ export function eu<T extends DurableObjectNamespace<never>>(ns: T): T {
     // The local workerd (the tests) has no jurisdictions: the namespace stays as it is.
     return ns;
   }
+}
+
+/**
+ * The stub of the object named `name`, placed where `region` says: a jurisdiction is part of
+ * the id, a location hint only steers where the object is first created. Callers that only
+ * know an Organization's handle still use `euStub`: Europe is the one region open for now.
+ */
+export function regionStub<T extends Rpc.DurableObjectBranded | undefined>(
+  ns: DurableObjectNamespace<T>,
+  name: string,
+  region: Region,
+): DurableObjectStub<T> {
+  const place = REGIONS[region];
+  if (place.jurisdiction === "eu") return euStub(ns, name);
+  return place.locationHint === undefined
+    ? ns.get(ns.idFromName(name))
+    : ns.get(ns.idFromName(name), { locationHint: place.locationHint });
 }
 
 /** The stub of the object named `name`, in the EU jurisdiction. */

@@ -12,6 +12,7 @@ import type { AssertionResponse, RegistrationResponse } from "./passkey.ts";
 import type { AccountView, AccountsObject } from "./accounts.ts";
 import { EMAIL_CODE } from "./accounts.ts";
 import type { ControlObject, CreateRefusal } from "./control.ts";
+import { DEFAULT_REGION, parseRegion, type Region } from "./region.ts";
 import { ICON_REFUSED, decodeIcon, iconResponse, readIcon, type StoredIcon } from "./icon.ts";
 import type { DeployEvent } from "@stackforge/contracts/deploy";
 import { deployApi, type DeployDoor } from "./deploy-api.ts";
@@ -118,6 +119,9 @@ async function organizationsApi(
         name: text(body.name),
         owner: signed.account,
         adminEmail: text(body.adminEmail),
+        ...(parseRegion(body.region) === null
+          ? {}
+          : { region: parseRegion(body.region) as Region }),
         ...(icon === undefined ? {} : { icon }),
       });
       if (!created.ok) return answer(created);
@@ -510,7 +514,8 @@ export async function accountService(
   }
 
   if (path === "/orgs/new") {
-    const values = { name: text(form.get("name")), handle: text(form.get("handle")) };
+    const region = parseRegion(text(form.get("region"))) ?? DEFAULT_REGION;
+    const values = { name: text(form.get("name")), handle: text(form.get("handle")), region };
     // Its apps are picked in its setup, next: none is installed here but the system ones.
     const created = await control.create({
       handle: values.handle,
@@ -518,6 +523,7 @@ export async function accountService(
       owner: who.id,
       adminEmail: who.email,
       apps: [],
+      region,
     });
     if (!created.ok) {
       const first = (await owned(who.id)).length === 0;
@@ -699,6 +705,7 @@ const CREATE_REFUSED: Record<CreateRefusal, string> = {
   handle_taken: "This address is taken. Choose another.",
   invalid_name: "Give the organization a name of at most 100 characters.",
   invalid_email: "Your account's address cannot be its admin's. Check it in your account.",
+  region_unavailable: "This region is not open yet. Choose Europe.",
 };
 
 type EmailRefusal = "bad_email" | "email_taken" | "too_many" | "verified" | "unknown_session";
