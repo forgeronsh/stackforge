@@ -21,6 +21,7 @@ export {
   type Migration,
   type Parsed,
 } from "./release.ts";
+export { outlineOf, type ManifestOutline } from "./outline.ts";
 export {
   InstallError,
   Installer,

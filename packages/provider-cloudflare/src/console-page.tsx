@@ -11,7 +11,7 @@
  * script, forms only.
  */
 import type { Region } from "./region.tsx";
-import { HostingPage } from "./console-hosting.tsx";
+import { HostingPage, type HostingData, type HostingTab } from "./console-hosting.tsx";
 import { UpdatesPage } from "./console-updates.tsx";
 import { UsagePage } from "./console-usage.tsx";
 import {
@@ -34,10 +34,8 @@ import {
   CircleIcon,
   CreditCardIcon,
   CustomerSupportIcon,
-  Database01Icon,
   FileSearchIcon,
   FingerPrintIcon,
-  Globe02Icon,
   HistoryIcon,
   Home01Icon,
   Key01Icon,
@@ -104,6 +102,8 @@ export interface ConsoleOrganization {
   setupHidden?: boolean;
   /** Where its servers are; absent, Europe. */
   region?: Region;
+  /** When it was created, in seconds. */
+  created?: number;
 }
 
 /** One Organization's page, as account.ts reads it from its control plane and Org Host. */
@@ -136,6 +136,8 @@ export interface OrganizationView extends ConsoleOrganization {
   invitations: { id: string; email: string; admin: boolean; expires: number }[];
   /** Its recent builds, loaded for the Usage page only. */
   builds?: BuildSummary[];
+  /** What its server reports, loaded for the Hosting pages only. */
+  hosting?: HostingData;
   /** Its MCP address: the tool list mode, who is connected, and what it did lately. */
   mcp: {
     classic: boolean;
@@ -246,6 +248,7 @@ function organizationNav(org: OrganizationView): Nav {
         { href: base, label: "Overview", icon: Home01Icon },
         { href: `${base}/usage`, label: "Usage", icon: Analytics01Icon },
         { href: `${base}/apps`, label: "Apps", icon: Package02Icon, count: org.apps.length },
+        { href: `${base}/hosting`, label: "Hosting", icon: ServerStack01Icon },
         { href: `${base}/builds`, label: "Builds", icon: PackageProcess01Icon },
         { href: `${base}/updates`, label: "Updates", icon: RefreshIcon },
       ],
@@ -262,7 +265,6 @@ function organizationNav(org: OrganizationView): Nav {
       title: "Settings",
       items: [
         { href: `${base}/settings`, label: "General", icon: Settings01Icon },
-        { href: `${base}/settings/domains`, label: "Domains", icon: Globe02Icon },
         {
           href: `${base}/settings/members`,
           label: "Members",
@@ -270,8 +272,6 @@ function organizationNav(org: OrganizationView): Nav {
           count: org.members.length,
         },
         { href: `${base}/settings/mcp`, label: "AI access (MCP)", icon: Key01Icon },
-        { href: `${base}/settings/hosting`, label: "Hosting and limits", icon: ServerStack01Icon },
-        { href: `${base}/settings/data`, label: "Data and backups", icon: Database01Icon },
       ],
     },
   ];
@@ -1012,11 +1012,12 @@ const ORGANIZATION_SECTIONS = [
   "/audit",
   "/support",
   "/settings",
-  "/settings/domains",
   "/settings/members",
   "/settings/mcp",
-  "/settings/hosting",
-  "/settings/data",
+  "/hosting",
+  "/hosting/apps",
+  "/hosting/domains",
+  "/hosting/backups",
 ] as const;
 export type OrganizationSection = (typeof ORGANIZATION_SECTIONS)[number];
 
@@ -1029,15 +1030,44 @@ const SECTION_TITLES: Record<OrganizationSection, [string, string?]> = {
   "/audit": ["Audit log", "Operations"],
   "/support": ["Support access", "Operations"],
   "/settings": ["General", "Settings"],
-  "/settings/domains": ["Domains", "Settings"],
   "/settings/members": ["Members", "Settings"],
   "/settings/mcp": ["AI access (MCP)", "Settings"],
-  "/settings/hosting": ["Hosting and limits", "Settings"],
-  "/settings/data": ["Data and backups", "Settings"],
+  "/hosting": ["Hosting"],
+  "/hosting/apps": ["Apps", "Hosting"],
+  "/hosting/domains": ["Domains", "Hosting"],
+  "/hosting/backups": ["Backups", "Hosting"],
+};
+
+/** The tab of the Hosting page a section is. */
+const HOSTING_SECTIONS: Partial<Record<OrganizationSection, HostingTab>> = {
+  "/hosting": "overview",
+  "/hosting/apps": "apps",
+  "/hosting/domains": "domains",
+  "/hosting/backups": "backups",
 };
 
 const when = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
 const stamp = (t: number) => new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ");
+
+/** The path of the title bar of a Hosting page: its tab, and the app under Apps. */
+function hostingCrumbs(
+  org: OrganizationView,
+  section: OrganizationSection,
+  tab: HostingTab,
+): [string, string?][] {
+  const base = `/orgs/${org.handle}`;
+  const found = org.hosting?.app;
+  if (tab === "apps" && found !== undefined)
+    return [
+      [org.name, base],
+      ["Hosting", `${base}/hosting`],
+      ["Apps", `${base}/hosting/apps`],
+      [found.facts?.live?.name ?? found.slug],
+    ];
+  return section === "/hosting"
+    ? [[org.name, base], ["Hosting"]]
+    : [[org.name, base], ["Hosting", `${base}/hosting`], [SECTION_TITLES[section][0]]];
+}
 
 /** One Organization: the section asked, inside its own sidebar. */
 export function organizationPage(
@@ -1078,35 +1108,6 @@ export function organizationPage(
       </Notice>
       <Post action={`${base}/join`} label="Join as admin" variant="primary" />
     </>
-  );
-  const places = (
-    <Grid
-      head={["", "Address", "State"]}
-      rows={[
-        [
-          <b key="s">Sign-in</b>,
-          <Address key="a" url={`${org.signIn}/`} />,
-          <Tag key="t" tone="green" dot>
-            Live
-          </Tag>,
-        ],
-        [
-          <b key="h">Hub</b>,
-          hub === undefined ? <Faint>Not installed</Faint> : <Address url={hub.url} />,
-          <State key="s" app={hub} />,
-        ],
-        [
-          <b key="m">Administration</b>,
-          admin === undefined ? <Faint>Not installed</Faint> : <Address url={admin.url} />,
-          <State key="s" app={admin} />,
-        ],
-        ...apps.map((a) => [
-          <b key="n">{a.app}</b>,
-          <Address key="a" url={a.url} />,
-          <State key="s" app={a} />,
-        ]),
-      ]}
-    />
   );
   const appsTable =
     apps.length === 0 && hub === undefined && admin === undefined ? (
@@ -1183,6 +1184,11 @@ export function organizationPage(
       </div>
     );
 
+  const tab = HOSTING_SECTIONS[section];
+  const hostingBody =
+    tab === undefined || org.hosting === undefined ? null : (
+      <HostingPage org={org} data={org.hosting} tab={tab} now={Date.now()} />
+    );
   const draw: Record<OrganizationSection, () => ReactNode> = {
     "": () => (
       <>
@@ -1406,20 +1412,6 @@ export function organizationPage(
         />
       </>
     ),
-    "/settings/domains": () => (
-      <>
-        <Heading
-          title="Places"
-          line="Where its members go. Every app signs in through the organization's address."
-        />
-        {places}
-        <Soon
-          title="No domain of your own yet"
-          text="Each app has an address under this Organization's."
-          holds={["Your own domain, checked by a DNS record"]}
-        />
-      </>
-    ),
     "/settings/members": () => (
       <>
         <p className="fg-muted">
@@ -1583,21 +1575,17 @@ export function organizationPage(
         )}
       </>
     ),
-    "/settings/hosting": () => <HostingPage region={org.region ?? "eu"} />,
-    "/settings/data": () => (
-      <Soon
-        title="No backup yet"
-        text="Backups start with the first app that keeps data online."
-        holds={["Restore to any point of the last 30 days", "A full export, whenever you want it"]}
-      />
-    ),
+    "/hosting": () => hostingBody,
+    "/hosting/apps": () => hostingBody,
+    "/hosting/domains": () => hostingBody,
+    "/hosting/backups": () => hostingBody,
   };
   const [title, group] = SECTION_TITLES[section];
   const body = (
     <>
       {message?.error === undefined ? null : <Notice tone="red">{message.error}</Notice>}
       {message?.done === undefined ? null : <Notice tone="green">{message.done}</Notice>}
-      {section === "" ? null : (
+      {section === "" || tab !== undefined ? null : (
         <>
           <PageHeading title={title} />
           {section === "/settings/members" ? join : null}
@@ -1612,8 +1600,11 @@ export function organizationPage(
       title: section === "" ? org.name : `${title} · ${org.name}`,
       account,
       organizations,
-      here: `${base}${section}`,
-      crumbs: [[org.name, base], ...(group === undefined ? [] : [[group] as [string]]), [title]],
+      here: tab === undefined ? `${base}${section}` : `${base}/hosting`,
+      crumbs:
+        tab === undefined
+          ? [[org.name, base], ...(group === undefined ? [] : [[group] as [string]]), [title]]
+          : hostingCrumbs(org, section, tab),
       actions:
         org.joined && org.forgeron ? (
           <LinkKey href={`${org.signIn}/forgeron/start`} variant="primary">

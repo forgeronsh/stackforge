@@ -152,6 +152,11 @@ export type RestorePoint = { kind: "bookmark"; bookmark: string } | { kind: "cop
 
 /** One database resource of one app: nothing but the app's own tables. */
 export class DatabaseObject extends DurableObject {
+  /** The bytes this database takes. */
+  size(): number {
+    return this.ctx.storage.sql.databaseSize;
+  }
+
   /** Applies the migrations not applied yet, all or none; returns how many ran. */
   migrate(migrations: string[]): number {
     const driver = durableSql(this.ctx.storage);
@@ -497,6 +502,24 @@ export class AppHostObject extends DurableObject<HostBindings> {
         where.app,
       );
     return data;
+  }
+
+  /** What this app takes, in bytes: its databases, its own host, and the files it keeps. */
+  async sizes(): Promise<{ database: number; host: number; files: number }> {
+    let database = 0;
+    for (const name of this.#databaseNames()) database += await this.#database(name).size();
+    let files = 0;
+    const bucket = this.env.SF_BLOB_BUCKET;
+    if (bucket !== undefined) {
+      const prefix = `files/${this.ctx.id.toString()}/`;
+      let cursor: string | undefined;
+      do {
+        const page = await bucket.list({ prefix, ...(cursor === undefined ? {} : { cursor }) });
+        for (const object of page.objects) files += object.size;
+        cursor = page.truncated ? page.cursor : undefined;
+      } while (cursor !== undefined);
+    }
+    return { database, host: this.ctx.storage.sql.databaseSize, files };
   }
 
   /** Where backups keep the bytes of the files (the Org Host seals the rest); the platform says. */

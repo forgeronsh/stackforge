@@ -195,7 +195,16 @@ const forgeronStartOf = (org: string, domain: string) => `${orgOrigin(org, domai
 const STATE = /^[A-Za-z0-9_-]{16,64}$/;
 /** An Organization's page: its handle, then the section (console-page.ts ORGANIZATION_SECTIONS). */
 const ORGANIZATION_PATH =
-  /^\/orgs\/([a-z][a-z0-9]{0,38})((?:\/usage|\/apps|\/updates|\/logs|\/audit|\/support|\/settings(?:\/domains|\/members|\/mcp|\/hosting|\/data)?)?)$/;
+  /^\/orgs\/([a-z][a-z0-9]{0,38})((?:\/usage|\/apps|\/updates|\/logs|\/audit|\/support|\/settings(?:\/members|\/mcp)?|\/hosting(?:\/apps|\/domains|\/backups)?)?)$/;
+/** The technical detail of one app of an Organization, under its Hosting page. */
+const HOSTING_APP_PATH = /^\/orgs\/([a-z][a-z0-9]{0,38})\/hosting\/apps\/([a-z][a-z0-9]{0,38})$/;
+/** The three Settings pages that became tabs of Hosting: where each one went. */
+const MOVED_TO_HOSTING: Record<string, string> = {
+  hosting: "",
+  domains: "/domains",
+  data: "/backups",
+};
+const MOVED_PATH = /^\/orgs\/([a-z][a-z0-9]{0,38})\/settings\/(hosting|domains|data)$/;
 /** The section a refused form of an Organization shows its error in. */
 const sectionOf = (action: string | undefined): OrganizationSection =>
   action === "join"
@@ -296,12 +305,13 @@ export async function accountService(
     control === undefined
       ? []
       : (await control.organizations(account)).map(
-          ({ handle, name, icon, setupHidden, region }) => ({
+          ({ handle, name, icon, setupHidden, region, created }) => ({
             handle,
             name,
             icon,
             setupHidden,
             region,
+            created,
           }),
         );
 
@@ -402,14 +412,35 @@ export async function accountService(
         nonce,
       );
     }
+    const moved = MOVED_PATH.exec(path);
+    if (moved?.[1] !== undefined && moved[2] !== undefined)
+      return redirect(
+        `/orgs/${moved[1]}/hosting${MOVED_TO_HOSTING[moved[2]] ?? ""}`,
+        NO_STORE,
+        303,
+      );
     const match = ORGANIZATION_PATH.exec(path);
-    const handle = match?.[1];
+    const hostingApp = HOSTING_APP_PATH.exec(path);
+    const handle = match?.[1] ?? hostingApp?.[1];
     if (handle !== undefined) {
       const organizations = await owned(who.id);
       const view = await organizationView(door, organizations, handle, who, domain);
       if (view === null) return page(unknownOrganizationPage(who, organizations, nonce), nonce);
       const invited = url.searchParams.get("invited");
       if (match?.[2] === "/usage") view.builds = await buildsOf(door, handle);
+      const section = (
+        hostingApp === null ? (match?.[2] ?? "") : "/hosting/apps"
+      ) as OrganizationSection;
+      if (section.startsWith("/hosting") && door.orgHost !== undefined) {
+        const host = door.orgHost(handle);
+        const item = url.searchParams.get("item");
+        const slug = hostingApp?.[2];
+        view.hosting = {
+          facts: await host.hosting(),
+          ...(slug === undefined ? {} : { app: { slug, facts: await host.appFacts(slug) } }),
+          ...(item === null ? {} : { item }),
+        };
+      }
       return page(
         organizationPage(
           who,
@@ -417,7 +448,7 @@ export async function accountService(
           view,
           nonce,
           invited === null ? {} : { done: `${invited} is invited: the link is in their mail.` },
-          (match?.[2] ?? "") as OrganizationSection,
+          section,
         ),
         nonce,
       );

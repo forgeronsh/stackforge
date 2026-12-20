@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { HostingPage } from "./console-hosting.tsx";
 import { doc } from "./console-ui.tsx";
 import { UpdatesPage, waitingForApproval } from "./console-updates.tsx";
 
@@ -23,14 +22,5 @@ describe("updates page", () => {
   });
   it("draws an empty state without apps", () => {
     expect(doc(UpdatesPage({ apps: [], adminUrl: null }))).toContain("No app yet");
-  });
-});
-
-describe("hosting page", () => {
-  it("says where the server is and that Europe is a guarantee", () => {
-    const html = doc(HostingPage({ region: "eu" }));
-    expect(html).toContain("Europe");
-    expect(html).toContain("Kept inside it");
-    expect(html).toContain("No limit enforced yet");
   });
 });

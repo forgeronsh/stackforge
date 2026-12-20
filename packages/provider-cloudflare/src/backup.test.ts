@@ -124,6 +124,44 @@ describe("backups of an Organization", () => {
     expect(raw.startsWith("sfb1")).toBe(true);
     expect(raw).not.toContain("eve@globex.test");
 
+    // What the console lists: the backup with its size, its apps and files, and the app's detail.
+    const hosting = (await org("hosting")) as {
+      server: number;
+      apps: { app: string; slug: string; database: number | null; paths: string[] }[];
+      backups: {
+        key: string;
+        at: number;
+        bytes: number | null;
+        apps: string[] | null;
+        files: number | null;
+      }[];
+      history: { app: string; action: string; version: string; first: boolean }[];
+    };
+    expect(hosting.backups).toHaveLength(1);
+    expect(hosting.backups[0]).toMatchObject({ key, apps: ["local.hello"], files: 0 });
+    // Its size is the sealed bytes in the bucket.
+    expect(hosting.backups[0]?.bytes).toBe(raw.length);
+    expect(hosting.backups[0]?.at).toBeGreaterThan(Date.now() - 60_000);
+    expect(hosting.server).toBeGreaterThan(0);
+    expect(hosting.apps).toEqual([
+      expect.objectContaining({ app: "local.hello", slug: "hello", paths: [] }),
+    ]);
+    expect(hosting.apps[0]?.database).toBeGreaterThan(0);
+    expect(hosting.history).toEqual([
+      { app: "local.hello", at: expect.any(String), action: "live", version: "1.0.0", first: true },
+    ]);
+    const detail = (await org("appFacts", "hello")) as {
+      live: { version: string; outline: { actions: unknown[] } | null };
+      versions: { version: string; live: boolean }[];
+      sizes: { database: number } | null;
+    };
+    expect(detail.live?.version).toBe("1.0.0");
+    // The test bundle's manifest declares no action: the outline is kept, and empty.
+    expect(detail.live?.outline).toMatchObject({ actions: [], pages: [], views: [] });
+    expect(detail.versions).toEqual([expect.objectContaining({ version: "1.0.0", live: true })]);
+    expect(detail.sizes?.database).toBeGreaterThan(0);
+    expect(await org("appFacts", "nothing")).toBeNull();
+
     // After the backup: another greeting, another person, a new team.
     expect((await say(cookie, "Bob")).status).toBe(200);
     await org("addPerson", { name: "Zed", email: "zed@globex.test" });
@@ -151,6 +189,8 @@ describe("backups of an Organization", () => {
       "developer",
     ]);
     expect(await (await worker.fetch(`/__test/bucket?key=${key}`)).json()).toBeNull();
+    const metaKey = `${key.replace("globex/", "globex.meta/")}.json`;
+    expect(await (await worker.fetch(`/__test/bucket?key=${metaKey}`)).json()).toBeNull();
     const left = (await appHost("exportData")) as { host: { rows: Record<string, unknown> } };
     expect(
       Object.values(left.host.rows).every((t) => (t as { values: [] }).values.length === 0),
