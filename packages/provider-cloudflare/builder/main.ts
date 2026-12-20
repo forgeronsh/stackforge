@@ -49,6 +49,13 @@ let started = false;
 createServer((request, response) => {
   void (async () => {
     const path = new URL(request.url ?? "/", "http://builder").pathname;
+    if (path === "/contracts" && request.method === "GET") {
+      // The fingerprint of the contracts this image was made with.
+      response
+        .writeHead(200)
+        .end(await readFile("/opt/builder/contracts.sha256").catch(() => "unknown"));
+      return;
+    }
     if (path === "/bundle" && request.method === "GET") {
       // Read first: the status line goes out only once the answer is known.
       let bundle: Buffer;
