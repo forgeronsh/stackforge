@@ -1804,6 +1804,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           name: `${org}/${app}`,
           crons: release.crons,
           digest: release.digest,
+          realtime: release.realtime,
         });
         const ran = Math.max(0, ...Object.values(migrated));
         return ran === 0 ? [] : release.migrations.slice(-ran).map((m) => m.name);

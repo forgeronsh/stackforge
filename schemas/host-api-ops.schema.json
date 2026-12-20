@@ -53,7 +53,8 @@
                           "queue",
                           "schedule",
                           "secret",
-                          "job"
+                          "job",
+                          "realtime"
                         ]
                       },
                       "name": {
@@ -1585,6 +1586,51 @@
           ],
           "additionalProperties": false
         },
+        "realtime.publish": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                },
+                "event": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-zA-Z0-9_.-]{0,63}$"
+                },
+                "data": {
+                  "default": null,
+                  "$ref": "#/$defs/__schema4"
+                }
+              },
+              "required": [
+                "event"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "delivered": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "delivered"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "email.send": {
           "type": "object",
           "properties": {
@@ -2098,7 +2144,7 @@
               "type": "object",
               "properties": {
                 "value": {
-                  "$ref": "#/$defs/__schema4"
+                  "$ref": "#/$defs/__schema5"
                 }
               },
               "required": [
@@ -2120,7 +2166,7 @@
               "type": "object",
               "properties": {
                 "value": {
-                  "$ref": "#/$defs/__schema5"
+                  "$ref": "#/$defs/__schema6"
                 }
               },
               "required": [
@@ -3064,7 +3110,7 @@
                 "history": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/__schema6"
+                    "$ref": "#/$defs/__schema7"
                   }
                 }
               },
@@ -3526,7 +3572,7 @@
                 "events": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/__schema7"
+                    "$ref": "#/$defs/__schema8"
                   }
                 },
                 "more": {
@@ -3567,6 +3613,7 @@
         "secret.get",
         "step.get",
         "step.put",
+        "realtime.publish",
         "email.send",
         "people.get",
         "people.search",
@@ -3839,6 +3886,37 @@
           },
           "additionalProperties": {
             "$ref": "#/$defs/__schema7"
+          }
+        }
+      ]
+    },
+    "__schema8": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema8"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema8"
           }
         }
       ]

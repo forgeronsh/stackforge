@@ -122,6 +122,16 @@ export interface TestApp {
    * the email of `notify`): `to` is the first address, `message` the tag, `content` the mail.
    */
   readonly outbox: Readonly<Record<"email" | "sms" | "chat" | "in-app", Delivery[]>>;
+  /**
+   * The realtime messages the app published (`ctx.realtime.publish`), oldest first: what the
+   * pages that joined the channel would have received.
+   */
+  readonly published: readonly {
+    channel: string;
+    key: string | null;
+    event: string;
+    data: unknown;
+  }[];
   /** Trust decisions: the host's audit and the refusals the SDK made itself. */
   readonly audit: AuditEntry[];
   /** What the code recorded with `audit.record(...)`. */
@@ -207,6 +217,7 @@ export function testApp(options: TestAppOptions): TestApp {
           name,
         })),
         ...registry.secrets.map((name) => ({ kind: "secret" as const, name })),
+        ...registry.channels.map((name) => ({ kind: "realtime" as const, name })),
       ],
       agreements: options.agreements ?? (registry.app.data ?? []).map((d) => d.domain),
       secrets: options.secrets ?? {},
@@ -362,6 +373,7 @@ export function testApp(options: TestAppOptions): TestApp {
         emitted: (name) => events.filter((e) => e.name === name).map((e) => e.payload),
       },
       outbox: outbox as TestApp["outbox"],
+      published: host.published,
       get audit() {
         return [...host.audit, ...trust];
       },

@@ -20,6 +20,8 @@ bun run deps
 bun run deps:selftest
 bun run layers
 bun run sign-in-css --check
+# A system app whose code changes needs a new version, or its release is refused (pull requests).
+bun run catalog-versions
 bun run codemode-runner --check
 
 cargo fmt --all --check

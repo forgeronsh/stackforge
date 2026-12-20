@@ -86,6 +86,8 @@ pub struct HostOps {
     pub queue_send: HostOpsQueueSend,
     #[serde(rename = "queue.send_batch")]
     pub queue_send_batch: HostOpsQueueSendBatch,
+    #[serde(rename = "realtime.publish")]
+    pub realtime_publish: HostOpsRealtimePublish,
     #[serde(rename = "schedule.at")]
     pub schedule_at: HostOpsScheduleAt,
     #[serde(rename = "schedule.cancel")]
@@ -1297,7 +1299,7 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsAdminAppsVersionsArgsApp {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminAppsVersionsResult {
-    pub history: ::std::vec::Vec<Schema6>,
+    pub history: ::std::vec::Vec<Schema7>,
     pub kept: ::std::vec::Vec<HostOpsAdminAppsVersionsResultKeptItem>,
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub live: ::std::option::Option<HostOpsAdminAppsVersionsResultLive>,
@@ -1901,7 +1903,7 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsAdminAuditSearchArgsPerson {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminAuditSearchResult {
-    pub events: ::std::vec::Vec<Schema7>,
+    pub events: ::std::vec::Vec<Schema8>,
     pub more: bool,
 }
 #[doc = "`HostOpsAdminMarketplaceDismiss`"]
@@ -7878,6 +7880,8 @@ pub enum HostOpsHostHelloResultResourcesItemKind {
     Secret,
     #[serde(rename = "job")]
     Job,
+    #[serde(rename = "realtime")]
+    Realtime,
 }
 impl ::std::convert::TryFrom<&str> for HostOpsHostHelloResultResourcesItemKind {
     type Error = self::error::ConversionError;
@@ -7903,6 +7907,7 @@ impl ::std::fmt::Display for HostOpsHostHelloResultResourcesItemKind {
             Self::Schedule => f.write_str("schedule"),
             Self::Secret => f.write_str("secret"),
             Self::Job => f.write_str("job"),
+            Self::Realtime => f.write_str("realtime"),
         }
     }
 }
@@ -7917,6 +7922,7 @@ impl ::std::str::FromStr for HostOpsHostHelloResultResourcesItemKind {
             "schedule" => Ok(Self::Schedule),
             "secret" => Ok(Self::Secret),
             "job" => Ok(Self::Job),
+            "realtime" => Ok(Self::Realtime),
             _ => Err("invalid value".into()),
         }
     }
@@ -9478,7 +9484,7 @@ pub struct HostOpsPersonPreferencesGetArgs {}
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsPersonPreferencesGetResult {
-    pub value: Schema4,
+    pub value: Schema5,
 }
 #[doc = "`HostOpsPersonPreferencesPut`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
@@ -9491,7 +9497,7 @@ pub struct HostOpsPersonPreferencesPut {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsPersonPreferencesPutArgs {
-    pub value: Schema5,
+    pub value: Schema6,
 }
 #[doc = "`HostOpsPersonPreferencesPutResult`"]
 #[derive(
@@ -9707,6 +9713,160 @@ pub struct HostOpsQueueSendBatchResult {
 pub struct HostOpsQueueSendResult {
     pub deduplicated: bool,
     pub message_id: ::std::string::String,
+}
+#[doc = "`HostOpsRealtimePublish`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsRealtimePublish {
+    pub args: HostOpsRealtimePublishArgs,
+    pub result: HostOpsRealtimePublishResult,
+}
+#[doc = "`HostOpsRealtimePublishArgs`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsRealtimePublishArgs {
+    #[serde(default = "defaults::host_ops_realtime_publish_args_data")]
+    pub data: Schema4,
+    pub event: HostOpsRealtimePublishArgsEvent,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub key: ::std::option::Option<HostOpsRealtimePublishArgsKey>,
+}
+#[doc = "`HostOpsRealtimePublishArgsEvent`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsRealtimePublishArgsEvent(::std::string::String);
+impl ::std::ops::Deref for HostOpsRealtimePublishArgsEvent {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsRealtimePublishArgsEvent> for ::std::string::String {
+    fn from(value: HostOpsRealtimePublishArgsEvent) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsRealtimePublishArgsEvent {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[a-z][a-zA-Z0-9_.-]{0,63}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[a-z][a-zA-Z0-9_.-]{0,63}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsRealtimePublishArgsEvent {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsRealtimePublishArgsEvent {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsRealtimePublishArgsEvent {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsRealtimePublishArgsEvent {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsRealtimePublishArgsKey`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsRealtimePublishArgsKey(::std::string::String);
+impl ::std::ops::Deref for HostOpsRealtimePublishArgsKey {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsRealtimePublishArgsKey> for ::std::string::String {
+    fn from(value: HostOpsRealtimePublishArgsKey) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsRealtimePublishArgsKey {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsRealtimePublishArgsKey {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsRealtimePublishArgsKey {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsRealtimePublishArgsKey {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsRealtimePublishArgsKey {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsRealtimePublishResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsRealtimePublishResult {
+    pub delivered: i64,
 }
 #[doc = "`HostOpsScheduleAt`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
@@ -10565,6 +10725,37 @@ impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Sch
         Self::Object(value)
     }
 }
+#[doc = "`Schema8`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum Schema8 {
+    String(::std::string::String),
+    Number(f64),
+    Boolean(bool),
+    Null,
+    Array(::std::vec::Vec<Schema8>),
+    Object(::std::collections::HashMap<::std::string::String, Schema8>),
+}
+impl ::std::convert::From<f64> for Schema8 {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<bool> for Schema8 {
+    fn from(value: bool) -> Self {
+        Self::Boolean(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<Schema8>> for Schema8 {
+    fn from(value: ::std::vec::Vec<Schema8>) -> Self {
+        Self::Array(value)
+    }
+}
+impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Schema8>> for Schema8 {
+    fn from(value: ::std::collections::HashMap<::std::string::String, Schema8>) -> Self {
+        Self::Object(value)
+    }
+}
 #[doc = " Generation of default values for serde."]
 pub mod defaults {
     pub(super) fn default_nzu64<T, const V: u64>() -> T
@@ -10590,6 +10781,9 @@ pub mod defaults {
     }
     pub(super) fn host_ops_people_search_args_query() -> super::HostOpsPeopleSearchArgsQuery {
         super::HostOpsPeopleSearchArgsQuery("".to_string())
+    }
+    pub(super) fn host_ops_realtime_publish_args_data() -> super::Schema4 {
+        super::Schema4::Null
     }
     pub(super) fn host_ops_schedule_at_args_payload() -> super::Schema1 {
         super::Schema1::Null

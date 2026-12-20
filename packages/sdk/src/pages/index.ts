@@ -15,6 +15,8 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
+  useState,
   useSyncExternalStore,
   type ComponentType,
   type MouseEvent,
@@ -24,6 +26,7 @@ import { createRoot } from "react-dom/client";
 
 import type { PageDefinition } from "../declarations.ts";
 import { createHooks } from "../hooks.ts";
+import { membersOf, realtime, type PresenceMember, type RealtimeFrame } from "./realtime.ts";
 import { action, query } from "./client.ts";
 import { withBase, withoutBase } from "./base.ts";
 import { compile, match } from "./router.ts";
@@ -121,22 +124,100 @@ export function useLocation(): { pathname: string; search: URLSearchParams } {
 
 // Queries and actions.
 
-export type { ActionState, QueryState } from "../hooks.ts";
+export type { ActionState, LiveChannel, QueryOptions, QueryState } from "../hooks.ts";
+export {
+  RealtimeConnection,
+  realtime,
+  type PresenceMember,
+  type RealtimeFrame,
+  type Where,
+} from "./realtime.ts";
 
 const hooks = createHooks({
   query: (name, input, init) => query(name, input, init),
   action: (name, input) => action(name, input),
+  live: (where, changed) =>
+    realtime().subscribe(where, (frame) => {
+      if (frame.t === "message" || frame.t === "joined") changed();
+    }),
 });
 
 /**
  * Runs a query and keeps its result; it reads again when its input changes and after any action
  * of the page succeeds. Types come from the declaration, imported as a type only:
- * `useQuery<typeof listGreetings>("greetings.list", { limit: 10 })`.
+ * `useQuery<typeof listGreetings>("greetings.list", { limit: 10 })`. With `{ live: "issues" }`
+ * it also reads again on each message of that realtime channel, whoever changed the data.
  */
 export const useQuery = hooks.useQuery;
 
 /** An action to run from a page: `const say = useAction<typeof sayHello>("greetings.sayHello")`. */
 export const useAction = hooks.useAction;
+
+// Realtime.
+
+/**
+ * Listens to a realtime channel the app declares, or one instance of it (`key`) while the
+ * component is shown: `useChannel("issue", key, (m) => ...)`. `m.from` is who sent it, as the
+ * host says (`null`: the app). Returns `send`, for a channel whose `send` lets this person.
+ */
+export function useChannel(
+  channel: string,
+  key: string | undefined,
+  onMessage: (message: Extract<RealtimeFrame, { t: "message" }>) => void,
+): { send: (event: string, data?: unknown) => void } {
+  const handler = useRef(onMessage);
+  handler.current = onMessage;
+  useEffect(
+    () =>
+      realtime().subscribe(key === undefined ? { channel } : { channel, key }, (frame) => {
+        if (frame.t === "message") handler.current(frame);
+      }),
+    [channel, key],
+  );
+  return useMemo(
+    () => ({
+      send: (event: string, data: unknown = null) =>
+        realtime().send(key === undefined ? { channel } : { channel, key }, event, data as never),
+    }),
+    [channel, key],
+  );
+}
+
+/**
+ * Shows this person present on a presence channel while the component is shown, with a small
+ * state of their own (`{ typing: true }`, 1 KB of JSON at most), and returns everyone present:
+ * one entry per person, this one included.
+ */
+export function usePresence(
+  channel: string,
+  key: string | undefined,
+  state: unknown = {},
+): PresenceMember[] {
+  const [members, setMembers] = useState<PresenceMember[]>([]);
+  const json = JSON.stringify(state ?? {});
+  const first = useRef(json);
+  useEffect(() => {
+    const where = key === undefined ? { channel } : { channel, key };
+    const stop = realtime().subscribe(
+      where,
+      (frame) => {
+        const found = membersOf(frame);
+        if (found !== undefined) setMembers(found);
+      },
+      JSON.parse(first.current),
+    );
+    return () => {
+      stop();
+      setMembers([]);
+    };
+  }, [channel, key]);
+  useEffect(() => {
+    if (json === first.current) return;
+    first.current = json;
+    realtime().setPresence(key === undefined ? { channel } : { channel, key }, JSON.parse(json));
+  }, [channel, key, json]);
+  return members;
+}
 
 // The app.
 

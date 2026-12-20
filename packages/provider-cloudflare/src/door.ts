@@ -6,7 +6,10 @@
  * Organization session and answers with a one-time code; the app's address trades it for its
  * cookie. The app never sees a cookie of the platform, nor a header it did not get from here.
  */
+import { REALTIME_PATH } from "@stackforge/contracts/realtime";
+
 import { addressOf, orgOrigin } from "./address.ts";
+import { REALTIME_PERSON_HEADER } from "./realtime.ts";
 import { serveAsset, type AssetReader } from "./assets.ts";
 import { ORG_ICON_PATH, iconResponse } from "./icon.ts";
 import { hubAnswer, isHubPath } from "./hub.ts";
@@ -250,6 +253,29 @@ async function app(
       : json(401, "UNAUTHENTICATED", "Sign in to use this app.", {
           "x-stackforge-sign-in": there.toString(),
         });
+  }
+
+  // The app's realtime: the socket goes to its App Host, with who it is for (M03).
+  if (url.pathname === REALTIME_PATH) {
+    if ((request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket")
+      return json(426, "UPGRADE_REQUIRED", "Open this address as a WebSocket.");
+    // Another site's page never opens a socket in a person's name.
+    if (!sameOrigin(request, full))
+      return json(403, "FORBIDDEN", "Open the socket from the app's own pages.");
+    const p = resolved.person;
+    return door.appHost(`${orgName}/${installed.app}`).fetch(
+      new Request(`https://app-host.internal${REALTIME_PATH}`, {
+        headers: {
+          upgrade: "websocket",
+          [REALTIME_PERSON_HEADER]: JSON.stringify({
+            id: p.id,
+            levels: p.levels,
+            session: p.session,
+            assurance: p.assurance,
+          }),
+        },
+      }),
+    );
   }
 
   // What the shared bar and the hub read: the door's own answers, with this app's cookie.

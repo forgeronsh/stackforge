@@ -265,12 +265,15 @@ export async function accountService(
   const owned = async (account: string): Promise<ConsoleOrganization[]> =>
     control === undefined
       ? []
-      : (await control.organizations(account)).map(({ handle, name, icon, setupHidden }) => ({
-          handle,
-          name,
-          icon,
-          setupHidden,
-        }));
+      : (await control.organizations(account)).map(
+          ({ handle, name, icon, setupHidden, region }) => ({
+            handle,
+            name,
+            icon,
+            setupHidden,
+            region,
+          }),
+        );
 
   if (request.method === "GET" || request.method === "HEAD") {
     if (path === "/") {
@@ -364,6 +367,7 @@ export async function accountService(
       const view = await organizationView(door, organizations, handle, who, domain);
       if (view === null) return page(unknownOrganizationPage(who, organizations, nonce), nonce);
       const invited = url.searchParams.get("invited");
+      if (match?.[2] === "/usage") view.builds = await buildsOf(door, handle);
       return page(
         organizationPage(
           who,

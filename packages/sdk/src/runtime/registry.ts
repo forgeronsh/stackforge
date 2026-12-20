@@ -94,6 +94,11 @@ export class Registry {
     }
   }
 
+  /** The realtime channels app.ts declares. */
+  get channels(): string[] {
+    return Object.keys(this.app.realtime ?? {});
+  }
+
   /** Every access level of the app: built-in and its own. */
   get levels(): string[] {
     return [...BUILT_IN_LEVELS, ...Object.keys(this.app.access?.levels ?? {})];
