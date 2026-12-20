@@ -11,6 +11,10 @@
  * stay "Soon" until we choose how to word that promise.
  */
 
+import type { ReactElement } from "react";
+
+import { Badge } from "@stackforge/ui/badge";
+
 export const REGION_IDS = ["eu", "us", "asia"] as const;
 export type Region = (typeof REGION_IDS)[number];
 
@@ -108,10 +112,10 @@ const FLAGS: Record<Region, readonly string[]> = {
 };
 
 /** The flag of a region as a crisp SVG, one rectangle per run of equal pixels. */
-export function flagSvg(region: Region): string {
+export function Flag({ region }: { region: Region }): ReactElement {
   const rows = FLAGS[region];
   const width = Math.max(...rows.map((r) => r.length));
-  let rects = "";
+  const rects: ReactElement[] = [];
   rows.forEach((row, y) => {
     let x = 0;
     while (x < row.length) {
@@ -120,25 +124,56 @@ export function flagSvg(region: Region): string {
       while (end < row.length && row[end] === c) end++;
       const fill = PALETTE[c];
       if (fill !== undefined)
-        rects += `<rect x="${x}" y="${y}" width="${end - x}" height="1" fill="${fill}"/>`;
+        rects.push(<rect key={`${x}-${y}`} x={x} y={y} width={end - x} height={1} fill={fill} />);
       x = end;
     }
   });
-  return `<svg class="fc-flag" viewBox="0 0 ${width} ${rows.length}" width="${width * 2}" height="${rows.length * 2}" shape-rendering="crispEdges" role="img" aria-label="${REGIONS[region].label} flag">${rects}</svg>`;
+  return (
+    <svg
+      className="fc-flag"
+      viewBox={`0 0 ${width} ${rows.length}`}
+      width={width * 2}
+      height={rows.length * 2}
+      shapeRendering="crispEdges"
+      role="img"
+      aria-label={`${REGIONS[region].label} flag`}
+    >
+      {rects}
+    </svg>
+  );
 }
 
-const esc = (value: string) => value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-
 /** Three big choices on one line: Europe, USA, Asia. Only the available ones can be picked. */
-export function regionPicker(selected: Region = DEFAULT_REGION): string {
-  const options = REGION_IDS.map((id) => {
-    const r = REGIONS[id];
-    const on = r.available && id === selected;
-    return `<label class="fc-region${r.available ? "" : " fc-region-off"}"><input type="radio" name="region" value="${id}"${on ? " checked" : ""}${r.available ? "" : " disabled"}>${flagSvg(id)}<b>${esc(r.label)}${r.available ? "" : ' <span data-slot="badge" class="fg-badge-outline fg-c-gray">Soon</span>'}</b><span class="fg-faint">${esc(r.about)}</span></label>`;
-  }).join("");
-  return `<fieldset class="fg-field fc-regions"><legend class="fg-field-label">Where are its servers?</legend>
-<div class="fc-region-row" role="radiogroup">${options}</div>
-<p class="fg-field-hint">Chosen once, now: its apps and data stay there. More regions are coming.</p></fieldset>`;
+export function RegionPicker({ selected = DEFAULT_REGION }: { selected?: Region }): ReactElement {
+  return (
+    <fieldset className="fg-field fc-regions">
+      <legend className="fg-field-label">Where are its servers?</legend>
+      <div className="fc-region-row" role="radiogroup">
+        {REGION_IDS.map((id) => {
+          const r = REGIONS[id];
+          return (
+            <label key={id} className={`fc-region${r.available ? "" : " fc-region-off"}`}>
+              <input
+                type="radio"
+                name="region"
+                value={id}
+                defaultChecked={r.available && id === selected}
+                disabled={!r.available}
+              />
+              <Flag region={id} />
+              <b>
+                {r.label} {r.available ? null : <Badge tone="neutral">Soon</Badge>}
+              </b>
+              <span className="fg-faint">{r.about}</span>
+            </label>
+          );
+        })}
+      </div>
+      <p className="fg-field-hint">
+        Chosen once, now: its apps and data stay there. More regions are coming.
+      </p>
+    </fieldset>
+  );
 }
 
 export const REGION_CSS =

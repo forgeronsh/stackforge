@@ -1,7 +1,9 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 
 import { regionStub } from "./jurisdiction.ts";
-import { REGIONS, REGION_IDS, flagSvg, parseRegion, regionPicker } from "./region.ts";
+import { Flag, REGIONS, REGION_IDS, RegionPicker, parseRegion } from "./region.tsx";
 
 describe("regions", () => {
   it("opens Europe only, kept by the EU jurisdiction", () => {
@@ -18,9 +20,11 @@ describe("regions", () => {
   });
 
   it("draws a pixel flag and a picker on one line", () => {
-    for (const id of REGION_IDS) expect(flagSvg(id)).toContain("crispEdges");
-    expect(regionPicker().match(/type="radio"/g)).toHaveLength(3);
-    expect(regionPicker()).not.toMatch(/value="us"[^>]*checked/);
+    for (const id of REGION_IDS)
+      expect(renderToStaticMarkup(createElement(Flag, { region: id }))).toContain("crispEdges");
+    const picker = renderToStaticMarkup(createElement(RegionPicker, {}));
+    expect(picker.match(/type="radio"/g)).toHaveLength(3);
+    expect(picker).not.toMatch(/value="us"[^>]*checked/);
   });
 
   it("places an object by jurisdiction in Europe and by hint elsewhere", () => {

@@ -56,7 +56,7 @@ import {
   type Refused,
 } from "./oauth.ts";
 import { useWorkerQuickJS } from "./quickjs.ts";
-import { escape, key, page } from "./sign-in-page.ts";
+import { consentPage, refusedPage } from "./sign-in-page.tsx";
 
 const MCP_PATH = "/mcp";
 /** The one scope: the member's apps, with the member's rights. */
@@ -246,19 +246,7 @@ class McpSite {
   /** A refusal that cannot go back to the client: shown. */
   refused(text: string): Response {
     const nonce = crypto.randomUUID().replaceAll("-", "");
-    return html(
-      {
-        status: 400,
-        html: page(
-          "This app cannot connect",
-          `<p class="fg-muted">${escape(text)}</p>`,
-          null,
-          nonce,
-          "",
-        ),
-      },
-      nonce,
-    );
+    return html(refusedPage(text, nonce), nonce);
   }
 
   /** The client a `client_id` names: a document read (again after a day), or a client that registered. */
@@ -346,34 +334,32 @@ class McpSite {
     csrf: string,
   ): Promise<Response> {
     const apps = await this.host.mcpApps(person);
-    const list =
-      apps.length === 0
-        ? "<p>You have no app it could use yet.</p>"
-        : `<ul>${apps.map((a) => `<li>${escape(a.name)}</li>`).join("")}</ul>`;
-    const hidden = [
-      "client_id",
-      "redirect_uri",
-      "response_type",
-      "code_challenge",
-      "code_challenge_method",
-      "state",
-      "resource",
-      "scope",
-    ]
-      .flatMap((name) => {
+    const hidden = Object.fromEntries(
+      [
+        "client_id",
+        "redirect_uri",
+        "response_type",
+        "code_challenge",
+        "code_challenge_method",
+        "state",
+        "resource",
+        "scope",
+      ].flatMap((name) => {
         const value = params.get(name);
-        return value === null
-          ? []
-          : [`<input type="hidden" name="${name}" value="${escape(value)}">`];
-      })
-      .join("");
-    const from = client.id.startsWith("https://")
-      ? ` (${escape(addressOf(client.id)?.host ?? "")})`
-      : "";
+        return value === null ? [] : [[name, value] as const];
+      }),
+    );
+    const from = client.id.startsWith("https://") ? (addressOf(client.id)?.host ?? "") : "";
     const nonce = crypto.randomUUID().replaceAll("-", "");
-    const body = `<p><strong>${escape(client.name)}</strong>${from} asks to use your apps of ${escape(await this.#name())}, as you: it will see and do what you can, nothing more.</p>${list}<p class="fg-muted">You can end this connection at any time.</p><form method="post" action="/authorize">${hidden}<input type="hidden" name="csrf" value="${csrf}">${key("Allow", "primary", 'type="submit" name="decision" value="allow"')}${key("Cancel", "secondary", 'type="submit" name="decision" value="deny"')}</form>`;
     return html(
-      { status: 200, html: page(`Connect ${client.name}`, body, null, nonce, "") },
+      consentPage(
+        { name: client.name, from },
+        await this.#name(),
+        apps.map((a) => a.name),
+        hidden,
+        csrf,
+        nonce,
+      ),
       nonce,
       {},
       // The form lands on the client's address through a redirect, which a browser checks.

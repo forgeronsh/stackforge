@@ -235,9 +235,9 @@ describe("the console, without the CLI", () => {
     expect(newOrg).not.toContain('type="checkbox"');
     expect(newOrg).not.toContain('type="file"');
     // Where its servers are: one line, Europe open, USA and Asia "Soon" and not selectable.
-    expect(newOrg).toContain('name="region" value="eu" checked');
-    expect(newOrg).toMatch(/name="region" value="us" disabled/);
-    expect(newOrg).toMatch(/name="region" value="asia" disabled/);
+    expect(newOrg).toMatch(/name="region" checked="" value="eu"/);
+    expect(newOrg).toMatch(/disabled="" name="region" value="us"/);
+    expect(newOrg).toMatch(/disabled="" name="region" value="asia"/);
     expect(newOrg.match(/class="fc-flag"/g)).toHaveLength(3);
     expect(newOrg.match(/>Soon</g)).toHaveLength(2);
     // A closed region is not created, even when the form is forged.
@@ -289,14 +289,15 @@ describe("the console, without the CLI", () => {
     // Every entry of both sidebars opens a page of its own, lit in the sidebar.
     const home = await page("/", cookie);
     const entries = [
-      ...home.matchAll(/class="fg-nav-i"[^>]*?href="([^"]+)"|href="([^"]+)" class="fg-nav-i"/g),
+      ...home.matchAll(
+        /class="fg-nav-i[^"]*"[^>]*?href="([^"]+)"|href="([^"]+)" class="fg-nav-i[^"]*"/g,
+      ),
     ]
       .map((m) => m[1] ?? m[2] ?? "")
       .filter((href) => href.startsWith("/"));
     expect(entries).toContain("/billing");
-    // On a phone the sidebar opens from the menu key of the title bar, without a script.
-    expect(home).toContain('<input type="checkbox" id="fc-nav" class="fc-nav-toggle"');
-    expect(home).toContain('<label for="fc-nav" class="fc-burger"');
+    // The page is the kit's workspace shell.
+    expect(home).toContain("fg-ws-app");
     expect(entries).toContain("/developer/submissions");
     for (const href of [
       ...entries,
@@ -306,7 +307,9 @@ describe("the console, without the CLI", () => {
     ]) {
       const opened = await at(`${CONSOLE}${href}`, { cookie });
       expect({ href, status: opened.status }).toEqual({ href, status: 200 });
-      expect(await opened.text()).toContain(`href="${href}" class="fg-nav-i" aria-current="page"`);
+      expect(await opened.text()).toMatch(
+        new RegExp(`href="${href}" class="fg-nav-i fg-on" aria-current="page"`),
+      );
     }
 
     // A member invited by mail.
@@ -377,11 +380,11 @@ describe("the console, without the CLI", () => {
     expect(icon).toContain("Hub · Omega Labs");
     expect(icon).toContain("omega.forgeron.test");
     expect(icon).toContain('rel="icon" href="data:image/svg+xml');
-    // Its script is let in by the page's policy, and nothing in it is styled inline.
+    // Its script is let in by the page's policy; the kit's components set style attributes, which it allows.
     const policy = first.headers.get("content-security-policy") ?? "";
     const nonce = /'nonce-([^']+)'/.exec(policy)?.[1] ?? "none";
     expect(icon).toContain(`<script nonce="${nonce}">`);
-    expect(icon).not.toMatch(/ style="/);
+    expect(policy).toContain("style-src-attr 'unsafe-inline'");
 
     // Continue with no file: on to the apps.
     const skipped = await form(`${CONSOLE}/orgs/omega/setup/icon`, {}, cookie);
@@ -530,7 +533,7 @@ describe("Sign in with Forgeron", () => {
       await at("https://gamma.forgeron.test/?app=tasks&return=%2Fissues")
     ).text();
     expect(signIn).toContain(
-      'id="forgeron-sign-in" href="/forgeron/start?app=tasks&amp;return=%2Fissues"',
+      'href="/forgeron/start?app=tasks&amp;return=%2Fissues" id="forgeron-sign-in"',
     );
 
     // Tom, invited, has a Forgeron account at the same proven address: asked once, then in.

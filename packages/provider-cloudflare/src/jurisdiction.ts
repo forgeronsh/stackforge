@@ -10,7 +10,7 @@
  * made without it, so a name moved here starts empty.
  */
 
-import { REGIONS, type Region } from "./region.ts";
+import { REGIONS, type Region } from "./region.tsx";
 
 /** The same namespace, restricted to the EU jurisdiction (a namespace without one stays as is). */
 export function eu<T extends DurableObjectNamespace<never>>(ns: T): T {

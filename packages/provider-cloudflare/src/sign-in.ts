@@ -33,7 +33,7 @@ import {
   signedOutPage,
   signInPage,
   type Continue,
-} from "./sign-in-page.ts";
+} from "./sign-in-page.tsx";
 
 /** What the sign-in needs of the front door. */
 export interface SignInDoor {

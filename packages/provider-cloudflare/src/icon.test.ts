@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { signInPage } from "./sign-in-page.ts";
+import { signInPage } from "./sign-in-page.tsx";
 import {
   FORGERON_ICON,
   ICON_MAX_BYTES,
@@ -65,7 +65,7 @@ describe("iconResponse", () => {
 describe("the sign-in page", () => {
   it("names a tab icon", () => {
     const { html } = signInPage("moreau", { app: null, return: "/" }, "nonce");
-    expect(html).toContain(`<link rel="icon" href="${FORGERON_ICON}">`);
+    expect(html).toContain(`<link rel="icon" href="${FORGERON_ICON}"/>`);
   });
 });
 

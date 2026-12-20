@@ -7,7 +7,7 @@
  * One object for the whole platform in phase 2; the list moves to a database when it grows.
  */
 import { regionStub } from "./jurisdiction.ts";
-import { DEFAULT_REGION, REGIONS, parseRegion, type Region } from "./region.ts";
+import { DEFAULT_REGION, REGIONS, parseRegion, type Region } from "./region.tsx";
 import { DurableObject } from "cloudflare:workers";
 import type { TrustEnvelope, TrustRoot } from "@stackforge/contracts/trust";
 

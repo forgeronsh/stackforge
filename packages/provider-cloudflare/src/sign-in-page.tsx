@@ -1,0 +1,483 @@
+/**
+ * The pages of the sign-in address (`<org>.<domain>`): an address, a code by mail, a
+ * passkey. Plain HTML that works without script, except the passkey, which needs WebAuthn. Every
+ * page is a card of the kit's sign-in block (its components, rendered on the server), served with a
+ * strict Content Security Policy: its one script and style carry a nonce.
+ */
+import { Alert } from "@stackforge/ui/alert";
+import { Button } from "@stackforge/ui/button";
+import { Field, Input } from "@stackforge/ui/form";
+import type { ComponentProps, ReactNode } from "react";
+import { KIT_CSS } from "./kit-css.ts";
+import { doc } from "./console-ui.tsx";
+import { FORGERON_ICON } from "./icon.ts";
+
+/** Where the person was going: kept through every form. */
+export interface Continue {
+  app: string | null;
+  return: string;
+}
+
+const Hidden = ({ go }: { go: Continue }) => (
+  <>
+    {go.app === null ? null : <input type="hidden" name="app" value={go.app} />}
+    <input type="hidden" name="return" value={go.return} />
+  </>
+);
+
+/** The address to go on to once signed in. */
+export const continueUrl = (go: Continue): string => {
+  // Signing in for the MCP address goes back to its consent screen, whichever way the person signed in.
+  if (go.app === null)
+    return go.return.startsWith("/authorize?")
+      ? `/?${new URLSearchParams({ return: go.return }).toString()}`
+      : "/";
+  const params = new URLSearchParams({ app: go.app, return: go.return });
+  return `/?${params.toString()}`;
+};
+
+/** A field of a form: the kit's `Field` (label above, hint under) around its `Input`. */
+export function TextField({
+  label,
+  hint,
+  ...input
+}: { label: ReactNode; hint?: ReactNode } & ComponentProps<"input">) {
+  return (
+    <Field label={label} {...(hint === undefined ? {} : { hint })}>
+      {(control) => <Input {...control} {...input} />}
+    </Field>
+  );
+}
+
+/** A key of the kit, full width in the card: `primary` for the one way on, `secondary` else. */
+export function Key({
+  kind = "primary",
+  children,
+  ...rest
+}: { kind?: "primary" | "secondary" } & Omit<ComponentProps<"button">, "className">) {
+  return (
+    <Button type="submit" size="lg" variant={kind} {...rest}>
+      {children}
+    </Button>
+  );
+}
+
+/** A link drawn as a secondary key, for the way on from a page. */
+export const KeyLink = ({
+  href,
+  children,
+  kind = "secondary",
+  id,
+}: {
+  href: string;
+  children: ReactNode;
+  kind?: "primary" | "secondary";
+  id?: string;
+}) => (
+  <Button href={href} size="lg" variant={kind} {...(id === undefined ? {} : { id })}>
+    {children}
+  </Button>
+);
+
+/** A line under the title. */
+export const Lead = ({ children }: { children: ReactNode }) => (
+  <p className="fg-muted">{children}</p>
+);
+
+/** The small print at the foot of the card. */
+export const Hint = ({ children }: { children: ReactNode }) => (
+  <p className="fg-auth-hint">{children}</p>
+);
+
+/** The dotted rule between two ways in. */
+export const Or = ({ text = "or" }: { text?: string }) => <div className="fg-or">{text}</div>;
+
+/** What went wrong, above the form, as the kit's alert. */
+export const Problem = ({ message }: { message: string | undefined }) =>
+  message === undefined ? null : <Alert tone="danger">{message}</Alert>;
+
+/** Where the passkey script tells what went wrong: hidden until then, then the kit's alert. */
+export const PasskeyError = () => <div role="alert" id="passkey-error" hidden />;
+
+/** The script of the passkey buttons: WebAuthn, then the JSON calls of the sign-in. */
+const SCRIPT = `
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)))
+  .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+const bytes = (s) => Uint8Array.from(atob(s.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
+const post = async (path, body) => {
+  const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify(body ?? {}) });
+  return r.json();
+};
+const error = document.getElementById("passkey-error");
+const fail = (text) => {
+  if (!error) return;
+  const body = document.createElement("p");
+  body.className = "fg-alert-body";
+  body.textContent = text;
+  error.className = "fg-alert fg-c-red";
+  error.replaceChildren(body);
+  error.hidden = false;
+};
+const go = JSON.parse(document.getElementById("continue")?.textContent ?? "{}");
+document.getElementById("passkey-sign-in")?.addEventListener("click", async () => {
+  try {
+    const o = await post("/passkey/sign-in/options");
+    const c = await navigator.credentials.get({ publicKey: { challenge: bytes(o.challenge),
+      rpId: o.rpId, userVerification: "required", timeout: 120000 } });
+    const r = await post("/passkey/sign-in", { ...go, credential: { id: c.id, type: c.type,
+      response: { clientDataJSON: b64(c.response.clientDataJSON),
+        authenticatorData: b64(c.response.authenticatorData), signature: b64(c.response.signature),
+        userHandle: c.response.userHandle ? b64(c.response.userHandle) : null } } });
+    if (r.ok) location.assign(r.next); else fail("This passkey did not sign you in. Use a code by mail.");
+  } catch { fail("No passkey was used. Use a code by mail."); }
+});
+document.getElementById("passkey-add")?.addEventListener("click", async () => {
+  try {
+    const o = await post("/passkey/register/options");
+    const c = await navigator.credentials.create({ publicKey: { challenge: bytes(o.challenge),
+      rp: { id: o.rpId, name: o.rpName }, user: { id: bytes(o.user.id), name: o.user.name,
+        displayName: o.user.displayName },
+      pubKeyCredParams: o.algorithms.map((alg) => ({ type: "public-key", alg })),
+      excludeCredentials: o.exclude.map((id) => ({ type: "public-key", id: bytes(id) })),
+      authenticatorSelection: { residentKey: "required", userVerification: "required" },
+      attestation: "none", timeout: 120000 } });
+    const r = await post("/passkey/register", { credential: { id: c.id, type: c.type,
+      response: { clientDataJSON: b64(c.response.clientDataJSON),
+        attestationObject: b64(c.response.attestationObject) } } });
+    if (r.ok) location.assign(go.next ?? "/"); else fail("This passkey could not be added.");
+  } catch { fail("No passkey was added."); }
+});
+`;
+
+/**
+ * A page of the sign-in, as a card of the kit's sign-in block in the middle of the page: the mark,
+ * `heading`, then `children` (paragraphs, a form of fields and keys, links). The kit's stylesheet is
+ * inline, under the page's nonce; its fonts are data: URLs.
+ */
+export function page(options: {
+  title: string;
+  children: ReactNode;
+  go: Continue | null;
+  nonce: string;
+  script?: string;
+  heading?: string;
+  css?: string;
+}): string {
+  const { title, children, go, nonce } = options;
+  const data =
+    go === null
+      ? "{}"
+      : JSON.stringify({ ...go, next: continueUrl(go) }).replaceAll("<", "\\u003c");
+  const script = options.script ?? SCRIPT;
+  return doc(
+    <html lang="en">
+      <head>
+        <meta charSet="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="referrer" content="same-origin" />
+        <link rel="icon" href={FORGERON_ICON} />
+        <title>{title}</title>
+        <style nonce={nonce} dangerouslySetInnerHTML={{ __html: options.css ?? KIT_CSS }} />
+      </head>
+      <body className="fg-auth-page">
+        <main className="fg-slab fg-auth">
+          <div className="fg-auth-head">
+            <span className="fg-auth-mark" aria-hidden="true" />
+            <h1 className="fg-b-h2">{options.heading ?? title}</h1>
+          </div>
+          {children}
+        </main>
+        <script type="application/json" id="continue" dangerouslySetInnerHTML={{ __html: data }} />
+        {script === "" ? null : (
+          <script nonce={nonce} dangerouslySetInnerHTML={{ __html: script }} />
+        )}
+      </body>
+    </html>,
+  );
+}
+
+export interface Rendered {
+  status: number;
+  html: string;
+}
+
+const back = (go: Continue): string =>
+  `/?${new URLSearchParams({ ...(go.app === null ? {} : { app: go.app }), return: go.return }).toString()}`;
+
+/** Where Sign in with Forgeron starts, keeping where the person was going. */
+const forgeronStart = (go: Continue): string =>
+  `/forgeron/start?${new URLSearchParams({ ...(go.app === null ? {} : { app: go.app }), return: go.return }).toString()}`;
+
+/** The first page: a Forgeron account where the Organization allows it, a passkey, or a code. */
+export const signInPage = (
+  org: string,
+  go: Continue,
+  nonce: string,
+  error?: string,
+  forgeron = false,
+): Rendered => ({
+  status: error === undefined ? 200 : 400,
+  html: page({
+    title: `Sign in to ${org}`,
+    go,
+    nonce,
+    children: (
+      <>
+        <Problem message={error} />
+        {forgeron ? (
+          <>
+            <KeyLink href={forgeronStart(go)} kind="primary" id="forgeron-sign-in">
+              Continue with Forgeron
+            </KeyLink>
+            <Or />
+          </>
+        ) : null}
+        <Key kind="secondary" type="button" id="passkey-sign-in">
+          Sign in with a passkey
+        </Key>
+        <PasskeyError />
+        <Or />
+        <form method="post" action="/code">
+          <Hidden go={go} />
+          <TextField
+            label="Work email"
+            id="email"
+            name="email"
+            type="email"
+            placeholder="name@company.com"
+            autoComplete="username webauthn"
+            required
+          />
+          <Key>Send me a code</Key>
+        </form>
+        <Hint>
+          No password: a passkey or the code we mail you signs you in to every app of {org}.
+        </Hint>
+      </>
+    ),
+  }),
+});
+
+/** After an address: the code, which reads the same whether the address is a member or not. */
+export const codePage = (email: string, go: Continue, nonce: string, error?: string): Rendered => ({
+  status: error === undefined ? 200 : 400,
+  html: page({
+    title: "Check your mail",
+    go,
+    nonce,
+    children: (
+      <>
+        <Problem message={error} />
+        <Lead>If {email} belongs to a member, a 6-digit code is on its way.</Lead>
+        <form method="post" action="/verify">
+          <Hidden go={go} />
+          <input type="hidden" name="email" value={email} />
+          <TextField
+            label="Code"
+            name="code"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            pattern="[0-9]{6}"
+            maxLength={6}
+            placeholder="6 digits"
+            required
+            autoFocus
+          />
+          <Key>Sign in</Key>
+        </form>
+        <Hint>
+          It works once, for 10 minutes. <a href={back(go)}>Use another address</a>.
+        </Hint>
+      </>
+    ),
+  }),
+});
+
+/** Signed in by a code, without a passkey yet: one is offered, never required. */
+export const offerPasskeyPage = (name: string, go: Continue, nonce: string): Rendered => ({
+  status: 200,
+  html: page({
+    title: "Add a passkey",
+    heading: `Welcome, ${name}`,
+    go,
+    nonce,
+    children: (
+      <>
+        <Lead>
+          Next time, sign in with your face, your fingerprint or your device's PIN: add a passkey.
+        </Lead>
+        <Key type="button" id="passkey-add">
+          Add a passkey
+        </Key>
+        <PasskeyError />
+        <form method="get" action="/">
+          <Hidden go={go} />
+          <Key kind="secondary">Not now</Key>
+        </form>
+      </>
+    ),
+  }),
+});
+
+/** The sign-in address, opened while signed in and going nowhere. */
+export const signedInPage = (
+  who: { name: string; email: string; passkeys: number },
+  nonce: string,
+  console?: string,
+): Rendered => ({
+  status: 200,
+  html: page({
+    title: "Signed in",
+    heading: who.name,
+    go: { app: null, return: "/" },
+    nonce,
+    children: (
+      <>
+        <Lead>
+          Signed in as {who.email}.{" "}
+          {who.passkeys === 0
+            ? "No passkey yet."
+            : `${who.passkeys} passkey${who.passkeys === 1 ? "" : "s"}.`}
+        </Lead>
+        <Key kind="secondary" type="button" id="passkey-add">
+          Add a passkey
+        </Key>
+        <PasskeyError />
+        {console === undefined ? null : <KeyLink href={console}>Manage it in the console</KeyLink>}
+        <form method="post" action="/sign-out">
+          <Key>Sign out</Key>
+        </form>
+        <Hint>This Organization has no hub yet: once it has one, signing in here opens it.</Hint>
+      </>
+    ),
+  }),
+});
+
+/** An invitation's link: the invited address, and a name to give. */
+export const invitePage = (
+  org: string,
+  invitation: { email: string; token: string },
+  nonce: string,
+  name = "",
+): Rendered => ({
+  status: 200,
+  html: page({
+    title: `Join ${org}`,
+    go: null,
+    nonce,
+    children: (
+      <>
+        <Lead>You are invited as {invitation.email}.</Lead>
+        <form method="post" action="/invite">
+          <input type="hidden" name="token" value={invitation.token} />
+          <TextField
+            label="Your name"
+            name="name"
+            defaultValue={name}
+            autoComplete="name"
+            maxLength={100}
+            required
+            autoFocus
+          />
+          <Key>Join</Key>
+        </form>
+      </>
+    ),
+  }),
+});
+
+/** A link that is not, or no longer, an invitation: it reads the same whatever the reason. */
+export const inviteGonePage = (nonce: string): Rendered => ({
+  status: 410,
+  html: page({
+    title: "This invitation cannot be used",
+    go: null,
+    nonce,
+    children: (
+      <>
+        <Lead>
+          It was already used, withdrawn, or is more than seven days old. Ask the person who invited
+          you for a new one.
+        </Lead>
+        <KeyLink href="/">Sign in</KeyLink>
+      </>
+    ),
+  }),
+});
+
+export const signedOutPage = (nonce: string): Rendered => ({
+  status: 200,
+  html: page({
+    title: "Signed out",
+    go: null,
+    nonce,
+    children: (
+      <>
+        <Lead>You are signed out of every app of this Organization.</Lead>
+        <KeyLink href="/">Sign in again</KeyLink>
+      </>
+    ),
+  }),
+});
+
+/** What the MCP address says when it cannot go back to the client: a refusal. */
+export const refusedPage = (text: string, nonce: string): Rendered => ({
+  status: 400,
+  html: page({
+    title: "This app cannot connect",
+    go: null,
+    nonce,
+    script: "",
+    children: <Lead>{text}</Lead>,
+  }),
+});
+
+/** The consent of an AI client to use the apps of an Organization, as the member. */
+export const consentPage = (
+  client: { name: string; from: string },
+  organization: string,
+  apps: string[],
+  hidden: Record<string, string>,
+  csrf: string,
+  nonce: string,
+): Rendered => ({
+  status: 200,
+  html: page({
+    title: `Connect ${client.name}`,
+    go: null,
+    nonce,
+    script: "",
+    children: (
+      <>
+        <p>
+          <strong>{client.name}</strong>
+          {client.from === "" ? "" : ` (${client.from})`} asks to use your apps of {organization},
+          as you: it will see and do what you can, nothing more.
+        </p>
+        {apps.length === 0 ? (
+          <p>You have no app it could use yet.</p>
+        ) : (
+          <ul>
+            {apps.map((a) => (
+              <li key={a}>{a}</li>
+            ))}
+          </ul>
+        )}
+        <p className="fg-muted">You can end this connection at any time.</p>
+        <form method="post" action="/authorize">
+          {Object.entries(hidden).map(([name, value]) => (
+            <input key={name} type="hidden" name={name} value={value} />
+          ))}
+          <input type="hidden" name="csrf" value={csrf} />
+          <Key name="decision" value="allow">
+            Allow
+          </Key>
+          <Key kind="secondary" name="decision" value="deny">
+            Cancel
+          </Key>
+        </form>
+      </>
+    ),
+  }),
+});

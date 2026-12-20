@@ -12,7 +12,7 @@ import type { AssertionResponse, RegistrationResponse } from "./passkey.ts";
 import type { AccountView, AccountsObject } from "./accounts.ts";
 import { EMAIL_CODE } from "./accounts.ts";
 import type { ControlObject, CreateRefusal } from "./control.ts";
-import { DEFAULT_REGION, parseRegion, type Region } from "./region.ts";
+import { DEFAULT_REGION, parseRegion, type Region } from "./region.tsx";
 import { ICON_REFUSED, decodeIcon, iconResponse, readIcon, type StoredIcon } from "./icon.ts";
 import type { DeployEvent } from "@stackforge/contracts/deploy";
 import { deployApi, type DeployDoor } from "./deploy-api.ts";
@@ -27,7 +27,7 @@ import {
   signUpPage,
   verifyEmailPage,
   welcomePage,
-} from "./account-page.ts";
+} from "./account-page.tsx";
 import {
   accountSectionPage,
   buildPage,
@@ -39,8 +39,8 @@ import {
   type ConsoleOrganization,
   type OrganizationSection,
   type OrganizationView,
-} from "./console-page.ts";
-import { SETUP_STEPS, STARTERS, setupPage, type SetupStep, type SetupView } from "./setup-page.ts";
+} from "./console-page.tsx";
+import { SETUP_STEPS, STARTERS, setupPage, type SetupStep, type SetupView } from "./setup-page.tsx";
 import {
   NO_STORE,
   cookie,

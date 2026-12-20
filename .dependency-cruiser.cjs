@@ -96,8 +96,8 @@ module.exports = {
     importsOnly(
       "providers-see-contracts-and-host-core",
       "provider-[^/]+",
-      ["contracts", "host-core", "codemode"],
-      "A provider translates a contract to one infrastructure, nothing more; code mode only runs scripts.",
+      ["contracts", "host-core", "codemode", "ui"],
+      "A provider translates a contract to one infrastructure, nothing more; code mode only runs scripts; the cloud's console pages are drawn with the kit (packages/ui).",
     ),
     importsOnly(
       "kernel-sees-sdk-and-contracts",

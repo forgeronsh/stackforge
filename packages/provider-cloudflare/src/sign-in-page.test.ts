@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { deviceConfirmPage, welcomePage } from "./account-page.ts";
+import { deviceConfirmPage, welcomePage } from "./account-page.tsx";
 import { KIT_CSS } from "./kit-css.ts";
-import { codePage, signInPage } from "./sign-in-page.ts";
+import { codePage, signInPage } from "./sign-in-page.tsx";
 
 const go = { app: "tasks", return: "/" };
 
@@ -15,7 +15,7 @@ describe("the sign-in pages", () => {
     expect(html).toContain('<div class="fg-or">or</div>');
   });
 
-  it("draw no style of their own", () => {
+  it("draw no stylesheet of their own: one, under the nonce", () => {
     for (const { html } of [
       signInPage("Acme", go, "n"),
       codePage("ada@acme.com", go, "n", "This code is wrong."),
@@ -23,16 +23,15 @@ describe("the sign-in pages", () => {
       deviceConfirmPage({ name: "Laptop", userCode: "ABCD2345" }, "n"),
     ]) {
       expect(html.match(/<style/g)).toHaveLength(1);
-      expect(html).not.toMatch(/ style="/);
+      expect(html).not.toMatch(/<link[^>]*stylesheet/);
     }
   });
 
   it("escape what a person typed, in the title and the alert", () => {
     const { html, status } = codePage("<b>@x", go, "n", "<i>bad</i>");
     expect(status).toBe(400);
-    expect(html).toContain(
-      '<div role="alert" class="fg-alert fg-c-red"><p class="fg-alert-body">&lt;i&gt;bad&lt;/i&gt;</p></div>',
-    );
+    expect(html).toContain('role="alert" data-slot="alert" data-tone="danger"');
+    expect(html).toContain("&lt;i&gt;bad&lt;/i&gt;");
     expect(html).not.toContain("<b>@x");
     expect(signInPage("<Acme>", go, "n").html).toContain("<title>Sign in to &lt;Acme&gt;</title>");
   });

@@ -290,6 +290,22 @@ describe("the platform's mail", () => {
   });
 });
 
+describe("the pages of the sign-in", () => {
+  // The pages are the kit's components (React) rendered on the server: that must work in workerd
+  // itself, not only in the tests' Node.
+  it("are drawn by the kit's components in the Worker", async () => {
+    const reply = await at("https://acme.forgeron.test/");
+    expect(reply.status).toBe(200);
+    const html = await reply.text();
+    expect(html).toContain('data-slot="button"');
+    expect(html).toContain('class="fg-field-label"');
+    expect(html).toContain("Send me a code");
+    expect(reply.headers.get("content-security-policy")).toContain(
+      "style-src-attr 'unsafe-inline'",
+    );
+  });
+});
+
 describe("the code mode", () => {
   const loader = { get: () => ({ getEntrypoint: () => ({ fetch: async () => new Response() }) }) };
   const namespace = { get: () => ({ fetch: async () => new Response() }) };
