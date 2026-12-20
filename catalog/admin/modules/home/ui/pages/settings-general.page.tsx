@@ -1,6 +1,6 @@
 // Settings, General: the Organization's name and where its people go. Its name and address are
 // set in the Forgeron Cloud console; this page reads them.
-import { Badge } from "@forgeron/ui";
+import { Badge } from "@stackforge/ui/badge";
 import { page } from "@stackforge/sdk";
 import { useLauncher } from "@stackforge/sdk/pages";
 import type { ReactNode } from "react";

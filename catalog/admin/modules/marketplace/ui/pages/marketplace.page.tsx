@@ -1,6 +1,10 @@
 // Marketplace: Forgeron's apps this Organization can install. An admin reads what an app asks for
 // before installing it; anyone else asks the admins, with a line on why. Requests wait here.
-import { Alert, AppMark, Badge, Button, Input } from "@forgeron/ui";
+import { Alert } from "@stackforge/ui/alert";
+import { AppMark } from "@stackforge/ui/blocks/workspace";
+import { Badge } from "@stackforge/ui/badge";
+import { Button } from "@stackforge/ui/button";
+import { Input } from "@stackforge/ui/form";
 import { page } from "@stackforge/sdk";
 import { useAction, useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";

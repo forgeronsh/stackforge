@@ -1,6 +1,8 @@
 // One team: its people (add, take out). The role the team gets in each app is given on the
 // app's page (Apps, Access), where the app's roles are.
-import { Button, Card, CardContent, CardHeader, CardTitle, SelectMenu } from "@forgeron/ui";
+import { Button } from "@stackforge/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@stackforge/ui/card";
+import { SelectMenu } from "@stackforge/ui/overlays";
 import { page } from "@stackforge/sdk";
 import { Link, useAction, useParams, useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";

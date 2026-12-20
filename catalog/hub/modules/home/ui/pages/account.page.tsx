@@ -1,7 +1,10 @@
 // The person's account: who they are for the Organization (name, address, teams) and the
 // sessions they have open, with a way to end the ones they no longer use. An app of its own in
 // the switcher, in the same frame as the others (the workspace prototype's Your account).
-import { Avatar, Badge, Blueprint, Button } from "@forgeron/ui";
+import { Avatar } from "@stackforge/ui/avatar";
+import { Badge } from "@stackforge/ui/badge";
+import { Blueprint } from "@stackforge/ui/blueprint";
+import { Button } from "@stackforge/ui/button";
 import { page } from "@stackforge/sdk";
 import { useLauncher } from "@stackforge/sdk/pages";
 import { useCallback, useEffect, useState } from "react";

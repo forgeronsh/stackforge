@@ -1,7 +1,10 @@
 // The first page a member sees: the apps they may open, each with its one line, and how to reach
 // them from Claude. The list comes from the runtime and follows the person's access: an app no
 // team of theirs was given is not there. The layout of the workspace prototype's hub.
-import { AppMark, Badge, Blueprint, Count } from "@forgeron/ui";
+import { AppMark } from "@stackforge/ui/blocks/workspace";
+import { Badge } from "@stackforge/ui/badge";
+import { Blueprint } from "@stackforge/ui/blueprint";
+import { Count } from "@stackforge/ui/trame-marks";
 import { page } from "@stackforge/sdk";
 import { Link, useLauncher } from "@stackforge/sdk/pages";
 

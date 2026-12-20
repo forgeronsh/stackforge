@@ -1,7 +1,9 @@
 // The marks of an issue on one line, without a link: its key, status, priority, due date and
 // assignee. The views use it where a page uses the row, which links to another page.
 import { Calendar01Icon } from "@forgeron/icons";
-import { Avatar, Badge, PriorityGlyph, StatusGlyph } from "@forgeron/ui";
+import { Avatar } from "@stackforge/ui/avatar";
+import { Badge } from "@stackforge/ui/badge";
+import { PriorityGlyph, StatusGlyph } from "@stackforge/ui/glyphs";
 
 import { glyphOf, type IssueLike } from "./issues.tsx";
 

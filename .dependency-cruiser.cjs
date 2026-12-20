@@ -50,12 +50,12 @@ module.exports = {
       to: { path: "^apps/([^/]+)/", pathNot: "^apps/$1/" },
     },
     {
-      // A catalog app or an example is what an app author writes: it sees the SDK and nothing
-      // of the engine.
+      // A catalog app or an example is what an app author writes: it sees the SDK and the kit
+      // (@stackforge/ui, the installed copy of the Forgeron components), and nothing of the engine.
       name: "catalog-apps-use-only-the-sdk",
       severity: "error",
       from: { path: "^(catalog|examples)/" },
-      to: { path: "^packages/(?!sdk/)" },
+      to: { path: "^packages/(?!(sdk|ui)/)" },
     },
     importsOnly(
       "contracts-is-a-leaf",

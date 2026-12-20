@@ -1,5 +1,7 @@
 // The cycles of a team: the current one with its progress, the upcoming and the past ones.
-import { Badge, ProgressRing, Select } from "@forgeron/ui";
+import { Badge } from "@stackforge/ui/badge";
+import { ProgressRing } from "@stackforge/ui/trame-marks";
+import { Select } from "@stackforge/ui/select";
 import { page } from "@stackforge/sdk";
 import { useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";

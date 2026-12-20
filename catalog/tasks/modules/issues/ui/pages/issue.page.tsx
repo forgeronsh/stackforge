@@ -1,16 +1,12 @@
 // One issue: its title and description, its activity and comments, and on the right the
 // properties a click changes (status, priority, due date), with its sub-issues and links.
 import { PencilIcon, PlusIcon } from "@forgeron/icons";
-import {
-  Avatar,
-  Button,
-  DatePicker,
-  Icon,
-  OptionPicker,
-  PriorityPicker,
-  StatusGlyph,
-  type PriorityLevel,
-} from "@forgeron/ui";
+import { Avatar } from "@stackforge/ui/avatar";
+import { Button } from "@stackforge/ui/button";
+import { DatePicker } from "@stackforge/ui/overlays";
+import { Icon } from "@stackforge/ui/icon";
+import { OptionPicker, PriorityPicker } from "@stackforge/ui/pickers";
+import { StatusGlyph, type PriorityLevel } from "@stackforge/ui/glyphs";
 import { page } from "@stackforge/sdk";
 import { Link, useAction, useParams, useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";

@@ -1,20 +1,20 @@
 // One app: who gets which role (Access), and its versions (Versions): the one waiting with what
 // it asks for beyond the live one, approve or decline it; the kept ones, roll back to one.
+import { Alert } from "@stackforge/ui/alert";
+import { AppMark } from "@stackforge/ui/blocks/workspace";
+import { Badge } from "@stackforge/ui/badge";
+import { Button } from "@stackforge/ui/button";
 import {
-  Alert,
-  AppMark,
-  Badge,
-  Button,
   Card,
   CardAction,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-  SelectMenu,
-  Table,
-  Tabs,
-} from "@forgeron/ui";
+} from "@stackforge/ui/card";
+import { SelectMenu } from "@stackforge/ui/overlays";
+import { Table } from "@stackforge/ui/table";
+import { Tabs } from "@stackforge/ui/tabs";
 import { page } from "@stackforge/sdk";
 import { useAction, useParams, useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";

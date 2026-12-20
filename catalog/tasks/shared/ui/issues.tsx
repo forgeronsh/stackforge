@@ -2,7 +2,10 @@
 // family, its priority bars, its due date, its assignee. Pages pass issues as the queries give
 // them; only the fields read here are named.
 import { Calendar01Icon } from "@forgeron/icons";
-import { Avatar, Badge, Count, PriorityGlyph, StatusGlyph } from "@forgeron/ui";
+import { Avatar } from "@stackforge/ui/avatar";
+import { Badge } from "@stackforge/ui/badge";
+import { Count } from "@stackforge/ui/trame-marks";
+import { PriorityGlyph, StatusGlyph } from "@stackforge/ui/glyphs";
 import { Link } from "@stackforge/sdk/pages";
 import type { ReactNode } from "react";
 

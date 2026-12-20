@@ -1,7 +1,8 @@
 // How a member reaches the apps from Claude or another assistant: the Organization's one MCP
 // address, and the command that adds it to Claude Code. The card of the workspace prototype.
 import { BubbleChatIcon } from "@forgeron/icons";
-import { CopyBlock, Icon } from "@forgeron/ui";
+import { CopyBlock } from "@stackforge/ui/copy-block";
+import { Icon } from "@stackforge/ui/icon";
 
 /** How to reach the apps from Claude or another assistant: the Organization's MCP address. */
 export function Assistants(props: { mcp: { url: string; name: string } }) {

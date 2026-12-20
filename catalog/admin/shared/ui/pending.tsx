@@ -1,6 +1,6 @@
 // A page whose data is not there yet: its Blueprint scene, what it says now, and what it will
 // hold. No figure is made up.
-import type { BlueprintScene } from "@forgeron/ui";
+import type { BlueprintScene } from "@stackforge/ui/blueprint";
 import type { ReactNode } from "react";
 
 import { Empty, Head, Shell } from "./shell.tsx";

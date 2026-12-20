@@ -1,6 +1,8 @@
 // Overview: the Organization at a glance. What waits for an admin (versions that ask for more,
 // invitations not taken yet), its figures, and the last things done in its apps.
-import { AppMark, Badge, Button } from "@forgeron/ui";
+import { AppMark } from "@stackforge/ui/blocks/workspace";
+import { Badge } from "@stackforge/ui/badge";
+import { Button } from "@stackforge/ui/button";
 import { page } from "@stackforge/sdk";
 import { Link, useLauncher, useQuery } from "@stackforge/sdk/pages";
 

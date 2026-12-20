@@ -1,6 +1,9 @@
 // Every issue the person can read, or theirs (?mine=1), one team or all: a list grouped by
 // status or a board. A line at the top files a new issue in the team chosen.
-import { Button, Input, Segmented, Select } from "@forgeron/ui";
+import { Button } from "@stackforge/ui/button";
+import { Input } from "@stackforge/ui/form";
+import { Segmented } from "@stackforge/ui/controls";
+import { Select } from "@stackforge/ui/select";
 import { page } from "@stackforge/sdk";
 import { navigate, useAction, useLocation, useQuery } from "@stackforge/sdk/pages";
 import { useState, type FormEvent } from "react";

@@ -1,7 +1,10 @@
 // Roles and permissions: the roles of the Organization, then the roles each app declares in its
 // code and who has each one; Compare puts every team against every app. A role is changed on
 // the app's page (Access) or the team's.
-import { AppMark, Badge, Segmented, Table } from "@forgeron/ui";
+import { AppMark } from "@stackforge/ui/blocks/workspace";
+import { Badge } from "@stackforge/ui/badge";
+import { Segmented } from "@stackforge/ui/controls";
+import { Table } from "@stackforge/ui/table";
 import { page } from "@stackforge/sdk";
 import { Link, useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";
