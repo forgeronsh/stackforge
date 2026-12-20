@@ -2,7 +2,7 @@ import { textSvg } from "@forgeron/font";
 import type { ComponentProps } from "react";
 
 export interface PixelTextProps extends Omit<ComponentProps<"svg">, "children"> {
-  /** Written in the pixel face (Forge Sans), capitals unless `keepCase`. */
+  /** Written in the pixel face (Forgeron Sans), capitals unless `keepCase`. */
   text: string;
   /** Said to assistive technology; without it the drawing is decorative (`aria-hidden`). */
   label?: string;

@@ -1,0 +1,68 @@
+# Releases the system apps (catalog/hub, catalog/admin) and the base app Tasks (catalog/tasks) of
+# Forgeron Cloud: packs each project, has the Builds service build it and the Seal Worker seal
+# it, then reconciles every Organization so it runs the new version. Deploying the platform
+# (deploy-cloud.yml) does not do this: these apps are sealed and published apart from it.
+#
+# Runs on every push to main that changes one of the three apps, and by hand (Actions, Release
+# system apps, Run workflow; choose one app or all).
+#
+# Secret: SF_OPERATOR_TOKEN, the same repository secret the smoke test of deploy-cloud.yml uses.
+name: Release system apps
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "catalog/hub/**"
+      - "catalog/admin/**"
+      - "catalog/tasks/**"
+      - ".github/workflows/release-system-apps.yml"
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: "What to release"
+        type: choice
+        default: all
+        options: [all, hub, admin, tasks]
+
+permissions: {}
+
+# Shares the platform deploy's queue: a release never runs under a deploy.
+concurrency:
+  group: deploy-cloud
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Release the apps, then reconcile the Organizations
+        working-directory: packages/provider-cloudflare
+        env:
+          SF_OPERATOR_TOKEN: ${{ secrets.SF_OPERATOR_TOKEN }}
+          CHOICE: ${{ inputs.apps }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SF_OPERATOR_TOKEN:-}" ]; then
+            echo "::error title=Missing secret::the repository secret SF_OPERATOR_TOKEN is not set (Settings, Secrets and variables, Actions). Nothing was released."
+            exit 1
+          fi
+          case "${CHOICE:-all}" in
+            all) apps="hub admin tasks" ;;
+            hub | admin | tasks) apps="$CHOICE" ;;
+            *) echo "::error::unknown choice $CHOICE"; exit 1 ;;
+          esac
+          for app in $apps; do
+            bun scripts/release-system-app.ts "$app"
+          done
+          bun scripts/release-system-app.ts --reconcile
