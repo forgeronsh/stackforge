@@ -92,7 +92,7 @@ export class OrgHostObject extends BaseOrgHost {
 
   protected override async marketplaceCatalog(): Promise<MarketplaceApp[]> {
     const env = this.env as PlatformBindings;
-    const control = euStub(env.SF_CONTROL, "control");
+    const control = env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control"));
     return (await control.marketplace()).map((a) => ({
       app_id: a.app_id,
       name: a.name,
@@ -107,7 +107,7 @@ export class OrgHostObject extends BaseOrgHost {
     app: string,
   ): Promise<{ ok: true; version: string } | { ok: false; message: string }> {
     const env = this.env as PlatformBindings;
-    const control = euStub(env.SF_CONTROL, "control");
+    const control = env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control"));
     return control.installBaseApp(this.handle(), app);
   }
 
@@ -190,7 +190,7 @@ export function platformDoor(
     domain: env.SF_DOMAIN,
     orgHost: (org) => euStub(env.SF_ORG_HOST, org),
     accounts: () => env.SF_ACCOUNTS.get(env.SF_ACCOUNTS.idFromName("accounts")),
-    control: () => euStub(env.SF_CONTROL, "control"),
+    control: () => env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control")),
     appHost: (name) => euStub(env.SF_APP_HOST, name),
     code: (_org, _app, digest) =>
       digest === null ? NOTHING_LIVE : appCode(env, codeStore, digest),

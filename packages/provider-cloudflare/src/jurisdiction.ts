@@ -1,8 +1,10 @@
 /**
  * Where the data of an Organization lives. Every Durable Object that keeps Organization data
- * (Control, Org Hosts, App Hosts, app databases) is created in the `eu` jurisdiction: Cloudflare
+ * (Org Hosts, App Hosts, app databases) is created in the `eu` jurisdiction: Cloudflare
  * then keeps it, and runs the object, in the European Union only. Without it, an object is
  * placed near its first caller, which put the first ones in the United States.
+ * The control plane (Control) is not moved: it keeps the list of Organizations and the system
+ * apps' registry, no member data, and the registry would be lost.
  *
  * A jurisdiction is part of an object's id: an id made with it is not the id of the same name
  * made without it, so a name moved here starts empty.
