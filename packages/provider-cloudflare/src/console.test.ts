@@ -269,14 +269,15 @@ describe("the console, without the CLI", () => {
     // Every entry of both sidebars opens a page of its own, lit in the sidebar.
     const home = await page("/", cookie);
     const entries = [
-      ...home.matchAll(/class="fg-nav-i"[^>]*?href="([^"]+)"|href="([^"]+)" class="fg-nav-i"/g),
+      ...home.matchAll(
+        /class="fg-nav-i[^"]*"[^>]*?href="([^"]+)"|href="([^"]+)" class="fg-nav-i[^"]*"/g,
+      ),
     ]
       .map((m) => m[1] ?? m[2] ?? "")
       .filter((href) => href.startsWith("/"));
     expect(entries).toContain("/billing");
-    // On a phone the sidebar opens from the menu key of the title bar, without a script.
-    expect(home).toContain('<input type="checkbox" id="fc-nav" class="fc-nav-toggle"');
-    expect(home).toContain('<label for="fc-nav" class="fc-burger"');
+    // The page is the kit's workspace shell.
+    expect(home).toContain("fg-ws-app");
     expect(entries).toContain("/developer/submissions");
     for (const href of [
       ...entries,
@@ -286,7 +287,9 @@ describe("the console, without the CLI", () => {
     ]) {
       const opened = await at(`${CONSOLE}${href}`, { cookie });
       expect({ href, status: opened.status }).toEqual({ href, status: 200 });
-      expect(await opened.text()).toContain(`href="${href}" class="fg-nav-i" aria-current="page"`);
+      expect(await opened.text()).toMatch(
+        new RegExp(`href="${href}" class="fg-nav-i fg-on" aria-current="page"`),
+      );
     }
 
     // A member invited by mail.
@@ -398,7 +401,7 @@ describe("Sign in with Forgeron", () => {
       await at("https://gamma.forgeron.test/?app=tasks&return=%2Fissues")
     ).text();
     expect(signIn).toContain(
-      'id="forgeron-sign-in" href="/forgeron/start?app=tasks&amp;return=%2Fissues"',
+      'href="/forgeron/start?app=tasks&amp;return=%2Fissues" id="forgeron-sign-in"',
     );
 
     // Tom, invited, has a Forgeron account at the same proven address: asked once, then in.

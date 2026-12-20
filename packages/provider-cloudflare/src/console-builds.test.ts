@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Deploy, DeployEvent } from "@stackforge/contracts/deploy";
 
-import { buildPage, buildsPage, duration, type OrganizationView } from "./console-page.ts";
+import { buildPage, buildsPage, duration, type OrganizationView } from "./console-page.tsx";
 
 const account = { handle: "ely", name: "Ely", email: "ely@forgeron.test", devices: [] };
 const org: OrganizationView = {
@@ -115,7 +115,7 @@ describe("the Builds pages of the console", () => {
     expect(html).toContain('class="err"');
     expect(html).toContain("Upload");
     expect(html).toContain("2.0 s");
-    expect(html).toContain('<details class="fc-step" open>');
+    expect(html).toContain('<details class="fc-step" open="">');
   });
 
   it("shows why a build failed, and stops reloading", () => {

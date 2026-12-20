@@ -225,7 +225,7 @@ describe("the developer account and stackforge login", () => {
     );
     const typed = `${userCode.slice(0, 4)}-${userCode.slice(4)}`.toLowerCase();
     const confirm = await form("/device", { code: typed }, cookie);
-    expect(await confirm.text()).toContain("Sign in Noa&#39;s laptop?");
+    expect(await confirm.text()).toContain("Sign in Noa&#x27;s laptop?");
     const done = await form("/device/answer", { code: userCode, answer: "approve" }, cookie);
     expect(await done.text()).toContain("Device signed in");
 
@@ -250,7 +250,7 @@ describe("the developer account and stackforge login", () => {
     expect(issued.body.identity).toEqual(identity);
     // The code is spent.
     expect((await poll()).body).toEqual({ ok: false, reason: "invalid_grant" });
-    expect(await (await at("/developer/keys", { cookie })).text()).toContain("Noa&#39;s laptop");
+    expect(await (await at("/developer/keys", { cookie })).text()).toContain("Noa&#x27;s laptop");
 
     // Renewed by the device alone, while it holds its key; a stale or foreign signature fails.
     const id = identity.subject.kind === "person" ? identity.subject.device.id : "";

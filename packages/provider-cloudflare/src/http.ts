@@ -64,6 +64,8 @@ export function html(
         "default-src 'none'",
         `script-src 'nonce-${nonce}'`,
         `style-src 'nonce-${nonce}'`,
+        // The kit's components size their icons and avatars with a style attribute.
+        "style-src-attr 'unsafe-inline'",
         "font-src data:",
         // The tab's icon and the avatar of an Organization that set its own.
         "img-src 'self' data:",

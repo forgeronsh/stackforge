@@ -66,7 +66,7 @@ async function developer(handle: string) {
     "sign",
     "verify",
   ])) as CryptoKeyPair;
-  const signBytes = async (message: Uint8Array) =>
+  const signBytes = async (message: Uint8Array<ArrayBuffer>) =>
     new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, pair.privateKey, message));
   const sign = async (message: string) =>
     toBase64Url(await signBytes(new TextEncoder().encode(message)));
@@ -104,7 +104,7 @@ async function developer(handle: string) {
       body === undefined
         ? new Uint8Array()
         : body instanceof Uint8Array
-          ? body
+          ? (body as Uint8Array<ArrayBuffer>)
           : new TextEncoder().encode(JSON.stringify(body));
     const now = new Date().toISOString();
     const digest = sha256(raw).slice("sha256:".length);

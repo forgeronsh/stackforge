@@ -86,7 +86,7 @@ const equal = (a: Uint8Array, b: Uint8Array): boolean =>
   a.length === b.length && a.every((x, i) => x === b[i]);
 
 const digest = async (bytes: Uint8Array): Promise<Uint8Array> =>
-  new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>));
 
 interface AuthenticatorData {
   rpIdHash: Uint8Array;
@@ -277,7 +277,7 @@ export async function verifyAssertion(
         ? { name: "Ed25519" }
         : { name: "RSASSA-PKCS1-v1_5" };
   const key = await importKey(passkey.alg, passkey.jwk);
-  if (!(await crypto.subtle.verify(algorithm, key, sig, signed)))
+  if (!(await crypto.subtle.verify(algorithm, key, sig as Uint8Array<ArrayBuffer>, signed)))
     return { ok: false, reason: "bad_signature" };
   // A counter that does not grow means a cloned authenticator; 0 and 0 means none is kept.
   if ((data.counter !== 0 || passkey.counter !== 0) && data.counter <= passkey.counter)

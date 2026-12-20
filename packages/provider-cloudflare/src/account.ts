@@ -26,7 +26,7 @@ import {
   signUpPage,
   verifyEmailPage,
   welcomePage,
-} from "./account-page.ts";
+} from "./account-page.tsx";
 import {
   accountSectionPage,
   buildPage,
@@ -38,7 +38,7 @@ import {
   type ConsoleOrganization,
   type OrganizationSection,
   type OrganizationView,
-} from "./console-page.ts";
+} from "./console-page.tsx";
 import {
   NO_STORE,
   cookie,
@@ -197,7 +197,7 @@ const callbackOf = (org: string, domain: string, code: string, state: string) =>
 const forgeronStartOf = (org: string, domain: string) => `${orgOrigin(org, domain)}/forgeron/start`;
 
 const STATE = /^[A-Za-z0-9_-]{16,64}$/;
-/** An Organization's page: its handle, then the section (console-page.ts ORGANIZATION_SECTIONS). */
+/** An Organization's page: its handle, then the section (console-page.tsx ORGANIZATION_SECTIONS). */
 const ORGANIZATION_PATH =
   /^\/orgs\/([a-z][a-z0-9]{0,38})((?:\/usage|\/apps|\/updates|\/logs|\/audit|\/support|\/settings(?:\/domains|\/members|\/mcp|\/hosting|\/data)?)?)$/;
 /** The section a refused form of an Organization shows its error in. */
