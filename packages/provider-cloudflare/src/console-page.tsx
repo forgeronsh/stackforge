@@ -10,6 +10,7 @@
  * on the server: no hand-written markup for what the kit draws. Same policy as the sign-in: no
  * script, forms only.
  */
+import { UsagePage } from "./console-usage.tsx";
 import {
   Activity01Icon,
   Analytics01Icon,
@@ -115,6 +116,8 @@ export interface OrganizationView extends ConsoleOrganization {
     linked: boolean;
   }[];
   invitations: { id: string; email: string; admin: boolean; expires: number }[];
+  /** Its recent builds, loaded for the Usage page only. */
+  builds?: BuildSummary[];
   /** Its MCP address: the tool list mode, who is connected, and what it did lately. */
   mcp: {
     classic: boolean;
@@ -1147,18 +1150,7 @@ export function organizationPage(
         {appsTable}
       </>
     ),
-    "/usage": () => (
-      <Soon
-        title="Nothing counted yet"
-        text="No app of this Organization runs online yet."
-        holds={[
-          "Requests and compute, day by day",
-          "Database and files, against the limits of its plan",
-          "AI tokens, by app and by model",
-          "Its monthly cap",
-        ]}
-      />
-    ),
+    "/usage": () => <UsagePage org={org} builds={org.builds ?? []} now={Date.now()} />,
     "/apps": () => appsTable,
     "/updates": () => (
       <Soon
