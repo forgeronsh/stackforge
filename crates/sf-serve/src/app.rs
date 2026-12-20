@@ -65,10 +65,6 @@ pub(crate) struct OpenHost {
 }
 
 /// Opens the app's data (migrations applied) and serves host-api/1 on `host_socket`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "what each of the three runtimes (dev, serve, install) opens its host with"
-)]
 pub(crate) fn open_host(
     setup: sf_host::Setup,
     expires_at: Option<&str>,
