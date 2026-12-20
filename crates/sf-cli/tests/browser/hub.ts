@@ -52,6 +52,17 @@ async function signInCode(after: number): Promise<string> {
 }
 
 async function iconsLoaded(page: Page, scope: string): Promise<string[]> {
+  // The images may still be on their way: wait until each has loaded or failed.
+  await page
+    .waitForFunction(
+      (selector) =>
+        [...document.querySelectorAll(selector)].every(
+          (image) => image instanceof HTMLImageElement && image.complete,
+        ),
+      `${scope} img[src^="/_sf/icons/"]`,
+      { timeout: 5000 },
+    )
+    .catch(() => undefined);
   return page.$$eval(`${scope} img[src^="/_sf/icons/"]`, (images) =>
     images
       .filter((image) => image instanceof HTMLImageElement && image.naturalWidth > 0)
