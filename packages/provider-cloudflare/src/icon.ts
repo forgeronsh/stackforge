@@ -39,9 +39,26 @@ export function sniffIcon(bytes: Uint8Array): IconType | null {
   if (starts(bytes, 0xff, 0xd8, 0xff)) return "image/jpeg";
   if (starts(bytes, 0x52, 0x49, 0x46, 0x46) && starts(bytes.subarray(8), 0x57, 0x45, 0x42, 0x50))
     return "image/webp";
-  const head = new TextDecoder().decode(bytes.subarray(0, 512)).replace(/^\uFEFF/, "");
-  if (/^\s*(<\?xml[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(head)) return "image/svg+xml";
-  return null;
+  return isSvg(new TextDecoder().decode(bytes.subarray(0, 512)).replace(/^\uFEFF/, ""))
+    ? "image/svg+xml"
+    : null;
+}
+
+/** An SVG starts, after an XML declaration and comments, with its `<svg` tag: read without regexes that backtrack. */
+function isSvg(head: string): boolean {
+  let rest = head.trimStart();
+  for (;;) {
+    if (rest.startsWith("<?")) {
+      const end = rest.indexOf("?>");
+      if (end < 0) return false;
+      rest = rest.slice(end + 2).trimStart();
+    } else if (rest.startsWith("<!--")) {
+      const end = rest.indexOf("-->");
+      if (end < 0) return false;
+      rest = rest.slice(end + 3).trimStart();
+    } else break;
+  }
+  return /^<svg[\s>]/i.test(rest);
 }
 
 /**
