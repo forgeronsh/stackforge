@@ -7,6 +7,7 @@
  * A passkey belongs to this address alone (its relying party id is the sign-in host), so an
  * app's page, which runs code the Organization did not write, can never use one.
  */
+import { FORGERON_ICON, ORG_ICON_PATH } from "./icon.ts";
 import { CONSOLE, NAME, appOrigin } from "./address.ts";
 import type { AccountsObject } from "./accounts.ts";
 import {
@@ -133,7 +134,16 @@ export async function signIn(
   const nonce = crypto.randomUUID().replaceAll("-", "");
   // Its forms go on to the app a person signs in for, or to the console: other addresses.
   const page = (rendered: Parameters<typeof html>[0], n: string, headers: HeadersInit = {}) =>
-    html(rendered, n, headers, `https://*.${door.domain}`);
+    html(
+      // The tab shows the Organization's icon (the anvil answers there when it set none).
+      {
+        ...rendered,
+        html: rendered.html.replace(`href="${FORGERON_ICON}"`, `href="${ORG_ICON_PATH}"`),
+      },
+      n,
+      headers,
+      `https://*.${door.domain}`,
+    );
   const party = { origin: url.origin, rpId: url.hostname };
   const token = cookie(request, ORG_COOKIE);
   const path = url.pathname;

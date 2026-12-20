@@ -1,6 +1,8 @@
 //! `stackforge org create` and `org list`: the developer's Organizations on Forgeron Cloud,
 //! through the account service, each call signed by this computer's key (sf-identity).
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use sf_core::exit::Exit;
 use sf_diagnostics::Finding;
@@ -34,6 +36,10 @@ fn refused(error: IdentityError) -> Failure {
             "The name is empty or too long.",
             "give a name of 1 to 100 characters",
         ),
+        "invalid_icon" => (
+            "The icon is not a PNG, JPEG, WebP or SVG image, or is over 256 KB.",
+            "check --icon",
+        ),
         "invalid_email" => (
             "The admin address is not an email address.",
             "check --admin",
@@ -45,13 +51,20 @@ fn refused(error: IdentityError) -> Failure {
 
 pub fn create(term: &Term, args: &OrgCreateArgs) -> Result<Exit, Failure> {
     let (settings, client) = settings()?;
+    let mut body = json!({ "handle": args.handle, "name": args.name, "adminEmail": args.admin });
+    if let Some(path) = &args.icon {
+        let bytes = std::fs::read(path).map_err(|e| Failure::io(path, &e))?;
+        if let Some(fields) = body.as_object_mut() {
+            fields.insert("icon".into(), Value::String(STANDARD.encode(bytes)));
+        }
+    }
     term.header("org create", &args.handle, json!({ "handle": args.handle }));
     let step = term.step("Create", &format!("the Organization {}", args.handle));
     let answer = sf_identity::signed_call(
         &settings,
         &client,
         "/v1/organizations/create",
-        &json!({ "handle": args.handle, "name": args.name, "adminEmail": args.admin }),
+        &body,
         sf_identity::now(),
     );
     let answer = match answer {
