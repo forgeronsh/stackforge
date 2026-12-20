@@ -886,7 +886,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .contains(&json!({ "subject": "team:sales", "grant": { "kind": "profile", "profile": "manager" } })),
-            "{notes}"
+            "the sales team holds the manager profile of Notes"
         );
     }
 
