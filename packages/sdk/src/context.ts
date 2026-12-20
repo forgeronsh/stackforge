@@ -202,6 +202,21 @@ export interface Kv {
   list(prefix?: string): Promise<string[]>;
 }
 
+/** The app's realtime channels (`realtime` in app.ts). */
+export interface Realtime {
+  /**
+   * Tells everyone who joined `channel` (or one instance of it, `key`) that something happened.
+   * From an action it leaves once the action's writes are saved: a page that reads again sees
+   * them. `data` is a small notice (32 KB of JSON at most), not the data itself.
+   */
+  publish(
+    channel: string,
+    event: string,
+    data?: unknown,
+    options?: { key?: string },
+  ): Promise<void>;
+}
+
 export interface Files {
   get(key: string): Promise<Uint8Array | null>;
   put(key: string, body: Uint8Array | string, options?: { contentType?: string }): Promise<void>;
@@ -282,6 +297,7 @@ export interface BaseContext {
   readonly http: Http;
   readonly kv: Kv;
   readonly files: Files;
+  readonly realtime: Realtime;
   /** The public API of the modules this one `uses`, by module name. */
   readonly modules: Readonly<Record<string, any>>;
 }

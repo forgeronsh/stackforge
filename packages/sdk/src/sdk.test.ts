@@ -494,3 +494,63 @@ describe("a view is a page for the conversation", () => {
     expect(Object.keys(info.schemas)).toEqual(["params"]);
   });
 });
+
+describe("realtime (ctx.realtime.publish)", () => {
+  const live = async () => {
+    const { action, app, query, z } = await import("./index.ts");
+    const board = app({
+      id: "moreau.board",
+      name: "Board",
+      modules: ["deals"],
+      realtime: { deals: { access: "read", presence: false } },
+    });
+    const touch = action(
+      {
+        name: "deals.touch",
+        description: "Publishes, then fails when asked to.",
+        access: "write",
+        input: z.object({ key: z.string(), fail: z.boolean().default(false) }),
+      },
+      async ({ key, fail }, { realtime }) => {
+        await realtime.publish("deals", "changed", { key }, { key });
+        if (fail) throw new Error("Not saved.");
+        return { ok: true };
+      },
+    );
+    const stray = action(
+      {
+        name: "deals.stray",
+        description: "Publishes on a channel app.ts does not declare.",
+        access: "write",
+        input: z.object({}),
+      },
+      async (_i, { realtime }) => realtime.publish("nope", "changed"),
+    );
+    const peek = query(
+      {
+        name: "deals.peek",
+        description: "Tries to publish from a query.",
+        access: "read",
+        input: z.object({}),
+      },
+      async (_i, { realtime }) => realtime.publish("deals", "changed"),
+    );
+    return {
+      app: testApp({ app: board, definitions: [{ touch, stray, peek }] }),
+      touch,
+      stray,
+      peek,
+    };
+  };
+
+  it("hands the message to the host once the action succeeded", async () => {
+    const { app, touch, stray, peek } = await live();
+    await app.run(touch, { key: "d1" });
+    await expect(app.run(touch, { key: "d2", fail: true })).rejects.toThrow(/Not saved/);
+    expect(app.published).toEqual([
+      { channel: "deals", key: "d1", event: "changed", data: { key: "d1" } },
+    ]);
+    await expect(app.run(stray, {})).rejects.toThrow(/not declared in app.ts/);
+    await expect(app.run(peek, {})).rejects.toThrow(/A query cannot publish/);
+  });
+});

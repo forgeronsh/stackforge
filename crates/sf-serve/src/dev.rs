@@ -287,6 +287,8 @@ struct Runtime {
     reloads: tokio::sync::watch::Sender<u64>,
     /// The `x-stackforge-actor` the front sends, recomputed at each session.
     actor_header: Arc<RwLock<String>>,
+    /// The pages' realtime sockets: they outlive a rebuild, which only changes the channels.
+    realtime: Arc<sf_front::realtime::Hub>,
     session: Option<Session>,
     exited: mpsc::UnboundedReceiver<String>,
     exited_tx: mpsc::UnboundedSender<String>,
@@ -316,6 +318,7 @@ impl Runtime {
         let url = format!("http://127.0.0.1:{port}");
         let front_sink = Arc::clone(&sink);
         let (reloads, reloads_rx) = tokio::sync::watch::channel(0_u64);
+        let realtime = Arc::new(sf_front::realtime::Hub::new(bundle.realtime.clone()));
         let front = Arc::new(sf_front::Front {
             upstream: Arc::new(paths.app_socket.clone()),
             // Always the folder, even before a first page: a rebuild may add it.
@@ -342,6 +345,7 @@ impl Runtime {
                 });
             }),
             live_reload: Some(reloads_rx),
+            realtime: Some(Arc::clone(&realtime)),
         });
         let front = tokio::spawn(async move {
             let _ended = axum::serve(listener, sf_front::router(front)).await;
@@ -356,6 +360,7 @@ impl Runtime {
             front,
             reloads,
             actor_header,
+            realtime,
             session: None,
             exited,
             exited_tx,
@@ -427,6 +432,7 @@ impl Runtime {
             Ok(mut current) => *current = header,
             Err(poisoned) => *poisoned.into_inner() = header,
         }
+        self.realtime.set_channels(bundle.realtime.clone());
         let opened = app::open_host(
             bundle.setup(&self.config.secrets, people.people()),
             None,
@@ -434,7 +440,10 @@ impl Runtime {
             &self.paths.host_socket,
             &self.tickets,
             &self.sink,
-            None,
+            app::Extras {
+                admin: None,
+                realtime: Some(Arc::clone(&self.realtime)),
+            },
         )?;
         let host_server = opened.server;
         let jobs = opened.jobs;

@@ -16,6 +16,7 @@ import {
   type OpName,
   type RecordingHeader,
 } from "@stackforge/contracts/host-api";
+import type { Json } from "@stackforge/contracts/realtime";
 import type { z } from "zod";
 
 import { byteLength, fromBase64 } from "./bytes.ts";
@@ -128,6 +129,11 @@ export interface HostDeps {
    * that person's own rights and acts. Throws a `Failure` to refuse. Absent: unavailable.
    */
   admin?(op: string, args: unknown, by: string): unknown;
+  /**
+   * Hands the app's message to whoever joined the channel (realtime.publish): how many
+   * connections it reached. Absent: nobody is connected to this host.
+   */
+  realtime?(channel: string, key: string | undefined, event: string, data: Json): number;
 }
 
 /** A database executor on one database of this host, sync on SQLite in memory. */
@@ -464,6 +470,21 @@ export class Host {
         return state.stepGet(name, a);
       case "step.put":
         return state.stepPut(name, a);
+      case "realtime.publish": {
+        if (byteLength(JSON.stringify(a.data ?? null)) > limits.realtime_message_bytes) {
+          throw new Failure(
+            hostError(
+              "too_large",
+              `A realtime message holds at most ${limits.realtime_message_bytes} bytes of JSON.`,
+            ),
+          );
+        }
+        const key = typeof a.key === "string" ? a.key : undefined;
+        return {
+          delivered:
+            this.#deps.realtime?.(name, key, String(a.event), (a.data ?? null) as Json) ?? 0,
+        };
+      }
       default:
         throw new Failure(hostError("unknown_op", `The op ${op} is not served by this host.`));
     }

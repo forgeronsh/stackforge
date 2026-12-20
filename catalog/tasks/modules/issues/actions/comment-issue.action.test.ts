@@ -33,3 +33,15 @@ test("a viewer does not comment", async () => {
     app.as({ profile: "viewer", id: "p_cy" }).run(commentIssue, { issue: "OPS-1", body: "Hi" }),
   ).rejects.toMatchObject({ code: "FORBIDDEN" });
 });
+
+test("a comment tells the open lists and the issue's page to refresh, live", async () => {
+  const { app } = await withIssues();
+  const issue = (await app.run(getIssue, { issue: "OPS-1" })).issue;
+  await app.run(commentIssue, { issue: "OPS-1", body: "On it" });
+  expect(app.published).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ channel: "issues", key: null, event: "changed" }),
+      expect.objectContaining({ channel: "issue", key: issue.id, event: "changed" }),
+    ]),
+  );
+});

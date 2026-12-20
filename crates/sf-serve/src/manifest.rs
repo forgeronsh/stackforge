@@ -52,6 +52,8 @@ pub struct AppBundle {
     pub permissions: Vec<String>,
     /// The access levels and profiles the app declares (`access`).
     pub access: AppAccess,
+    /// The realtime channels (`resources.realtime`), as the front checks a join against them.
+    pub realtime: BTreeMap<String, sf_front::realtime::Channel>,
     /// The secrets it declares, the app's (`resources.secrets`) then each person's
     /// (`resources.personSecrets`), with what the Administration and the account show of them.
     pub secrets: Vec<SecretDecl>,
@@ -221,6 +223,12 @@ impl AppBundle {
         for name in names(resources_of.and_then(|r| r.get("personSecrets"))) {
             resources.push(Resource::person_secret(name));
         }
+        let realtime = sf_front::realtime::Channel::from_manifest(
+            resources_of.and_then(|r| r.get("realtime")),
+        );
+        for name in realtime.keys() {
+            resources.push(Resource::new(ResourceKind::Realtime, name.clone()));
+        }
         let mut crons = Vec::new();
         if let Some(jobs) = manifest.get("jobs").and_then(Value::as_object) {
             for (name, job) in jobs {
@@ -262,6 +270,7 @@ impl AppBundle {
             permissions,
             access,
             secrets: secret_decls(resources_of),
+            realtime,
         })
     }
 

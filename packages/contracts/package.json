@@ -12,7 +12,8 @@
     "./worker": "./src/worker/index.ts",
     "./diagnostics": "./src/diagnostics/index.ts",
     "./trust": "./src/trust/index.ts",
-    "./deploy": "./src/deploy/index.ts"
+    "./deploy": "./src/deploy/index.ts",
+    "./realtime": "./src/realtime/index.ts"
   },
   "dependencies": {
     "zod": "4.6.7"

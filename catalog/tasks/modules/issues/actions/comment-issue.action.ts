@@ -37,6 +37,7 @@ export const commentIssue = action(
     let followed = Issue.subscribe(issue, person.id);
     for (const id of mentionIds) followed = Issue.subscribe(followed, id);
     if (followed !== issue) await issues.update(followed);
+    await tracker.changed(issue.id);
     events.emit("issue.commented", {
       issueId: issue.id,
       key: issue.key,

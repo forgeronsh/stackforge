@@ -17,6 +17,13 @@ export interface PermissionRequest {
   targets?: string[];
 }
 
+export interface RealtimeChannel {
+  access: string;
+  presence: boolean;
+  send?: string;
+  authorize?: string;
+}
+
 export interface DataRequest {
   domain: string;
   mode: "read" | "write";
@@ -52,6 +59,12 @@ export interface AppOptions {
   /** Secrets the admin sets, by name, like environment variables. */
   secrets?: string[] | Record<string, { why?: string }>;
   personSecrets?: Record<string, { label: string; why: string; help?: string; kind?: string }>;
+  /**
+   * Realtime channels, by name: who may listen (`access`, a level of the app), whether people
+   * show as present, who may send from a page (`send`; absent: only the app's actions publish)
+   * and the action that decides for one instance (`authorize`, given `{ channel, key }`).
+   */
+  realtime?: Record<string, RealtimeChannel>;
   /** Own resources beyond the database, which tables imply: kv, files (blob), queue. */
   resources?: {
     kv?: { why?: string };

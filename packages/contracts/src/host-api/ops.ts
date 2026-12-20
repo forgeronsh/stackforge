@@ -43,6 +43,8 @@ export const limits = {
   preferences_bytes: 65_536,
   /** A secret's value in the Vault (keys, tokens, a PEM certificate). */
   secret_bytes: 16_384,
+  /** A realtime message's data, as JSON: a notice, not a document (Pusher allows 10 KB, Ably 64). */
+  realtime_message_bytes: 32_768,
 } as const;
 
 const Statement = z.strictObject({
@@ -120,6 +122,7 @@ export const ResourceKind = z.enum([
   "schedule",
   "secret",
   "job",
+  "realtime",
 ]);
 
 /** A person of the Organization: `per_<ULID>` on a server, any short id in tests and in dev. */
@@ -380,6 +383,23 @@ export const operations = {
     /** A step completes once: a second put of the same step keeps the first value. */
     args: z.strictObject({ run_id: RunId, step: StepName, value: z.json() }),
     result: z.strictObject({ stored: z.boolean() }),
+  },
+  /**
+   * Publishes a message on a realtime channel the manifest declares (M03): to everyone who joined
+   * the channel, or one instance of it (`key`, like an issue's id). The host adds who sent it
+   * (the app); `delivered` counts the connections it reached, none being a success.
+   */
+  "realtime.publish": {
+    kind: "realtime",
+    args: z.strictObject({
+      key: z
+        .string()
+        .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/)
+        .optional(),
+      event: z.string().regex(/^[a-z][a-zA-Z0-9_.-]{0,63}$/),
+      data: z.json().default(null),
+    }),
+    result: z.strictObject({ delivered: z.int().nonnegative() }),
   },
   /**
    * Sends a mail from the Organization's address (P2-07). No resource: the op is guarded by the

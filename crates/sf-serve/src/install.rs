@@ -197,7 +197,10 @@ impl LiveApp {
             &self.host_socket,
             &self.tickets,
             &sink,
-            self.admin.clone(),
+            app::Extras {
+                admin: self.admin.clone(),
+                realtime: None,
+            },
         )
         .map_err(|e| e.to_string())?;
         self.integrity.adopt(&opened.host);
@@ -421,6 +424,7 @@ pub(crate) fn boot(b: &Boot<'_>) -> Result<(Arc<LiveApp>, Arc<Front>), DevError>
             });
         }),
         live_reload: None,
+        realtime: None,
     });
     Ok((live, front))
 }

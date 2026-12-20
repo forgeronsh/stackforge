@@ -15,7 +15,28 @@ export interface Transport {
     init: { signal?: AbortSignal },
   ): Promise<ResultOf<D>>;
   action<D = unknown>(name: string, input: InputOf<D> | undefined): Promise<ResultOf<D>>;
+  /**
+   * Calls `changed` on each message of a realtime channel, and when the channel is joined again
+   * after a lost connection; returns what stops it. Absent: no realtime (a view in a chat).
+   */
+  live?(where: LiveChannel, changed: () => void): () => void;
 }
+
+/** A realtime channel a query follows: its name, or one instance of it. */
+export type LiveChannel = { channel: string; key?: string };
+
+export interface QueryOptions {
+  /**
+   * The realtime channels whose messages make the query read again (`"issues"`, or
+   * `{ channel: "issue", key: "OPS-1" }`): the list stays right while others change it.
+   */
+  live?: string | LiveChannel | ReadonlyArray<string | LiveChannel>;
+}
+
+const liveOf = (live: QueryOptions["live"]): LiveChannel[] =>
+  (live === undefined ? [] : Array.isArray(live) ? live : [live]).map((l: string | LiveChannel) =>
+    typeof l === "string" ? { channel: l } : l,
+  );
 
 export interface QueryState<T> {
   data: T | undefined;
@@ -36,14 +57,23 @@ const asError = (value: unknown): Error =>
   value instanceof Error ? value : new Error(String(value));
 
 export function createHooks(transport: Transport): {
-  useQuery<D = unknown>(name: string, input?: InputOf<D>): QueryState<ResultOf<D>>;
+  useQuery<D = unknown>(
+    name: string,
+    input?: InputOf<D>,
+    options?: QueryOptions,
+  ): QueryState<ResultOf<D>>;
   useAction<D = unknown>(name: string): ActionState<D>;
 } {
   /** Fired after every action that succeeded: the queries on screen read again. */
   const changes = new EventTarget();
 
-  function useQuery<D = unknown>(name: string, input?: InputOf<D>): QueryState<ResultOf<D>> {
+  function useQuery<D = unknown>(
+    name: string,
+    input?: InputOf<D>,
+    options: QueryOptions = {},
+  ): QueryState<ResultOf<D>> {
     const key = JSON.stringify(input ?? null);
+    const live = JSON.stringify(liveOf(options.live));
     const [state, setState] = useState<{ data?: ResultOf<D>; error?: Error; loading: boolean }>({
       loading: true,
     });
@@ -55,6 +85,15 @@ export function createHooks(transport: Transport): {
       changes.addEventListener("change", onChange);
       return () => changes.removeEventListener("change", onChange);
     }, [refresh]);
+
+    useEffect(() => {
+      const follow = transport.live;
+      if (follow === undefined) return;
+      const stops = (JSON.parse(live) as LiveChannel[]).map((where) => follow(where, refresh));
+      return () => {
+        for (const stop of stops) stop();
+      };
+    }, [live, refresh]);
 
     useEffect(() => {
       const controller = new AbortController();

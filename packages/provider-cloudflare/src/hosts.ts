@@ -33,7 +33,20 @@ import {
   withLegacyFiles,
 } from "@stackforge/host-core";
 
+import { REALTIME_PATH, type RealtimeChannelRule } from "@stackforge/contracts/realtime";
+import { RealtimeHub } from "@stackforge/host-core";
+
 import type { AdminReply } from "./admin.ts";
+import {
+  JOINED_TABLE,
+  PING,
+  PONG,
+  allowed,
+  attach,
+  personOf,
+  socketPeers,
+  type SocketPeer,
+} from "./realtime.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
 import { r2FileStore } from "./files.ts";
 import { durableSql } from "./sql.ts";
@@ -90,6 +103,8 @@ export interface AppHostConfig {
   personSecrets?: Record<string, Record<string, string>>;
   people?: Record<string, ListedPerson>;
   teams?: Record<string, { name: string }>;
+  /** The realtime channels of the manifest (`resources.realtime`), by name. */
+  realtime?: Record<string, RealtimeChannelRule>;
 }
 
 /** An App Host config from a recording header: the form the conformance suite speaks. */
@@ -124,7 +139,8 @@ export interface AppData {
 }
 
 /** The host's tables a backup keeps: the audit is never rewound, tickets are short-lived. */
-const backedUp = (table: string) => table !== "sf_audit" && table !== "sf_ticket";
+const backedUp = (table: string) =>
+  table !== "sf_audit" && table !== "sf_ticket" && table !== "sf_rt_joined";
 
 type Outcome<T> = { ok: true; result: T } | { ok: false; error: HostError };
 
@@ -294,7 +310,121 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   constructor(ctx: DurableObjectState, env: HostBindings) {
     super(ctx, env);
-    for (const statement of [CONFIG, TICKETS, AUDIT, MAIL]) ctx.storage.sql.exec(statement);
+    for (const statement of [CONFIG, TICKETS, AUDIT, MAIL, JOINED_TABLE])
+      ctx.storage.sql.exec(statement);
+    // A page's keep-alive is answered without waking the host.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
+  }
+
+  // Realtime (M03): the WebSockets of the app's pages, kept through the host's sleep.
+
+  /** The sockets of this host as the realtime hub's peers. */
+  #sockets() {
+    return socketPeers(() => this.ctx.getWebSockets(), this.ctx.storage.sql);
+  }
+
+  #hub(): RealtimeHub {
+    const channels = (this.#open() ? this.#config?.realtime : undefined) ?? {};
+    return new RealtimeHub(channels, this.#sockets(), (person, action, where) =>
+      this.#authorize(person as SocketPeer["person"], action, where),
+    );
+  }
+
+  /**
+   * A page's socket, handed by the front door once it checked the session: `x-stackforge-realtime`
+   * says who it is for. Nothing else is served here.
+   */
+  override async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname !== REALTIME_PATH || request.headers.get("upgrade") !== "websocket")
+      return new Response("Not found.", { status: 404 });
+    const person = personOf(request);
+    if (person === null || !this.#open())
+      return new Response("This app is not available.", { status: 503 });
+    await this.#refreshDirectory();
+    const listed = this.#directory?.people[person.id] ?? this.#config?.people?.[person.id];
+    const pair = new WebSocketPair();
+    const [client, server] = [pair[0], pair[1]];
+    this.ctx.acceptWebSocket(server);
+    attach(server, { ...person, name: listed?.name ?? null });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const sockets = this.#sockets();
+    const peer = sockets.of(ws);
+    if (peer === null) return ws.close(1008, "Unknown socket.");
+    await this.#hub().receive(peer, typeof message === "string" ? message : "");
+  }
+
+  override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+    this.#leave(ws);
+    // Completes the closing handshake the page started.
+    try {
+      ws.close(code === 1005 || code === 1006 ? 1000 : code, "Bye.");
+    } catch {
+      // Already closed.
+    }
+  }
+
+  override async webSocketError(ws: WebSocket): Promise<void> {
+    this.#leave(ws);
+  }
+
+  /** A socket is gone: its channels are forgotten, and the others see the person leave. */
+  #leave(ws: WebSocket): void {
+    const sockets = this.#sockets();
+    const peer = sockets.of(ws);
+    sockets.forget(ws);
+    if (peer !== null) this.#hub().drop(peer);
+  }
+
+  /**
+   * Asks the app's `authorize` action, as the person who joins, whether they may join one
+   * instance of a channel. The app answers `true` or `{ allow: true }`; anything else refuses.
+   */
+  async #authorize(
+    person: SocketPeer["person"],
+    action: string,
+    where: { ch: string; key?: string },
+  ): Promise<boolean> {
+    const config = this.#open() ? this.#config : null;
+    const code = this.appCode();
+    if (config?.name === undefined || code === null) return false;
+    const requestId = crypto.randomUUID();
+    const ticket = await this.#issue(
+      {
+        kind: "user",
+        person: person.id,
+        session: person.session,
+        access: person.levels,
+        assurance: person.assurance,
+      },
+      requestId,
+      REQUEST_TICKET_SECONDS,
+    );
+    const exports = (
+      this.ctx as unknown as {
+        exports: { HostCapability(o: { props: CapabilityProps }): unknown };
+      }
+    ).exports;
+    const capability = exports.HostCapability({ props: { host: config.name, ticket } });
+    const response = await code.entrypoint({ host: capability }).fetch(
+      new Request(`https://app.internal/api/${encodeURIComponent(action)}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-stackforge-request-id": requestId,
+          "x-stackforge-actor": JSON.stringify({
+            kind: "user",
+            id: person.id,
+            levels: person.levels,
+          }),
+        },
+        body: JSON.stringify({ channel: where.ch, key: where.key ?? null }),
+      }),
+    );
+    return allowed(await response.json().catch(() => null));
   }
 
   /**
@@ -714,6 +844,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
               return reply.value;
             },
           }),
+      // The app's message to the pages that joined the channel.
+      realtime: (channel, key, event, data) => this.#hub().publish(channel, key, event, data),
       // Until the mail provider is wired (P2-18), the cloud host keeps mail as development does.
       sender: (appId, fromName) => ({ email: `${appId}@apps.localhost`, name: fromName ?? appId }),
       mailStatus: "captured",

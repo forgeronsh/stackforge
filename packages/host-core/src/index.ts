@@ -100,3 +100,12 @@ export {
   subjectsOf,
   type Subject,
 } from "./access/subject.ts";
+export {
+  RealtimeHub,
+  realtimeDataFits,
+  type Authorize,
+  type Joined,
+  type RealtimePeer,
+  type RealtimePeers,
+  type RealtimePerson,
+} from "./realtime.ts";
