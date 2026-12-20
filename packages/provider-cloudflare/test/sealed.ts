@@ -101,6 +101,8 @@ export interface Version {
   assets?: Record<string, string>;
   /** The manifest's `resources`; a database only otherwise. */
   resources?: Record<string, unknown>;
+  /** The manifest's `bridges` (provides and consumes). */
+  bridges?: unknown;
 }
 
 /** A bundle sealed by the organization and the build, its files in base64 by path. */
@@ -115,6 +117,7 @@ export async function sealedBundle(
         app: { id: v.app, version: v.version },
         resources: v.resources ?? { database: {} },
         permissions: v.permissions ?? {},
+        ...(v.bridges === undefined ? {} : { bridges: v.bridges }),
       }),
     ),
   );

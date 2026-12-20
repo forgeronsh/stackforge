@@ -3,7 +3,8 @@
  * signs a ticket for the person (C9, `sft1`, a few minutes), the app gets host-api/1 as a
  * capability bound to that ticket, and the request goes in with the platform's headers only.
  */
-import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
+import type { AppCode, AppHostObject, BridgeTarget, CapabilityProps } from "./hosts.ts";
+import { euStub } from "./jurisdiction.ts";
 import type { ResolvedPerson } from "./org.ts";
 
 export interface Dispatch {
@@ -78,4 +79,25 @@ export async function dispatch(d: Dispatch): Promise<Response> {
     }),
   );
   return response;
+}
+
+/**
+ * A bridge call's request to the provider app (Bridges v1), from an App Host: the provider's own
+ * host signs the person's ticket, and its code runs with the capability bound to it.
+ */
+export function bridgeDispatch(
+  target: BridgeTarget,
+  request: Request,
+  env: { SF_APP_HOST: DurableObjectNamespace<AppHostObject> },
+  exports: { HostCapability(o: { props: CapabilityProps }): unknown },
+  code: AppCode,
+): Promise<Response> {
+  return dispatch({
+    request,
+    host: euStub(env.SF_APP_HOST, target.host),
+    hostName: target.host,
+    capability: (props) => exports.HostCapability({ props }),
+    code,
+    person: target.person,
+  });
 }

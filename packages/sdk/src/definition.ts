@@ -26,7 +26,8 @@ export type DefinitionKind =
   | "policy"
   | "service"
   | "public_api"
-  | "bridge";
+  | "bridge"
+  | "consume";
 
 /** What a definition declares, as the build worker and the runtime read it. */
 export interface DefinitionInfo {

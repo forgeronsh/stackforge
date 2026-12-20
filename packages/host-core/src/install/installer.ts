@@ -15,6 +15,11 @@
 import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
 import { compareSemver, type TrustEnvelope, type TrustLevel } from "@stackforge/contracts/trust";
 import { migrationsDigest } from "@stackforge/contracts/deploy";
+import {
+  bridgeBreaks,
+  type ConsumedBridge,
+  type ProvidedBridges,
+} from "@stackforge/contracts/manifest";
 
 import {
   addedAccess,
@@ -123,6 +128,11 @@ export interface InstallRuntime {
    * Throws a sentence for the person when a migration fails or the version cannot start.
    */
   serve(release: Release): Promise<string[]>;
+  /**
+   * The bridges the other installed apps consume (Bridges v1): a version that would break one
+   * of them is refused. Absent, nothing is checked (a server with one app).
+   */
+  consumers?(): readonly { app: string; consumes: Record<string, ConsumedBridge> }[];
 }
 
 /** What an install package asks, beside the bundle (C7, `install-package`). */
@@ -266,6 +276,17 @@ export class Installer {
         fail(
           "SF7009",
           `${p.version} is not newer than the live ${s.current.version}: going back is a rollback.`,
+        );
+    }
+    const consumers = this.runtime.consumers?.() ?? [];
+    if (consumers.length > 0) {
+      const provides = (p.bridges as { provides?: ProvidedBridges } | null)?.provides ?? {};
+      const broken = bridgeBreaks(p.appId, provides, consumers);
+      if (broken.length > 0)
+        fail(
+          "SF7009",
+          `${p.version} changes bridges that installed apps call: update them first, or publish the change under a new major version.`,
+          broken.map((b) => `${b.app} (${b.name}): ${b.reason}`),
         );
     }
     const pending = extend(s.applied, p.migrations);

@@ -15,7 +15,7 @@
       "entry": ["app.ts", "modules/**/*.{ts,tsx}"]
     },
     "catalog/*": {
-      "entry": ["app.ts", "modules/**/*.{ts,tsx}"],
+      "entry": ["app.ts", "modules/**/*.{ts,tsx}", "bridges/**/*.ts"],
       "ignoreDependencies": ["@stackforge/build"]
     },
     "packages/codemode": {

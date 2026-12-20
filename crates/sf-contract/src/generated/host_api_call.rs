@@ -215,6 +215,8 @@ pub enum HostCallOp {
     PeopleGet,
     #[serde(rename = "people.search")]
     PeopleSearch,
+    #[serde(rename = "bridge.call")]
+    BridgeCall,
     #[serde(rename = "teams.list")]
     TeamsList,
     #[serde(rename = "person.preferences.get")]
@@ -307,6 +309,7 @@ impl ::std::fmt::Display for HostCallOp {
             Self::EmailSend => f.write_str("email.send"),
             Self::PeopleGet => f.write_str("people.get"),
             Self::PeopleSearch => f.write_str("people.search"),
+            Self::BridgeCall => f.write_str("bridge.call"),
             Self::TeamsList => f.write_str("teams.list"),
             Self::PersonPreferencesGet => f.write_str("person.preferences.get"),
             Self::PersonPreferencesPut => f.write_str("person.preferences.put"),
@@ -363,6 +366,7 @@ impl ::std::str::FromStr for HostCallOp {
             "email.send" => Ok(Self::EmailSend),
             "people.get" => Ok(Self::PeopleGet),
             "people.search" => Ok(Self::PeopleSearch),
+            "bridge.call" => Ok(Self::BridgeCall),
             "teams.list" => Ok(Self::TeamsList),
             "person.preferences.get" => Ok(Self::PersonPreferencesGet),
             "person.preferences.put" => Ok(Self::PersonPreferencesPut),

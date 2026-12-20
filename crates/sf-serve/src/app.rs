@@ -51,6 +51,8 @@ pub(crate) struct Extras {
     pub realtime: Option<Arc<sf_front::realtime::Hub>>,
     /// The origin that serves the app's file addresses (`blob.url`); `None`: none are handed out.
     pub file_origin: Option<String>,
+    /// The other apps it reaches through bridges (Bridges v1); `None`: none.
+    pub bridges: Option<HostBridges>,
 }
 
 /// An app's host, open and served.
@@ -63,6 +65,12 @@ pub(crate) struct OpenHost {
     /// The token the app's process sends (`authorization: Bearer`).
     pub token: String,
 }
+
+/// The other apps a host reaches: the operations its manifest consumes, and who reaches them.
+pub(crate) type HostBridges = (
+    std::collections::BTreeMap<String, sf_host::Consumed>,
+    Arc<dyn sf_host::Bridges>,
+);
 
 /// Opens the app's data (migrations applied) and serves host-api/1 on `host_socket`.
 pub(crate) fn open_host(
@@ -101,6 +109,9 @@ pub(crate) fn open_host(
     }
     if let Some(admin) = extras.admin {
         host.serve_admin(admin);
+    }
+    if let Some((consumes, bridges)) = extras.bridges {
+        host.serve_bridges(consumes, bridges);
     }
     if let Some(hub) = extras.realtime {
         host.serve_realtime(Arc::new(HubSink(hub)));

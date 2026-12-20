@@ -13,6 +13,11 @@ import { DurableObject } from "cloudflare:workers";
 import type { AuditEvent } from "@stackforge/contracts/host-api";
 import type { TrustRoot } from "@stackforge/contracts/trust";
 import {
+  resolveBridge,
+  type ConsumedBridge,
+  type ProvidedBridges,
+} from "@stackforge/contracts/manifest";
+import {
   InstallError,
   Installer,
   emptyInstallState,
@@ -54,7 +59,7 @@ import { backedUpRefs } from "./files.ts";
 import { keepCode } from "./code.ts";
 import { openSecret, sealSecret, vaultKey } from "./vault.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
-import type { AppData, AppHostObject, HostBindings, RestorePoint } from "./hosts.ts";
+import type { AppData, AppHostObject, BridgeRoute, HostBindings, RestorePoint } from "./hosts.ts";
 import type { ListedPerson, MarketplaceApp } from "@stackforge/host-core";
 import {
   ALGORITHMS,
@@ -2065,6 +2070,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
             grants: Object.keys(release.permissions),
             integrity: "official",
             ...(release.files === undefined ? {} : { files: release.files }),
+            ...bridgesOf(release),
           },
           migrations: Object.fromEntries(databases(release).map((name) => [name, sqls])),
           name: `${org}/${app}`,
@@ -2075,6 +2081,65 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         const ran = Math.max(0, ...Object.values(migrated));
         return ran === 0 ? [] : release.migrations.slice(-ran).map((m) => m.name);
       },
+      consumers: () => this.#consumers(app),
+    };
+  }
+
+  /** What the other installed apps consume through bridges (their live versions). */
+  #consumers(except: string): { app: string; consumes: Record<string, ConsumedBridge> }[] {
+    return this.#rows("SELECT app, state FROM sf_install").flatMap((row) => {
+      const app = String(row[0]);
+      const state = row[1] === null ? null : (JSON.parse(String(row[1])) as InstallState);
+      const consumes = state?.current ? bridgesOf(state.current).bridges : undefined;
+      return app === except || consumes === undefined ? [] : [{ app, consumes }];
+    });
+  }
+
+  /**
+   * Where a bridge call of the app `from` goes (Bridges v1), for the App Host that makes it: the
+   * provider's host and code, the action its live version publishes under that name, and the
+   * person as the provider sees them (their levels there). The hashes must match.
+   */
+  bridgeTarget(
+    from: string,
+    consumed: ConsumedBridge,
+    person: string,
+    seen: { session: string; assurance: Assurance } | null,
+  ): BridgeRoute {
+    const row = this.#rows(
+      `SELECT i.state, c.digest FROM sf_install i JOIN sf_app_code c ON c.app = i.app
+       WHERE i.app = ?`,
+      consumed.app,
+    )[0];
+    const state = row?.[0] == null ? null : (JSON.parse(String(row[0])) as InstallState);
+    const live = state?.current ?? null;
+    const provides =
+      live === null || row?.[1] == null
+        ? undefined
+        : ((live.bridges as { provides?: ProvidedBridges } | null)?.provides ?? {});
+    const target = resolveBridge(consumed, provides);
+    if (!target.ok) return target;
+    // The session of the request that calls; without it (a fixed ticket), the person's newest.
+    const newest = this.sessionsOf(person)[0];
+    const session =
+      seen ??
+      (newest === undefined
+        ? null
+        : { session: newest.id, assurance: { method: newest.method as Method, at: 0 } });
+    if (session === null)
+      return { ok: false, kind: "unavailable", message: `${from}: no session to call with.` };
+    const resolved = this.mcpPerson(person, consumed.app, session.session, session.assurance);
+    if (resolved === null)
+      return {
+        ok: true,
+        refused: { code: "FORBIDDEN", message: `You have no access to ${consumed.app}.` },
+      };
+    return {
+      ok: true,
+      host: `${this.#organization().handle}/${consumed.app}`,
+      digest: String(row?.[1]),
+      action: target.action,
+      person: resolved,
     };
   }
 
@@ -2759,4 +2824,13 @@ function sameText(a: string, b: string): boolean {
   let diff = 0;
   for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
+}
+
+/** The bridges a release consumes, as a HostSetup takes them (none: left out). */
+function bridgesOf(release: { bridges: unknown }): {
+  bridges?: Record<string, ConsumedBridge>;
+} {
+  const consumes = (release.bridges as { consumes?: Record<string, ConsumedBridge> } | null)
+    ?.consumes;
+  return consumes && Object.keys(consumes).length > 0 ? { bridges: consumes } : {};
 }

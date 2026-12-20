@@ -126,6 +126,7 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
         "table" => &["description", "indexes"],
         "module" => &["name", "uses", "description"],
         "bridge" => &["major", "provides"],
+        "consume" => &["name", "app", "operation", "major", "description"],
         _ => &[],
     }
 }
@@ -144,6 +145,7 @@ fn required_fields(function: &str) -> &'static [&'static str] {
         "table" => &["row"],
         "module" => &["name"],
         "app" => &["id", "name"],
+        "consume" => &["name", "app", "operation", "major", "input", "output"],
         _ => &[],
     }
 }
@@ -392,6 +394,7 @@ fn is_declaration_file(path: &str) -> bool {
         ".message.tsx",
         ".event.ts",
         ".bridge.ts",
+        ".consume.ts",
         ".policy.ts",
     ]
     .iter()
@@ -508,13 +511,13 @@ fn check_folders(decls: &[Decl<'_>], paths: &HashSet<&str>, findings: &mut Vec<F
                 }
                 continue;
             }
-            "bridge" => {
+            "bridge" | "consume" => {
                 if place != Place::Bridges {
                     findings.push(Finding::new(
                         "SF1003",
                         d.path,
                         d.call.range,
-                        "bridge() belongs in bridges/",
+                        format!("{}() belongs in bridges/", d.function),
                     ));
                 }
                 continue;

@@ -32,6 +32,7 @@
             "email.send",
             "people.get",
             "people.search",
+            "bridge.call",
             "teams.list",
             "person.preferences.get",
             "person.preferences.put",

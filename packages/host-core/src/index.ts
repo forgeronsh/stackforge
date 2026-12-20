@@ -28,6 +28,8 @@ export {
   localDatabases,
   type Actor,
   type AuditLog,
+  type BridgeAnswer,
+  type BridgeCall,
   type DatabaseAccess,
   type FileUrlGrant,
   type HostDeps,

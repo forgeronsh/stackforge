@@ -34,6 +34,7 @@ export async function buildManifest(
     ? structuredClone(input.staticPart)
     : await fromDefinitions(input, diagnostics);
   await fillBridgeHashes(base, input.schemas);
+  await fillConsumes(base, input, diagnostics);
   const app = isRecord(base["app"]) ? base["app"] : {};
   if (typeof app["version"] !== "string") app["version"] = input.version;
   const candidate = { ...base, app, schemas: input.schemas };
@@ -304,6 +305,64 @@ async function fillBridgeHashes(
       major,
     );
   }
+}
+
+/**
+ * The operations the app consumes, from its `consume()` declarations: the hash comes from the
+ * app's own copy of the contract, computed as the provider's build computes its own. The Static
+ * Analyser leaves them out (it cannot know the hash); the executed definitions are the source.
+ */
+async function fillConsumes(
+  manifest: Record<string, unknown>,
+  input: ManifestInput,
+  diagnostics: Diagnostic[],
+): Promise<void> {
+  const bridges = isRecord(manifest["bridges"]) ? manifest["bridges"] : {};
+  const consumes: Record<string, unknown> = isRecord(bridges["consumes"])
+    ? { ...bridges["consumes"] }
+    : {};
+  const seen = new Set<string>();
+  for (const def of input.definitions.filter((d) => d.kind === "consume")) {
+    const name = kebab(def.name);
+    const refs = input.refs.get(keyOf(def)) ?? {};
+    const app = text(def.options["app"]);
+    const operation = text(def.options["operation"]);
+    const major = def.options["major"];
+    if (app === undefined || operation === undefined || typeof major !== "number") {
+      diagnostics.push({
+        code: "SF2002",
+        severity: "error",
+        message: `consume() \`${def.name}\` needs app, operation and major.`,
+      });
+      continue;
+    }
+    if (def.module !== "app") {
+      diagnostics.push({
+        code: "SF1003",
+        severity: "error",
+        message: `consume() \`${def.name}\` belongs in bridges/.`,
+      });
+    }
+    if (seen.has(name)) {
+      diagnostics.push({
+        code: "SF1028",
+        severity: "error",
+        message: `consume() \`${name}\` is declared twice.`,
+      });
+    }
+    seen.add(name);
+    consumes[name] = {
+      app,
+      operation: kebab(operation),
+      major,
+      hash: await bridgeOperationHash(
+        refs["input"] === undefined ? undefined : input.schemas[refs["input"]],
+        refs["output"] === undefined ? undefined : input.schemas[refs["output"]],
+        major,
+      ),
+    };
+  }
+  manifest["bridges"] = { provides: {}, ...bridges, consumes };
 }
 
 function recordOf(value: unknown): Record<string, unknown> {

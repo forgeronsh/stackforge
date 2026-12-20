@@ -322,6 +322,44 @@ export function bridge(options: BridgeOptions): BridgeDefinition {
   });
 }
 
+export interface ConsumeOptions<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> {
+  /** The name in `bridges.consumes` and in the code: lowercase and dashes (`file-issue`). */
+  name: string;
+  /** The id of the app that publishes the operation (`forgeron.tasks`). */
+  app: string;
+  /** The operation's name in that app's `bridges.provides` (`file-issue`). */
+  operation: string;
+  /** The major version this app is written for. */
+  major: number;
+  /** This app's copy of the contract: the provider's input and output, field for field. */
+  input: I;
+  output: O;
+  description?: string;
+}
+
+export type ConsumeDefinition<
+  I extends z.ZodType = z.ZodType,
+  O extends z.ZodType = z.ZodType,
+> = Branded & Readonly<ConsumeOptions<I, O>> & { readonly __consumed?: [z.input<I>, z.output<O>] };
+
+/**
+ * An operation of another app this app calls, in bridges/: `ctx.bridges.call(fileIssue, input)`.
+ * The build computes the hash of this copy of the contract the way the provider's build does;
+ * the server calls the operation only while both hashes match, with the person's own access in
+ * the provider. Needs `bridges.consume` in app.ts.
+ */
+export function consume<I extends z.ZodType, O extends z.ZodType>(
+  options: ConsumeOptions<I, O>,
+): ConsumeDefinition<I, O> {
+  const { literal, schemas } = splitOptions({ ...options }, ["input", "output"]);
+  return brand(Object.freeze({ ...options }), {
+    kind: "consume",
+    name: options.name,
+    options: literal,
+    schemas,
+  }) as ConsumeDefinition<I, O>;
+}
+
 // Services and public APIs
 
 export type ServiceDefinition<T = unknown> = Branded & {

@@ -269,7 +269,7 @@
       "deal-get": {
         "action": "deal.get",
         "version": "1.0.0",
-        "hash": "sha256:477b2071ce9f3f5abf405c9465b68c067a4fdcee55f9191d19c2037114bdc060",
+        "hash": "sha256:083ca2c5b788b8bc39cd6b9b7f4d330ffc81770919a6864ede38d225f9a626a2",
         "description": "Read a deal from another app"
       }
     },
