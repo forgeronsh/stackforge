@@ -364,6 +364,7 @@ export async function accountService(
       const view = await organizationView(door, organizations, handle, who, domain);
       if (view === null) return page(unknownOrganizationPage(who, organizations, nonce), nonce);
       const invited = url.searchParams.get("invited");
+      if (match?.[2] === "/usage") view.builds = await buildsOf(door, handle);
       return page(
         organizationPage(
           who,
