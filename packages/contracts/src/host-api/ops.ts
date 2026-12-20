@@ -43,6 +43,8 @@ export const limits = {
   people_search_limit: 50,
   /** A person's preferences for one app, as JSON. */
   preferences_bytes: 65_536,
+  /** A secret's value in the Vault (keys, tokens, a PEM certificate). */
+  secret_bytes: 16_384,
   /** A realtime message's data, as JSON: a notice, not a document (Pusher allows 10 KB, Ably 64). */
   realtime_message_bytes: 32_768,
 } as const;
@@ -736,6 +738,42 @@ export const operations = {
     result: z.strictObject({}),
   },
   /**
+   * The secrets an app declares (`resources.secrets`) and whether each has a value, under
+   * `system.apps.manage`. A value is never shown again once set: the Vault writes, it does not read
+   * back.
+   */
+  "admin.secrets.list": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId }),
+    result: z.strictObject({
+      secrets: z.array(
+        z.strictObject({
+          name: SecretName,
+          why: z.string(),
+          set: z.boolean(),
+          updated_at: Timestamp.nullable(),
+          updated_by: PersonId.nullable(),
+        }),
+      ),
+    }),
+  },
+  /** Gives a declared secret of the app its value, or replaces it. Kept sealed, audited. */
+  "admin.secrets.set": {
+    kind: "admin",
+    args: z.strictObject({
+      app: AppId,
+      name: SecretName,
+      value: z.string().min(1).max(limits.secret_bytes),
+    }),
+    result: z.strictObject({ updated_at: Timestamp }),
+  },
+  /** Removes the value of a secret of the app: `secret.get` answers `unavailable` again. */
+  "admin.secrets.delete": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId, name: SecretName }),
+    result: z.strictObject({ deleted: z.boolean() }),
+  },
+  /**
    * The audit log of every app, newest first, under `system.audit.read`. `before` pages: the
    * `at` of the last event of the previous page.
    */
@@ -776,6 +814,9 @@ export const permissionOps = {
   "admin.marketplace.install": "system.apps.manage",
   "admin.marketplace.request": "system.apps.manage",
   "admin.marketplace.dismiss": "system.apps.manage",
+  "admin.secrets.list": "system.apps.manage",
+  "admin.secrets.set": "system.apps.manage",
+  "admin.secrets.delete": "system.apps.manage",
   "admin.audit.search": "system.audit.read",
 } as const satisfies Partial<Record<keyof typeof operations, string>>;
 

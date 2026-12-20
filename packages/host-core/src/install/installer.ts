@@ -27,6 +27,7 @@ import {
   parseRelease,
   type DeclaredResource,
   type Migration,
+  type SecretDeclaration,
 } from "./release.ts";
 import { verifySeals, type Distribution, type InstallRefusal, type SealPolicy } from "./seal.ts";
 import { fileLimits, type FileLimits } from "../files.ts";
@@ -57,6 +58,8 @@ export interface Release {
   /** The size and types of files the app declared (`resources.blob`); absent: none declared. */
   files?: FileLimits;
   crons: CronJob[];
+  /** The secrets it declares, for the Vault's screens. Absent on versions kept from before. */
+  secrets?: SecretDeclaration[];
   /** The realtime channels (`resources.realtime`); absent in versions kept before M03. */
   realtime?: Record<string, RealtimeChannelRule>;
   receivedAt: string;
@@ -314,6 +317,7 @@ export class Installer {
       ...(fileLimits(p.manifest) === null ? {} : { files: fileLimits(p.manifest) as FileLimits }),
       realtime: p.realtime,
       crons: p.crons,
+      secrets: p.secrets,
       receivedAt: now,
       about: aboutOf(p.manifest),
       outline: outlineOf(p.manifest),

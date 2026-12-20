@@ -1,5 +1,6 @@
 // What the hub reads and does on the person's account, through the runtime's front door:
-// `/_sf/account` (profile and open sessions) and the sign-out of a session. A POST carries
+// `/_sf/account` (profile, open sessions, the person's own secrets), the sign-out of a session,
+// and setting or removing one of their secrets (never read back). A POST carries
 // `x-stackforge-request`, which a page of another site cannot send.
 import type { Launcher } from "@stackforge/sdk/pages";
 
@@ -18,9 +19,26 @@ interface Session {
   apps: string[];
 }
 
+/** A secret an app asks each person for (the Vault): set or not, never its value. */
+export interface PersonSecret {
+  /** The app's address. */
+  app: string;
+  appName: string;
+  name: string;
+  label: string;
+  help: string | null;
+  /** Why the app asks for it, from its manifest. */
+  why: string;
+  kind: string | null;
+  set: boolean;
+  updatedAt: string | null;
+}
+
 export interface Account {
   person: Launcher["person"];
   sessions: Session[];
+  /** Absent on a runtime older than the Vault. */
+  secrets?: PersonSecret[];
 }
 
 const REQUEST_HEADER = "x-stackforge-request";
@@ -64,13 +82,41 @@ export async function loadAccount(fetcher: typeof fetch = fetch): Promise<Accoun
   };
 }
 
-async function post(path: string, fetcher: typeof fetch): Promise<void> {
+async function post(path: string, fetcher: typeof fetch, body?: unknown): Promise<void> {
   const response = await fetcher(path, {
     method: "POST",
-    headers: { accept: "application/json", [REQUEST_HEADER]: "1" },
+    headers: {
+      accept: "application/json",
+      [REQUEST_HEADER]: "1",
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
     credentials: "same-origin",
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   await check(response);
+}
+
+function secretPath(app: string, name: string): string {
+  return `/_sf/account/secrets/${encodeURIComponent(app)}/${encodeURIComponent(name)}`;
+}
+
+/** Gives (or replaces) one of the person's own secrets for an app. */
+export function setOwnSecret(
+  app: string,
+  name: string,
+  value: string,
+  fetcher: typeof fetch = fetch,
+): Promise<void> {
+  return post(secretPath(app, name), fetcher, { value });
+}
+
+/** Removes one of the person's own secrets: the app no longer has it. */
+export function deleteOwnSecret(
+  app: string,
+  name: string,
+  fetcher: typeof fetch = fetch,
+): Promise<void> {
+  return post(`${secretPath(app, name)}/delete`, fetcher);
 }
 
 /** Ends one session of the person's, not the one in use. */

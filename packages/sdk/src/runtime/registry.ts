@@ -1,4 +1,9 @@
-import { declaredSecrets, requestedPermissions, type AppOptions } from "../app.ts";
+import {
+  declaredSecrets,
+  declaredPersonSecrets,
+  requestedPermissions,
+  type AppOptions,
+} from "../app.ts";
 import type { TableDefinition } from "../data.ts";
 import type {
   EventDefinition,
@@ -114,6 +119,10 @@ export class Registry {
 
   get secrets(): string[] {
     return declaredSecrets(this.app);
+  }
+
+  get personSecrets(): string[] {
+    return declaredPersonSecrets(this.app);
   }
 
   /** The levels a profile of app.ts gives. */

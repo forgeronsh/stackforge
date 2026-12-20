@@ -99,6 +99,8 @@ export interface Version {
   worker?: string;
   /** Pages and public files: path under `assets/` to its text. */
   assets?: Record<string, string>;
+  /** The manifest's `resources`; a database only otherwise. */
+  resources?: Record<string, unknown>;
   /** The manifest's `bridges` (provides and consumes). */
   bridges?: unknown;
 }
@@ -113,7 +115,7 @@ export async function sealedBundle(
     text(
       JSON.stringify({
         app: { id: v.app, version: v.version },
-        resources: { database: {} },
+        resources: v.resources ?? { database: {} },
         permissions: v.permissions ?? {},
         ...(v.bridges === undefined ? {} : { bridges: v.bridges }),
       }),

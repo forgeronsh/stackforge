@@ -113,3 +113,8 @@ export function declaredSecrets(definition: AppOptions): string[] {
   const secrets = definition.secrets ?? [];
   return Array.isArray(secrets) ? [...secrets] : Object.keys(secrets);
 }
+
+/** The names of the secrets each person gives their own value of (`personSecrets`). */
+export function declaredPersonSecrets(definition: AppOptions): string[] {
+  return Object.keys(definition.personSecrets ?? {});
+}

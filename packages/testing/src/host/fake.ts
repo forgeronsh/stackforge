@@ -110,7 +110,8 @@ export class HostFake {
         now: () => h.now,
         nextId,
         actor: (ticket) => h.tickets[ticket] ?? this.#tickets.get(ticket),
-        secret: (name) => h.secrets[name],
+        secret: (name, person) =>
+          person === undefined ? h.secrets[name] : h.person_secrets[person]?.[name],
         person,
         directory: () => ({ people: h.people, teams: h.teams }),
         sender: (appId, fromName) => ({ email: devSender(appId), name: fromName ?? appId }),

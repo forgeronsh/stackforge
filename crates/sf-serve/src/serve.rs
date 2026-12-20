@@ -831,6 +831,11 @@ fn boot_app(
     });
     let mut setup = bundle.setup(&spec.secrets, people);
     setup.integrity = integrity.current();
+    let vault = crate::vault::Vault::shared(&config.state_dir).map_err(|e| DevError::State {
+        path: config.state_dir.clone(),
+        source: std::io::Error::other(e.to_string()),
+    })?;
+    setup.vault = Some(vault.for_app(&spec.name));
     let realtime = Arc::new(sf_front::realtime::Hub::new(bundle.realtime.clone()));
     let opened = app::open_host(
         setup,

@@ -92,6 +92,9 @@ pub enum Admission {
     },
     /// The gate answers itself: a redirect to sign in, the end of a session handshake.
     Answer(Response<Body>),
+    /// The gate answers itself from the whole request, its body included (a form of the
+    /// account it keeps).
+    Take(Box<dyn FnOnce(Request) -> BoxFuture<'static, Response<Body>> + Send>),
 }
 
 /// Who may reach an app (C10): reads the session cookie and decides before anything of the
@@ -283,6 +286,8 @@ async fn handle(State(front): State<Arc<Front>>, request: Request) -> Response<B
             .await,
             false,
         )
+    } else if let Some(Admission::Take(take)) = admission {
+        (take(request).await, false)
     } else if let (Some(reloads), true) = (&front.live_reload, path == live::RELOAD_PATH) {
         (live::events(reloads.clone()), true)
     } else if let assets::Answer::File { path: file, .. } = answer {

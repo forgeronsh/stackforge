@@ -18,6 +18,7 @@ mod pipeline;
 mod project;
 mod runtime;
 mod sandbox;
+mod secrets;
 mod serve;
 mod submit;
 mod template;
@@ -28,7 +29,7 @@ use clap::Parser;
 use sf_core::exit::Exit;
 use sf_term::{Mode, Term};
 
-use crate::cli::{AuditCommand, Cli, Command, DeveloperCommand, OrgCommand};
+use crate::cli::{AuditCommand, Cli, Command, DeveloperCommand, OrgCommand, SecretsCommand};
 use crate::failure::Failure;
 
 fn main() -> ExitCode {
@@ -45,6 +46,9 @@ fn main() -> ExitCode {
         Command::Serve(args) => serve::run(&term, &args),
         Command::Audit(AuditCommand::Export(args)) => audit::export(&term, &args),
         Command::Audit(AuditCommand::Verify(args)) => audit::verify(&term, &args),
+        Command::Secrets(SecretsCommand::Set(args)) => secrets::set(&term, &args),
+        Command::Secrets(SecretsCommand::List(args)) => secrets::list(&term, &args),
+        Command::Secrets(SecretsCommand::Rm(args)) => secrets::rm(&term, &args),
         Command::Login(args) => identity::login(&term, &args),
         Command::Whoami => identity::whoami(&term),
         Command::Logout => identity::logout(&term),

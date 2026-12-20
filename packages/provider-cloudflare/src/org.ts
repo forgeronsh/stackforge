@@ -28,6 +28,7 @@ import {
   type InstallState,
   type Outcome,
   type Release,
+  type SecretDeclaration,
   type Update,
 } from "@stackforge/host-core/install";
 
@@ -56,6 +57,7 @@ import {
 import { hasAssets, keepAssets } from "./assets.ts";
 import { backedUpRefs } from "./files.ts";
 import { keepCode } from "./code.ts";
+import { openSecret, sealSecret, vaultKey } from "./vault.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
 import type { AppData, AppHostObject, BridgeRoute, HostBindings, RestorePoint } from "./hosts.ts";
 import type { ListedPerson, MarketplaceApp } from "@stackforge/host-core";
@@ -156,6 +158,11 @@ const SCHEMA = [
     PRIMARY KEY (app, person))`,
   // The Organization's MCP address (oauth.ts): clients, grants, codes and tokens.
   ...OAUTH_SCHEMA,
+  // The Vault: each value sealed under the Organization's key (vault.ts); `person` is empty for
+  // the app's own secret.
+  `CREATE TABLE IF NOT EXISTS sf_vault (app TEXT NOT NULL, person TEXT NOT NULL, name TEXT NOT NULL,
+    sealed BLOB NOT NULL, updated INTEGER NOT NULL, updated_by TEXT NOT NULL,
+    PRIMARY KEY (app, person, name))`,
   // What the Organization's MCP address did, as an admin reads it (kept short, never restored).
   `CREATE TABLE IF NOT EXISTS sf_mcp_log (seq INTEGER PRIMARY KEY AUTOINCREMENT,
     at INTEGER NOT NULL, person TEXT NOT NULL, session TEXT NOT NULL, op TEXT NOT NULL,
@@ -258,6 +265,20 @@ export interface InstalledApp {
   paths: string[];
 }
 
+/** One person secret of an app, as the person's account shows it (never its value). */
+export interface PersonSecret {
+  /** The app's address. */
+  app: string;
+  appName: string;
+  name: string;
+  label: string;
+  help: string | null;
+  why: string;
+  kind: string | null;
+  set: boolean;
+  updatedAt: string | null;
+}
+
 /** What the shared bar reads, addresses aside (see `OrgHostObject.launcherOf`). */
 export interface Launcher {
   person: {
@@ -348,6 +369,7 @@ const DIRECTORY = new Set([
   "sf_app_code",
   "sf_account_link",
   "sf_app_request",
+  "sf_vault",
 ]);
 const backedUp = (table: string) => DIRECTORY.has(table);
 /** A restore keeps the install history as it is: like the audit, it is never rewound. */
@@ -2246,6 +2268,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         rollbackInstall: (a, t, r) => this.rollbackInstall(a, t, r),
         sendInvitation: (invitation) => this.mailInvitation(this.#handle(), invitation),
         auditOfApps: () => this.#auditOfApps(),
+        secretDeclarations: (a) => this.secretDeclarations(a),
+        secretsSet: (a) => this.secretsSet(a, ""),
+        setSecret: (a, n, v, b) => this.setSecret(a, "", n, v, b),
+        deleteSecret: (a, n) => this.deleteSecret(a, "", n),
         isActive: (id) => this.person(id)?.disabled === false,
         marketplace: () => ({
           catalog: () => this.marketplaceCatalog(),
@@ -2368,6 +2394,150 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   }
 
   /** The versions of `app` this Organization keeps, and the one waiting. */
+  // --- the Vault (vault.ts) ---
+
+  /** The key of this Organization's Vault; throws when the platform has no root secret. */
+  async #vaultKey(): Promise<{ key: CryptoKey; org: string }> {
+    const root = this.env.SF_BACKUP_KEY;
+    const org = this.#handle();
+    if (root === undefined || org === "")
+      throw new Error("vault_unavailable: The Vault is not set up on this server yet.");
+    return { key: await vaultKey(root, org), org };
+  }
+
+  /** The secrets the live version of `app` declares, its own and each person's. */
+  secretDeclarations(app: string): SecretDeclaration[] {
+    const current = this.installState(app)?.current;
+    if (!current) return [];
+    if (current.secrets !== undefined) return current.secrets;
+    // A version kept from before the Vault: names only.
+    return current.resources
+      .filter((r) => r.kind === "secret")
+      .map((r) => ({ name: r.name, scope: r.scope ?? "app", why: "" }));
+  }
+
+  /** What is set for `app`: by person (empty for the app's own) then name; never a value. */
+  secretsSet(app: string, person: string): Map<string, { updated: number; by: string }> {
+    return new Map(
+      this.#rows(
+        "SELECT name, updated, updated_by FROM sf_vault WHERE app = ? AND person = ?",
+        app,
+        person,
+      ).map((r) => [String(r[0]), { updated: Number(r[1]), by: String(r[2]) }]),
+    );
+  }
+
+  /** Seals a value: the app's (`person` empty) or a person's. Returns when (seconds). */
+  async setSecret(
+    app: string,
+    person: string,
+    name: string,
+    value: string,
+    by: string,
+  ): Promise<number> {
+    const { key, org } = await this.#vaultKey();
+    const sealed = await sealSecret(key, { org, app, person, name }, value);
+    const at = nowSeconds();
+    this.ctx.storage.sql.exec(
+      `INSERT INTO sf_vault (app, person, name, sealed, updated, updated_by) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (app, person, name) DO UPDATE SET sealed = excluded.sealed,
+         updated = excluded.updated, updated_by = excluded.updated_by`,
+      app,
+      person,
+      name,
+      sealed,
+      at,
+      by,
+    );
+    return at;
+  }
+
+  /** Removes a value; `false` when there was none. */
+  deleteSecret(app: string, person: string, name: string): boolean {
+    const had = this.#rows(
+      "SELECT 1 FROM sf_vault WHERE app = ? AND person = ? AND name = ?",
+      app,
+      person,
+      name,
+    ).length;
+    this.ctx.storage.sql.exec(
+      "DELETE FROM sf_vault WHERE app = ? AND person = ? AND name = ?",
+      app,
+      person,
+      name,
+    );
+    return had > 0;
+  }
+
+  /**
+   * The value an App Host reads at `secret.get`: the app's own (`person` null) or that person's.
+   * Undefined when it has none, or when it does not open (another key, a changed row).
+   */
+  async secretValue(app: string, name: string, person: string | null): Promise<string | undefined> {
+    const row = this.#rows(
+      "SELECT sealed FROM sf_vault WHERE app = ? AND person = ? AND name = ?",
+      app,
+      person ?? "",
+      name,
+    )[0];
+    if (!row) return undefined;
+    try {
+      const { key, org } = await this.#vaultKey();
+      const bytes = new Uint8Array(row[0] as ArrayBuffer);
+      return await openSecret(key, { org, app, person: person ?? "", name }, bytes);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The person secrets of the apps `person` may open, set or not, for their account. */
+  personSecretsOf(person: string): PersonSecret[] {
+    const out: PersonSecret[] = [];
+    for (const app of this.launcherOf(person).apps) {
+      const set = this.secretsSet(app.app, person);
+      for (const d of this.secretDeclarations(app.app).filter((d) => d.scope === "person")) {
+        const given = set.get(d.name);
+        out.push({
+          app: app.slug,
+          appName: app.name,
+          name: d.name,
+          label: d.label ?? d.name,
+          help: d.help ?? null,
+          why: d.why,
+          kind: d.kind ?? null,
+          set: given !== undefined,
+          updatedAt: given === undefined ? null : new Date(given.updated * 1000).toISOString(),
+        });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * A person sets (`value`) or removes (`null`) their own secret of an app they may open that
+   * declares it, at its address `slug`. Written to that app's audit log, never the value.
+   */
+  async setOwnSecret(
+    person: string,
+    slug: string,
+    name: string,
+    value: string | null,
+  ): Promise<boolean> {
+    const app = this.launcherOf(person).apps.find((a) => a.slug === slug);
+    if (!app) return false;
+    const declared = this.secretDeclarations(app.app).some(
+      (d) => d.scope === "person" && d.name === name,
+    );
+    if (!declared) return false;
+    if (value === null) this.deleteSecret(app.app, person, name);
+    else await this.setSecret(app.app, person, name, value, person);
+    const org = this.#handle();
+    await this.#appHost(org, app.app)
+      .note(value === null ? "account.secrets.delete" : "account.secrets.set", name, person)
+      .catch(() => {});
+    return true;
+  }
+
   installState(app: string): InstallState | null {
     const row = this.#rows("SELECT state FROM sf_install WHERE app = ?", app)[0];
     return row ? (JSON.parse(String(row[0])) as InstallState) : null;

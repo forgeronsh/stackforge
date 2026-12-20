@@ -53,6 +53,9 @@ pub enum Command {
     /// Export the audit log, or check an export offline
     #[command(subcommand)]
     Audit(AuditCommand),
+    /// The Vault of `stackforge serve`: set, list and remove secrets, never shown again
+    #[command(subcommand)]
+    Secrets(SecretsCommand),
     /// Sign this computer in to your Forgeron Cloud account
     Login(LoginArgs),
     /// Show the Identity of this computer, renewed when it is due
@@ -259,6 +262,53 @@ pub enum AuditCommand {
     Export(AuditExportArgs),
     /// Check an export offline: the chain whole, its head signed
     Verify(AuditVerifyArgs),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SecretsCommand {
+    /// Seal a value read on stdin: an app's secret, or a person's with --person
+    Set(SecretsSetArgs),
+    /// What is set, when and by whom; never a value
+    List(SecretsListArgs),
+    /// Remove a value
+    Rm(SecretsRmArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SecretsSetArgs {
+    /// The app, by the first label of its address (`notes`)
+    pub app: String,
+    /// The secret, as the app declares it (`NOTES_KEY`)
+    pub name: String,
+    /// A person's own value, by person id (`resources.personSecrets`)
+    #[arg(long, value_name = "PERSON")]
+    pub person: Option<String>,
+    /// The state folder of `stackforge serve` (default: .stackforge/serve)
+    #[arg(long, value_name = "DIR")]
+    pub state: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct SecretsRmArgs {
+    /// The app, by the first label of its address (`notes`)
+    pub app: String,
+    /// The secret (`NOTES_KEY`)
+    pub name: String,
+    /// A person's own value, by person id
+    #[arg(long, value_name = "PERSON")]
+    pub person: Option<String>,
+    /// The state folder of `stackforge serve` (default: .stackforge/serve)
+    #[arg(long, value_name = "DIR")]
+    pub state: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct SecretsListArgs {
+    /// Only this app
+    pub app: Option<String>,
+    /// The state folder of `stackforge serve` (default: .stackforge/serve)
+    #[arg(long, value_name = "DIR")]
+    pub state: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]

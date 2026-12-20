@@ -170,6 +170,7 @@ mod tests {
             people: People::Local,
             integrity: Integrity::Official,
             clock: Clock::System,
+            vault: None,
         };
         let (mut host, _) =
             Host::open(setup, &Storage::Memory, Arc::new(TicketBook::new()), None).unwrap();

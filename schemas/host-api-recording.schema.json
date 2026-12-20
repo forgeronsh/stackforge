@@ -74,6 +74,13 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "app",
+                      "person"
+                    ]
                   }
                 },
                 "required": [
@@ -126,6 +133,23 @@
               },
               "additionalProperties": {
                 "type": "string"
+              }
+            },
+            "person_secrets": {
+              "default": {},
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]{0,127}$"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
               }
             },
             "grants": {

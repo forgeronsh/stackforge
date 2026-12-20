@@ -79,6 +79,8 @@ interface DirectoryHost extends DurableObject {
   }>;
   /** An Administration op for a person, asked by the host of the app `caller`. */
   admin(op: string, args: unknown, by: string, caller: string): Promise<AdminReply>;
+  /** A value of the Organization's Vault for the app: its own, or a person's. */
+  secretValue(app: string, name: string, person: string | null): Promise<string | undefined>;
   /** Where a bridge call of the app `from` goes (Bridges v1). */
   bridgeTarget(
     from: string,
@@ -113,7 +115,9 @@ export interface AppHostConfig {
   digest?: string;
   now?: string;
   tickets?: Record<string, Actor>;
+  /** Fixed values (the conformance suite): an Organization's host reads its Vault instead. */
   secrets?: Record<string, string>;
+  personSecrets?: Record<string, Record<string, string>>;
   people?: Record<string, ListedPerson>;
   teams?: Record<string, { name: string }>;
   /** The realtime channels of the manifest (`resources.realtime`), by name. */
@@ -139,6 +143,7 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
     now: header.now,
     tickets: header.tickets,
     secrets: header.secrets,
+    personSecrets: header.person_secrets,
     people: header.people,
     teams: header.teams,
   };
@@ -882,6 +887,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return reply;
   }
 
+  /** Writes a change the runtime made for this app (a person's own secret) to its audit log. */
+  note(op: string, resource: string | null, person: string): void {
+    this.#open()?.note(op, resource, { kind: "user", id: person });
+  }
+
   audit(): AuditEvent[] {
     return Array.from(
       this.ctx.storage.sql.exec("SELECT event FROM sf_audit ORDER BY seq").raw(),
@@ -958,7 +968,18 @@ export class AppHostObject extends DurableObject<HostBindings> {
         )[0];
         return found ? { kind: found[0] as "user" | "job", id: String(found[1]) } : undefined;
       },
-      secret: (name) => config.secrets?.[name],
+      // An Organization's app reads its Vault, in the Org Host; a host without one (the
+      // conformance suite) its fixed values.
+      secret: async (name, person) => {
+        const org = this.#orgOf(config);
+        const ns = this.env.SF_ORG_HOST;
+        if (org === null || ns === undefined)
+          return person === undefined
+            ? config.secrets?.[name]
+            : config.personSecrets?.[person]?.[name];
+        const app = config.name?.split("/")[1] ?? config.setup.app.id;
+        return euStub(ns, org).secretValue(app, name, person ?? null);
+      },
       person: () => undefined,
       directory: () =>
         this.#directory ?? { people: config.people ?? {}, teams: config.teams ?? {} },

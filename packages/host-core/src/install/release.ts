@@ -29,6 +29,20 @@ export interface Migration {
 export interface DeclaredResource {
   kind: "database" | "kv" | "blob" | "queue" | "job" | "schedule" | "secret" | "realtime";
   name: string;
+  /** A secret each person gives their own value of (`resources.personSecrets`). */
+  scope?: "person";
+}
+
+/** A secret the manifest declares, with what the Vault's screens show of it. */
+export interface SecretDeclaration {
+  name: string;
+  /** The app's, set by an admin; or each person's own. */
+  scope: "app" | "person";
+  why: string;
+  /** For a person secret: the label of its field, a help line, the kind of value. */
+  label?: string;
+  help?: string;
+  kind?: string;
 }
 
 export interface Parsed {
@@ -43,6 +57,7 @@ export interface Parsed {
   bridges: unknown;
   resources: DeclaredResource[];
   crons: CronJob[];
+  secrets: SecretDeclaration[];
   /** The realtime channels the manifest declares, by name (`resources.realtime`). */
   realtime: Record<string, RealtimeChannelRule>;
 }
@@ -112,6 +127,7 @@ export async function parseRelease(
 function resourcesOf(manifest: Record<string, unknown>): {
   resources: DeclaredResource[];
   crons: CronJob[];
+  secrets: SecretDeclaration[];
   realtime: Record<string, RealtimeChannelRule>;
 } {
   const declared = objectOr(manifest.resources);
@@ -123,8 +139,26 @@ function resourcesOf(manifest: Record<string, unknown>): {
   if (has("queue")) resources.push({ kind: "queue", name: SINGLE }, { kind: "job", name: SINGLE });
   for (const name of Object.keys(objectOr(declared.schedules)))
     resources.push({ kind: "schedule", name }, { kind: "job", name });
-  for (const name of Object.keys(objectOr(declared.secrets)))
+  const secrets: SecretDeclaration[] = [];
+  const text = (o: Record<string, unknown>, key: string) =>
+    typeof o[key] === "string" ? { [key]: o[key] as string } : {};
+  for (const [name, value] of Object.entries(objectOr(declared.secrets))) {
     resources.push({ kind: "secret", name });
+    const d = objectOr(value);
+    secrets.push({ name, scope: "app", why: typeof d.why === "string" ? d.why : "" });
+  }
+  for (const [name, value] of Object.entries(objectOr(declared.personSecrets))) {
+    resources.push({ kind: "secret", name, scope: "person" });
+    const d = objectOr(value);
+    secrets.push({
+      name,
+      scope: "person",
+      why: typeof d.why === "string" ? d.why : "",
+      ...text(d, "label"),
+      ...text(d, "help"),
+      ...text(d, "kind"),
+    });
+  }
   for (const name of Object.keys(objectOr(declared.realtime)))
     resources.push({ kind: "realtime", name });
   const crons: CronJob[] = [];
@@ -137,7 +171,7 @@ function resourcesOf(manifest: Record<string, unknown>): {
       timezone: typeof j.timezone === "string" ? j.timezone : "UTC",
     });
   }
-  return { resources, crons, realtime: realtimeOf(declared.realtime) };
+  return { resources, crons, secrets, realtime: realtimeOf(declared.realtime) };
 }
 
 /** The channels of `resources.realtime`, as the host checks a join against them. */

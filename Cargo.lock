@@ -2598,6 +2598,7 @@ dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.4",
  "http-body-util",
+ "ring",
  "rusqlite",
  "rustls",
  "rustls-native-certs",

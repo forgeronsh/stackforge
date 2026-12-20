@@ -52,6 +52,7 @@ fn exports_the_dev_log_and_verifies_it_offline() {
         resources: Vec::new(),
         agreements: Vec::new(),
         secrets: BTreeMap::new(),
+        vault: None,
         grants: Vec::new(),
         people: People::Local,
         integrity: Integrity::Development,

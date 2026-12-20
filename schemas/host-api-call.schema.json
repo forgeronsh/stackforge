@@ -54,6 +54,9 @@
             "admin.marketplace.install",
             "admin.marketplace.request",
             "admin.marketplace.dismiss",
+            "admin.secrets.list",
+            "admin.secrets.set",
+            "admin.secrets.delete",
             "admin.audit.search"
           ]
         },

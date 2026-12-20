@@ -40,6 +40,8 @@ export interface TestAppOptions {
   grants?: { except?: string[]; only?: string[] };
   /** Values of the secrets app.ts declares. */
   secrets?: Record<string, string>;
+  /** Values each person gave the person secrets app.ts declares, by person id then name. */
+  personSecrets?: Record<string, Record<string, string>>;
   /** Data domains whose owner approved the app; default: every domain app.ts asks for. */
   agreements?: string[];
   /** The start of the clock; default 2027-01-01T09:00:00Z. */
@@ -228,10 +230,16 @@ export function testApp(options: TestAppOptions): TestApp {
           name,
         })),
         ...registry.secrets.map((name) => ({ kind: "secret" as const, name })),
+        ...registry.personSecrets.map((name) => ({
+          kind: "secret" as const,
+          name,
+          scope: "person" as const,
+        })),
         ...registry.channels.map((name) => ({ kind: "realtime" as const, name })),
       ],
       agreements: options.agreements ?? (registry.app.data ?? []).map((d) => d.domain),
       secrets: options.secrets ?? {},
+      person_secrets: options.personSecrets ?? {},
       grants,
       people: options.people ?? {},
       teams: options.teams ?? {},

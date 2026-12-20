@@ -10,6 +10,7 @@ import {
   openDeal,
   planFollowUp,
   readSecret,
+  readOwnKey,
   remindStale,
   sneakyQuery,
   steps,
@@ -461,6 +462,14 @@ describe("jobs, timers, secrets and Trust permissions", () => {
     const app = mount();
     expect(await app.run(readSecret, {})).toBe(5);
     expect(app.audit.some((e) => e.op === "secret.get" && e.decision === "allow")).toBe(true);
+  });
+
+  it("reads the person's own secret, and refuses it to a person who gave none", async () => {
+    const app = mount({ personSecrets: { per_ana: { ODOO_KEY: "odoo-ana" } } });
+    expect(await app.as({ id: "per_ana", levels: ["admin"] }).run(readOwnKey, {})).toBe(8);
+    await expect(app.as({ id: "per_leo", levels: ["admin"] }).run(readOwnKey, {})).rejects.toThrow(
+      /has not given the secret `ODOO_KEY`/,
+    );
   });
 });
 

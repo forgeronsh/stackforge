@@ -9,9 +9,11 @@ import { setTrustPolicy } from "./modules/apps/actions/set-trust-policy.action.t
 import { declineVersion } from "./modules/apps/actions/decline-version.action.ts";
 import { rollBack } from "./modules/apps/actions/roll-back.action.ts";
 import { setAccess } from "./modules/apps/actions/set-access.action.ts";
+import { deleteSecret, setSecret } from "./modules/apps/actions/set-secret.action.ts";
 import { getTrustPolicy } from "./modules/apps/queries/get-trust-policy.query.ts";
 import { getVersions } from "./modules/apps/queries/get-versions.query.ts";
 import { listApps } from "./modules/apps/queries/list-apps.query.ts";
+import { listSecrets } from "./modules/apps/queries/list-secrets.query.ts";
 import { dismissRequests } from "./modules/marketplace/actions/dismiss-requests.action.ts";
 import { installApp } from "./modules/marketplace/actions/install-app.action.ts";
 import { requestApp } from "./modules/marketplace/actions/request-app.action.ts";
@@ -39,6 +41,9 @@ const definitions = [
   approveVersion,
   declineVersion,
   rollBack,
+  listSecrets,
+  setSecret,
+  deleteSecret,
   listMarketplace,
   installApp,
   requestApp,
@@ -68,6 +73,7 @@ export function mount() {
           manager: { label: "Manager", levels: ["read", "write", "delete", "admin"] },
         },
         access: { "team:admin": { kind: "all" }, everyone: { kind: "profile", profile: "writer" } },
+        secrets: { NOTES_KEY: "Reads the notes service." },
         live: {
           version: "1.0.0",
           permissions: { "mcp.expose": { level: "sensitive", why: "Let Claude read notes." } },

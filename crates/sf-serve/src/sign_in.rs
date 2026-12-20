@@ -84,6 +84,8 @@ pub struct AppInfo {
     pub summary: Option<String>,
     /// Its mark: a file of its bundle (`app.icon`).
     pub icon: Option<std::path::PathBuf>,
+    /// The secrets it declares (the Vault's screens).
+    pub secrets: Vec<crate::manifest::SecretDecl>,
 }
 
 impl AppInfo {
@@ -95,6 +97,7 @@ impl AppInfo {
             name: bundle.name.clone(),
             summary: bundle.summary.clone(),
             icon: bundle.icon.clone(),
+            secrets: bundle.secrets.clone(),
         }
     }
 }
@@ -128,6 +131,8 @@ pub struct Org {
     /// Each app, by its label: given at boot, or by an installed version when it starts.
     apps: RwLock<BTreeMap<String, AppInfo>>,
     outbox: PathBuf,
+    /// The server's state folder: where its Vault is.
+    state_dir: PathBuf,
     on_mail: Box<dyn Fn(SentMail) + Send + Sync>,
 }
 
@@ -162,6 +167,7 @@ impl Org {
             port: OnceLock::new(),
             apps: RwLock::new(apps),
             outbox: state_dir.join("outbox"),
+            state_dir: state_dir.to_path_buf(),
             on_mail: Box::new(on_mail),
         })
     }
@@ -178,6 +184,14 @@ impl Org {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(name.to_owned(), info);
         Ok(())
+    }
+
+    /// The server's Vault.
+    ///
+    /// # Errors
+    /// When its key or store cannot be opened.
+    pub fn vault(&self) -> Result<Arc<crate::vault::Vault>, crate::vault::VaultError> {
+        crate::vault::Vault::shared(&self.state_dir)
     }
 
     pub(crate) fn access(&self, app: &str) -> Option<AppAccess> {
@@ -464,6 +478,13 @@ impl Gate for AppGate {
         let session = token
             .as_deref()
             .and_then(|t| org.members().app_session(t, &self.app, now()).ok());
+        if let (Some(info), true) = (&session, crate::hub::takes_body(&self.app, request)) {
+            // A secret of the person's own: the front hands the whole request, body included.
+            let (org, info) = (Arc::clone(org), info.clone());
+            return Admission::Take(Box::new(move |request| {
+                Box::pin(async move { crate::hub::secret_form(&org, &info, request).await })
+            }));
+        }
         if crate::hub::is_own_path(path) {
             return Admission::Answer(crate::hub::answer(
                 org,

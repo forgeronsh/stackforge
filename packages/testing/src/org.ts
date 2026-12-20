@@ -46,6 +46,8 @@ export interface OrgApp {
   live?: OrgVersion;
   kept?: OrgVersion[];
   waiting?: OrgVersion & { added?: string[] };
+  /** The secrets it declares (`resources.secrets`), by name with why. */
+  secrets?: Record<string, string>;
 }
 
 export interface OrgFakeOptions {
@@ -96,6 +98,8 @@ export function permissionChanges(
 
 export class OrgFake {
   onlyTrusted = false;
+  /** The Vault: values by `<app>/<name>`, with who set them and when. Tests may read it. */
+  readonly vault = new Map<string, { value: string; at: string; by: string }>();
   officialBuildsOnly = false;
   readonly people: Map<string, Required<Omit<OrgPerson, "name">> & { name: string | null }>;
   readonly teams: Map<string, { name: string; permissions: string[] }>;
@@ -276,6 +280,32 @@ export class OrgFake {
         app.kept = [app.live!, ...(app.kept ?? []).filter((v) => v !== target)];
         app.live = target;
         return { version: target.version };
+      }
+      case "admin.secrets.list": {
+        const app = this.#app(args.app);
+        return {
+          secrets: Object.entries(app.secrets ?? {}).map(([name, why]) => {
+            const set = this.vault.get(`${args.app}/${name}`);
+            return {
+              name,
+              why,
+              set: set !== undefined,
+              updated_at: set?.at ?? null,
+              updated_by: set?.by ?? null,
+            };
+          }),
+        };
+      }
+      case "admin.secrets.set":
+      case "admin.secrets.delete": {
+        const app = this.#app(args.app);
+        if (app.secrets?.[args.name] === undefined)
+          return refuse("precondition_failed", `${args.app} declares no secret ${args.name}.`);
+        const key = `${args.app}/${args.name}`;
+        if (op === "admin.secrets.delete") return { deleted: this.vault.delete(key) };
+        const at = this.#now();
+        this.vault.set(key, { value: String(args.value), at, by });
+        return { updated_at: at };
       }
       case "admin.audit.search": {
         const matching = this.#audit()

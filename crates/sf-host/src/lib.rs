@@ -95,6 +95,9 @@ pub struct Resource {
     pub migrations: Vec<Migration>,
     /// For a blob store: the size and the types the manifest declared (none: no limit).
     pub files: Option<FileLimits>,
+    /// For a secret: each person gives their own value (`resources.personSecrets`), read with
+    /// that person's ticket.
+    pub per_person: bool,
 }
 
 impl Resource {
@@ -107,7 +110,52 @@ impl Resource {
             read_only: false,
             migrations: Vec::new(),
             files: None,
+            per_person: false,
         }
+    }
+
+    /// A secret each person gives their own value of.
+    #[must_use]
+    pub fn person_secret(name: impl Into<String>) -> Self {
+        Self {
+            per_person: true,
+            ..Self::new(ResourceKind::Secret, name)
+        }
+    }
+}
+
+/// Where a host reads the values of secrets: the Vault of the runtime, or fixed values (the
+/// recordings). A value set while the host runs is read at the next `secret.get`.
+pub trait SecretSource: Send + Sync {
+    /// The value an admin gave a secret of the app.
+    fn app_secret(&self, app: &str, name: &str) -> Option<String>;
+    /// The value a person gave a person secret of the app.
+    fn person_secret(&self, app: &str, person: &str, name: &str) -> Option<String>;
+}
+
+/// Fixed secret values: the person secrets of a recording, by person then name.
+#[derive(Debug, Default, Clone)]
+pub struct FixedSecrets {
+    pub person: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+impl SecretSource for FixedSecrets {
+    fn app_secret(&self, _app: &str, _name: &str) -> Option<String> {
+        None
+    }
+
+    fn person_secret(&self, _app: &str, person: &str, name: &str) -> Option<String> {
+        self.person.get(person)?.get(name).cloned()
+    }
+}
+
+/// The shared [`SecretSource`] of a [`Setup`].
+#[derive(Clone)]
+pub struct Vault(pub Arc<dyn SecretSource>);
+
+impl std::fmt::Debug for Vault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Vault")
     }
 }
 
@@ -132,7 +180,12 @@ pub struct Setup {
     pub resources: Vec<Resource>,
     /// Data domains the organization signed an agreement for.
     pub agreements: Vec<String>,
+    /// Fixed values of the app's secrets (development reads `.env.local`). A value in `vault`
+    /// wins.
     pub secrets: BTreeMap<String, String>,
+    /// The Vault the values come from. Absent (development): a person secret falls back to the
+    /// value of the same name in `secrets`, the same for every person.
+    pub vault: Option<Vault>,
     /// Trust permissions the organization granted the app (`email.send`): what guards the ops
     /// without resource.
     pub grants: Vec<String>,
@@ -704,6 +757,24 @@ impl Host {
             .with_data_domain(domain);
             return self.deny(&call, &actor, Some(resource), error);
         }
+        // A person's secret is read with that person's ticket only.
+        let person = if resource.per_person {
+            match self.setup.people.person_of(&actor) {
+                Ok(person) => Some(person),
+                Err(_) => {
+                    let error = HostError::new(
+                        ErrorKind::PersonUnknown,
+                        format!(
+                            "The secret `{}` is each person's own: read it with the ticket of a person of the organization.",
+                            resource.name
+                        ),
+                    );
+                    return self.deny(&call, &actor, Some(resource), error);
+                }
+            }
+        } else {
+            None
+        };
         let sensitive = resource.data_domain.is_some() || call.op == "secret.get";
         if sensitive && self.integrity() == Integrity::Modified {
             let error = HostError::new(
@@ -716,11 +787,44 @@ impl Host {
         if sensitive {
             self.record(&call, "allow", None, &actor, Some(resource), None);
         }
-        match self.execute(&call, resource, started, streamed) {
+        let result = if resource.kind == ResourceKind::Secret {
+            self.secret(resource, person.as_deref())
+        } else {
+            self.execute(&call, resource, started, streamed)
+        };
+        match result {
             Err(error) if error.kind == ErrorKind::PermissionDenied => {
                 self.deny(&call, &actor, Some(resource), error)
             }
             other => other,
+        }
+    }
+
+    /// The value of a secret: the app's, or `person`'s own for a person secret.
+    fn secret(&self, resource: &Resource, person: Option<&str>) -> OpResult {
+        let app = self.setup.app_id.as_str();
+        let name = resource.name.as_str();
+        let vault = self.setup.vault.as_ref().map(|v| &v.0);
+        let value = match person {
+            None => vault
+                .and_then(|v| v.app_secret(app, name))
+                .or_else(|| self.setup.secrets.get(name).cloned()),
+            Some(person) => match vault {
+                Some(v) => v.person_secret(app, person, name),
+                None => self.setup.secrets.get(name).cloned(),
+            },
+        };
+        match value {
+            Some(value) => Ok(json!({ "value": value })),
+            None => Err(HostError::new(
+                ErrorKind::Unavailable,
+                match person {
+                    None => format!("The secret `{name}` is declared but has no value yet."),
+                    Some(_) => format!(
+                        "The person has not given the secret `{name}` yet: they set it in their account."
+                    ),
+                },
+            )),
         }
     }
 
@@ -1039,16 +1143,7 @@ impl Host {
                 };
                 lock(&self.store).blob(&call.op, &resource.name, args, &now, max)
             }
-            ResourceKind::Secret => match self.setup.secrets.get(&resource.name) {
-                Some(value) => Ok(json!({ "value": value })),
-                None => Err(HostError::new(
-                    ErrorKind::Unavailable,
-                    format!(
-                        "The secret `{}` is declared but has no value yet.",
-                        resource.name
-                    ),
-                )),
-            },
+            ResourceKind::Secret => self.secret(resource, None),
             ResourceKind::Bridge => Err(internal("a bridge call is not a resource op")),
             ResourceKind::Realtime => {
                 let data = args.get("data").cloned().unwrap_or(Value::Null);

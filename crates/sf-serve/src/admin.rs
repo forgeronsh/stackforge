@@ -20,6 +20,7 @@ use sf_install::{Refusal, Release, Rollback};
 use sf_members::MemberError;
 
 use crate::install::LiveApp;
+use crate::manifest::SecretDecl;
 use crate::sign_in::Org;
 
 /// One app the server runs: where its code and its host's state are.
@@ -172,6 +173,10 @@ impl sf_host::Admin for AdminFor {
                 "The Marketplace lives in an Organization on Forgeron Cloud: a local server has none.",
             )),
             "admin.audit.search" => audit_search(admin, args),
+            "admin.secrets.list" => secrets_list(admin, text("app")),
+            "admin.secrets.set" | "admin.secrets.delete" => {
+                secret_change(admin, op, text("app"), text("name"), args, by)
+            }
             "admin.trust.get" => {
                 Ok(json!({ "only_trusted": false, "official_builds_only": false }))
             }
@@ -184,6 +189,76 @@ impl sf_host::Admin for AdminFor {
             )),
         }
     }
+}
+
+fn vault_error(error: crate::vault::VaultError) -> HostError {
+    HostError::new(ErrorKind::Internal, format!("The Vault failed: {error}"))
+}
+
+/// The app secrets an app declares (`resources.secrets`), from the version that serves.
+fn declared_secrets(admin: &OrgAdmin, label: &str) -> Result<Vec<SecretDecl>, HostError> {
+    let info = admin
+        .org
+        .apps()
+        .remove(label)
+        .ok_or_else(|| refused(format!("No app `{label}` on this server.")))?;
+    Ok(info.secrets.into_iter().filter(|s| !s.per_person).collect())
+}
+
+/// Each app secret: whether it is set, when and by whom; never its value.
+fn secrets_list(admin: &OrgAdmin, label: &str) -> OpResult {
+    let declared = declared_secrets(admin, label)?;
+    let set = admin
+        .org
+        .vault()
+        .and_then(|v| v.list(Some(label)))
+        .map_err(vault_error)?;
+    let secrets: Vec<Value> = declared
+        .iter()
+        .map(|d| {
+            let info = set.iter().find(|s| s.person.is_none() && s.name == d.name);
+            json!({
+                "name": d.name,
+                "why": d.why,
+                "set": info.is_some(),
+                "updated_at": info.map(|i| i.updated_at.clone()),
+                "updated_by": info.map(|i| i.updated_by.clone()),
+            })
+        })
+        .collect();
+    Ok(json!({ "secrets": secrets }))
+}
+
+/// Sets or removes the value of a declared app secret, as the admin `by`.
+fn secret_change(
+    admin: &OrgAdmin,
+    op: &str,
+    label: &str,
+    name: &str,
+    args: &Value,
+    by: &str,
+) -> OpResult {
+    if !declared_secrets(admin, label)?
+        .iter()
+        .any(|d| d.name == name)
+    {
+        return Err(refused(format!(
+            "The app `{label}` declares no secret `{name}`."
+        )));
+    }
+    let vault = admin.org.vault().map_err(vault_error)?;
+    if op == "admin.secrets.delete" {
+        let deleted = vault.delete(label, None, name, by).map_err(vault_error)?;
+        return Ok(json!({ "deleted": deleted }));
+    }
+    let value = args
+        .get("value")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let updated_at = vault
+        .set(label, None, name, value, by)
+        .map_err(vault_error)?;
+    Ok(json!({ "updated_at": updated_at }))
 }
 
 fn refused(message: impl Into<String>) -> HostError {
@@ -647,6 +722,14 @@ mod tests {
                         name: "Notes".to_owned(),
                         summary: None,
                         icon: None,
+                        secrets: vec![crate::manifest::SecretDecl {
+                            name: "NOTES_KEY".to_owned(),
+                            per_person: false,
+                            why: "Reads the notes service.".to_owned(),
+                            label: None,
+                            help: None,
+                            kind: None,
+                        }],
                     },
                 )]
                 .into(),
@@ -681,6 +764,65 @@ mod tests {
             camille,
             jules,
         }
+    }
+
+    #[test]
+    fn an_admin_sets_a_secret_sees_it_set_and_never_reads_it_back() {
+        let f = fixture("secrets");
+        let before = f
+            .admin
+            .call("admin.secrets.list", &json!({ "app": "notes" }), &f.camille)
+            .unwrap();
+        assert_eq!(before["secrets"][0]["name"], "NOTES_KEY");
+        assert_eq!(before["secrets"][0]["set"], false);
+        f.admin
+            .call(
+                "admin.secrets.set",
+                &json!({ "app": "notes", "name": "NOTES_KEY", "value": "k-123" }),
+                &f.camille,
+            )
+            .unwrap();
+        let after = f
+            .admin
+            .call("admin.secrets.list", &json!({ "app": "notes" }), &f.camille)
+            .unwrap();
+        assert_eq!(after["secrets"][0]["set"], true);
+        assert_eq!(after["secrets"][0]["updated_by"], f.camille.as_str());
+        assert!(!after.to_string().contains("k-123"));
+        // The host reads it through the Vault.
+        let vault = f.org.vault().unwrap();
+        assert_eq!(
+            vault.get("notes", None, "NOTES_KEY").unwrap().as_deref(),
+            Some("k-123")
+        );
+        // Only a declared secret, and only with `apps.secrets`.
+        let unknown = f
+            .admin
+            .call(
+                "admin.secrets.set",
+                &json!({ "app": "notes", "name": "OTHER", "value": "x" }),
+                &f.camille,
+            )
+            .unwrap_err();
+        assert_eq!(unknown.kind, ErrorKind::PreconditionFailed);
+        let member = f
+            .admin
+            .call(
+                "admin.secrets.delete",
+                &json!({ "app": "notes", "name": "NOTES_KEY" }),
+                &f.jules,
+            )
+            .unwrap_err();
+        assert_eq!(member.kind, ErrorKind::PermissionDenied);
+        let deleted = f
+            .admin
+            .call(
+                "admin.secrets.delete",
+                &json!({ "app": "notes", "name": "NOTES_KEY" }),
+                &f.camille,
+            )
+            .unwrap();
+        assert_eq!(deleted["deleted"], true);
     }
 
     #[test]
@@ -746,7 +888,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .contains(&json!({ "subject": "team:sales", "grant": { "kind": "profile", "profile": "manager" } })),
-            "{notes}"
+            "the sales team holds the manager profile of Notes"
         );
     }
 
@@ -834,6 +976,7 @@ mod tests {
             resources: Vec::new(),
             agreements: Vec::new(),
             secrets: BTreeMap::new(),
+            vault: None,
             grants: vec!["directory.members.read".into()],
             people: sf_host::People::Local,
             integrity: sf_host::Integrity::Development,
