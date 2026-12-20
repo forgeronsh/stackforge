@@ -8,7 +8,9 @@
 import type { TrustEnvelope } from "@stackforge/contracts/trust";
 
 import type { ControlObject } from "./control.ts";
-import { NO_STORE, json } from "./http.ts";
+import type { AccountsObject } from "./accounts.ts";
+import { orgOrigin } from "./address.ts";
+import { NO_STORE, json, type PlatformMail } from "./http.ts";
 
 /** Compares two strings in a time that does not depend on where they differ. */
 async function same(a: string, b: string): Promise<boolean> {
@@ -28,6 +30,11 @@ export async function operatorApi(
   url: URL,
   control: DurableObjectStub<ControlObject>,
   token: string | undefined,
+  more: {
+    accounts: DurableObjectStub<AccountsObject>;
+    domain: string;
+    mail?: (org: string, message: PlatformMail) => Promise<void>;
+  },
 ): Promise<Response> {
   if (token === undefined || token.length < 32) return json(404, "NOT_FOUND", "Nothing here.");
   const given = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
@@ -79,6 +86,36 @@ export async function operatorApi(
             : [],
         ),
       );
+    case "/v1/operator/organizations/recreate": {
+      // Deletes an Organization and makes it again with the same name, owner and handle, its
+      // first admin invited at the owner's address: for an Organization whose Org Host moved
+      // (EU jurisdiction) and started empty. Everything it held is erased.
+      const handle = typeof body.handle === "string" ? body.handle : "";
+      const found = await control.describe(handle);
+      if (found === null) return json(404, "NOT_FOUND", "No such Organization.");
+      const email =
+        typeof body.adminEmail === "string" && body.adminEmail !== ""
+          ? body.adminEmail
+          : await more.accounts.emailOf(found.owner);
+      if (email === null)
+        return json(409, "CONFLICT", "The owner's account has no mail address: give adminEmail.");
+      const removed = await control.remove(handle, found.owner);
+      if (!removed.ok) return json(500, "FAILED", "The Organization was not deleted.");
+      const created = await control.create({
+        handle,
+        name: found.name,
+        owner: found.owner,
+        adminEmail: email,
+      });
+      if (!created.ok)
+        return json(500, "FAILED", `The Organization was not made: ${created.reason}.`);
+      await more.mail?.(handle, {
+        to: created.invitation.email,
+        subject: `You are invited to ${created.organization.name}`,
+        text: `${created.organization.name} was made again on Forgeron Cloud.\n\nJoin within 7 days: ${orgOrigin(handle, more.domain)}/invite?token=${created.invitation.token}\n`,
+      });
+      return reply({ ok: true, handle, invited: "the owner's address" });
+    }
     default:
       return json(404, "NOT_FOUND", "Nothing here.");
   }

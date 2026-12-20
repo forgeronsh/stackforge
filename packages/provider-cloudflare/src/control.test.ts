@@ -337,6 +337,29 @@ describe("creating and deleting an Organization", () => {
     // Asked again, it is the same Organization, not one made anew.
     expect((await operator({ handle: "smokeci", apps: [] })).body).toMatchObject({ ok: true });
   });
+  it("makes an Organization again, with the same name, owner and an invitation", async () => {
+    const ana = await developer("again");
+    await ana.call("/v1/organizations/create", {
+      handle: "encore",
+      name: "Encore",
+      adminEmail: "ana@encore.test",
+    });
+    await mails();
+    const reply = await at(`${ACCOUNT}/v1/operator/organizations/recreate`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${OPERATOR}`, "content-type": "application/json" },
+      body: JSON.stringify({ handle: "encore", adminEmail: "ana@encore.test" }),
+    });
+    expect(await reply.json()).toMatchObject({ ok: true, handle: "encore" });
+    const listed = await ana.call("/v1/organizations/list", {});
+    expect(JSON.stringify(listed)).toContain("Encore");
+    const unknown = await at(`${ACCOUNT}/v1/operator/organizations/recreate`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${OPERATOR}`, "content-type": "application/json" },
+      body: JSON.stringify({ handle: "nowhere" }),
+    });
+    expect(unknown.status).toBe(404);
+  });
   it("releases a base app: reconcile leaves it out, the Essentials ticked at creation get it", async () => {
     const operator = async (path: string, body: unknown) => {
       const reply = await at(`${ACCOUNT}/v1/operator/${path}`, {

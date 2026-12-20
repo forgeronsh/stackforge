@@ -444,6 +444,12 @@ export class AccountsObject extends DurableObject<AccountBindings> {
     return { ok: true, ...this.#session(String(row[0])) };
   }
 
+  /** The mail address of an account, `null` when it gave none. */
+  emailOf(account: string): string | null {
+    const row = this.#rows("SELECT email FROM account WHERE id = ?", account)[0];
+    return row === undefined || row[0] === null ? null : String(row[0]);
+  }
+
   /** The account of a browser session; `null` when it does not hold. */
   whoIs(token: string): AccountView | null {
     const row = this.#rows(

@@ -218,7 +218,11 @@ export async function accountService(
     if (DEPLOY_PATHS.some((p) => path.startsWith(p)) && door.deploys && control !== undefined)
       return deployApi(request, url, accounts, control, door.deploys);
     if (path.startsWith("/v1/operator/") && control !== undefined)
-      return operatorApi(request, url, control, door.operatorToken);
+      return operatorApi(request, url, control, door.operatorToken, {
+        accounts,
+        domain: url.hostname.slice(`${CONSOLE}.`.length),
+        ...(door.mail === undefined ? {} : { mail: door.mail }),
+      });
     if (request.method !== "POST") return json(405, "METHOD_NOT_ALLOWED", "POST only.");
     if (path.startsWith("/v1/organizations/") && control !== undefined)
       return organizationsApi(request, url, door, control);

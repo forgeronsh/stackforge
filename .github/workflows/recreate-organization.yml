@@ -1,0 +1,47 @@
+# Deletes an Organization of Forgeron Cloud and makes it again (operator API, SF_OPERATOR_TOKEN),
+# with the same handle, name and owner, its first admin invited by mail. Everything it held is
+# erased: for an Organization whose Org Host moved to the EU jurisdiction and started empty.
+# Run by hand only.
+name: Recreate an Organization
+
+on:
+  workflow_dispatch:
+    inputs:
+      handle:
+        description: "Handle of the Organization (for example forgeronsh)"
+        required: true
+        type: string
+      admin_email:
+        description: "Address to invite as admin (default: the owner's account address)"
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: recreate-organization
+  cancel-in-progress: false
+
+jobs:
+  recreate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - name: Recreate
+        env:
+          SF_OPERATOR_TOKEN: ${{ secrets.SF_OPERATOR_TOKEN }}
+          HANDLE: ${{ inputs.handle }}
+          ADMIN_EMAIL: ${{ inputs.admin_email }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$HANDLE" =~ ^[a-z0-9][a-z0-9-]{0,38}$ ]]; then
+            echo "::error::not a handle: $HANDLE"; exit 1
+          fi
+          body=$(jq -n --arg handle "$HANDLE" --arg adminEmail "$ADMIN_EMAIL" \
+            '{handle: $handle} + (if $adminEmail == "" then {} else {adminEmail: $adminEmail} end)')
+          curl --fail-with-body -sS -X POST "https://console.forgeron.sh/v1/operator/organizations/recreate" \
+            -H "Authorization: Bearer ${SF_OPERATOR_TOKEN}" -H "Content-Type: application/json" \
+            --data "$body"

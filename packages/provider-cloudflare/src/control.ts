@@ -488,6 +488,12 @@ export class ControlObject extends DurableObject<ControlBindings> {
     return { ok: true, ...(await this.#org(handle).smokeSessions(apps)) };
   }
 
+  /** An Organization's name and owner, for the operator. */
+  describe(handle: string): { name: string; owner: string } | null {
+    const found = this.#find(handle);
+    return found === null ? null : { name: found.name, owner: found.owner };
+  }
+
   #org(handle: string): DurableObjectStub<OrgHostObject> {
     return euStub(this.env.SF_ORG_HOST, handle);
   }
