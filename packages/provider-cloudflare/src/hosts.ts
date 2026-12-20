@@ -48,7 +48,7 @@ import {
   type SocketPeer,
 } from "./realtime.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
-import { r2FileStore } from "./files.ts";
+import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
 import { durableSql } from "./sql.ts";
 
 /** The bindings the platform worker gives its hosts. */
@@ -131,6 +131,8 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
 export interface AppData {
   host: TableDump;
   databases: Record<string, TableDump>;
+  /** The files kept in the object store: listed here, their bytes are in the backup bucket. */
+  files?: BackedUpFile[];
 }
 
 /** The host's tables a backup keeps: the audit is never rewound, tickets are short-lived. */
@@ -474,21 +476,55 @@ export class AppHostObject extends DurableObject<HostBindings> {
    * What a backup keeps of this app: its databases and the host's state (keys, files, queues,
    * timers, preferences), but not the audit, which a restore never rewinds, nor tickets.
    */
-  async exportData(): Promise<AppData> {
+  async exportData(where?: { org: string; app: string }): Promise<AppData> {
     const databases: Record<string, TableDump> = {};
     for (const name of this.#databaseNames())
       databases[name] = await this.#database(name).exportTables();
-    return { host: dumpTables(this.ctx.storage, backedUp), databases };
+    const data: AppData = { host: dumpTables(this.ctx.storage, backedUp), databases };
+    const buckets = this.#fileBuckets();
+    if (where !== undefined && buckets !== null)
+      data.files = await backUpFiles(
+        buckets.files,
+        this.ctx.id.toString(),
+        buckets.backup,
+        where.org,
+        where.app,
+      );
+    return data;
+  }
+
+  /** Where backups keep the bytes of the files (the Org Host seals the rest); the platform says. */
+  protected backupBucket(): R2Bucket | undefined {
+    return undefined;
+  }
+
+  /** The buckets of files and of backups, when this host has both. */
+  #fileBuckets(): { files: R2Bucket; backup: R2Bucket } | null {
+    const files = this.env.SF_BLOB_BUCKET;
+    const backup = this.backupBucket();
+    return files === undefined || backup === undefined ? null : { files, backup };
   }
 
   /** Puts back what {@link exportData} gave: the version it ran is the Org Host's to set. */
-  async importData(data: AppData): Promise<void> {
+  async importData(data: AppData, where?: { org: string; app: string }): Promise<void> {
     // A database made after the backup goes: the version put back does not know it.
     for (const name of this.#databaseNames())
       if (!(name in data.databases)) await this.#database(name).destroy();
     loadTables(this.ctx.storage, data.host, backedUp);
     for (const [name, dump] of Object.entries(data.databases))
       await this.#database(name).importTables(dump);
+    const buckets = this.#fileBuckets();
+    if (where !== undefined && buckets !== null && data.files !== undefined) {
+      const missing = await restoreFiles(
+        buckets.files,
+        this.ctx.id.toString(),
+        buckets.backup,
+        where.org,
+        where.app,
+        data.files,
+      );
+      if (missing > 0) console.error("restore: files missing from the backup bucket", missing);
+    }
     this.#host = null;
     this.#state = null;
     this.#config = null;
@@ -497,6 +533,14 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /** Erases the app's host and databases for good: the Organization is deleted. */
   async destroy(): Promise<void> {
+    const files = this.env.SF_BLOB_BUCKET;
+    if (files !== undefined) {
+      const prefix = `files/${this.ctx.id.toString()}/`;
+      for (let page = await files.list({ prefix }); ; page = await files.list({ prefix })) {
+        if (page.objects.length > 0) await files.delete(page.objects.map((o) => o.key));
+        if (!page.truncated) break;
+      }
+    }
     for (const name of this.#databaseNames()) await this.#database(name).destroy();
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
