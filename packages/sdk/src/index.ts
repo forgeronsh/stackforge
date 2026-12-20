@@ -14,6 +14,7 @@ export {
   type Interface,
   type ModuleOptions,
   type PermissionRequest,
+  type RealtimeChannel,
 } from "./app.ts";
 export type {
   Audit,

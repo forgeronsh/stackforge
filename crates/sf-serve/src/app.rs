@@ -44,6 +44,13 @@ impl sf_host::Realtime for HubSink {
     }
 }
 
+/// What the host serves beyond its own data: the Organization's admin and the front's sockets.
+#[derive(Default)]
+pub(crate) struct Extras {
+    pub admin: Option<Arc<dyn sf_host::Admin>>,
+    pub realtime: Option<Arc<sf_front::realtime::Hub>>,
+}
+
 /// An app's host, open and served.
 pub(crate) struct OpenHost {
     pub jobs: Arc<Jobs>,
@@ -63,8 +70,7 @@ pub(crate) fn open_host(
     host_socket: &Path,
     tickets: &Arc<SignedTickets>,
     sink: &Sink,
-    admin: Option<Arc<dyn sf_host::Admin>>,
-    realtime: Option<Arc<sf_front::realtime::Hub>>,
+    extras: Extras,
 ) -> Result<OpenHost, DevError> {
     let jobs = Arc::new(tokio::task::block_in_place(|| {
         Jobs::file(&data.join("jobs.sqlite"))
@@ -91,10 +97,10 @@ pub(crate) fn open_host(
     if let Some(at) = expires_at {
         host.expire_at(at);
     }
-    if let Some(admin) = admin {
+    if let Some(admin) = extras.admin {
         host.serve_admin(admin);
     }
-    if let Some(hub) = realtime {
+    if let Some(hub) = extras.realtime {
         host.serve_realtime(Arc::new(HubSink(hub)));
     }
     let audit_sink = Arc::clone(sink);

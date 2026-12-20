@@ -440,8 +440,10 @@ impl Runtime {
             &self.paths.host_socket,
             &self.tickets,
             &self.sink,
-            None,
-            Some(Arc::clone(&self.realtime)),
+            app::Extras {
+                admin: None,
+                realtime: Some(Arc::clone(&self.realtime)),
+            },
         )?;
         let host_server = opened.server;
         let jobs = opened.jobs;

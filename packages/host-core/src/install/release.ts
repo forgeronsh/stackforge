@@ -141,7 +141,7 @@ function resourcesOf(manifest: Record<string, unknown>): {
 }
 
 /** The channels of `resources.realtime`, as the host checks a join against them. */
-export function realtimeOf(value: unknown): Record<string, RealtimeChannelRule> {
+function realtimeOf(value: unknown): Record<string, RealtimeChannelRule> {
   const channels: Record<string, RealtimeChannelRule> = {};
   for (const [name, channel] of Object.entries(objectOr(value))) {
     const c = objectOr(channel);

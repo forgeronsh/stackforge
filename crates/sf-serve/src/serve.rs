@@ -821,8 +821,10 @@ fn boot_app(
         &host_socket,
         &tickets,
         &app_sink,
-        admin.map(|a| a.for_app(&spec.name)),
-        Some(Arc::clone(&realtime)),
+        app::Extras {
+            admin: admin.map(|a| a.for_app(&spec.name)),
+            realtime: Some(Arc::clone(&realtime)),
+        },
     )?;
     integrity.adopt(&opened.host);
     let launch = Launch {

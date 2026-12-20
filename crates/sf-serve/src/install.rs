@@ -189,8 +189,10 @@ impl LiveApp {
             &self.host_socket,
             &self.tickets,
             &sink,
-            self.admin.clone(),
-            None,
+            app::Extras {
+                admin: self.admin.clone(),
+                realtime: None,
+            },
         )
         .map_err(|e| e.to_string())?;
         self.integrity.adopt(&opened.host);
