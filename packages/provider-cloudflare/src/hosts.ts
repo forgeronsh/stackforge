@@ -28,6 +28,7 @@ import {
   type Actor,
   type CronJob,
   type DatabaseAccess,
+  type HostDeps,
   type HostSetup,
   type ListedPerson,
   withLegacyFiles,
@@ -48,7 +49,9 @@ import {
   type SocketPeer,
 } from "./realtime.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
-import { r2FileStore } from "./files.ts";
+import { appOrigin } from "./address.ts";
+import { FILE_URL_PATH, signFileUrl } from "./file-url.ts";
+import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
 import { durableSql } from "./sql.ts";
 
 /** The bindings the platform worker gives its hosts. */
@@ -57,6 +60,9 @@ export interface HostBindings {
   SF_DATABASE: DurableObjectNamespace<DatabaseObject>;
   /** The European bucket of the apps' files (`blob.*`); absent, an App Host keeps them in its SQLite. */
   SF_BLOB_BUCKET?: R2Bucket;
+  /** The domain Organizations live under, and the platform secret that signs file addresses. */
+  SF_DOMAIN?: string;
+  SF_BACKUP_KEY?: string;
   /** The Organization's Org Host, which serves the directory of people and teams. */
   SF_ORG_HOST?: DurableObjectNamespace<DirectoryHost>;
 }
@@ -131,6 +137,8 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
 export interface AppData {
   host: TableDump;
   databases: Record<string, TableDump>;
+  /** The files kept in the object store: listed here, their bytes are in the backup bucket. */
+  files?: BackedUpFile[];
 }
 
 /** The host's tables a backup keeps: the audit is never rewound, tickets are short-lived. */
@@ -474,21 +482,55 @@ export class AppHostObject extends DurableObject<HostBindings> {
    * What a backup keeps of this app: its databases and the host's state (keys, files, queues,
    * timers, preferences), but not the audit, which a restore never rewinds, nor tickets.
    */
-  async exportData(): Promise<AppData> {
+  async exportData(where?: { org: string; app: string }): Promise<AppData> {
     const databases: Record<string, TableDump> = {};
     for (const name of this.#databaseNames())
       databases[name] = await this.#database(name).exportTables();
-    return { host: dumpTables(this.ctx.storage, backedUp), databases };
+    const data: AppData = { host: dumpTables(this.ctx.storage, backedUp), databases };
+    const buckets = this.#fileBuckets();
+    if (where !== undefined && buckets !== null)
+      data.files = await backUpFiles(
+        buckets.files,
+        this.ctx.id.toString(),
+        buckets.backup,
+        where.org,
+        where.app,
+      );
+    return data;
+  }
+
+  /** Where backups keep the bytes of the files (the Org Host seals the rest); the platform says. */
+  protected backupBucket(): R2Bucket | undefined {
+    return undefined;
+  }
+
+  /** The buckets of files and of backups, when this host has both. */
+  #fileBuckets(): { files: R2Bucket; backup: R2Bucket } | null {
+    const files = this.env.SF_BLOB_BUCKET;
+    const backup = this.backupBucket();
+    return files === undefined || backup === undefined ? null : { files, backup };
   }
 
   /** Puts back what {@link exportData} gave: the version it ran is the Org Host's to set. */
-  async importData(data: AppData): Promise<void> {
+  async importData(data: AppData, where?: { org: string; app: string }): Promise<void> {
     // A database made after the backup goes: the version put back does not know it.
     for (const name of this.#databaseNames())
       if (!(name in data.databases)) await this.#database(name).destroy();
     loadTables(this.ctx.storage, data.host, backedUp);
     for (const [name, dump] of Object.entries(data.databases))
       await this.#database(name).importTables(dump);
+    const buckets = this.#fileBuckets();
+    if (where !== undefined && buckets !== null && data.files !== undefined) {
+      const missing = await restoreFiles(
+        buckets.files,
+        this.ctx.id.toString(),
+        buckets.backup,
+        where.org,
+        where.app,
+        data.files,
+      );
+      if (missing > 0) console.error("restore: files missing from the backup bucket", missing);
+    }
     this.#host = null;
     this.#state = null;
     this.#config = null;
@@ -497,6 +539,14 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /** Erases the app's host and databases for good: the Organization is deleted. */
   async destroy(): Promise<void> {
+    const files = this.env.SF_BLOB_BUCKET;
+    if (files !== undefined) {
+      const prefix = `files/${this.ctx.id.toString()}/`;
+      for (let page = await files.list({ prefix }); ; page = await files.list({ prefix })) {
+        if (page.objects.length > 0) await files.delete(page.objects.map((o) => o.key));
+        if (!page.truncated) break;
+      }
+    }
     for (const name of this.#databaseNames()) await this.#database(name).destroy();
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
@@ -676,6 +726,33 @@ export class AppHostObject extends DurableObject<HostBindings> {
       : { kind: "job", id: actor.name };
   }
 
+  /**
+   * The addresses `blob.url` hands out, for an app installed in an Organization: the front door
+   * of its own address checks them (see file-url.ts). Without a bucket, a domain or the secret,
+   * the host hands out none.
+   */
+  #fileUrls(config: AppHostConfig): Pick<HostDeps, "fileUrl"> {
+    const { SF_BLOB_BUCKET: bucket, SF_DOMAIN: domain, SF_BACKUP_KEY: secret } = this.env;
+    const [org, app] = config.name?.split("/") ?? [];
+    if (bucket === undefined || domain === undefined || secret === undefined) return {};
+    if (org === undefined || app === undefined || org === "" || app === "") return {};
+    const host = this.ctx.id.toString();
+    return {
+      fileUrl: async (grant) => {
+        const token = await signFileUrl(secret, {
+          h: host,
+          r: grant.resource,
+          k: grant.key,
+          m: grant.method,
+          e: Date.parse(grant.expiresAt),
+          ...(grant.contentType === undefined ? {} : { t: grant.contentType }),
+          ...(grant.method === "PUT" && config.setup.files ? { l: config.setup.files } : {}),
+        });
+        return `${appOrigin(app, org, domain)}${FILE_URL_PATH}${token}`;
+      },
+    };
+  }
+
   /** The Organization this host belongs to, when an Org Host serves it. */
   #orgOf(config: AppHostConfig): string | null {
     const org = config.name?.split("/")[0];
@@ -773,6 +850,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const bucket = this.env.SF_BLOB_BUCKET;
     this.#host = new Host(config.setup, {
       state: this.#state,
+      ...this.#fileUrls(config),
       ...(bucket === undefined
         ? {}
         : { files: withLegacyFiles(r2FileStore(bucket, this.ctx.id.toString()), this.#state) }),

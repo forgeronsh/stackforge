@@ -75,6 +75,10 @@ export class AppHostObject extends BaseAppHost {
     return bucket((this.env as PlatformBindings).SF_CODE_BUCKET);
   }
 
+  protected override backupBucket(): R2Bucket | undefined {
+    return (this.env as PlatformBindings).SF_BACKUP_BUCKET;
+  }
+
   protected override appCode(): AppCode | null {
     const digest = this.codeDigest();
     return digest === null ? null : appCode(this.env as PlatformBindings, this.codeStore(), digest);
@@ -211,6 +215,9 @@ export function platformDoor(
       digest === null ? NOTHING_LIVE : appCode(env, codeStore, digest),
     capability: (props) => ctx.exports.HostCapability({ props }),
     ...(codeStore === null ? {} : { assets: storeAssets(codeStore) }),
+    ...(env.SF_BLOB_BUCKET === undefined || env.SF_BACKUP_KEY === undefined
+      ? {}
+      : { files: { secret: env.SF_BACKUP_KEY, bucket: env.SF_BLOB_BUCKET } }),
     mail: (org, message) => sendMail(env, org, message),
     ...(env.SF_OPERATOR_TOKEN === undefined ? {} : { operatorToken: env.SF_OPERATOR_TOKEN }),
     ...deploysOf(env),

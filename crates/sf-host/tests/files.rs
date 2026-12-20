@@ -55,3 +55,41 @@ fn files_follow_the_limits_of_the_manifest() {
 fn an_app_without_limits_keeps_any_file() {
     assert!(host(None).call(&put("hi", "text/plain"), true).is_ok());
 }
+
+#[test]
+fn a_file_address_is_signed_for_a_file_the_app_accepts() {
+    use sf_host::FileUrls;
+    let mut host = host(FileLimits::parse("1KB", &["application/pdf".to_owned()]));
+    let url = |args: Value| json!({ "op": "blob.url", "resource": "main", "args": args });
+    // Without a signer the host hands out nothing.
+    let none = host
+        .call(&url(json!({ "key": "a.pdf", "method": "PUT" })), true)
+        .unwrap_err();
+    assert_eq!(none.kind.as_str(), "unavailable");
+
+    host.serve_file_urls(FileUrls::new(
+        "http://tasks.localhost:3000",
+        b"k".repeat(32),
+    ));
+    let reply = host
+        .call(
+            &url(json!({ "key": "a.pdf", "method": "PUT", "content_type": "application/pdf" })),
+            true,
+        )
+        .unwrap();
+    assert_eq!(reply["expires_at"], "2026-12-20T09:05:00Z");
+    let address = reply["url"].as_str().unwrap();
+    assert!(address.starts_with("http://tasks.localhost:3000/_sf/files/"));
+
+    let wrong = host
+        .call(
+            &url(json!({ "key": "a", "method": "PUT", "content_type": "text/plain" })),
+            true,
+        )
+        .unwrap_err();
+    assert_eq!(wrong.kind.as_str(), "constraint_failed");
+    let missing = host
+        .call(&url(json!({ "key": "nope", "method": "GET" })), true)
+        .unwrap_err();
+    assert_eq!(missing.kind.as_str(), "precondition_failed");
+}

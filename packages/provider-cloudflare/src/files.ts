@@ -76,3 +76,94 @@ export function r2FileStore(bucket: R2Bucket, host: string): FileStore {
     },
   };
 }
+
+/** One file of an app as a backup lists it: the bytes sit in the backup bucket, by etag. */
+export interface BackedUpFile {
+  /** `<resource>/<key>`, below the host's own prefix. */
+  path: string;
+  size: number;
+  etag: string;
+  content_type: string | null;
+  metadata: Record<string, string>;
+}
+
+/** Where a backup keeps the bytes of a file: shared by every backup that holds the same bytes. */
+const savedAs = (org: string, app: string, etag: string) => `${org}.files/${app}/${etag}`;
+
+/** The refs (`<app>/<etag>`) a backup holds, to know which saved bytes can go. */
+export const backedUpRefs = (app: string, files: BackedUpFile[]) =>
+  files.map((f) => `${app}/${f.etag}`);
+
+/**
+ * Copies the files of an app into the backup bucket (bytes already there are not copied again)
+ * and lists them. The listing goes into the sealed backup; the bytes stay as they are in R2.
+ */
+export async function backUpFiles(
+  files: R2Bucket,
+  host: string,
+  backup: R2Bucket,
+  org: string,
+  app: string,
+): Promise<BackedUpFile[]> {
+  const base = `files/${host}/`;
+  const listed: BackedUpFile[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await files.list({
+      prefix: base,
+      include: ["httpMetadata", "customMetadata"],
+      ...(cursor === undefined ? {} : { cursor }),
+    });
+    for (const object of page.objects) {
+      const to = savedAs(org, app, object.etag);
+      if ((await backup.head(to)) === null) {
+        const body = await files.get(object.key);
+        if (body !== null) await backup.put(to, body.body);
+      }
+      listed.push({
+        path: object.key.slice(base.length),
+        size: object.size,
+        etag: object.etag,
+        content_type: object.httpMetadata?.contentType ?? null,
+        metadata: object.customMetadata ?? {},
+      });
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor !== undefined);
+  return listed;
+}
+
+/**
+ * Puts the files of an app back as a backup lists them: the files made since go, the others are
+ * copied from the backup bucket. Returns how many the backup bucket no longer had.
+ */
+export async function restoreFiles(
+  files: R2Bucket,
+  host: string,
+  backup: R2Bucket,
+  org: string,
+  app: string,
+  listed: BackedUpFile[],
+): Promise<number> {
+  const base = `files/${host}/`;
+  let cursor: string | undefined;
+  do {
+    const page = await files.list({ prefix: base, ...(cursor === undefined ? {} : { cursor }) });
+    const keys = page.objects.map((o) => o.key);
+    if (keys.length > 0) await files.delete(keys);
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor !== undefined);
+  let missing = 0;
+  for (const file of listed) {
+    const saved = await backup.get(savedAs(org, app, file.etag));
+    if (saved === null) {
+      missing += 1;
+      continue;
+    }
+    await files.put(base + file.path, saved.body, {
+      ...(file.content_type === null ? {} : { httpMetadata: { contentType: file.content_type } }),
+      customMetadata: file.metadata,
+    });
+  }
+  return missing;
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { r2FileStore } from "./files.ts";
+import { backUpFiles, backedUpRefs, r2FileStore, restoreFiles } from "./files.ts";
 
 interface Stored {
   bytes: Uint8Array;
@@ -35,19 +35,24 @@ function fakeBucket() {
         : o.bytes;
       return {
         ...meta(key, o),
+        body: new Blob([part as Uint8Array<ArrayBuffer>]).stream(),
         arrayBuffer: async () =>
           part.buffer.slice(part.byteOffset, part.byteOffset + part.byteLength),
       };
     },
     async put(
       key: string,
-      value: Uint8Array,
+      input: Uint8Array | ReadableStream,
       options: {
         onlyIf?: { etagDoesNotMatch?: string; etagMatches?: string };
         httpMetadata?: { contentType?: string };
         customMetadata?: Record<string, string>;
       } = {},
     ) {
+      const value =
+        input instanceof Uint8Array
+          ? input
+          : new Uint8Array(await new Response(input).arrayBuffer());
       const current = objects.get(key);
       if (options.onlyIf?.etagDoesNotMatch === "*" && current) return null;
       if (options.onlyIf?.etagMatches !== undefined && current?.etag !== options.onlyIf.etagMatches)
@@ -132,5 +137,33 @@ describe("the files of an App Host on R2", () => {
     expect(await store.put("main", { ...file("k"), ifNoneMatch: "*" })).toBeNull();
     expect(await store.put("main", { ...file("k"), ifMatch: "wrong" })).toBeNull();
     expect(await store.put("main", { ...file("k"), ifMatch: first?.etag })).not.toBeNull();
+  });
+});
+
+describe("backups of the files", () => {
+  it("copy the bytes once, list them, and put them back after a loss", async () => {
+    const live = fakeBucket();
+    const saved = fakeBucket();
+    const store = r2FileStore(live.bucket, "h1");
+    await store.put("main", file("a.txt", "alpha"));
+    await store.put("main", file("b.txt", "beta"));
+
+    const listed = await backUpFiles(live.bucket, "h1", saved.bucket, "acme", "tasks");
+    expect(listed.map((f) => f.path).sort()).toEqual(["main/a.txt", "main/b.txt"]);
+    expect(backedUpRefs("tasks", listed)).toHaveLength(2);
+    expect([...saved.objects.keys()].every((k) => k.startsWith("acme.files/tasks/"))).toBe(true);
+    // Again: nothing is copied twice.
+    const before = saved.objects.size;
+    await backUpFiles(live.bucket, "h1", saved.bucket, "acme", "tasks");
+    expect(saved.objects.size).toBe(before);
+
+    // Lost a file, and made another since.
+    await store.delete("main", ["a.txt"]);
+    await store.put("main", file("later.txt"));
+    expect(await restoreFiles(live.bucket, "h1", saved.bucket, "acme", "tasks", listed)).toBe(0);
+    const back = await store.get("main", "a.txt");
+    expect(new TextDecoder().decode(back?.body)).toBe("alpha");
+    expect(back?.info.content_type).toBe("text/plain");
+    expect(await store.head("main", "later.txt")).toBeNull();
   });
 });

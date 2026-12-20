@@ -610,6 +610,22 @@ export class Engine {
             ...(o.contentType === undefined ? {} : { content_type: o.contentType }),
           });
         },
+        url: async (
+          key: string,
+          o: { method?: "GET" | "PUT"; expiresSeconds?: number; contentType?: string } = {},
+        ) => {
+          const r = await scope.session.call<{
+            url: string;
+            method: "GET" | "PUT";
+            expires_at: string;
+          }>("blob.url", MAIN, {
+            key,
+            method: o.method ?? "GET",
+            ...(o.expiresSeconds === undefined ? {} : { expires_seconds: o.expiresSeconds }),
+            ...(o.contentType === undefined ? {} : { content_type: o.contentType }),
+          });
+          return { url: r.url, method: r.method, expiresAt: r.expires_at };
+        },
         delete: async (key: string) =>
           (await scope.session.call<{ deleted: number }>("blob.delete", MAIN, { keys: [key] }))
             .deleted > 0,

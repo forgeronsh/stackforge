@@ -23,6 +23,8 @@ export const limits = {
   blob_json_bytes: 8_388_608,
   blob_bytes: 104_857_600,
   blob_key_bytes: 1024,
+  /** The longest an address from blob.url works, in seconds. */
+  blob_url_seconds: 3600,
   /** Queues: messages of 128 KB, batches of 100. */
   queue_message_bytes: 131_072,
   queue_batch: 100,
@@ -315,6 +317,28 @@ export const operations = {
       if_none_match: z.literal("*").optional(),
     }),
     result: z.strictObject({ object: BlobObject }),
+  },
+  /**
+   * A short-lived address a browser (or any HTTP client) can GET or PUT the file at, with no
+   * token and without the bytes passing through the app: for an upload or a download of a file
+   * larger than a JSON call carries (`blob_json_bytes`). The host checks the app's declared size
+   * and types when the address is used, and refuses a PUT that breaks them.
+   */
+  "blob.url": {
+    kind: "blob",
+    args: z.strictObject({
+      key: BlobKey,
+      method: z.enum(["GET", "PUT"]),
+      /** How long the address works; at most `blob_url_seconds`. */
+      expires_seconds: z.int().min(1).max(limits.blob_url_seconds).default(300),
+      /** For PUT: the media type the upload must declare (checked against the app's types). */
+      content_type: z.string().min(1).max(255).optional(),
+    }),
+    result: z.strictObject({
+      url: z.string(),
+      method: z.enum(["GET", "PUT"]),
+      expires_at: Timestamp,
+    }),
   },
   "blob.delete": {
     kind: "blob",

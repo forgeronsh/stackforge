@@ -213,6 +213,15 @@ export interface Files {
   put(key: string, body: Uint8Array | string, options?: { contentType?: string }): Promise<void>;
   delete(key: string): Promise<boolean>;
   list(prefix?: string): Promise<string[]>;
+  /**
+   * A short-lived address to download (`GET`) or upload (`PUT`) a file straight from the browser,
+   * without the bytes passing through the app: for a file too big for `put` and `get`. An upload
+   * is checked against the size and types the app declared (`resources.blob`).
+   */
+  url(
+    key: string,
+    options?: { method?: "GET" | "PUT"; expiresSeconds?: number; contentType?: string },
+  ): Promise<{ url: string; method: "GET" | "PUT"; expiresAt: string }>;
 }
 
 export interface Audit {
