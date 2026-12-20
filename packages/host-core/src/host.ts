@@ -22,6 +22,8 @@ import { byteLength, fromBase64 } from "./bytes.ts";
 import { canonicalJson } from "./canonical.ts";
 import { Failure, type AppDatabase } from "./database.ts";
 import { sha256 } from "./digest.ts";
+import { checkFile, fileOp } from "./file-ops.ts";
+import type { FileLimits, FileStore } from "./files.ts";
 import type { HostState } from "./state.ts";
 
 export type Resource = RecordingHeader["resources"][number];
@@ -76,6 +78,8 @@ export interface HostSetup {
   /** Trust permissions granted to the app (`email.send`). */
   grants: string[];
   integrity: Integrity;
+  /** The files the app may keep (`resources.blob` of the manifest): absent, no limit. */
+  files?: FileLimits;
 }
 
 /** Where the audit goes: the host only appends, chained by hash. */
@@ -93,6 +97,8 @@ export interface DatabaseAccess {
 
 export interface HostDeps {
   state: HostState;
+  /** Where the files (`blob.*`) are kept; absent, `state` keeps them in its SQLite. */
+  files?: FileStore;
   databases: DatabaseAccess;
   audit: AuditLog;
   now(): string;
@@ -376,7 +382,7 @@ export class Host {
     };
   }
 
-  #execute(op: OpName, resource: Resource, a: Record<string, unknown>): unknown {
+  #execute(op: OpName, resource: Resource, a: Record<string, unknown>): unknown | Promise<unknown> {
     const { state, databases } = this.#deps;
     const name = resource.name;
     switch (op) {
@@ -394,6 +400,14 @@ export class Host {
       case "blob.put":
       case "blob.delete":
       case "blob.list":
+        if (this.#deps.files !== undefined)
+          return fileOp(this.#deps.files, this.#setup.files, op, name, a);
+        if (op === "blob.put")
+          checkFile(
+            this.#setup.files,
+            fromBase64(a.body as string).length,
+            a.content_type as string | undefined,
+          );
         return state.blob(op, name, a);
       case "queue.send":
         return state.send(name, a);

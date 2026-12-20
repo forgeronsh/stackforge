@@ -162,6 +162,37 @@ export class HostState {
 
   // --- blobs ---
 
+  /**
+   * Takes the files that an older host kept in this SQLite, so that the object store holds them
+   * now: removes and returns up to `limit` of them. Empty once everything has moved.
+   */
+  takeLegacyBlobs(limit: number): Array<{
+    resource: string;
+    key: string;
+    body: Uint8Array;
+    contentType: string | null;
+    metadata: Record<string, string>;
+    uploadedAt: string;
+  }> {
+    const rows = this.#sql.exec(
+      `SELECT resource, key, body, content_type, metadata, uploaded_at FROM sf_blob LIMIT ?`,
+      [limit],
+    ).rows;
+    return rows.map((row) => ({
+      resource: String(row[0]),
+      key: String(row[1]),
+      body: bytesOf(row[2] ?? null),
+      contentType: text(row[3] ?? null),
+      metadata: json<Record<string, string>>(row[4] ?? null) ?? {},
+      uploadedAt: String(row[5]),
+    }));
+  }
+
+  /** Forgets a legacy file once the object store has it. */
+  dropLegacyBlob(resource: string, key: string): void {
+    this.#sql.exec("DELETE FROM sf_blob WHERE resource = ? AND key = ?", [resource, key]);
+  }
+
   blob(op: string, resource: string, a: Record<string, unknown>): unknown {
     const key = a.key as string;
     const columns = "key, body, content_type, metadata, uploaded_at, etag";

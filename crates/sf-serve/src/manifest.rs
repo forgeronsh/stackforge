@@ -150,10 +150,21 @@ impl AppBundle {
             database.migrations = migrations;
             resources.push(database);
         }
-        for (key, kind) in [("kv", ResourceKind::Kv), ("blob", ResourceKind::Blob)] {
-            if declared(key) {
-                resources.push(Resource::new(kind, SINGLE));
-            }
+        if declared("kv") {
+            resources.push(Resource::new(ResourceKind::Kv, SINGLE));
+        }
+        if declared("blob") {
+            let mut files = Resource::new(ResourceKind::Blob, SINGLE);
+            files.files = resources_of.and_then(|r| r.get("blob")).and_then(|blob| {
+                let types: Vec<String> = blob
+                    .get("types")?
+                    .as_array()?
+                    .iter()
+                    .filter_map(|t| t.as_str().map(str::to_owned))
+                    .collect();
+                sf_host::FileLimits::parse(blob.get("maxSize")?.as_str()?, &types)
+            });
+            resources.push(files);
         }
         if declared("queue") {
             resources.push(Resource::new(ResourceKind::Queue, SINGLE));
