@@ -231,13 +231,19 @@ describe("the console, without the CLI", () => {
     expect(refused.status).toBe(400);
     expect(await refused.text()).toContain("kept for Forgeron Cloud itself");
 
-    // Created: its creator goes in by Sign in with Forgeron, already agreed, linked as admin.
+    // The form asks only its name and address: no app to tick, no icon.
+    expect(newOrg).not.toContain('type="checkbox"');
+    expect(newOrg).not.toContain('type="file"');
+    // Created: its setup comes next.
     const created = await form(`${CONSOLE}/orgs/new`, { name: "Acme", handle: "acme" }, cookie);
     expect(created.status).toBe(303);
-    const start = created.headers.get("location") ?? "";
-    expect(start).toBe("https://acme.forgeron.test/forgeron/start");
+    expect(created.headers.get("location")).toBe("/orgs/acme/setup");
     // Before joining, the console offers it.
     expect(await page("/orgs/acme", cookie)).toContain("Join as admin");
+    // Its creator goes in by Sign in with Forgeron, already agreed, linked as admin.
+    const entered = await form(`${CONSOLE}/orgs/acme/join`, {}, cookie);
+    const start = entered.headers.get("location") ?? "";
+    expect(start).toBe("https://acme.forgeron.test/forgeron/start");
     const joined = await withForgeron(start, cookie);
     expect(joined.consent).toBeNull();
     expect(joined.callback.status).toBe(302);
@@ -344,6 +350,117 @@ describe("the console, without the CLI", () => {
     expect(await twice.text()).toContain("sam@acme.test is already a member");
   });
 
+  it("sets up a new Organization: its icon, its apps, its people, then Ready", async () => {
+    const cookie = await verifiedAccount("ana", "Ana Silva", "ana@omega.test");
+    await form(`${CONSOLE}/orgs/new`, { name: "Omega Labs", handle: "omega" }, cookie);
+    // The first step: the icon, with the steps, the preview of its hub and the anvil as favicon.
+    const first = await at(`${CONSOLE}/orgs/omega/setup`, { cookie });
+    expect(first.status).toBe(200);
+    const icon = await first.text();
+    expect(icon).toContain("Give it a face");
+    expect(icon).toContain('class="fg-stepsbar"');
+    expect(icon).toContain(
+      '<li class="fg-on" aria-current="step"><span aria-hidden="true">1</span>Icon',
+    );
+    expect(icon).toContain('name="icon"');
+    expect(icon).toContain("Hub · Omega Labs");
+    expect(icon).toContain("omega.forgeron.test");
+    expect(icon).toContain('rel="icon" href="data:image/svg+xml');
+    // Its script is let in by the page's policy; the kit's components set style attributes, which it allows.
+    const policy = first.headers.get("content-security-policy") ?? "";
+    const nonce = /'nonce-([^']+)'/.exec(policy)?.[1] ?? "none";
+    expect(icon).toContain(`<script nonce="${nonce}">`);
+    expect(policy).toContain("style-src-attr 'unsafe-inline'");
+
+    // Continue with no file: on to the apps.
+    const skipped = await form(`${CONSOLE}/orgs/omega/setup/icon`, {}, cookie);
+    expect(skipped.headers.get("location")).toBe("/orgs/omega/setup?step=apps");
+    // Not an image: said on the same step.
+    const bad = new FormData();
+    bad.set("icon", new Blob(["hello"], { type: "image/png" }), "x.png");
+    const refused = await at(`${CONSOLE}/orgs/omega/setup/icon`, {
+      method: "POST",
+      headers: { origin: CONSOLE },
+      body: bad,
+      cookie,
+    });
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain("must be a PNG, JPEG, WebP or SVG");
+    // An SVG: it becomes the avatar, the favicon of the setup, and of its sign-in.
+    const good = new FormData();
+    good.set(
+      "icon",
+      new Blob(['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>'], {
+        type: "image/svg+xml",
+      }),
+      "o.svg",
+    );
+    const set = await at(`${CONSOLE}/orgs/omega/setup/icon`, {
+      method: "POST",
+      headers: { origin: CONSOLE },
+      body: good,
+      cookie,
+    });
+    expect(set.headers.get("location")).toBe("/orgs/omega/setup?step=apps");
+    const back = await page("/orgs/omega/setup?step=icon", cookie);
+    expect(back).toContain('rel="icon" href="/orgs/omega/icon"');
+    expect(back).toContain("Your icon");
+
+    // The apps: Hub and Administration are no choice; none is released here, so all say Soon.
+    const apps = await page("/orgs/omega/setup?step=apps", cookie);
+    expect(apps).toContain("Start with a few apps");
+    expect(apps).toContain('value="forgeron.tasks"');
+    expect(apps).toContain(">Soon</span>");
+    expect(apps).not.toContain('value="forgeron.hub"');
+    expect(apps).not.toContain('value="forgeron.admin"');
+    const picked = await form(
+      `${CONSOLE}/orgs/omega/setup/apps`,
+      { app: "forgeron.tasks" },
+      cookie,
+    );
+    expect(picked.headers.get("location")).toBe("/orgs/omega/setup?step=people");
+
+    // The people: a wrong address is said, the right ones get their mail, as members.
+    const wrong = await form(
+      `${CONSOLE}/orgs/omega/setup/people`,
+      { emails: "bob@omega.test, nope", role: "member" },
+      cookie,
+    );
+    expect(wrong.status).toBe(400);
+    expect(await wrong.text()).toContain("Check nope");
+    const sent = await form(
+      `${CONSOLE}/orgs/omega/setup/people`,
+      { emails: "Bob@omega.test\ncarla@omega.test; bob@omega.test", role: "member" },
+      cookie,
+    );
+    expect(sent.headers.get("location")).toBe("/orgs/omega/setup?step=ready");
+    const invites = (await mails()).filter((m) => m.org === "omega");
+    expect(invites.map((m) => m.to).sort()).toEqual(["bob@omega.test", "carla@omega.test"]);
+    const members = await page("/orgs/omega/settings/members", cookie);
+    expect(members).toContain("carla@omega.test");
+
+    // Ready: what is done, what is left, and the way in.
+    const ready = await page("/orgs/omega/setup?step=ready", cookie);
+    expect(ready).toContain("Omega Labs is ready");
+    expect(ready).toContain('href="/orgs/omega/setup?step=apps">Do it now');
+    expect(ready).toContain('action="/orgs/omega/join"');
+
+    // The console's overview keeps what is left, until hidden.
+    let overview = await page("/orgs/omega", cookie);
+    expect(overview).toContain("Finish setting up Omega Labs");
+    expect(overview).toContain("3 of 4 done");
+    expect(overview).toContain('href="/orgs/omega/setup?step=apps"');
+    const hidden = await form(`${CONSOLE}/orgs/omega/setup/hide`, {}, cookie);
+    expect(hidden.headers.get("location")).toBe("/orgs/omega");
+    overview = await page("/orgs/omega", cookie);
+    expect(overview).not.toContain("Finish setting up");
+
+    // Nobody else's setup.
+    const eve = await verifiedAccount("otto", "Otto", "otto@evil.test");
+    expect((await at(`${CONSOLE}/orgs/omega/setup`, { cookie: eve })).status).toBe(404);
+    expect((await form(`${CONSOLE}/orgs/omega/setup/hide`, {}, eve)).status).toBe(404);
+  });
+
   it("shows nobody else's Organization, and does nothing to it", async () => {
     const owner = await verifiedAccount("max", "Max", "max@beta.test");
     await form(`${CONSOLE}/orgs/new`, { name: "Beta", handle: "beta" }, owner);
@@ -390,8 +507,9 @@ describe("the console, without the CLI", () => {
 describe("Sign in with Forgeron", () => {
   it("lets in a member or a person invited, once agreed, and nobody else", async () => {
     const nina = await verifiedAccount("nina", "Nina Petit", "nina@gamma.test");
-    const created = await form(`${CONSOLE}/orgs/new`, { name: "Gamma", handle: "gamma" }, nina);
-    expect((await withForgeron(created.headers.get("location") ?? "", nina)).callback.status).toBe(
+    await form(`${CONSOLE}/orgs/new`, { name: "Gamma", handle: "gamma" }, nina);
+    const entered = await form(`${CONSOLE}/orgs/gamma/join`, {}, nina);
+    expect((await withForgeron(entered.headers.get("location") ?? "", nina)).callback.status).toBe(
       302,
     );
     await form(`${CONSOLE}/orgs/gamma/invite`, { email: "tom@gamma.test", role: "member" }, nina);

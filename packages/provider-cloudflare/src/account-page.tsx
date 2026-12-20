@@ -5,7 +5,7 @@
  * there, is console-page.tsx. Same page frame and policy as the sign-in, the kit's stylesheet of
  * the console, the kit's components rendered on the server.
  */
-import { Checkbox, Field } from "@stackforge/ui/form";
+import { Field } from "@stackforge/ui/form";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@stackforge/ui/input-group";
 import { StepsBar } from "@stackforge/ui/trame-marks";
 import type { ReactNode } from "react";
@@ -281,39 +281,6 @@ export const verifyEmailPage = (
   ),
 });
 
-/** The base apps offered when an Organization is made: all ticked, an admin can remove them. */
-const Essentials = ({
-  apps,
-}: {
-  apps: { id: string; name: string; summary: string; available: boolean }[];
-}) =>
-  apps.length === 0 ? null : (
-    <fieldset className="fg-field fc-fieldset">
-      <legend className="fg-field-label">Apps to start with</legend>
-      <input type="hidden" name="apps" value="1" />
-      {apps.map((a) => (
-        <Checkbox
-          key={a.id}
-          name="app"
-          value={a.id}
-          {...(a.available ? { defaultChecked: true } : { disabled: true })}
-          label={
-            <span>
-              <b>{a.name}</b>
-              {a.available ? "" : " "}
-              {a.available ? null : <span className="fg-field-hint">Soon</span>}
-              <br />
-              <span className="fg-field-hint">{a.summary}</span>
-            </span>
-          }
-        />
-      ))}
-      <p className="fg-field-hint">
-        An admin can remove them, or add others, from the Marketplace in Administration.
-      </p>
-    </fieldset>
-  );
-
 /** A new Organization: its name, and the address its members sign in at. */
 export const newOrganizationPage = (
   domain: string,
@@ -322,8 +289,6 @@ export const newOrganizationPage = (
     first: boolean;
     values?: { name: string; handle: string };
     error?: string;
-    /** The Essentials offered: ticked when the app is released, "Soon" when it is not. */
-    essentials?: { id: string; name: string; summary: string; available: boolean }[];
   },
 ): Rendered => ({
   status: options.error === undefined ? 200 : 400,
@@ -334,7 +299,7 @@ export const newOrganizationPage = (
       <Problem message={options.error} />
       <Lead>
         An organization is your company or your team: its members, its apps, its data. You are its
-        first admin.
+        first admin. Its icon, apps and people come next.
       </Lead>
       <form method="post" action="/orgs/new">
         <TextField
@@ -382,7 +347,6 @@ export const newOrganizationPage = (
             </InputGroup>
           )}
         </Field>
-        <Essentials apps={options.essentials ?? []} />
         <Key>Create the organization</Key>
       </form>
       {options.first ? (

@@ -15,6 +15,8 @@ import {
   Analytics01Icon,
   ArrowLeft01Icon,
   Building03Icon,
+  CheckmarkCircle02Icon,
+  CircleIcon,
   CreditCardIcon,
   CustomerSupportIcon,
   Database01Icon,
@@ -41,6 +43,7 @@ import type { Deploy, DeployEvent } from "@stackforge/contracts/deploy";
 import { Avatar } from "@stackforge/ui/avatar";
 import { Button } from "@stackforge/ui/button";
 import { Input } from "@stackforge/ui/form";
+import { Icon } from "@stackforge/ui/icon";
 import { Led } from "@stackforge/ui/led";
 import { Logo } from "@stackforge/ui/logo";
 import { Select } from "@stackforge/ui/select";
@@ -80,6 +83,8 @@ export interface ConsoleOrganization {
   name: string;
   /** Whether it set an icon of its own: its avatar is then that image. */
   icon?: boolean;
+  /** Whether its owner hid its "Finish setting up" card, or skipped its setup. */
+  setupHidden?: boolean;
 }
 
 /** One Organization's page, as account.ts reads it from its control plane and Org Host. */
@@ -116,6 +121,25 @@ export interface OrganizationView extends ConsoleOrganization {
     connections: { id: string; who: string; client: string; created: number; used: number }[];
     log: { at: number; who: string; op: string; detail: string }[];
   };
+}
+
+/** What the Ready step and the console's card list: the four things, done or not. */
+export function setupChecklist(view: {
+  icon: boolean;
+  apps: { installed: boolean }[];
+  members: number;
+  invited: number;
+}): { step: "icon" | "apps" | "people" | null; label: string; done: boolean }[] {
+  return [
+    { step: null, label: "Create the Organization", done: true },
+    { step: "icon", label: "Give it an icon", done: view.icon },
+    {
+      step: "apps",
+      label: "Pick the apps to start with",
+      done: view.apps.some((a) => a.installed),
+    },
+    { step: "people", label: "Invite your team", done: view.members > 1 || view.invited > 0 },
+  ];
 }
 
 /** The ids of the apps the console names apart: the hub and the Administration. */
@@ -1028,6 +1052,39 @@ export function organizationPage(
       </>
     );
   const active = org.members.filter((m) => !m.disabled).length;
+  const checklist = setupChecklist({
+    icon: org.icon === true,
+    apps: apps.map(() => ({ installed: true })),
+    members: active,
+    // Its creator is invited as its admin when it is made: that one is no team yet.
+    invited: org.invitations.filter((i) => i.email !== account.email?.toLowerCase()).length,
+  });
+  const left = checklist.filter((c) => !c.done);
+  const setupCard =
+    org.setupHidden === true || left.length === 0 ? null : (
+      <div className="fg-slab fc-finish">
+        <div className="fc-split">
+          <div className="fg-b-col">
+            <h2 className="fg-b-h3">Finish setting up {org.name}</h2>
+            <p className="fg-muted">
+              {checklist.length - left.length} of {checklist.length} done. Each step takes a minute.
+            </p>
+          </div>
+          <Post action={`${base}/setup/hide`} label="Hide" />
+        </div>
+        <ul className="fc-finish-list">
+          {checklist.map((c) => (
+            <li key={c.label} {...(c.done ? { className: "fc-finish-done" } : {})}>
+              <Icon icon={c.done ? CheckmarkCircle02Icon : CircleIcon} size={12} variant="mono" />
+              <span className="fc-finish-t">{c.label}</span>
+              {c.done || c.step === null ? null : (
+                <LinkKey href={`${base}/setup?step=${c.step}`}>Start</LinkKey>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
 
   const draw: Record<OrganizationSection, () => ReactNode> = {
     "": () => (
@@ -1050,6 +1107,7 @@ export function organizationPage(
           </div>
         </div>
         {join}
+        {setupCard}
         <Stats>
           <Stat
             label="Apps"
