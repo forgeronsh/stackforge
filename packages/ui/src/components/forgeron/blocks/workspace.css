@@ -498,8 +498,9 @@ a.fg-slab:hover {
   box-shadow: var(--elev-float, var(--elev-slab));
 }
 
-/* The menu key of the title bar: on a phone only, where the sidebar is a drawer. */
-.fg-ws-menu {
+/* The menu key of the title bar: on a phone only, where the sidebar is a drawer. The selector is
+   two classes deep so that it beats `.fg-btn.fg-iconbtn`, which would show it everywhere. */
+.fg-tb .fg-btn.fg-ws-menu {
   display: none;
 }
 .fg-ws-scrim {
@@ -520,7 +521,7 @@ a.fg-slab:hover {
   .fg-ws-cols {
     grid-template-columns: minmax(0, 1fr);
   }
-  .fg-ws-menu {
+  .fg-tb .fg-btn.fg-ws-menu {
     display: inline-grid;
     margin-left: -6px;
   }

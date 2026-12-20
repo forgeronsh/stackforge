@@ -5,7 +5,7 @@
     "": {
       "name": "stackforge",
       "devDependencies": {
-        "@forgeron/ui": "https://github.com/forgeronsh/ui/releases/download/ui-v0.5.0/forgeron-ui-0.5.0.tgz",
+        "@forgeron/ui": "https://github.com/forgeronsh/ui/releases/download/ui-v0.5.1/forgeron-ui-0.5.1.tgz",
         "@moonrepo/cli": "2.6.2",
         "@stackforge/tsconfig": "workspace:*",
         "dependency-cruiser": "18.7.0",
@@ -22,7 +22,7 @@
       "version": "0.3.0",
       "dependencies": {
         "@forgeron/icons": "https://github.com/forgeronsh/ui/releases/download/icons-v0.1.0/forgeron-icons-0.1.0.tgz",
-        "@forgeron/ui": "https://github.com/forgeronsh/ui/releases/download/ui-v0.5.0/forgeron-ui-0.5.0.tgz",
+        "@forgeron/ui": "https://github.com/forgeronsh/ui/releases/download/ui-v0.5.1/forgeron-ui-0.5.1.tgz",
         "@stackforge/sdk": "workspace:*",
         "react": "19.3.1",
       },
@@ -38,7 +38,7 @@
       "version": "0.3.0",
       "dependencies": {
         "@forgeron/icons": "https://github.com/forgeronsh/ui/releases/download/icons-v0.1.0/forgeron-icons-0.1.0.tgz",
-        "@forgeron/ui": "https://github.com/forgeronsh/ui/releases/download/ui-v0.5.0/forgeron-ui-0.5.0.tgz",
+        "@forgeron/ui": "https://github.com/forgeronsh/ui/releases/download/ui-v0.5.1/forgeron-ui-0.5.1.tgz",
         "@stackforge/sdk": "workspace:*",
         "react": "19.3.1",
       },
@@ -68,7 +68,7 @@
       "version": "0.1.1",
       "dependencies": {
         "@forgeron/icons": "https://github.com/forgeronsh/ui/releases/download/icons-v0.1.0/forgeron-icons-0.1.0.tgz",
-        "@forgeron/ui": "https://github.com/forgeronsh/ui/releases/download/ui-v0.5.0/forgeron-ui-0.5.0.tgz",
+        "@forgeron/ui": "https://github.com/forgeronsh/ui/releases/download/ui-v0.5.1/forgeron-ui-0.5.1.tgz",
         "@stackforge/sdk": "workspace:*",
         "react": "19.3.1",
       },
@@ -276,7 +276,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@base-ui/react": "1.9.0",
-        "@forgeron/font": "https://github.com/forgeronsh/ui/releases/download/font-v0.1.1/forgeron-font-0.1.1.tgz",
+        "@forgeron/font": "https://github.com/forgeronsh/font/releases/download/v0.2.0/forgeron-font-0.2.0.tgz",
         "@forgeron/icons": "https://github.com/forgeronsh/ui/releases/download/icons-v0.1.1/forgeron-icons-0.1.1.tgz",
         "@forgeron/shaders": "https://github.com/forgeronsh/ui/releases/download/shaders-v0.1.0/forgeron-shaders-0.1.0.tgz",
         "react": "19.3.1",
@@ -289,7 +289,7 @@
     },
   },
   "overrides": {
-    "@forgeron/font": "https://github.com/forgeronsh/ui/releases/download/font-v0.1.1/forgeron-font-0.1.1.tgz",
+    "@forgeron/font": "https://github.com/forgeronsh/font/releases/download/v0.2.0/forgeron-font-0.2.0.tgz",
     "@forgeron/icons": "https://github.com/forgeronsh/ui/releases/download/icons-v0.1.0/forgeron-icons-0.1.0.tgz",
     "@forgeron/shaders": "https://github.com/forgeronsh/ui/releases/download/shaders-v0.1.0/forgeron-shaders-0.1.0.tgz",
   },
@@ -326,13 +326,13 @@
 
     "@floating-ui/utils": ["@floating-ui/utils@0.2.12", "", {}, "sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww=="],
 
-    "@forgeron/font": ["@forgeron/font@https://github.com/forgeronsh/ui/releases/download/font-v0.1.1/forgeron-font-0.1.1.tgz", {}, "sha512-KqRoY6RXoPzIPwf5Ts2j/zxazjEdFjNmKspYuyvcZyTKO37AzMVS6/oy6BSuRd9g3UuaIHRDvjTcHi4kHFEvxA=="],
+    "@forgeron/font": ["@forgeron/font@https://github.com/forgeronsh/font/releases/download/v0.2.0/forgeron-font-0.2.0.tgz", {}, "sha512-xhTTY7kbE9/g0wos3RzVbCdvQFYxAFd2+hy46mCbwRkbQso5j9vTLxgWk6Iy0KhllfElzAkvh9sFY96JBaCXSg=="],
 
     "@forgeron/icons": ["@forgeron/icons@https://github.com/forgeronsh/ui/releases/download/icons-v0.1.0/forgeron-icons-0.1.0.tgz", { "peerDependencies": { "react": "19.3.1" }, "optionalPeers": ["react"] }, "sha512-QQ/JlfnCwKVDZgLWZmsFVMyQW2Z18gNLv3xM1hOq8XI57Encp3F8/sPxLUG9naygpTVhA1CQe62GH2KA4iZeFw=="],
 
     "@forgeron/shaders": ["@forgeron/shaders@https://github.com/forgeronsh/ui/releases/download/shaders-v0.1.0/forgeron-shaders-0.1.0.tgz", {}, "sha512-F1HDRLEFCndQQSRM8COdCpLPYtz591u9up4ZECkk2GG53F7EScdTSN5pXApoG/SLM1l4MjYHRaC9GrZGHkYBCA=="],
 
-    "@forgeron/ui": ["@forgeron/ui@https://github.com/forgeronsh/ui/releases/download/ui-v0.5.0/forgeron-ui-0.5.0.tgz", { "dependencies": { "@base-ui/react": "1.9.0", "@forgeron/font": "0.1.1", "@forgeron/icons": "0.1.1", "@forgeron/shaders": "0.1.0" }, "peerDependencies": { "react": "19.3.1" } }, "sha512-mdV+DXJdwXklq/Lejox6ojFTh2GwBUURgZsA/fuIyXz97IbpoAYlp3LDzsbdXjVe+RGPqPTpI6BDLb8WKoZ7oA=="],
+    "@forgeron/ui": ["@forgeron/ui@https://github.com/forgeronsh/ui/releases/download/ui-v0.5.1/forgeron-ui-0.5.1.tgz", { "dependencies": { "@base-ui/react": "1.9.0", "@forgeron/font": "https://github.com/forgeronsh/font/releases/download/v0.2.0/forgeron-font-0.2.0.tgz", "@forgeron/icons": "0.1.1", "@forgeron/shaders": "0.1.0" }, "peerDependencies": { "react": "19.3.1" } }, "sha512-5/GLjosQvyQLDFAoB+69Xxb6XWhUzKNVWmKi1J8sb8ZsI/V4RPRjq15ghXNsRhx0wRMmXVuwZdKGnqX7JJMZLQ=="],
 
     "@jitl/quickjs-ffi-types": ["@jitl/quickjs-ffi-types@0.32.0", "", {}, "sha512-v9T+GQpmk43VDJ7d72sf0Nexhk+ArvtUihW27dy7lqAl0zBObFKtSBBIm5RBjwIhE8VwsPPm9PNuvPvNqLWUEg=="],
 
