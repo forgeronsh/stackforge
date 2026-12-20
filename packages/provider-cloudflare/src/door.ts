@@ -21,6 +21,7 @@ import { accountService, type AccountDoor } from "./account.ts";
 import type { ControlObject } from "./control.ts";
 import type { InstalledApp, Resolution } from "./org.ts";
 import { signIn, type SignInDoor } from "./sign-in.ts";
+import { FILE_URL_PATH, openFileUrl, serveFileUrl } from "./file-url.ts";
 
 export { APP_COOKIE, ORG_COOKIE, type PlatformMail } from "./http.ts";
 
@@ -33,6 +34,8 @@ export interface Door extends SignInDoor, Partial<Omit<AccountDoor, "mail" | "or
   capability(props: CapabilityProps): unknown;
   /** The pages and public files of installed versions, where they are kept. */
   assets?: AssetReader;
+  /** Serves the addresses `blob.url` hands out: the platform's secret and the files' bucket. */
+  files?: { secret: string; bucket: R2Bucket };
 }
 
 /** The request's cookies, without the platform's own. */
@@ -231,6 +234,18 @@ async function app(
       "cache-control": "no-store",
       "set-cookie": `${sessionCookie}=${traded.token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`,
     });
+  }
+
+  // An address `blob.url` signed carries its own right: no session, just the token.
+  if (url.pathname.startsWith(FILE_URL_PATH) && door.files !== undefined) {
+    const claims = await openFileUrl(
+      door.files.secret,
+      url.pathname.slice(FILE_URL_PATH.length),
+      Date.now(),
+    );
+    return claims === null
+      ? json(403, "FORBIDDEN", "This file address is wrong or has expired.")
+      : serveFileUrl(request, claims, door.files.bucket);
   }
 
   const token = cookie(request, sessionCookie);

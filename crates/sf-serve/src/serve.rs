@@ -824,6 +824,7 @@ fn boot_app(
         app::Extras {
             admin: admin.map(|a| a.for_app(&spec.name)),
             realtime: Some(Arc::clone(&realtime)),
+            file_origin: org.map(|org| org.origin(&spec.name)),
         },
     )?;
     integrity.adopt(&opened.host);
@@ -883,6 +884,12 @@ fn boot_app(
         // A server's pages do not reload themselves: only `stackforge dev` rebuilds.
         live_reload: None,
         realtime: Some(realtime),
+        files: org.is_some().then(|| {
+            let host = Arc::clone(&opened.host);
+            Arc::new(crate::files::HostFiles::new(move || {
+                Some(Arc::clone(&host))
+            })) as Arc<dyn sf_front::Files>
+        }),
     });
     let jobs = tokio::spawn(app::jobs_loop(
         opened.jobs,

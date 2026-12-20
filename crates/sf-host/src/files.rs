@@ -139,3 +139,131 @@ mod tests {
         assert!(l.check(1, None).is_err());
     }
 }
+
+/// What an address from `blob.url` lets its holder do, until `exp` (epoch seconds).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FileGrant {
+    /// The resource name and the key of the file.
+    pub r: String,
+    pub k: String,
+    /// `GET` or `PUT`.
+    pub m: String,
+    pub exp: i64,
+    /// For a PUT: the media type the upload must declare.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub t: Option<String>,
+}
+
+/// The signer of the addresses `blob.url` hands out: `<origin>/_sf/files/<token>`. The Local
+/// Runtime's front checks the token and serves the file; the app never sees the bytes.
+#[derive(Clone)]
+pub struct FileUrls {
+    origin: String,
+    key: Vec<u8>,
+}
+
+/// Where the front answers the addresses.
+pub const FILE_URL_PATH: &str = "/_sf/files/";
+
+impl std::fmt::Debug for FileUrls {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FileUrls")
+            .field("origin", &self.origin)
+            .finish_non_exhaustive()
+    }
+}
+
+impl FileUrls {
+    /// Addresses on `origin` (`http://tasks.localhost:3000`), signed with `key`.
+    #[must_use]
+    pub fn new(origin: impl Into<String>, key: Vec<u8>) -> Self {
+        Self {
+            origin: origin.into(),
+            key,
+        }
+    }
+
+    /// Addresses on `origin`, signed with a key made now and known to this host alone.
+    ///
+    /// # Errors
+    /// When the system has no randomness.
+    pub fn random(origin: impl Into<String>) -> Result<Self, getrandom::Error> {
+        let mut key = vec![0_u8; 32];
+        getrandom::fill(&mut key)?;
+        Ok(Self::new(origin, key))
+    }
+
+    fn mac(&self, body: &str) -> Option<Vec<u8>> {
+        use hmac::{Hmac, KeyInit as _, Mac as _};
+        let mut mac = <Hmac<sha2::Sha256>>::new_from_slice(&self.key).ok()?;
+        mac.update(body.as_bytes());
+        Some(mac.finalize().into_bytes().to_vec())
+    }
+
+    /// The address for `grant`.
+    #[must_use]
+    pub fn sign(&self, grant: &FileGrant) -> Option<String> {
+        use base64::Engine as _;
+        let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let body = engine.encode(serde_json::to_vec(grant).ok()?);
+        let mac = engine.encode(self.mac(&body)?);
+        Some(format!("{}{FILE_URL_PATH}{body}.{mac}", self.origin))
+    }
+
+    /// The grant of a token this host signed, if it has not expired at `now` (epoch seconds).
+    #[must_use]
+    pub fn open(&self, token: &str, now: i64) -> Option<FileGrant> {
+        use base64::Engine as _;
+        use hmac::{Hmac, KeyInit as _, Mac as _};
+        let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let (body, mac) = token.split_once('.')?;
+        let mut check = <Hmac<sha2::Sha256>>::new_from_slice(&self.key).ok()?;
+        check.update(body.as_bytes());
+        check.verify_slice(&engine.decode(mac).ok()?).ok()?;
+        let grant: FileGrant = serde_json::from_slice(&engine.decode(body).ok()?).ok()?;
+        (grant.exp > now).then_some(grant)
+    }
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::*;
+
+    fn grant(exp: i64) -> FileGrant {
+        FileGrant {
+            r: "main".into(),
+            k: "a.pdf".into(),
+            m: "PUT".into(),
+            exp,
+            t: Some("application/pdf".into()),
+        }
+    }
+
+    fn token(url: &str) -> &str {
+        url.rsplit('/').next().unwrap_or_default()
+    }
+
+    #[test]
+    fn a_signed_address_opens_until_it_expires() {
+        let urls = FileUrls::new(
+            "http://tasks.localhost:3000",
+            b"secret-of-32-bytes-secret-of-32!".to_vec(),
+        );
+        let url = urls.sign(&grant(100)).unwrap();
+        assert!(url.starts_with("http://tasks.localhost:3000/_sf/files/"));
+        assert_eq!(urls.open(token(&url), 99), Some(grant(100)));
+        assert_eq!(urls.open(token(&url), 100), None);
+    }
+
+    #[test]
+    fn a_changed_or_foreign_token_does_not_open() {
+        let urls = FileUrls::new("http://x", b"secret-of-32-bytes-secret-of-32!".to_vec());
+        let other = FileUrls::new("http://x", b"another-secret-another-secret-12".to_vec());
+        let url = urls.sign(&grant(100)).unwrap();
+        assert_eq!(other.open(token(&url), 0), None);
+        let (body, mac) = token(&url).split_once('.').unwrap();
+        let altered = format!("{}x.{mac}", body);
+        assert_eq!(urls.open(&altered, 0), None);
+        assert_eq!(urls.open("nope", 0), None);
+    }
+}

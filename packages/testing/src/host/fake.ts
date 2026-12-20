@@ -6,6 +6,7 @@ import {
   localDatabases,
   type Actor,
   type FileLimits,
+  type HostDeps,
   type Mailbox,
 } from "@stackforge/host-core";
 import type { z } from "zod";
@@ -63,6 +64,8 @@ export class HostFake {
       admin?: (op: string, args: unknown, by: string) => unknown;
       /** The size and types of files the app declared, as the manifest's `resources.blob`. */
       files?: FileLimits;
+      /** Signs the addresses of `blob.url`; absent, the fake hands out none. */
+      fileUrl?: HostDeps["fileUrl"];
     } = {},
   ) {
     const h = RecordingHeader.parse(header);
@@ -92,6 +95,7 @@ export class HostFake {
       },
       {
         state: new HostState(memorySqlite(), { now: () => h.now, nextId }),
+        ...(options.fileUrl === undefined ? {} : { fileUrl: options.fileUrl }),
         databases: localDatabases(databases),
         audit: {
           lastHash: () => audit.at(-1)?.hash ?? null,

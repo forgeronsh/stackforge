@@ -205,6 +205,7 @@ pub mod limits {
     pub const BLOB_JSON_BYTES: usize = 8_388_608;
     pub const BLOB_BYTES: usize = 104_857_600;
     pub const BLOB_KEY_BYTES: usize = 1024;
+    pub const BLOB_URL_SECONDS: u64 = 3600;
     pub const QUEUE_MESSAGE_BYTES: usize = 131_072;
     pub const QUEUE_BATCH: usize = 100;
     pub const QUEUE_DELAY_SECONDS: i64 = 43_200;
@@ -231,6 +232,7 @@ pub mod limits {
             "blob_json_bytes": BLOB_JSON_BYTES,
             "blob_bytes": BLOB_BYTES,
             "blob_key_bytes": BLOB_KEY_BYTES,
+            "blob_url_seconds": BLOB_URL_SECONDS,
             "queue_message_bytes": QUEUE_MESSAGE_BYTES,
             "queue_batch": QUEUE_BATCH,
             "queue_delay_seconds": QUEUE_DELAY_SECONDS,
@@ -306,6 +308,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("blob.head", Some(ResourceKind::Blob)),
     ("blob.get", Some(ResourceKind::Blob)),
     ("blob.put", Some(ResourceKind::Blob)),
+    ("blob.url", Some(ResourceKind::Blob)),
     ("blob.delete", Some(ResourceKind::Blob)),
     ("blob.list", Some(ResourceKind::Blob)),
     ("queue.send", Some(ResourceKind::Queue)),

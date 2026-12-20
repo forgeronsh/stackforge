@@ -49,6 +49,8 @@ impl sf_host::Realtime for HubSink {
 pub(crate) struct Extras {
     pub admin: Option<Arc<dyn sf_host::Admin>>,
     pub realtime: Option<Arc<sf_front::realtime::Hub>>,
+    /// The origin that serves the app's file addresses (`blob.url`); `None`: none are handed out.
+    pub file_origin: Option<String>,
 }
 
 /// An app's host, open and served.
@@ -102,6 +104,10 @@ pub(crate) fn open_host(
     }
     if let Some(hub) = extras.realtime {
         host.serve_realtime(Arc::new(HubSink(hub)));
+    }
+    // The addresses of its files (`blob.url`): the front of this origin serves them.
+    if let Some(origin) = extras.file_origin {
+        host.serve_file_urls(sf_host::FileUrls::random(&origin).map_err(DevError::Random)?);
     }
     let audit_sink = Arc::clone(sink);
     host.on_event(move |event| match event {

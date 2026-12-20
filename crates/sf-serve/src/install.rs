@@ -192,6 +192,7 @@ impl LiveApp {
             app::Extras {
                 admin: self.admin.clone(),
                 realtime: None,
+                file_origin: self.org.as_ref().map(|org| org.origin(&self.name)),
             },
         )
         .map_err(|e| e.to_string())?;
@@ -417,6 +418,11 @@ pub(crate) fn boot(b: &Boot<'_>) -> Result<(Arc<LiveApp>, Arc<Front>), DevError>
         }),
         live_reload: None,
         realtime: None,
+        files: b.org.is_some().then(|| {
+            let live = Arc::clone(&live);
+            Arc::new(crate::files::HostFiles::new(move || live.current_host()))
+                as Arc<dyn sf_front::Files>
+        }),
     });
     Ok((live, front))
 }

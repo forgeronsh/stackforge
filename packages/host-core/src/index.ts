@@ -29,6 +29,7 @@ export {
   type Actor,
   type AuditLog,
   type DatabaseAccess,
+  type FileUrlGrant,
   type HostDeps,
   type HostSetup,
   type Integrity,

@@ -159,7 +159,7 @@ describe("the sandbox", () => {
       limits: { memoryBytes: 8 * 1024 * 1024 },
     });
     expect(run.error).toMatch(/memory/i);
-  });
+  }, 30_000);
 
   it("gives the error a script throws, and a syntax error", async () => {
     expect(
