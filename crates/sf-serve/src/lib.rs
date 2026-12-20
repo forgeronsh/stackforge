@@ -15,6 +15,7 @@ pub mod mcp;
 pub mod people;
 pub mod serve;
 pub mod sign_in;
+pub mod vault;
 
 /// The host id in the tickets of a runtime that has no instance Identity yet (C9 `instance`).
 pub const LOCAL_HOST: &str = "local";

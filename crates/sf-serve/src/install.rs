@@ -182,6 +182,14 @@ impl LiveApp {
         }
         let mut setup = bundle.setup(&self.secrets, people);
         setup.integrity = self.integrity.current();
+        // `apps/<name>` is under the server's state folder: the Vault is two levels up.
+        let state_dir = self
+            .home
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(|| "the app's folder is not under a state folder".to_owned())?;
+        let vault = crate::vault::Vault::shared(state_dir).map_err(|e| e.to_string())?;
+        setup.vault = Some(vault.for_app(&self.name));
         let opened = app::open_host(
             setup,
             expires_at,

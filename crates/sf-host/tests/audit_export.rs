@@ -22,6 +22,7 @@ fn setup(integrity: Integrity) -> Setup {
         resources: Vec::new(),
         agreements: Vec::new(),
         secrets: BTreeMap::new(),
+        vault: None,
         grants: Vec::new(),
         people: People::Local,
         integrity,

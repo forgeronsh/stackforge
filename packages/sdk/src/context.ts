@@ -119,6 +119,11 @@ export interface Administration {
       to: string,
       restore?: "code-only" | "before-migration",
     ): Admin<"admin.apps.rollback">;
+    /** The app's own secrets (the Vault): whether each is set, when and by whom; never a value. */
+    secrets(app: string): Admin<"admin.secrets.list">;
+    /** Seals a value for a secret the app declares. It is never shown again. */
+    setSecret(app: string, name: string, value: string): Admin<"admin.secrets.set">;
+    deleteSecret(app: string, name: string): Admin<"admin.secrets.delete">;
   };
   readonly marketplace: {
     list(): Admin<"admin.marketplace.list">;
@@ -177,7 +182,11 @@ export interface Timers {
 }
 
 export interface Secrets {
-  /** A secret the app declares in app.ts (`secrets: ["INSEE_API_KEY"]`), set by the admin. */
+  /**
+   * A secret the app declares in app.ts: one of `secrets` (`INSEE_API_KEY`), set by an admin in
+   * Administration, or one of `personSecrets`, the value the person of the request gave in their
+   * account. Kept sealed in the Vault; refused with UNAVAILABLE while it has no value.
+   */
   get(name: string): Promise<string>;
 }
 

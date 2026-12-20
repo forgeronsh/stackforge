@@ -16,6 +16,7 @@ fn setup(grants: &[&str]) -> Setup {
         resources: Vec::new(),
         agreements: Vec::new(),
         secrets: BTreeMap::new(),
+        vault: None,
         grants: grants.iter().map(|g| (*g).to_owned()).collect(),
         people: People::Local,
         integrity: Integrity::Development,

@@ -52,6 +52,47 @@ pub struct AppBundle {
     pub permissions: Vec<String>,
     /// The access levels and profiles the app declares (`access`).
     pub access: AppAccess,
+    /// The secrets it declares, the app's (`resources.secrets`) then each person's
+    /// (`resources.personSecrets`), with what the Administration and the account show of them.
+    pub secrets: Vec<SecretDecl>,
+}
+
+/// A secret an app declares, as the Vault's screens show it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecretDecl {
+    pub name: String,
+    /// Each person gives their own value.
+    pub per_person: bool,
+    /// Why the app needs it.
+    pub why: String,
+    /// For a person secret: the label of its field, a help line and the kind of value.
+    pub label: Option<String>,
+    pub help: Option<String>,
+    pub kind: Option<String>,
+}
+
+fn secret_decls(resources: Option<&Value>) -> Vec<SecretDecl> {
+    let mut out = Vec::new();
+    for (key, per_person) in [("secrets", false), ("personSecrets", true)] {
+        let Some(map) = resources
+            .and_then(|r| r.get(key))
+            .and_then(Value::as_object)
+        else {
+            continue;
+        };
+        for (name, decl) in map {
+            let text = |field: &str| decl.get(field).and_then(Value::as_str).map(str::to_owned);
+            out.push(SecretDecl {
+                name: name.clone(),
+                per_person,
+                why: text("why").unwrap_or_default(),
+                label: text("label"),
+                help: text("help"),
+                kind: text("kind"),
+            });
+        }
+    }
+    out
 }
 
 fn read_json(path: &Path) -> Result<Value, BundleError> {
@@ -177,6 +218,9 @@ impl AppBundle {
         for name in names(resources_of.and_then(|r| r.get("secrets"))) {
             resources.push(Resource::new(ResourceKind::Secret, name));
         }
+        for name in names(resources_of.and_then(|r| r.get("personSecrets"))) {
+            resources.push(Resource::person_secret(name));
+        }
         let mut crons = Vec::new();
         if let Some(jobs) = manifest.get("jobs").and_then(Value::as_object) {
             for (name, job) in jobs {
@@ -217,6 +261,7 @@ impl AppBundle {
             crons,
             permissions,
             access,
+            secrets: secret_decls(resources_of),
         })
     }
 
@@ -233,6 +278,7 @@ impl AppBundle {
             resources: self.resources.clone(),
             agreements: Vec::new(),
             secrets: secrets.clone(),
+            vault: None,
             grants: self.permissions.clone(),
             people,
             integrity: Integrity::Development,

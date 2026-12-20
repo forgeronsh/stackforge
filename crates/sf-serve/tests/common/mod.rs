@@ -6,8 +6,8 @@ use std::sync::Arc;
 use serde_json::Value;
 use sf_core::host::{Actor, ResourceKind};
 use sf_host::{
-    Clock, Directory, Host, Integrity, Mailbox, Migration, People, Person, PersonKind, Resource,
-    Setup, Storage, TicketBook,
+    Clock, Directory, FixedSecrets, Host, Integrity, Mailbox, Migration, People, Person,
+    PersonKind, Resource, Setup, Storage, TicketBook, Vault,
 };
 use sf_jobs::Jobs;
 
@@ -24,6 +24,7 @@ pub fn host_for(header: &Value) -> Host {
             );
             resource.data_domain = r["data_domain"].as_str().map(str::to_owned);
             resource.read_only = r["data_mode"].as_str() == Some("read");
+            resource.per_person = r["scope"].as_str() == Some("person");
             resource.migrations = r["migrations"]
                 .as_array()
                 .map(|m| {
@@ -66,6 +67,25 @@ pub fn host_for(header: &Value) -> Host {
                     .collect()
             })
             .unwrap_or_default(),
+        vault: Some(Vault(Arc::new(FixedSecrets {
+            person: header["person_secrets"]
+                .as_object()
+                .map(|people| {
+                    people
+                        .iter()
+                        .map(|(person, values)| {
+                            let values = values
+                                .as_object()
+                                .unwrap()
+                                .iter()
+                                .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned()))
+                                .collect();
+                            (person.clone(), values)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }))),
         grants: header["grants"]
             .as_array()
             .map(|a| a.iter().map(|g| g.as_str().unwrap().to_owned()).collect())

@@ -503,6 +503,11 @@ export class Engine {
             decline: (app: string) => call("admin.apps.decline", { app }),
             rollback: (app: string, to: string, restore = "code-only") =>
               call("admin.apps.rollback", { app, to, restore }),
+            secrets: (app: string) => call("admin.secrets.list", { app }),
+            setSecret: (app: string, name: string, value: string) =>
+              call("admin.secrets.set", { app, name, value }),
+            deleteSecret: (app: string, name: string) =>
+              call("admin.secrets.delete", { app, name }),
           },
           marketplace: {
             list: () => call("admin.marketplace.list"),
@@ -542,7 +547,7 @@ export class Engine {
       }),
       secrets: () => ({
         get: async (name: string) => {
-          if (!registry.secrets.includes(name)) {
+          if (!registry.secrets.includes(name) && !registry.personSecrets.includes(name)) {
             throw new StackforgeError(
               "INTERNAL",
               `The secret \`${name}\` is not declared in app.ts.`,

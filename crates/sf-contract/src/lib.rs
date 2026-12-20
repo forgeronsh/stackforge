@@ -57,6 +57,10 @@ pub mod host_api_callbacks;
 pub mod host_api_ops;
 /// C4, a line of a recorded host-api session (`fixtures/host-api/`).
 #[path = "generated/host_api_recording.rs"]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a recording has one header line and many calls; the generated enum stays as typify writes it"
+)]
 pub mod host_api_recording;
 /// C4, the host's reply to a call.
 #[path = "generated/host_api_reply.rs"]

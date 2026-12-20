@@ -6,6 +6,8 @@ import {
   greeting,
   loadAccount,
   methodName,
+  deleteOwnSecret,
+  setOwnSecret,
   signOutOthers,
   signOutSession,
   type Account,
@@ -71,6 +73,28 @@ describe("the account", () => {
     await expect(signOutSession("ses_now", fetcher)).rejects.toEqual(
       new AccountError("Not found.", 404),
     );
+  });
+});
+
+describe("the person's own secrets", () => {
+  it("sends the value once, as JSON with the request header, and removes it by name", async () => {
+    const calls: Array<[string, RequestInit | undefined]> = [];
+    const fetcher = (async (url: string, init?: RequestInit) => {
+      calls.push([url, init]);
+      return Response.json({ ok: true });
+    }) as unknown as typeof fetch;
+    await setOwnSecret("crm", "ODOO_KEY", "s3cr3t", fetcher);
+    await deleteOwnSecret("crm", "ODOO_KEY", fetcher);
+    expect(calls.map(([url]) => url)).toEqual([
+      "/_sf/account/secrets/crm/ODOO_KEY",
+      "/_sf/account/secrets/crm/ODOO_KEY/delete",
+    ]);
+    const set = calls[0]?.[1] ?? {};
+    const headers = set.headers as Record<string, string>;
+    expect(headers["x-stackforge-request"]).toBe("1");
+    expect(headers["content-type"]).toBe("application/json");
+    expect(JSON.parse(String(set.body))).toEqual({ value: "s3cr3t" });
+    expect(calls[1]?.[1]?.body).toBeUndefined();
   });
 });
 

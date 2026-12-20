@@ -253,6 +253,12 @@ pub enum HostCallOp {
     AdminMarketplaceRequest,
     #[serde(rename = "admin.marketplace.dismiss")]
     AdminMarketplaceDismiss,
+    #[serde(rename = "admin.secrets.list")]
+    AdminSecretsList,
+    #[serde(rename = "admin.secrets.set")]
+    AdminSecretsSet,
+    #[serde(rename = "admin.secrets.delete")]
+    AdminSecretsDelete,
     #[serde(rename = "admin.audit.search")]
     AdminAuditSearch,
 }
@@ -316,6 +322,9 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AdminMarketplaceInstall => f.write_str("admin.marketplace.install"),
             Self::AdminMarketplaceRequest => f.write_str("admin.marketplace.request"),
             Self::AdminMarketplaceDismiss => f.write_str("admin.marketplace.dismiss"),
+            Self::AdminSecretsList => f.write_str("admin.secrets.list"),
+            Self::AdminSecretsSet => f.write_str("admin.secrets.set"),
+            Self::AdminSecretsDelete => f.write_str("admin.secrets.delete"),
             Self::AdminAuditSearch => f.write_str("admin.audit.search"),
         }
     }
@@ -367,6 +376,9 @@ impl ::std::str::FromStr for HostCallOp {
             "admin.marketplace.install" => Ok(Self::AdminMarketplaceInstall),
             "admin.marketplace.request" => Ok(Self::AdminMarketplaceRequest),
             "admin.marketplace.dismiss" => Ok(Self::AdminMarketplaceDismiss),
+            "admin.secrets.list" => Ok(Self::AdminSecretsList),
+            "admin.secrets.set" => Ok(Self::AdminSecretsSet),
+            "admin.secrets.delete" => Ok(Self::AdminSecretsDelete),
             "admin.audit.search" => Ok(Self::AdminAuditSearch),
             _ => Err("invalid value".into()),
         }

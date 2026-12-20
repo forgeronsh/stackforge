@@ -21,7 +21,12 @@ import {
   type Grants,
   type MarketplaceStore,
 } from "@stackforge/host-core";
-import type { HistoryEntry, InstallState, Release } from "@stackforge/host-core/install";
+import type {
+  HistoryEntry,
+  InstallState,
+  Release,
+  SecretDeclaration,
+} from "@stackforge/host-core/install";
 
 /** A person of the directory, as the Org Host lists them. */
 interface PersonRow {
@@ -98,6 +103,12 @@ export interface AdminOrg {
   marketplace(): MarketplaceStore;
   /** Whether `person` is an active person of the Organization (anyone may ask for an app). */
   isActive(person: string): boolean;
+  /** The secrets the live version of an app declares (the Vault). */
+  secretDeclarations(app: string): SecretDeclaration[];
+  /** The app's own secrets that have a value: when (seconds) and by whom. */
+  secretsSet(app: string): Map<string, { updated: number; by: string }>;
+  setSecret(app: string, name: string, value: string, by: string): Promise<number>;
+  deleteSecret(app: string, name: string): boolean;
 }
 
 const refuse = (message: string): AdminReply => ({
@@ -369,6 +380,39 @@ async function run(
       if (!result.ok) return refuse(`${result.code} ${result.message}`);
       if (op === "admin.apps.decline") return ok({});
       return ok({ version: result.version ?? org.installState(row.app)?.current?.version ?? "" });
+    }
+    case "admin.secrets.list": {
+      const row = find(org, args.app);
+      if (row === null) return refuse(`No app ${args.app} here.`);
+      const set = org.secretsSet(row.app);
+      return ok({
+        secrets: org
+          .secretDeclarations(row.app)
+          .filter((d) => d.scope === "app")
+          .map((d) => {
+            const given = set.get(d.name);
+            return {
+              name: d.name,
+              why: d.why,
+              set: given !== undefined,
+              updated_at: given === undefined ? null : iso(given.updated),
+              updated_by: given?.by ?? null,
+            };
+          }),
+      });
+    }
+    case "admin.secrets.set":
+    case "admin.secrets.delete": {
+      const row = find(org, args.app);
+      if (row === null) return refuse(`No app ${args.app} here.`);
+      const declared = org
+        .secretDeclarations(row.app)
+        .some((d) => d.scope === "app" && d.name === args.name);
+      if (!declared) return refuse(`The app ${args.app} declares no secret ${args.name}.`);
+      if (op === "admin.secrets.delete")
+        return ok({ deleted: org.deleteSecret(row.app, args.name) });
+      const at = await org.setSecret(row.app, args.name, args.value, by);
+      return ok({ updated_at: iso(at) });
     }
     case "admin.audit.search": {
       const row = args.app === undefined ? null : find(org, args.app);

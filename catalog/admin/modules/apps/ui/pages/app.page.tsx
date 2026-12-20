@@ -1,5 +1,6 @@
-// One app: who gets which role (Access), and its versions (Versions): the one waiting with what
-// it asks for beyond the live one, approve or decline it; the kept ones, roll back to one.
+// One app: who gets which role (Access), its versions (Versions): the one waiting with what it
+// asks for beyond the live one, approve or decline it; the kept ones, roll back to one. And its
+// secrets (Secrets): each value sealed in the Vault, set or replaced, never shown again.
 import { Alert } from "@stackforge/ui/alert";
 import { AppMark } from "@stackforge/ui/blocks/workspace";
 import { Badge } from "@stackforge/ui/badge";
@@ -12,6 +13,8 @@ import {
   CardHeader,
   CardTitle,
 } from "@stackforge/ui/card";
+import { Dialog } from "@stackforge/ui/dialog";
+import { Field, Input } from "@stackforge/ui/form";
 import { SelectMenu } from "@stackforge/ui/overlays";
 import { Table } from "@stackforge/ui/table";
 import { Tabs } from "@stackforge/ui/tabs";
@@ -25,6 +28,8 @@ import type { approveVersion } from "../../actions/approve-version.action.ts";
 import type { declineVersion } from "../../actions/decline-version.action.ts";
 import type { rollBack } from "../../actions/roll-back.action.ts";
 import type { setAccess } from "../../actions/set-access.action.ts";
+import type { deleteSecret, setSecret } from "../../actions/set-secret.action.ts";
+import type { listSecrets } from "../../queries/list-secrets.query.ts";
 import type { getVersions } from "../../queries/get-versions.query.ts";
 import type { listApps } from "../../queries/list-apps.query.ts";
 import { grantOf, roleOptions, subjectLabel, type AppView } from "../../../../shared/ui/roles.ts";
@@ -227,6 +232,149 @@ function Versions(props: { app: AppView }) {
   );
 }
 
+/** Asks for a secret's value: typed once, sealed, never shown again. */
+function SecretValue(props: { app: AppView; name: string; replace: boolean; onClose: () => void }) {
+  const set = useAction<typeof setSecret>("apps.setSecret");
+  const [value, setValue] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const save = () =>
+    set
+      .run({ app: props.app.id, name: props.name, value })
+      .then(props.onClose)
+      .catch((e: unknown) => setError(failure(e)));
+  return (
+    <Dialog
+      title={props.replace ? `Replace ${props.name}` : `Set ${props.name}`}
+      description={`Sealed in the Vault for ${props.app.name}. Nobody sees it again, you included: to change it, replace it.`}
+      onClose={props.onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={props.onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" disabled={set.pending || value === ""} onClick={save}>
+            {props.replace ? "Replace" : "Set"}
+          </Button>
+        </>
+      }
+    >
+      <Field label="Value" error={error ?? undefined}>
+        {(control) => (
+          <Input
+            {...control}
+            type="password"
+            mono
+            autoComplete="off"
+            spellCheck={false}
+            value={value}
+            autoFocus
+            onChange={(e) => setValue(e.currentTarget.value)}
+          />
+        )}
+      </Field>
+    </Dialog>
+  );
+}
+
+function Secrets(props: { app: AppView }) {
+  const secrets = useQuery<typeof listSecrets>("apps.secrets", { app: props.app.id });
+  const remove = useAction<typeof deleteSecret>("apps.deleteSecret");
+  const [editing, setEditing] = useState<{ name: string; replace: boolean } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const list = secrets.data?.secrets ?? [];
+  const missing = list.filter((s) => !s.set).length;
+  return (
+    <div className="fg-ws-stack">
+      <Loading error={secrets.error} loading={secrets.loading && !secrets.data} />
+      {error ? <Alert tone="danger">{error}</Alert> : null}
+      {secrets.data && list.length === 0 ? (
+        <Empty
+          scene="parts"
+          title="No secret"
+          description={`${props.app.name} declares no secret of its own. The keys of each person, if it asks for any, are set by each person in their account.`}
+        />
+      ) : null}
+      {missing > 0 ? (
+        <Alert tone="warning">
+          {missing === 1 ? "One secret has" : `${missing} secrets have`} no value yet: what needs it
+          is refused until you set it.
+        </Alert>
+      ) : null}
+      {list.length > 0 ? (
+        <Table
+          label="Secrets"
+          rows={list}
+          rowKey={(s) => s.name}
+          columns={[
+            { key: "name", header: "Name", mono: true },
+            { key: "why", header: "What for", render: (s) => <span>{s.why}</span> },
+            {
+              key: "set",
+              header: "",
+              render: (s) =>
+                s.set ? (
+                  <Badge tone="success" dot>
+                    Set
+                  </Badge>
+                ) : (
+                  <Badge tone="warning" dot>
+                    Missing
+                  </Badge>
+                ),
+            },
+            {
+              key: "updated_at",
+              header: "Changed",
+              render: (s) => (
+                <span className="fg-faint">{s.updated_at ? when(s.updated_at) : ""}</span>
+              ),
+            },
+            {
+              key: "actions",
+              header: "",
+              align: "end",
+              render: (s) => (
+                <div className="fg-ws-line">
+                  {s.set ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={remove.pending}
+                      onClick={() =>
+                        void remove
+                          .run({ app: props.app.id, name: s.name })
+                          .then(() => setError(null))
+                          .catch((e: unknown) => setError(failure(e)))
+                      }
+                    >
+                      Remove
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="sm"
+                    variant={s.set ? "ghost" : "primary"}
+                    onClick={() => setEditing({ name: s.name, replace: s.set })}
+                  >
+                    {s.set ? "Replace" : "Set"}
+                  </Button>
+                </div>
+              ),
+            },
+          ]}
+        />
+      ) : null}
+      {editing ? (
+        <SecretValue
+          app={props.app}
+          name={editing.name}
+          replace={editing.replace}
+          onClose={() => setEditing(null)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
 /** Who stands behind a version: Forgeron (Official), a reviewed partner, or its developer. */
 function TrustBadge(props: { level: "official" | "partner" | "developer" | undefined }) {
   if (props.level === "official") return <Badge tone="success">Official</Badge>;
@@ -267,11 +415,18 @@ function App() {
               id: "versions",
               label: app.waiting ? "Versions · waiting" : "Versions",
             },
+            { id: "secrets", label: "Secrets" },
           ]}
           value={tab}
           onChange={setTab}
         >
-          {tab === "access" ? <Access app={app} /> : <Versions app={app} />}
+          {tab === "access" ? (
+            <Access app={app} />
+          ) : tab === "secrets" ? (
+            <Secrets app={app} />
+          ) : (
+            <Versions app={app} />
+          )}
         </Tabs>
       ) : null}
     </Shell>

@@ -13,6 +13,9 @@
 //!   `POST /_sf/account/sessions/<id>/sign-out` and `POST /_sf/account/sign-out-others`. A
 //!   `POST` needs the `x-stackforge-request` header, which a page of another site cannot send
 //!   without a preflight the front never grants.
+//! - The person's own secrets (the Vault): `GET /_sf/account` lists the person secrets of the
+//!   apps they may open, set or not (never a value); `POST /_sf/account/secrets/<app>/<NAME>`
+//!   with `{"value": "…"}` sets one, `POST /_sf/account/secrets/<app>/<NAME>/delete` removes it.
 
 use axum::body::Body;
 use axum::extract::Request;
@@ -33,6 +36,10 @@ const ICON_BYTES: u64 = 256 * 1024;
 const SESSIONS_PREFIX: &str = "/_sf/account/sessions/";
 const SIGN_OUT_SUFFIX: &str = "/sign-out";
 pub const SIGN_OUT_OTHERS_PATH: &str = "/_sf/account/sign-out-others";
+const SECRETS_PREFIX: &str = "/_sf/account/secrets/";
+const DELETE_SUFFIX: &str = "/delete";
+/// The largest form a secret is sent in: the value's bound and room for the JSON around it.
+const SECRET_FORM_BYTES: usize = sf_core::host::limits::SECRET_BYTES + 1024;
 /// The header a page sends with each `POST` of its account.
 pub const REQUEST_HEADER: &str = "x-stackforge-request";
 
@@ -168,8 +175,114 @@ impl Org {
                 })
             })
             .collect();
-        json!({ "person": self.person_json(&info.person), "sessions": sessions })
+        json!({
+            "person": self.person_json(&info.person),
+            "sessions": sessions,
+            "secrets": self.person_secrets_json(&info.person),
+        })
     }
+
+    /// The person secrets of the apps the person may open: what each is for, and whether they
+    /// gave it (when), never its value.
+    fn person_secrets_json(&self, person: &str) -> Vec<Value> {
+        let set = self.vault().and_then(|v| v.list(None)).unwrap_or_default();
+        let mut out = Vec::new();
+        for (label, info) in self.apps() {
+            if !self.opens(person, &label) {
+                continue;
+            }
+            for decl in info.secrets.iter().filter(|d| d.per_person) {
+                let given = set.iter().find(|s| {
+                    s.app == label && s.person.as_deref() == Some(person) && s.name == decl.name
+                });
+                out.push(json!({
+                    "app": label,
+                    "appName": info.name,
+                    "name": decl.name,
+                    "label": decl.label.clone().unwrap_or_else(|| decl.name.clone()),
+                    "help": decl.help,
+                    "why": decl.why,
+                    "kind": decl.kind,
+                    "set": given.is_some(),
+                    "updatedAt": given.map(|g| g.updated_at.clone()),
+                }));
+            }
+        }
+        out
+    }
+}
+
+/// Whether a request sets or removes a person secret on the hub: the front hands it whole
+/// ([`secret_form`]), since its body holds the value.
+pub(crate) fn takes_body(app: &str, request: &Request) -> bool {
+    app == HUB_LABEL
+        && request.method() == Method::POST
+        && request.uri().path().starts_with(SECRETS_PREFIX)
+}
+
+/// Sets or removes one of the person's own secrets, for an app they may open that declares it.
+pub(crate) async fn secret_form(org: &Org, info: &SessionInfo, request: Request) -> Response<Body> {
+    if !request.headers().contains_key(REQUEST_HEADER) {
+        return reply(
+            StatusCode::FORBIDDEN,
+            &json!({ "ok": false, "error": { "code": "FORBIDDEN", "message": "Send this from the account page." } }),
+        );
+    }
+    let path = request.uri().path().to_owned();
+    let rest = path.strip_prefix(SECRETS_PREFIX).unwrap_or_default();
+    let (rest, delete) = match rest.strip_suffix(DELETE_SUFFIX) {
+        Some(rest) => (rest, true),
+        None => (rest, false),
+    };
+    let Some((label, name)) = rest.split_once('/') else {
+        return not_found();
+    };
+    let declared = org
+        .apps()
+        .remove(label)
+        .is_some_and(|info| info.secrets.iter().any(|d| d.per_person && d.name == name));
+    if !declared || !org.opens(&info.person, label) {
+        return not_found();
+    }
+    let Ok(vault) = org.vault() else {
+        return failed();
+    };
+    if delete {
+        return match vault.delete(label, Some(&info.person), name, &info.person) {
+            Ok(_) => reply(StatusCode::OK, &json!({ "ok": true })),
+            Err(_) => failed(),
+        };
+    }
+    let body = match axum::body::to_bytes(request.into_body(), SECRET_FORM_BYTES).await {
+        Ok(body) => body,
+        Err(_) => return bad("The value is too long."),
+    };
+    let value = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|v| v.get("value").and_then(Value::as_str).map(str::to_owned));
+    let Some(value) =
+        value.filter(|v| !v.is_empty() && v.len() <= sf_core::host::limits::SECRET_BYTES)
+    else {
+        return bad("Send the value as {\"value\": \"...\"}, at most 16 KB.");
+    };
+    match vault.set(label, Some(&info.person), name, &value, &info.person) {
+        Ok(at) => reply(StatusCode::OK, &json!({ "ok": true, "updatedAt": at })),
+        Err(_) => failed(),
+    }
+}
+
+fn bad(message: &str) -> Response<Body> {
+    reply(
+        StatusCode::BAD_REQUEST,
+        &json!({ "ok": false, "error": { "code": "BAD_REQUEST", "message": message } }),
+    )
+}
+
+fn failed() -> Response<Body> {
+    reply(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        &json!({ "ok": false, "error": { "code": "ERROR", "message": "Try again in a moment." } }),
+    )
 }
 
 /// Whether the front answers this path itself.

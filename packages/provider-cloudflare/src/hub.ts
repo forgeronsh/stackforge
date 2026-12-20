@@ -10,7 +10,12 @@
  *   `POST /_sf/account/sessions/<id>/sign-out` and `POST /_sf/account/sign-out-others`. A POST
  *   needs the `x-stackforge-request` header, which a page of another site cannot send without a
  *   preflight the door never grants.
+ * - The person's own secrets (the Vault): `GET /_sf/account` lists the person secrets of the apps
+ *   they may open, set or not (never a value); `POST /_sf/account/secrets/<app>/<NAME>` with
+ *   `{"value": "…"}` sets one, `POST /_sf/account/secrets/<app>/<NAME>/delete` removes it.
  */
+import { limits } from "@stackforge/contracts/host-api";
+
 import { appOrigin, orgOrigin } from "./address.ts";
 import type { AssetReader } from "./assets.ts";
 import type { InstalledApp, OrgHostObject, ResolvedPerson } from "./org.ts";
@@ -20,6 +25,9 @@ const ACCOUNT_PATH = "/_sf/account";
 const ICONS_PREFIX = "/_sf/icons/";
 const SESSIONS_PREFIX = "/_sf/account/sessions/";
 const SIGN_OUT_OTHERS_PATH = "/_sf/account/sign-out-others";
+const SECRETS_PREFIX = "/_sf/account/secrets/";
+/** The largest form a secret comes in: the value's bound (host-api/1) and room around it. */
+const SECRET_FORM_BYTES = limits.secret_bytes + 1024;
 const REQUEST_HEADER = "x-stackforge-request";
 /** The largest icon the door serves. */
 const ICON_BYTES = 256 * 1024;
@@ -112,6 +120,7 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
     return reply(200, {
       person: launcher.person,
       sessions: sessions.map((s) => ({ ...s, current: s.id === c.person.session })),
+      secrets: await c.host.personSecretsOf(c.person.id),
     });
   }
   if (request.method !== "POST") return notFound();
@@ -120,11 +129,42 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
       ok: false,
       error: { code: "FORBIDDEN", message: "Send this from the account page." },
     });
+  if (path.startsWith(SECRETS_PREFIX)) return ownSecret(request, path, c);
   let which: { session: string } | "others" | null = null;
   if (path === SIGN_OUT_OTHERS_PATH) which = "others";
   else if (path.startsWith(SESSIONS_PREFIX) && path.endsWith("/sign-out"))
     which = { session: path.slice(SESSIONS_PREFIX.length, -"/sign-out".length) };
   if (which === null) return notFound();
   const done = await c.host.endOwnSessions(c.person.id, c.person.session, which);
+  return done ? reply(200, { ok: true }) : notFound();
+}
+
+/** Sets or removes one of the person's own secrets, for an app they may open that declares it. */
+async function ownSecret(request: Request, path: string, c: HubContext): Promise<Response> {
+  const rest = path.slice(SECRETS_PREFIX.length);
+  const remove = rest.endsWith("/delete");
+  const [slug, name, ...more] = (remove ? rest.slice(0, -"/delete".length) : rest).split("/");
+  if (slug === undefined || name === undefined || more.length > 0) return notFound();
+  let value: string | null = null;
+  if (!remove) {
+    const text = await request.text();
+    let body: unknown = null;
+    try {
+      body = text.length <= SECRET_FORM_BYTES ? JSON.parse(text) : null;
+    } catch {
+      body = null;
+    }
+    const given = (body as { value?: unknown } | null)?.value;
+    if (typeof given !== "string" || given.length === 0 || given.length > limits.secret_bytes)
+      return reply(400, {
+        ok: false,
+        error: {
+          code: "BAD_REQUEST",
+          message: 'Send the value as {"value": "..."}, at most 16 KB.',
+        },
+      });
+    value = given;
+  }
+  const done = await c.host.setOwnSecret(c.person.id, slug, decodeURIComponent(name), value);
   return done ? reply(200, { ok: true }) : notFound();
 }

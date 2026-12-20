@@ -215,6 +215,7 @@ pub mod limits {
     pub const PEOPLE_IDS: usize = 100;
     pub const PEOPLE_SEARCH_LIMIT: u64 = 50;
     pub const PREFERENCES_BYTES: usize = 65_536;
+    pub const SECRET_BYTES: usize = 16_384;
     pub const CALL_TIMEOUT_MS: u64 = 30_000;
 
     /// The limits as `host.hello` gives them, in the contract's names.
@@ -241,6 +242,7 @@ pub mod limits {
             "people_ids": PEOPLE_IDS,
             "people_search_limit": PEOPLE_SEARCH_LIMIT,
             "preferences_bytes": PREFERENCES_BYTES,
+            "secret_bytes": SECRET_BYTES,
         })
     }
 }
@@ -333,6 +335,9 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("admin.marketplace.install", None),
     ("admin.marketplace.request", None),
     ("admin.marketplace.dismiss", None),
+    ("admin.secrets.list", None),
+    ("admin.secrets.set", None),
+    ("admin.secrets.delete", None),
     ("admin.audit.search", None),
 ];
 
@@ -360,6 +365,9 @@ pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("admin.marketplace.install", "system.apps.manage"),
     ("admin.marketplace.request", "system.apps.manage"),
     ("admin.marketplace.dismiss", "system.apps.manage"),
+    ("admin.secrets.list", "system.apps.manage"),
+    ("admin.secrets.set", "system.apps.manage"),
+    ("admin.secrets.delete", "system.apps.manage"),
     ("admin.audit.search", "system.audit.read"),
 ];
 

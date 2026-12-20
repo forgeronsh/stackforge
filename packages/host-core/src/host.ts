@@ -105,7 +105,11 @@ export interface HostDeps {
   nextId(prefix: string): string;
   /** Who a ticket stands for, or undefined when the host does not know it (or its MAC fails). */
   actor(ticket: string): Actor | undefined | Promise<Actor | undefined>;
-  secret(name: string): string | undefined;
+  /**
+   * A secret's value from the Vault: the app's, or `person`'s own for a secret of scope `person`.
+   * Undefined when it has none yet.
+   */
+  secret(name: string, person?: string): string | undefined | Promise<string | undefined>;
   /**
    * The address of a person the directory does not list (testApp gives every person one).
    * Listed people come from `directory`.
@@ -288,6 +292,23 @@ export class Host {
         resource,
       );
     }
+    // A person's secret is read with that person's ticket only: a job or a call without ticket
+    // has no person to read it for.
+    let person: string | undefined;
+    if (resource.kind === "secret" && resource.scope === "person") {
+      const id = actor.kind === "user" ? actor.id : null;
+      if (id === null || this.#active(id) === null) {
+        return deny(
+          fail(
+            "person_unknown",
+            `The secret \`${resource.name}\` is each person's own: read it with the ticket of a person of the organization.`,
+          ),
+          actor,
+          resource,
+        );
+      }
+      person = id;
+    }
     const sensitive = resource.data_domain !== undefined || call.op === "secret.get";
     if (sensitive && this.#setup.integrity === "modified") {
       return deny(
@@ -300,10 +321,30 @@ export class Host {
     // A sensitive access is audited once it passes the Trust checks, whatever the op then returns.
     if (sensitive) this.#record(call, "allow", null, actor, resource, null);
     const args = operations[call.op].args.parse(call.args) as Record<string, unknown>;
-    const reply = await this.#guard(() => this.#execute(call.op, resource, args));
+    const reply = await this.#guard(() =>
+      call.op === "secret.get"
+        ? this.#secret(resource, person)
+        : this.#execute(call.op, resource, args),
+    );
     return !reply.ok && reply.error.kind === "permission_denied"
       ? deny(reply, actor, resource)
       : reply;
+  }
+
+  /** The value of a secret from the Vault: the app's, or the person's when `person` is given. */
+  async #secret(resource: Resource, person: string | undefined): Promise<{ value: string }> {
+    const value = await this.#deps.secret(resource.name, person);
+    if (value === undefined) {
+      throw new Failure(
+        hostError(
+          "unavailable",
+          person === undefined
+            ? `The secret \`${resource.name}\` is declared but has no value yet.`
+            : `The person has not given the secret \`${resource.name}\` yet: they set it in their account.`,
+        ),
+      );
+    }
+    return { value };
   }
 
   async #guard(run: () => unknown): Promise<HostReply> {
@@ -419,15 +460,6 @@ export class Host {
         return state.scheduleAt(name, a);
       case "schedule.cancel":
         return state.scheduleCancel(name, a);
-      case "secret.get": {
-        const value = this.#deps.secret(name);
-        if (value === undefined) {
-          throw new Failure(
-            hostError("unavailable", `The secret \`${name}\` is declared but has no value yet.`),
-          );
-        }
-        return { value };
-      }
       case "step.get":
         return state.stepGet(name, a);
       case "step.put":
@@ -592,6 +624,14 @@ export class Host {
       actor,
     });
     return { message_id: id, deduplicated: false, status };
+  }
+
+  /**
+   * Writes to the audit log a change the runtime made for this app outside a call: a person
+   * setting their own secret in their account (`account.secrets.set`), never its value.
+   */
+  note(op: string, resource: string | null, by: Actor): void {
+    this.#record({ op, resource, args: {} } as unknown as Call, "allow", null, by, undefined, null);
   }
 
   #record(

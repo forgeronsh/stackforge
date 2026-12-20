@@ -24,6 +24,7 @@ fn host(files: Option<FileLimits>) -> Host {
         people: People::Local,
         integrity: Integrity::Official,
         clock: Clock::Fixed("2026-12-20T09:00:00Z".into()),
+        vault: None,
     };
     Host::open(setup, &Storage::Memory, Arc::new(TicketBook::new()), None)
         .unwrap()

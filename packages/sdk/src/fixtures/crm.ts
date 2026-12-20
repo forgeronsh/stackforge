@@ -34,6 +34,9 @@ export const crm = app({
     "network.fetch": { level: "sensitive", why: "Fetch company data.", targets: ["api.insee.fr"] },
   },
   secrets: ["INSEE_API_KEY"],
+  personSecrets: {
+    ODOO_KEY: { label: "Odoo API key", why: "Read your own Odoo leads.", kind: "odoo.api-key" },
+  },
 });
 
 export const DealStage = vo("DealStage", z.enum(["lead", "qualified", "proposal", "won", "lost"]), {
@@ -216,4 +219,15 @@ export const readSecret = action(
     output: z.number(),
   },
   async (_input, { secrets }) => (await secrets.get("INSEE_API_KEY")).length,
+);
+
+export const readOwnKey = action(
+  {
+    name: "deals.ownKeyLength",
+    description: "Read the Odoo key of the person and give its length.",
+    access: "admin",
+    input: z.object({}),
+    output: z.number(),
+  },
+  async (_input, { secrets }) => (await secrets.get("ODOO_KEY")).length,
 );

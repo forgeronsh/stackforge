@@ -28,6 +28,11 @@ export const RecordingHeader = z.strictObject({
       data_mode: z.enum(["read", "write"]).optional(),
       /** For a database: the SQL of the bundle's migrations, applied before the first call. */
       migrations: z.array(z.string()).optional(),
+      /**
+       * For a secret: `person` when each person gives their own value (`resources.personSecrets`),
+       * read with that person's ticket. Absent: the app's, set by an admin.
+       */
+      scope: z.enum(["app", "person"]).optional(),
     }),
   ),
   /** Signed agreements of the organization, by data domain (Enclave). */
@@ -36,6 +41,8 @@ export const RecordingHeader = z.strictObject({
     .record(z.string(), z.strictObject({ kind: z.enum(["user", "job"]), id: z.string() }))
     .default({}),
   secrets: z.record(SecretName, z.string()).default({}),
+  /** The values each person gave the app's person secrets, by person id then secret name. */
+  person_secrets: z.record(z.string(), z.record(SecretName, z.string())).default({}),
   /** Trust permissions the Organization granted the app (`email.send`): what guards the ops without resource. */
   grants: z.array(z.string()).default([]),
   /**

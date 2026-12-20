@@ -21,6 +21,7 @@ import {
   parseRelease,
   type DeclaredResource,
   type Migration,
+  type SecretDeclaration,
 } from "./release.ts";
 import { verifySeals, type Distribution, type InstallRefusal, type SealPolicy } from "./seal.ts";
 import { fileLimits, type FileLimits } from "../files.ts";
@@ -50,6 +51,8 @@ export interface Release {
   /** The size and types of files the app declared (`resources.blob`); absent: none declared. */
   files?: FileLimits;
   crons: CronJob[];
+  /** The secrets it declares, for the Vault's screens. Absent on versions kept from before. */
+  secrets?: SecretDeclaration[];
   receivedAt: string;
   /** What people see of the app: its manifest's name, summary and icon (under assets/). */
   about?: { name: string; summary?: string; icon?: string };
@@ -286,6 +289,7 @@ export class Installer {
       resources: p.resources,
       ...(fileLimits(p.manifest) === null ? {} : { files: fileLimits(p.manifest) as FileLimits }),
       crons: p.crons,
+      secrets: p.secrets,
       receivedAt: now,
       about: aboutOf(p.manifest),
       destructive: ruled.destructive,

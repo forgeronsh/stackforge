@@ -201,6 +201,9 @@ const ADMIN_OPS: Record<string, string> = {
   "admin.marketplace.install": "marketplace.write",
   "admin.marketplace.dismiss": "marketplace.write",
   "admin.audit.search": "audit.read",
+  "admin.secrets.list": "apps.read",
+  "admin.secrets.set": "apps.secrets",
+  "admin.secrets.delete": "apps.secrets",
 };
 
 /**
