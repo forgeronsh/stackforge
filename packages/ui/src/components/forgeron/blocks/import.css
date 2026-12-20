@@ -1,0 +1,23 @@
+/* CSV import (Trame's b-import): each column of the file with an example and the proposed
+   property; a row unticked is left out and the count follows. From kit.css (tr.off). */
+
+.fg-import .fg-table td:first-child,
+.fg-import .fg-table th:first-child {
+  width: 36px;
+}
+.fg-import .fg-table select,
+.fg-import .fg-table .fg-select {
+  width: 100%;
+}
+.fg-import tr.fg-off td {
+  color: var(--ink-3);
+}
+.fg-import tr.fg-off td b {
+  font-weight: 400 !important;
+}
+.fg-import tr.fg-off .fg-mono {
+  text-decoration: line-through;
+}
+.fg-import .fg-table td {
+  padding-block: 8px;
+}

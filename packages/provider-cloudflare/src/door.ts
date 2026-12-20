@@ -88,7 +88,16 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
 
   // The Organization's own icon, for its tabs: before any session is asked for, so that the
   // signed-out pages have it too.
-  if (url.pathname === ORG_ICON_PATH && (request.method === "GET" || request.method === "HEAD"))
+  const reads = request.method === "GET" || request.method === "HEAD";
+  if (url.pathname === ORG_ICON_PATH && reads)
+    return iconResponse(door.control ? await door.control().iconOf(address.org) : null);
+  // A browser asks for /favicon.* on its own, signed out too: nobody has an app's own file
+  // to show yet, so the Organization's icon answers (signed in, the app's file comes first).
+  if (
+    FAVICON.test(url.pathname) &&
+    reads &&
+    !(request.headers.get("cookie") ?? "").includes("__Host-sf_")
+  )
     return iconResponse(door.control ? await door.control().iconOf(address.org) : null);
 
   if (address.kind === "org") {

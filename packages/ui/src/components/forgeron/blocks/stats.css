@@ -1,0 +1,223 @@
+/* Stats: figures that sum up a period. Metric tabs that switch the chart under them, tiles with a
+   pixel sparkline, usage against what a plan includes. Hovering a period shows its figure in place of
+   the total; leaving brings the total back. */
+
+.fg-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 960px;
+  width: 100%;
+  margin: 0 auto;
+  text-align: left;
+  font: 13px/1.45 var(--ui);
+  color: var(--ink);
+}
+.fg-stat-v {
+  font: 600 24px/1.1 var(--ui);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+/* The period a figure covers, in pixel capitals; it names the hovered day while one is hovered. */
+.fg-stat-when {
+  font: 500 10px/1 var(--px);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.fg-stat-when[data-live] {
+  color: var(--ink);
+}
+
+/* Metric tabs: the figures are the tabs of the chart. The picked one is raised, with an ink rule
+   at its foot; the others lie flat until hovered. */
+.fg-mtabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-bottom: 1px solid var(--line);
+}
+.fg-mtab {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 14px 16px 12px;
+  border: 0;
+  border-right: 1px solid var(--line);
+  background: transparent;
+  font: inherit;
+  color: var(--ink-2);
+  text-align: left;
+  cursor: pointer;
+}
+.fg-mtab:last-child {
+  border-right: 0;
+}
+.fg-mtab:first-child {
+  border-top-left-radius: calc(var(--r3) - 1px);
+}
+.fg-mtab:hover {
+  background: var(--fill-1);
+}
+.fg-mtab[aria-selected="true"] {
+  color: var(--ink);
+  background: var(--surface);
+}
+.fg-mtab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: var(--ink);
+}
+.fg-mtab:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--ring);
+}
+.fg-mtab .fg-stat-v {
+  color: var(--ink);
+}
+.fg-mtab-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fg-mtabs-body {
+  padding: 16px;
+}
+
+/* Tiles: a label, a figure, its change, a sparkline of pixel columns. */
+.fg-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.fg-tile-s {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  min-width: 0;
+}
+.fg-tile-s .fg-b-row {
+  min-height: 20px;
+}
+/* The help of a figure: a quiet icon that opens a tooltip. */
+.fg-help {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r1);
+  background: transparent;
+  color: var(--ink-3);
+  cursor: help;
+}
+.fg-help:hover {
+  color: var(--ink);
+}
+.fg-help:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+.fg-spark:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+  border-radius: var(--r1);
+}
+
+/* The sparkline: one column per day, the hovered one in ink, the others in washed ink. */
+.fg-spark {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 36px;
+  cursor: crosshair;
+}
+.fg-spark > i {
+  flex: 1;
+  min-height: 2px;
+  background: var(--ink-3);
+  transition: background-color var(--t1, 120ms) var(--ease);
+}
+.fg-spark:hover > i {
+  background: var(--line-2);
+}
+.fg-spark > i[data-on] {
+  background: var(--ink);
+}
+.fg-spark.fg-spark-sm {
+  height: 18px;
+  gap: 1px;
+}
+
+/* Usage: what the plan includes, then one line per resource. */
+.fg-usage-h {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+.fg-usage {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.fg-usage th {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  font: 500 10px/1 var(--px);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  text-align: left;
+}
+.fg-usage td {
+  height: 40px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.fg-usage tr:last-child td {
+  border-bottom: 0;
+}
+.fg-usage tbody tr:hover td {
+  background: var(--fill-1);
+}
+.fg-usage .fg-usage-n {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.fg-usage-group td {
+  height: 30px;
+  font: 500 10px/1 var(--px);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  background: var(--fill-1);
+}
+.fg-usage-total {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.fg-usage-total b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 900px) {
+  .fg-mtabs,
+  .fg-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

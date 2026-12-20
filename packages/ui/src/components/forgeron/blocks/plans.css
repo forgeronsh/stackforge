@@ -1,0 +1,84 @@
+/* Block: plans and usage (Trame, b-offres). Usage first, then the choice of plan; the current plan is
+   framed in ink, without ribbon or colour. */
+
+.fg-billing {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 960px;
+  width: 100%;
+  margin: 0 auto;
+  text-align: left;
+  font: 13px/1.45 var(--ui);
+  color: var(--ink);
+}
+.fg-billing-top {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 10px;
+}
+.fg-billing-top > * {
+  padding: 14px 16px;
+  gap: 10px;
+}
+.fg-plans {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.fg-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-slab);
+  transition:
+    border-color var(--t2),
+    box-shadow var(--t2);
+  --nest-r: var(--r3);
+  --nest-pad: 16px;
+}
+.fg-plan.fg-on {
+  border-color: var(--ink);
+  box-shadow:
+    0 0 0 1px var(--ink),
+    0 2px 0 1px var(--edge-ink);
+}
+.fg-plan > .fg-btn {
+  width: 100%;
+}
+.fg-price {
+  font: 600 26px/1 var(--ui);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.fg-price small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink-3);
+  letter-spacing: 0;
+}
+.fg-feat {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 14px 0 0;
+  list-style: none;
+  border-top: 1px dashed var(--line-2);
+}
+.fg-feat li {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.fg-feat [data-slot="icon"] {
+  margin-top: 2px;
+  color: var(--ink-2);
+}
+.fg-feat .fg-faint [data-slot="icon"] {
+  color: var(--ink-3);
+}

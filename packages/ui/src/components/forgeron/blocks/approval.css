@@ -1,0 +1,90 @@
+/* Approval (from the Requests prototype): a request, its facts, the circuit of its approvals as a
+   timeline, and the decision bar held at the bottom. Declining or sending back asks for a reason
+   in the bar itself, so the decision never leaves the request. */
+
+.fg-approval {
+  display: flex;
+  flex-direction: column;
+  max-width: 640px;
+  margin: 0 auto;
+}
+.fg-approval-h {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.fg-approval-h .fg-b-row > .fg-sp {
+  margin-left: auto;
+}
+.fg-approval-facts {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 6px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.fg-approval-facts > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+  padding: 6px 0;
+}
+.fg-approval-facts dt {
+  color: var(--ink-3);
+}
+.fg-approval-facts dd {
+  margin: 0;
+}
+.fg-approval-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px 20px;
+}
+.fg-approval-who {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.fg-approval q {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-style: italic;
+}
+.fg-approval q::before,
+.fg-approval q::after {
+  content: "";
+}
+
+/* The decision bar: a slab that floats over the bottom of the request while it scrolls. */
+.fg-decide {
+  position: sticky;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 12px 12px;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-float);
+  animation: var(--motion-enter);
+}
+.fg-decide b {
+  font-weight: 600;
+}
+.fg-decide-ask {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 12px;
+}
+.fg-decide-ask .fg-b-row {
+  justify-content: flex-end;
+}
+.fg-decide-done {
+  padding-left: 10px;
+}

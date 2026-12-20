@@ -1,0 +1,177 @@
+/* Team availability (from the People prototype): a line per person, a column per day. Weekends
+   and public holidays are dithered, today is the ink key, consecutive days of the same kind join
+   into one bar. Seen by a colleague, leave and sickness both read as "Away". */
+
+.fg-avail {
+  display: flex;
+  flex-direction: column;
+  max-width: 900px;
+  margin: 0 auto;
+}
+.fg-avail-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.fg-avail-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.fg-avail-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fg-avail-legend i {
+  display: inline-block;
+  width: 14px;
+  height: 8px;
+  border-radius: 2px;
+}
+.fg-avail-scroll {
+  overflow-x: auto;
+}
+.fg-avail-grid {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 13px;
+}
+.fg-avail-grid th,
+.fg-avail-grid td {
+  padding: 0;
+  border-bottom: 1px solid var(--line);
+}
+.fg-avail-grid thead th {
+  width: 40px;
+  height: 40px;
+  font: 500 12px/1 var(--mono);
+  color: var(--ink-2);
+  text-align: center;
+}
+.fg-avail-grid thead th:first-child {
+  width: 180px;
+  padding-left: 16px;
+  font-family: var(--ui);
+  text-align: left;
+}
+.fg-avail-grid thead th > span {
+  display: block;
+  margin-bottom: 4px;
+  font: 500 9px/1 var(--px);
+  color: var(--ink-3);
+}
+/* Today: the date sits in an ink key, the column keeps a faint wash. */
+.fg-avail-grid thead th[data-today] {
+  color: var(--inv);
+  background: linear-gradient(var(--ink), var(--ink)) center 18px / 26px 18px no-repeat;
+}
+.fg-avail-grid thead th[data-today] > span {
+  color: var(--ink);
+}
+.fg-avail-grid td[data-today] {
+  background: var(--fill-1);
+}
+.fg-avail-grid tbody th {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding-left: 16px;
+  font-weight: 400;
+  text-align: left;
+}
+.fg-avail-grid tbody th .fg-faint {
+  font-size: 12px;
+}
+.fg-avail-grid td {
+  height: 44px;
+}
+.fg-avail-grid :is(td, th)[data-weekend],
+.fg-avail-grid td[data-holiday] {
+  background-color: var(--fill-1);
+  background-image: conic-gradient(
+    var(--line) 25%,
+    transparent 0 50%,
+    var(--line) 0 75%,
+    transparent 0
+  );
+  background-size: 2px 2px;
+}
+/* The bar of a day: flush with its neighbours inside a run, rounded at its ends. */
+.fg-avail-grid td > i {
+  display: block;
+  height: 12px;
+  margin: 0 -1px;
+}
+.fg-avail-grid td > i[data-from] {
+  margin-left: 4px;
+  border-top-left-radius: 3px;
+  border-bottom-left-radius: 3px;
+}
+.fg-avail-grid td > i[data-to] {
+  margin-right: 4px;
+  border-top-right-radius: 3px;
+  border-bottom-right-radius: 3px;
+}
+/* The kinds: leave in ink, a day off dithered ink, sick in red, at home an outline, away grey. */
+.fg-avail [data-kind="leave"] {
+  background: var(--ink);
+}
+.fg-avail [data-kind="rtt"] {
+  background-color: var(--surface);
+  background-image: conic-gradient(
+    var(--ink) 25%,
+    transparent 0 50%,
+    var(--ink) 0 75%,
+    transparent 0
+  );
+  background-size: 2px 2px;
+}
+.fg-avail [data-kind="sick"] {
+  background: var(--bad);
+}
+/* At home: an outline drawn by each day's part, so that a run of days reads as one bar. */
+.fg-avail [data-kind="remote"] {
+  background: var(--surface);
+  box-shadow:
+    inset 0 1px 0 var(--ink-2),
+    inset 0 -1px 0 var(--ink-2);
+}
+.fg-avail i[data-kind="remote"][data-from] {
+  box-shadow:
+    inset 0 1px 0 var(--ink-2),
+    inset 0 -1px 0 var(--ink-2),
+    inset 1px 0 0 var(--ink-2);
+}
+.fg-avail i[data-kind="remote"][data-to] {
+  box-shadow:
+    inset 0 1px 0 var(--ink-2),
+    inset 0 -1px 0 var(--ink-2),
+    inset -1px 0 0 var(--ink-2);
+}
+.fg-avail i[data-kind="remote"][data-from][data-to],
+.fg-avail-legend i[data-kind="remote"] {
+  box-shadow: inset 0 0 0 1px var(--ink-2);
+}
+.fg-avail [data-kind="away"] {
+  background: var(--ink-3);
+}
+.fg-avail [data-kind="holiday"] {
+  background-color: var(--fill-1);
+  background-image: conic-gradient(
+    var(--line-2) 25%,
+    transparent 0 50%,
+    var(--line-2) 0 75%,
+    transparent 0
+  );
+  background-size: 2px 2px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}

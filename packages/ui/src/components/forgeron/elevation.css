@@ -1,0 +1,115 @@
+/* Elevation: one scale of relief for every piece, in light and dark.
+
+   Things come out of the page, they never sink into it. The only hollow is a key held down.
+
+   field    raised a little: fields, search, input groups, tracks, code. A softer edge than a key.
+   flat     a key at rest that only shows on hover: rows, nav items, ghost buttons.
+   key      a key: buttons, badges, chips, avatars, segments of a group.
+   press    a key held down, the only sunken look: the edge gone, the shade on top.
+   slab     a surface that holds others: cards, panels, toolbars.
+   float    something above the page: menus, popovers, selects, tooltips' frames.
+   overlay  the highest: dialogs, sheets, the command palette.
+
+   Every piece takes one of these through --elev-*; the Trame names (--key, --slab, --pop, --sink,
+   --raise, --key-flat) and the older --shadow-* ones are aliases of the same values. --sink and
+   --elev-well, the sunken look of Trame's fields, now give the raised field. */
+
+:root,
+.t-light {
+  --elev-edge: #bdbdb6;
+  --elev-edge-soft: #d2d2cc;
+  --elev-hi: rgba(255, 255, 255, 0.95);
+  --elev-shade: rgba(21, 21, 21, 0.09);
+  --elev-shade-soft: rgba(21, 21, 21, 0.1);
+  --elev-ambient: rgba(21, 21, 21, 0.06);
+  --elev-rim: #bdbdb6;
+  --elev-drop: rgba(21, 21, 21, 0.26);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --elev-edge: #4a4a47;
+    --elev-edge-soft: #393937;
+    --elev-hi: rgba(255, 255, 255, 0.1);
+    --elev-shade: rgba(0, 0, 0, 0.6);
+    --elev-shade-soft: rgba(0, 0, 0, 0.55);
+    --elev-ambient: rgba(0, 0, 0, 0.6);
+    --elev-rim: #343432;
+    --elev-drop: rgba(0, 0, 0, 0.8);
+  }
+}
+:root[data-theme="dark"],
+.t-dark {
+  --elev-edge: #4a4a47;
+  --elev-edge-soft: #393937;
+  --elev-hi: rgba(255, 255, 255, 0.1);
+  --elev-shade: rgba(0, 0, 0, 0.6);
+  --elev-shade-soft: rgba(0, 0, 0, 0.55);
+  --elev-ambient: rgba(0, 0, 0, 0.6);
+  --elev-rim: #343432;
+  --elev-drop: rgba(0, 0, 0, 0.8);
+}
+
+:root:root,
+.t-light,
+.t-dark {
+  --elev-field: 0 1px 0 var(--elev-edge-soft), inset 0 1px 0 var(--elev-hi);
+  --elev-field-focus:
+    0 1px 0 var(--elev-edge-soft), inset 0 1px 0 var(--elev-hi), 0 0 0 3px var(--ring);
+  --elev-well: var(--elev-field);
+  --elev-well-focus: var(--elev-field-focus);
+  --elev-flat:
+    inset 0 0 0 1px var(--line-2), inset 0 2px 0 0 var(--elev-hi), 0 1px 0 var(--elev-edge);
+  --elev-key: 0 1px 0 var(--elev-edge), inset 0 1px 0 var(--elev-hi);
+  --elev-press: inset 0 1px 0 var(--elev-shade), inset 0 2px 4px -1px var(--elev-shade-soft);
+  --elev-key-ink: 0 1px 0 var(--ink-edge), inset 0 1px 0 var(--hi-ink);
+  --elev-slab:
+    0 1px 0 var(--elev-edge), 0 3px 6px -3px var(--elev-ambient), inset 0 1px 0 var(--elev-hi);
+  --elev-slab-ink: 0 1px 0 1px var(--ink-edge), inset 0 1px 0 var(--hi-ink);
+  --elev-float:
+    0 0 0 1px var(--elev-rim), 0 1px 0 1px var(--elev-edge), 0 16px 28px -16px var(--elev-drop),
+    inset 0 1px 0 var(--elev-hi);
+  /* Behind an overlay: Trame's dithered veil, the page still readable through it. */
+  --elev-scrim: conic-gradient(
+      var(--scrim) 25%,
+      transparent 0 50%,
+      var(--scrim) 0 75%,
+      transparent 0
+    )
+    0 0 / 2px 2px;
+  --elev-overlay:
+    0 0 0 1px var(--elev-rim), 0 1px 0 1px var(--elev-edge), 0 28px 56px -24px var(--elev-drop),
+    inset 0 1px 0 var(--elev-hi);
+
+  /* Trame's names. */
+  --edge: var(--elev-edge);
+  --hi: var(--elev-hi);
+  --sink: var(--elev-field);
+  --raise: var(--elev-key);
+  --key: var(--elev-key);
+  --key-flat: var(--elev-flat);
+  --key-ink: var(--elev-key-ink);
+  --slab: var(--elev-slab);
+  --slab-ink: var(--elev-slab-ink);
+  --pop: var(--elev-float);
+
+  /* The older token names. */
+  --shadow-sink: var(--elev-field);
+  --shadow-key: var(--elev-key);
+  --shadow-btn: var(--elev-key);
+  --shadow-key-flat: var(--elev-flat);
+  --shadow-key-ink: var(--elev-key-ink);
+  --shadow-btn-ink: var(--elev-key-ink);
+  --shadow-slab: var(--elev-slab);
+  --shadow-pop: var(--elev-float);
+}
+
+/* Nested radii: an inner corner follows the outer one, inner = outer - gap, never under --r-min.
+   A container that holds rounded pieces gets .fg-nest (or declares --r-in itself) with --nest-r,
+   its own radius, and --nest-pad, the space between its edge and theirs (border included); every
+   piece inside takes border-radius: var(--r-in). --r-in is computed on the container and inherited. */
+:root {
+  --r-min: 2px;
+}
+.fg-nest {
+  --r-in: max(var(--r-min), calc(var(--nest-r, var(--r3)) - var(--nest-pad, 4px)));
+}

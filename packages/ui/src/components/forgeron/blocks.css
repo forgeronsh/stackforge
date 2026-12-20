@@ -1,0 +1,37 @@
+/* The blocks of Trame (apps/trame-gallery, "Blocks"): the layout of each assembly, ported from
+   packages/trame/src/kit.css. The pieces inside a block are the primitives of @forgeron/ui. */
+@import "./blocks/common.css";
+@import "./blocks/shell.css";
+@import "./blocks/table.css";
+@import "./blocks/kanban.css";
+@import "./blocks/ticket.css";
+@import "./blocks/settings.css";
+@import "./blocks/members.css";
+@import "./blocks/plans.css";
+@import "./blocks/generation.css";
+@import "./blocks/inbox.css";
+@import "./blocks/auth.css";
+@import "./blocks/dashboard.css";
+@import "./blocks/automation.css";
+@import "./blocks/popovers.css";
+@import "./blocks/document.css";
+@import "./blocks/record.css";
+@import "./blocks/roadmap.css";
+@import "./blocks/assistant.css";
+@import "./blocks/onboarding.css";
+@import "./blocks/import.css";
+@import "./blocks/voices.css";
+@import "./blocks/integrations.css";
+@import "./blocks/notifications.css";
+@import "./blocks/states.css";
+@import "./blocks/dialogs.css";
+@import "./blocks/approval.css";
+@import "./blocks/logs.css";
+@import "./blocks/build.css";
+@import "./blocks/support.css";
+@import "./blocks/availability.css";
+@import "./blocks/consent.css";
+@import "./blocks/stats.css";
+@import "./blocks/charts.css";
+@import "./blocks/files.css";
+@import "./blocks/workspace.css";

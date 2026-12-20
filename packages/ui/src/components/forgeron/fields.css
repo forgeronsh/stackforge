@@ -1,0 +1,1073 @@
+/* Field primitives: Combobox, TagInput, Slider, Rating, Scale, TimePicker, DateRangePicker,
+   NumberInput, MoneyInput, ColorPicker, OtpInput, FileInput, Popover, Collapsible, Accordion,
+   SplitPane, Toolbar, Banner. Sharp corners, tokens only, no fades, no blur. */
+
+/* Combobox, multi-select and TagInput: Trame's .input .tokens. The frame is a well (trame-fields.css);
+   chosen values are small keys resting in it. Nested radii: the frame holding chips takes --r3, its
+   chips sit 5px inside (1px border + 4px padding), so they take --r3 - 5px = 3px (--r1). */
+.fg-combo {
+  display: flex;
+  box-sizing: border-box;
+  align-items: center;
+  min-width: 220px;
+  min-height: 30px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--surface);
+  box-shadow: var(--field-raise);
+  color: var(--ink);
+  font: 400 13px/1.45 var(--ui);
+  transition:
+    border-color var(--t1),
+    box-shadow var(--t1),
+    background-color var(--t1);
+}
+.fg-combo:has(.fg-combo-chips) {
+  --combo-r: var(--r3);
+  border-radius: var(--combo-r);
+}
+.fg-combo:hover {
+  border-color: var(--ink-3);
+}
+.fg-combo:focus-within {
+  border-color: var(--ink);
+  background: var(--surface);
+  box-shadow: var(--field-focus);
+  outline: 0;
+}
+.fg-combo:has([aria-invalid="true"]) {
+  border-color: var(--bad);
+  box-shadow: var(--field-error);
+}
+.fg-combo-disabled {
+  border-color: var(--line);
+  background: var(--fill-1);
+  box-shadow: none;
+  color: var(--ink-3);
+}
+.fg-combo-chips {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 4px 5px;
+  list-style: none;
+}
+.fg-combo-input {
+  flex: 1;
+  min-width: 80px;
+  height: 20px;
+  padding: 0 9px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+.fg-combo-chips .fg-combo-input {
+  padding: 0 4px;
+}
+.fg-combo > .fg-combo-input {
+  height: 28px;
+}
+.fg-combo .fg-combo-input:focus-visible {
+  outline: none;
+}
+.fg-combo-input::placeholder {
+  color: var(--ink-3);
+}
+/* a chosen value: Trame's .tag, raised into a key */
+.fg-combo-chip {
+  display: inline-flex;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 3px 0 6px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-in, var(--r1));
+  background: var(--surface);
+  box-shadow: var(--key);
+  color: var(--ink-2);
+  font: 500 12px/1 var(--ui);
+  white-space: nowrap;
+  animation: var(--motion-enter);
+}
+.fg-combo-chip[data-highlighted] {
+  border-color: var(--ink-3);
+  color: var(--ink);
+}
+.fg-combo-chip-bad {
+  border-color: color-mix(in srgb, var(--bad) 45%, var(--line-2));
+  background: var(--bad-wash);
+  color: var(--bad);
+}
+.fg-combo-chip-x,
+.fg-combo-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+}
+.fg-combo-btn {
+  width: 24px;
+  height: 24px;
+  margin-right: 2px;
+  border: 1px solid transparent;
+  /* 3px inside the field (2px of margin, 1px of border): concentric with its corner */
+  border-radius: max(var(--r-min), calc(var(--combo-r, var(--r2)) - 3px));
+  color: var(--ink-3);
+  opacity: 1;
+  transition:
+    background-color var(--t1),
+    box-shadow var(--t1),
+    border-color var(--t1);
+}
+.fg-combo-chip-x:hover {
+  opacity: 1;
+}
+.fg-combo-btn:hover {
+  border-color: var(--line-2);
+  background: var(--surface);
+  box-shadow: var(--key);
+  color: var(--ink);
+}
+.fg-combo-chip-x:focus-visible,
+.fg-combo-btn:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fg-combo-chip {
+    animation: none;
+  }
+}
+.fg-tagin-item {
+  display: contents;
+}
+.fg-combo-popup {
+  width: var(--anchor-width);
+  min-width: 200px;
+  max-width: var(--available-width, 320px);
+}
+.fg-combo-empty:not(:empty),
+.fg-combo-status:not(:empty) {
+  padding: 8px 12px;
+  color: var(--ink-3);
+  font: 400 12px/16px var(--ui);
+}
+.fg-combo-create {
+  color: var(--ink);
+}
+
+/* Slider */
+.fg-slider {
+  min-width: 200px;
+  color: var(--ink);
+}
+.fg-slider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+.fg-slider-value {
+  color: var(--ink-2);
+  font: 400 12px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+/* Trame's range: a 4px dithered track, the travelled part in ink, a 10x16 thumb on a key edge. */
+.fg-slider-control {
+  display: flex;
+  align-items: center;
+  height: 16px;
+  touch-action: none;
+  cursor: pointer;
+}
+.fg-slider-track {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 1px;
+  background-color: var(--fill-2);
+  background-image: conic-gradient(
+    var(--line-2) 25%,
+    transparent 0 50%,
+    var(--line-2) 0 75%,
+    transparent 0
+  );
+  background-size: 2px 2px;
+}
+.fg-slider-fill {
+  border-radius: 1px;
+  background: var(--ink);
+}
+.fg-slider-thumb {
+  box-sizing: border-box;
+  width: 10px;
+  height: 16px;
+  border: 1.5px solid var(--ink);
+  border-radius: 2px;
+  background: var(--surface);
+  box-shadow: 0 1px 0 var(--edge-ink);
+}
+.fg-slider-thumb:has(input:focus-visible) {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: var(--focus-offset);
+}
+.fg-slider-marks {
+  position: relative;
+  height: 20px;
+  margin-top: 2px;
+}
+.fg-slider-mark {
+  position: absolute;
+  top: 0;
+  width: 0;
+}
+.fg-slider-mark::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 6px;
+  background: var(--ink-dim);
+}
+.fg-slider-mark-label {
+  position: absolute;
+  top: 9px;
+  left: 0;
+  color: var(--ink-3);
+  font: 400 11.5px/1 var(--ui);
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.fg-slider-disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+/* Rating */
+.fg-rating {
+  display: inline-flex;
+  gap: 2px;
+}
+.fg-rating:not(.fg-rating-read) {
+  cursor: pointer;
+}
+.fg-rating:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: var(--focus-offset);
+}
+.fg-rating-disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.fg-rating-cell {
+  display: inline-flex;
+}
+.fg-star {
+  display: block;
+  flex: none;
+}
+.fg-star-off {
+  fill: var(--ink-dim);
+  opacity: 0.35;
+}
+.fg-star-on {
+  fill: var(--accent);
+}
+
+/* Scale and NPS */
+.fg-scale {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 280px;
+}
+.fg-scale-row {
+  display: grid;
+  gap: 2px;
+}
+.fg-scale-cell {
+  height: 32px;
+  padding: 0;
+  border: var(--border-width) solid var(--line-strong);
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--ink-muted);
+  font: 400 13px/1 var(--font-mono);
+  cursor: pointer;
+}
+.fg-scale-cell:hover:not(:disabled) {
+  border-color: var(--ink-muted);
+  color: var(--ink);
+}
+.fg-scale-cell:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: -2px;
+}
+.fg-scale-cell:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.fg-scale-on,
+.fg-scale-on:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--bg);
+}
+.fg-scale-bad,
+.fg-scale-bad:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--accent-ink);
+}
+.fg-scale-mid,
+.fg-scale-mid:hover:not(:disabled) {
+  border-color: var(--warning);
+  background: var(--warning);
+  color: var(--accent-ink);
+}
+.fg-scale-good,
+.fg-scale-good:hover:not(:disabled) {
+  border-color: var(--success);
+  background: var(--success);
+  color: var(--accent-ink);
+}
+.fg-scale-ends {
+  display: flex;
+  justify-content: space-between;
+  color: var(--ink-muted);
+  font: 400 12px/1 var(--font-sans);
+}
+
+/* TimePicker */
+.fg-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 0 0 var(--space-3);
+  border: var(--border-width) solid var(--line-strong);
+  border-radius: var(--radius-2);
+  background: var(--bg-sunk);
+  color: var(--ink);
+  font: 400 14px/20px var(--font-mono);
+}
+.fg-time:hover {
+  border-color: var(--ink-muted);
+}
+.fg-time:focus-within {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: var(--focus-offset);
+}
+.fg-time-seg {
+  min-width: 22px;
+  padding: 2px 3px;
+  text-align: center;
+  outline: none;
+}
+.fg-time-seg:focus {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.fg-time-colon {
+  color: var(--ink-muted);
+}
+.fg-time-period {
+  margin-left: 4px;
+  height: 22px;
+  padding: 0 6px;
+  border: var(--border-width) solid var(--line-strong);
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--ink);
+  font: 400 11px/1 var(--font-mono);
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+.fg-time-period:focus-visible,
+.fg-time-open:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: -2px;
+}
+.fg-time-open {
+  display: inline-grid;
+  place-items: center;
+  align-self: stretch;
+  width: 30px;
+  margin-left: var(--space-2);
+  border: 0;
+  border-left: var(--border-width) solid var(--line);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.fg-time-open:hover {
+  color: var(--ink);
+  background: var(--bg-raised);
+}
+.fg-time-pop,
+.fg-pop.fg-popover.fg-time-pop {
+  width: auto;
+  min-width: 140px;
+  max-width: 200px;
+  padding: 0;
+}
+.fg-time-pop .fg-pop-row[data-selected] {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+/* DateRangePicker: the quick picks, a month with a band, the state. */
+.fg-range-pop,
+.fg-pop.fg-popover.fg-datepop.fg-range-pop {
+  width: 262px;
+}
+.fg-range-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: var(--border-width) solid var(--line);
+}
+.fg-range-preset {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border: var(--border-width) solid var(--line-strong);
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--ink);
+  font: 400 12px/1 var(--font-sans);
+  cursor: pointer;
+}
+.fg-range-preset:hover {
+  border-color: var(--ink-muted);
+}
+.fg-range-preset:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: 1px;
+}
+.fg-range-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-top: var(--border-width) solid var(--line);
+}
+.fg-range-state {
+  color: var(--ink-muted);
+  font: 400 11px/14px var(--font-mono);
+  letter-spacing: 0.04em;
+}
+.fg-cal-in,
+.fg-cal-in.fg-cal-out {
+  border-color: var(--line-strong);
+  background: var(--bg-raised);
+  color: var(--ink);
+  opacity: 1;
+}
+.fg-range-trigger {
+  min-width: 200px;
+}
+
+/* NumberInput, MoneyInput */
+.fg-num {
+  display: inline-flex;
+  align-items: stretch;
+  box-sizing: border-box;
+  height: 30px;
+  min-width: 140px;
+  border: var(--border-width) solid var(--line-strong);
+  border-radius: var(--radius-2);
+  background: var(--bg-sunk);
+  color: var(--ink);
+}
+.fg-num:hover {
+  border-color: var(--ink-muted);
+}
+.fg-num:focus-within {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: var(--focus-offset);
+}
+.fg-num-invalid {
+  border-color: var(--danger);
+}
+.fg-num-input {
+  flex: 1;
+  width: 0;
+  min-width: 56px;
+  padding: 0 var(--space-2);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: 400 13px/20px var(--font-mono);
+  text-align: right;
+  outline: none;
+}
+.fg-num-bare .fg-num-input {
+  padding: 0 var(--space-3);
+}
+.fg-num:not(:has(.fg-num-btn)) .fg-num-input {
+  padding: 0 var(--space-3);
+}
+.fg-num-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.fg-num-btn:first-child {
+  border-right: var(--border-width) solid var(--line);
+}
+.fg-num-btn:last-child {
+  border-left: var(--border-width) solid var(--line);
+}
+.fg-num-btn:hover:not(:disabled) {
+  color: var(--accent);
+  background: var(--bg-raised);
+}
+.fg-num-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.35;
+}
+.fg-num-affix {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-3);
+  color: var(--ink-muted);
+  font: 400 13px/1 var(--font-mono);
+}
+.fg-num-affix:first-child,
+.fg-num-btn + .fg-num-affix {
+  padding-right: 0;
+}
+.fg-num-input + .fg-num-affix {
+  padding-left: 0;
+}
+
+/* ColorPicker */
+.fg-color-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+}
+.fg-color-pop {
+  min-width: 0;
+  width: max-content;
+}
+.fg-pop.fg-color-pop {
+  min-width: 0;
+  padding: 0;
+}
+.fg-color-grid {
+  display: grid;
+  gap: 4px;
+}
+.fg-color-cell {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: var(--border-width) solid var(--line-strong);
+  border-radius: var(--radius-2);
+  cursor: pointer;
+}
+.fg-color-cell:hover {
+  border-color: var(--ink);
+}
+.fg-color-cell:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: 1px;
+}
+.fg-color-on {
+  border-color: var(--bg);
+  outline: 2px solid var(--ink);
+  outline-offset: 0;
+}
+.fg-color-hex {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.fg-color-trigger {
+  min-width: 160px;
+}
+.fg-color-trigger .fg-swatch-mark {
+  width: 12px;
+  height: 12px;
+  border: var(--border-width) solid var(--line-strong);
+  border-radius: var(--radius-1);
+}
+.fg-color-inline {
+  display: inline-block;
+  border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-3);
+}
+
+/* OtpInput: Trame's otp. Small sunken cells in mono, a short line between the groups. */
+.fg-otp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fg-otp-cell {
+  width: 32px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--surface);
+  box-shadow: var(--sink);
+  color: var(--ink);
+  font: 500 16px var(--mono);
+  text-align: center;
+  outline: 0;
+  transition:
+    border-color var(--t1),
+    box-shadow var(--t1);
+}
+.fg-otp-cell:focus {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.fg-otp-cell[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+.fg-otp-cell:disabled {
+  cursor: not-allowed;
+  background: var(--fill-1);
+  color: var(--ink-3);
+}
+.fg-otp-gap {
+  margin-left: 6px;
+}
+.fg-otp-group {
+  display: inline-flex;
+  gap: 6px;
+}
+.fg-otp-sep {
+  display: inline-flex;
+  align-items: center;
+}
+.fg-otp-dash {
+  width: 8px;
+  height: 1px;
+  background: var(--line-2);
+}
+
+/* FileInput */
+.fg-file {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 280px;
+}
+.fg-file-drop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: var(--border-width) dashed var(--line-strong);
+  border-radius: var(--radius-3);
+  background: var(--bg);
+  color: var(--ink-muted);
+  font: 400 13px/18px var(--font-sans);
+}
+.fg-file-drop:focus-within,
+.fg-file-over {
+  border-color: var(--accent);
+  border-style: solid;
+  background: var(--bg-raised);
+}
+.fg-file-limits {
+  flex-basis: 100%;
+  color: var(--ink-dim);
+  font: 400 11px/14px var(--font-mono);
+  letter-spacing: 0.04em;
+}
+.fg-file-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-3);
+}
+.fg-file-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  color: var(--ink);
+  font: 400 13px/18px var(--font-sans);
+}
+.fg-file-row + .fg-file-row {
+  border-top: var(--border-width) solid var(--line);
+}
+.fg-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-file-size {
+  color: var(--ink-dim);
+  font: 400 11.5px/1 var(--font-mono);
+}
+
+/* Popover */
+.fg-popover {
+  width: max-content;
+  min-width: 200px;
+  max-width: 360px;
+  padding: var(--space-3);
+}
+.fg-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+.fg-popover-title {
+  margin: 0;
+  font: 500 12px/16px var(--font-sans);
+}
+.fg-popover:has(.fg-popover-arrow) {
+  position: relative;
+  overflow: visible;
+}
+.fg-popover-arrow {
+  position: absolute;
+  display: block;
+  width: 10px;
+  height: 10px;
+}
+.fg-popover-arrow::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--surface);
+  border: var(--border-width) solid var(--elev-edge-soft);
+  transform: rotate(45deg);
+}
+.fg-popover-arrow[data-side="top"] {
+  bottom: -5px;
+}
+.fg-popover-arrow[data-side="bottom"] {
+  top: -5px;
+}
+.fg-popover-arrow[data-side="left"] {
+  right: -5px;
+}
+.fg-popover-arrow[data-side="right"] {
+  left: -5px;
+}
+.fg-popover-desc {
+  margin: 0 0 var(--space-3);
+  color: var(--ink-muted);
+}
+.fg-popover-x {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin: -4px -6px -4px 0;
+  padding: 0;
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.fg-popover-x:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+.fg-popover-x:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: -2px;
+}
+
+/* Collapsible and Accordion: Trame's accordion. A slab, rows split by a line, a chevron that turns,
+   the panel opening on its height without a jump. */
+.fg-fold {
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--slab);
+  color: var(--ink);
+}
+.fg-fold-plain {
+  border-width: 0 0 1px;
+  border-color: var(--line);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.fg-accordion {
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--slab);
+}
+.fg-accordion .fg-fold {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.fg-accordion .fg-fold + .fg-fold {
+  border-top: 1px solid var(--line);
+}
+.fg-fold-header {
+  margin: 0;
+  font: inherit;
+}
+.fg-fold-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 11px 14px;
+  border: 0;
+  border-radius: var(--r3);
+  background: none;
+  color: var(--ink);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--t1),
+    color var(--t1);
+}
+.fg-fold-trigger:hover:not(:disabled) {
+  background: var(--fill-1);
+}
+.fg-fold-trigger:disabled,
+.fg-fold-trigger[data-disabled] {
+  cursor: not-allowed;
+  color: var(--ink-3);
+}
+.fg-fold-caret {
+  color: var(--ink-3);
+  transform: rotate(-90deg);
+  transition: transform var(--t2) var(--ease);
+}
+.fg-fold-trigger[data-panel-open] .fg-fold-caret {
+  transform: rotate(0);
+}
+.fg-fold-title {
+  flex: 1;
+  min-width: 0;
+}
+.fg-fold-hint {
+  color: var(--ink-3);
+  font: 400 11.5px/1 var(--mono);
+}
+.fg-fold-panel {
+  overflow: hidden;
+  height: var(--collapsible-panel-height, auto);
+}
+.fg-fold-panel[data-starting-style],
+.fg-fold-panel[data-ending-style] {
+  height: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fg-fold-panel {
+    transition: height var(--t3) var(--ease);
+  }
+}
+.fg-fold-body {
+  padding: 0 14px 13px 36px;
+  color: var(--ink-2);
+}
+
+/* SplitPane */
+.fg-split {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-3);
+}
+.fg-split-row {
+  flex-direction: row;
+}
+.fg-split-col {
+  flex-direction: column;
+}
+/* The panes take their size from the Resizable group, inline (flex). */
+.fg-split-first,
+.fg-split-second {
+  overflow: auto;
+  min-width: 0;
+  min-height: 0;
+}
+.fg-split-bar {
+  position: relative;
+  flex: none;
+  background: var(--line);
+  touch-action: none;
+}
+.fg-split-row > .fg-split-bar {
+  width: 8px;
+  cursor: col-resize;
+}
+.fg-split-col > .fg-split-bar {
+  height: 8px;
+  cursor: row-resize;
+}
+/* A hatched grip in the middle of the divider: three dots of the lab language. */
+.fg-split-bar::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 2px;
+  height: 2px;
+  background: var(--ink-dim);
+  box-shadow:
+    0 -6px 0 var(--ink-dim),
+    0 6px 0 var(--ink-dim);
+  transform: translate(-50%, -50%);
+}
+.fg-split-col > .fg-split-bar::after {
+  box-shadow:
+    -6px 0 0 var(--ink-dim),
+    6px 0 0 var(--ink-dim);
+}
+.fg-split-bar:hover,
+.fg-split-bar:active {
+  background: var(--line-strong);
+}
+.fg-split-bar:focus-visible {
+  background: var(--accent);
+  outline: none;
+}
+.fg-split-bar:focus-visible::after {
+  background: var(--accent-ink);
+  box-shadow:
+    0 -6px 0 var(--accent-ink),
+    0 6px 0 var(--accent-ink);
+}
+
+/* Toolbar */
+.fg-toolbar {
+  --nest-r: var(--r3);
+  --nest-pad: 4px;
+  --r-in: max(var(--r-min), calc(var(--nest-r) - var(--nest-pad)));
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-slab);
+}
+.fg-toolbar-v {
+  flex-direction: column;
+  align-items: stretch;
+}
+.fg-tool-group {
+  display: inline-flex;
+  gap: 0;
+}
+/* Trame's toolbar buttons: flat at rest, a flat key on hover, pushed in when held, ink when on. */
+.fg-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-in);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12px;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color var(--t1),
+    color var(--t1),
+    box-shadow var(--t1),
+    transform var(--t1);
+}
+.fg-tool-icon {
+  width: 26px;
+  padding: 0;
+}
+.fg-tool:hover:not([data-disabled], .fg-tool-on) {
+  background: var(--surface);
+  box-shadow: var(--elev-flat);
+  color: var(--ink);
+}
+.fg-tool:active:not([data-disabled], .fg-tool-on) {
+  background: var(--fill-1);
+  box-shadow: var(--elev-press);
+  transform: translateY(1px);
+}
+.fg-tool:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.fg-tool[data-disabled] {
+  cursor: not-allowed;
+  color: var(--ink-3);
+}
+.fg-tool-on {
+  border-color: var(--ink-rim);
+  background: var(--ink-face);
+  box-shadow: var(--elev-key-ink);
+  color: var(--inv);
+}
+.fg-tool-kbd {
+  color: var(--ink-dim);
+}
+.fg-tool-sep {
+  align-self: center;
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: var(--line);
+}
+.fg-toolbar-v .fg-tool-sep {
+  width: auto;
+  height: 1px;
+  margin: 4px 3px;
+}

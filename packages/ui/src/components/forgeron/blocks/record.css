@@ -1,0 +1,73 @@
+/* Company record (Trame's b-fiche): an identity header, tabs that change the content, highlights
+   in cards and a details panel. From kit.css (.rec-g, .rec-main, .hl, .panel). */
+
+.fg-rec-g {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 264px;
+  min-height: 500px;
+}
+.fg-rec-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 20px 24px 24px;
+}
+.fg-rec-id {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.fg-rec-id > .fg-b-row {
+  margin-left: auto;
+  gap: 6px;
+}
+.fg-hl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.fg-hl > .fg-slab {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+}
+.fg-hl-l {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.fg-hl-v {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.fg-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: var(--motion-enter);
+}
+@media (prefers-reduced-motion: reduce) {
+  .fg-panel {
+    animation: none;
+  }
+}
+.fg-note {
+  padding: 12px 14px;
+}
+.fg-note p {
+  margin: 4px 0 0;
+}
+@media (max-width: 900px) {
+  .fg-hl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -1,0 +1,161 @@
+/* InputGroup, ported from Trame's .input-wrap and .addon (packages/trame/src/kit.css) with Trame's
+   variables: the frame is Trame's .input (a well, focus in ink with a washed ring), the control inside
+   is bare. An icon sits 9px from the left edge, a shortcut or a unit 6px from the right; a text addon
+   at the start is Trame's .addon: a grey segment ruled off the value. */
+.fg-input-group {
+  display: flex;
+  position: relative;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 6px 0 9px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--surface);
+  box-shadow: var(--field-raise);
+  color: var(--ink-3);
+  font: 400 13px/1.45 var(--ui);
+  transition:
+    border-color var(--t1),
+    box-shadow var(--t1),
+    background-color var(--t1);
+}
+.fg-input-group:hover {
+  border-color: var(--ink-3);
+}
+.fg-input-group:focus-within {
+  border-color: var(--ink);
+  background: var(--surface);
+  box-shadow: var(--field-focus);
+  outline: 0;
+}
+.fg-input-group:has([aria-invalid="true"]) {
+  border-color: var(--bad);
+  box-shadow: var(--field-error);
+}
+.fg-input-group:has(:disabled) {
+  border-color: var(--line);
+  background: var(--fill-1);
+  box-shadow: none;
+  color: var(--ink-3);
+}
+/* a frame whose addons sit above or below the control (a composer) */
+.fg-input-group:has(> [data-align="block-start"], > [data-align="block-end"]) {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  height: auto;
+  padding: 0;
+}
+.fg-input-group-control {
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  min-height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  outline: none;
+}
+.fg-input-group-control::placeholder {
+  color: var(--ink-3);
+}
+.fg-input-group-control::-webkit-search-cancel-button {
+  display: none;
+}
+.fg-input-group-control:disabled {
+  color: var(--ink-3);
+}
+.fg-input-group-textarea {
+  min-height: 72px;
+  padding: 7px 9px;
+  resize: vertical;
+  line-height: 1.45;
+}
+.fg-input-group-addon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-3);
+  cursor: text;
+}
+.fg-input-group-addon[data-align="inline-start"] {
+  order: -1;
+}
+.fg-input-group-addon[data-align="inline-end"] {
+  order: 3;
+}
+/* .addon>span: the prefix is a segment of its own, flush with the frame's left edge */
+.fg-input-group-addon[data-align="inline-start"]:has(> .fg-input-group-text:only-child) {
+  align-self: stretch;
+  margin: -1px 2px -1px -10px;
+  padding: 0 9px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2) 0 0 var(--r2);
+  background: var(--fill-1);
+  box-shadow: inset 0 1px 0 var(--hi);
+  color: var(--ink-2);
+}
+.fg-input-group-addon[data-align="inline-start"]:has(> .fg-input-group-text:only-child)
+  .fg-input-group-text {
+  color: inherit;
+  font: inherit;
+}
+.fg-input-group-addon[data-align="block-start"],
+.fg-input-group-addon[data-align="block-end"] {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 9px;
+}
+.fg-input-group-addon[data-align="block-start"] {
+  order: -1;
+  justify-content: flex-start;
+  border-bottom: 1px solid var(--line);
+}
+.fg-input-group-addon[data-align="block-end"] {
+  order: 3;
+  border-top: 1px solid var(--line);
+}
+.fg-input-group-addon button {
+  cursor: pointer;
+}
+/* .suffix: a unit or a hint after the value */
+.fg-input-group-text {
+  color: var(--ink-3);
+  font: 400 12px/1 var(--ui);
+  white-space: nowrap;
+}
+.fg-btn.fg-input-group-btn {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.fg-btn.fg-input-group-btn[data-size="sm"] {
+  height: 24px;
+}
+.fg-btn.fg-input-group-btn[data-size="icon-xs"] {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+}
+.fg-btn.fg-input-group-btn[data-size="icon-sm"] {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+/* a pixel glyph keeps Trame's 1px of air around it (.pxi): the text starts 30px from the edge */
+.fg-input-group-addon > [data-slot="icon"] {
+  box-sizing: content-box;
+  padding: 1px;
+}
+/* the bare control never draws its own ring: the frame does (a page-wide :focus-visible loses here) */
+.fg-input-group .fg-input-group-control:focus-visible {
+  outline: none;
+}

@@ -1,0 +1,165 @@
+/* Block: automation (Trame, b-automatisation). A flow reads from top to bottom on a squared work
+   plane; the links travelled turn green, the right panel sums up the runs. */
+
+.fg-flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  height: 480px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-slab);
+  overflow: hidden;
+  text-align: left;
+  font: 13px/1.45 var(--ui);
+  color: var(--ink);
+  width: 100%;
+}
+.fg-flow-c {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 22px;
+  overflow: auto;
+  background-color: var(--bg);
+  background-image: conic-gradient(at 1px 1px, transparent 270deg, var(--dot) 0);
+  background-size: 12px 12px;
+}
+.fg-node {
+  width: 250px;
+  flex: none;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-slab);
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  cursor: pointer;
+  transition:
+    border-color var(--t2),
+    box-shadow var(--t2);
+}
+.fg-node.fg-on {
+  border-color: var(--ink);
+  box-shadow:
+    0 0 0 1px var(--ink),
+    0 2px 0 1px var(--edge-ink);
+}
+.fg-node-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+}
+.fg-node-h > b {
+  font-weight: 500;
+}
+.fg-node-h > :last-child {
+  margin-left: auto;
+}
+.fg-node-p {
+  display: block;
+  padding: 7px 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.fg-node-ic {
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r1);
+  background: var(--surface);
+  box-shadow: var(--elev-key);
+}
+.fg-wire {
+  position: relative;
+  width: 1px;
+  height: 26px;
+  flex: none;
+  background: linear-gradient(var(--ink-3) 50%, transparent 0) 0 0 / 1px 4px;
+  transition: background-color var(--t2);
+}
+.fg-wire::before,
+.fg-wire::after {
+  content: "";
+  position: absolute;
+  left: -2px;
+  width: 5px;
+  height: 5px;
+  background: var(--surface);
+  border: 1px solid var(--ink-3);
+}
+.fg-wire::before {
+  top: -3px;
+}
+.fg-wire::after {
+  bottom: -3px;
+}
+.fg-wire.fg-ok {
+  background: linear-gradient(var(--ok) 50%, transparent 0) 0 0 / 1px 4px;
+}
+.fg-wire.fg-ok::before,
+.fg-wire.fg-ok::after {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+.fg-flow-tools {
+  position: sticky;
+  bottom: 0;
+  margin-top: 18px;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-float);
+}
+.fg-flow-s {
+  border-left: 1px solid var(--line);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: auto;
+}
+.fg-stat4 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  --nest-r: var(--r3);
+}
+.fg-stat4 > div {
+  padding: 8px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--surface);
+  box-shadow: var(--elev-slab);
+}
+.fg-stat4 span {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.fg-stat4 b {
+  display: block;
+  font: 600 18px/1.2 var(--ui);
+  font-variant-numeric: tabular-nums;
+}
+.fg-run {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+}
+.fg-run > :last-child {
+  margin-left: auto;
+  font-size: 12px;
+}
+.fg-run[data-new] {
+  animation: var(--motion-enter);
+}

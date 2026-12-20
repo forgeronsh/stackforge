@@ -1,0 +1,91 @@
+/* Onboarding (Trame's b-parcours): four screens, one decision per screen, going back always
+   possible. From kit.css (.wiz, .wiz-b, .wiz-p, .opts). */
+
+.fg-wiz {
+  max-width: 540px;
+  margin: 0 auto;
+  overflow: hidden;
+}
+.fg-wiz > .fg-stepsbar {
+  margin: 0;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.fg-wiz-b {
+  min-height: 286px;
+  padding: 20px 20px 22px;
+}
+.fg-wiz-p {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  animation: var(--motion-enter);
+}
+.fg-wiz-p > .fg-bempty {
+  height: auto;
+  padding: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fg-wiz-p {
+    animation: none;
+  }
+}
+/* Options as cards: a pixel icon, a bold name, a line of help; the chosen one framed in ink. */
+.fg-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fg-opts label {
+  position: relative;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: center;
+  gap: 0 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-slab);
+  cursor: pointer;
+  transition:
+    border-color var(--t1),
+    box-shadow var(--t1),
+    background-color var(--t1),
+    transform var(--t1) var(--ease);
+}
+.fg-opts label:hover {
+  background: var(--fill-1);
+}
+.fg-opts label:active {
+  transform: translateY(1px);
+}
+.fg-opts input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.fg-opts label > [data-slot="icon"] {
+  grid-row: span 2;
+  justify-self: center;
+  color: var(--ink-2);
+}
+.fg-opts b {
+  font-weight: 500;
+}
+.fg-opts span {
+  grid-column: 2;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+.fg-opts label:has(input:checked) {
+  border-color: var(--ink);
+  box-shadow:
+    0 0 0 1px var(--ink),
+    0 2px 0 1px var(--edge-ink);
+}
+.fg-opts label:has(input:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}

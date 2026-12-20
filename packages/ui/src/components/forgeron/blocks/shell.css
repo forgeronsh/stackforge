@@ -1,0 +1,256 @@
+/* Block: application shell (Trame, b-shell). A navigation rail on the page ground, the content in a
+   raised panel: title bar, view bar, a list grouped by status and the action bar of a selection.
+   Ported from packages/trame/src/kit.css (block: app shell, and the v2 to v7 layers over it). */
+
+.fg-app {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  height: 560px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--bg);
+  box-shadow: var(--elev-slab);
+  overflow: hidden;
+  text-align: left;
+  font: 13px/1.45 var(--ui);
+  color: var(--ink);
+}
+.fg-side {
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  min-height: 0;
+  --nest-r: var(--r3);
+  --nest-pad: 8px;
+}
+.fg-ws {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 4px 0 6px;
+  font-weight: 600;
+}
+.fg-ws-tools {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+}
+.fg-nav-i {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r2);
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--t1),
+    color var(--t1),
+    box-shadow var(--t1),
+    border-color var(--t1);
+}
+.fg-nav-i:hover:not(.fg-on) {
+  background: var(--surface);
+  box-shadow: var(--elev-flat);
+  color: var(--ink);
+}
+.fg-nav-i:active:not(.fg-on) {
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  background: var(--fill-2);
+  transform: translateY(1px);
+}
+.fg-nav-i.fg-on,
+.fg-nav-i[aria-current="page"] {
+  background: var(--surface);
+  border-color: var(--line-2);
+  box-shadow: var(--elev-key);
+  color: var(--ink);
+  font-weight: 500;
+}
+.fg-nav-i > .fg-count {
+  margin-left: auto;
+}
+.fg-nav-l {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 8px 4px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.fg-nav-sub {
+  margin-left: 14px;
+  padding-left: 6px;
+  border-left: 1px dashed var(--line-2);
+}
+.fg-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  margin: 6px 6px 6px 0;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-slab);
+  position: relative;
+  overflow: hidden;
+}
+.fg-tb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.fg-tb-sub {
+  height: 40px;
+  padding-left: 10px;
+}
+.fg-tb-end {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.fg-tb-sub .fg-tb-end {
+  gap: 6px;
+}
+.fg-list {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+}
+.fg-grp-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px 0 14px;
+  background: var(--fill-1);
+  border-bottom: 1px solid var(--line);
+  font-weight: 500;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.fg-grp-h > :last-child {
+  margin-left: auto;
+}
+.fg-irow {
+  display: grid;
+  grid-template-columns: 14px 14px 58px 14px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  padding: 0 12px 0 14px;
+  border-bottom: 1px solid var(--line);
+  transition:
+    background-color var(--t1),
+    color var(--t1);
+  color: inherit;
+  text-decoration: none;
+}
+.fg-irow:hover {
+  background: var(--fill-1);
+}
+.fg-irow.fg-sel {
+  background: var(--sel);
+  box-shadow: inset 2px 0 var(--ink);
+}
+.fg-irow-id {
+  font: 11.5px var(--mono);
+  color: var(--ink-3);
+}
+.fg-irow-t {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-irow-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.fg-irow .fg-check > input + span {
+  box-shadow: none;
+}
+.fg-irow:not(.fg-sel):not(:hover) .fg-check {
+  opacity: 0;
+}
+.fg-selbar {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 4px 4px 12px;
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-float);
+  white-space: nowrap;
+  transition:
+    opacity var(--t2),
+    filter var(--t2) var(--ease);
+}
+.fg-selbar.fg-off {
+  opacity: 0;
+  filter: blur(6px);
+  pointer-events: none;
+}
+.fg-selbar-n {
+  font-weight: 500;
+}
+.fg-vr {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+  margin: 0 4px;
+  flex: none;
+}
+.fg-trial {
+  margin-top: auto;
+  padding: 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-slab);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fg-trial-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 500;
+}
+.fg-trial-p {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.fg-tb .fg-crumbs b {
+  color: var(--ink);
+  font-weight: 500;
+}
+.fg-tb .fg-crumbs a,
+.fg-tb .fg-crumbs li > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

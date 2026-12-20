@@ -1,0 +1,174 @@
+/* Block: sign in and first launch (Trame, b-connexion). One decision per screen: SSO then the email
+   link; the theme choice shows both renderings before confirming. */
+
+.fg-duo {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+  width: 100%;
+  text-align: left;
+  font: 13px/1.45 var(--ui);
+  color: var(--ink);
+}
+.fg-auth {
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 380px;
+  width: 100%;
+  margin: 0 auto;
+}
+.fg-auth > .fg-btn {
+  width: 100%;
+}
+.fg-auth-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+/* The square mark of the product, dithered in ink. */
+.fg-auth-mark {
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--ink);
+  border-radius: var(--r1);
+  background: conic-gradient(var(--ink) 25%, transparent 0 50%, var(--ink) 0 75%, transparent 0) 0
+    0 / 2px 2px;
+  box-shadow: var(--elev-key-ink);
+}
+.fg-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.fg-or::before,
+.fg-or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--line-2) 50%, transparent 0) 0 0 / 4px 1px;
+}
+.fg-choice {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  --nest-r: var(--r3);
+  --nest-pad: 9px;
+  --r-in: max(var(--r-min, 2px), calc(var(--nest-r) - var(--nest-pad)));
+}
+.fg-choice label {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-slab);
+  cursor: pointer;
+  font-weight: 500;
+  text-align: center;
+  transition:
+    border-color var(--t1),
+    box-shadow var(--t1);
+}
+.fg-choice input {
+  position: absolute;
+  opacity: 0;
+}
+.fg-choice label:has(input:checked) {
+  border-color: var(--ink);
+  box-shadow:
+    0 0 0 1px var(--ink),
+    0 2px 0 1px var(--edge-ink);
+}
+.fg-choice label:has(input:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+/* A small rendering of the app in a theme. */
+.fg-mini {
+  height: 84px;
+  border-radius: var(--r-in, var(--r2));
+  border: 1px solid var(--line);
+  background: var(--bg);
+  display: grid;
+  grid-template-columns: 28% 1fr;
+  gap: 5px;
+  padding: 5px;
+  overflow: hidden;
+}
+.fg-mini > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.fg-mini > div:last-child {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 6px;
+}
+.fg-mini i {
+  display: block;
+  height: 4px;
+  border-radius: 1px;
+  background: var(--fill-2);
+}
+.fg-mini i.fg-a {
+  background: var(--ink);
+  width: 40%;
+}
+.fg-auth-steps {
+  display: flex;
+  gap: 4px;
+  justify-content: center;
+}
+.fg-auth-steps i {
+  width: 6px;
+  height: 6px;
+  background: var(--fill-2);
+}
+.fg-auth-steps i.fg-on {
+  background: var(--ink);
+}
+/* A sign-in screen of its own: the card in the middle of the page, its form a column, the error
+   above the form (the server-drawn pages of a runtime use these, with no script). */
+.fg-auth-page {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0;
+  padding: 24px;
+  box-sizing: border-box;
+  background: var(--bg);
+  color: var(--ink);
+  font: 13px/1.45 var(--ui);
+}
+.fg-auth p {
+  margin: 0;
+}
+.fg-auth form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+}
+.fg-auth form > .fg-btn {
+  width: 100%;
+}
+.fg-auth-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.fg-auth-head h1 {
+  margin: 0;
+}

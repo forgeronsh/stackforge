@@ -1,0 +1,56 @@
+/* Voice library (Trame's b-voix): filters as pills, listening in the row, adding without leaving
+   the list. From kit.css (.vlist, .vrow, .av--orb). */
+
+.fg-vlist {
+  min-width: 0;
+}
+.fg-vrow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--line);
+  transition: background-color var(--t1);
+}
+.fg-vrow:hover {
+  background: var(--fill-1);
+}
+.fg-vrow > .fg-grow {
+  display: flex;
+  flex-direction: column;
+}
+.fg-vrow b {
+  font-weight: 500;
+}
+.fg-vrow .fg-muted {
+  font-size: 12.5px;
+}
+.fg-vrow > .fg-wave {
+  flex: none;
+  width: 96px;
+}
+.fg-vrow > .fg-orb {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r2);
+}
+.fg-vrow > .fg-btn {
+  min-width: 86px;
+}
+/* Each hue its own dither, so two voices never look alike. */
+.fg-orb.fg-c-green {
+  background: linear-gradient(90deg, var(--c) 1px, transparent 0) 0 0 / 3px 3px;
+}
+.fg-orb.fg-c-amber {
+  background: linear-gradient(var(--c) 1px, transparent 0) 0 0 / 3px 3px;
+}
+.fg-orb.fg-c-blue {
+  background: conic-gradient(var(--c) 25%, transparent 0) 0 0 / 4px 4px;
+}
+.fg-orb.fg-c-red {
+  background: conic-gradient(var(--c) 25%, transparent 0) 0 0 / 2px 2px;
+}
+.fg-orb.fg-c-gray {
+  background: conic-gradient(var(--c) 25%, transparent 0 50%, var(--c) 0 75%, transparent 0) 0 0 /
+    2px 2px;
+}
