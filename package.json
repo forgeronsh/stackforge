@@ -23,6 +23,7 @@
     "deps:selftest": "bun scripts/deps-selftest.ts",
     "layers": "bun scripts/rust-layers.ts",
     "contracts:rust": "bun scripts/contracts-rust.ts",
+    "catalog-versions": "bun scripts/catalog-versions.ts",
     "sign-in-css": "bun scripts/sign-in-css.ts",
     "codemode-runner": "bun scripts/codemode-runner.ts"
   },
