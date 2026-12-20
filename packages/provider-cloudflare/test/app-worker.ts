@@ -8,12 +8,13 @@ import type { RecordingHeader } from "@stackforge/contracts/host-api";
 import type { CronJob } from "@stackforge/host-core";
 
 import { loadedCode } from "../src/code.ts";
-import { dispatch } from "../src/dispatch.ts";
+import { bridgeDispatch, dispatch } from "../src/dispatch.ts";
 import { frontDoor } from "../src/door.ts";
 import {
   AppHostObject as BaseAppHost,
   configFromHeader,
   type AppCode,
+  type BridgeTarget,
   type CapabilityProps,
   type HostBindings,
 } from "../src/hosts.ts";
@@ -258,6 +259,16 @@ const deploysOf = (env: Env) => {
 export class AppHostObject extends BaseAppHost {
   protected override appCode(): AppCode {
     return codeOf(this.env as Env);
+  }
+
+  // Every app runs the bundled test app, whatever its digest: a bridge reaches it too.
+  protected override runIn(target: BridgeTarget, request: Request): Promise<Response> {
+    const exports = (
+      this.ctx as unknown as {
+        exports: { HostCapability(o: { props: CapabilityProps }): unknown };
+      }
+    ).exports;
+    return bridgeDispatch(target, request, this.env as Env, exports, codeOf(this.env as Env));
   }
 }
 

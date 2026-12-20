@@ -17,10 +17,12 @@ import { DeployObject, r2BlobStore, type DeployOrgHost } from "./deploys.ts";
 import { storeAssets } from "./assets.ts";
 import type { MarketplaceApp } from "@stackforge/host-core";
 import { orgOrigin } from "./address.ts";
+import { bridgeDispatch } from "./dispatch.ts";
 import { frontDoor, type Door } from "./door.ts";
 import {
   AppHostObject as BaseAppHost,
   type AppCode,
+  type BridgeTarget,
   type CapabilityProps,
   type HostBindings,
 } from "./hosts.ts";
@@ -78,6 +80,18 @@ export class AppHostObject extends BaseAppHost {
   protected override appCode(): AppCode | null {
     const digest = this.codeDigest();
     return digest === null ? null : appCode(this.env as PlatformBindings, this.codeStore(), digest);
+  }
+
+  protected override runIn(target: BridgeTarget, request: Request): Promise<Response> {
+    const env = this.env as PlatformBindings;
+    const exports = (this.ctx as unknown as PlatformContext).exports;
+    return bridgeDispatch(
+      target,
+      request,
+      env,
+      exports,
+      appCode(env, this.codeStore(), target.digest),
+    );
   }
 }
 

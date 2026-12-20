@@ -5,6 +5,7 @@
 
 mod admin;
 mod app;
+mod bridges;
 mod codemode;
 pub mod dev;
 pub mod host_http;

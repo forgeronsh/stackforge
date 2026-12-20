@@ -440,6 +440,29 @@ export const operations = {
     }),
     result: z.strictObject({ people: z.array(PersonView) }),
   },
+  /**
+   * Calls an operation another app publishes (Bridges v1). The resource is the name under which
+   * the manifest consumes it (`bridges.consumes`); the op is guarded by the Trust permission
+   * `bridges.consume` and needs the ticket of a person, since the provider runs the operation
+   * with that person's own access. The server finds the provider in the Organization and checks
+   * its major version and hash first: absent, `unavailable`; changed, `precondition_failed`.
+   * A refusal of the provider itself (its access, its input, a rule of its domain) comes back
+   * as `error`, with the provider's code. Input and output hold at most step_value_bytes of JSON.
+   */
+  "bridge.call": {
+    kind: "bridge",
+    args: z.strictObject({ input: z.json() }),
+    result: z.strictObject({
+      output: z.json().optional(),
+      error: z
+        .strictObject({
+          /** The provider's error code (`NOT_FOUND`, `FORBIDDEN`, `INVALID_INPUT`...). */
+          code: z.string().min(1).max(64),
+          message: z.string().max(1000),
+        })
+        .optional(),
+    }),
+  },
   /** The teams of the Organization, by id, under `directory.teams.read`. */
   "teams.list": {
     kind: "people",

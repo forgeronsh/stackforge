@@ -36,6 +36,7 @@ use tokio::task::JoinHandle as Task;
 use crate::McpTools;
 use crate::admin::{AdminApp, OrgAdmin};
 use crate::app;
+use crate::bridges::{self, BridgeApp, ServerBridges};
 use crate::codemode::CodeMode;
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::install::{self, InstallConfig, LiveApp};
@@ -564,6 +565,8 @@ impl Server {
                     .collect(),
             )
         });
+        // The apps reach each other's published operations through it (Bridges v1).
+        let bridges = Arc::new(ServerBridges::new(org.clone()));
         let mut apps = Vec::new();
         let mut fronts = BTreeMap::new();
         let mut installed = BTreeMap::new();
@@ -581,8 +584,21 @@ impl Server {
                     sink: &sink,
                     org: org.as_ref(),
                     admin: admin.as_ref(),
+                    bridges: &bridges,
                 })
                 .map(|(live, front)| {
+                    let dir = live.live_dir();
+                    if let Some(id) = bridges::app_id_of(&dir) {
+                        let current = Arc::clone(&live);
+                        bridges.add(
+                            id,
+                            BridgeApp {
+                                label: spec.name.clone(),
+                                front: Arc::clone(&front),
+                                bundle_dir: Arc::new(move || current.live_dir()),
+                            },
+                        );
+                    }
                     installed.insert(spec.name.clone(), Arc::clone(&live));
                     let current = Arc::clone(&live);
                     let host: AppHost = Arc::new(move || current.current_host());
@@ -602,6 +618,7 @@ impl Server {
                     spec,
                     org.as_ref(),
                     admin.as_ref(),
+                    &bridges,
                     &sockets,
                     &launcher,
                     &watch,
@@ -781,6 +798,7 @@ fn boot_app(
     spec: &AppConfig,
     org: Option<&Arc<Org>>,
     admin: Option<&Arc<OrgAdmin>>,
+    bridges: &Arc<ServerBridges>,
     sockets: &Path,
     launcher: &Path,
     integrity: &IntegrityWatch,
@@ -821,6 +839,10 @@ fn boot_app(
         &tickets,
         &app_sink,
         admin.map(|a| a.for_app(&spec.name)),
+        Some((
+            bundle.consumes.clone(),
+            Arc::clone(bridges) as Arc<dyn sf_host::Bridges>,
+        )),
     )?;
     integrity.adopt(&opened.host);
     let launch = Launch {
@@ -887,6 +909,15 @@ fn boot_app(
         app_sink,
     ));
     let monitor = slot.spawn_monitor();
+    let dir = spec.bundle_dir.clone();
+    bridges.add(
+        bundle.id.clone(),
+        BridgeApp {
+            label: spec.name.clone(),
+            front: Arc::clone(&front),
+            bundle_dir: Arc::new(move || dir.clone()),
+        },
+    );
     let host = Arc::clone(&opened.host);
     Ok((
         RunningApp {

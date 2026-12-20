@@ -435,6 +435,10 @@ impl Runtime {
             &self.tickets,
             &self.sink,
             None,
+            Some((
+                bundle.consumes.clone(),
+                Arc::new(crate::bridges::NoProviders) as Arc<dyn sf_host::Bridges>,
+            )),
         )?;
         let host_server = opened.server;
         let jobs = opened.jobs;

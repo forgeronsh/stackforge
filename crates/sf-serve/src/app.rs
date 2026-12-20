@@ -46,7 +46,17 @@ pub(crate) struct OpenHost {
     pub token: String,
 }
 
+/// The other apps a host reaches: the operations its manifest consumes, and who reaches them.
+pub(crate) type HostBridges = (
+    std::collections::BTreeMap<String, sf_host::Consumed>,
+    Arc<dyn sf_host::Bridges>,
+);
+
 /// Opens the app's data (migrations applied) and serves host-api/1 on `host_socket`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the parts of the server a host is opened with"
+)]
 pub(crate) fn open_host(
     setup: sf_host::Setup,
     expires_at: Option<&str>,
@@ -55,6 +65,7 @@ pub(crate) fn open_host(
     tickets: &Arc<SignedTickets>,
     sink: &Sink,
     admin: Option<Arc<dyn sf_host::Admin>>,
+    bridges: Option<HostBridges>,
 ) -> Result<OpenHost, DevError> {
     let jobs = Arc::new(tokio::task::block_in_place(|| {
         Jobs::file(&data.join("jobs.sqlite"))
@@ -83,6 +94,9 @@ pub(crate) fn open_host(
     }
     if let Some(admin) = admin {
         host.serve_admin(admin);
+    }
+    if let Some((consumes, bridges)) = bridges {
+        host.serve_bridges(consumes, bridges);
     }
     let audit_sink = Arc::clone(sink);
     host.on_event(move |event| match event {

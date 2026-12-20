@@ -32,6 +32,8 @@ export class Registry {
   readonly messages = new Map<string, MessageDefinition>();
   readonly services = new Map<string, ServiceDefinition>();
   readonly publicApis = new Map<string, ServiceDefinition>();
+  /** The operations of other apps this one consumes (Bridges v1), by name. */
+  readonly consumes = new Map<string, Branded>();
   readonly all: Branded[] = [];
 
   constructor(sources: readonly Source[]) {
@@ -89,6 +91,8 @@ export class Registry {
         return this.services;
       case "public_api":
         return this.publicApis;
+      case "consume":
+        return this.consumes;
       default:
         return undefined;
     }

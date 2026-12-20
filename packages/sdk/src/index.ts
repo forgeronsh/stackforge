@@ -18,6 +18,7 @@ export {
 export type {
   Audit,
   BaseContext,
+  Bridges,
   Clock,
   Context,
   Administration,
@@ -46,6 +47,7 @@ export { FRAMEWORK_COLUMNS, table, type TableDefinition, type TableOptions } fro
 export {
   CHANNEL_PERMISSIONS,
   bridge,
+  consume,
   event,
   handler,
   job,
@@ -59,6 +61,8 @@ export {
   view,
   type BridgeDefinition,
   type BridgeOptions,
+  type ConsumeDefinition,
+  type ConsumeOptions,
   type PageOptions,
   type Channel,
   type EventDefinition,
