@@ -8,7 +8,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@forgeron/icons": "https://github.com/forgeronsh/ui/releases/download/icons-v0.1.1/forgeron-icons-0.1.1.tgz",
+    "@forgeron/icons": "https://github.com/forgeronsh/icons/releases/download/v0.2.1/forgeron-icons-0.2.1.tgz",
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@stackforge/codemode": "workspace:*",
     "@stackforge/contracts": "workspace:*",

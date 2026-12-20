@@ -7,7 +7,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@forgeron/icons": "https://github.com/forgeronsh/ui/releases/download/icons-v0.1.1/forgeron-icons-0.1.1.tgz",
+    "@forgeron/icons": "https://github.com/forgeronsh/icons/releases/download/v0.2.1/forgeron-icons-0.2.1.tgz",
     "@stackforge/sdk": "workspace:*",
     "@stackforge/ui": "workspace:*",
     "react": "19.3.1"
