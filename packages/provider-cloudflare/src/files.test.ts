@@ -35,7 +35,7 @@ function fakeBucket() {
         : o.bytes;
       return {
         ...meta(key, o),
-        body: new Blob([part]).stream(),
+        body: new Blob([part as Uint8Array<ArrayBuffer>]).stream(),
         arrayBuffer: async () =>
           part.buffer.slice(part.byteOffset, part.byteOffset + part.byteLength),
       };
