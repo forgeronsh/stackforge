@@ -234,6 +234,20 @@ describe("the console, without the CLI", () => {
     // The form asks only its name and address: no app to tick, no icon.
     expect(newOrg).not.toContain('type="checkbox"');
     expect(newOrg).not.toContain('type="file"');
+    // Where its servers are: one line, Europe open, USA and Asia "Soon" and not selectable.
+    expect(newOrg).toContain('name="region" value="eu" checked');
+    expect(newOrg).toMatch(/name="region" value="us" disabled/);
+    expect(newOrg).toMatch(/name="region" value="asia" disabled/);
+    expect(newOrg.match(/class="fc-flag"/g)).toHaveLength(3);
+    expect(newOrg.match(/>Soon</g)).toHaveLength(2);
+    // A closed region is not created, even when the form is forged.
+    const closed = await form(
+      `${CONSOLE}/orgs/new`,
+      { name: "Acme", handle: "acmeus", region: "us" },
+      cookie,
+    );
+    expect(closed.status).toBe(400);
+    expect(await closed.text()).toContain("This region is not open yet");
     // Created: its setup comes next.
     const created = await form(`${CONSOLE}/orgs/new`, { name: "Acme", handle: "acme" }, cookie);
     expect(created.status).toBe(303);

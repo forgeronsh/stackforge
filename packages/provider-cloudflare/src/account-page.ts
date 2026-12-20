@@ -6,6 +6,7 @@
  * the console.
  */
 import { CONSOLE_CSS } from "./console-css.ts";
+import { REGION_CSS, regionPicker, type Region } from "./region.ts";
 import {
   PASSKEY_ERROR,
   alert,
@@ -98,7 +99,7 @@ document.getElementById("passkey-sign-in")?.addEventListener("click", async () =
 `;
 
 const frame = (title: string, body: string, nonce: string, back = "/", heading = title) =>
-  page(title, body, { app: null, return: back }, nonce, SCRIPT, heading, CONSOLE_CSS);
+  page(title, body, { app: null, return: back }, nonce, SCRIPT, heading, CONSOLE_CSS + REGION_CSS);
 
 /** The steps of a new account, as the kit's StepsBar draws them. */
 const STEPS = ["Account", "Email", "Organization"] as const;
@@ -201,7 +202,7 @@ export const newOrganizationPage = (
   nonce: string,
   options: {
     first: boolean;
-    values?: { name: string; handle: string };
+    values?: { name: string; handle: string; region?: Region };
     error?: string;
   },
 ): Rendered => ({
@@ -221,6 +222,7 @@ ${field(
 <div class="fg-field"><label class="fg-field-label" for="org-handle">Address</label>
 <div role="group" class="fg-input-group"><input class="fg-input-group-control" id="org-handle" aria-describedby="org-handle-hint" name="handle" pattern="[a-z][a-z0-9]{0,38}" maxlength="39" autocapitalize="none" spellcheck="false" placeholder="edicia" data-preview="org-preview" value="${escape(options.values?.handle ?? "")}" required><div role="group" class="fg-input-group-addon" data-align="inline-end"><span class="fg-input-group-text">.${escape(domain)}</span></div></div>
 <p class="fg-field-hint" id="org-handle-hint">Your members sign in at <b><span id="org-preview">edicia</span>.${escape(domain)}</b>, and each app gets its own address beside it. Lowercase letters and digits, starting with a letter: it cannot change.</p></div>
+${regionPicker(options.values?.region)}
 ${key("Create the organization")}</form>
 ${options.first ? hint('You can also do it later, or from the terminal: <code>stackforge org create</code>. <a href="/">Later</a>') : hint('<a href="/">Back to the console</a>')}`,
     nonce,
