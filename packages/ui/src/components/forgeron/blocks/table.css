@@ -1,0 +1,189 @@
+/* Block: data table (Trame, b-table), and the Table parts it is made of. A saved view, sorting and
+   filters as sentences, columns typed by an icon, a footer with totals. Ported from kit.css (block:
+   data table, the v2 sort hooks and the v3 relief). */
+
+.fg-table-wrap {
+  overflow: auto;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-slab);
+}
+.fg-frame .fg-table-wrap {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.fg-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  color: var(--ink);
+}
+.fg-table th {
+  height: 32px;
+  padding: 0 10px;
+  text-align: left;
+  font-weight: 500;
+  color: var(--ink-2);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  white-space: nowrap;
+}
+.fg-table td {
+  height: 36px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  white-space: nowrap;
+  transition:
+    background-color var(--t1),
+    color var(--t1);
+}
+.fg-table th:last-child,
+.fg-table td:last-child {
+  border-right: 0;
+}
+.fg-table tbody tr:hover td {
+  background: var(--fill-1);
+}
+.fg-table tr.fg-sel td,
+.fg-table tr[data-state="selected"] td {
+  background: var(--sel);
+}
+.fg-table tr.fg-sel td:first-child,
+.fg-table tr[data-state="selected"] td:first-child {
+  box-shadow: inset 2px 0 var(--ink);
+}
+.fg-table .fg-td-num,
+.fg-table .fg-end {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.fg-table .fg-mono {
+  font-family: var(--mono);
+}
+.fg-table tfoot td {
+  color: var(--ink-3);
+  font-size: 12px;
+  border-bottom: 0;
+}
+.fg-table tbody:last-child tr:last-child td {
+  border-bottom: 0;
+}
+.fg-table caption {
+  caption-side: bottom;
+  padding: 10px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.fg-table-plain th,
+.fg-table-plain td {
+  border-right: 0;
+}
+.fg-table-plain th {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  height: 28px;
+}
+.fg-table-empty {
+  text-align: center;
+  color: var(--ink-3);
+}
+.fg-table-click {
+  cursor: pointer;
+}
+.fg-table-click:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+/* Sortable headers. */
+.fg-table th[aria-sort],
+.fg-table th[data-sortable] {
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.fg-table th[data-sortable]:hover {
+  color: var(--ink);
+}
+.fg-table th[aria-sort] {
+  color: var(--ink);
+}
+.fg-table th[aria-sort] .fg-th::after {
+  content: "↑";
+  font: 11px/1 var(--mono);
+  color: var(--ink);
+}
+.fg-table th[aria-sort="descending"] .fg-th::after {
+  content: "↓";
+}
+.fg-th {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fg-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fg-cell-name {
+  font-weight: 500;
+}
+
+/* A filter or a sort as a sentence: each segment is its own button. */
+.fg-fchip {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--surface);
+  box-shadow: var(--elev-key);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.fg-fchip > span,
+.fg-fchip > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  border-right: 1px solid var(--line);
+  color: inherit;
+  font: inherit;
+}
+.fg-fchip > button {
+  cursor: pointer;
+}
+.fg-fchip > button:hover {
+  background: var(--fill-1);
+}
+.fg-fchip > :last-child {
+  border-right: 0;
+}
+.fg-fchip .fg-badge {
+  /* a value badge sits about 3px inside the chip: inner = outer - gap */
+  border-radius: max(var(--r-min), calc(var(--r2) - 3px));
+}
+.fg-fchip > .fg-op {
+  color: var(--ink-3);
+}
+.fg-cell-link {
+  color: var(--info);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--info) 35%, transparent);
+  text-underline-offset: 2px;
+}
+/* A table laid straight on its block, without a frame of its own. */
+.fg-table-bare {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+}

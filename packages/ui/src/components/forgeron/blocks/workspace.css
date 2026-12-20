@@ -1,0 +1,580 @@
+/* Block: the workspace shell (b-workspace). The app shell (shell.css) filling the window, with the
+   organization's switcher on top of the sidebar, the person at the bottom, and the hub's top bar,
+   tiles and cards. Ported from the workspace prototype (60-prototypes/console-espace-travail). */
+
+/* ---- the frame ---- */
+.fg-app.fg-ws-app {
+  height: 100vh;
+  height: 100dvh;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  grid-template-columns: 232px minmax(0, 1fr);
+}
+.fg-ws-app .fg-side {
+  position: relative;
+  z-index: 3;
+  overflow: visible;
+}
+.fg-ws-app .fg-nav-i {
+  width: 100%;
+  text-align: left;
+}
+.fg-ws-app .fg-main {
+  overflow: hidden;
+}
+.fg-ws-row {
+  gap: 4px;
+}
+.fg-ws-side-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 6px;
+}
+.fg-ws-side-foot {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fg-ws-nav-t {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-ws-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.fg-ws-crumbs a {
+  color: var(--ink-2);
+  text-decoration: none;
+}
+.fg-ws-crumbs a:hover {
+  color: var(--ink);
+}
+.fg-ws-crumbs b {
+  font-weight: 500;
+}
+.fg-ws-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* ---- the mark of an app ---- */
+.fg-ws-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--surface);
+  box-shadow: var(--elev-key);
+  color: var(--ink);
+  font-weight: 600;
+  line-height: 1;
+}
+.fg-ws-mark img {
+  display: block;
+  object-fit: cover;
+}
+.fg-ws-mark-sys {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--surface);
+  box-shadow: var(--elev-key-ink);
+}
+.fg-ws-mark-dash {
+  border-style: dashed;
+  background: none;
+  box-shadow: none;
+  color: var(--ink-2);
+}
+
+/* ---- the switcher ---- */
+.fg-ws-launch {
+  position: relative;
+  min-width: 0;
+}
+.fg-ws-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 3px 6px 3px 3px;
+  border: 1px solid transparent;
+  border-radius: var(--r2);
+  background: none;
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+}
+.fg-ws-switch:hover,
+.fg-ws-switch[aria-expanded="true"] {
+  border-color: var(--line-2);
+  box-shadow: var(--elev-flat);
+  background: var(--surface);
+}
+.fg-ws-switch:focus-visible {
+  outline: none;
+  box-shadow:
+    var(--elev-flat),
+    0 0 0 3px var(--ring);
+}
+.fg-ws-switch b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.fg-ws-pop {
+  position: absolute;
+  top: 34px;
+  left: 0;
+  z-index: 40;
+  width: 320px;
+  padding: 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-float);
+  animation: var(--motion-enter);
+  font-weight: 400;
+}
+.fg-ws-pop-h {
+  padding: 4px 4px 8px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.fg-ws-pop-empty {
+  padding: 8px 4px 12px;
+  color: var(--ink-2);
+}
+.fg-ws-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+.fg-ws-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 4px;
+  border: 1px solid transparent;
+  border-radius: var(--r2);
+  color: var(--ink);
+  font-size: 12px;
+  text-decoration: none;
+}
+.fg-ws-tile > span:last-child {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-ws-tile:hover,
+.fg-ws-tile.fg-on {
+  border-color: var(--line-2);
+  box-shadow: var(--elev-flat);
+}
+.fg-ws-tile:focus-visible {
+  outline: none;
+  box-shadow:
+    var(--elev-flat),
+    0 0 0 3px var(--ring);
+}
+.fg-ws-back {
+  width: 100%;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+/* ---- the person ---- */
+.fg-ws-acct {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.fg-ws-acct-wide {
+  width: 100%;
+  padding: 6px;
+  border-radius: var(--r2);
+  text-align: left;
+}
+.fg-ws-acct:hover,
+.fg-ws-acct[aria-expanded="true"] {
+  border-color: var(--line-2);
+  box-shadow: var(--elev-flat);
+  background: var(--surface);
+}
+.fg-ws-acct-n {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-weight: 500;
+  line-height: 1.25;
+}
+.fg-ws-acct-n .fg-faint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  font-size: 12px;
+}
+.fg-ws-acct-h {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px 4px;
+  font-size: 12.5px;
+}
+
+/* ---- the hub: top bar, greeting, tiles, cards ---- */
+.fg-ws-top {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 48px;
+  padding: 0 16px;
+  background: var(--bg);
+}
+.fg-ws-top-mid {
+  width: min(420px, 40vw);
+  margin: 0 auto;
+}
+.fg-ws-top-end {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fg-ws-top-mid + .fg-ws-top-end {
+  margin-left: 0;
+}
+.fg-ws-hub {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 40px 24px 120px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  animation: var(--motion-enter);
+}
+.fg-ws-hello h1 {
+  margin: 0 0 4px;
+  font: 600 26px/1.15 var(--ui);
+  letter-spacing: -0.02em;
+}
+.fg-ws-hello p {
+  margin: 0;
+  color: var(--ink-2);
+}
+.fg-ws-sec {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-weight: 600;
+}
+.fg-ws-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 12px;
+}
+.fg-ws-app-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-height: 150px;
+  padding: 14px;
+  text-align: left;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-key);
+  color: var(--ink);
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    box-shadow var(--steps-press),
+    transform var(--steps-press);
+}
+.fg-ws-app-tile:hover {
+  box-shadow: var(--elev-float, var(--elev-key));
+}
+.fg-ws-app-tile:active {
+  box-shadow: var(--elev-press);
+  transform: translateY(1px);
+}
+.fg-ws-app-tile:focus-visible,
+.fg-ws-row-link:focus-visible {
+  outline: none;
+  box-shadow:
+    var(--elev-key),
+    0 0 0 3px var(--ring);
+}
+.fg-ws-app-tile b {
+  margin-top: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.fg-ws-app-tile .fg-muted {
+  font-size: 12.5px;
+}
+.fg-ws-tile-top {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+.fg-ws-tile-foot {
+  margin-top: auto;
+  padding-top: 10px;
+  font-size: 12px;
+}
+.fg-ws-tile-ask {
+  background: transparent;
+  border-style: dashed;
+  box-shadow: none;
+}
+.fg-ws-tile-ask:hover {
+  background: var(--surface);
+  box-shadow: var(--elev-flat);
+}
+.fg-ws-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.fg-ws-card {
+  padding: 8px;
+  --nest-r: var(--r3);
+  --nest-pad: 8px;
+}
+.fg-ws-card-h {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 6px 8px 8px;
+}
+.fg-ws-row-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-in, var(--r2));
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.fg-ws-row-link:hover {
+  background: var(--surface);
+  border-color: var(--line-2);
+  box-shadow: var(--elev-flat);
+}
+.fg-ws-row-t {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.fg-ws-row-t > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fg-ws-row-t .fg-faint {
+  font-size: 12px;
+}
+.fg-ws-claude {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+}
+.fg-ws-claude b {
+  font-size: 14px;
+}
+.fg-ws-claude p {
+  margin: 0;
+}
+
+/* ---- a page's body inside the panel ---- */
+.fg-ws-body {
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 28px 28px 120px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* The head of a page: its name and one line on the left, its actions on the right. */
+.fg-ws-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+.fg-ws-head .fg-b-col {
+  gap: 4px;
+}
+.fg-ws-head-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+/* A column of a page's parts, and a line of small parts that wraps. */
+.fg-ws-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.fg-ws-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fg-ws-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* What a page shows while its data comes, and when it could not come. */
+.fg-ws-wait {
+  display: flex;
+  justify-content: center;
+  padding: 48px 0;
+}
+.fg-ws-error {
+  margin: 0;
+  color: var(--danger);
+}
+/* Cards side by side (teams, apps), each a raised slab. */
+.fg-ws-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.fg-ws-cards > .fg-slab {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  color: var(--ink);
+  text-decoration: none;
+}
+a.fg-slab:hover {
+  box-shadow: var(--elev-float, var(--elev-slab));
+}
+
+/* The menu key of the title bar: on a phone only, where the sidebar is a drawer. */
+.fg-ws-menu {
+  display: none;
+}
+.fg-ws-scrim {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .fg-app.fg-ws-app {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fg-ws-app .fg-side {
+    display: none;
+  }
+  .fg-ws-app .fg-main {
+    margin: 0;
+    border-radius: 0;
+  }
+  .fg-ws-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fg-ws-menu {
+    display: inline-grid;
+    margin-left: -6px;
+  }
+  .fg-ws-app .fg-tb {
+    padding-left: 10px;
+  }
+  .fg-ws-app .fg-ws-crumbs {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* Open: the sidebar slides over the page, on the page ground, under it a dimmed page. */
+  .fg-ws-app[data-drawer="open"] .fg-side {
+    display: flex;
+    position: fixed;
+    z-index: 40;
+    inset: 0 auto 0 0;
+    width: min(300px, 86vw);
+    background: var(--bg);
+    border-right: 1px solid var(--line-2);
+    box-shadow: var(--elev-float, var(--elev-slab));
+    animation: fg-ws-drawer var(--t2, 160ms) var(--ease, ease-out);
+  }
+  .fg-ws-app[data-drawer="open"] .fg-ws-scrim {
+    display: block;
+    position: fixed;
+    z-index: 39;
+    inset: 0;
+    border: 0;
+    padding: 0;
+    background: rgb(0 0 0 / 0.4);
+    cursor: default;
+  }
+  .fg-ws-app .fg-nav-i {
+    height: 36px;
+  }
+}
+
+@keyframes fg-ws-drawer {
+  from {
+    transform: translateX(-12px);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fg-ws-app[data-drawer="open"] .fg-side {
+    animation: none;
+  }
+}
+
+/* A preview of the frame in a page (the gallery): a window of fixed height. */
+.fg-app.fg-ws-app.fg-ws-framed {
+  height: 560px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  box-shadow: var(--elev-slab);
+}

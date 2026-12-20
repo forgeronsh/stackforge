@@ -1,0 +1,25 @@
+/* Notification preferences (Trame's b-notifs): events by channels; the header box ticks its whole
+   column and turns partial when the column is mixed. From kit.css (.matrix). */
+
+.fg-matrix th:not(:first-child),
+.fg-matrix td:not(:first-child) {
+  width: 116px;
+}
+.fg-matrix td b {
+  font-weight: 500;
+}
+.fg-matrix td p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+.fg-matrix th .fg-check {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+.fg-matrix td {
+  padding-block: 10px;
+}
+.fg-matrix th .fg-check {
+  font-size: 12px;
+}

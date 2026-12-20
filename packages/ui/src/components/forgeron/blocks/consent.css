@@ -1,0 +1,96 @@
+/* Permission consent (from the Trust part of the console prototype): before an app is installed,
+   who made it and whether that was checked, then what it will be able to do, each permission with
+   its level. For an unverified app each sensitive permission is ticked by hand, and a system one
+   is struck out: it is never given. */
+
+.fg-consent {
+  display: flex;
+  flex-direction: column;
+  width: 480px;
+  max-width: 100%;
+  padding: 16px;
+  gap: 12px;
+  border: 1px solid var(--line-2);
+  font: 13px/1.45 var(--ui);
+  color: var(--ink);
+  text-align: left;
+}
+.fg-consent-h {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+/* The mark of the app: an ink key with its initial in the pixel face. */
+.fg-consent-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r3);
+  background: var(--ink);
+  color: var(--inv);
+  font: 500 16px/1 var(--px);
+  box-shadow: var(--elev-key-ink);
+}
+.fg-consent-trust {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--r2);
+  background: var(--ok-wash);
+  color: var(--ink-2);
+}
+.fg-consent-trust[data-trust="unverified"] {
+  background: var(--warn-wash);
+}
+.fg-consent-l {
+  font: 500 10px/1 var(--px);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.fg-consent-perms {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  list-style: none;
+}
+.fg-consent-perms > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.fg-consent-perms > li:last-child {
+  border-bottom: 0;
+}
+.fg-consent-perms .fg-faint {
+  font-size: 12px;
+}
+.fg-consent-dot {
+  flex: none;
+  width: 16px;
+  height: 6px;
+  background: linear-gradient(var(--ink-3), var(--ink-3)) center / 6px 6px no-repeat;
+}
+.fg-consent-perms > li[data-refused] {
+  background-color: var(--fill-1);
+}
+.fg-consent-perms > li[data-refused] .fg-consent-what {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+.fg-consent-f {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}

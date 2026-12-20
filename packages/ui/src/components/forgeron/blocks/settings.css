@@ -1,0 +1,80 @@
+/* Block: settings (Trame, b-reglages). Sections on the left, a centred reading column; each line
+   pairs a label, a help sentence and one control. The danger zone closes the page. */
+
+.fg-set {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  height: 600px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--bg);
+  box-shadow: var(--elev-slab);
+  overflow: hidden;
+  text-align: left;
+  font: 13px/1.45 var(--ui);
+  color: var(--ink);
+  width: 100%;
+}
+.fg-set > .fg-side {
+  overflow: auto;
+}
+.fg-set-body {
+  margin: 6px 6px 6px 0;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-slab);
+  overflow: auto;
+  padding: 34px 24px 40px;
+}
+.fg-set-in {
+  max-width: 620px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.fg-sect {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+/* A list of settings: one slab, a line per setting. Its controls follow its corners. */
+.fg-rows {
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-slab);
+}
+.fg-frow {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.fg-frow:last-child {
+  border-bottom: 0;
+}
+.fg-frow > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.fg-frow b,
+.fg-frow label {
+  font-weight: 500;
+  display: block;
+}
+.fg-frow p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.fg-frow-control {
+  width: 220px;
+  flex: none;
+}
+.fg-frow-control-wide {
+  width: 260px;
+  flex: none;
+}

@@ -1,0 +1,446 @@
+/* Files: a browser with its details panel, an upload queue, storage by kind, attachments. A file is
+   a raised tile with its pixel icon; its kind is written in pixel capitals. Waiting is a pixel
+   loader, progress a bar; nothing slides in, the panel and the actions appear with opacity. */
+
+.fg-files {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 960px;
+  width: 100%;
+  margin: 0 auto;
+  text-align: left;
+  font: 13px/1.45 var(--ui);
+  color: var(--ink);
+}
+
+/* The tile of a file. */
+.fg-ftype {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--surface);
+  box-shadow: var(--elev-key);
+  color: var(--ink-2);
+}
+/* In a preview: a large dithered plate, the icon in the middle, the kind under it. */
+.fg-ftype.fg-ftype-lg {
+  width: 100%;
+  height: 140px;
+  gap: 8px;
+  align-content: center;
+  border-radius: var(--r-in, var(--r2));
+  background:
+    conic-gradient(var(--line-2) 25%, transparent 0 50%, var(--line-2) 0 75%, transparent 0) 0 0 /
+      2px 2px,
+    var(--fill-1);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink);
+}
+.fg-kind {
+  font: 500 10px/1 var(--px);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+/* The browser: the list on the left, the details of the picked file on the right. */
+.fg-fbrowser {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+}
+.fg-fbrowser[data-panel] {
+  grid-template-columns: minmax(0, 1fr) 260px;
+}
+.fg-fbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.fg-fbar > .fg-sp {
+  margin-left: auto;
+}
+.fg-ftable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.fg-ftable th {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font: 500 10px/1 var(--px);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  text-align: left;
+  white-space: nowrap;
+}
+.fg-ftable td {
+  height: 44px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.fg-ftable tbody tr {
+  cursor: pointer;
+}
+.fg-ftable tbody tr:hover td {
+  background: var(--fill-1);
+}
+.fg-ftable tbody tr[aria-selected="true"] td {
+  background: var(--sel);
+}
+.fg-ftable tbody tr:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.fg-ftable .fg-fname {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 280px;
+}
+.fg-ftable .fg-fname > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fg-ftable .fg-r {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+/* The grid view: one card per file, the tile on a plate. */
+.fg-fgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  padding: 12px;
+}
+.fg-fcard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-key);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  --r-in: calc(var(--r3) - 6px);
+}
+.fg-fcard:hover {
+  border-color: var(--ink-3);
+}
+.fg-fcard[aria-pressed="true"] {
+  border-color: var(--ink);
+  box-shadow:
+    var(--elev-key),
+    0 0 0 1px var(--ink);
+}
+.fg-fcard:focus-visible {
+  outline: none;
+  box-shadow:
+    var(--elev-key),
+    0 0 0 3px var(--ring);
+}
+.fg-fcard .fg-ftype-lg {
+  height: 88px;
+}
+.fg-fcard > b {
+  padding: 0 4px;
+  overflow: hidden;
+  font-weight: 500;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-fcard > .fg-kind {
+  padding: 0 4px 4px;
+}
+
+/* The details panel: it appears, it does not slide. */
+.fg-fpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border-left: 1px solid var(--line);
+  animation: fg-files-in var(--t2, 180ms) var(--ease) both;
+  --r-in: calc(var(--r3) - 4px);
+}
+.fg-fpanel dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+.fg-fpanel dt {
+  color: var(--ink-3);
+}
+.fg-fpanel dd {
+  margin: 0;
+  text-align: right;
+}
+.fg-fpanel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+@keyframes fg-files-in {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+  }
+}
+
+/* The upload queue: the drop frame, then one row per file. */
+.fg-upl {
+  display: flex;
+  flex-direction: column;
+}
+.fg-upl-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.fg-upl-h > .fg-sp {
+  margin-left: auto;
+}
+.fg-upl-drop {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.fg-upl-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  animation: fg-files-in var(--t2, 180ms) var(--ease) both;
+}
+.fg-upl-row:last-child {
+  border-bottom: 0;
+}
+.fg-upl-row > .fg-ftype {
+  grid-row: span 2;
+}
+.fg-upl-name {
+  overflow: hidden;
+  font-weight: 500;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-upl-meta {
+  grid-column: 2 / 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.fg-upl-meta > [data-slot="progress"],
+.fg-upl-meta > .fg-grow {
+  flex: 1;
+}
+.fg-upl-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 500 10px/1 var(--px);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.fg-upl-state::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  background: var(--c, var(--ink-3));
+}
+.fg-upl-state.fg-upl-busy::before {
+  display: none;
+}
+.fg-upl-row > .fg-upl-act {
+  grid-row: span 2;
+}
+
+/* Storage by kind: one bar split in fills, the free part an empty socket. */
+.fg-store {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+}
+.fg-store-bar {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+  padding: 2px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--fill-1);
+  box-shadow: var(--elev-field);
+  --r-in: calc(var(--r2) - 2px);
+}
+.fg-store-bar > i {
+  display: block;
+  min-width: 2px;
+  transition:
+    flex-grow 0.45s var(--ease),
+    opacity var(--t1, 120ms) var(--ease);
+}
+.fg-store-bar > i:first-child {
+  border-radius: var(--r-in) 0 0 var(--r-in);
+}
+.fg-store-bar[data-hover] > i:not([data-on]) {
+  opacity: 0.3;
+}
+.fg-store-keys {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.fg-store-key {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r2);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.fg-store-key:hover {
+  border-color: var(--line-2);
+  background: var(--surface);
+  box-shadow: var(--elev-key);
+}
+.fg-store-key b {
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.fg-store-key > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fg-store-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.fg-store-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  animation: fg-files-in var(--t2, 180ms) var(--ease) both;
+}
+.fg-store-list li:last-child {
+  border-bottom: 0;
+}
+.fg-store-list .fg-r {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+
+/* Attachments: cards whose actions rise on hover or focus. */
+.fg-att {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+}
+.fg-att-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-key);
+  animation: fg-files-in var(--t2, 180ms) var(--ease) both;
+}
+.fg-att-card > .fg-b-col {
+  min-width: 0;
+}
+.fg-att-card b {
+  overflow: hidden;
+  font-weight: 500;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-att-acts {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+  opacity: 0;
+  transition: opacity var(--t1, 120ms) var(--ease);
+}
+.fg-att-card:hover .fg-att-acts,
+.fg-att-card:focus-within .fg-att-acts {
+  opacity: 1;
+}
+/* The whole block takes a drop: no frame until a file is dragged over it. */
+.fg-file-drop.fg-att-drop {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r3);
+  background: none;
+}
+.fg-file-drop.fg-att-drop.fg-file-over {
+  outline: 1px dashed var(--ink-2);
+  outline-offset: 4px;
+}
+
+@media (max-width: 900px) {
+  .fg-fbrowser[data-panel] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fg-fpanel {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .fg-store-keys {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fg-fpanel,
+  .fg-upl-row,
+  .fg-store-list li,
+  .fg-att-card {
+    animation: none;
+  }
+  .fg-store-bar > i {
+    transition: none;
+  }
+}

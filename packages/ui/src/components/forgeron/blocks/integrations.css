@@ -1,0 +1,65 @@
+/* Integrations (Trame's b-integrations): one card per service, what it brings, its state, one
+   action; connecting waits before it confirms. From kit.css (.integ, .tile-i, .led). */
+
+.fg-integ {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  max-width: 960px;
+  margin: 0 auto;
+  font: 13px/1.45 var(--ui);
+  color: var(--ink);
+}
+.fg-integ > .fg-slab {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px;
+}
+.fg-integ .fg-b-row {
+  width: 100%;
+}
+.fg-integ b {
+  font-weight: 600;
+}
+.fg-integ p {
+  flex: 1;
+  margin: 0;
+  font-size: 12.5px;
+}
+/* The tile of a service: a raised square with its pixel icon. */
+.fg-tile-i {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r2);
+  background: var(--surface);
+  box-shadow: var(--elev-key);
+}
+/* A state in pixel capitals after a square in its colour. */
+.fg-ledtext {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font: 500 10px/1 var(--px);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.fg-ledtext::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background: var(--c, var(--ink-3));
+}
+@media (max-width: 900px) {
+  .fg-integ {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

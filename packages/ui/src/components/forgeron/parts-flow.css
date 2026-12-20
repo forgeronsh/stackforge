@@ -1,0 +1,319 @@
+/* Runs and readings: the timeline of a process (Timeline, TimelinePips), the output of a run
+   (LogView) and the outline of a long page kept in its margin (OutlineRail). */
+
+/* Timeline: a raised square node per step, joined by a rule that is solid where the run went and
+   dotted where it has yet to go (the dotted rule of the steps bar). */
+.fg-timeline {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: 13px/1.45 var(--font-sans);
+  color: var(--ink);
+}
+.fg-tl-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 10px;
+  padding-bottom: 16px;
+}
+.fg-timeline-compact .fg-tl-item {
+  padding-bottom: 10px;
+}
+.fg-tl-item:last-child {
+  padding-bottom: 0;
+}
+.fg-tl-item:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 24px;
+  bottom: 4px;
+  left: 9.5px;
+  width: 1px;
+  background: linear-gradient(180deg, var(--line-strong) 50%, transparent 0) 0 0 / 1px 4px;
+}
+.fg-tl-item:is([data-state="done"], [data-state="declined"], [data-state="skipped"]):not(
+    :last-child
+  )::before {
+  background: var(--ink-dim);
+}
+.fg-tl-node {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-1);
+  background: var(--surface);
+  color: var(--ink-dim);
+  box-shadow: var(--shadow-key);
+  transition:
+    background-color var(--steps-fill),
+    border-color var(--steps-fill),
+    color var(--steps-fill);
+}
+[data-state="done"] > .fg-tl-node,
+[data-state="done"] > .fg-tl-head > .fg-tl-node {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--inv);
+  box-shadow: var(--shadow-key-ink);
+}
+[data-state="declined"] > .fg-tl-node,
+[data-state="declined"] > .fg-tl-head > .fg-tl-node {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: #fff;
+}
+/* The step that waits on someone: an ink edge and the stud of the radio. */
+[data-state="current"] > .fg-tl-node,
+[data-state="current"] > .fg-tl-head > .fg-tl-node {
+  border-color: var(--ink);
+}
+[data-state="current"] > .fg-tl-node::after,
+[data-state="current"] > .fg-tl-head > .fg-tl-node::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  background: var(--ink);
+}
+/* Passed over by a rule: dithered, like what is left to do elsewhere in the kit. */
+[data-state="skipped"] > .fg-tl-node,
+[data-state="skipped"] > .fg-tl-head > .fg-tl-node {
+  background-color: var(--surface);
+  background-image: conic-gradient(
+    var(--line-strong) 25%,
+    transparent 0 50%,
+    var(--line-strong) 0 75%,
+    transparent 0
+  );
+  background-size: 2px 2px;
+  box-shadow: none;
+}
+.fg-tl-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding-top: 1px;
+}
+.fg-tl-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 18px;
+}
+.fg-tl-head > b {
+  font-weight: 500;
+}
+.fg-tl-item[data-state="todo"] > .fg-tl-body > .fg-tl-head > b,
+.fg-tl-item[data-state="skipped"] > .fg-tl-body > .fg-tl-head > b {
+  color: var(--ink-dim);
+}
+/* Lanes: steps that run at once, side by side. The lane that waits now rises, the others lie flat. */
+.fg-tl-lanes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px;
+  margin-top: 4px;
+}
+.fg-tl-lane {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-2);
+  background: var(--fill-1);
+}
+.fg-tl-lane[data-state="current"] {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-key);
+}
+.fg-tl-lane .fg-tl-node {
+  width: 16px;
+  height: 16px;
+}
+.fg-tl-lane[data-state="current"] .fg-tl-node::after {
+  width: 4px;
+  height: 4px;
+}
+
+/* Pips: the timeline in a row of a list, one short bar per step. */
+.fg-tl-pips {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+.fg-tl-pips > i {
+  width: 10px;
+  height: 4px;
+  border-radius: 1px;
+  background-color: var(--fill-2);
+  background-image: conic-gradient(
+    var(--line-strong) 25%,
+    transparent 0 50%,
+    var(--line-strong) 0 75%,
+    transparent 0
+  );
+  background-size: 2px 2px;
+}
+.fg-tl-pips > i[data-state="done"] {
+  background: var(--ink);
+}
+.fg-tl-pips > i[data-state="current"] {
+  background: var(--warning);
+}
+.fg-tl-pips > i[data-state="declined"] {
+  background: var(--danger);
+}
+.fg-tl-pips > i[data-state="skipped"] {
+  background: var(--line-strong);
+}
+
+/* LogView: the output of a run, numbered lines in mono. */
+.fg-log {
+  overflow: auto;
+  padding: 6px 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-2);
+  background: var(--fill-1);
+  font: 12px/20px var(--font-mono);
+  color: var(--ink);
+}
+.fg-log-line {
+  display: grid;
+  grid-template-columns: 40px auto minmax(0, 1fr);
+  gap: 12px;
+  padding-right: 12px;
+}
+.fg-log-line:hover {
+  background: var(--fill-2);
+}
+.fg-log-n {
+  position: relative;
+  padding-right: 4px;
+  color: var(--ink-dim);
+  text-align: right;
+  user-select: none;
+}
+.fg-log-t {
+  color: var(--ink-dim);
+  white-space: nowrap;
+}
+.fg-log-line:not(:has(.fg-log-t)) {
+  grid-template-columns: 40px minmax(0, 1fr);
+}
+.fg-log-x {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+/* A warning or an error: washed ground, a square in the gutter. */
+.fg-log-line[data-level="warn"] {
+  background: var(--warning-subtle);
+}
+.fg-log-line[data-level="error"] {
+  background: var(--danger-subtle);
+}
+.fg-log-line:is([data-level="warn"], [data-level="error"]) .fg-log-n::before {
+  content: "";
+  position: absolute;
+  top: 7px;
+  left: 6px;
+  width: 6px;
+  height: 6px;
+  background: var(--warning);
+}
+.fg-log-line[data-level="error"] .fg-log-n::before {
+  background: var(--danger);
+}
+.fg-log mark {
+  border-radius: 1px;
+  background: var(--sel);
+  color: inherit;
+  box-shadow: inset 0 -1px 0 var(--ink);
+}
+.fg-log-empty {
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--ink-dim);
+}
+
+/* OutlineRail: a dash per heading in the margin; pointed at, it opens into the list. */
+.fg-outline {
+  position: relative;
+  display: inline-block;
+  font: 13px/1.35 var(--font-sans);
+}
+.fg-outline-dashes {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+  padding: 8px 4px;
+}
+.fg-outline-dashes > i {
+  display: block;
+  width: 12px;
+  height: 2px;
+  background: var(--line-strong);
+  transition:
+    width var(--steps-travel),
+    background-color var(--steps-fill);
+}
+.fg-outline-dashes > i[data-level="2"] {
+  width: 8px;
+}
+.fg-outline-dashes > i[data-on] {
+  width: 16px;
+  background: var(--ink);
+}
+.fg-outline-list {
+  position: absolute;
+  z-index: 5;
+  top: -4px;
+  right: 0;
+  display: none;
+  flex-direction: column;
+  width: max-content;
+  min-width: 200px;
+  max-width: 280px;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-3);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+.fg-outline:is(:hover, :focus-within) .fg-outline-list {
+  display: flex;
+  animation: var(--motion-enter);
+}
+.fg-outline-list > a {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  color: var(--ink-dim);
+  text-decoration: none;
+}
+.fg-outline-list > a[data-level="2"] {
+  padding-left: 20px;
+}
+.fg-outline-list > a:hover,
+.fg-outline-list > a:focus-visible {
+  background: var(--fill-1);
+  color: var(--ink);
+  outline: none;
+}
+.fg-outline-list > a[aria-current] {
+  color: var(--ink);
+  font-weight: 500;
+}

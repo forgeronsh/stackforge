@@ -1,0 +1,29 @@
+/* Block: members and invitations (Trame, b-membres). Search, tabs by kind of account, a role changed
+   in the line; a pending invitation carries its own menu. */
+
+.fg-members {
+  padding: 24px 24px 12px;
+  overflow: visible;
+}
+.fg-members-in {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 860px;
+  margin: 0 auto;
+}
+.fg-members-who {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.45;
+}
+.fg-members-who > :last-child {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.fg-members .fg-table td {
+  padding-block: 8px;
+}
+.fg-members .fg-table td:last-child {
+  width: 1%;
+}

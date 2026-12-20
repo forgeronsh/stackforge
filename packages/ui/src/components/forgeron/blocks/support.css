@@ -1,0 +1,196 @@
+/* Support conversation (from the Helpdesk prototype): the queue grouped by how urgent each
+   conversation is, with the time left to answer, then the thread. The customer's words, our
+   replies, internal notes and events read apart at a glance, and the composer turns amber when
+   what is typed stays inside the team. */
+
+.fg-support {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  max-width: 980px;
+  height: 560px;
+  margin: 0 auto;
+}
+.fg-support-queue {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: auto;
+  padding: 10px 8px;
+  border-right: 1px solid var(--line);
+  background: var(--fill-1);
+}
+.fg-support-queue section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fg-support-queue section > b {
+  padding: 4px 8px;
+  font: 500 10px/1 var(--px);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.fg-support-queue section > b .fg-mono {
+  margin-left: 4px;
+  color: var(--ink-3);
+}
+.fg-support-queue button {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r2);
+  background: transparent;
+  font: inherit;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.fg-support-queue button:hover {
+  background: var(--fill-2);
+}
+/* The open conversation rises out of the list. */
+.fg-support-queue button[aria-current] {
+  border-color: var(--line-2);
+  background: var(--surface);
+  box-shadow: var(--elev-key);
+}
+.fg-support-subj {
+  overflow: hidden;
+  padding-left: 24px;
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The time left to answer: quiet while there is time, amber when it is close, red once late. */
+.fg-due {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 3px;
+  font: 11px/1 var(--mono);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.fg-due[data-state="soon"] {
+  background: var(--warn-wash);
+  color: var(--warn);
+}
+.fg-due[data-state="late"] {
+  background: var(--bad-wash);
+  color: var(--bad);
+}
+
+.fg-support-thread {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.fg-support-thread > header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.fg-support-thread .fg-sp {
+  margin-left: auto;
+}
+.fg-support-msgs {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  overflow: auto;
+  margin: 0;
+  padding: 16px;
+  list-style: none;
+}
+.fg-support-msg {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 10px;
+  animation: var(--motion-enter);
+}
+.fg-support-msg > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r3);
+}
+.fg-support-msg b {
+  font-weight: 500;
+}
+.fg-support-msg p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+/* The customer writes on the tinted ground, we answer on the surface, a note sits on amber. */
+.fg-support-msg[data-kind="in"] > div {
+  background: var(--fill-1);
+}
+.fg-support-msg[data-kind="out"] > div {
+  border-color: var(--line-2);
+  background: var(--surface);
+  box-shadow: var(--elev-key);
+}
+.fg-support-msg[data-kind="note"] > div {
+  border-color: color-mix(in srgb, var(--warn) 30%, transparent);
+  background: var(--warn-wash);
+}
+.fg-support-vis {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--warn);
+}
+/* An event: a line across the thread, dotted like the rules of the kit. */
+.fg-support-event {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.fg-support-event::before,
+.fg-support-event::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--line-2) 50%, transparent 0) 0 0 / 4px 1px;
+}
+.fg-support-event::after {
+  order: 3;
+}
+
+.fg-support-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 12px 12px;
+  padding: 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-slab);
+  transition:
+    background-color var(--steps-fill),
+    border-color var(--steps-fill);
+}
+.fg-support-compose[data-mode="note"] {
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+  background: var(--warn-wash);
+}
+.fg-support-compose textarea {
+  resize: none;
+}

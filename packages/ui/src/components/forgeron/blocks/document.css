@@ -1,0 +1,99 @@
+/* Document page (Trame's b-document): a narrow reading column, the properties under the title,
+   plain content blocks and the insert menu a slash opens. From kit.css (.doc, .doc-ico, .caret). */
+
+.fg-doc {
+  max-width: 660px;
+  margin: 0 auto;
+  padding: 34px 28px 30px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-items: flex-start;
+}
+.fg-doc > * {
+  max-width: 100%;
+}
+.fg-doc > .fg-alert,
+.fg-doc > .fg-props {
+  align-self: stretch;
+}
+.fg-doc-ico {
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--ink);
+  border-radius: var(--r2);
+  box-shadow: var(--elev-key);
+  background-color: var(--surface);
+  background-image: conic-gradient(
+    var(--ink) 25%,
+    transparent 0 50%,
+    var(--ink) 0 75%,
+    transparent 0
+  );
+  background-size: 2px 2px;
+}
+.fg-doc-title {
+  margin: 0;
+  font: 700 28px/1.15 var(--ui);
+  letter-spacing: -0.02em;
+  outline: none;
+}
+.fg-doc-h {
+  margin: 6px 0 0;
+  font: 600 16px/1.3 var(--ui);
+}
+.fg-doc .fg-props dt [data-slot="icon"] {
+  color: var(--ink-3);
+}
+.fg-doc .fg-props dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fg-doc .fg-props dd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+}
+.fg-doc-slash {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink-3);
+}
+.fg-doc-slash > b {
+  font-weight: 400;
+  color: var(--ink);
+}
+.fg-caret {
+  display: inline-block;
+  width: 1px;
+  height: 16px;
+  margin-left: 1px;
+  background: var(--ink);
+  animation: fg-caret 1.1s steps(2) infinite;
+}
+@keyframes fg-caret {
+  50% {
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fg-caret {
+    animation: none;
+  }
+}
+.fg-doc .fg-fmenu {
+  margin-top: -6px;
+}
+.fg-fmenu-i > .fg-fmenu-r {
+  margin-left: auto;
+  padding-left: 16px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
