@@ -30,16 +30,20 @@ import {
   type DatabaseAccess,
   type HostSetup,
   type ListedPerson,
+  withLegacyFiles,
 } from "@stackforge/host-core";
 
 import type { AdminReply } from "./admin.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
+import { r2FileStore } from "./files.ts";
 import { durableSql } from "./sql.ts";
 
 /** The bindings the platform worker gives its hosts. */
 export interface HostBindings {
   SF_APP_HOST: DurableObjectNamespace<AppHostObject>;
   SF_DATABASE: DurableObjectNamespace<DatabaseObject>;
+  /** The European bucket of the apps' files (`blob.*`); absent, an App Host keeps them in its SQLite. */
+  SF_BLOB_BUCKET?: R2Bucket;
   /** The Organization's Org Host, which serves the directory of people and teams. */
   SF_ORG_HOST?: DurableObjectNamespace<DirectoryHost>;
 }
@@ -636,8 +640,12 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const last = () =>
       Array.from(sql.exec("SELECT seq, hash FROM sf_audit ORDER BY seq DESC LIMIT 1").raw())[0];
     this.#state = new HostState(durableSql(this.ctx.storage), { now, nextId });
+    const bucket = this.env.SF_BLOB_BUCKET;
     this.#host = new Host(config.setup, {
       state: this.#state,
+      ...(bucket === undefined
+        ? {}
+        : { files: withLegacyFiles(r2FileStore(bucket, this.ctx.id.toString()), this.#state) }),
       databases,
       audit: {
         lastHash: () => (last()?.[1] as string | undefined) ?? null,

@@ -5,6 +5,7 @@ import {
   HostState,
   localDatabases,
   type Actor,
+  type FileLimits,
   type Mailbox,
 } from "@stackforge/host-core";
 import type { z } from "zod";
@@ -58,6 +59,8 @@ export class HostFake {
       person?: (id: string) => Mailbox | undefined;
       /** The server side of the Administration ops: an `OrgFake`'s `admin`. */
       admin?: (op: string, args: unknown, by: string) => unknown;
+      /** The size and types of files the app declared, as the manifest's `resources.blob`. */
+      files?: FileLimits;
     } = {},
   ) {
     const h = RecordingHeader.parse(header);
@@ -83,6 +86,7 @@ export class HostFake {
         agreements: h.agreements,
         grants: h.grants,
         integrity: h.integrity,
+        ...(options.files === undefined ? {} : { files: options.files }),
       },
       {
         state: new HostState(memorySqlite(), { now: () => h.now, nextId }),

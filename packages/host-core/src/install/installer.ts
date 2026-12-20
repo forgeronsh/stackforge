@@ -23,6 +23,7 @@ import {
   type Migration,
 } from "./release.ts";
 import { verifySeals, type Distribution, type InstallRefusal, type SealPolicy } from "./seal.ts";
+import { fileLimits, type FileLimits } from "../files.ts";
 import type { CronJob } from "../state.ts";
 
 /** How many versions are kept, the live one included, ready for a rollback. */
@@ -46,6 +47,8 @@ export interface Release {
   /** The manifest's `access` (levels, profiles): what the Organization Host grants from. */
   access: unknown;
   resources: DeclaredResource[];
+  /** The size and types of files the app declared (`resources.blob`); absent: none declared. */
+  files?: FileLimits;
   crons: CronJob[];
   receivedAt: string;
   /** What people see of the app: its manifest's name, summary and icon (under assets/). */
@@ -281,6 +284,7 @@ export class Installer {
       bridges: p.bridges,
       access: p.manifest.access ?? null,
       resources: p.resources,
+      ...(fileLimits(p.manifest) === null ? {} : { files: fileLimits(p.manifest) as FileLimits }),
       crons: p.crons,
       receivedAt: now,
       about: aboutOf(p.manifest),

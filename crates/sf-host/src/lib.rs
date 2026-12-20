@@ -8,6 +8,7 @@ mod audit;
 mod check;
 mod clock;
 mod database;
+mod files;
 mod instance;
 pub mod integrity;
 mod mail;
@@ -30,6 +31,7 @@ pub use audit::{
 };
 pub use clock::Clock;
 pub use database::{Migration, MigrationError};
+pub use files::FileLimits;
 pub use instance::{InstanceKey, KeyError, verify_signature};
 pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
 pub use people::{Directory, DirectoryReader, People, Person, PersonKind};
@@ -91,6 +93,8 @@ pub struct Resource {
     pub read_only: bool,
     /// For a database: the bundle's migrations, applied in order before the first call.
     pub migrations: Vec<Migration>,
+    /// For a blob store: the size and the types the manifest declared (none: no limit).
+    pub files: Option<FileLimits>,
 }
 
 impl Resource {
@@ -102,6 +106,7 @@ impl Resource {
             data_domain: None,
             read_only: false,
             migrations: Vec::new(),
+            files: None,
         }
     }
 }
@@ -674,6 +679,15 @@ impl Host {
             }
             ResourceKind::Kv => lock(&self.store).kv(&call.op, &resource.name, args, &now),
             ResourceKind::Blob => {
+                if call.op == "blob.put"
+                    && let Some(limits) = &resource.files
+                {
+                    let size = args
+                        .get("body")
+                        .and_then(Value::as_str)
+                        .map_or(0, files::decoded_len);
+                    limits.check(size, args.get("content_type").and_then(Value::as_str))?;
+                }
                 let max = if streamed {
                     host::limits::BLOB_BYTES
                 } else {

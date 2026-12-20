@@ -1768,6 +1768,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
             agreements: [],
             grants: Object.keys(release.permissions),
             integrity: "official",
+            ...(release.files === undefined ? {} : { files: release.files }),
           },
           migrations: Object.fromEntries(databases(release).map((name) => [name, sqls])),
           name: `${org}/${app}`,
