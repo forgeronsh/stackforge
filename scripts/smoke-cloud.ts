@@ -110,7 +110,7 @@ export async function runSmoke(config: SmokeConfig): Promise<Check[]> {
     );
   });
   // The API goes through the whole path: door, ticket, dispatch, the app's code, host-api ops.
-  for (const name of ["apps.list", "people.list"]) {
+  for (const name of ["apps.list", "people.members"]) {
     await check(`front door: /admin/api/${name} (app code and host-api)`, async () => {
       const reply = await get(`${origin}/admin/api/${name}?input=%7B%7D`, {
         headers: { accept: "application/json", cookie: `${APP_COOKIE}_admin=${admin ?? ""}` },
