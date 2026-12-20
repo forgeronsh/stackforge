@@ -4,16 +4,21 @@
  *
  *   GET  /v1/developer                       the account's place in the Developer Program
  *   POST /v1/developer                       joins it, under the publisher's `name`
- *   POST /v1/submissions                     a submission of an app from its source files;
- *                                            the files Forgeron Cloud lacks come back in
- *                                            `missing`, sent with `PUT /v1/blobs/{digest}`
+ *   POST /v1/submissions                     publishes an app on the developer's profile from
+ *                                            its source files, sealed by the device that signed
+ *                                            this call; the files Forgeron Cloud lacks come back
+ *                                            in `missing`, sent with `PUT /v1/blobs/{digest}`
+ *   POST /v1/marketplace {app, note}         asks for a place in the Marketplace
+ *   GET  /v1/apps                            the apps of the profile, with their releases
+ *   POST /v1/apps/{app}/visibility           {visibility}: private, shared or public
+ *   POST /v1/apps/{app}/share                a new secret for the share link
  *   GET  /v1/submissions                     the account's submissions, newest first
  *   POST /v1/submissions/{id}/start          build it once every file is there
  *   GET  /v1/submissions/{id}                where it is
  *   POST /v1/submissions/{id}/withdraw       withdrawn before its review ends (T-900)
  */
 import type { ControlObject } from "./control.ts";
-import type { SourceFile, Submission } from "./developer.ts";
+import type { DeveloperSeal, SourceFile, Submission, Visibility } from "./developer.ts";
 import { apiError } from "./deploy-api.ts";
 import { NO_STORE } from "./http.ts";
 
@@ -29,6 +34,7 @@ const ok = (body: unknown, status = 200) => Response.json(body, { status, header
 function publicSubmission(s: Submission) {
   return {
     id: s.id,
+    target: s.target,
     app: s.app,
     version: s.version,
     state: s.state,
@@ -79,7 +85,51 @@ export async function submissionsApi(
   signed: { account: string; handle: string },
   control: DurableObjectStub<ControlObject>,
   body: () => unknown,
+  sealed: {
+    raw: Uint8Array<ArrayBuffer>;
+    proof: Omit<DeveloperSeal, "publicKey">;
+    publicKey: string;
+  },
 ): Promise<Response> {
+  const APP = /^[a-z][a-z0-9-]{0,38}\.[a-z][a-z0-9-]{0,62}$/;
+  if (parts[0] === "marketplace" && parts.length === 1) {
+    if (request.method !== "POST") return apiError(405, "SF7001", "POST {app, note}.");
+    const given = (body() ?? {}) as Record<string, unknown>;
+    const requested = await control.requestMarketplace(
+      signed.account,
+      typeof given.app === "string" ? given.app : "",
+      typeof given.note === "string" ? given.note : "",
+    );
+    return requested.ok
+      ? ok({ ...publicSubmission(requested.submission), listed: requested.listed }, 201)
+      : apiError(403, requested.code, requested.message);
+  }
+  if (parts[0] === "apps") {
+    if (parts.length === 1) {
+      if (request.method !== "GET") return apiError(405, "SF7001", "GET.");
+      return ok(await control.profileOf(signed.account));
+    }
+    const app = parts[1] ?? "";
+    if (!APP.test(app)) return apiError(404, "SF7001", "There is no such app.");
+    if (parts.length === 2 && request.method === "GET") {
+      const found = await control.profileApp(signed.account, app);
+      return found === null ? apiError(404, "SF6026", "Not an app of your profile.") : ok(found);
+    }
+    if (parts.length === 3 && request.method === "POST" && parts[2] === "visibility") {
+      const given = (body() ?? {}) as Record<string, unknown>;
+      const set = await control.setAppVisibility(
+        signed.account,
+        app,
+        given.visibility as Visibility,
+      );
+      return set.ok ? ok(set.app) : apiError(400, set.code, set.message);
+    }
+    if (parts.length === 3 && request.method === "POST" && parts[2] === "share") {
+      const set = await control.rotateShare(signed.account, app);
+      return set.ok ? ok(set.app) : apiError(400, set.code, set.message);
+    }
+    return apiError(404, "SF7001", "Nothing here.");
+  }
   if (parts[0] === "developer" && parts.length === 1) {
     if (request.method === "POST") {
       const given = (body() ?? {}) as Record<string, unknown>;
@@ -109,12 +159,14 @@ export async function submissionsApi(
       return files === "source_too_large"
         ? apiError(413, "SF7011", "The source is larger than a submission allows (200 MB).")
         : apiError(400, "SF7001", `The submission is malformed: ${files}.`);
-    const opened = await control.submit({
+    const opened = await control.publish({
       account: signed.account,
       handle: signed.handle,
       app,
       files,
       note: typeof given.note === "string" ? given.note : "",
+      seal: { ...sealed.proof, publicKey: sealed.publicKey },
+      body: sealed.raw,
     });
     if (!opened.ok)
       return apiError(opened.code === "SF7009" ? 503 : 403, opened.code, opened.message);

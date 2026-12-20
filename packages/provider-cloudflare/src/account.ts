@@ -17,6 +17,7 @@ import { ICON_REFUSED, decodeIcon, iconResponse, readIcon, type StoredIcon } fro
 import type { DeployEvent } from "@stackforge/contracts/deploy";
 import { deployApi, signedCall, type DeployDoor } from "./deploy-api.ts";
 import { submissionsApi } from "./submissions-api.ts";
+import type { Visibility } from "./developer.ts";
 import { operatorApi } from "./operator.ts";
 import type { OrgHostObject } from "./org.ts";
 import {
@@ -31,13 +32,16 @@ import {
 } from "./account-page.tsx";
 import {
   accountSectionPage,
+  developerPage,
   buildPage,
   buildsPage,
   organizationPage,
   overviewPage,
   unknownOrganizationPage,
   type BuildSummary,
+  type ConsoleAccount,
   type ConsoleOrganization,
+  type DeveloperPage,
   type OrganizationSection,
   type OrganizationView,
 } from "./console-page.tsx";
@@ -221,7 +225,10 @@ export async function accountService(
     if (
       (path === "/v1/developer" ||
         path === "/v1/submissions" ||
-        path.startsWith("/v1/submissions/")) &&
+        path.startsWith("/v1/submissions/") ||
+        path === "/v1/marketplace" ||
+        path === "/v1/apps" ||
+        path.startsWith("/v1/apps/")) &&
       control !== undefined
     ) {
       // The Developer Program's calls (submissions-api.ts), signed by the device.
@@ -234,7 +241,11 @@ export async function accountService(
           return undefined;
         }
       };
-      return submissionsApi(request, path.split("/").slice(2), call.signed, control, body);
+      return submissionsApi(request, path.split("/").slice(2), call.signed, control, body, {
+        raw: call.raw,
+        proof: call.proof,
+        publicKey: (await accounts.devicePublicKey(call.proof.device)) ?? "",
+      });
     }
     if (path.startsWith("/v1/operator/") && control !== undefined)
       return operatorApi(request, url, control, door.operatorToken, {
@@ -345,6 +356,18 @@ export async function accountService(
     }
     // Every other page is the console's: signed in, with a proven address.
     if (who === null || !who.emailVerified) return redirect("/", NO_STORE);
+    if (path.startsWith("/developer/") && control !== undefined) {
+      const reviewer = await control.isReviewer(who.id);
+      const drawn = await developerRoute(
+        path,
+        { ...who, reviewer },
+        control,
+        await owned(who.id),
+        nonce,
+        url.origin,
+      );
+      if (drawn !== null) return page(drawn, nonce);
+    }
     const iconOf = /^\/orgs\/([a-z][a-z0-9]{0,38})\/icon$/.exec(path);
     if (iconOf?.[1] !== undefined && control !== undefined) {
       // The avatar of an Organization of this account, never another's.
@@ -490,6 +513,95 @@ export async function accountService(
 
   if (who === null || token === undefined) return redirect("/", NO_STORE, 303);
   const form = await request.formData();
+
+  if (path.startsWith("/developer/") && control !== undefined) {
+    const back = (app: string) =>
+      redirect(APP_ID.test(app) ? `/developer/apps/${app}` : "/developer/apps", NO_STORE, 303);
+    const showApp = async (app: string, error: string) => {
+      const found = await control.profileApp(who.id, app);
+      const organizations = await owned(who.id);
+      return found === null
+        ? back("")
+        : page(
+            developerPage(
+              { kind: "app", app: found, organizations, origin: url.origin, error },
+              { ...who, reviewer: await control.isReviewer(who.id) },
+              organizations,
+              nonce,
+            ),
+            nonce,
+          );
+    };
+    switch (path) {
+      case "/developer/join":
+        await control.joinDeveloperProgram(who.id, who.handle, text(form.get("name")));
+        return redirect("/developer/apps", NO_STORE, 303);
+      case "/developer/apps/visibility": {
+        const app = text(form.get("app"));
+        const set = await control.setAppVisibility(
+          who.id,
+          app,
+          text(form.get("visibility")) as Visibility,
+        );
+        return set.ok ? back(app) : showApp(app, set.message);
+      }
+      case "/developer/apps/share": {
+        const app = text(form.get("app"));
+        const set = await control.rotateShare(who.id, app);
+        return set.ok ? back(app) : showApp(app, set.message);
+      }
+      case "/developer/apps/marketplace": {
+        const app = text(form.get("app"));
+        const asked = await control.requestMarketplace(who.id, app, text(form.get("note")));
+        return asked.ok
+          ? redirect(`/developer/submissions/${asked.submission.id}`, NO_STORE, 303)
+          : showApp(app, asked.message);
+      }
+      case "/developer/apps/install": {
+        const app = text(form.get("app"));
+        const org = text(form.get("org"));
+        if (!(await owned(who.id)).some((o) => o.handle === org)) return back(app);
+        const installed = await control.installRelease(org, app, `@${who.handle}`);
+        return installed.ok
+          ? redirect(`/orgs/${org}/apps`, NO_STORE, 303)
+          : showApp(app, installed.message);
+      }
+      case "/developer/submissions/withdraw": {
+        const id = text(form.get("id"));
+        await control.withdrawSubmission(who.id, id);
+        return redirect(
+          SUBMISSION.test(id) ? `/developer/submissions/${id}` : "/developer/submissions",
+          NO_STORE,
+          303,
+        );
+      }
+      case "/developer/review/decide": {
+        if (!(await control.isReviewer(who.id))) return json(403, "FORBIDDEN", "Reviewers only.");
+        const id = text(form.get("id"));
+        const decided = await control.decideSubmission(
+          id,
+          text(form.get("code")),
+          text(form.get("reason")),
+          `@${who.handle}`,
+        );
+        if (decided.ok)
+          return redirect(`/developer/review/${decided.submission.id}`, NO_STORE, 303);
+        const found = await control.submission(null, id);
+        if (found === null) return redirect("/developer/review", NO_STORE, 303);
+        return page(
+          developerPage(
+            { kind: "reviewing", submission: found, error: decided.message },
+            { ...who, reviewer: true },
+            await owned(who.id),
+            nonce,
+          ),
+          nonce,
+        );
+      }
+      default:
+        return json(404, "NOT_FOUND", "Nothing here.");
+    }
+  }
 
   switch (path) {
     case "/email/send": {
@@ -918,4 +1030,57 @@ async function organizationView(
       expires: i.expires,
     })),
   };
+}
+
+const SUBMISSION = /^sub_[0-9A-HJKMNP-TV-Z]{26}$/;
+const APP_ID = /^[a-z][a-z0-9-]{0,38}\.[a-z][a-z0-9-]{0,62}$/;
+
+/** The Developer Program's pages: Apps, one app, Submissions and one of them, the review queue. */
+async function developerRoute(
+  path: string,
+  who: ConsoleAccount & { id: string },
+  control: DurableObjectStub<ControlObject>,
+  organizations: ConsoleOrganization[],
+  nonce: string,
+  origin: string,
+): Promise<Parameters<typeof html>[0] | null> {
+  const draw = (p: DeveloperPage) => developerPage(p, who, organizations, nonce);
+  if (path === "/developer/apps" || path === "/developer/submissions") {
+    const profile = await control.profileOf(who.id);
+    const submissions = await control.submissionsOf(who.id);
+    const view = {
+      developer: profile.developer,
+      apps: profile.apps,
+      submissions,
+      handle: who.handle,
+      name: who.name,
+    };
+    return draw({ kind: path === "/developer/apps" ? "apps" : "submissions", view });
+  }
+  const appId = /^\/developer\/apps\/([^/]+)$/.exec(path)?.[1];
+  if (appId !== undefined && APP_ID.test(appId)) {
+    const found = await control.profileApp(who.id, appId);
+    return found === null
+      ? null
+      : draw({
+          kind: "app",
+          app: found,
+          organizations: organizations.map((o) => ({ handle: o.handle, name: o.name })),
+          origin,
+        });
+  }
+  const mine = /^\/developer\/submissions\/(sub_[0-9A-HJKMNP-TV-Z]{26})$/.exec(path)?.[1];
+  if (mine !== undefined) {
+    const found = await control.submission(who.id, mine);
+    return found === null ? null : draw({ kind: "submission", submission: found });
+  }
+  if (path === "/developer/review" || path.startsWith("/developer/review/")) {
+    if (who.reviewer !== true) return null;
+    if (path === "/developer/review")
+      return draw({ kind: "review", ...(await control.reviewQueue()) });
+    const id = /^\/developer\/review\/(sub_[0-9A-HJKMNP-TV-Z]{26})$/.exec(path)?.[1];
+    const found = id === undefined ? null : await control.submission(null, id);
+    return found === null ? null : draw({ kind: "reviewing", submission: found });
+  }
+  return null;
 }

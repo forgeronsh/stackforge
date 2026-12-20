@@ -103,23 +103,37 @@ export async function signedCall(
   url: URL,
   accounts: DurableObjectStub<AccountsObject>,
 ): Promise<
-  Response | { raw: Uint8Array<ArrayBuffer>; signed: { account: string; handle: string } }
+  | Response
+  | {
+      raw: Uint8Array<ArrayBuffer>;
+      signed: { account: string; handle: string };
+      /** What the device signed, to keep as a seal: the call itself. */
+      proof: {
+        device: string;
+        at: string;
+        signature: string;
+        method: string;
+        path: string;
+        bodySha256: string;
+      };
+    }
 > {
   const raw = new Uint8Array(await request.arrayBuffer());
   const isBlob = url.pathname.startsWith("/v1/blobs/");
   if (raw.length > (isBlob ? BLOB_BYTES : JSON_BYTES))
     return apiError(413, "SF7011", "The body is larger than Forgeron Cloud takes.");
-  const signed = await accounts.authorizeCall({
+  const proof = {
     device: request.headers.get(DEVICE) ?? "",
     at: request.headers.get(AT) ?? "",
     signature: request.headers.get(SIGNATURE) ?? "",
     method: request.method,
     path: url.pathname,
     bodySha256: hex(await crypto.subtle.digest("SHA-256", raw)),
-  });
+  };
+  const signed = await accounts.authorizeCall(proof);
   if (!signed.ok)
     return apiError(401, "SF0015", `This device is not signed in (${signed.reason}).`);
-  return { raw, signed: { account: signed.account, handle: signed.handle } };
+  return { raw, signed: { account: signed.account, handle: signed.handle }, proof };
 }
 
 export async function deployApi(

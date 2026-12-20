@@ -259,9 +259,10 @@ fn deploys_an_app_then_rolls_it_back() {
     assert_eq!(code, 1);
     assert_eq!(end(&events)["code"], "SF7009");
 
-    // The same app to the Marketplace: refused before joining the Developer Program, then
-    // built and sealed for every Organization, waiting for Forgeron's review.
-    let (code, events) = stackforge(&cloud, home.path(), dir, &["submit"]);
+    // The same app on the profile: refused before joining the Developer Program, then built
+    // and sealed by Forgeron Cloud, private on the profile. The Marketplace comes after it is
+    // public: asking while private is refused.
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["publish"]);
     assert_eq!(code, 1);
     assert_eq!(end(&events)["code"], "SF6021");
     let (code, events) = stackforge(
@@ -271,12 +272,20 @@ fn deploys_an_app_then_rolls_it_back() {
         &["developer", "join", "--name", "Léa Moreau"],
     );
     assert_eq!(code, 0, "{events:?}");
-    let (code, events) = stackforge(&cloud, home.path(), dir, &["submit", "-n", "first listing"]);
+    let (code, events) = stackforge(
+        &cloud,
+        home.path(),
+        dir,
+        &["publish", "-n", "first listing"],
+    );
     assert_eq!(code, 0, "{events:?}");
-    let submitted = &end(&events)["submission"];
-    assert_eq!(submitted["state"], "in-review");
-    assert_eq!(submitted["version"], "1.1.0");
+    let published = &end(&events)["submission"];
+    assert_eq!(published["state"], "published");
+    assert_eq!(published["version"], "1.1.0");
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["submit"]);
+    assert_eq!(code, 1);
+    assert_eq!(end(&events)["code"], "SF6027");
     let (code, events) = stackforge(&cloud, home.path(), dir, &["submissions"]);
     assert_eq!(code, 0);
-    assert_eq!(end(&events)["submissions"][0]["state"], "in-review");
+    assert_eq!(end(&events)["submissions"][0]["state"], "published");
 }

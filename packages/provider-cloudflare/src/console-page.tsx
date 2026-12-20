@@ -15,6 +15,17 @@ import { HostingPage } from "./console-hosting.tsx";
 import { UpdatesPage } from "./console-updates.tsx";
 import { UsagePage } from "./console-usage.tsx";
 import {
+  AppBody,
+  DeveloperAppsBody,
+  type ProfileEntry,
+  ReviewBody,
+  ReviewQueueBody,
+  SubmissionBody,
+  SubmissionsBody,
+  type DeveloperView,
+} from "./console-developer.tsx";
+import type { Submission } from "./developer.ts";
+import {
   Activity01Icon,
   Analytics01Icon,
   ArrowLeft01Icon,
@@ -80,6 +91,8 @@ export interface ConsoleAccount {
   name: string;
   email: string | null;
   devices: { id: string; name: string; used: number }[];
+  /** Whether it reviews the Developer Program's submissions for Forgeron. */
+  reviewer?: boolean;
 }
 
 export interface ConsoleOrganization {
@@ -206,6 +219,9 @@ function accountNav(account: ConsoleAccount, organizations: ConsoleOrganization[
         },
         { href: "/developer/team", label: "Developers", icon: UserMultiple02Icon },
         { href: "/developer/verification", label: "Verification", icon: Building03Icon },
+        ...(account.reviewer === true
+          ? [{ href: "/developer/review", label: "Review", icon: CheckmarkCircle02Icon }]
+          : []),
       ],
     },
     {
@@ -620,28 +636,6 @@ const ACCOUNT_SECTIONS: Record<
       />
     ),
   },
-  "/developer/apps": {
-    title: "Apps",
-    group: "Developer Program",
-    sub: "The apps you publish, each under its reserved identifier.",
-    draw: () => (
-      <Soon
-        title="No app yet"
-        text={
-          <>
-            An app appears here once you deploy it with <Code>stackforge deploy</Code>.
-          </>
-        }
-        holds={[
-          <>
-            Each app's identifier (such as <Code>acme.crm</Code>), versions and where it is
-            installed
-          </>,
-          "Its permissions, as its manifest declares them",
-        ]}
-      />
-    ),
-  },
   "/developer/builds": {
     title: "Builds",
     group: "Developer Program",
@@ -653,22 +647,6 @@ const ACCOUNT_SECTIONS: Record<
         holds={[
           "Each build with its steps, its checks and its log",
           "The permissions a version adds, before it goes out",
-        ]}
-      />
-    ),
-  },
-  "/developer/submissions": {
-    title: "Submissions",
-    group: "Developer Program",
-    sub: "What you ask Forgeron to review: a Marketplace listing, exceptional access, early access.",
-    draw: () => (
-      <Soon
-        title="No submission"
-        text="Nothing waits for a review."
-        holds={[
-          "Marketplace listings and their updates",
-          "Requests for exceptional access and early features",
-          "Each decision, with its code and its reason",
         ]}
       />
     ),
@@ -881,6 +859,117 @@ const ACCOUNT_SECTIONS: Record<
 };
 
 /** A page of the account level other than the overview, or null when there is none. */
+/** What a Developer Program page shows, by its path. */
+export type DeveloperPage =
+  | { kind: "apps"; view: DeveloperView }
+  | {
+      kind: "app";
+      app: ProfileEntry;
+      organizations: { handle: string; name: string }[];
+      origin: string;
+      error?: string;
+    }
+  | { kind: "submissions"; view: DeveloperView }
+  | { kind: "submission"; submission: Submission }
+  | { kind: "review"; waiting: Submission[]; decided: Submission[] }
+  | { kind: "reviewing"; submission: Submission; error?: string };
+
+/** A page of the Developer Program: Apps, Submissions, one submission, the review queue. */
+export function developerPage(
+  page: DeveloperPage,
+  account: ConsoleAccount,
+  organizations: ConsoleOrganization[],
+  nonce: string,
+): Rendered {
+  const group = "Developer Program";
+  const frame = (
+    title: string,
+    here: string,
+    crumbs: [string, string?][],
+    body: ReactNode,
+    line?: ReactNode,
+    refresh = false,
+  ): Rendered => ({
+    status: 200,
+    html: shell({
+      title,
+      account,
+      organizations,
+      here,
+      crumbs: [[group], ...crumbs],
+      body: (
+        <>
+          <PageHeading title={title} {...(line === undefined ? {} : { line })} />
+          {body}
+        </>
+      ),
+      nonce,
+      ...(refresh ? { refresh: true } : {}),
+    }),
+  });
+  const moving = (s: Submission) => s.state === "uploading" || s.state === "building";
+  switch (page.kind) {
+    case "apps":
+      return frame(
+        page.view.developer === null ? "Join the Developer Program" : "Apps",
+        "/developer/apps",
+        [["Apps"]],
+        <DeveloperAppsBody view={page.view} />,
+        page.view.developer === null
+          ? "Publish apps in the Marketplace of Forgeron Cloud, for every Organization."
+          : "The apps you publish, each under its reserved identifier.",
+      );
+    case "app":
+      return frame(
+        page.app.releases[0]?.about.name || page.app.app,
+        "/developer/apps",
+        [["Apps", "/developer/apps"], [page.app.app]],
+        <AppBody
+          app={page.app}
+          organizations={page.organizations}
+          origin={page.origin}
+          {...(page.error === undefined ? {} : { error: page.error })}
+        />,
+      );
+    case "submissions":
+      return frame(
+        "Submissions",
+        "/developer/submissions",
+        [["Submissions"]],
+        <SubmissionsBody view={page.view} />,
+        "Each publication on your profile and each Marketplace request, with its decision.",
+        page.view.submissions.some(moving),
+      );
+    case "submission":
+      return frame(
+        `${page.submission.app} ${page.submission.version ?? ""}`.trim(),
+        "/developer/submissions",
+        [["Submissions", "/developer/submissions"], [page.submission.id]],
+        <SubmissionBody s={page.submission} />,
+        undefined,
+        moving(page.submission),
+      );
+    case "review":
+      return frame(
+        "Review",
+        "/developer/review",
+        [["Review"]],
+        <ReviewQueueBody waiting={page.waiting} decided={page.decided} />,
+        "The versions developers asked the Marketplace for, waiting for a decision.",
+      );
+    case "reviewing":
+      return frame(
+        `${page.submission.app} ${page.submission.version ?? ""}`.trim(),
+        "/developer/review",
+        [["Review", "/developer/review"], [page.submission.id]],
+        <ReviewBody
+          s={page.submission}
+          {...(page.error === undefined ? {} : { error: page.error })}
+        />,
+      );
+  }
+}
+
 export function accountSectionPage(
   path: string,
   account: ConsoleAccount,

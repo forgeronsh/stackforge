@@ -26,10 +26,17 @@ import {
   isDecisionCode,
   maySubmit,
   publisherName,
+  VISIBILITIES,
+  asksNothingNew,
   type About,
   type Developer,
+  type DeveloperSeal,
+  type Listing,
+  type ProfileApp,
+  type Release,
   type SourceFile,
   type Submission,
+  type Visibility,
 } from "./developer.ts";
 import { gzipTar } from "./tar.ts";
 
@@ -44,6 +51,8 @@ export interface ControlBindings extends OrgBindings {
    * root, and `reconcile` adds them to the older ones. Public keys only, so a plain variable.
    */
   SF_AUTHORITIES?: string;
+  /** The Organization whose owner reviews Marketplace submissions (default `forgeronsh`). */
+  SF_REVIEW_ORG?: string;
   /** The Builds service and the Seal Worker, which build and seal the system apps. */
   SF_BUILD?: DurableObjectNamespace<BuildObject>;
   SF_SEAL?: Service<SealService>;
@@ -471,15 +480,19 @@ export class ControlObject extends DurableObject<ControlBindings> {
   }
 
   /**
-   * Opens a submission of `app` from its source `files` (as `stackforge deploy` lists them):
-   * the files Forgeron Cloud lacks come back in `missing`, for the CLI to send.
+   * Opens a publication of `app` on the developer's profile from its source `files` (as
+   * `stackforge deploy` lists them), sealed by the developer's device: the files Forgeron Cloud
+   * lacks come back in `missing`, for the CLI to send.
    */
-  async submit(input: {
+  async publish(input: {
     account: string;
     handle: string;
     app: string;
     files: SourceFile[];
     note: string;
+    /** The developer's seal over the call that listed the files, and the call's body. */
+    seal: DeveloperSeal;
+    body: Uint8Array<ArrayBuffer>;
   }): Promise<{ ok: true; submission: Submission } | { ok: false; code: string; message: string }> {
     const store = this.#developers();
     const developer = store.developer(input.account);
@@ -497,7 +510,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
         code: "SF6022",
         message: `${input.app} does not start with your handle (${input.handle}) nor one of your Organizations'.`,
       };
-    const open = store.openOf(input.app);
+    const open = store.openOf(input.app, "profile");
     if (open !== null)
       return {
         ok: false,
@@ -511,10 +524,14 @@ export class ControlObject extends DurableObject<ControlBindings> {
     for (const file of input.files)
       if (!missing.includes(file.digest) && !(await blobs.has(blobKey(file.digest))))
         missing.push(file.digest);
+    // The seal stays checkable: the signed call's body is kept under its digest.
+    await blobs.put(blobKey(`sha256:${input.seal.bodySha256}`), input.body);
     const now = new Date().toISOString();
     const submission: Submission = {
       id: `sub_${ulid(Date.now(), crypto.getRandomValues(new Uint8Array(10)))}`,
       account: input.account,
+      target: "profile",
+      seal: input.seal,
       publisher: developer.handle,
       app: input.app,
       version: null,
@@ -661,14 +678,14 @@ export class ControlObject extends DurableObject<ControlBindings> {
     } catch {
       return fail("The bundle has no readable manifest.json.");
     }
-    if (store.taken(submission.app, version, submission.id))
+    if (store.taken(submission.app, version))
       return (
         store.update(
           submission.id,
           {
             state: "failed",
             version,
-            error: `SF6024: ${submission.app} ${version} was already submitted: raise the version in the manifest.`,
+            error: `SF6024: ${submission.app} ${version} is already on your profile: raise the version in the manifest.`,
           },
           now(),
         ) ?? submission
@@ -676,17 +693,34 @@ export class ControlObject extends DurableObject<ControlBindings> {
     const bucket = this.#blobs();
     for (const [path, bytes] of Object.entries(files))
       await bucket.put(systemKey(digest, path), bytes);
+    const about = aboutOf(files);
+    const at = now();
+    // Built by Forgeron Cloud from the developer's sealed source: a release of their profile,
+    // private until they share it.
+    store.release({
+      app: submission.app,
+      version,
+      account: submission.account,
+      publisher: submission.publisher,
+      digest,
+      paths: Object.keys(files),
+      about,
+      submission: submission.id,
+      provenance: "forgeron-cloud",
+      seal: submission.seal,
+      published: at,
+    });
     return (
       store.update(
         submission.id,
         {
-          state: "in-review",
+          state: "published",
           version,
           digest,
           paths: Object.keys(files),
-          about: aboutOf(files),
+          about,
         },
-        now(),
+        at,
       ) ?? submission
     );
   }
@@ -751,6 +785,9 @@ export class ControlObject extends DurableObject<ControlBindings> {
         submission: found.id,
         published: at,
       });
+      // Its profile entry (an app published since the profile exists) is in the Marketplace now.
+      const entry = store.profileApp(found.app);
+      if (entry !== null) store.setVisibility(found.app, "marketplace", entry.share, at);
     }
     const submission = store.update(
       id,
@@ -787,6 +824,241 @@ export class ControlObject extends DurableObject<ControlBindings> {
       at,
     );
     return { ok: true, submission: submission ?? found };
+  }
+
+  /**
+   * The developer asks for a place in the Marketplace for the latest release of `app`: listed
+   * at once when it asks for nothing the listed version did not, else waiting for a reviewer.
+   */
+  requestMarketplace(
+    account: string,
+    app: string,
+    note: string,
+  ):
+    | { ok: true; submission: Submission; listed: boolean }
+    | { ok: false; code: string; message: string } {
+    const store = this.#developers();
+    const entry = store.profileApp(app);
+    if (entry === null || entry.account !== account)
+      return { ok: false, code: "SF6026", message: `${app} is not an app of your profile.` };
+    if (entry.visibility === "private" || entry.visibility === "shared")
+      return {
+        ok: false,
+        code: "SF6027",
+        message: `${app} is ${entry.visibility}: make it public first (it asks a verification).`,
+      };
+    const release = store.releaseOf(app, entry.latest);
+    if (release === null)
+      return { ok: false, code: "SF6026", message: `${app} has no release yet.` };
+    const listed = store.listing(app);
+    if (listed?.version === release.version)
+      return {
+        ok: false,
+        code: "SF6025",
+        message: `${app} ${release.version} is already in the Marketplace: publish a new version.`,
+      };
+    const open = store.openOf(app, "marketplace");
+    if (open !== null)
+      return {
+        ok: false,
+        code: "SF6023",
+        message: `${app} already has a request in progress (${open.id}): withdraw it first.`,
+      };
+    const at = new Date().toISOString();
+    const submission: Submission = {
+      id: `sub_${ulid(Date.now(), crypto.getRandomValues(new Uint8Array(10)))}`,
+      account,
+      target: "marketplace",
+      seal: release.seal,
+      publisher: release.publisher,
+      app,
+      version: release.version,
+      state: "in-review",
+      note: note.slice(0, 2000),
+      files: [],
+      missing: [],
+      build: null,
+      digest: release.digest,
+      paths: release.paths,
+      about: release.about,
+      decision: null,
+      error: null,
+      created: at,
+      updated: at,
+    };
+    store.insert(submission);
+    if (listed === null || !asksNothingNew(release.about, listed.about))
+      return { ok: true, submission, listed: false };
+    // Same permissions as the listed version: no one needs to read it again (T-200 by Forgeron).
+    store.publish(this.#listingOf(release, submission.id, at));
+    store.setVisibility(app, "marketplace", entry.share, at);
+    const decided = store.update(
+      submission.id,
+      {
+        state: "published",
+        decision: {
+          code: "T-200",
+          label: DECISIONS["T-200"].label,
+          reason: "It asks for no permission the listed version did not.",
+          by: "forgeron",
+          at,
+        },
+      },
+      at,
+    );
+    return { ok: true, submission: decided ?? submission, listed: true };
+  }
+
+  #listingOf(release: Release, submission: string, at: string): Listing {
+    return {
+      app: release.app,
+      publisher: release.publisher,
+      version: release.version,
+      digest: release.digest,
+      paths: release.paths,
+      about: release.about,
+      submission,
+      published: at,
+    };
+  }
+
+  /** Who may install `app` of a profile: private, shared by link, public. Never the Marketplace. */
+  setAppVisibility(
+    account: string,
+    app: string,
+    visibility: Visibility,
+  ): { ok: true; app: ProfileApp } | { ok: false; code: string; message: string } {
+    const store = this.#developers();
+    const entry = store.profileApp(app);
+    if (entry === null || entry.account !== account)
+      return { ok: false, code: "SF6026", message: `${app} is not an app of your profile.` };
+    if (!VISIBILITIES.includes(visibility) || visibility === "marketplace")
+      return {
+        ok: false,
+        code: "SF6028",
+        message: "Choose private, shared or public: the Marketplace is asked with `submit`.",
+      };
+    if (visibility === "public") {
+      const release = store.releaseOf(app, entry.latest);
+      if (release === null || release.about.summary.trim() === "")
+        return {
+          ok: false,
+          code: "SF6029",
+          message: "A public app says what it does: give app.summary in its manifest.",
+        };
+    }
+    const at = new Date().toISOString();
+    if (entry.visibility === "marketplace") store.unlist(app);
+    const share =
+      visibility === "private"
+        ? null
+        : (entry.share ??
+          [...crypto.getRandomValues(new Uint8Array(12))]
+            .map((b) => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32])
+            .join("")
+            .padEnd(16, "x"));
+    store.setVisibility(app, visibility, share, at);
+    return { ok: true, app: store.profileApp(app) ?? entry };
+  }
+
+  /** A new secret for the share link: the old one stops working. */
+  rotateShare(
+    account: string,
+    app: string,
+  ): { ok: true; app: ProfileApp } | { ok: false; code: string; message: string } {
+    const store = this.#developers();
+    const entry = store.profileApp(app);
+    if (entry === null || entry.account !== account)
+      return { ok: false, code: "SF6026", message: `${app} is not an app of your profile.` };
+    if (entry.share === null)
+      return { ok: false, code: "SF6028", message: `${app} is private: it has no link.` };
+    const share = [...crypto.getRandomValues(new Uint8Array(16))]
+      .map((b) => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32])
+      .join("");
+    this.#developers().setVisibility(app, entry.visibility, share, new Date().toISOString());
+    return { ok: true, app: this.#developers().profileApp(app) ?? entry };
+  }
+
+  /** The apps on an account's profile, each with its releases. */
+  profileOf(account: string): {
+    developer: Developer | null;
+    apps: (ProfileApp & { releases: Release[] })[];
+  } {
+    const store = this.#developers();
+    return {
+      developer: store.developer(account),
+      apps: store.profileApps(account).map((a) => ({ ...a, releases: store.releases(a.app) })),
+    };
+  }
+
+  /** One app of a profile as its developer sees it, or `null`. */
+  profileApp(account: string, app: string): (ProfileApp & { releases: Release[] }) | null {
+    return this.profileOf(account).apps.find((a) => a.app === app) ?? null;
+  }
+
+  /** What anyone may see of a developer: their public and Marketplace apps. */
+  publicProfile(handle: string): {
+    developer: Developer;
+    apps: { app: string; version: string; visibility: Visibility; about: About }[];
+  } | null {
+    const store = this.#developers();
+    const row = this.ctx.storage.sql
+      .exec("SELECT account FROM developer WHERE handle = ?", handle)
+      .toArray()[0];
+    if (row === undefined) return null;
+    const developer = store.developer(String(row.account));
+    if (developer === null) return null;
+    const apps = store
+      .profileApps(developer.account)
+      .filter((a) => a.visibility === "public" || a.visibility === "marketplace")
+      .flatMap((a) => {
+        const release = store.releaseOf(a.app, a.latest);
+        return release === null
+          ? []
+          : [{ app: a.app, version: a.latest, visibility: a.visibility, about: release.about }];
+      });
+    return { developer, apps };
+  }
+
+  /** Whether the account owns the Organization whose owner reviews the Marketplace. */
+  isReviewer(account: string): boolean {
+    const org = this.#find(this.env.SF_REVIEW_ORG ?? "forgeronsh");
+    return org !== null && org.owner === account;
+  }
+
+  /**
+   * Installs a release of a developer's profile in `handle`, as its admin asks: the Marketplace
+   * version when listed, the latest when public, one with the link's secret when shared, and in
+   * the developer's own Organizations when private.
+   */
+  async installRelease(
+    handle: string,
+    app: string,
+    by: string,
+    share?: string,
+  ): Promise<{ ok: true; version: string } | { ok: false; message: string }> {
+    const store = this.#developers();
+    const entry = store.profileApp(app);
+    if (entry === null) return { ok: false, message: `${app} is not on a developer's profile.` };
+    const org = this.#find(handle);
+    if (org === null) return { ok: false, message: `${handle} is not an Organization.` };
+    const mine = org.owner === entry.account;
+    const allowed =
+      mine ||
+      entry.visibility === "public" ||
+      entry.visibility === "marketplace" ||
+      (entry.visibility === "shared" && share !== undefined && share === entry.share);
+    if (!allowed)
+      return { ok: false, message: `${app} is private: its developer did not share it.` };
+    const listed = entry.visibility === "marketplace" ? store.listing(app) : null;
+    const release = store.releaseOf(app, listed?.version ?? entry.latest);
+    if (release === null) return { ok: false, message: `${app} has no release.` };
+    const result = await this.#org(handle).installStored(release.digest, release.paths, {
+      approval: by,
+    });
+    return result.ok
+      ? { ok: true, version: release.version }
+      : { ok: false, message: `${result.code}: ${result.message}` };
   }
 
   /** The Marketplace's apps of the developers: their published versions. */

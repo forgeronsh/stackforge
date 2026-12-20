@@ -1,14 +1,22 @@
 /**
- * The Developer Program of Forgeron Cloud: who joined it, what they submit to the Marketplace,
- * and what Forgeron decided. It lives in the control plane's database (one place, read by every
- * Organization's Marketplace); this module holds its tables and its rules, `control.ts` the
- * steps that build and seal a submitted version.
+ * The Developer Program of Forgeron Cloud: who joined it, the apps on their profile, what they
+ * submit to the Marketplace and what Forgeron decided. It lives in the control plane's database
+ * (one place, read by every Organization); this module holds its tables and its rules,
+ * `control.ts` the steps that build and seal a version.
  *
- * A submission goes `uploading` (the CLI sends the source files Forgeron Cloud lacks), then
- * `building` (built and sealed like any version, for every Organization: no `signedFor`), then
- * `in-review`. A reviewer of Forgeron then publishes it (T-200), asks for changes (T-4xx) or
- * refuses it (T-5xx); the developer may withdraw it before (T-900). A published version is the
- * app's listing in the Marketplace, until a newer one is published.
+ * Steps 4 to 6 of an app's way out (the distribution levels Ely decided on Dec 20, 2026):
+ *
+ * - `stackforge publish` sends the source, sealed by the developer's device (their seal over
+ *   the list of files: path, digest, size). The submission goes `uploading`, then `building`
+ *   (built by Forgeron Cloud from that source and sealed by Forgeron, for every Organization),
+ *   then `published`: a release on the developer's profile, private until they share it.
+ * - On the profile an app is private (the developer's own Organizations), shared by link,
+ *   public, or in the Marketplace. Visibility lives here, not in the seal: changing it never
+ *   reseals the bundle.
+ * - `stackforge submit` asks for the Marketplace: a public app's latest release goes `in-review`
+ *   (the first version, or one that asks for a new permission), or is listed at once otherwise.
+ *   A reviewer publishes it (T-200), asks for changes (T-4xx) or refuses it (T-5xx); the
+ *   developer may withdraw it before (T-900).
  */
 import { isReservedAppId } from "@stackforge/contracts/trust";
 
@@ -17,6 +25,34 @@ export interface About {
   name: string;
   summary: string;
   permissions: { permission: string; level: string | null; why: string | null }[];
+}
+
+/** Who may install an app of a developer's profile. */
+export type Visibility = "private" | "shared" | "public" | "marketplace";
+export const VISIBILITIES: readonly Visibility[] = ["private", "shared", "public", "marketplace"];
+
+/** What a submission asks for: a release on the profile, or a place in the Marketplace. */
+export type Target = "profile" | "marketplace";
+
+/**
+ * Where a bundle was built. Releases of a profile are always built by Forgeron Cloud from the
+ * source; a developer's own build (steps 2 and 3) never comes here.
+ */
+type Provenance = "forgeron-cloud" | "developer";
+
+/**
+ * The developer's seal over what they sent: their device signed the call that listed the source
+ * files (`stackforge-call`, its method, path and body digest). Anyone with the device's public
+ * key and the body (kept under `body`) can check it again.
+ */
+export interface DeveloperSeal {
+  device: string;
+  publicKey: string;
+  at: string;
+  signature: string;
+  method: string;
+  path: string;
+  bodySha256: string;
 }
 
 export type SubmissionState =
@@ -77,6 +113,7 @@ interface Decision {
 export interface Submission {
   id: string;
   account: string;
+  target: Target;
   /** The publisher's handle, as the Marketplace shows it (`@lea`). */
   publisher: string;
   app: string;
@@ -93,7 +130,36 @@ export interface Submission {
   about: About | null;
   decision: Decision | null;
   error: string | null;
+  /** The developer's seal over the source list (profile releases). */
+  seal: DeveloperSeal | null;
   created: string;
+  updated: string;
+}
+
+/** A version on a developer's profile: built by Forgeron Cloud, sealed by both. */
+export interface Release {
+  app: string;
+  version: string;
+  account: string;
+  publisher: string;
+  digest: string;
+  paths: string[];
+  about: About;
+  submission: string;
+  provenance: Provenance;
+  seal: DeveloperSeal | null;
+  published: string;
+}
+
+/** An app of a developer's profile and who may install it. */
+export interface ProfileApp {
+  app: string;
+  account: string;
+  publisher: string;
+  visibility: Visibility;
+  /** The secret of the share link, while shared (or more). */
+  share: string | null;
+  latest: string;
   updated: string;
 }
 
@@ -122,6 +188,20 @@ const DEVELOPER_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS listing (app TEXT PRIMARY KEY, publisher TEXT NOT NULL,
     version TEXT NOT NULL, digest TEXT NOT NULL, paths TEXT NOT NULL, about TEXT NOT NULL,
     submission TEXT NOT NULL, published TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS release (app TEXT NOT NULL, version TEXT NOT NULL,
+    account TEXT NOT NULL, publisher TEXT NOT NULL, digest TEXT NOT NULL, paths TEXT NOT NULL,
+    about TEXT NOT NULL, submission TEXT NOT NULL, provenance TEXT NOT NULL, seal TEXT,
+    published TEXT NOT NULL, PRIMARY KEY (app, version))`,
+  `CREATE TABLE IF NOT EXISTS profile_app (app TEXT PRIMARY KEY, account TEXT NOT NULL,
+    publisher TEXT NOT NULL, visibility TEXT NOT NULL, share TEXT, latest TEXT NOT NULL,
+    updated TEXT NOT NULL)`,
+  "CREATE INDEX IF NOT EXISTS profile_app_account ON profile_app (account, app)",
+];
+
+/** Columns added after the first tables reached production. */
+const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
+  ["submission", "target", "TEXT NOT NULL DEFAULT 'marketplace'"],
+  ["submission", "seal", "TEXT"],
 ];
 
 /** The publisher's name: what a person reads, 1 to 80 characters. */
@@ -151,6 +231,7 @@ function submissionOf(r: Row): Submission {
   return {
     id: String(r.id),
     account: String(r.account),
+    target: (String(r.target ?? "marketplace") === "profile" ? "profile" : "marketplace") as Target,
     publisher: String(r.publisher),
     app: String(r.app),
     version: text(r.version ?? null),
@@ -164,9 +245,48 @@ function submissionOf(r: Row): Submission {
     about: parsed(r.about ?? null, null as About | null),
     decision: parsed(r.decision ?? null, null as Decision | null),
     error: text(r.error ?? null),
+    seal: parsed(r.seal ?? null, null as DeveloperSeal | null),
     created: String(r.created),
     updated: String(r.updated),
   };
+}
+
+function releaseOf(r: Row): Release {
+  return {
+    app: String(r.app),
+    version: String(r.version),
+    account: String(r.account),
+    publisher: String(r.publisher),
+    digest: String(r.digest),
+    paths: parsed(r.paths ?? null, [] as string[]),
+    about: parsed(r.about ?? null, { name: "", summary: "", permissions: [] } as About),
+    submission: String(r.submission),
+    provenance: String(r.provenance) === "developer" ? "developer" : "forgeron-cloud",
+    seal: parsed(r.seal ?? null, null as DeveloperSeal | null),
+    published: String(r.published),
+  };
+}
+
+function profileAppOf(r: Row): ProfileApp {
+  const visibility = String(r.visibility) as Visibility;
+  return {
+    app: String(r.app),
+    account: String(r.account),
+    publisher: String(r.publisher),
+    visibility: VISIBILITIES.includes(visibility) ? visibility : "private",
+    share: text(r.share ?? null),
+    latest: String(r.latest),
+    updated: String(r.updated),
+  };
+}
+
+/**
+ * Whether a version asks for nothing the listed one did not: the same permissions at the same
+ * levels or fewer. Such a version of a Marketplace app is listed without a person reading it.
+ */
+export function asksNothingNew(next: About, listed: About): boolean {
+  const had = new Set(listed.permissions.map((p) => `${p.permission}:${p.level ?? ""}`));
+  return next.permissions.every((p) => had.has(`${p.permission}:${p.level ?? ""}`));
 }
 
 /** The tables of the Developer Program, in the control plane's SQLite. */
@@ -176,6 +296,13 @@ export class DeveloperStore {
   constructor(sql: SqlStorage) {
     this.#sql = sql;
     for (const statement of DEVELOPER_SCHEMA) sql.exec(statement);
+    for (const [table, column, definition] of ADDED_COLUMNS) {
+      const has = sql
+        .exec(`PRAGMA table_info(${table})`)
+        .toArray()
+        .some((c) => c.name === column);
+      if (!has) sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
   }
 
   developer(account: string): Developer | null {
@@ -205,11 +332,12 @@ export class DeveloperStore {
 
   insert(s: Submission): void {
     this.#sql.exec(
-      `INSERT INTO submission (id, account, publisher, app, version, state, note, files, missing,
-        build, digest, paths, about, decision, error, created, updated)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO submission (id, account, target, publisher, app, version, state, note, files,
+        missing, build, digest, paths, about, decision, error, seal, created, updated)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       s.id,
       s.account,
+      s.target,
       s.publisher,
       s.app,
       s.version,
@@ -223,6 +351,7 @@ export class DeveloperStore {
       s.about === null ? null : JSON.stringify(s.about),
       s.decision === null ? null : JSON.stringify(s.decision),
       s.error,
+      s.seal === null ? null : JSON.stringify(s.seal),
       s.created,
       s.updated,
     );
@@ -231,10 +360,10 @@ export class DeveloperStore {
   /** Changes some fields of a submission (JSON ones given as values). */
   update(
     id: string,
-    fields: Partial<Omit<Submission, "id" | "account" | "app" | "created">>,
+    fields: Partial<Omit<Submission, "id" | "account" | "app" | "created" | "target">>,
     now: string,
   ): Submission | null {
-    const json = new Set(["files", "missing", "paths", "about", "decision"]);
+    const json = new Set(["files", "missing", "paths", "about", "decision", "seal"]);
     const names = Object.keys(fields);
     if (names.length > 0)
       this.#sql.exec(
@@ -290,24 +419,92 @@ export class DeveloperStore {
       .map(submissionOf);
   }
 
-  /** The submission of `app` still moving, if one is. */
-  openOf(app: string): Submission | null {
-    return this.open().find((s) => s.app === app) ?? null;
+  /** The submission of `app` for `target` still moving, if one is. */
+  openOf(app: string, target: Target): Submission | null {
+    return this.open().find((s) => s.app === app && s.target === target) ?? null;
   }
 
-  /** Whether `version` of `app` was published, or waits for its review. */
-  taken(app: string, version: string, besides: string): boolean {
+  /** Whether `version` of `app` is already on the profile. */
+  taken(app: string, version: string): boolean {
     return (
       this.#sql
-        .exec(
-          `SELECT 1 FROM submission WHERE app = ? AND version = ? AND id != ?
-           AND state IN ('in-review', 'published') LIMIT 1`,
-          app,
-          version,
-          besides,
-        )
+        .exec("SELECT 1 FROM release WHERE app = ? AND version = ? LIMIT 1", app, version)
         .toArray().length > 0
     );
+  }
+
+  /** Puts a built and sealed version on the profile; a new app there starts private. */
+  release(r: Release): ProfileApp {
+    this.#sql.exec(
+      `INSERT INTO release (app, version, account, publisher, digest, paths, about, submission,
+        provenance, seal, published) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      r.app,
+      r.version,
+      r.account,
+      r.publisher,
+      r.digest,
+      JSON.stringify(r.paths),
+      JSON.stringify(r.about),
+      r.submission,
+      r.provenance,
+      r.seal === null ? null : JSON.stringify(r.seal),
+      r.published,
+    );
+    this.#sql.exec(
+      `INSERT INTO profile_app (app, account, publisher, visibility, share, latest, updated)
+       VALUES (?, ?, ?, 'private', NULL, ?, ?)
+       ON CONFLICT (app) DO UPDATE SET latest = excluded.latest, updated = excluded.updated`,
+      r.app,
+      r.account,
+      r.publisher,
+      r.version,
+      r.published,
+    );
+    return this.profileApp(r.app) as ProfileApp;
+  }
+
+  /** The releases of an app, newest first. */
+  releases(app: string): Release[] {
+    return this.#sql
+      .exec("SELECT * FROM release WHERE app = ? ORDER BY published DESC", app)
+      .toArray()
+      .map(releaseOf);
+  }
+
+  releaseOf(app: string, version: string): Release | null {
+    const r = this.#sql
+      .exec("SELECT * FROM release WHERE app = ? AND version = ?", app, version)
+      .toArray()[0];
+    return r === undefined ? null : releaseOf(r);
+  }
+
+  profileApp(app: string): ProfileApp | null {
+    const r = this.#sql.exec("SELECT * FROM profile_app WHERE app = ?", app).toArray()[0];
+    return r === undefined ? null : profileAppOf(r);
+  }
+
+  /** The apps on an account's profile, by id. */
+  profileApps(account: string): ProfileApp[] {
+    return this.#sql
+      .exec("SELECT * FROM profile_app WHERE account = ? ORDER BY app", account)
+      .toArray()
+      .map(profileAppOf);
+  }
+
+  /** Sets who may install an app; `share` is the link's secret (kept, or a new one). */
+  setVisibility(app: string, visibility: Visibility, share: string | null, now: string): void {
+    this.#sql.exec(
+      "UPDATE profile_app SET visibility = ?, share = ?, updated = ? WHERE app = ?",
+      visibility,
+      share,
+      now,
+      app,
+    );
+  }
+
+  /** Takes an app out of the Marketplace (its profile keeps it). */
+  unlist(app: string): void {
+    this.#sql.exec("DELETE FROM listing WHERE app = ?", app);
   }
 
   publish(listing: Listing): void {
