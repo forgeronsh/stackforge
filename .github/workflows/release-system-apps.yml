@@ -63,6 +63,11 @@ jobs:
             *) echo "::error::unknown choice $CHOICE"; exit 1 ;;
           esac
           for app in $apps; do
-            bun scripts/release-system-app.ts "$app"
+            # Hub and Administration carry their Clearances (system/<app>-clearances.json).
+            if [ -f "system/$app-clearances.json" ]; then
+              bun scripts/release-system-app.ts "$app" --clearances "system/$app-clearances.json"
+            else
+              bun scripts/release-system-app.ts "$app"
+            fi
           done
           bun scripts/release-system-app.ts --reconcile
