@@ -24,6 +24,8 @@ beforeAll(async () => {
     },
     text: { SF_DOMAIN: "forgeron.test", SF_MAIL_FROM: "noreply@forgeron.test" },
     loaders: ["SF_LOADER"],
+    // The real tail of apps' logs, as a service binding, like the deployed Worker's.
+    entrypoints: { SF_APP_TAIL: "AppLogTail" },
   });
 }, 60_000);
 
@@ -206,6 +208,59 @@ describe("the platform worker", () => {
       });
     }
   });
+});
+
+describe("a big bundle", () => {
+  // Production broke on what the small fixtures never had: the real administration bundle was
+  // megabytes of code, and its source maps were 14 MB. Tests with tiny apps proved nothing.
+  it("is installed, kept, served and its big file streamed, the real entry and the real tail", async () => {
+    const big = "x".repeat(12 * 1024 * 1024);
+    const bigApp = `const PAD = ${JSON.stringify(big)};
+export default {
+  async fetch(request) {
+    console.log(JSON.stringify({ level: "info", message: "big app answered" }));
+    return Response.json({ pad: PAD.length, path: new URL(request.url).pathname });
+  },
+};
+`;
+    await org("big", "configureOrganization", { handle: "big", root: trustRoot("big") });
+    const v = await sealedBundle({
+      org: "big",
+      app: "local.big",
+      version: "1.0.0",
+      migrations: [["20261218000000_init.sql", 'CREATE TABLE "seen" ("id" TEXT PRIMARY KEY);']],
+      worker: bigApp,
+      assets: {
+        "index.html": "<!doctype html>",
+        "data.bin": "y".repeat(16 * 1024 * 1024),
+      },
+    });
+    const start = Date.now();
+    const reply = await worker.fetch("/__test/install?org=big", {
+      method: "POST",
+      body: JSON.stringify({ files: v.files }),
+    });
+    expect(await reply.json()).toMatchObject({ ok: true, outcome: "live" });
+    const person = (await org("big", "addPerson", {
+      name: "Eve",
+      email: "eve@big.test",
+    })) as string;
+    await org("big", "addToTeam", person, "admin");
+    const { token } = (await org("big", "startSession", person, "passkey")) as { token: string };
+    const handed = await at("https://big.forgeron.test/?app=big", {
+      cookie: `__Host-sf_org=${token}`,
+    });
+    const traded = await at(handed.headers.get("location") ?? "");
+    const cookie = (traded.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const cold = await at("https://big-big.forgeron.test/hello", { cookie });
+    expect(cold.status).toBe(200);
+    expect(await cold.json()).toEqual({ pad: 12 * 1024 * 1024, path: "/hello" });
+    const file = await at("https://big-big.forgeron.test/data.bin", { cookie });
+    expect(file.status).toBe(200);
+    expect((await file.arrayBuffer()).byteLength).toBe(16 * 1024 * 1024);
+    // Install, first load and a 16 MB file: seconds, not the minute that production took.
+    expect(Date.now() - start).toBeLessThan(30_000);
+  }, 60_000);
 });
 
 describe("the platform's mail", () => {

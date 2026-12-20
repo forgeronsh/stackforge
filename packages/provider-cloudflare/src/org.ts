@@ -133,6 +133,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sf_challenge (challenge TEXT PRIMARY KEY, purpose TEXT NOT NULL,
     session TEXT, expires INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_org_config (k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sf_deploy (id TEXT PRIMARY KEY, app TEXT NOT NULL, at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_install (app TEXT PRIMARY KEY, state TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_install_history (seq INTEGER PRIMARY KEY, app TEXT NOT NULL,
     entry TEXT NOT NULL)`,
@@ -1138,6 +1139,34 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return { session, token, expires: s.expires };
   }
 
+  /**
+   * Sessions for the post-deploy smoke test (scripts/smoke-cloud.ts): a fixed test person in the admin
+   * team, one fresh Organization session, and one app session per installed app asked for.
+   * Only a test Organization reaches this (`smokeci*`, checked by the Control object).
+   */
+  smokeSessions(apps: string[]): { tokens: Record<string, string> } {
+    const email = "smoke@forgeron.sh";
+    const person = this.#personByEmail(email)?.id ?? this.addPerson({ name: "Smoke test", email });
+    this.addToTeam(person, ADMIN_TEAM);
+    const { session } = this.#open(person, "email_code");
+    const org = this.#orgSession("id", session);
+    if (typeof org === "string") throw new Error(`smoke_session: ${org}`);
+    const tokens: Record<string, string> = {};
+    for (const app of apps) {
+      if (!this.#app(app)) continue;
+      const token = randomToken();
+      this.ctx.storage.sql.exec(
+        "INSERT INTO app_session (token_sha256, org_session, app, expires) VALUES (?, ?, ?, ?)",
+        sha256(token),
+        org.id,
+        app,
+        appSessionExpiry(org.s, DEFAULT_SESSION_POLICY),
+      );
+      tokens[app] = token;
+    }
+    return { tokens };
+  }
+
   /** Signs out (by token) or ends a session (by id, an admin): its app sessions go with it. */
   endSession(by: { token: string } | { session: string }): void {
     const id =
@@ -1650,7 +1679,11 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       }
       const row = this.#rows("SELECT state FROM sf_install WHERE app = ?", app)[0];
       const state = row ? (JSON.parse(String(row[0])) as InstallState) : emptyInstallState();
-      const builders = org.root.authorities.filter((a) => a.role === "release-ca").map((a) => a.id);
+      // The build seals that vouch for migrations: Forgeron's release key, and its official key,
+      // which only seals what the Builds service built (sealOfficialBuild).
+      const builders = org.root.authorities
+        .filter((a) => a.role === "release-ca" || a.role === "official")
+        .map((a) => a.id);
       const installer = new Installer(
         state,
         this.#runtime(org.handle, app),
@@ -1964,6 +1997,24 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     restore: "code-only" | "before-migration" = "code-only",
   ): Promise<InstallResult> {
     return this.#installing(app, (installer, now) => installer.rollback(to, restore, now));
+  }
+
+  /** Remembers a deploy of this Organization, for its console's Builds page to list. */
+  recordDeploy(id: string, app: string): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR IGNORE INTO sf_deploy (id, app, at) VALUES (?, ?, ?)",
+      id,
+      app,
+      Date.now(),
+    );
+  }
+
+  /** The latest deploys of this Organization, newest first. */
+  deploys(limit = 30): { id: string; app: string; at: number }[] {
+    return this.#rows(
+      "SELECT id, app, at FROM sf_deploy ORDER BY at DESC, id DESC LIMIT ?",
+      Math.min(Math.max(limit, 1), 100),
+    ).map((r) => ({ id: String(r[0]), app: String(r[1]), at: Number(r[2]) }));
   }
 
   /** The versions of `app` this Organization keeps, and the one waiting. */

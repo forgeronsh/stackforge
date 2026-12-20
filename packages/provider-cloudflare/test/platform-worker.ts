@@ -18,28 +18,51 @@ import {
   type PlatformBindings,
 } from "../src/platform.ts";
 
-export { DatabaseObject, HostCapability } from "../src/platform.ts";
+export { AppLogTail, DatabaseObject, HostCapability } from "../src/platform.ts";
 
 interface Env extends PlatformBindings {
   SF_TEST_BUCKET: DurableObjectNamespace<CodeBucket>;
 }
 
-/** An R2 bucket's few calls, on a Durable Object's storage. */
+/** Rows of a Durable Object's SQLite hold 2 MB at most; R2 has no such limit. */
+const CHUNK = 1024 * 1024;
+
+/** An R2 bucket's few calls, on a Durable Object's storage, in chunks like R2's own big objects. */
 export class CodeBucket extends DurableObject {
   async put(key: string, bytes: Uint8Array): Promise<void> {
-    await this.ctx.storage.put(key, bytes);
+    const parts = Math.max(1, Math.ceil(bytes.byteLength / CHUNK));
+    for (let i = 0; i < parts; i += 1)
+      await this.ctx.storage.put(`${key}\0${i}`, bytes.slice(i * CHUNK, (i + 1) * CHUNK));
+    await this.ctx.storage.put(key, parts);
   }
 
   async get(key: string): Promise<Uint8Array<ArrayBuffer> | null> {
-    return (await this.ctx.storage.get<Uint8Array<ArrayBuffer>>(key)) ?? null;
+    const parts = await this.ctx.storage.get<number>(key);
+    if (parts === undefined) return null;
+    const chunks: Uint8Array[] = [];
+    for (let i = 0; i < parts; i += 1)
+      chunks.push((await this.ctx.storage.get<Uint8Array>(`${key}\0${i}`)) ?? new Uint8Array());
+    const out = new Uint8Array(chunks.reduce((n, c) => n + c.byteLength, 0));
+    let at = 0;
+    for (const c of chunks) {
+      out.set(c, at);
+      at += c.byteLength;
+    }
+    return out as Uint8Array<ArrayBuffer>;
   }
 
   async list(prefix: string): Promise<string[]> {
-    return [...(await this.ctx.storage.list({ prefix })).keys()];
+    return [...(await this.ctx.storage.list({ prefix })).keys()].filter((k) => !k.includes("\0"));
   }
 
   async delete(keys: string[]): Promise<void> {
-    await this.ctx.storage.delete(keys);
+    for (const key of keys) {
+      const parts = (await this.ctx.storage.get<number>(key)) ?? 0;
+      await this.ctx.storage.delete([
+        key,
+        ...Array.from({ length: parts }, (_, i) => `${key}\0${i}`),
+      ]);
+    }
   }
 }
 

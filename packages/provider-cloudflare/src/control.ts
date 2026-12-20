@@ -459,6 +459,31 @@ export class ControlObject extends DurableObject<ControlBindings> {
     return done;
   }
 
+  /**
+   * Short sessions on a test Organization for the post-deploy smoke test. Refused for any
+   * Organization whose handle does not start with `smokeci`: a real one is never reachable here.
+   */
+  async smokeSessions(
+    handle: string,
+    apps: string[],
+  ): Promise<{ ok: true; tokens: Record<string, string> } | { ok: false; message: string }> {
+    if (!/^smokeci[a-z0-9]*$/.test(handle))
+      return { ok: false, message: "Only a smokeci* Organization has smoke sessions." };
+    // The test Organization makes itself the first time, owned by the operator, with the
+    // Essentials and the system apps like any other.
+    if (!this.#find(handle)) {
+      const made = await this.create({
+        handle,
+        name: "Smoke test",
+        owner: "operator",
+        adminEmail: "smoke@forgeron.sh",
+      });
+      if (!made.ok)
+        return { ok: false, message: `The test Organization is refused: ${made.reason}.` };
+    }
+    return { ok: true, ...(await this.#org(handle).smokeSessions(apps)) };
+  }
+
   #org(handle: string): DurableObjectStub<OrgHostObject> {
     return euStub(this.env.SF_ORG_HOST, handle);
   }
