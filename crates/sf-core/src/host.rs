@@ -215,6 +215,7 @@ pub mod limits {
     pub const PEOPLE_IDS: usize = 100;
     pub const PEOPLE_SEARCH_LIMIT: u64 = 50;
     pub const PREFERENCES_BYTES: usize = 65_536;
+    pub const REALTIME_MESSAGE_BYTES: usize = 32_768;
     pub const CALL_TIMEOUT_MS: u64 = 30_000;
 
     /// The limits as `host.hello` gives them, in the contract's names.
@@ -241,6 +242,7 @@ pub mod limits {
             "people_ids": PEOPLE_IDS,
             "people_search_limit": PEOPLE_SEARCH_LIMIT,
             "preferences_bytes": PREFERENCES_BYTES,
+            "realtime_message_bytes": REALTIME_MESSAGE_BYTES,
         })
     }
 }
@@ -256,6 +258,8 @@ pub enum ResourceKind {
     Secret,
     /// A run of a cron, a timer or a queue consumer: what durable steps belong to.
     Job,
+    /// A realtime channel the pages of the app join (M03).
+    Realtime,
 }
 
 impl ResourceKind {
@@ -269,6 +273,7 @@ impl ResourceKind {
             Self::Schedule => "schedule",
             Self::Secret => "secret",
             Self::Job => "job",
+            Self::Realtime => "realtime",
         }
     }
 
@@ -282,6 +287,7 @@ impl ResourceKind {
             "schedule" => Self::Schedule,
             "secret" => Self::Secret,
             "job" => Self::Job,
+            "realtime" => Self::Realtime,
             _ => return None,
         })
     }
@@ -309,6 +315,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("secret.get", Some(ResourceKind::Secret)),
     ("step.get", Some(ResourceKind::Job)),
     ("step.put", Some(ResourceKind::Job)),
+    ("realtime.publish", Some(ResourceKind::Realtime)),
     ("email.send", None),
     ("people.get", None),
     ("people.search", None),

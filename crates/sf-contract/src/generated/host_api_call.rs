@@ -205,6 +205,8 @@ pub enum HostCallOp {
     StepGet,
     #[serde(rename = "step.put")]
     StepPut,
+    #[serde(rename = "realtime.publish")]
+    RealtimePublish,
     #[serde(rename = "email.send")]
     EmailSend,
     #[serde(rename = "people.get")]
@@ -292,6 +294,7 @@ impl ::std::fmt::Display for HostCallOp {
             Self::SecretGet => f.write_str("secret.get"),
             Self::StepGet => f.write_str("step.get"),
             Self::StepPut => f.write_str("step.put"),
+            Self::RealtimePublish => f.write_str("realtime.publish"),
             Self::EmailSend => f.write_str("email.send"),
             Self::PeopleGet => f.write_str("people.get"),
             Self::PeopleSearch => f.write_str("people.search"),
@@ -343,6 +346,7 @@ impl ::std::str::FromStr for HostCallOp {
             "secret.get" => Ok(Self::SecretGet),
             "step.get" => Ok(Self::StepGet),
             "step.put" => Ok(Self::StepPut),
+            "realtime.publish" => Ok(Self::RealtimePublish),
             "email.send" => Ok(Self::EmailSend),
             "people.get" => Ok(Self::PeopleGet),
             "people.search" => Ok(Self::PeopleSearch),

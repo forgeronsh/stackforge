@@ -27,6 +27,7 @@
             "secret.get",
             "step.get",
             "step.put",
+            "realtime.publish",
             "email.send",
             "people.get",
             "people.search",

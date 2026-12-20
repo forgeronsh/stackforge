@@ -35,6 +35,15 @@ pub(crate) fn socket_dir(state: &Path) -> PathBuf {
     std::env::temp_dir().join(format!("stackforge-{digest:016x}"))
 }
 
+/// The front's realtime sockets, where the host hands the app's messages.
+struct HubSink(Arc<sf_front::realtime::Hub>);
+
+impl sf_host::Realtime for HubSink {
+    fn publish(&self, channel: &str, key: Option<&str>, event: &str, data: &Value) -> usize {
+        self.0.publish(channel, key, event, data)
+    }
+}
+
 /// An app's host, open and served.
 pub(crate) struct OpenHost {
     pub jobs: Arc<Jobs>,
@@ -55,6 +64,7 @@ pub(crate) fn open_host(
     tickets: &Arc<SignedTickets>,
     sink: &Sink,
     admin: Option<Arc<dyn sf_host::Admin>>,
+    realtime: Option<Arc<sf_front::realtime::Hub>>,
 ) -> Result<OpenHost, DevError> {
     let jobs = Arc::new(tokio::task::block_in_place(|| {
         Jobs::file(&data.join("jobs.sqlite"))
@@ -83,6 +93,9 @@ pub(crate) fn open_host(
     }
     if let Some(admin) = admin {
         host.serve_admin(admin);
+    }
+    if let Some(hub) = realtime {
+        host.serve_realtime(Arc::new(HubSink(hub)));
     }
     let audit_sink = Arc::clone(sink);
     host.on_event(move |event| match event {

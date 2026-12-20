@@ -1,5 +1,5 @@
 import { parseScreen, type Screen } from "@stackforge/blocks";
-import { operations, permissionOps } from "@stackforge/contracts/host-api";
+import { limits, operations, permissionOps } from "@stackforge/contracts/host-api";
 
 import type { z } from "zod";
 
@@ -618,6 +618,14 @@ export class Engine {
             await scope.session.call<{ objects: { key: string }[] }>("blob.list", MAIN, { prefix })
           ).objects.map((o) => o.key),
       }),
+      realtime: () => ({
+        publish: async (
+          channel: string,
+          event: string,
+          data: unknown = null,
+          options: { key?: string } = {},
+        ) => this.#publish(scope, channel, event, data, options.key),
+      }),
       modules: () =>
         new Proxy(
           {},
@@ -738,6 +746,49 @@ export class Engine {
   }
 
   /**
+   * Checks a realtime message now and hands it to the host once the scope's writes are saved, so
+   * that a page reading again on it sees them; a failed action publishes nothing. Outside a
+   * batch (a job, a handler) it is the same: after its writes.
+   */
+  async #publish(
+    scope: Scope,
+    channel: string,
+    event: string,
+    data: unknown,
+    key: string | undefined,
+  ): Promise<void> {
+    if (scope.writes.mode === "forbid") {
+      throw new StackforgeError("INTERNAL", "A query cannot publish: publish from an action.");
+    }
+    if (!this.registry.channels.includes(channel)) {
+      throw new StackforgeError(
+        "INTERNAL",
+        `The realtime channel \`${channel}\` is not declared in app.ts.`,
+      );
+    }
+    const args = { ...(key === undefined ? {} : { key }), event, data: data ?? null };
+    const parsed = PUBLISH_ARGS.safeParse(args);
+    if (!parsed.success || JSON.stringify(args.data).length > limits.realtime_message_bytes) {
+      throw new StackforgeError("INVALID_INPUT", "Invalid realtime message.", {
+        issues: (parsed.success ? [] : parsed.error.issues).map((i) => ({
+          path: i.path.filter((p): p is string | number => typeof p !== "symbol"),
+          message: i.message,
+        })),
+      });
+    }
+    scope.afterCommit.push(async () => {
+      try {
+        await scope.session.call("realtime.publish", channel, args);
+      } catch (error) {
+        this.#log(scope, "warn", "A realtime message could not be published.", {
+          channel,
+          error: describe(error),
+        });
+      }
+    });
+  }
+
+  /**
    * Checks a mail now, so that a wrong one fails in the code that wrote it, and sends it once
    * the scope's writes are saved: a failed action or job sends nothing.
    */
@@ -765,6 +816,9 @@ export class Engine {
 }
 
 type MailArgs = Record<string, unknown>;
+
+/** realtime.publish's own checks, run in the code that publishes. */
+const PUBLISH_ARGS = operations["realtime.publish"].args;
 
 const recipient = (address: MailAddress) =>
   typeof address === "string" ? { email: address } : address;

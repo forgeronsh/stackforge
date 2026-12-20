@@ -30,6 +30,7 @@ export type {
   Ids,
   JobRun,
   Kv,
+  Realtime,
   ListOptions,
   Logger,
   LogLevel,

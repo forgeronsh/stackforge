@@ -198,6 +198,15 @@ pub struct Host {
     chain_broken: bool,
     /// Who answers the Administration ops (P2-14); `None`: they are unavailable here.
     admin: Option<Arc<dyn Admin>>,
+    /// Who hands the app's realtime messages to the pages (M03); `None`: nobody is connected.
+    realtime: Option<Arc<dyn Realtime>>,
+}
+
+/// Where the app's realtime messages go (`realtime.publish`): the front's sockets.
+pub trait Realtime: Send + Sync {
+    /// Hands the message to whoever joined the channel (or its instance `key`): how many
+    /// sockets it reached.
+    fn publish(&self, channel: &str, key: Option<&str>, event: &str, data: &Value) -> usize;
 }
 
 /// The server side of the Administration ops (`admin.*`, P2-14): the host has checked the
@@ -280,6 +289,7 @@ impl Host {
             integrity,
             chain_broken,
             admin: None,
+            realtime: None,
         };
         Ok((host, events))
     }
@@ -309,6 +319,11 @@ impl Host {
     /// system permissions reaches it.
     pub fn serve_admin(&mut self, admin: Arc<dyn Admin>) {
         self.admin = Some(admin);
+    }
+
+    /// Hands the app's realtime messages to `realtime` (the front's sockets).
+    pub fn serve_realtime(&mut self, realtime: Arc<dyn Realtime>) {
+        self.realtime = Some(realtime);
     }
 
     /// Calls `listener` for each later event (audit entries).
@@ -705,6 +720,28 @@ impl Host {
                     ),
                 )),
             },
+            ResourceKind::Realtime => {
+                let data = args.get("data").cloned().unwrap_or(Value::Null);
+                if data.to_string().len() > host::limits::REALTIME_MESSAGE_BYTES {
+                    return Err(HostError::new(
+                        ErrorKind::TooLarge,
+                        format!(
+                            "A realtime message holds at most {} bytes of JSON.",
+                            host::limits::REALTIME_MESSAGE_BYTES
+                        ),
+                    ));
+                }
+                let key = args.get("key").and_then(Value::as_str);
+                let event = args
+                    .get("event")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let delivered = self
+                    .realtime
+                    .as_ref()
+                    .map_or(0, |r| r.publish(&resource.name, key, event, &data));
+                Ok(json!({ "delivered": delivered }))
+            }
             ResourceKind::Queue | ResourceKind::Schedule | ResourceKind::Job => {
                 let jobs = self.jobs.as_ref().ok_or_else(|| {
                     HostError::new(
