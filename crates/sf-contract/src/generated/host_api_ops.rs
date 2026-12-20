@@ -3823,6 +3823,7 @@ pub struct HostOpsAdminTrustGetArgs {}
 )]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminTrustGetResult {
+    pub official_builds_only: bool,
     pub only_trusted: bool,
 }
 #[doc = "`HostOpsAdminTrustSet`"]
@@ -3858,6 +3859,12 @@ pub struct HostOpsAdminTrustSet {
 )]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminTrustSetArgs {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub official_builds_only: ::std::option::Option<bool>,
     pub only_trusted: bool,
 }
 #[doc = "`HostOpsAdminTrustSetResult`"]
@@ -3875,6 +3882,7 @@ pub struct HostOpsAdminTrustSetArgs {
 )]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminTrustSetResult {
+    pub official_builds_only: bool,
     pub only_trusted: bool,
 }
 #[doc = "`HostOpsBlobDelete`"]

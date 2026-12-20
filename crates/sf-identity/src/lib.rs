@@ -317,6 +317,18 @@ pub fn signed_request(
     client.signed_raw(call, &device, &at, &proof)
 }
 
+/// A call of a CI job: no device, a service key (`sfk_…`) made in the console.
+///
+/// # Errors
+/// The call could not be made.
+pub fn bearer_request(
+    client: &Client,
+    call: &RawCall<'_>,
+    token: &str,
+) -> Result<(u16, Vec<u8>), IdentityError> {
+    client.bearer_raw(call, token)
+}
+
 /// Signs `message` with this device's key, for a seal: the device's id and the signature
 /// (standard base64, as DSSE writes it).
 ///

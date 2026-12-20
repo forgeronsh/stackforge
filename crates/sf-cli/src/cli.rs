@@ -75,6 +75,8 @@ pub enum Command {
     Publish(PublishArgs),
     /// Ask for a place in the Marketplace for your app's latest release
     Submit(SubmitArgs),
+    /// Have Forgeron countersign a bundle you built yourself
+    Countersign(CountersignArgs),
     /// What you submitted to the Marketplace, and what Forgeron decided
     Submissions,
     /// Run a program confined to some folders, without network (the cloud builder's)
@@ -122,6 +124,25 @@ pub struct OrgCreateArgs {
 pub enum DeveloperCommand {
     /// Join the Developer Program: your apps can then go to the Marketplace
     Join(JoinArgs),
+    /// Make a service key for a CI job: it uploads a bundle and has it countersigned, nothing else
+    Key(KeyArgs),
+    /// The service keys of your account
+    Keys,
+    /// Revoke a service key
+    Revoke(RevokeArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct KeyArgs {
+    /// What the key is for, for you (the CI job)
+    #[arg(long)]
+    pub name: String,
+}
+
+#[derive(Debug, Args)]
+pub struct RevokeArgs {
+    /// The key's id (`stackforge developer keys`)
+    pub id: String,
 }
 
 #[derive(Debug, Args)]
@@ -155,6 +176,21 @@ pub struct SubmitArgs {
     /// A word for the reviewer: what this version brings, how to try it
     #[arg(long, short)]
     pub note: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct CountersignArgs {
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
+
+    /// The .sfb to countersign (default: the one `stackforge build` wrote)
+    #[arg(long)]
+    pub bundle: Option<PathBuf>,
+
+    /// Where to write the sealed bundle (default: next to it, `-sealed.sfb`)
+    #[arg(long, short)]
+    pub out: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]

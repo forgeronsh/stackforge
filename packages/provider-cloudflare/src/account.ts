@@ -15,8 +15,8 @@ import type { ControlObject, CreateRefusal } from "./control.ts";
 import { DEFAULT_REGION, parseRegion, type Region } from "./region.tsx";
 import { ICON_REFUSED, decodeIcon, iconResponse, readIcon, type StoredIcon } from "./icon.ts";
 import type { DeployEvent } from "@stackforge/contracts/deploy";
-import { deployApi, signedCall, type DeployDoor } from "./deploy-api.ts";
-import { submissionsApi } from "./submissions-api.ts";
+import { deployApi, serviceBlob, signedCall, type DeployDoor } from "./deploy-api.ts";
+import { countersignCall, submissionsApi } from "./submissions-api.ts";
 import type { Visibility } from "./developer.ts";
 import { installPage, profilePage } from "./console-public.tsx";
 import { operatorApi } from "./operator.ts";
@@ -230,6 +230,25 @@ export async function accountService(
   // The CLI's calls: JSON in, JSON out, no cookie.
   if (path.startsWith("/v1/")) {
     const control = door.control?.();
+    const bearer = request.headers.get("authorization") ?? "";
+    if (bearer.startsWith("Bearer sfk_") && control !== undefined) {
+      // A CI job's service key: it uploads a bundle and has it counter-signed, nothing else.
+      const who = await control.authorizeServiceKey(bearer.slice("Bearer ".length));
+      if (who === null)
+        return json(401, "SF0015", "This service key is unknown, revoked or expired.");
+      if (request.method === "PUT" && path.startsWith("/v1/blobs/") && door.deploys)
+        return serviceBlob(request, path, door.deploys);
+      if (path === "/v1/countersign") {
+        let parsed: unknown;
+        try {
+          parsed = await request.json();
+        } catch {
+          parsed = undefined;
+        }
+        return countersignCall(request, () => parsed, who, control, "service-key");
+      }
+      return json(403, "SF6035", "A service key only uploads a bundle and counter-signs it.");
+    }
     if (DEPLOY_PATHS.some((p) => path.startsWith(p)) && door.deploys && control !== undefined)
       return deployApi(request, url, accounts, control, door.deploys);
     if (
@@ -238,6 +257,9 @@ export async function accountService(
         path.startsWith("/v1/submissions/") ||
         path === "/v1/marketplace" ||
         path === "/v1/partner" ||
+        path === "/v1/countersign" ||
+        path === "/v1/service-keys" ||
+        path.startsWith("/v1/service-keys/") ||
         path === "/v1/apps" ||
         path.startsWith("/v1/apps/")) &&
       control !== undefined

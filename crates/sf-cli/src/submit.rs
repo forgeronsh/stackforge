@@ -12,13 +12,14 @@ use sf_core::exit::Exit;
 use sf_diagnostics::Finding;
 use sf_term::Term;
 
-use crate::cli::{JoinArgs, PublishArgs, SubmitArgs};
+use crate::cli::{CountersignArgs, JoinArgs, KeyArgs, PublishArgs, RevokeArgs, SubmitArgs};
 use crate::codes;
 use crate::deploy::{
     Cloud, LOCKFILES, MAX_BYTES, MAX_FILES, POLL, answer, human_bytes, source_files, strings,
     uploads,
 };
 use crate::failure::Failure;
+use crate::pipeline;
 use crate::project::Project;
 
 /// How long `submit` follows the build before it leaves it to the cloud.
@@ -288,4 +289,237 @@ pub fn list(term: &Term) -> Result<Exit, Failure> {
         }
     }
     Ok(term.end(Exit::Done, json!({ "submissions": rows })))
+}
+
+/// `stackforge countersign`: a bundle built here (or in your CI), sealed by Forgeron without
+/// Forgeron ever building it. The Static Analyser's verdict travels with the bundle's digest;
+/// Forgeron Cloud reads the archive, checks the manifest and seals it for every Organization.
+pub fn countersign(term: &Term, args: &CountersignArgs) -> Result<Exit, Failure> {
+    let dir = args.dir.clone().unwrap_or_else(|| PathBuf::from("."));
+    let project = Project::find(&dir)?;
+    let cloud = Cloud::new()?;
+    term.header(
+        "countersign",
+        &format!("{} {}", project.id, project.version),
+        json!({ "app": project.id, "version": project.version }),
+    );
+    let path = args.bundle.clone().unwrap_or_else(|| {
+        project.state_dir().join("dist").join(format!(
+            "{}-{}.sfb",
+            project.short_name(),
+            project.version
+        ))
+    });
+
+    let step = term.step("Bundle", "reading");
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            term.fail(step, "not found");
+            return Err(Failure::io(&path, &error));
+        }
+    };
+    let read = sf_bundle::read_sfb(&path).and_then(|files| {
+        let index = sf_bundle::index(&files)?;
+        Ok((files, index))
+    });
+    let (files, index) = match read {
+        Ok(read) => read,
+        Err(e) => {
+            term.fail(step, "not a bundle");
+            return Err(Failure::new(Finding::error(
+                codes::BUNDLE_MISMATCH,
+                format!("The bundle cannot be used: {e}"),
+            )));
+        }
+    };
+    let digest = match sf_bundle::digest(&index) {
+        Ok(digest) => digest,
+        Err(e) => {
+            term.fail(step, "cannot be hashed");
+            return Err(Failure::new(Finding::error(
+                codes::BUNDLE_MISMATCH,
+                format!("The bundle cannot be hashed: {e}"),
+            )));
+        }
+    };
+    term.ok(
+        step,
+        &format!("{} · {}", human_bytes(bytes.len() as u64), digest),
+    );
+
+    let step = term.step("Analyze", "Static Analyser, no execution");
+    let analysis = pipeline::analyze(&project.root)?;
+    let errors = analysis.findings.iter().filter(|f| f.is_error()).count();
+    let warnings = analysis.findings.len() - errors;
+    if errors > 0 {
+        term.fail(step, &format!("{errors} refused"));
+        return Err(Failure::new(Finding::error(
+            codes::CLOUD_REFUSED,
+            "The Static Analyser refuses the project: Forgeron does not countersign it.",
+        )));
+    }
+    term.ok(step, &analysis.summary());
+
+    let step = term.step("Upload", "the bundle, once");
+    let blob = {
+        use sha2::{Digest as _, Sha256};
+        let hex: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        format!("sha256:{hex}")
+    };
+    let (status, body) = cloud.raw(
+        "PUT",
+        &format!("/v1/blobs/{blob}"),
+        &bytes,
+        "application/octet-stream",
+    )?;
+    if let Err(error) = answer(status, &body) {
+        term.fail(step, "refused");
+        return Err(error);
+    }
+    term.ok(step, &human_bytes(bytes.len() as u64));
+
+    let step = term.step("Countersign", "Forgeron Cloud");
+    let sealed = cloud.post_ok(
+        "/v1/countersign",
+        &json!({
+            "app": project.id,
+            "bundle": blob,
+            "analysis": {
+                "analyzer": env!("CARGO_PKG_VERSION"),
+                "errors": errors,
+                "warnings": warnings,
+                "bundle": digest,
+            },
+        }),
+    );
+    let sealed = match sealed {
+        Ok(sealed) => sealed,
+        Err(error) => {
+            term.fail(step, "refused");
+            return Err(error);
+        }
+    };
+    term.ok(
+        step,
+        &format!("{} {}", project.id, text(&sealed, "version")),
+    );
+
+    let signature = sealed.get("signature").cloned().unwrap_or(Value::Null);
+    let mut sealed_files = files;
+    sealed_files.insert(
+        sf_bundle::BUNDLE_SIGNATURE.to_owned(),
+        signature.to_string().into_bytes(),
+    );
+    let out = args.out.clone().unwrap_or_else(|| {
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("bundle");
+        path.with_file_name(format!("{name}-sealed.sfb"))
+    });
+    sf_bundle::pack(&sealed_files, &out).map_err(|e| {
+        Failure::new(Finding::error(
+            codes::BUNDLE_MISMATCH,
+            format!("The sealed bundle cannot be written: {e}"),
+        ))
+    })?;
+    term.line(&format!(
+        "  {}",
+        term.paint().dim(&format!(
+            "Sealed by you and by Forgeron → {}",
+            out.display()
+        ))
+    ));
+    term.next(
+        "stackforge deploy",
+        "installs it in production, where the Forgeron seal is required",
+    );
+    Ok(term.end(
+        Exit::Done,
+        json!({ "bundle": out.display().to_string(), "digest": digest, "logIndex": sealed.get("logIndex") }),
+    ))
+}
+
+/// `stackforge developer key --name <job>`: a service key for a CI job, shown once.
+pub fn key(term: &Term, args: &KeyArgs) -> Result<Exit, Failure> {
+    let cloud = Cloud::new()?;
+    term.header("developer key", &args.name, json!({ "name": args.name }));
+    let step = term.step("Create", "a service key, 90 days");
+    let made = match cloud.post_ok("/v1/service-keys", &json!({ "name": args.name })) {
+        Ok(made) => made,
+        Err(error) => {
+            term.fail(step, "refused");
+            return Err(error);
+        }
+    };
+    term.ok(step, text(made.get("key").unwrap_or(&Value::Null), "id"));
+    let p = term.paint();
+    term.line("");
+    term.line(&format!("  {}", p.bold(text(&made, "secret"))));
+    term.line(&format!(
+        "  {}",
+        p.dim("Shown once. Keep it as the secret STACKFORGE_SERVICE_KEY of your CI job.")
+    ));
+    term.next(
+        "stackforge countersign",
+        "in the CI job: it uploads the bundle and has Forgeron countersign it",
+    );
+    Ok(term.end(Exit::Done, json!({ "key": made.get("key") })))
+}
+
+/// `stackforge developer keys`.
+pub fn keys(term: &Term) -> Result<Exit, Failure> {
+    let cloud = Cloud::new()?;
+    let listed = cloud.get("/v1/service-keys")?;
+    term.header("developer keys", "your service keys", json!({}));
+    let rows = listed
+        .get("keys")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let p = term.paint();
+    if rows.is_empty() {
+        term.line(&format!("  {}", p.dim("No service key.")));
+        term.next("stackforge developer key --name <job>", "makes one");
+    }
+    for k in &rows {
+        let revoked = k.get("revoked").is_some_and(|r| !r.is_null());
+        let state = if revoked {
+            p.dim("revoked")
+        } else {
+            p.green(&format!(
+                "until {}",
+                text(k, "expires").get(..10).unwrap_or("")
+            ))
+        };
+        term.line(&format!(
+            "  {}{}{state}",
+            sf_term::pad(text(k, "id"), 34),
+            sf_term::pad(text(k, "name"), 24),
+        ));
+    }
+    Ok(term.end(Exit::Done, json!({ "keys": rows })))
+}
+
+/// `stackforge developer revoke <id>`.
+pub fn revoke(term: &Term, args: &RevokeArgs) -> Result<Exit, Failure> {
+    let cloud = Cloud::new()?;
+    term.header("developer revoke", &args.id, json!({ "id": args.id }));
+    let step = term.step("Revoke", "the service key");
+    let (status, body) = cloud.raw(
+        "DELETE",
+        &format!("/v1/service-keys/{}", args.id),
+        &[],
+        "application/json",
+    )?;
+    if let Err(error) = answer(status, &body) {
+        term.fail(step, "refused");
+        return Err(error);
+    }
+    term.ok(step, "no job can use it any more");
+    Ok(term.end(Exit::Done, json!({ "revoked": args.id })))
 }

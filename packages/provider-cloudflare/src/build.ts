@@ -180,6 +180,11 @@ export async function inspectBundle(
   archive: Uint8Array<ArrayBuffer>,
   request: BuildRequest,
   build: { id: string; at: string },
+  /** Who signs the release statement: the build worker by default. */
+  signer: { identity: string; via: "workstation" | "ci" | "build-worker" | "service-key" } = {
+    identity: `forgeron-build/${build.id}`,
+    via: "build-worker",
+  },
 ): Promise<
   | {
       ok: true;
@@ -240,7 +245,7 @@ export async function inspectBundle(
       distribution: request.distribution,
       owner: request.owner,
       ...(request.signedFor === undefined ? {} : { signedFor: request.signedFor }),
-      signer: { identity: `forgeron-build/${build.id}`, via: "build-worker" },
+      signer,
       manifest: {
         digest: await sha256(manifestBytes),
         permissions: await permissionsDigest(manifest),

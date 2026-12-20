@@ -134,33 +134,43 @@ pub(crate) fn answer(status: u16, body: &[u8]) -> Result<Value, Failure> {
 pub(crate) struct Cloud {
     settings: Settings,
     client: Client,
+    /// `STACKFORGE_SERVICE_KEY`: a CI job's key, which only uploads and counter-signs.
+    service_key: Option<String>,
 }
 
 impl Cloud {
     pub(crate) fn new() -> Result<Self, Failure> {
         let (settings, client) = settings()?;
-        Ok(Self { settings, client })
+        let service_key = std::env::var("STACKFORGE_SERVICE_KEY")
+            .ok()
+            .filter(|k| !k.is_empty());
+        Ok(Self {
+            settings,
+            client,
+            service_key,
+        })
     }
 
-    fn raw(
+    pub(crate) fn raw(
         &self,
         method: &str,
         path: &str,
         body: &[u8],
         content_type: &str,
     ) -> Result<(u16, Vec<u8>), Failure> {
-        sf_identity::signed_request(
-            &self.settings,
-            &self.client,
-            &RawCall {
-                method,
-                path,
-                body,
-                content_type,
-                limit: 32 * 1024 * 1024,
-            },
-            sf_identity::now(),
-        )
+        let call = RawCall {
+            method,
+            path,
+            body,
+            content_type,
+            limit: 32 * 1024 * 1024,
+        };
+        match &self.service_key {
+            Some(key) => sf_identity::bearer_request(&self.client, &call, key),
+            None => {
+                sf_identity::signed_request(&self.settings, &self.client, &call, sf_identity::now())
+            }
+        }
         .map_err(failure)
     }
 

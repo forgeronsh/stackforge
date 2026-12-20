@@ -29,17 +29,28 @@ import {
   VISIBILITIES,
   asksNothingNew,
   type About,
+  type Countersigned,
   type Developer,
   type DeveloperSeal,
   type Listing,
   type PartnerRequest,
   type ProfileApp,
   type Release,
+  type ServiceKey,
   type SourceFile,
   type Submission,
   type Visibility,
 } from "./developer.ts";
 import { gzipTar } from "./tar.ts";
+
+/** The codes a refused counter-signature answers with. */
+const COUNTERSIGN_CODES: Record<string, string> = {
+  bad_bundle: "SF7013",
+  analysis_errors: "SF7014",
+  analysis_other_bundle: "SF7014",
+  needs_clearance: "SF6032",
+  not_configured: "SF7012",
+};
 
 /** The bindings of the control plane. */
 export interface ControlBindings extends OrgBindings {
@@ -1117,6 +1128,166 @@ export class ControlObject extends DurableObject<ControlBindings> {
     return { ok: true };
   }
 
+  /**
+   * Step 3 of an app's way out, production: Forgeron counter-signs a bundle the developer built
+   * themselves (`bundle` is the digest of the .sfb they uploaded with `PUT /v1/blobs`). Only
+   * members of the Developer Program, only for their own identifiers, only with a clean run of
+   * the Static Analyser that ended in this bundle, and never for `system.*` or `feature.*`
+   * permissions. Nothing is built and no source is seen; the signature.json comes back.
+   */
+  async countersign(input: {
+    account: string;
+    handle: string;
+    app: string;
+    bundle: string;
+    via: "workstation" | "ci" | "service-key";
+    analysis: { analyzer: string; errors: number; warnings: number; bundle: string };
+  }): Promise<
+    | { ok: true; digest: string; version: string; signature: unknown; logIndex: number | null }
+    | { ok: false; code: string; message: string }
+  > {
+    const store = this.#developers();
+    if (store.developer(input.account) === null)
+      return {
+        ok: false,
+        code: "SF6021",
+        message:
+          "Join the Developer Program first: `stackforge developer join --name <publisher>`.",
+      };
+    const orgs = this.organizations(input.account).map((o) => o.handle);
+    if (!maySubmit(input.app, input.handle, orgs))
+      return {
+        ok: false,
+        code: "SF6022",
+        message: `${input.app} does not start with your handle (${input.handle}) nor one of your Organizations'.`,
+      };
+    const seal = this.env.SF_SEAL;
+    if (seal === undefined || typeof seal.countersign !== "function")
+      return {
+        ok: false,
+        code: "SF7012",
+        message: "Counter-signing is not live on this Forgeron Cloud yet.",
+      };
+    const blobs = this.sourceBlobs();
+    if (blobs === null)
+      return { ok: false, code: "SF7009", message: "Forgeron Cloud keeps no files here." };
+    const archive = await blobs.get(blobKey(input.bundle));
+    if (archive === null)
+      return { ok: false, code: "SF7003", message: "The bundle is not uploaded yet." };
+    const [owner = ""] = input.app.split(".");
+    const done = await seal.countersign({
+      archive: archive as Uint8Array<ArrayBuffer>,
+      app: input.app,
+      owner: { kind: orgs.includes(owner) ? "organization" : "person", handle: owner },
+      signer: { identity: `@${input.handle}`, via: input.via },
+      analysis: input.analysis,
+    });
+    if (!done.ok)
+      return {
+        ok: false,
+        code: COUNTERSIGN_CODES[done.reason] ?? "SF7012",
+        message: `Forgeron did not counter-sign it: ${done.reason}${done.detail === undefined ? "" : ` (${done.detail})`}.`,
+      };
+    const record: Countersigned = {
+      digest: done.digest,
+      app: input.app,
+      version: done.version,
+      account: input.account,
+      via: input.via,
+      analysis: {
+        analyzer: input.analysis.analyzer,
+        errors: input.analysis.errors,
+        warnings: input.analysis.warnings,
+      },
+      logIndex: done.logIndex,
+      created: new Date().toISOString(),
+    };
+    store.recordCountersigned(record);
+    return {
+      ok: true,
+      digest: done.digest,
+      version: done.version,
+      logIndex: done.logIndex,
+      signature: {
+        format: "stackforge.signature/1",
+        subject: done.digest,
+        signatures: [done.seal],
+      },
+    };
+  }
+
+  /**
+   * A key for a CI job. It counter-signs bundles (and uploads them), nothing else, for 90 days;
+   * the secret comes back once and only its hash is kept.
+   */
+  async createServiceKey(
+    account: string,
+    name: string,
+  ): Promise<
+    { ok: true; key: ServiceKey; secret: string } | { ok: false; code: string; message: string }
+  > {
+    const store = this.#developers();
+    if (store.developer(account) === null)
+      return {
+        ok: false,
+        code: "SF6021",
+        message:
+          "Join the Developer Program first: `stackforge developer join --name <publisher>`.",
+      };
+    const label = name.trim().slice(0, 60);
+    if (label === "")
+      return { ok: false, code: "SF7001", message: "A service key needs a name (the CI job)." };
+    const now = new Date();
+    const active = store
+      .serviceKeys(account)
+      .filter((k) => k.revoked === null && k.expires > now.toISOString());
+    if (active.length >= 10)
+      return {
+        ok: false,
+        code: "SF6034",
+        message: "Ten service keys are active: revoke one first.",
+      };
+    const id = `key_${ulid(now.getTime(), crypto.getRandomValues(new Uint8Array(10)))}`;
+    const random = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join("");
+    const secret = `sfk_${id.slice(4)}_${random}`;
+    const key: ServiceKey = {
+      id,
+      account,
+      name: label,
+      created: now.toISOString(),
+      expires: new Date(now.getTime() + 90 * 86_400_000).toISOString(),
+      revoked: null,
+      lastUsed: null,
+    };
+    store.addServiceKey(key, await sha256Hex(secret));
+    return { ok: true, key, secret };
+  }
+
+  serviceKeys(account: string): ServiceKey[] {
+    return this.#developers().serviceKeys(account);
+  }
+
+  revokeServiceKey(account: string, id: string): boolean {
+    return this.#developers().revokeServiceKey(account, id, new Date().toISOString());
+  }
+
+  /** Who a service key's secret stands for, `null` when it is unknown, revoked or expired. */
+  async authorizeServiceKey(secret: string): Promise<{ account: string; handle: string } | null> {
+    if (!secret.startsWith("sfk_")) return null;
+    const store = this.#developers();
+    const key = store.serviceKeyByHash(await sha256Hex(secret), new Date().toISOString());
+    if (key === null) return null;
+    const developer = store.developer(key.account);
+    return developer === null ? null : { account: key.account, handle: developer.handle };
+  }
+
+  /** What the account had counter-signed. */
+  countersigned(account: string): Countersigned[] {
+    return this.#developers().countersignedOf(account);
+  }
+
   /** Whether the account owns the Organization whose owner reviews the Marketplace. */
   isReviewer(account: string): boolean {
     const org = this.#find(this.env.SF_REVIEW_ORG ?? "forgeronsh");
@@ -1477,4 +1648,9 @@ export class ControlObject extends DurableObject<ControlBindings> {
     this.ctx.storage.sql.exec("DELETE FROM organization WHERE handle = ?", handle);
     return { ok: true };
   }
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }

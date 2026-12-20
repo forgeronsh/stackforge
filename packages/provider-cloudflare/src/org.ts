@@ -296,6 +296,8 @@ export interface OrganizationConfig {
   developerMode?: boolean;
   /** Set by an admin: only Official and Partner versions install (SF6020). */
   onlyTrusted?: boolean;
+  /** Set by an admin: only versions Forgeron Cloud built install (SF6033). */
+  officialBuildsOnly?: boolean;
 }
 
 /** How an install request ended. */
@@ -1546,6 +1548,21 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return this.#organization().onlyTrusted ?? false;
   }
 
+  /** Whether only versions built by Forgeron Cloud install here. */
+  officialBuildsOnly(): boolean {
+    return this.#organization().officialBuildsOnly ?? false;
+  }
+
+  /** An admin turns "only apps built by Forgeron Cloud" on or off. */
+  setOfficialBuildsOnly(value: boolean): void {
+    const config = this.#organization();
+    config.officialBuildsOnly = value;
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_org_config (k, v) VALUES ('organization', ?)",
+      JSON.stringify(config),
+    );
+  }
+
   /** An admin turns "only Official and Partner apps" on or off. */
   setOnlyTrusted(value: boolean): void {
     const config = this.#organization();
@@ -2067,6 +2084,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         organization: org.handle,
         developerMode: org.developerMode ?? false,
         onlyTrusted: org.onlyTrusted ?? false,
+        officialBuildsOnly: org.officialBuildsOnly ?? false,
       };
     };
     // Its code is kept by digest before the version can serve: files that match their
@@ -2154,6 +2172,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         setGrant: (a, s, g) => this.setGrant(a, s, g),
         onlyTrusted: () => this.onlyTrusted(),
         setOnlyTrusted: (v) => this.setOnlyTrusted(v),
+        officialBuildsOnly: () => this.officialBuildsOnly(),
+        setOfficialBuildsOnly: (v) => this.setOfficialBuildsOnly(v),
         installState: (a) => this.installState(a),
         installHistory: (a) => this.installHistory(a),
         approveInstall: (a, b) => this.approveInstall(a, b),

@@ -42,6 +42,11 @@ export interface SealPolicy {
   developerMode: boolean;
   /** Set by an admin: only Official and Partner versions install (SF6020). Off by default. */
   onlyTrusted?: boolean;
+  /**
+   * Set by an admin: only versions Forgeron Cloud's build worker made install (SF6033). A bundle
+   * a developer built and Forgeron counter-signed, or one with no seal, is refused.
+   */
+  officialBuildsOnly?: boolean;
 }
 
 export type Distribution = "internal" | "catalog" | "development" | "unverified";
@@ -147,7 +152,14 @@ const onlyTrustedRefusal = (asks: Asks): SealCheck =>
     `This organization accepts only Official and Partner apps: ${asks.appId} is a Developer app.`,
   );
 
+const officialBuildsRefusal = (asks: Asks): SealCheck =>
+  refuse(
+    "SF6033",
+    `This organization accepts only apps built by Forgeron Cloud: ${asks.appId} was not.`,
+  );
+
 function unverified(asks: Asks, policy: SealPolicy): SealCheck {
+  if (policy.officialBuildsOnly) return officialBuildsRefusal(asks);
   if (policy.onlyTrusted) return onlyTrustedRefusal(asks);
   if (!policy.developerMode) return refuse("SF6002", "The bundle has no seal this server trusts.");
   const p = asks.permissions.find(exceptional);
@@ -248,6 +260,8 @@ export async function verifySeals(
     return reservedPrefix(asks, policy, false) ?? unverified(asks, policy);
   }
   const predicate = release.predicate;
+  if (policy.officialBuildsOnly && predicate.signer.via !== "build-worker")
+    return officialBuildsRefusal(asks);
   if (predicate.app.id !== asks.appId || predicate.app.version !== asks.version)
     return refuse(
       "SF6003",

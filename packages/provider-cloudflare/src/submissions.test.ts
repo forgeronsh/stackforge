@@ -9,6 +9,8 @@ import { createHash } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { BundleSchema, bundleDigest } from "@stackforge/contracts/bundle";
+import { readZip } from "./zip.ts";
 import { create } from "../test/authenticator.ts";
 import { deployCloud, notesBundle } from "../test/deploy.ts";
 import type { Workerd } from "./testing.ts";
@@ -460,5 +462,88 @@ describe("the Developer Program", () => {
     expect((await lea.call("POST", "/v1/partner", { note: "again" })).body).toMatchObject({
       error: { code: "SF6030" },
     });
+
+    // Production without our build: the developer's own bundle, counter-signed by Forgeron.
+    const mine = await notesBundle("2.0.0");
+    const archive = new Uint8Array(mine);
+    const read = await readZip(archive as Uint8Array<ArrayBuffer>);
+    if (!read.ok) throw new Error("the fixture does not unzip");
+    const index = BundleSchema.parse(
+      JSON.parse(new TextDecoder().decode(read.files.get("bundle.json"))),
+    );
+    const bundle = await bundleDigest(index);
+    expect((await lea.call("PUT", `/v1/blobs/${sha256(archive)}`, archive)).status).toBe(200);
+    const claim = (errors: number, digest: string) => ({
+      analyzer: "0.0.0",
+      errors,
+      warnings: 2,
+      bundle: digest,
+    });
+    const send = (analysis: unknown, app = "lea.notes") =>
+      lea.call("POST", "/v1/countersign", { app, bundle: sha256(archive), analysis });
+    expect((await send(claim(1, bundle))).body).toMatchObject({ error: { code: "SF7014" } });
+    expect((await send(claim(0, `sha256:${"0".repeat(64)}`))).body).toMatchObject({
+      error: { code: "SF7014" },
+    });
+    expect((await send(claim(0, bundle), "eve.notes")).body).toMatchObject({
+      error: { code: "SF6022" },
+    });
+    const countersigned = await send(claim(0, bundle));
+    expect(countersigned.status).toBe(200);
+    const done = countersigned.body as unknown as {
+      digest: string;
+      version: string;
+      signature: {
+        subject: string;
+        signatures: { role: string; dsseEnvelope: { payload: string } }[];
+      };
+    };
+    expect(done).toMatchObject({ digest: bundle, version: "2.0.0" });
+    expect(done.signature.subject).toBe(bundle);
+    // Its statement says the developer built it (not Forgeron's build worker).
+    const statement = JSON.parse(
+      Buffer.from(done.signature.signatures[0]?.dsseEnvelope.payload ?? "", "base64").toString(),
+    ) as { predicate: { signer: { via: string; identity: string } } };
+    expect(statement.predicate.signer).toEqual({ via: "workstation", identity: "@lea" });
+    expect(await control("countersigned", leaAccount)).toEqual([
+      expect.objectContaining({ digest: bundle, version: "2.0.0", via: "workstation" }),
+    ]);
+
+    // A CI job: a service key uploads the bundle and has it counter-signed, nothing else.
+    const made = await lea.call("POST", "/v1/service-keys", { name: "github actions" });
+    expect(made.status).toBe(201);
+    const { key: ciKey, secret: ciSecret } = made.body as unknown as {
+      key: { id: string };
+      secret: string;
+    };
+    expect(ciSecret.startsWith("sfk_")).toBe(true);
+    expect(JSON.stringify((await lea.call("GET", "/v1/service-keys")).body)).not.toContain(
+      ciSecret,
+    );
+    const bearer = (method: string, path: string, body: BodyInit | null, token = ciSecret) =>
+      at(`${ACCOUNT}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        ...(body === null ? {} : { body }),
+      });
+    expect((await bearer("PUT", `/v1/blobs/${sha256(archive)}`, archive)).status).toBe(200);
+    const ci = await bearer(
+      "POST",
+      "/v1/countersign",
+      JSON.stringify({
+        app: "lea.notes",
+        bundle: sha256(archive),
+        analysis: claim(0, bundle),
+      }),
+    );
+    expect(ci.status).toBe(200);
+    expect(await control("countersigned", leaAccount)).toEqual([
+      expect.objectContaining({ digest: bundle, via: "service-key" }),
+    ]);
+    expect((await bearer("GET", "/v1/apps", null)).status).toBe(403);
+    expect((await bearer("POST", "/v1/countersign", "{}", "sfk_nope")).status).toBe(401);
+    expect((await lea.call("DELETE", `/v1/service-keys/${ciKey.id}`)).status).toBe(200);
+    expect((await bearer("POST", "/v1/countersign", "{}")).status).toBe(401);
+    expect((await lea.call("DELETE", `/v1/service-keys/${ciKey.id}`)).status).toBe(404);
   }, 90_000);
 });

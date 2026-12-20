@@ -96,6 +96,17 @@ export interface Developer {
   joined: string;
 }
 
+/** A key for a CI job: it builds and counter-signs, nothing else. The secret is never kept. */
+export interface ServiceKey {
+  id: string;
+  account: string;
+  name: string;
+  created: string;
+  expires: string;
+  revoked: string | null;
+  lastUsed: string | null;
+}
+
 export interface SourceFile {
   path: string;
   digest: string;
@@ -188,7 +199,27 @@ export interface PartnerRequest {
   by: string | null;
 }
 
+/** A bundle Forgeron counter-signed for a production, built by the developer. */
+export interface Countersigned {
+  digest: string;
+  app: string;
+  version: string;
+  account: string;
+  /** How the developer sent it: their workstation, CI, or a service key. */
+  via: "workstation" | "ci" | "service-key";
+  analysis: { analyzer: string; errors: number; warnings: number };
+  logIndex: number | null;
+  created: string;
+}
+
 const DEVELOPER_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS service_key (id TEXT PRIMARY KEY, account TEXT NOT NULL,
+    name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, created TEXT NOT NULL, expires TEXT NOT NULL,
+    revoked TEXT, last_used TEXT)`,
+  `CREATE TABLE IF NOT EXISTS countersigned (digest TEXT PRIMARY KEY, app TEXT NOT NULL,
+    version TEXT NOT NULL, account TEXT NOT NULL, via TEXT NOT NULL, analysis TEXT NOT NULL,
+    log_index INTEGER, created TEXT NOT NULL)`,
+  "CREATE INDEX IF NOT EXISTS countersigned_account ON countersigned (account, created)",
   `CREATE TABLE IF NOT EXISTS partner_request (account TEXT PRIMARY KEY, state TEXT NOT NULL,
     note TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, decided TEXT,
     decided_by TEXT)`,
@@ -518,6 +549,84 @@ export class DeveloperStore {
     );
   }
 
+  recordCountersigned(c: Countersigned): void {
+    this.#sql.exec(
+      `INSERT OR REPLACE INTO countersigned (digest, app, version, account, via, analysis,
+        log_index, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      c.digest,
+      c.app,
+      c.version,
+      c.account,
+      c.via,
+      JSON.stringify(c.analysis),
+      c.logIndex,
+      c.created,
+    );
+  }
+
+  /** What an account had counter-signed, newest first. */
+  countersignedOf(account: string): Countersigned[] {
+    return this.#sql
+      .exec(
+        "SELECT * FROM countersigned WHERE account = ? ORDER BY created DESC LIMIT 100",
+        account,
+      )
+      .toArray()
+      .map((r) => ({
+        digest: String(r.digest),
+        app: String(r.app),
+        version: String(r.version),
+        account: String(r.account),
+        via: String(r.via) as Countersigned["via"],
+        analysis: parsed(r.analysis ?? null, {
+          analyzer: "",
+          errors: 0,
+          warnings: 0,
+        }),
+        logIndex: r.log_index === null ? null : Number(r.log_index),
+        created: String(r.created),
+      }));
+  }
+
+  addServiceKey(k: ServiceKey, hash: string): void {
+    this.#sql.exec(
+      "INSERT INTO service_key (id, account, name, hash, created, expires) VALUES (?, ?, ?, ?, ?, ?)",
+      k.id,
+      k.account,
+      k.name,
+      hash,
+      k.created,
+      k.expires,
+    );
+  }
+
+  serviceKeys(account: string): ServiceKey[] {
+    return this.#sql
+      .exec("SELECT * FROM service_key WHERE account = ? ORDER BY created DESC LIMIT 100", account)
+      .toArray()
+      .map(serviceKeyOf);
+  }
+
+  /** The key a secret's hash names, if it is neither revoked nor expired at `now`. */
+  serviceKeyByHash(hash: string, now: string): ServiceKey | null {
+    const row = this.#sql.exec("SELECT * FROM service_key WHERE hash = ?", hash).toArray()[0];
+    if (row === undefined) return null;
+    const key = serviceKeyOf(row);
+    if (key.revoked !== null || key.expires <= now) return null;
+    this.#sql.exec("UPDATE service_key SET last_used = ? WHERE id = ?", now, key.id);
+    return key;
+  }
+
+  revokeServiceKey(account: string, id: string, now: string): boolean {
+    const done = this.#sql.exec(
+      "UPDATE service_key SET revoked = ? WHERE id = ? AND account = ? AND revoked IS NULL",
+      now,
+      id,
+      account,
+    );
+    return done.rowsWritten > 0;
+  }
+
   /** The account's request to become a Partner, `null` before it asks. */
   partner(account: string): PartnerRequest | null {
     return this.partnerRequests().find((p) => p.account === account) ?? null;
@@ -607,4 +716,16 @@ export class DeveloperStore {
   listing(app: string): Listing | null {
     return this.listings().find((l) => l.app === app) ?? null;
   }
+}
+
+function serviceKeyOf(r: Record<string, unknown>): ServiceKey {
+  return {
+    id: String(r.id),
+    account: String(r.account),
+    name: String(r.name),
+    created: String(r.created),
+    expires: String(r.expires),
+    revoked: r.revoked === null || r.revoked === undefined ? null : String(r.revoked),
+    lastUsed: r.last_used === null || r.last_used === undefined ? null : String(r.last_used),
+  };
 }
