@@ -105,6 +105,27 @@ export function nextBackupAt(handle: string, now: number): number {
 export const backupKey = (org: string, at: number) =>
   `${org}/${new Date(at).toISOString().replace(/[:.]/g, "-")}.sfb`;
 
+/**
+ * What the console lists of a backup, kept beside it when it is taken (it is sealed, and the
+ * bucket's keys say only when): its size, which apps and how many files it holds. Never a name
+ * of a person nor any data: the same facts the Organization's own console shows.
+ */
+export interface BackupMeta {
+  /** When it was taken, ISO. */
+  at: string;
+  /** The sealed bytes it takes in the bucket. */
+  bytes: number;
+  /** The apps whose data it holds. */
+  apps: string[];
+  /** How many files of those apps it holds, and their bytes (kept once, shared between backups). */
+  files: number;
+  filesBytes: number;
+}
+
+/** Where the {@link BackupMeta} of the backup `key` is kept (outside `<org>/`, which lists backups). */
+export const backupMetaKey = (org: string, key: string) =>
+  `${org}.meta/${key.slice(org.length + 1)}.json`;
+
 /** The backups of an R2 bucket (binding `SF_BACKUP_BUCKET`). */
 export function r2BackupStore(bucket: R2Bucket): BackupStore {
   return {

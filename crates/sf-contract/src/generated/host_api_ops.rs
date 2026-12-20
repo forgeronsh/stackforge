@@ -64,6 +64,8 @@ pub struct HostOps {
     pub blob_list: HostOpsBlobList,
     #[serde(rename = "blob.put")]
     pub blob_put: HostOpsBlobPut,
+    #[serde(rename = "blob.url")]
+    pub blob_url: HostOpsBlobUrl,
     #[serde(rename = "database.batch")]
     pub database_batch: HostOpsDatabaseBatch,
     #[serde(rename = "database.query")]
@@ -4465,6 +4467,7 @@ pub struct HostOpsAdminTrustGetArgs {}
 )]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminTrustGetResult {
+    pub official_builds_only: bool,
     pub only_trusted: bool,
 }
 #[doc = "`HostOpsAdminTrustSet`"]
@@ -4500,6 +4503,12 @@ pub struct HostOpsAdminTrustSet {
 )]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminTrustSetArgs {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub official_builds_only: ::std::option::Option<bool>,
     pub only_trusted: bool,
 }
 #[doc = "`HostOpsAdminTrustSetResult`"]
@@ -4517,6 +4526,7 @@ pub struct HostOpsAdminTrustSetArgs {
 )]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminTrustSetResult {
+    pub official_builds_only: bool,
     pub only_trusted: bool,
 }
 #[doc = "`HostOpsBlobDelete`"]
@@ -5983,6 +5993,282 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsBlobPutResultObjectMetadataValue 
             .map_err(|e: self::error::ConversionError| {
                 <D::Error as ::serde::de::Error>::custom(e.to_string())
             })
+    }
+}
+#[doc = "`HostOpsBlobUrl`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsBlobUrl {
+    pub args: HostOpsBlobUrlArgs,
+    pub result: HostOpsBlobUrlResult,
+}
+#[doc = "`HostOpsBlobUrlArgs`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsBlobUrlArgs {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub content_type: ::std::option::Option<HostOpsBlobUrlArgsContentType>,
+    #[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 300>")]
+    pub expires_seconds: ::std::num::NonZeroU64,
+    pub key: HostOpsBlobUrlArgsKey,
+    pub method: HostOpsBlobUrlArgsMethod,
+}
+#[doc = "`HostOpsBlobUrlArgsContentType`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobUrlArgsContentType(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobUrlArgsContentType {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobUrlArgsContentType> for ::std::string::String {
+    fn from(value: HostOpsBlobUrlArgsContentType) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobUrlArgsContentType {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 255usize {
+            return Err("longer than 255 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobUrlArgsContentType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobUrlArgsContentType {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobUrlArgsContentType {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobUrlArgsContentType {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobUrlArgsKey`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobUrlArgsKey(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobUrlArgsKey {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobUrlArgsKey> for ::std::string::String {
+    fn from(value: HostOpsBlobUrlArgsKey) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobUrlArgsKey {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 1024usize {
+            return Err("longer than 1024 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobUrlArgsKey {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobUrlArgsKey {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobUrlArgsKey {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobUrlArgsKey {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobUrlArgsMethod`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsBlobUrlArgsMethod {
+    #[serde(rename = "GET")]
+    Get,
+    #[serde(rename = "PUT")]
+    Put,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobUrlArgsMethod {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobUrlArgsMethod {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobUrlArgsMethod {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Get => f.write_str("GET"),
+            Self::Put => f.write_str("PUT"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobUrlArgsMethod {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "GET" => Ok(Self::Get),
+            "PUT" => Ok(Self::Put),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`HostOpsBlobUrlResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsBlobUrlResult {
+    pub expires_at: ::chrono::DateTime<::chrono::offset::Utc>,
+    pub method: HostOpsBlobUrlResultMethod,
+    pub url: ::std::string::String,
+}
+#[doc = "`HostOpsBlobUrlResultMethod`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsBlobUrlResultMethod {
+    #[serde(rename = "GET")]
+    Get,
+    #[serde(rename = "PUT")]
+    Put,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobUrlResultMethod {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobUrlResultMethod {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobUrlResultMethod {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Get => f.write_str("GET"),
+            Self::Put => f.write_str("PUT"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobUrlResultMethod {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "GET" => Ok(Self::Get),
+            "PUT" => Ok(Self::Put),
+            _ => Err("invalid value".into()),
+        }
     }
 }
 #[doc = "`HostOpsDatabaseBatch`"]

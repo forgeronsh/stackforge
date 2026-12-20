@@ -22,6 +22,7 @@ export {
   type Parsed,
   type SecretDeclaration,
 } from "./release.ts";
+export { outlineOf, type ManifestOutline } from "./outline.ts";
 export {
   InstallError,
   Installer,

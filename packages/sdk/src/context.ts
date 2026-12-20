@@ -111,7 +111,7 @@ export interface Administration {
     versions(app: string): Admin<"admin.apps.versions">;
     /** Whether only Official and Partner versions install here. */
     trust(): Admin<"admin.trust.get">;
-    setTrust(onlyTrusted: boolean): Admin<"admin.trust.set">;
+    setTrust(onlyTrusted: boolean, officialBuildsOnly?: boolean): Admin<"admin.trust.set">;
     approve(app: string): Admin<"admin.apps.approve">;
     decline(app: string): Admin<"admin.apps.decline">;
     rollback(
@@ -222,6 +222,15 @@ export interface Files {
   put(key: string, body: Uint8Array | string, options?: { contentType?: string }): Promise<void>;
   delete(key: string): Promise<boolean>;
   list(prefix?: string): Promise<string[]>;
+  /**
+   * A short-lived address to download (`GET`) or upload (`PUT`) a file straight from the browser,
+   * without the bytes passing through the app: for a file too big for `put` and `get`. An upload
+   * is checked against the size and types the app declared (`resources.blob`).
+   */
+  url(
+    key: string,
+    options?: { method?: "GET" | "PUT"; expiresSeconds?: number; contentType?: string },
+  ): Promise<{ url: string; method: "GET" | "PUT"; expiresAt: string }>;
 }
 
 export interface Audit {

@@ -18,6 +18,7 @@
             "blob.head",
             "blob.get",
             "blob.put",
+            "blob.url",
             "blob.delete",
             "blob.list",
             "queue.send",

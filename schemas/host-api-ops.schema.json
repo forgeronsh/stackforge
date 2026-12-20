@@ -1108,6 +1108,75 @@
           ],
           "additionalProperties": false
         },
+        "blob.url": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024
+                },
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "GET",
+                    "PUT"
+                  ]
+                },
+                "expires_seconds": {
+                  "default": 300,
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3600
+                },
+                "content_type": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                }
+              },
+              "required": [
+                "key",
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string"
+                },
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "GET",
+                    "PUT"
+                  ]
+                },
+                "expires_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                }
+              },
+              "required": [
+                "url",
+                "method",
+                "expires_at"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "blob.delete": {
           "type": "object",
           "properties": {
@@ -3142,10 +3211,14 @@
               "properties": {
                 "only_trusted": {
                   "type": "boolean"
+                },
+                "official_builds_only": {
+                  "type": "boolean"
                 }
               },
               "required": [
-                "only_trusted"
+                "only_trusted",
+                "official_builds_only"
               ],
               "additionalProperties": false
             }
@@ -3164,6 +3237,9 @@
               "properties": {
                 "only_trusted": {
                   "type": "boolean"
+                },
+                "official_builds_only": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -3176,10 +3252,14 @@
               "properties": {
                 "only_trusted": {
                   "type": "boolean"
+                },
+                "official_builds_only": {
+                  "type": "boolean"
                 }
               },
               "required": [
-                "only_trusted"
+                "only_trusted",
+                "official_builds_only"
               ],
               "additionalProperties": false
             }
@@ -3777,6 +3857,7 @@
         "blob.head",
         "blob.get",
         "blob.put",
+        "blob.url",
         "blob.delete",
         "blob.list",
         "queue.send",

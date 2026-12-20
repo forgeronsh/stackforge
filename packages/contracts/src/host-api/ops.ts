@@ -23,6 +23,8 @@ export const limits = {
   blob_json_bytes: 8_388_608,
   blob_bytes: 104_857_600,
   blob_key_bytes: 1024,
+  /** The longest an address from blob.url works, in seconds. */
+  blob_url_seconds: 3600,
   /** Queues: messages of 128 KB, batches of 100. */
   queue_message_bytes: 131_072,
   queue_batch: 100,
@@ -318,6 +320,28 @@ export const operations = {
     }),
     result: z.strictObject({ object: BlobObject }),
   },
+  /**
+   * A short-lived address a browser (or any HTTP client) can GET or PUT the file at, with no
+   * token and without the bytes passing through the app: for an upload or a download of a file
+   * larger than a JSON call carries (`blob_json_bytes`). The host checks the app's declared size
+   * and types when the address is used, and refuses a PUT that breaks them.
+   */
+  "blob.url": {
+    kind: "blob",
+    args: z.strictObject({
+      key: BlobKey,
+      method: z.enum(["GET", "PUT"]),
+      /** How long the address works; at most `blob_url_seconds`. */
+      expires_seconds: z.int().min(1).max(limits.blob_url_seconds).default(300),
+      /** For PUT: the media type the upload must declare (checked against the app's types). */
+      content_type: z.string().min(1).max(255).optional(),
+    }),
+    result: z.strictObject({
+      url: z.string(),
+      method: z.enum(["GET", "PUT"]),
+      expires_at: Timestamp,
+    }),
+  },
   "blob.delete": {
     kind: "blob",
     args: z.strictObject({ keys: z.array(BlobKey).min(1).max(1000) }),
@@ -593,13 +617,20 @@ export const operations = {
   "admin.trust.get": {
     kind: "admin",
     args: z.strictObject({}),
-    result: z.strictObject({ only_trusted: z.boolean() }),
+    result: z.strictObject({ only_trusted: z.boolean(), official_builds_only: z.boolean() }),
   },
-  /** Turns "only Official and Partner apps" on or off. Apps already installed keep running. */
+  /**
+   * Turns "only Official and Partner apps" on or off, and, when given, "only apps built by
+   * Forgeron Cloud" (a version a developer built themselves and Forgeron counter-signed is then
+   * refused). Apps already installed keep running.
+   */
   "admin.trust.set": {
     kind: "admin",
-    args: z.strictObject({ only_trusted: z.boolean() }),
-    result: z.strictObject({ only_trusted: z.boolean() }),
+    args: z.strictObject({
+      only_trusted: z.boolean(),
+      official_builds_only: z.boolean().optional(),
+    }),
+    result: z.strictObject({ only_trusted: z.boolean(), official_builds_only: z.boolean() }),
   },
   /** Puts the waiting version live, as the admin of the ticket. */
   "admin.apps.approve": {

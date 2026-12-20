@@ -78,4 +78,26 @@ describe("seal checks at install, the same as sf-install", () => {
     );
     expect(checked).toMatchObject({ ok: false, code: "SF6003" });
   });
+
+  it.each(["sealed-by-the-organization", "an-official-seal", "no-signature-in-developer-mode"])(
+    "official builds only refuses %s (SF6033)",
+    async (name) => {
+      const c = file.cases.find((x) => x.name === name)!;
+      const checked = await verifySeals(
+        c.digest,
+        c.signature === null ? null : new TextEncoder().encode(JSON.stringify(c.signature)),
+        c.asks,
+        c.clearances,
+        {
+          root: TrustRootSchema.parse(c.policy.root),
+          revoked: new Set(c.policy.revoked),
+          organization: c.policy.organization,
+          developerMode: c.policy.developerMode,
+          officialBuildsOnly: true,
+        },
+        c.now,
+      );
+      expect(checked).toMatchObject({ ok: false, code: "SF6033" });
+    },
+  );
 });

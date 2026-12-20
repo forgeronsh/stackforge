@@ -1,6 +1,7 @@
 /**
  * The operator's calls of Forgeron Cloud, `console.<domain>/v1/operator/*`: releasing a system
- * app (hub, Administration) and bringing every Organization up to date. They carry the
+ * app (hub, Administration), bringing every Organization up to date, and the review of the
+ * Developer Program's submissions (`submissions/list`, `submissions/decide`). They carry the
  * platform's operator token (`SF_OPERATOR_TOKEN`, a secret, `Authorization: Bearer`), never a
  * cookie; without the secret set, they answer 404. What they can do is bounded: a system app is
  * still built by the Builds service and sealed by the Seal Worker, like any app.
@@ -69,6 +70,17 @@ export async function operatorApi(
       );
     case "/v1/operator/system-apps/list":
       return reply({ ok: true, apps: await control.systemApps() });
+    case "/v1/operator/submissions/list":
+      return reply({ ok: true, ...(await control.reviewQueue()) });
+    case "/v1/operator/submissions/decide":
+      return reply(
+        await control.decideSubmission(
+          typeof body.id === "string" ? body.id : "",
+          typeof body.code === "string" ? body.code : "",
+          typeof body.reason === "string" ? body.reason : "",
+          "forgeron-operator",
+        ),
+      );
     case "/v1/operator/reconcile":
       return reply({
         ok: true,

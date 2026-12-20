@@ -81,6 +81,8 @@ export interface AdminOrg {
   setGrant(app: string, subject: string, grant: Grant | null): void;
   onlyTrusted(): boolean;
   setOnlyTrusted(value: boolean): void;
+  officialBuildsOnly(): boolean;
+  setOfficialBuildsOnly(value: boolean): void;
   installState(app: string): InstallState | null;
   installHistory(app: string): HistoryEntry[];
   approveInstall(app: string, by: string): Promise<InstallResult>;
@@ -360,10 +362,18 @@ async function run(
       });
     }
     case "admin.trust.get":
-      return ok({ only_trusted: org.onlyTrusted() });
+      return ok({
+        only_trusted: org.onlyTrusted(),
+        official_builds_only: org.officialBuildsOnly(),
+      });
     case "admin.trust.set":
       org.setOnlyTrusted(args.only_trusted);
-      return ok({ only_trusted: args.only_trusted });
+      if (args.official_builds_only !== undefined)
+        org.setOfficialBuildsOnly(args.official_builds_only);
+      return ok({
+        only_trusted: args.only_trusted,
+        official_builds_only: org.officialBuildsOnly(),
+      });
     case "admin.apps.approve":
     case "admin.apps.decline":
     case "admin.apps.rollback": {

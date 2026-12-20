@@ -11,12 +11,46 @@ import { DEFAULT_REGION, REGIONS, parseRegion, type Region } from "./region.tsx"
 import { DurableObject } from "cloudflare:workers";
 import type { TrustEnvelope, TrustRoot } from "@stackforge/contracts/trust";
 
+import { ulid } from "@stackforge/host-core";
 import { NAME } from "./address.ts";
 import { r2BackupStore, type BackupStore } from "./backup.ts";
 import type { BuildObject } from "./builds.ts";
 import type { StoredIcon } from "./icon.ts";
 import { systemKey, type OrgBindings, type OrgHostObject } from "./org.ts";
 import type SealService from "./seal-worker.ts";
+import { blobKey, r2BlobStore, type BlobStore } from "./deploys.ts";
+import {
+  DECISIONS,
+  DeveloperStore,
+  WITHDRAWN,
+  isDecisionCode,
+  maySubmit,
+  publisherName,
+  VISIBILITIES,
+  asksNothingNew,
+  type About,
+  type Countersigned,
+  type Developer,
+  type DeveloperSeal,
+  type Listing,
+  type PartnerRequest,
+  type ProfileApp,
+  type Release,
+  type ServiceKey,
+  type SourceFile,
+  type Submission,
+  type Visibility,
+} from "./developer.ts";
+import { gzipTar } from "./tar.ts";
+
+/** The codes a refused counter-signature answers with. */
+const COUNTERSIGN_CODES: Record<string, string> = {
+  bad_bundle: "SF7013",
+  analysis_errors: "SF7014",
+  analysis_other_bundle: "SF7014",
+  needs_clearance: "SF6032",
+  not_configured: "SF7012",
+};
 
 /** The bindings of the control plane. */
 export interface ControlBindings extends OrgBindings {
@@ -29,10 +63,12 @@ export interface ControlBindings extends OrgBindings {
    * root, and `reconcile` adds them to the older ones. Public keys only, so a plain variable.
    */
   SF_AUTHORITIES?: string;
+  /** The Organization whose owner reviews Marketplace submissions (default `forgeronsh`). */
+  SF_REVIEW_ORG?: string;
   /** The Builds service and the Seal Worker, which build and seal the system apps. */
   SF_BUILD?: DurableObjectNamespace<BuildObject>;
   SF_SEAL?: Service<SealService>;
-  /** Where the system apps' sealed files are kept. */
+  /** Where the system apps' sealed files are kept, and the files deploys send. */
   SF_BLOB_BUCKET?: R2Bucket;
 }
 
@@ -52,11 +88,6 @@ const BASE_APPS = ["forgeron.tasks"] as const;
 const ESSENTIALS: readonly string[] = ["forgeron.tasks"];
 
 /** What the Marketplace shows of a base app, read from its sealed manifest at release. */
-interface About {
-  name: string;
-  summary: string;
-  permissions: { permission: string; level: string | null; why: string | null }[];
-}
 
 /** Where a system release stands. */
 export interface SystemRelease {
@@ -426,6 +457,914 @@ export class ControlObject extends DurableObject<ControlBindings> {
       : { ok: false, message: `${result.code}: ${result.message}` };
   }
 
+  // --- the Developer Program ---
+
+  #developerStore: DeveloperStore | undefined;
+
+  #developers(): DeveloperStore {
+    this.#developerStore ??= new DeveloperStore(this.ctx.storage.sql);
+    return this.#developerStore;
+  }
+
+  /** Where the files deploys and submissions send are kept; the tests give their own. */
+  protected sourceBlobs(): BlobStore | null {
+    return this.env.SF_BLOB_BUCKET === undefined ? null : r2BlobStore(this.env.SF_BLOB_BUCKET);
+  }
+
+  /** The account's place in the Developer Program, `null` before it joins. */
+  developerOf(account: string): Developer | null {
+    return this.#developers().developer(account);
+  }
+
+  /** Joins the Developer Program under the publisher's name `name` (or renames it). */
+  joinDeveloperProgram(
+    account: string,
+    handle: string,
+    name: string,
+  ): { ok: true; developer: Developer } | { ok: false; message: string } {
+    const publisher = publisherName(name);
+    if (publisher === null)
+      return { ok: false, message: "Give the name the Marketplace shows, 80 characters at most." };
+    return {
+      ok: true,
+      developer: this.#developers().join(account, handle, publisher, new Date().toISOString()),
+    };
+  }
+
+  /**
+   * Opens a publication of `app` on the developer's profile from its source `files` (as
+   * `stackforge deploy` lists them), sealed by the developer's device: the files Forgeron Cloud
+   * lacks come back in `missing`, for the CLI to send.
+   */
+  async publish(input: {
+    account: string;
+    handle: string;
+    app: string;
+    files: SourceFile[];
+    note: string;
+    /** The developer's seal over the call that listed the files, and the call's body. */
+    seal: DeveloperSeal;
+    body: Uint8Array<ArrayBuffer>;
+  }): Promise<{ ok: true; submission: Submission } | { ok: false; code: string; message: string }> {
+    const store = this.#developers();
+    const developer = store.developer(input.account);
+    if (developer === null)
+      return {
+        ok: false,
+        code: "SF6021",
+        message:
+          "Join the Developer Program first: `stackforge developer join --name <publisher>`.",
+      };
+    const orgs = this.organizations(input.account).map((o) => o.handle);
+    if (!maySubmit(input.app, input.handle, orgs))
+      return {
+        ok: false,
+        code: "SF6022",
+        message: `${input.app} does not start with your handle (${input.handle}) nor one of your Organizations'.`,
+      };
+    const open = store.openOf(input.app, "profile");
+    if (open !== null)
+      return {
+        ok: false,
+        code: "SF6023",
+        message: `${input.app} already has a submission in progress (${open.id}): withdraw it first.`,
+      };
+    const blobs = this.sourceBlobs();
+    if (blobs === null)
+      return { ok: false, code: "SF7009", message: "Forgeron Cloud keeps no files here." };
+    const missing: string[] = [];
+    for (const file of input.files)
+      if (!missing.includes(file.digest) && !(await blobs.has(blobKey(file.digest))))
+        missing.push(file.digest);
+    // The seal stays checkable: the signed call's body is kept under its digest.
+    await blobs.put(blobKey(`sha256:${input.seal.bodySha256}`), input.body);
+    const now = new Date().toISOString();
+    const submission: Submission = {
+      id: `sub_${ulid(Date.now(), crypto.getRandomValues(new Uint8Array(10)))}`,
+      account: input.account,
+      target: "profile",
+      seal: input.seal,
+      publisher: developer.handle,
+      app: input.app,
+      version: null,
+      state: "uploading",
+      note: input.note.slice(0, 2000),
+      files: input.files,
+      missing,
+      build: null,
+      digest: null,
+      paths: [],
+      about: null,
+      decision: null,
+      error: null,
+      created: now,
+      updated: now,
+    };
+    store.insert(submission);
+    return { ok: true, submission };
+  }
+
+  /** Builds a submission once every file is there: built for every Organization, then sealed. */
+  async startSubmission(
+    account: string,
+    id: string,
+  ): Promise<
+    | { ok: true; submission: Submission }
+    | { ok: false; code: string; message: string; missing?: string[] }
+  > {
+    const store = this.#developers();
+    const found = store.get(id);
+    if (found === null || found.account !== account)
+      return { ok: false, code: "SF7001", message: "There is no such submission." };
+    if (found.state !== "uploading") return { ok: true, submission: found };
+    const blobs = this.sourceBlobs();
+    if (blobs === null)
+      return { ok: false, code: "SF7009", message: "Forgeron Cloud keeps no files here." };
+    const files: [string, Uint8Array][] = [];
+    const missing: string[] = [];
+    for (const file of found.files) {
+      const bytes = await blobs.get(blobKey(file.digest));
+      if (bytes === null) missing.push(file.digest);
+      else files.push([file.path, bytes]);
+    }
+    if (missing.length > 0)
+      return {
+        ok: false,
+        code: "SF7003",
+        message: `${missing.length} file(s) are not uploaded yet.`,
+        missing,
+      };
+    const now = () => new Date().toISOString();
+    const build = `submission-${id.slice(4).toLowerCase()}`;
+    const [owner = ""] = found.app.split(".");
+    const orgs = this.organizations(account).map((o) => o.handle);
+    const request = {
+      app: found.app,
+      owner: {
+        kind: orgs.includes(owner) ? ("organization" as const) : ("person" as const),
+        handle: owner,
+      },
+      requestedBy: `@${found.publisher}`,
+    };
+    const source = await gzipTar(files);
+    let started: Awaited<ReturnType<BuildStub["start"]>>;
+    let name = build;
+    try {
+      started = await this.#build(build).start(
+        build,
+        { ...request, distribution: "catalog" },
+        source,
+      );
+      // A Builds service older than the Marketplace seals no `catalog` version: an internal
+      // one without `signedFor` installs in every Organization the same way.
+      if (
+        !started.ok &&
+        started.reason === "invalid_request" &&
+        started.detail?.startsWith("distribution")
+      ) {
+        name = `${build}-i`;
+        started = await this.#build(name).start(
+          name,
+          { ...request, distribution: "internal" },
+          source,
+        );
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        ok: true,
+        submission:
+          store.update(id, { state: "failed", error: message, missing: [] }, now()) ?? found,
+      };
+    }
+    if (!started.ok)
+      return {
+        ok: true,
+        submission:
+          store.update(
+            id,
+            {
+              state: "failed",
+              missing: [],
+              error: `The build could not start: ${started.reason}${started.detail ? ` (${started.detail})` : ""}.`,
+            },
+            now(),
+          ) ?? found,
+      };
+    return {
+      ok: true,
+      submission: store.update(id, { state: "building", build: name, missing: [] }, now()) ?? found,
+    };
+  }
+
+  /** Moves a building submission on: sealed, its files kept, then waiting for its review. */
+  async #advance(submission: Submission): Promise<Submission> {
+    if (submission.state !== "building" || submission.build === null) return submission;
+    const store = this.#developers();
+    const now = () => new Date().toISOString();
+    const fail = (error: string) =>
+      store.update(submission.id, { state: "failed", error }, now()) ?? submission;
+    const stub = this.#build(submission.build);
+    const status = await stub.status();
+    if (status === null) return fail("The build is gone.");
+    if (status.state === "queued" || status.state === "running") return submission;
+    if (status.state === "failed")
+      return fail(
+        `The build failed (${status.failure?.reason ?? "unknown"})${status.failure?.detail ? `: ${status.failure.detail}` : ""}.`,
+      );
+    if (status.state === "built") {
+      const seal = this.env.SF_SEAL;
+      if (seal === undefined) return fail("No Seal Worker is bound.");
+      const sealed = await seal.seal(submission.build);
+      if (!sealed.ok) return fail(`The Seal Worker did not seal it: ${sealed.reason}.`);
+    }
+    const files = await stub.files();
+    if (files === null) return fail("The sealed build has no files.");
+    const digest = String((await stub.status())?.digest ?? "");
+    let version = "";
+    try {
+      const manifest = JSON.parse(new TextDecoder().decode(files["manifest.json"])) as {
+        app?: { version?: string };
+      };
+      version = String(manifest.app?.version ?? "");
+    } catch {
+      return fail("The bundle has no readable manifest.json.");
+    }
+    if (store.taken(submission.app, version))
+      return (
+        store.update(
+          submission.id,
+          {
+            state: "failed",
+            version,
+            error: `SF6024: ${submission.app} ${version} is already on your profile: raise the version in the manifest.`,
+          },
+          now(),
+        ) ?? submission
+      );
+    const bucket = this.#blobs();
+    for (const [path, bytes] of Object.entries(files))
+      await bucket.put(systemKey(digest, path), bytes);
+    const about = aboutOf(files);
+    const at = now();
+    // Built by Forgeron Cloud from the developer's sealed source: a release of their profile,
+    // private until they share it.
+    store.release({
+      app: submission.app,
+      version,
+      account: submission.account,
+      publisher: submission.publisher,
+      digest,
+      paths: Object.keys(files),
+      about,
+      submission: submission.id,
+      provenance: "forgeron-cloud",
+      seal: submission.seal,
+      published: at,
+    });
+    return (
+      store.update(
+        submission.id,
+        {
+          state: "published",
+          version,
+          digest,
+          paths: Object.keys(files),
+          about,
+        },
+        at,
+      ) ?? submission
+    );
+  }
+
+  /** One submission of `account` (any, for a reviewer: `account` null), moved on. */
+  async submission(account: string | null, id: string): Promise<Submission | null> {
+    const found = this.#developers().get(id);
+    if (found === null || (account !== null && found.account !== account)) return null;
+    return this.#advance(found);
+  }
+
+  /** The account's submissions, newest first, each moved on. */
+  async submissionsOf(account: string): Promise<Submission[]> {
+    const list = this.#developers().ofAccount(account);
+    return Promise.all(list.map((s) => this.#advance(s)));
+  }
+
+  /** What reviewers see: the submissions waiting, oldest first, and the latest decisions. */
+  async reviewQueue(): Promise<{ waiting: Submission[]; decided: Submission[] }> {
+    const open = await Promise.all(
+      this.#developers()
+        .open()
+        .map((s) => this.#advance(s)),
+    );
+    return {
+      waiting: open.filter((s) => s.state === "in-review"),
+      decided: this.#developers().decided(),
+    };
+  }
+
+  /**
+   * A reviewer's decision on a submission in review: T-200 publishes it in the Marketplace,
+   * T-4xx asks for a new version, T-5xx refuses it. Any decision but T-200 needs its reason.
+   */
+  decideSubmission(
+    id: string,
+    code: string,
+    reason: string,
+    by: string,
+  ): { ok: true; submission: Submission } | { ok: false; message: string } {
+    const store = this.#developers();
+    const found = store.get(id);
+    if (found === null) return { ok: false, message: "There is no such submission." };
+    if (found.state !== "in-review")
+      return { ok: false, message: `This submission is ${found.state}, not in review.` };
+    if (!isDecisionCode(code)) return { ok: false, message: `${code} is not a decision code.` };
+    const why = reason.trim().slice(0, 2000);
+    if (code !== "T-200" && why === "")
+      return { ok: false, message: "Say why: the developer reads it." };
+    const decision = DECISIONS[code];
+    const at = new Date().toISOString();
+    if (decision.outcome === "published") {
+      if (found.version === null || found.digest === null || found.about === null)
+        return { ok: false, message: "This submission has no sealed version." };
+      store.publish({
+        app: found.app,
+        publisher: found.publisher,
+        version: found.version,
+        digest: found.digest,
+        paths: found.paths,
+        about: found.about,
+        submission: found.id,
+        published: at,
+      });
+      // Its profile entry (an app published since the profile exists) is in the Marketplace now.
+      const entry = store.profileApp(found.app);
+      if (entry !== null) store.setVisibility(found.app, "marketplace", entry.share, at);
+    }
+    const submission = store.update(
+      id,
+      { state: decision.outcome, decision: { code, label: decision.label, reason: why, by, at } },
+      at,
+    );
+    return { ok: true, submission: submission ?? found };
+  }
+
+  /** The developer withdraws a submission not decided yet (T-900). */
+  withdrawSubmission(
+    account: string,
+    id: string,
+  ): { ok: true; submission: Submission } | { ok: false; message: string } {
+    const store = this.#developers();
+    const found = store.get(id);
+    if (found === null || found.account !== account)
+      return { ok: false, message: "There is no such submission." };
+    if (!["uploading", "building", "in-review"].includes(found.state))
+      return { ok: false, message: `This submission is ${found.state}: it cannot be withdrawn.` };
+    const at = new Date().toISOString();
+    const submission = store.update(
+      id,
+      {
+        state: "withdrawn",
+        decision: {
+          code: WITHDRAWN.code,
+          label: WITHDRAWN.label,
+          reason: "",
+          by: `@${found.publisher}`,
+          at,
+        },
+      },
+      at,
+    );
+    return { ok: true, submission: submission ?? found };
+  }
+
+  /**
+   * The developer asks for a place in the Marketplace for the latest release of `app`: listed
+   * at once when it asks for nothing the listed version did not, else waiting for a reviewer.
+   */
+  requestMarketplace(
+    account: string,
+    app: string,
+    note: string,
+  ):
+    | { ok: true; submission: Submission; listed: boolean }
+    | { ok: false; code: string; message: string } {
+    const store = this.#developers();
+    const entry = store.profileApp(app);
+    if (entry === null || entry.account !== account)
+      return { ok: false, code: "SF6026", message: `${app} is not an app of your profile.` };
+    if (entry.visibility === "private" || entry.visibility === "shared")
+      return {
+        ok: false,
+        code: "SF6027",
+        message: `${app} is ${entry.visibility}: make it public first (it asks a verification).`,
+      };
+    const release = store.releaseOf(app, entry.latest);
+    if (release === null)
+      return { ok: false, code: "SF6026", message: `${app} has no release yet.` };
+    const listed = store.listing(app);
+    if (listed?.version === release.version)
+      return {
+        ok: false,
+        code: "SF6025",
+        message: `${app} ${release.version} is already in the Marketplace: publish a new version.`,
+      };
+    const open = store.openOf(app, "marketplace");
+    if (open !== null)
+      return {
+        ok: false,
+        code: "SF6023",
+        message: `${app} already has a request in progress (${open.id}): withdraw it first.`,
+      };
+    const at = new Date().toISOString();
+    const submission: Submission = {
+      id: `sub_${ulid(Date.now(), crypto.getRandomValues(new Uint8Array(10)))}`,
+      account,
+      target: "marketplace",
+      seal: release.seal,
+      publisher: release.publisher,
+      app,
+      version: release.version,
+      state: "in-review",
+      note: note.slice(0, 2000),
+      files: [],
+      missing: [],
+      build: null,
+      digest: release.digest,
+      paths: release.paths,
+      about: release.about,
+      decision: null,
+      error: null,
+      created: at,
+      updated: at,
+    };
+    store.insert(submission);
+    if (listed === null || !asksNothingNew(release.about, listed.about))
+      return { ok: true, submission, listed: false };
+    // Same permissions as the listed version: no one needs to read it again (T-200 by Forgeron).
+    store.publish(this.#listingOf(release, submission.id, at));
+    store.setVisibility(app, "marketplace", entry.share, at);
+    const decided = store.update(
+      submission.id,
+      {
+        state: "published",
+        decision: {
+          code: "T-200",
+          label: DECISIONS["T-200"].label,
+          reason: "It asks for no permission the listed version did not.",
+          by: "forgeron",
+          at,
+        },
+      },
+      at,
+    );
+    return { ok: true, submission: decided ?? submission, listed: true };
+  }
+
+  #listingOf(release: Release, submission: string, at: string): Listing {
+    return {
+      app: release.app,
+      publisher: release.publisher,
+      version: release.version,
+      digest: release.digest,
+      paths: release.paths,
+      about: release.about,
+      submission,
+      published: at,
+    };
+  }
+
+  /** Who may install `app` of a profile: private, shared by link, public. Never the Marketplace. */
+  setAppVisibility(
+    account: string,
+    app: string,
+    visibility: Visibility,
+  ): { ok: true; app: ProfileApp } | { ok: false; code: string; message: string } {
+    const store = this.#developers();
+    const entry = store.profileApp(app);
+    if (entry === null || entry.account !== account)
+      return { ok: false, code: "SF6026", message: `${app} is not an app of your profile.` };
+    if (!VISIBILITIES.includes(visibility) || visibility === "marketplace")
+      return {
+        ok: false,
+        code: "SF6028",
+        message: "Choose private, shared or public: the Marketplace is asked with `submit`.",
+      };
+    if (visibility === "public") {
+      const release = store.releaseOf(app, entry.latest);
+      if (release === null || release.about.summary.trim() === "")
+        return {
+          ok: false,
+          code: "SF6029",
+          message: "A public app says what it does: give app.summary in its manifest.",
+        };
+    }
+    const at = new Date().toISOString();
+    if (entry.visibility === "marketplace") store.unlist(app);
+    const share =
+      visibility === "private"
+        ? null
+        : (entry.share ??
+          [...crypto.getRandomValues(new Uint8Array(12))]
+            .map((b) => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32])
+            .join("")
+            .padEnd(16, "x"));
+    store.setVisibility(app, visibility, share, at);
+    return { ok: true, app: store.profileApp(app) ?? entry };
+  }
+
+  /** A new secret for the share link: the old one stops working. */
+  rotateShare(
+    account: string,
+    app: string,
+  ): { ok: true; app: ProfileApp } | { ok: false; code: string; message: string } {
+    const store = this.#developers();
+    const entry = store.profileApp(app);
+    if (entry === null || entry.account !== account)
+      return { ok: false, code: "SF6026", message: `${app} is not an app of your profile.` };
+    if (entry.share === null)
+      return { ok: false, code: "SF6028", message: `${app} is private: it has no link.` };
+    const share = [...crypto.getRandomValues(new Uint8Array(16))]
+      .map((b) => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32])
+      .join("");
+    this.#developers().setVisibility(app, entry.visibility, share, new Date().toISOString());
+    return { ok: true, app: this.#developers().profileApp(app) ?? entry };
+  }
+
+  /** The apps on an account's profile, each with its releases. */
+  profileOf(account: string): {
+    developer: Developer | null;
+    apps: (ProfileApp & { releases: Release[] })[];
+  } {
+    const store = this.#developers();
+    return {
+      developer: store.developer(account),
+      apps: store.profileApps(account).map((a) => ({ ...a, releases: store.releases(a.app) })),
+    };
+  }
+
+  /** One app of a profile as its developer sees it, or `null`. */
+  profileApp(account: string, app: string): (ProfileApp & { releases: Release[] }) | null {
+    return this.profileOf(account).apps.find((a) => a.app === app) ?? null;
+  }
+
+  /** What anyone may see of a developer: their public and Marketplace apps. */
+  publicProfile(handle: string): {
+    developer: Developer;
+    partner: boolean;
+    apps: { app: string; version: string; visibility: Visibility; about: About }[];
+  } | null {
+    const store = this.#developers();
+    const row = this.ctx.storage.sql
+      .exec("SELECT account FROM developer WHERE handle = ?", handle)
+      .toArray()[0];
+    if (row === undefined) return null;
+    const developer = store.developer(String(row.account));
+    if (developer === null) return null;
+    const apps = store
+      .profileApps(developer.account)
+      .filter((a) => a.visibility === "public" || a.visibility === "marketplace")
+      .flatMap((a) => {
+        const release = store.releaseOf(a.app, a.latest);
+        return release === null
+          ? []
+          : [{ app: a.app, version: a.latest, visibility: a.visibility, about: release.about }];
+      });
+    return { developer, partner: store.partner(developer.account)?.state === "partner", apps };
+  }
+
+  /**
+   * What the install page of `app` shows to whoever opens it: the Marketplace version when
+   * listed, else the latest. `null` when the app is private, or shared and `share` is not its
+   * link's secret: the page then does not say the app exists.
+   */
+  publicApp(
+    app: string,
+    share: string | null,
+  ): {
+    app: string;
+    version: string;
+    visibility: Visibility;
+    publisher: string;
+    name: string;
+    about: About;
+    shared: boolean;
+    partner: boolean;
+  } | null {
+    const store = this.#developers();
+    const entry = store.profileApp(app);
+    if (entry === null) return null;
+    const open =
+      entry.visibility === "public" ||
+      entry.visibility === "marketplace" ||
+      (entry.visibility === "shared" && share !== null && share === entry.share);
+    if (!open) return null;
+    const listed = entry.visibility === "marketplace" ? store.listing(app) : null;
+    const release = store.releaseOf(app, listed?.version ?? entry.latest);
+    if (release === null) return null;
+    const developer = store.developer(entry.account);
+    return {
+      app,
+      version: release.version,
+      visibility: entry.visibility,
+      publisher: developer?.handle ?? entry.publisher,
+      name: developer?.name ?? entry.publisher,
+      about: release.about,
+      shared: entry.visibility === "shared",
+      partner: store.partner(entry.account)?.state === "partner",
+    };
+  }
+
+  /** The developer asks to become a Partner: Forgeron checks who is in the organization. */
+  requestPartner(
+    account: string,
+    note: string,
+  ): { ok: true; request: PartnerRequest } | { ok: false; code: string; message: string } {
+    const store = this.#developers();
+    if (store.developer(account) === null)
+      return { ok: false, code: "SF6021", message: "Join the Developer Program first." };
+    const current = store.partner(account);
+    if (current?.state === "partner")
+      return { ok: false, code: "SF6030", message: "You are a Partner already." };
+    if (note.trim() === "")
+      return {
+        ok: false,
+        code: "SF6031",
+        message: "Say who is in the organization behind these apps: the reviewer reads it.",
+      };
+    store.askPartner(account, note.trim().slice(0, 2000), new Date().toISOString());
+    return { ok: true, request: store.partner(account) as PartnerRequest };
+  }
+
+  /** The account's request, `null` before it asks. */
+  partnerOf(account: string): PartnerRequest | null {
+    return this.#developers().partner(account);
+  }
+
+  /** What reviewers read: the requests, those waiting first. */
+  partnerQueue(): PartnerRequest[] {
+    return this.#developers().partnerRequests();
+  }
+
+  /** A reviewer's answer to a request: a Partner badge, or the reason it is not given. */
+  decidePartner(
+    account: string,
+    partner: boolean,
+    reason: string,
+    by: string,
+  ): { ok: true } | { ok: false; message: string } {
+    const store = this.#developers();
+    if (store.partner(account)?.state !== "asking")
+      return { ok: false, message: "This developer has no request waiting." };
+    if (!partner && reason.trim() === "")
+      return { ok: false, message: "Say why: the developer reads it." };
+    store.decidePartner(
+      account,
+      partner,
+      reason.trim().slice(0, 2000),
+      by,
+      new Date().toISOString(),
+    );
+    return { ok: true };
+  }
+
+  /**
+   * Step 3 of an app's way out, production: Forgeron counter-signs a bundle the developer built
+   * themselves (`bundle` is the digest of the .sfb they uploaded with `PUT /v1/blobs`). Only
+   * members of the Developer Program, only for their own identifiers, only with a clean run of
+   * the Static Analyser that ended in this bundle, and never for `system.*` or `feature.*`
+   * permissions. Nothing is built and no source is seen; the signature.json comes back.
+   */
+  async countersign(input: {
+    account: string;
+    handle: string;
+    app: string;
+    bundle: string;
+    via: "workstation" | "ci" | "service-key";
+    analysis: { analyzer: string; errors: number; warnings: number; bundle: string };
+  }): Promise<
+    | { ok: true; digest: string; version: string; signature: unknown; logIndex: number | null }
+    | { ok: false; code: string; message: string }
+  > {
+    const store = this.#developers();
+    if (store.developer(input.account) === null)
+      return {
+        ok: false,
+        code: "SF6021",
+        message:
+          "Join the Developer Program first: `stackforge developer join --name <publisher>`.",
+      };
+    const orgs = this.organizations(input.account).map((o) => o.handle);
+    if (!maySubmit(input.app, input.handle, orgs))
+      return {
+        ok: false,
+        code: "SF6022",
+        message: `${input.app} does not start with your handle (${input.handle}) nor one of your Organizations'.`,
+      };
+    const seal = this.env.SF_SEAL;
+    if (seal === undefined || typeof seal.countersign !== "function")
+      return {
+        ok: false,
+        code: "SF7012",
+        message: "Counter-signing is not live on this Forgeron Cloud yet.",
+      };
+    const blobs = this.sourceBlobs();
+    if (blobs === null)
+      return { ok: false, code: "SF7009", message: "Forgeron Cloud keeps no files here." };
+    const archive = await blobs.get(blobKey(input.bundle));
+    if (archive === null)
+      return { ok: false, code: "SF7003", message: "The bundle is not uploaded yet." };
+    const [owner = ""] = input.app.split(".");
+    const done = await seal.countersign({
+      archive: archive as Uint8Array<ArrayBuffer>,
+      app: input.app,
+      owner: { kind: orgs.includes(owner) ? "organization" : "person", handle: owner },
+      signer: { identity: `@${input.handle}`, via: input.via },
+      analysis: input.analysis,
+    });
+    if (!done.ok)
+      return {
+        ok: false,
+        code: COUNTERSIGN_CODES[done.reason] ?? "SF7012",
+        message: `Forgeron did not counter-sign it: ${done.reason}${done.detail === undefined ? "" : ` (${done.detail})`}.`,
+      };
+    const record: Countersigned = {
+      digest: done.digest,
+      app: input.app,
+      version: done.version,
+      account: input.account,
+      via: input.via,
+      analysis: {
+        analyzer: input.analysis.analyzer,
+        errors: input.analysis.errors,
+        warnings: input.analysis.warnings,
+      },
+      logIndex: done.logIndex,
+      created: new Date().toISOString(),
+    };
+    store.recordCountersigned(record);
+    return {
+      ok: true,
+      digest: done.digest,
+      version: done.version,
+      logIndex: done.logIndex,
+      signature: {
+        format: "stackforge.signature/1",
+        subject: done.digest,
+        signatures: [done.seal],
+      },
+    };
+  }
+
+  /**
+   * A key for a CI job. It counter-signs bundles (and uploads them), nothing else, for 90 days;
+   * the secret comes back once and only its hash is kept.
+   */
+  async createServiceKey(
+    account: string,
+    name: string,
+  ): Promise<
+    { ok: true; key: ServiceKey; secret: string } | { ok: false; code: string; message: string }
+  > {
+    const store = this.#developers();
+    if (store.developer(account) === null)
+      return {
+        ok: false,
+        code: "SF6021",
+        message:
+          "Join the Developer Program first: `stackforge developer join --name <publisher>`.",
+      };
+    const label = name.trim().slice(0, 60);
+    if (label === "")
+      return { ok: false, code: "SF7001", message: "A service key needs a name (the CI job)." };
+    const now = new Date();
+    const active = store
+      .serviceKeys(account)
+      .filter((k) => k.revoked === null && k.expires > now.toISOString());
+    if (active.length >= 10)
+      return {
+        ok: false,
+        code: "SF6034",
+        message: "Ten service keys are active: revoke one first.",
+      };
+    const id = `key_${ulid(now.getTime(), crypto.getRandomValues(new Uint8Array(10)))}`;
+    const random = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join("");
+    const secret = `sfk_${id.slice(4)}_${random}`;
+    const key: ServiceKey = {
+      id,
+      account,
+      name: label,
+      created: now.toISOString(),
+      expires: new Date(now.getTime() + 90 * 86_400_000).toISOString(),
+      revoked: null,
+      lastUsed: null,
+    };
+    store.addServiceKey(key, await sha256Hex(secret));
+    return { ok: true, key, secret };
+  }
+
+  serviceKeys(account: string): ServiceKey[] {
+    return this.#developers().serviceKeys(account);
+  }
+
+  revokeServiceKey(account: string, id: string): boolean {
+    return this.#developers().revokeServiceKey(account, id, new Date().toISOString());
+  }
+
+  /** Who a service key's secret stands for, `null` when it is unknown, revoked or expired. */
+  async authorizeServiceKey(secret: string): Promise<{ account: string; handle: string } | null> {
+    if (!secret.startsWith("sfk_")) return null;
+    const store = this.#developers();
+    const key = store.serviceKeyByHash(await sha256Hex(secret), new Date().toISOString());
+    if (key === null) return null;
+    const developer = store.developer(key.account);
+    return developer === null ? null : { account: key.account, handle: developer.handle };
+  }
+
+  /** What the account had counter-signed. */
+  countersigned(account: string): Countersigned[] {
+    return this.#developers().countersignedOf(account);
+  }
+
+  /** Whether the account owns the Organization whose owner reviews the Marketplace. */
+  isReviewer(account: string): boolean {
+    const org = this.#find(this.env.SF_REVIEW_ORG ?? "forgeronsh");
+    return org !== null && org.owner === account;
+  }
+
+  /**
+   * Installs a release of a developer's profile in `handle`, as its admin asks: the Marketplace
+   * version when listed, the latest when public, one with the link's secret when shared, and in
+   * the developer's own Organizations when private.
+   */
+  async installRelease(
+    handle: string,
+    app: string,
+    by: string,
+    share?: string,
+  ): Promise<{ ok: true; version: string } | { ok: false; message: string }> {
+    const store = this.#developers();
+    const entry = store.profileApp(app);
+    if (entry === null) return { ok: false, message: `${app} is not on a developer's profile.` };
+    const org = this.#find(handle);
+    if (org === null) return { ok: false, message: `${handle} is not an Organization.` };
+    const mine = org.owner === entry.account;
+    const allowed =
+      mine ||
+      entry.visibility === "public" ||
+      entry.visibility === "marketplace" ||
+      (entry.visibility === "shared" && share !== undefined && share === entry.share);
+    if (!allowed)
+      return { ok: false, message: `${app} is private: its developer did not share it.` };
+    const listed = entry.visibility === "marketplace" ? store.listing(app) : null;
+    const release = store.releaseOf(app, listed?.version ?? entry.latest);
+    if (release === null) return { ok: false, message: `${app} has no release.` };
+    const result = await this.#org(handle).installStored(release.digest, release.paths, {
+      approval: by,
+    });
+    return result.ok
+      ? { ok: true, version: release.version }
+      : { ok: false, message: `${result.code}: ${result.message}` };
+  }
+
+  /** The Marketplace's apps of the developers: their published versions. */
+  listings(): {
+    app_id: string;
+    version: string;
+    publisher: string;
+    published: string;
+    about: About;
+  }[] {
+    return this.#developers()
+      .listings()
+      .map((l) => ({
+        app_id: l.app,
+        version: l.version,
+        publisher: l.publisher,
+        published: l.published,
+        about: l.about,
+      }));
+  }
+
+  /** Installs a published app of a developer in an Organization, as its admin asks. */
+  async installListing(
+    handle: string,
+    app: string,
+    by: string,
+  ): Promise<{ ok: true; version: string } | { ok: false; message: string }> {
+    const listing = this.#developers().listing(app);
+    if (listing === null) return { ok: false, message: `${app} is not in the Marketplace.` };
+    // The admin saw the app's permissions in the Marketplace before installing: their approval.
+    const result = await this.#org(handle).installStored(listing.digest, listing.paths, {
+      approval: by,
+    });
+    return result.ok
+      ? { ok: true, version: listing.version }
+      : { ok: false, message: `${result.code}: ${result.message}` };
+  }
+
   /**
    * Brings one Organization up to date: Forgeron's newer authorities in its trust root, and
    * each system app at its released version. Never removes or downgrades anything.
@@ -709,4 +1648,9 @@ export class ControlObject extends DurableObject<ControlBindings> {
     this.ctx.storage.sql.exec("DELETE FROM organization WHERE handle = ?", handle);
     return { ok: true };
   }
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }

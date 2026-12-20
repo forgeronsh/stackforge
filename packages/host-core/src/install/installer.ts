@@ -26,6 +26,7 @@ import {
 } from "./release.ts";
 import { verifySeals, type Distribution, type InstallRefusal, type SealPolicy } from "./seal.ts";
 import { fileLimits, type FileLimits } from "../files.ts";
+import { outlineOf, type ManifestOutline } from "./outline.ts";
 import type { CronJob } from "../state.ts";
 
 /** How many versions are kept, the live one included, ready for a rollback. */
@@ -59,6 +60,8 @@ export interface Release {
   receivedAt: string;
   /** What people see of the app: its manifest's name, summary and icon (under assets/). */
   about?: { name: string; summary?: string; icon?: string };
+  /** What the console shows of its manifest (pages, actions, views, events); absent before it did. */
+  outline?: ManifestOutline;
   liveSince?: string;
   /** Taken just before the first migration this version brought. */
   restorePoint?: { before: string; takenAt: string; point: unknown };
@@ -296,6 +299,7 @@ export class Installer {
       secrets: p.secrets,
       receivedAt: now,
       about: aboutOf(p.manifest),
+      outline: outlineOf(p.manifest),
       destructive: ruled.destructive,
     };
     // The first install of an app is approved when the admin installs it.

@@ -15,7 +15,10 @@ import type { ControlObject, CreateRefusal } from "./control.ts";
 import { DEFAULT_REGION, parseRegion, type Region } from "./region.tsx";
 import { ICON_REFUSED, decodeIcon, iconResponse, readIcon, type StoredIcon } from "./icon.ts";
 import type { DeployEvent } from "@stackforge/contracts/deploy";
-import { deployApi, type DeployDoor } from "./deploy-api.ts";
+import { deployApi, serviceBlob, signedCall, type DeployDoor } from "./deploy-api.ts";
+import { countersignCall, submissionsApi } from "./submissions-api.ts";
+import type { Visibility } from "./developer.ts";
+import { installPage, profilePage } from "./console-public.tsx";
 import { operatorApi } from "./operator.ts";
 import type { OrgHostObject } from "./org.ts";
 import {
@@ -30,13 +33,16 @@ import {
 } from "./account-page.tsx";
 import {
   accountSectionPage,
+  developerPage,
   buildPage,
   buildsPage,
   organizationPage,
   overviewPage,
   unknownOrganizationPage,
   type BuildSummary,
+  type ConsoleAccount,
   type ConsoleOrganization,
+  type DeveloperPage,
   type OrganizationSection,
   type OrganizationView,
 } from "./console-page.tsx";
@@ -190,7 +196,16 @@ const forgeronStartOf = (org: string, domain: string) => `${orgOrigin(org, domai
 const STATE = /^[A-Za-z0-9_-]{16,64}$/;
 /** An Organization's page: its handle, then the section (console-page.ts ORGANIZATION_SECTIONS). */
 const ORGANIZATION_PATH =
-  /^\/orgs\/([a-z][a-z0-9]{0,38})((?:\/usage|\/apps|\/updates|\/logs|\/audit|\/support|\/settings(?:\/domains|\/members|\/mcp|\/hosting|\/data)?)?)$/;
+  /^\/orgs\/([a-z][a-z0-9]{0,38})((?:\/usage|\/apps|\/updates|\/logs|\/audit|\/support|\/settings(?:\/members|\/mcp)?|\/hosting(?:\/apps|\/domains|\/backups)?)?)$/;
+/** The technical detail of one app of an Organization, under its Hosting page. */
+const HOSTING_APP_PATH = /^\/orgs\/([a-z][a-z0-9]{0,38})\/hosting\/apps\/([a-z][a-z0-9]{0,38})$/;
+/** The three Settings pages that became tabs of Hosting: where each one went. */
+const MOVED_TO_HOSTING: Record<string, string> = {
+  hosting: "",
+  domains: "/domains",
+  data: "/backups",
+};
+const MOVED_PATH = /^\/orgs\/([a-z][a-z0-9]{0,38})\/settings\/(hosting|domains|data)$/;
 /** The section a refused form of an Organization shows its error in. */
 const sectionOf = (action: string | undefined): OrganizationSection =>
   action === "join"
@@ -215,8 +230,56 @@ export async function accountService(
   // The CLI's calls: JSON in, JSON out, no cookie.
   if (path.startsWith("/v1/")) {
     const control = door.control?.();
+    const bearer = request.headers.get("authorization") ?? "";
+    if (bearer.startsWith("Bearer sfk_") && control !== undefined) {
+      // A CI job's service key: it uploads a bundle and has it counter-signed, nothing else.
+      const who = await control.authorizeServiceKey(bearer.slice("Bearer ".length));
+      if (who === null)
+        return json(401, "SF0015", "This service key is unknown, revoked or expired.");
+      if (request.method === "PUT" && path.startsWith("/v1/blobs/") && door.deploys)
+        return serviceBlob(request, path, door.deploys);
+      if (path === "/v1/countersign") {
+        let parsed: unknown;
+        try {
+          parsed = await request.json();
+        } catch {
+          parsed = undefined;
+        }
+        return countersignCall(request, () => parsed, who, control, "service-key");
+      }
+      return json(403, "SF6035", "A service key only uploads a bundle and counter-signs it.");
+    }
     if (DEPLOY_PATHS.some((p) => path.startsWith(p)) && door.deploys && control !== undefined)
       return deployApi(request, url, accounts, control, door.deploys);
+    if (
+      (path === "/v1/developer" ||
+        path === "/v1/submissions" ||
+        path.startsWith("/v1/submissions/") ||
+        path === "/v1/marketplace" ||
+        path === "/v1/partner" ||
+        path === "/v1/countersign" ||
+        path === "/v1/service-keys" ||
+        path.startsWith("/v1/service-keys/") ||
+        path === "/v1/apps" ||
+        path.startsWith("/v1/apps/")) &&
+      control !== undefined
+    ) {
+      // The Developer Program's calls (submissions-api.ts), signed by the device.
+      const call = await signedCall(request, url, accounts);
+      if (call instanceof Response) return call;
+      const body = () => {
+        try {
+          return JSON.parse(new TextDecoder().decode(call.raw) || "{}") as unknown;
+        } catch {
+          return undefined;
+        }
+      };
+      return submissionsApi(request, path.split("/").slice(2), call.signed, control, body, {
+        raw: call.raw,
+        proof: call.proof,
+        publicKey: (await accounts.devicePublicKey(call.proof.device)) ?? "",
+      });
+    }
     if (path.startsWith("/v1/operator/") && control !== undefined)
       return operatorApi(request, url, control, door.operatorToken, {
         accounts,
@@ -266,16 +329,34 @@ export async function accountService(
     control === undefined
       ? []
       : (await control.organizations(account)).map(
-          ({ handle, name, icon, setupHidden, region }) => ({
+          ({ handle, name, icon, setupHidden, region, created }) => ({
             handle,
             name,
             icon,
             setupHidden,
             region,
+            created,
           }),
         );
 
   if (request.method === "GET" || request.method === "HEAD") {
+    // Anyone opens a developer's profile and an app's install page.
+    const profileOf = /^\/@([a-z][a-z0-9-]{0,38})$/.exec(path)?.[1];
+    if (profileOf !== undefined && control !== undefined)
+      return page(profilePage(await control.publicProfile(profileOf), profileOf, nonce), nonce);
+    const installOf = /^\/m\/([a-z][a-z0-9-]{0,38}\.[a-z][a-z0-9-]{0,62})$/.exec(path)?.[1];
+    if (installOf !== undefined && control !== undefined) {
+      const share = url.searchParams.get("share");
+      const shown = await control.publicApp(installOf, share);
+      const viewer =
+        who === null || !who.emailVerified
+          ? ({ kind: "anonymous" } as const)
+          : ({
+              kind: "member",
+              organizations: (await owned(who.id)).map((o) => ({ handle: o.handle, name: o.name })),
+            } as const);
+      return page(installPage(shown, viewer, share, nonce), nonce);
+    }
     if (path === "/") {
       if (who === null) return page(welcomePage(nonce, "/"), nonce);
       if (!who.emailVerified) return page(verifyEmailPage(who, nonce), nonce);
@@ -326,6 +407,18 @@ export async function accountService(
     }
     // Every other page is the console's: signed in, with a proven address.
     if (who === null || !who.emailVerified) return redirect("/", NO_STORE);
+    if (path.startsWith("/developer/") && control !== undefined) {
+      const reviewer = await control.isReviewer(who.id);
+      const drawn = await developerRoute(
+        path,
+        { ...who, reviewer },
+        control,
+        await owned(who.id),
+        nonce,
+        url.origin,
+      );
+      if (drawn !== null) return page(drawn, nonce);
+    }
     const iconOf = /^\/orgs\/([a-z][a-z0-9]{0,38})\/icon$/.exec(path);
     if (iconOf?.[1] !== undefined && control !== undefined) {
       // The avatar of an Organization of this account, never another's.
@@ -360,14 +453,35 @@ export async function accountService(
         nonce,
       );
     }
+    const moved = MOVED_PATH.exec(path);
+    if (moved?.[1] !== undefined && moved[2] !== undefined)
+      return redirect(
+        `/orgs/${moved[1]}/hosting${MOVED_TO_HOSTING[moved[2]] ?? ""}`,
+        NO_STORE,
+        303,
+      );
     const match = ORGANIZATION_PATH.exec(path);
-    const handle = match?.[1];
+    const hostingApp = HOSTING_APP_PATH.exec(path);
+    const handle = match?.[1] ?? hostingApp?.[1];
     if (handle !== undefined) {
       const organizations = await owned(who.id);
       const view = await organizationView(door, organizations, handle, who, domain);
       if (view === null) return page(unknownOrganizationPage(who, organizations, nonce), nonce);
       const invited = url.searchParams.get("invited");
       if (match?.[2] === "/usage") view.builds = await buildsOf(door, handle);
+      const section = (
+        hostingApp === null ? (match?.[2] ?? "") : "/hosting/apps"
+      ) as OrganizationSection;
+      if (section.startsWith("/hosting") && door.orgHost !== undefined) {
+        const host = door.orgHost(handle);
+        const item = url.searchParams.get("item");
+        const slug = hostingApp?.[2];
+        view.hosting = {
+          facts: await host.hosting(),
+          ...(slug === undefined ? {} : { app: { slug, facts: await host.appFacts(slug) } }),
+          ...(item === null ? {} : { item }),
+        };
+      }
       return page(
         organizationPage(
           who,
@@ -375,7 +489,7 @@ export async function accountService(
           view,
           nonce,
           invited === null ? {} : { done: `${invited} is invited: the link is in their mail.` },
-          (match?.[2] ?? "") as OrganizationSection,
+          section,
         ),
         nonce,
       );
@@ -471,6 +585,140 @@ export async function accountService(
 
   if (who === null || token === undefined) return redirect("/", NO_STORE, 303);
   const form = await request.formData();
+
+  const installing = /^\/m\/([a-z][a-z0-9-]{0,38}\.[a-z][a-z0-9-]{0,62})\/install$/.exec(path)?.[1];
+  if (installing !== undefined && control !== undefined) {
+    const org = text(form.get("org"));
+    const share = text(form.get("share")) || null;
+    const organizations = (await owned(who.id)).map((o) => ({ handle: o.handle, name: o.name }));
+    const shown = await control.publicApp(installing, share);
+    if (!organizations.some((o) => o.handle === org))
+      return page(
+        installPage(
+          shown,
+          { kind: "member", organizations },
+          share,
+          nonce,
+          "Choose one of your Organizations.",
+        ),
+        nonce,
+      );
+    const installed = await control.installRelease(
+      org,
+      installing,
+      `@${who.handle}`,
+      share ?? undefined,
+    );
+    return installed.ok
+      ? redirect(`/orgs/${org}/apps`, NO_STORE, 303)
+      : page(
+          installPage(shown, { kind: "member", organizations }, share, nonce, installed.message),
+          nonce,
+        );
+  }
+
+  if (path.startsWith("/developer/") && control !== undefined) {
+    const back = (app: string) =>
+      redirect(APP_ID.test(app) ? `/developer/apps/${app}` : "/developer/apps", NO_STORE, 303);
+    const showApp = async (app: string, error: string) => {
+      const found = await control.profileApp(who.id, app);
+      const organizations = await owned(who.id);
+      return found === null
+        ? back("")
+        : page(
+            developerPage(
+              { kind: "app", app: found, organizations, origin: url.origin, error },
+              { ...who, reviewer: await control.isReviewer(who.id) },
+              organizations,
+              nonce,
+            ),
+            nonce,
+          );
+    };
+    switch (path) {
+      case "/developer/join":
+        await control.joinDeveloperProgram(who.id, who.handle, text(form.get("name")));
+        return redirect("/developer/apps", NO_STORE, 303);
+      case "/developer/partner": {
+        await control.requestPartner(who.id, text(form.get("note")));
+        return redirect("/developer/apps", NO_STORE, 303);
+      }
+      case "/developer/review/partner": {
+        if (!(await control.isReviewer(who.id))) return json(403, "FORBIDDEN", "Reviewers only.");
+        await control.decidePartner(
+          text(form.get("account")),
+          text(form.get("answer")) === "grant",
+          text(form.get("reason")),
+          `@${who.handle}`,
+        );
+        return redirect("/developer/review", NO_STORE, 303);
+      }
+      case "/developer/apps/visibility": {
+        const app = text(form.get("app"));
+        const set = await control.setAppVisibility(
+          who.id,
+          app,
+          text(form.get("visibility")) as Visibility,
+        );
+        return set.ok ? back(app) : showApp(app, set.message);
+      }
+      case "/developer/apps/share": {
+        const app = text(form.get("app"));
+        const set = await control.rotateShare(who.id, app);
+        return set.ok ? back(app) : showApp(app, set.message);
+      }
+      case "/developer/apps/marketplace": {
+        const app = text(form.get("app"));
+        const asked = await control.requestMarketplace(who.id, app, text(form.get("note")));
+        return asked.ok
+          ? redirect(`/developer/submissions/${asked.submission.id}`, NO_STORE, 303)
+          : showApp(app, asked.message);
+      }
+      case "/developer/apps/install": {
+        const app = text(form.get("app"));
+        const org = text(form.get("org"));
+        if (!(await owned(who.id)).some((o) => o.handle === org)) return back(app);
+        const installed = await control.installRelease(org, app, `@${who.handle}`);
+        return installed.ok
+          ? redirect(`/orgs/${org}/apps`, NO_STORE, 303)
+          : showApp(app, installed.message);
+      }
+      case "/developer/submissions/withdraw": {
+        const id = text(form.get("id"));
+        await control.withdrawSubmission(who.id, id);
+        return redirect(
+          SUBMISSION.test(id) ? `/developer/submissions/${id}` : "/developer/submissions",
+          NO_STORE,
+          303,
+        );
+      }
+      case "/developer/review/decide": {
+        if (!(await control.isReviewer(who.id))) return json(403, "FORBIDDEN", "Reviewers only.");
+        const id = text(form.get("id"));
+        const decided = await control.decideSubmission(
+          id,
+          text(form.get("code")),
+          text(form.get("reason")),
+          `@${who.handle}`,
+        );
+        if (decided.ok)
+          return redirect(`/developer/review/${decided.submission.id}`, NO_STORE, 303);
+        const found = await control.submission(null, id);
+        if (found === null) return redirect("/developer/review", NO_STORE, 303);
+        return page(
+          developerPage(
+            { kind: "reviewing", submission: found, error: decided.message },
+            { ...who, reviewer: true },
+            await owned(who.id),
+            nonce,
+          ),
+          nonce,
+        );
+      }
+      default:
+        return json(404, "NOT_FOUND", "Nothing here.");
+    }
+  }
 
   switch (path) {
     case "/email/send": {
@@ -899,4 +1147,62 @@ async function organizationView(
       expires: i.expires,
     })),
   };
+}
+
+const SUBMISSION = /^sub_[0-9A-HJKMNP-TV-Z]{26}$/;
+const APP_ID = /^[a-z][a-z0-9-]{0,38}\.[a-z][a-z0-9-]{0,62}$/;
+
+/** The Developer Program's pages: Apps, one app, Submissions and one of them, the review queue. */
+async function developerRoute(
+  path: string,
+  who: ConsoleAccount & { id: string },
+  control: DurableObjectStub<ControlObject>,
+  organizations: ConsoleOrganization[],
+  nonce: string,
+  origin: string,
+): Promise<Parameters<typeof html>[0] | null> {
+  const draw = (p: DeveloperPage) => developerPage(p, who, organizations, nonce);
+  if (path === "/developer/apps" || path === "/developer/submissions") {
+    const profile = await control.profileOf(who.id);
+    const submissions = await control.submissionsOf(who.id);
+    const view = {
+      developer: profile.developer,
+      apps: profile.apps,
+      partner: await control.partnerOf(who.id),
+      submissions,
+      handle: who.handle,
+      name: who.name,
+    };
+    return draw({ kind: path === "/developer/apps" ? "apps" : "submissions", view });
+  }
+  const appId = /^\/developer\/apps\/([^/]+)$/.exec(path)?.[1];
+  if (appId !== undefined && APP_ID.test(appId)) {
+    const found = await control.profileApp(who.id, appId);
+    return found === null
+      ? null
+      : draw({
+          kind: "app",
+          app: found,
+          organizations: organizations.map((o) => ({ handle: o.handle, name: o.name })),
+          origin,
+        });
+  }
+  const mine = /^\/developer\/submissions\/(sub_[0-9A-HJKMNP-TV-Z]{26})$/.exec(path)?.[1];
+  if (mine !== undefined) {
+    const found = await control.submission(who.id, mine);
+    return found === null ? null : draw({ kind: "submission", submission: found });
+  }
+  if (path === "/developer/review" || path.startsWith("/developer/review/")) {
+    if (who.reviewer !== true) return null;
+    if (path === "/developer/review")
+      return draw({
+        kind: "review",
+        ...(await control.reviewQueue()),
+        partners: await control.partnerQueue(),
+      });
+    const id = /^\/developer\/review\/(sub_[0-9A-HJKMNP-TV-Z]{26})$/.exec(path)?.[1];
+    const found = id === undefined ? null : await control.submission(null, id);
+    return found === null ? null : draw({ kind: "reviewing", submission: found });
+  }
+  return null;
 }

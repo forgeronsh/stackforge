@@ -177,7 +177,9 @@ impl sf_host::Admin for AdminFor {
             "admin.secrets.set" | "admin.secrets.delete" => {
                 secret_change(admin, op, text("app"), text("name"), args, by)
             }
-            "admin.trust.get" => Ok(json!({ "only_trusted": false })),
+            "admin.trust.get" => {
+                Ok(json!({ "only_trusted": false, "official_builds_only": false }))
+            }
             "admin.trust.set" => Err(refused(
                 "Only Official and Partner apps is a Forgeron Cloud setting for now.",
             )),

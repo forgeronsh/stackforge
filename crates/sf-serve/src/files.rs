@@ -1,0 +1,262 @@
+//! The addresses of an app's files (`blob.url`) in the Local Runtime: the front checks the
+//! signature of the token with the app's host, then reads or keeps the file in the host's store.
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::Request;
+use axum::http::{Method, Response, StatusCode, header};
+use serde_json::json;
+use sf_core::host::limits;
+use sf_front::{BoxFuture, Files};
+use sf_host::Host;
+
+/// Answers `/_sf/files/<token>` for the host that signed it.
+pub(crate) struct HostFiles {
+    host: Box<dyn Fn() -> Option<Arc<Host>> + Send + Sync>,
+}
+
+impl HostFiles {
+    pub(crate) fn new(host: impl Fn() -> Option<Arc<Host>> + Send + Sync + 'static) -> Self {
+        Self {
+            host: Box::new(host),
+        }
+    }
+}
+
+fn refuse(status: StatusCode, code: &str, message: &str) -> Response<Body> {
+    let body = json!({ "error": { "code": code, "message": message } }).to_string();
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from(body))
+        .unwrap_or_default()
+}
+
+/// Whether a media type may show in the browser; the rest is offered as a download.
+fn inline_type(media: &str) -> bool {
+    let media = media.to_lowercase();
+    (media.starts_with("image/") && !media.starts_with("image/svg"))
+        || media.starts_with("audio/")
+        || media.starts_with("video/")
+        || media == "application/pdf"
+}
+
+impl Files for HostFiles {
+    fn answer(&self, token: String, request: Request) -> BoxFuture<'_, Response<Body>> {
+        Box::pin(async move {
+            let Some(host) = (self.host)() else {
+                return refuse(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "UNAVAILABLE",
+                    "The app is not running.",
+                );
+            };
+            let Some(grant) = host.open_file_url(&token) else {
+                return refuse(
+                    StatusCode::FORBIDDEN,
+                    "FORBIDDEN",
+                    "This file address is wrong or has expired.",
+                );
+            };
+            let method = request.method().clone();
+            if grant.m == "GET" && (method == Method::GET || method == Method::HEAD) {
+                return match host.read_file(&grant) {
+                    Ok(Some((object, bytes))) => {
+                        let media = object
+                            .get("content_type")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("application/octet-stream")
+                            .to_owned();
+                        let mut builder = Response::builder()
+                            .status(StatusCode::OK)
+                            .header(header::CONTENT_TYPE, media.as_str())
+                            .header(header::CONTENT_LENGTH, bytes.len())
+                            .header(header::CACHE_CONTROL, "private, no-store")
+                            .header("x-content-type-options", "nosniff")
+                            .header("content-security-policy", "sandbox; default-src 'none'");
+                        if !inline_type(&media) {
+                            builder = builder.header(header::CONTENT_DISPOSITION, "attachment");
+                        }
+                        let body = if method == Method::HEAD {
+                            Body::empty()
+                        } else {
+                            Body::from(bytes)
+                        };
+                        builder.body(body).unwrap_or_default()
+                    }
+                    Ok(None) => refuse(
+                        StatusCode::NOT_FOUND,
+                        "NOT_FOUND",
+                        "This file does not exist.",
+                    ),
+                    Err(error) => refuse(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "INTERNAL",
+                        &error.message,
+                    ),
+                };
+            }
+            if grant.m == "PUT" && method == Method::PUT {
+                let media = request
+                    .headers()
+                    .get(header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned);
+                let bytes =
+                    match axum::body::to_bytes(request.into_body(), limits::BLOB_BYTES).await {
+                        Ok(bytes) => bytes,
+                        Err(_) => {
+                            return refuse(
+                                StatusCode::PAYLOAD_TOO_LARGE,
+                                "TOO_LARGE",
+                                "This file is too large.",
+                            );
+                        }
+                    };
+                return match host.write_file(&grant, media.as_deref(), &bytes) {
+                    Ok(result) => {
+                        let body = result.to_string();
+                        Response::builder()
+                            .status(StatusCode::CREATED)
+                            .header(header::CONTENT_TYPE, "application/json")
+                            .header(header::CACHE_CONTROL, "no-store")
+                            .body(Body::from(body))
+                            .unwrap_or_default()
+                    }
+                    Err(error) => {
+                        let status = match error.kind.as_str() {
+                            "too_large" => StatusCode::PAYLOAD_TOO_LARGE,
+                            "constraint_failed" => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                            _ => StatusCode::BAD_REQUEST,
+                        };
+                        refuse(status, "REFUSED", &error.message)
+                    }
+                };
+            }
+            refuse(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "METHOD_NOT_ALLOWED",
+                &format!("This address takes {} only.", grant.m),
+            )
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use serde_json::{Value, json};
+    use sf_core::host::ResourceKind;
+    use sf_host::{
+        Clock, FileLimits, FileUrls, Integrity, People, Resource, Setup, Storage, TicketBook,
+    };
+
+    use super::*;
+
+    fn host() -> Arc<Host> {
+        let mut blob = Resource::new(ResourceKind::Blob, "main");
+        blob.files = FileLimits::parse("1KB", &["image/*".to_owned()]);
+        let setup = Setup {
+            app_id: "lea.todo".into(),
+            app_version: "0.3.0".into(),
+            host_version: "test".into(),
+            resources: vec![blob],
+            agreements: Vec::new(),
+            secrets: BTreeMap::new(),
+            grants: Vec::new(),
+            people: People::Local,
+            integrity: Integrity::Official,
+            clock: Clock::System,
+            vault: None,
+        };
+        let (mut host, _) =
+            Host::open(setup, &Storage::Memory, Arc::new(TicketBook::new()), None).unwrap();
+        host.serve_file_urls(FileUrls::new(
+            "http://tasks.localhost:3000",
+            b"k".repeat(32),
+        ));
+        Arc::new(host)
+    }
+
+    fn address(host: &Host, method: &str, key: &str) -> String {
+        let reply = host
+            .call(
+                &json!({ "op": "blob.url", "resource": "main",
+                    "args": { "key": key, "method": method } }),
+                true,
+            )
+            .unwrap();
+        let url = reply["url"].as_str().unwrap().to_owned();
+        url.rsplit('/').next().unwrap().to_owned()
+    }
+
+    async fn send(
+        files: &HostFiles,
+        token: String,
+        method: &str,
+        media: &str,
+        body: &str,
+    ) -> Response<Body> {
+        let request = Request::builder()
+            .method(method)
+            .uri("/_sf/files/x")
+            .header(header::CONTENT_TYPE, media)
+            .body(Body::from(body.to_owned()))
+            .unwrap();
+        files.answer(token, request).await
+    }
+
+    async fn text(response: Response<Body>) -> String {
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    #[tokio::test]
+    async fn an_upload_then_a_download_by_address() {
+        let host = host();
+        let files = HostFiles::new({
+            let host = Arc::clone(&host);
+            move || Some(Arc::clone(&host))
+        });
+        let put = address(&host, "PUT", "a.png");
+        let stored = send(&files, put.clone(), "PUT", "image/png", "pixels").await;
+        assert_eq!(stored.status(), StatusCode::CREATED);
+        let value: Value = serde_json::from_str(&text(stored).await).unwrap();
+        assert_eq!(value["object"]["size"], 6);
+
+        // A PUT address does not download, and a wrong type or size is refused.
+        assert_eq!(
+            send(&files, put.clone(), "GET", "x", "").await.status(),
+            StatusCode::METHOD_NOT_ALLOWED
+        );
+        assert_eq!(
+            send(&files, put.clone(), "PUT", "text/plain", "x")
+                .await
+                .status(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE
+        );
+        let big = "x".repeat(2000);
+        assert_eq!(
+            send(&files, put, "PUT", "image/png", &big).await.status(),
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+
+        let get = address(&host, "GET", "a.png");
+        let downloaded = send(&files, get, "GET", "x", "").await;
+        assert_eq!(downloaded.status(), StatusCode::OK);
+        assert_eq!(downloaded.headers()["x-content-type-options"], "nosniff");
+        assert_eq!(text(downloaded).await, "pixels");
+    }
+
+    #[tokio::test]
+    async fn a_made_up_address_is_refused() {
+        let files = HostFiles::new(|| Some(host()));
+        let answer = send(&files, "x.y".into(), "GET", "x", "").await;
+        assert_eq!(answer.status(), StatusCode::FORBIDDEN);
+    }
+}

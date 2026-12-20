@@ -187,6 +187,8 @@ pub enum HostCallOp {
     BlobGet,
     #[serde(rename = "blob.put")]
     BlobPut,
+    #[serde(rename = "blob.url")]
+    BlobUrl,
     #[serde(rename = "blob.delete")]
     BlobDelete,
     #[serde(rename = "blob.list")]
@@ -291,6 +293,7 @@ impl ::std::fmt::Display for HostCallOp {
             Self::BlobHead => f.write_str("blob.head"),
             Self::BlobGet => f.write_str("blob.get"),
             Self::BlobPut => f.write_str("blob.put"),
+            Self::BlobUrl => f.write_str("blob.url"),
             Self::BlobDelete => f.write_str("blob.delete"),
             Self::BlobList => f.write_str("blob.list"),
             Self::QueueSend => f.write_str("queue.send"),
@@ -346,6 +349,7 @@ impl ::std::str::FromStr for HostCallOp {
             "blob.head" => Ok(Self::BlobHead),
             "blob.get" => Ok(Self::BlobGet),
             "blob.put" => Ok(Self::BlobPut),
+            "blob.url" => Ok(Self::BlobUrl),
             "blob.delete" => Ok(Self::BlobDelete),
             "blob.list" => Ok(Self::BlobList),
             "queue.send" => Ok(Self::QueueSend),

@@ -275,11 +275,25 @@ describe("the console, without the CLI", () => {
     expect(acme).toContain("No app yet");
     expect(acme).toContain("each build, with its steps and logs, is in Builds");
     expect(acme).toContain("acme.forgeron.test");
-    // The sidebar of an Organization, as the prototype: Overview to Data and backups.
-    for (const section of ["usage", "apps", "updates", "logs", "audit", "support", "settings"])
+    // The sidebar of an Organization, as the prototype: Overview to AI access; Hosting after Apps.
+    for (const section of [
+      "usage",
+      "apps",
+      "hosting",
+      "updates",
+      "logs",
+      "audit",
+      "support",
+      "settings",
+    ])
       expect(acme).toContain(`href="/orgs/acme/${section}"`);
-    for (const section of ["domains", "members", "hosting", "data"])
+    for (const section of ["members", "mcp"])
       expect(acme).toContain(`href="/orgs/acme/settings/${section}"`);
+    // Hosting, Domains and Data and backups are no longer entries of Settings.
+    for (const gone of ["hosting", "domains", "data"])
+      expect(acme).not.toContain(`href="/orgs/acme/settings/${gone}"`);
+    expect(acme).not.toContain("Hosting and limits");
+    expect(acme).not.toContain("Data and backups");
     expect(acme).toContain("All organizations");
     acme = await page("/orgs/acme/settings/members", cookie);
     expect(acme).toContain("lea@acme.test");
@@ -302,7 +316,7 @@ describe("the console, without the CLI", () => {
     for (const href of [
       ...entries,
       "/orgs/acme/logs",
-      "/orgs/acme/settings/data",
+      "/orgs/acme/hosting",
       "/orgs/acme/settings/mcp",
     ]) {
       const opened = await at(`${CONSOLE}${href}`, { cookie });
@@ -311,6 +325,37 @@ describe("the console, without the CLI", () => {
         new RegExp(`href="${href}" class="fg-nav-i fg-on" aria-current="page"`),
       );
     }
+
+    // Hosting is one page with four tabs, each at its own path, all lit as Hosting.
+    for (const [tab, text] of [
+      ["", "Organization server"],
+      ["/apps", "Each app runs on its own host"],
+      ["/domains", "Organization address"],
+      ["/backups", "Every night"],
+    ] as const) {
+      const opened = await at(`${CONSOLE}/orgs/acme/hosting${tab}`, { cookie });
+      expect({ tab, status: opened.status }).toEqual({ tab, status: 200 });
+      const body = await opened.text();
+      expect(body).toContain(text);
+      expect(body).toContain(
+        'href="/orgs/acme/hosting" class="fg-nav-i fg-on" aria-current="page"',
+      );
+      expect(body).not.toContain("Cloudflare");
+    }
+    // The old pages of Settings lead to the tabs (303), for the links already shared.
+    for (const [old, now] of [
+      ["hosting", ""],
+      ["domains", "/domains"],
+      ["data", "/backups"],
+    ] as const) {
+      const moved = await at(`${CONSOLE}/orgs/acme/settings/${old}`, { cookie });
+      expect(moved.status).toBe(303);
+      expect(moved.headers.get("location")).toBe(`/orgs/acme/hosting${now}`);
+    }
+    // An app of the Organization that does not exist is said so, with no detail.
+    const none = await at(`${CONSOLE}/orgs/acme/hosting/apps/nothing`, { cookie });
+    expect(none.status).toBe(200);
+    expect(await none.text()).toContain("No such app");
 
     // A member invited by mail.
     const invited = await form(

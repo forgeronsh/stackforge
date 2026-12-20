@@ -94,6 +94,66 @@ async function verifyEd25519(rawKey: Uint8Array, message: Uint8Array, signature:
 /** The domain of the console's address (`console.<domain>`), the apps' too. */
 const domainOf = (url: URL) => url.hostname.slice(url.hostname.indexOf(".") + 1);
 
+/**
+ * Reads a call of the CLI and checks the device's signature over it: the body and who signed
+ * it, or the refusal to send back.
+ */
+export async function signedCall(
+  request: Request,
+  url: URL,
+  accounts: DurableObjectStub<AccountsObject>,
+): Promise<
+  | Response
+  | {
+      raw: Uint8Array<ArrayBuffer>;
+      signed: { account: string; handle: string };
+      /** What the device signed, to keep as a seal: the call itself. */
+      proof: {
+        device: string;
+        at: string;
+        signature: string;
+        method: string;
+        path: string;
+        bodySha256: string;
+      };
+    }
+> {
+  const raw = new Uint8Array(await request.arrayBuffer());
+  const isBlob = url.pathname.startsWith("/v1/blobs/");
+  if (raw.length > (isBlob ? BLOB_BYTES : JSON_BYTES))
+    return apiError(413, "SF7011", "The body is larger than Forgeron Cloud takes.");
+  const proof = {
+    device: request.headers.get(DEVICE) ?? "",
+    at: request.headers.get(AT) ?? "",
+    signature: request.headers.get(SIGNATURE) ?? "",
+    method: request.method,
+    path: url.pathname,
+    bodySha256: hex(await crypto.subtle.digest("SHA-256", raw)),
+  };
+  const signed = await accounts.authorizeCall(proof);
+  if (!signed.ok)
+    return apiError(401, "SF0015", `This device is not signed in (${signed.reason}).`);
+  return { raw, signed: { account: signed.account, handle: signed.handle }, proof };
+}
+
+/** `PUT /v1/blobs/{digest}` by a service key: the same check, no device. */
+export async function serviceBlob(
+  request: Request,
+  path: string,
+  door: DeployDoor,
+): Promise<Response> {
+  const digest = decodeURIComponent(path.slice("/v1/blobs/".length));
+  if (!DIGEST.test(digest)) return apiError(400, "SF7001", "This is not a sha256 digest.");
+  const raw = new Uint8Array(await request.arrayBuffer());
+  if (raw.length > BLOB_BYTES) return apiError(413, "SF7011", "The file is too large.");
+  if (`sha256:${hex(await crypto.subtle.digest("SHA-256", raw))}` !== digest)
+    return apiError(400, "SF7001", "The file does not match its digest.");
+  const store = door.blobs();
+  if (store === null) return apiError(503, "SF7009", "Forgeron Cloud keeps no files.");
+  await store.put(blobKey(digest), raw);
+  return ok({ digest, size: raw.length });
+}
+
 export async function deployApi(
   request: Request,
   url: URL,
@@ -101,21 +161,10 @@ export async function deployApi(
   control: DurableObjectStub<ControlObject>,
   door: DeployDoor,
 ): Promise<Response> {
-  const raw = new Uint8Array(await request.arrayBuffer());
-  const isBlob = url.pathname.startsWith("/v1/blobs/");
-  if (raw.length > (isBlob ? BLOB_BYTES : JSON_BYTES))
-    return apiError(413, "SF7011", "The body is larger than Forgeron Cloud takes.");
+  const call = await signedCall(request, url, accounts);
+  if (call instanceof Response) return call;
+  const { raw, signed } = call;
   const device = request.headers.get(DEVICE) ?? "";
-  const signed = await accounts.authorizeCall({
-    device,
-    at: request.headers.get(AT) ?? "",
-    signature: request.headers.get(SIGNATURE) ?? "",
-    method: request.method,
-    path: url.pathname,
-    bodySha256: hex(await crypto.subtle.digest("SHA-256", raw)),
-  });
-  if (!signed.ok)
-    return apiError(401, "SF0015", `This device is not signed in (${signed.reason}).`);
   const identity = `@${signed.handle}`;
   const body = (): unknown => {
     try {

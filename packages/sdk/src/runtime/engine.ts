@@ -498,7 +498,11 @@ export class Engine {
               call("admin.apps.set_access", { app, subject, grant }),
             versions: (app: string) => call("admin.apps.versions", { app }),
             trust: () => call("admin.trust.get"),
-            setTrust: (only_trusted: boolean) => call("admin.trust.set", { only_trusted }),
+            setTrust: (only_trusted: boolean, official_builds_only?: boolean) =>
+              call("admin.trust.set", {
+                only_trusted,
+                ...(official_builds_only === undefined ? {} : { official_builds_only }),
+              }),
             approve: (app: string) => call("admin.apps.approve", { app }),
             decline: (app: string) => call("admin.apps.decline", { app }),
             rollback: (app: string, to: string, restore = "code-only") =>
@@ -614,6 +618,22 @@ export class Engine {
             body: toBase64(bytes),
             ...(o.contentType === undefined ? {} : { content_type: o.contentType }),
           });
+        },
+        url: async (
+          key: string,
+          o: { method?: "GET" | "PUT"; expiresSeconds?: number; contentType?: string } = {},
+        ) => {
+          const r = await scope.session.call<{
+            url: string;
+            method: "GET" | "PUT";
+            expires_at: string;
+          }>("blob.url", MAIN, {
+            key,
+            method: o.method ?? "GET",
+            ...(o.expiresSeconds === undefined ? {} : { expires_seconds: o.expiresSeconds }),
+            ...(o.contentType === undefined ? {} : { content_type: o.contentType }),
+          });
+          return { url: r.url, method: r.method, expiresAt: r.expires_at };
         },
         delete: async (key: string) =>
           (await scope.session.call<{ deleted: number }>("blob.delete", MAIN, { keys: [key] }))
