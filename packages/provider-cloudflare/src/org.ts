@@ -47,6 +47,7 @@ import {
   OAUTH_SCHEMA,
 } from "./oauth.ts";
 import { hasAssets, keepAssets } from "./assets.ts";
+import { backedUpRefs } from "./files.ts";
 import { keepCode } from "./code.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
 import type { AppData, AppHostObject, HostBindings, RestorePoint } from "./hosts.ts";
@@ -351,6 +352,10 @@ interface OrganizationBackup {
   directory: TableDump;
   apps: Record<string, AppData>;
 }
+
+/** Where the list of saved bytes a backup needs is kept (outside `<org>/`, which lists backups). */
+const refsKey = (org: string, backup: string) =>
+  `${org}.files-refs/${backup.slice(org.length + 1)}.json`;
 
 /** When the key of a backup says it was taken (see backupKey); NaN for another key. */
 const takenAt = (key: string) =>
@@ -1550,7 +1555,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       const now = Date.now();
       const apps: Record<string, AppData> = {};
       for (const app of this.#rows("SELECT app FROM sf_install").map(([a]) => String(a)))
-        apps[app] = await this.#appHost(org, app).exportData();
+        apps[app] = await this.#appHost(org, app).exportData({ org, app });
       const backup: OrganizationBackup = {
         format: "stackforge-backup/1",
         org,
@@ -1560,12 +1565,33 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       };
       const key = backupKey(org, now);
       await store.put(key, await sealBackup(secret, org, backup));
+      // Which saved bytes this backup needs, to keep them while it lives (see keepFiles).
+      const refs = Object.entries(apps).flatMap(([app, data]) =>
+        backedUpRefs(app, data.files ?? []),
+      );
+      await store.put(refsKey(org, key), new TextEncoder().encode(JSON.stringify(refs)));
       const old = (await store.list(`${org}/`)).filter(
         (k) => k !== key && now - takenAt(k) > BACKUP_DAYS * 86_400_000,
       );
-      if (old.length > 0) await store.delete(old);
+      if (old.length > 0) {
+        await store.delete([...old, ...old.map((k) => refsKey(org, k))]);
+      }
+      await this.#dropUnusedFiles(store, org);
       return { key, apps: Object.keys(apps).length };
     });
+  }
+
+  /** Deletes the saved bytes of files that no backup left holds. */
+  async #dropUnusedFiles(store: BackupStore, org: string): Promise<void> {
+    const used = new Set<string>();
+    for (const key of await store.list(`${org}.files-refs/`)) {
+      const bytes = await store.get(key);
+      if (bytes !== null)
+        for (const ref of JSON.parse(new TextDecoder().decode(bytes)) as string[]) used.add(ref);
+    }
+    const prefix = `${org}.files/`;
+    const unused = (await store.list(prefix)).filter((k) => !used.has(k.slice(prefix.length)));
+    if (unused.length > 0) await store.delete(unused);
   }
 
   /** The keys of this Organization's backups, oldest first. */
@@ -1591,7 +1617,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       for (const app of this.#hostedApps())
         if (!(app in backup.apps)) await this.#appHost(org, app).destroy();
       for (const [app, data] of Object.entries(backup.apps))
-        await this.#appHost(org, app).importData(data);
+        await this.#appHost(org, app).importData(data, { org, app });
       loadTables(this.ctx.storage, backup.directory, restored);
       for (const table of ["app_session", "handshake_code", "org_session", "sf_challenge"])
         this.ctx.storage.sql.exec(`DELETE FROM ${table}`);
@@ -1629,7 +1655,11 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         for (const app of this.#hostedApps()) await this.#appHost(org, app).destroy();
         const store = this.backupStore();
         if (store !== null) {
-          const keys = await store.list(`${org}/`);
+          const keys = [
+            ...(await store.list(`${org}/`)),
+            ...(await store.list(`${org}.files-refs/`)),
+            ...(await store.list(`${org}.files/`)),
+          ];
           if (keys.length > 0) await store.delete(keys);
         }
       }
