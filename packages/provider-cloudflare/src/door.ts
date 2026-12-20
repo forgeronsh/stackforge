@@ -8,6 +8,7 @@
  */
 import { addressOf, orgOrigin } from "./address.ts";
 import { serveAsset, type AssetReader } from "./assets.ts";
+import { ORG_ICON_PATH, iconResponse } from "./icon.ts";
 import { hubAnswer, isHubPath } from "./hub.ts";
 import { isMcpPath, mcpService } from "./mcp.ts";
 import { dispatch } from "./dispatch.ts";
@@ -85,6 +86,11 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
     return json(404, "NOT_FOUND", "No such Organization.");
   const org = door.orgHost(address.org);
 
+  // The Organization's own icon, for its tabs: before any session is asked for, so that the
+  // signed-out pages have it too.
+  if (url.pathname === ORG_ICON_PATH && (request.method === "GET" || request.method === "HEAD"))
+    return iconResponse(door.control ? await door.control().iconOf(address.org) : null);
+
   if (address.kind === "org") {
     // The MCP address of the Organization: its tools, and the OAuth that opens them.
     if (isMcpPath(url.pathname))
@@ -158,6 +164,9 @@ const SIGN_IN_PATHS = new Set([
   "/forgeron/start",
   "/forgeron/callback",
 ]);
+
+/** The paths a browser asks for a tab icon at, when the page names none. */
+const FAVICON = /^\/favicon\.(?:ico|png|svg)$/;
 
 function signInPath(url: URL): boolean {
   if (SIGN_IN_PATHS.has(url.pathname) || url.pathname.startsWith("/passkey/")) return true;
@@ -249,6 +258,11 @@ async function app(
   // Its pages and public files, by the rules of the Local Runtime's front.
   const served = await serveAsset(request, url, installed.digest, door.assets, base);
   if (served !== null) return served;
+  // An app without a favicon of its own shows the Organization's icon in the tab.
+  if (FAVICON.test(url.pathname) && (request.method === "GET" || request.method === "HEAD")) {
+    const icon = door.control ? await door.control().iconOf(orgName) : null;
+    if (icon !== null) return iconResponse(icon);
+  }
 
   const hostName = `${orgName}/${installed.app}`;
   return dispatch({

@@ -65,6 +65,8 @@ export function html(
         `script-src 'nonce-${nonce}'`,
         `style-src 'nonce-${nonce}'`,
         "font-src data:",
+        // The tab's icon and the avatar of an Organization that set its own.
+        "img-src 'self' data:",
         "connect-src 'self'",
         // A form may land elsewhere only through a redirect to `formTargets`: browsers apply
         // form-action to the redirects of a form too.

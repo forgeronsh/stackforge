@@ -12,6 +12,7 @@ import type { AssertionResponse, RegistrationResponse } from "./passkey.ts";
 import type { AccountView, AccountsObject } from "./accounts.ts";
 import { EMAIL_CODE } from "./accounts.ts";
 import type { ControlObject, CreateRefusal } from "./control.ts";
+import { ICON_REFUSED, decodeIcon, iconResponse, readIcon, type StoredIcon } from "./icon.ts";
 import type { DeployEvent } from "@stackforge/contracts/deploy";
 import { deployApi, type DeployDoor } from "./deploy-api.ts";
 import { operatorApi } from "./operator.ts";
@@ -104,11 +105,19 @@ async function organizationsApi(
   }
   switch (url.pathname) {
     case "/v1/organizations/create": {
+      // The icon comes as base64 in `icon`; the same checks as the form's.
+      let icon: StoredIcon | undefined;
+      if (body.icon !== undefined) {
+        const typed = typeof body.icon === "string" ? decodeIcon(body.icon) : "not_an_image";
+        if (typeof typed === "string") return answer({ ok: false, reason: "invalid_icon" });
+        icon = typed;
+      }
       const created = await control.create({
         handle: text(body.handle),
         name: text(body.name),
         owner: signed.account,
         adminEmail: text(body.adminEmail),
+        ...(icon === undefined ? {} : { icon }),
       });
       if (!created.ok) return answer(created);
       const { handle } = created.organization;
@@ -195,7 +204,7 @@ const ORGANIZATION_PATH =
 const sectionOf = (action: string | undefined): OrganizationSection =>
   action === "join"
     ? ""
-    : action === "methods/forgeron" || action === "default-app"
+    : action === "methods/forgeron" || action === "default-app" || action?.startsWith("icon")
       ? "/settings"
       : action?.startsWith("mcp/")
         ? "/settings/mcp"
@@ -265,7 +274,11 @@ export async function accountService(
   const owned = async (account: string): Promise<ConsoleOrganization[]> =>
     control === undefined
       ? []
-      : (await control.organizations(account)).map(({ handle, name }) => ({ handle, name }));
+      : (await control.organizations(account)).map(({ handle, name, icon }) => ({
+          handle,
+          name,
+          icon,
+        }));
 
   if (request.method === "GET" || request.method === "HEAD") {
     if (path === "/") {
@@ -318,6 +331,15 @@ export async function accountService(
     }
     // Every other page is the console's: signed in, with a proven address.
     if (who === null || !who.emailVerified) return redirect("/", NO_STORE);
+    const iconOf = /^\/orgs\/([a-z][a-z0-9]{0,38})\/icon$/.exec(path);
+    if (iconOf?.[1] !== undefined && control !== undefined) {
+      // The avatar of an Organization of this account, never another's.
+      const handle = iconOf[1];
+      if (!(await owned(who.id)).some((o) => o.handle === handle))
+        return json(404, "NOT_FOUND", "Nothing here.");
+      const icon = await control.iconOf(handle);
+      return icon === null ? json(404, "NOT_FOUND", "Nothing here.") : iconResponse(icon);
+    }
     if (path === "/orgs/new") {
       const first = (await owned(who.id)).length === 0;
       return page(
@@ -557,6 +579,17 @@ export async function accountService(
     }
     case "methods/forgeron": {
       await org.setSignInMethod("forgeron", form.get("on") === "on");
+      return redirect(`${base}/settings`, NO_STORE, 303);
+    }
+    case "icon": {
+      const icon = await readIcon(form.get("icon"));
+      if (icon === undefined) return fail("Choose an image first.");
+      if (typeof icon === "string") return fail(ICON_REFUSED[icon]);
+      await control.setIcon(handle, who.id, icon);
+      return redirect(`${base}/settings`, NO_STORE, 303);
+    }
+    case "icon/remove": {
+      await control.setIcon(handle, who.id, null);
       return redirect(`${base}/settings`, NO_STORE, 303);
     }
     case "default-app": {
