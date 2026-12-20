@@ -334,6 +334,8 @@ describe("creating and deleting an Organization", () => {
     expect(minted.body).toMatchObject({ ok: true });
     // Only an installed app gets a session.
     expect(Object.keys(minted.body.tokens as object)).not.toContain("lea.absent");
+    // Asked again, it is the same Organization, not one made anew.
+    expect((await operator({ handle: "smokeci", apps: [] })).body).toMatchObject({ ok: true });
   });
   it("releases a base app: reconcile leaves it out, the Essentials ticked at creation get it", async () => {
     const operator = async (path: string, body: unknown) => {
