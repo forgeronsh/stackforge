@@ -13,6 +13,8 @@ import {
   ArrowDown01Icon,
   ArrowLeft01Icon,
   Building03Icon,
+  CheckmarkCircle02Icon,
+  CircleIcon,
   CreditCardIcon,
   CustomerSupportIcon,
   Database01Icon,
@@ -55,6 +57,8 @@ export interface ConsoleOrganization {
   name: string;
   /** Whether it set an icon of its own: its avatar is then that image. */
   icon?: boolean;
+  /** Whether its owner hid its "Finish setting up" card, or skipped its setup. */
+  setupHidden?: boolean;
 }
 
 /** One Organization's page, as account.ts reads it from its control plane and Org Host. */
@@ -91,6 +95,25 @@ export interface OrganizationView extends ConsoleOrganization {
     connections: { id: string; who: string; client: string; created: number; used: number }[];
     log: { at: number; who: string; op: string; detail: string }[];
   };
+}
+
+/** What the Ready step and the console's card list: the four things, done or not. */
+export function setupChecklist(view: {
+  icon: boolean;
+  apps: { installed: boolean }[];
+  members: number;
+  invited: number;
+}): { step: "icon" | "apps" | "people" | null; label: string; done: boolean }[] {
+  return [
+    { step: null, label: "Create the Organization", done: true },
+    { step: "icon", label: "Give it an icon", done: view.icon },
+    {
+      step: "apps",
+      label: "Pick the apps to start with",
+      done: view.apps.some((a) => a.installed),
+    },
+    { step: "people", label: "Invite your team", done: view.members > 1 || view.invited > 0 },
+  ];
 }
 
 /** The ids of the apps the console names apart: the hub and the Administration. */
@@ -197,10 +220,10 @@ a.fg-stat{text-decoration:none;color:inherit}a.fg-stat:hover{box-shadow:var(--el
 .fg-members form.fg-b-row{flex-wrap:wrap}.fg-members form.fg-b-row>input{flex:1 1 100%}.fg-table-wrap{overflow-x:auto}}
 .fg-ws-app .fg-members-in{max-width:944px}.fg-members a:not([data-slot]),.fg-ws-switch{text-decoration:none;color:inherit}.fg-members a:not([data-slot]):hover{text-decoration:underline}
 .fc-logo{display:inline-grid;place-items:center;width:22px;height:22px;color:var(--ink)}
-.fc-stats .fg-stat-label{font:400 12.5px/1.4 var(--ui);text-transform:none;letter-spacing:0;color:var(--ink-2)}.fc-stats .fg-stat-value{font-weight:600;font-size:22px}`;
+.fc-stats .fg-stat-label{font:400 12.5px/1.4 var(--ui);text-transform:none;letter-spacing:0;color:var(--ink-2)}.fc-stats .fg-stat-value{font-weight:600;font-size:22px}.fc-finish{display:grid;gap:var(--space-3);padding:var(--space-4)}.fc-finish form{margin:0}.fc-finish-list{display:grid;margin:0;padding:0;list-style:none}.fc-finish-list li{display:flex;align-items:center;gap:var(--space-2);min-height:40px;border-top:1px solid var(--line)}.fc-finish-t{flex:1}.fc-finish-done{color:var(--ink-3)}.fc-finish-done .fc-ico{color:var(--success)}`;
 
 /** The anvil of the kit's Logo (variant symbol), on its 12-pixel grid. */
-const LOGO = `<span class="fc-logo" role="img" aria-label="Forgeron"><svg width="16" height="16" viewBox="0 0 12 12" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M0 0h12v1h-12zM0 1h11v1h-11zM0 2h10v1h-10zM1 3h8v1h-8zM2 4h6v1h-6zM3 5h4v3h-4zM2 8h6v1h-6zM0 9h12v3h-12z"/></svg></span>`;
+export const LOGO = `<span class="fc-logo" role="img" aria-label="Forgeron"><svg width="16" height="16" viewBox="0 0 12 12" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M0 0h12v1h-12zM0 1h11v1h-11zM0 2h10v1h-10zM1 3h8v1h-8zM2 4h6v1h-6zM3 5h4v3h-4zM2 8h6v1h-6zM0 9h12v3h-12z"/></svg></span>`;
 
 const icon = (definition: IconDefinition) =>
   toSvg(definition, { size: 12, variant: "mono" }).replace("<svg ", '<svg class="fc-ico" ');
@@ -772,10 +795,29 @@ export function organizationPage(
         )}
 <p class="fg-muted">${BUILDS_NOTE}</p>`;
   const active = org.members.filter((m) => !m.disabled).length;
+  const checklist = setupChecklist({
+    icon: org.icon === true,
+    apps: apps.map(() => ({ installed: true })),
+    members: active,
+    // Its creator is invited as its admin when it is made: that one is no team yet.
+    invited: org.invitations.filter((i) => i.email !== account.email?.toLowerCase()).length,
+  });
+  const left = checklist.filter((c) => !c.done);
+  const setupCard =
+    org.setupHidden === true || left.length === 0
+      ? ""
+      : `<div class="fg-slab fc-finish"><div class="fc-split"><div class="fg-b-col"><h2 class="fg-b-h3">Finish setting up ${escape(org.name)}</h2><p class="fg-muted">${checklist.length - left.length} of ${checklist.length} done. Each step takes a minute.</p></div>${post(`${base}/setup/hide`, "Hide", {}, "ghost")}</div>
+<ul class="fc-finish-list">${checklist
+          .map(
+            (c) =>
+              `<li${c.done ? ' class="fc-finish-done"' : ""}>${icon(c.done ? CheckmarkCircle02Icon : CircleIcon)}<span class="fc-finish-t">${escape(c.label)}</span>${c.done || c.step === null ? "" : link(`${base}/setup?step=${c.step}`, "Start", "secondary")}</li>`,
+          )
+          .join("")}</ul></div>`;
 
   const draw: Record<OrganizationSection, () => string> = {
     "": () => `<div class="fc-headline">${orgAvatar(org)}<div class="fg-b-col"><h2 class="fg-b-h2">${escape(org.name)}</h2><span class="fc-meta"><span data-slot="led" class="fg-led fg-led-success" aria-hidden="true"></span>Running<span class="fg-faint">·</span><span class="fg-mono">${escape(new URL(org.signIn).host)}</span></span></div></div>
 ${join}
+${setupCard}
 ${stats([
   stat(
     "Apps",
