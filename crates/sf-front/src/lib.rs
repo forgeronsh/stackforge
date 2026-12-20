@@ -101,6 +101,16 @@ pub trait Gate: Send + Sync {
     fn admit(&self, request: &Request) -> Admission;
 }
 
+/// Answers the addresses of an app's files (`/_sf/files/<token>`, from `blob.url`): they carry
+/// their own right, so they are served before any session is asked for.
+pub trait Files: Send + Sync {
+    /// The answer to `request`, whose path is `/_sf/files/<token>`.
+    fn answer(&self, token: String, request: Request) -> BoxFuture<'_, Response<Body>>;
+}
+
+/// Where the front answers the addresses of files.
+pub const FILES_PREFIX: &str = "/_sf/files/";
+
 /// A site of a server that is not an app (the sign-in of members).
 pub trait Site: Send + Sync {
     fn answer(&self, request: Request) -> BoxFuture<'_, Response<Body>>;
@@ -157,6 +167,8 @@ pub struct Front {
     pub live_reload: Option<tokio::sync::watch::Receiver<u64>>,
     /// The app's realtime channels, served at [`realtime::REALTIME_PATH`]. `None`: not served.
     pub realtime: Option<Arc<realtime::Hub>>,
+    /// The addresses of the app's files, when its host hands them out.
+    pub files: Option<Arc<dyn Files>>,
 }
 
 /// The front as an axum router.
@@ -229,6 +241,18 @@ async fn handle(State(front): State<Arc<Front>>, request: Request) -> Response<B
     let started = Instant::now();
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
+    if let (Some(files), Some(token)) = (&front.files, path.strip_prefix(FILES_PREFIX)) {
+        let token = token.to_owned();
+        let response = files.answer(token, request).await;
+        (front.on_served)(Served {
+            method: method.to_string(),
+            path,
+            status: response.status().as_u16(),
+            ms: started.elapsed().as_secs_f64() * 1000.0,
+            asset: false,
+        });
+        return response;
+    }
     let admission = if path.starts_with(CALLBACK_PREFIX) {
         None
     } else {
@@ -580,6 +604,7 @@ mod tests {
             on_served: Box::new(|_| {}),
             live_reload: None,
             realtime: None,
+            files: None,
         })
     }
 

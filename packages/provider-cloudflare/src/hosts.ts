@@ -28,6 +28,7 @@ import {
   type Actor,
   type CronJob,
   type DatabaseAccess,
+  type HostDeps,
   type HostSetup,
   type ListedPerson,
   withLegacyFiles,
@@ -48,6 +49,8 @@ import {
   type SocketPeer,
 } from "./realtime.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
+import { appOrigin } from "./address.ts";
+import { FILE_URL_PATH, signFileUrl } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
 import { durableSql } from "./sql.ts";
 
@@ -57,6 +60,9 @@ export interface HostBindings {
   SF_DATABASE: DurableObjectNamespace<DatabaseObject>;
   /** The European bucket of the apps' files (`blob.*`); absent, an App Host keeps them in its SQLite. */
   SF_BLOB_BUCKET?: R2Bucket;
+  /** The domain Organizations live under, and the platform secret that signs file addresses. */
+  SF_DOMAIN?: string;
+  SF_BACKUP_KEY?: string;
   /** The Organization's Org Host, which serves the directory of people and teams. */
   SF_ORG_HOST?: DurableObjectNamespace<DirectoryHost>;
 }
@@ -720,6 +726,33 @@ export class AppHostObject extends DurableObject<HostBindings> {
       : { kind: "job", id: actor.name };
   }
 
+  /**
+   * The addresses `blob.url` hands out, for an app installed in an Organization: the front door
+   * of its own address checks them (see file-url.ts). Without a bucket, a domain or the secret,
+   * the host hands out none.
+   */
+  #fileUrls(config: AppHostConfig): Pick<HostDeps, "fileUrl"> {
+    const { SF_BLOB_BUCKET: bucket, SF_DOMAIN: domain, SF_BACKUP_KEY: secret } = this.env;
+    const [org, app] = config.name?.split("/") ?? [];
+    if (bucket === undefined || domain === undefined || secret === undefined) return {};
+    if (org === undefined || app === undefined || org === "" || app === "") return {};
+    const host = this.ctx.id.toString();
+    return {
+      fileUrl: async (grant) => {
+        const token = await signFileUrl(secret, {
+          h: host,
+          r: grant.resource,
+          k: grant.key,
+          m: grant.method,
+          e: Date.parse(grant.expiresAt),
+          ...(grant.contentType === undefined ? {} : { t: grant.contentType }),
+          ...(grant.method === "PUT" && config.setup.files ? { l: config.setup.files } : {}),
+        });
+        return `${appOrigin(app, org, domain)}${FILE_URL_PATH}${token}`;
+      },
+    };
+  }
+
   /** The Organization this host belongs to, when an Org Host serves it. */
   #orgOf(config: AppHostConfig): string | null {
     const org = config.name?.split("/")[0];
@@ -817,6 +850,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const bucket = this.env.SF_BLOB_BUCKET;
     this.#host = new Host(config.setup, {
       state: this.#state,
+      ...this.#fileUrls(config),
       ...(bucket === undefined
         ? {}
         : { files: withLegacyFiles(r2FileStore(bucket, this.ctx.id.toString()), this.#state) }),
