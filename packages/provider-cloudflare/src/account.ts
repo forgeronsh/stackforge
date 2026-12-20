@@ -12,7 +12,7 @@ import type { AssertionResponse, RegistrationResponse } from "./passkey.ts";
 import type { AccountView, AccountsObject } from "./accounts.ts";
 import { EMAIL_CODE } from "./accounts.ts";
 import type { ControlObject, CreateRefusal } from "./control.ts";
-import { ICON_REFUSED, iconResponse, readIcon } from "./icon.ts";
+import { ICON_REFUSED, decodeIcon, iconResponse, readIcon, type StoredIcon } from "./icon.ts";
 import type { DeployEvent } from "@stackforge/contracts/deploy";
 import { deployApi, type DeployDoor } from "./deploy-api.ts";
 import { operatorApi } from "./operator.ts";
@@ -105,11 +105,19 @@ async function organizationsApi(
   }
   switch (url.pathname) {
     case "/v1/organizations/create": {
+      // The icon comes as base64 in `icon`; the same checks as the form's.
+      let icon: StoredIcon | undefined;
+      if (body.icon !== undefined) {
+        const typed = typeof body.icon === "string" ? decodeIcon(body.icon) : "not_an_image";
+        if (typeof typed === "string") return answer({ ok: false, reason: "invalid_icon" });
+        icon = typed;
+      }
       const created = await control.create({
         handle: text(body.handle),
         name: text(body.name),
         owner: signed.account,
         adminEmail: text(body.adminEmail),
+        ...(icon === undefined ? {} : { icon }),
       });
       if (!created.ok) return answer(created);
       const { handle } = created.organization;

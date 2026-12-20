@@ -104,6 +104,9 @@ pub struct OrgCreateArgs {
     /// The address of its first admin, who gets the invitation
     #[arg(long)]
     pub admin: String,
+    /// An image for its icon (PNG, JPEG, WebP or SVG, 256 KB at most): its avatar and the tab icon of its addresses
+    #[arg(long, value_name = "FILE")]
+    pub icon: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Args)]

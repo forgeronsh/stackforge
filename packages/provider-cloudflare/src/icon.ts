@@ -58,6 +58,22 @@ export async function readIcon(
   return type === null ? "not_an_image" : { bytes, type };
 }
 
+/** The icon of an API call, base64: checked like a form's. */
+export function decodeIcon(base64: string): StoredIcon | IconRefusal {
+  if (base64.length > Math.ceil((ICON_MAX_BYTES * 4) / 3) + 4) return "too_big";
+  let raw: string;
+  try {
+    raw = atob(base64);
+  } catch {
+    return "not_an_image";
+  }
+  const bytes = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+  const type = sniffIcon(bytes);
+  return type === null || bytes.byteLength > ICON_MAX_BYTES
+    ? "not_an_image"
+    : { bytes: bytes.buffer, type };
+}
+
 /** An icon as an answer: cached a little, never run (an SVG opened on its own runs nothing). */
 export function iconResponse(icon: StoredIcon | null): Response {
   if (icon === null)

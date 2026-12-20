@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { signInPage } from "./sign-in-page.ts";
-import { FORGERON_ICON, ICON_MAX_BYTES, iconResponse, readIcon, sniffIcon } from "./icon.ts";
+import {
+  FORGERON_ICON,
+  ICON_MAX_BYTES,
+  decodeIcon,
+  iconResponse,
+  readIcon,
+  sniffIcon,
+} from "./icon.ts";
 
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
 const form = (file: File) => {
@@ -59,5 +66,13 @@ describe("the sign-in page", () => {
   it("names a tab icon", () => {
     const { html } = signInPage("moreau", { app: null, return: "/" }, "nonce");
     expect(html).toContain(`<link rel="icon" href="${FORGERON_ICON}">`);
+  });
+});
+
+describe("decodeIcon", () => {
+  it("reads a base64 image and refuses the rest", () => {
+    expect(decodeIcon(btoa(String.fromCharCode(...PNG)))).toMatchObject({ type: "image/png" });
+    expect(decodeIcon(btoa("hello"))).toBe("not_an_image");
+    expect(decodeIcon("%%%")).toBe("not_an_image");
   });
 });
