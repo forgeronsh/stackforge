@@ -18,6 +18,7 @@ import type { DeployEvent } from "@stackforge/contracts/deploy";
 import { deployApi, signedCall, type DeployDoor } from "./deploy-api.ts";
 import { submissionsApi } from "./submissions-api.ts";
 import type { Visibility } from "./developer.ts";
+import { installPage, profilePage } from "./console-public.tsx";
 import { operatorApi } from "./operator.ts";
 import type { OrgHostObject } from "./org.ts";
 import {
@@ -316,6 +317,23 @@ export async function accountService(
         );
 
   if (request.method === "GET" || request.method === "HEAD") {
+    // Anyone opens a developer's profile and an app's install page.
+    const profileOf = /^\/@([a-z][a-z0-9-]{0,38})$/.exec(path)?.[1];
+    if (profileOf !== undefined && control !== undefined)
+      return page(profilePage(await control.publicProfile(profileOf), profileOf, nonce), nonce);
+    const installOf = /^\/m\/([a-z][a-z0-9-]{0,38}\.[a-z][a-z0-9-]{0,62})$/.exec(path)?.[1];
+    if (installOf !== undefined && control !== undefined) {
+      const share = url.searchParams.get("share");
+      const shown = await control.publicApp(installOf, share);
+      const viewer =
+        who === null || !who.emailVerified
+          ? ({ kind: "anonymous" } as const)
+          : ({
+              kind: "member",
+              organizations: (await owned(who.id)).map((o) => ({ handle: o.handle, name: o.name })),
+            } as const);
+      return page(installPage(shown, viewer, share, nonce), nonce);
+    }
     if (path === "/") {
       if (who === null) return page(welcomePage(nonce, "/"), nonce);
       if (!who.emailVerified) return page(verifyEmailPage(who, nonce), nonce);
@@ -544,6 +562,37 @@ export async function accountService(
 
   if (who === null || token === undefined) return redirect("/", NO_STORE, 303);
   const form = await request.formData();
+
+  const installing = /^\/m\/([a-z][a-z0-9-]{0,38}\.[a-z][a-z0-9-]{0,62})\/install$/.exec(path)?.[1];
+  if (installing !== undefined && control !== undefined) {
+    const org = text(form.get("org"));
+    const share = text(form.get("share")) || null;
+    const organizations = (await owned(who.id)).map((o) => ({ handle: o.handle, name: o.name }));
+    const shown = await control.publicApp(installing, share);
+    if (!organizations.some((o) => o.handle === org))
+      return page(
+        installPage(
+          shown,
+          { kind: "member", organizations },
+          share,
+          nonce,
+          "Choose one of your Organizations.",
+        ),
+        nonce,
+      );
+    const installed = await control.installRelease(
+      org,
+      installing,
+      `@${who.handle}`,
+      share ?? undefined,
+    );
+    return installed.ok
+      ? redirect(`/orgs/${org}/apps`, NO_STORE, 303)
+      : page(
+          installPage(shown, { kind: "member", organizations }, share, nonce, installed.message),
+          nonce,
+        );
+  }
 
   if (path.startsWith("/developer/") && control !== undefined) {
     const back = (app: string) =>

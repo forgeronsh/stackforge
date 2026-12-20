@@ -1020,6 +1020,46 @@ export class ControlObject extends DurableObject<ControlBindings> {
     return { developer, apps };
   }
 
+  /**
+   * What the install page of `app` shows to whoever opens it: the Marketplace version when
+   * listed, else the latest. `null` when the app is private, or shared and `share` is not its
+   * link's secret: the page then does not say the app exists.
+   */
+  publicApp(
+    app: string,
+    share: string | null,
+  ): {
+    app: string;
+    version: string;
+    visibility: Visibility;
+    publisher: string;
+    name: string;
+    about: About;
+    shared: boolean;
+  } | null {
+    const store = this.#developers();
+    const entry = store.profileApp(app);
+    if (entry === null) return null;
+    const open =
+      entry.visibility === "public" ||
+      entry.visibility === "marketplace" ||
+      (entry.visibility === "shared" && share !== null && share === entry.share);
+    if (!open) return null;
+    const listed = entry.visibility === "marketplace" ? store.listing(app) : null;
+    const release = store.releaseOf(app, listed?.version ?? entry.latest);
+    if (release === null) return null;
+    const developer = store.developer(entry.account);
+    return {
+      app,
+      version: release.version,
+      visibility: entry.visibility,
+      publisher: developer?.handle ?? entry.publisher,
+      name: developer?.name ?? entry.publisher,
+      about: release.about,
+      shared: entry.visibility === "shared",
+    };
+  }
+
   /** Whether the account owns the Organization whose owner reviews the Marketplace. */
   isReviewer(account: string): boolean {
     const org = this.#find(this.env.SF_REVIEW_ORG ?? "forgeronsh");

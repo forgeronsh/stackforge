@@ -337,6 +337,23 @@ describe("the Developer Program", () => {
       await control("installRelease", "atelier", "lea.notes", "per_rita", rotated.share),
     ).toEqual({ ok: true, version: "1.0.0" });
 
+    // The install page: hidden while private or without the link, open with it.
+    const secret = rotated.share;
+    expect((await at(`${ACCOUNT}/m/lea.notes`)).status).toBe(404);
+    expect((await at(`${ACCOUNT}/m/lea.notes?share=wrong`)).status).toBe(404);
+    const opened = await at(`${ACCOUNT}/m/lea.notes?share=${secret}`);
+    expect(opened.status).toBe(200);
+    expect(await opened.text()).toContain("Sign in to Forgeron Cloud to install it");
+    // A member installs from it, in an Organization of theirs.
+    const viaPage = await rita.console("/m/lea.notes/install", {
+      org: "atelier",
+      share: secret,
+    });
+    expect(viaPage.headers.get("location")).toBe("/orgs/atelier/apps");
+    expect(await (await rita.console(`/m/lea.notes?share=${secret}`)).text()).toContain(
+      "Install on Forgeron Cloud",
+    );
+
     // Public, then the Marketplace: the first version is read by a person.
     expect(
       (await lea.call("POST", "/v1/marketplace", { app: "lea.notes", note: "Please." })).body,
@@ -345,6 +362,11 @@ describe("the Developer Program", () => {
       (await lea.call("POST", "/v1/apps/lea.notes/visibility", { visibility: "marketplace" })).body,
     ).toMatchObject({ error: { code: "SF6028" } });
     await lea.call("POST", "/v1/apps/lea.notes/visibility", { visibility: "public" });
+    const profilePage = await at(`${ACCOUNT}/@lea`);
+    expect(profilePage.status).toBe(200);
+    expect(await profilePage.text()).toContain("lea.notes");
+    expect((await at(`${ACCOUNT}/m/lea.notes`)).status).toBe(200);
+    expect((await at(`${ACCOUNT}/@nobody`)).status).toBe(404);
     const asked = (await lea.call("POST", "/v1/marketplace", {
       app: "lea.notes",
       note: "Notes for the whole team.",
