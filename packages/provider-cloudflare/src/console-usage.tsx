@@ -4,17 +4,32 @@
  * (requests, compute, database and files, AI tokens), said as an empty state rather than as zeros.
  */
 import type { ReactNode } from "react";
-import type { BuildSummary, OrganizationView } from "./console-page.tsx";
 import { Empty, Facts, Grid, Heading, Stat, Stats, Tag } from "./console-ui.tsx";
 
+/** The parts of a build this page reads (structurally the console's `UsageBuild`). */
+export interface UsageBuild {
+  app: string;
+  state: string;
+  createdAt: string;
+}
+
+/** The parts of an Organization this page reads (structurally the console's `UsageOrg`). */
+export interface UsageOrg {
+  handle: string;
+  apps: { live: boolean }[];
+  members: { disabled: boolean }[];
+  invitations: unknown[];
+  mcp: { connections: unknown[]; log: { at: number }[] };
+}
+
 /** The builds created in the month of `now` (UTC), among those the console knows. */
-export function buildsOfMonth(builds: readonly BuildSummary[], now: number): BuildSummary[] {
+export function buildsOfMonth(builds: readonly UsageBuild[], now: number): UsageBuild[] {
   const month = new Date(now).toISOString().slice(0, 7);
   return builds.filter((b) => b.createdAt.startsWith(month));
 }
 
 /** What the Usage page counts, from what the console already holds. */
-export function usageFigures(org: OrganizationView, builds: readonly BuildSummary[], now: number) {
+export function usageFigures(org: UsageOrg, builds: readonly UsageBuild[], now: number) {
   const month = buildsOfMonth(builds, now);
   const finished = month.filter((b) => b.state !== "failed" && b.state !== "cancelled");
   const day = now / 1000 - 86400;
@@ -37,8 +52,8 @@ export function UsagePage({
   builds,
   now,
 }: {
-  org: OrganizationView;
-  builds: readonly BuildSummary[];
+  org: UsageOrg;
+  builds: readonly UsageBuild[];
   now: number;
 }): ReactNode {
   const base = `/orgs/${org.handle}`;

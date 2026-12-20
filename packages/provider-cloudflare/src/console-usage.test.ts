@@ -45,7 +45,10 @@ const builds = [
 
 describe("usage page", () => {
   it("counts the builds of the month only", () => {
-    expect(buildsOfMonth(builds, now).map((b) => b.id)).toEqual(["1", "2"]);
+    expect(buildsOfMonth(builds, now).map((b) => b.createdAt)).toEqual([
+      builds[0]?.createdAt,
+      builds[1]?.createdAt,
+    ]);
   });
   it("counts what the console holds", () => {
     expect(usageFigures(org, builds, now)).toMatchObject({
