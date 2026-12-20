@@ -9,6 +9,7 @@ import { Field } from "@stackforge/ui/form";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@stackforge/ui/input-group";
 import { StepsBar } from "@stackforge/ui/trame-marks";
 import type { ReactNode } from "react";
+import { RegionPicker, REGION_CSS, type Region } from "./region.tsx";
 import { CONSOLE_CSS } from "./console-css.ts";
 import { CONSOLE_LAYOUT } from "./console-ui.tsx";
 import {
@@ -110,7 +111,7 @@ const frame = (title: string, children: ReactNode, nonce: string, back = "/", he
     nonce,
     script: SCRIPT,
     heading,
-    css: CONSOLE_CSS + CONSOLE_LAYOUT,
+    css: CONSOLE_CSS + CONSOLE_LAYOUT + REGION_CSS,
   });
 
 /** The steps of a new account, as the kit's StepsBar draws them. */
@@ -287,7 +288,7 @@ export const newOrganizationPage = (
   nonce: string,
   options: {
     first: boolean;
-    values?: { name: string; handle: string };
+    values?: { name: string; handle: string; region?: Region };
     error?: string;
   },
 ): Rendered => ({
@@ -347,6 +348,9 @@ export const newOrganizationPage = (
             </InputGroup>
           )}
         </Field>
+        <RegionPicker
+          {...(options.values?.region === undefined ? {} : { selected: options.values.region })}
+        />
         <Key>Create the organization</Key>
       </form>
       {options.first ? (
