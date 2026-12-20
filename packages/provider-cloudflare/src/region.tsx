@@ -112,7 +112,7 @@ const FLAGS: Record<Region, readonly string[]> = {
 };
 
 /** The flag of a region as a crisp SVG, one rectangle per run of equal pixels. */
-export function Flag({ region }: { region: Region }): ReactElement {
+export function Flag({ region, scale = 2 }: { region: Region; scale?: number }): ReactElement {
   const rows = FLAGS[region];
   const width = Math.max(...rows.map((r) => r.length));
   const rects: ReactElement[] = [];
@@ -132,8 +132,8 @@ export function Flag({ region }: { region: Region }): ReactElement {
     <svg
       className="fc-flag"
       viewBox={`0 0 ${width} ${rows.length}`}
-      width={width * 2}
-      height={rows.length * 2}
+      width={width * scale}
+      height={rows.length * scale}
       shapeRendering="crispEdges"
       role="img"
       aria-label={`${REGIONS[region].label} flag`}
