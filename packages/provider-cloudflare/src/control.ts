@@ -140,6 +140,8 @@ export interface Organization {
   created: number;
   /** Whether it has set an icon of its own. */
   icon: boolean;
+  /** Whether its owner hid the "Finish setting up" card of the console. */
+  setupHidden: boolean;
 }
 
 export type CreateRefusal =
@@ -172,6 +174,8 @@ export class ControlObject extends DurableObject<ControlBindings> {
     for (const column of [
       "ALTER TABLE organization ADD COLUMN icon BLOB",
       "ALTER TABLE organization ADD COLUMN icon_type TEXT",
+      // Set once its owner hides the setup card of the console, or skips the whole setup.
+      "ALTER TABLE organization ADD COLUMN setup_hidden INTEGER NOT NULL DEFAULT 0",
     ]) {
       try {
         ctx.storage.sql.exec(column);
@@ -520,7 +524,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
     const row = Array.from(
       this.ctx.storage.sql
         .exec(
-          "SELECT handle, name, owner, created, icon_type FROM organization WHERE handle = ?",
+          "SELECT handle, name, owner, created, icon_type, setup_hidden FROM organization WHERE handle = ?",
           handle,
         )
         .raw(),
@@ -532,6 +536,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
           owner: String(row[2]),
           created: Number(row[3]),
           icon: row[4] !== null,
+          setupHidden: Number(row[5]) === 1,
         }
       : null;
   }
@@ -574,22 +579,31 @@ export class ControlObject extends DurableObject<ControlBindings> {
     return { ok: true };
   }
 
+  /** Hides the "Finish setting up" card of an Organization its `owner` owns. */
+  hideSetup(handle: string, owner: string): { ok: boolean } {
+    const found = this.#find(handle);
+    if (found === null || found.owner !== owner) return { ok: false };
+    this.ctx.storage.sql.exec("UPDATE organization SET setup_hidden = 1 WHERE handle = ?", handle);
+    return { ok: true };
+  }
+
   /** The Organizations a developer account owns. */
   organizations(owner: string): Organization[] {
     return Array.from(
       this.ctx.storage.sql
         .exec(
-          `SELECT handle, name, owner, created, icon_type FROM organization
+          `SELECT handle, name, owner, created, icon_type, setup_hidden FROM organization
            WHERE owner = ? AND deleting = 0 ORDER BY handle`,
           owner,
         )
         .raw(),
-      ([handle, name, by, created, iconType]) => ({
+      ([handle, name, by, created, iconType, hidden]) => ({
         handle: String(handle),
         name: String(name),
         owner: String(by),
         created: Number(created),
         icon: iconType !== null,
+        setupHidden: Number(hidden) === 1,
       }),
     );
   }
@@ -625,6 +639,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
         owner: input.owner,
         created: Math.floor(Date.now() / 1000),
         icon: input.icon !== undefined,
+        setupHidden: false,
       };
       this.ctx.storage.sql.exec(
         "INSERT INTO organization (handle, name, owner, created, icon, icon_type) VALUES (?, ?, ?, ?, ?, ?)",

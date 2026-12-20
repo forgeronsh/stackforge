@@ -39,6 +39,7 @@ import {
   type OrganizationSection,
   type OrganizationView,
 } from "./console-page.ts";
+import { SETUP_STEPS, STARTERS, setupPage, type SetupStep, type SetupView } from "./setup-page.ts";
 import {
   NO_STORE,
   cookie,
@@ -163,27 +164,13 @@ async function readJson(request: Request): Promise<Record<string, unknown>> {
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
-/** The Essentials of the Marketplace, offered when an Organization is made: the released ones tick. */
-const ESSENTIAL_APPS = [
-  ["forgeron.tasks", "Tasks", "Track the work of every team: issues, triage, cycles, projects."],
-  [
-    "forgeron.knowledge",
-    "Knowledge",
-    "Write and find what the company knows: pages, spaces, search.",
-  ],
-  ["forgeron.people", "People", "The directory, the org chart, time off and onboarding."],
-  ["forgeron.requests", "Requests", "Ask and approve: leave, purchases, access, equipment."],
-] as const;
-
-async function essentials(control: DurableObjectStub<ControlObject>) {
-  const released = new Set((await control.marketplace()).map((a) => a.app_id));
-  return ESSENTIAL_APPS.map(([id, name, summary]) => ({
-    id,
-    name,
-    summary,
-    available: released.has(id),
-  }));
-}
+/** The setup's own address: `/orgs/<handle>/setup`, the step in `?step=`. */
+const SETUP_PATH = /^\/orgs\/([a-z][a-z0-9]{0,38})\/setup$/;
+const stepOf = (value: string | null): SetupStep =>
+  (SETUP_STEPS as readonly string[]).includes(value ?? "") ? (value as SetupStep) : "icon";
+/** Addresses typed in the setup's People step: commas, semicolons, spaces or new lines. */
+const ADDRESSES = /[\s,;]+/;
+const MAIL = /^[^\s@]{1,64}@[^\s@]{1,255}$/;
 
 /** What the CLI gets: 200 with the answer, or 400 with `{ ok: false, reason }`. */
 const answer = <T extends { ok: boolean }>(result: T) =>
@@ -274,10 +261,11 @@ export async function accountService(
   const owned = async (account: string): Promise<ConsoleOrganization[]> =>
     control === undefined
       ? []
-      : (await control.organizations(account)).map(({ handle, name, icon }) => ({
+      : (await control.organizations(account)).map(({ handle, name, icon, setupHidden }) => ({
           handle,
           name,
           icon,
+          setupHidden,
         }));
 
   if (request.method === "GET" || request.method === "HEAD") {
@@ -342,13 +330,14 @@ export async function accountService(
     }
     if (path === "/orgs/new") {
       const first = (await owned(who.id)).length === 0;
-      return page(
-        newOrganizationPage(domain, nonce, {
-          first,
-          essentials: control === undefined ? [] : await essentials(control),
-        }),
-        nonce,
-      );
+      return page(newOrganizationPage(domain, nonce, { first }), nonce);
+    }
+    const setupOf = SETUP_PATH.exec(path);
+    if (setupOf?.[1] !== undefined && control !== undefined) {
+      const organizations = await owned(who.id);
+      const view = await setupView(door, control, organizations, setupOf[1], who, domain);
+      if (view === null) return page(unknownOrganizationPage(who, organizations, nonce), nonce);
+      return page(setupPage(view, stepOf(url.searchParams.get("step")), nonce), nonce);
     }
     const section = accountSectionPage(path, who, await owned(who.id), domain, nonce);
     if (section !== null) return page(section, nonce);
@@ -522,14 +511,13 @@ export async function accountService(
 
   if (path === "/orgs/new") {
     const values = { name: text(form.get("name")), handle: text(form.get("handle")) };
-    // Unticked boxes send nothing: the hidden `apps` field says the form had them.
-    const apps = form.get("apps") === null ? undefined : form.getAll("app").map((a) => text(a));
+    // Its apps are picked in its setup, next: none is installed here but the system ones.
     const created = await control.create({
       handle: values.handle,
       name: values.name,
       owner: who.id,
       adminEmail: who.email,
-      ...(apps === undefined ? {} : { apps }),
+      apps: [],
     });
     if (!created.ok) {
       const first = (await owned(who.id)).length === 0;
@@ -537,16 +525,15 @@ export async function accountService(
         newOrganizationPage(domain, nonce, {
           first,
           values,
-          essentials: await essentials(control),
           error: CREATE_REFUSED[created.reason],
         }),
         nonce,
       );
     }
     // Its first admin is this account's own proven address, invited: its creator agrees that it
-    // knows who they are, and goes in with Sign in with Forgeron, linked to the admin at once.
+    // knows who they are. Its setup comes next; its last step goes in with Sign in with Forgeron.
     await accounts.consent(who.id, created.organization.handle);
-    return redirect(forgeronStartOf(created.organization.handle, domain), NO_STORE, 303);
+    return redirect(`/orgs/${created.organization.handle}/setup`, NO_STORE, 303);
   }
 
   const match = /^\/orgs\/([a-z][a-z0-9]{0,38})\/([a-z/-]+)$/.exec(path);
@@ -567,7 +554,63 @@ export async function accountService(
         );
   };
 
+  const step = (next: SetupStep) => redirect(`${base}/setup?step=${next}`, NO_STORE, 303);
+  const failSetup = async (at: SetupStep, error: string) => {
+    const view = await setupView(door, control, organizations, handle, who, domain);
+    return view === null
+      ? page(unknownOrganizationPage(who, organizations, nonce), nonce)
+      : page(setupPage(view, at, nonce, error), nonce);
+  };
+
   switch (action) {
+    case "setup/icon": {
+      // Continue with no file chosen moves on: the icon can wait.
+      const icon = await readIcon(form.get("icon"));
+      if (typeof icon === "string") return failSetup("icon", ICON_REFUSED[icon]);
+      if (icon !== undefined) await control.setIcon(handle, who.id, icon);
+      return step("apps");
+    }
+    case "setup/icon/remove":
+      await control.setIcon(handle, who.id, null);
+      return step("icon");
+    case "setup/apps": {
+      const wanted = new Set(form.getAll("app").map((a) => text(a)));
+      const released = new Set((await control.marketplace()).map((a) => a.app_id));
+      const installed = new Set((await org.apps()).map((a) => a.app));
+      for (const s of STARTERS) {
+        if (!wanted.has(s.id) || !released.has(s.id) || installed.has(s.id)) continue;
+        const done = await control.installBaseApp(handle, s.id);
+        if (!done.ok) return failSetup("apps", `${s.name} could not be installed: ${done.message}`);
+      }
+      return step("people");
+    }
+    case "setup/people": {
+      const typed = text(form.get("emails"))
+        .split(ADDRESSES)
+        .map((e) => e.trim().toLowerCase())
+        .filter((e) => e !== "");
+      const wrong = typed.filter((e) => !MAIL.test(e));
+      if (wrong.length > 0)
+        return failSetup("people", `Check ${wrong.slice(0, 3).join(", ")}: not a mail address.`);
+      const by = await org.memberByEmail(who.email);
+      const teams = form.get("role") === "admin" ? [ADMIN_TEAM] : [];
+      const pending = new Set((await org.pendingInvitations()).map((i) => i.email));
+      const named = organizations.find((o) => o.handle === handle)?.name ?? handle;
+      for (const email of new Set(typed)) {
+        if (pending.has(email) || (await org.memberByEmail(email)) !== null) continue;
+        const invited = await org.invite(email, teams, by?.id ?? null);
+        await door.mail?.(handle, {
+          to: invited.email,
+          subject: `You are invited to ${named}`,
+          text: `${who.name} (@${who.handle}) invited you to ${named} on Forgeron Cloud${teams.length > 0 ? ", as an admin" : ""}.\n\nJoin within 7 days: ${orgOrigin(handle, domain)}/invite?token=${invited.token}\n`,
+        });
+      }
+      return step("ready");
+    }
+    case "setup/hide":
+      // Skipping the setup, or hiding its card: the console no longer offers it.
+      await control.hideSetup(handle, who.id);
+      return redirect(base, NO_STORE, 303);
     case "join": {
       // The owner goes in as its admin by Sign in with Forgeron: invited first if not a member.
       const email = who.email.toLowerCase();
@@ -737,6 +780,44 @@ async function buildOf(door: AccountDoor, handle: string, id: string) {
   } catch {
     return null;
   }
+}
+
+/** An Organization of the account as its setup shows it; `null` when not one of its own. */
+async function setupView(
+  door: AccountDoor,
+  control: DurableObjectStub<ControlObject>,
+  organizations: ConsoleOrganization[],
+  handle: string,
+  who: AccountView,
+  domain: string,
+): Promise<SetupView | null> {
+  const found = organizations.find((o) => o.handle === handle);
+  if (found === undefined || door.orgHost === undefined || !NAME.test(handle)) return null;
+  const org = door.orgHost(handle);
+  const [apps, people, invitations, released] = await Promise.all([
+    org.apps(),
+    org.people(),
+    org.pendingInvitations(),
+    control.marketplace(),
+  ]);
+  const has = new Set(apps.map((a) => a.app));
+  const ready = new Set(released.map((a) => a.app_id));
+  const members = people.filter((p) => p.kind === "member" && !p.disabled);
+  const me = who.email === null ? null : who.email.toLowerCase();
+  return {
+    handle,
+    name: found.name,
+    icon: found.icon === true,
+    signIn: orgOrigin(handle, domain),
+    joined: me !== null && members.some((p) => p.email === me),
+    account: { name: who.name },
+    apps: STARTERS.map((s) => ({ id: s.id, available: ready.has(s.id), installed: has.has(s.id) })),
+    members: [
+      who.name,
+      ...members.filter((p) => p.email !== me).map((p) => p.name ?? p.email ?? ""),
+    ],
+    invited: invitations.filter((i) => i.email !== me).map((i) => i.email),
+  };
 }
 
 /** An Organization of the account as its page shows it; `null` when not one of its own. */
