@@ -97,22 +97,37 @@ export class OrgHostObject extends BaseOrgHost {
   protected override async marketplaceCatalog(): Promise<MarketplaceApp[]> {
     const env = this.env as PlatformBindings;
     const control = env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control"));
-    return (await control.marketplace()).map((a) => ({
-      app_id: a.app_id,
-      name: a.name,
-      summary: a.summary,
-      version: a.version,
-      publisher: "forgeron",
-      permissions: a.permissions,
-    }));
+    const [base, listed] = await Promise.all([control.marketplace(), control.listings()]);
+    return [
+      ...base.map((a) => ({
+        app_id: a.app_id,
+        name: a.name,
+        summary: a.summary,
+        version: a.version,
+        publisher: "forgeron",
+        permissions: a.permissions,
+      })),
+      // The developers' apps, as Forgeron published them after their review.
+      ...listed.map((l) => ({
+        app_id: l.app_id,
+        name: l.about.name,
+        summary: l.about.summary,
+        version: l.version,
+        publisher: l.publisher,
+        permissions: l.about.permissions,
+      })),
+    ];
   }
 
   protected override async installMarketplaceApp(
     app: string,
+    by: string,
   ): Promise<{ ok: true; version: string } | { ok: false; message: string }> {
     const env = this.env as PlatformBindings;
     const control = env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control"));
-    return control.installBaseApp(this.handle(), app);
+    return app.startsWith("forgeron.")
+      ? control.installBaseApp(this.handle(), app)
+      : control.installListing(this.handle(), app, by);
   }
 
   protected override async mailInvitation(

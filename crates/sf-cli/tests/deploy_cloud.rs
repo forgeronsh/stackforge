@@ -258,4 +258,25 @@ fn deploys_an_app_then_rolls_it_back() {
     let (code, events) = stackforge(&cloud, home.path(), dir, &["rollback", "0.1.0"]);
     assert_eq!(code, 1);
     assert_eq!(end(&events)["code"], "SF7009");
+
+    // The same app to the Marketplace: refused before joining the Developer Program, then
+    // built and sealed for every Organization, waiting for Forgeron's review.
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["submit"]);
+    assert_eq!(code, 1);
+    assert_eq!(end(&events)["code"], "SF6021");
+    let (code, events) = stackforge(
+        &cloud,
+        home.path(),
+        dir,
+        &["developer", "join", "--name", "Léa Moreau"],
+    );
+    assert_eq!(code, 0, "{events:?}");
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["submit", "-n", "first listing"]);
+    assert_eq!(code, 0, "{events:?}");
+    let submitted = &end(&events)["submission"];
+    assert_eq!(submitted["state"], "in-review");
+    assert_eq!(submitted["version"], "1.1.0");
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["submissions"]);
+    assert_eq!(code, 0);
+    assert_eq!(end(&events)["submissions"][0]["state"], "in-review");
 }

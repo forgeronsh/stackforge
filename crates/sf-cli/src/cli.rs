@@ -68,6 +68,13 @@ pub enum Command {
     Rollback(RollbackArgs),
     /// The version live in the Organization, the one waiting, those kept
     Status(StatusArgs),
+    /// Your place in the Developer Program of Forgeron Cloud
+    #[command(subcommand)]
+    Developer(DeveloperCommand),
+    /// Send the app to the Marketplace's review: built and sealed for every Organization
+    Submit(SubmitArgs),
+    /// What you submitted to the Marketplace, and what Forgeron decided
+    Submissions,
     /// Run a program confined to some folders, without network (the cloud builder's)
     #[command(hide = true)]
     Sandbox(SandboxArgs),
@@ -107,6 +114,30 @@ pub struct OrgCreateArgs {
     /// An image for its icon (PNG, JPEG, WebP or SVG, 256 KB at most): its avatar and the tab icon of its addresses
     #[arg(long, value_name = "FILE")]
     pub icon: Option<std::path::PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DeveloperCommand {
+    /// Join the Developer Program: your apps can then go to the Marketplace
+    Join(JoinArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct JoinArgs {
+    /// The publisher's name the Marketplace shows under your apps
+    #[arg(long)]
+    pub name: String,
+}
+
+#[derive(Debug, Args)]
+pub struct SubmitArgs {
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
+
+    /// A word for the reviewer: what this version brings, how to try it
+    #[arg(long, short)]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Args)]

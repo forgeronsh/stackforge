@@ -53,8 +53,11 @@ describe("a build", () => {
     expect(requestProblem(request)).toBeNull();
     expect(requestProblem({ ...request, app: "eve.notes" })).toMatch(/owner's handle/);
     expect(requestProblem({ ...request, app: "notes" })).toMatch(/app id/);
-    expect(requestProblem({ ...request, distribution: "catalog" as never })).toMatch(
-      /distribution/,
+    expect(requestProblem({ ...request, distribution: "public" as never })).toMatch(/distribution/);
+    // A Marketplace version is sealed for every organization, never for one.
+    expect(requestProblem({ ...request, distribution: "catalog" })).toBeNull();
+    expect(requestProblem({ ...request, distribution: "catalog", signedFor: "moreau" })).toMatch(
+      /no organization/,
     );
   });
 

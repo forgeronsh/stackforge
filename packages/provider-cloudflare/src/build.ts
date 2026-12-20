@@ -28,7 +28,8 @@ export interface BuildRequest {
   /** The app the source must build; the part before the dot is its owner's handle. */
   app: string;
   owner: { kind: "person" | "organization"; handle: string };
-  distribution: "internal" | "development";
+  /** `catalog`: a version for the Marketplace, sealed for no organization in particular. */
+  distribution: "internal" | "development" | "catalog";
   /** The organization the release is for, when there is one. */
   signedFor?: string;
   /** The account that asked. */
@@ -43,8 +44,10 @@ export function requestProblem(request: BuildRequest): string | null {
   if (app[1] !== request.owner.handle) return "the app id does not start with the owner's handle";
   if (request.owner.kind !== "person" && request.owner.kind !== "organization")
     return "owner.kind is neither person nor organization";
-  if (request.distribution !== "internal" && request.distribution !== "development")
-    return "distribution is neither internal nor development";
+  if (!["internal", "development", "catalog"].includes(request.distribution))
+    return "distribution is neither internal, development nor catalog";
+  if (request.distribution === "catalog" && request.signedFor !== undefined)
+    return "a catalog version is sealed for no organization";
   if (request.signedFor !== undefined && !HANDLE.test(request.signedFor))
     return "signedFor is not a handle";
   if (request.requestedBy.length === 0 || request.requestedBy.length > 300)
