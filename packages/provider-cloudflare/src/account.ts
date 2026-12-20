@@ -520,26 +520,12 @@ export async function accountService(
     const values = { name: text(form.get("name")), handle: text(form.get("handle")) };
     // Unticked boxes send nothing: the hidden `apps` field says the form had them.
     const apps = form.get("apps") === null ? undefined : form.getAll("app").map((a) => text(a));
-    const icon = await readIcon(form.get("icon"));
-    if (typeof icon === "string") {
-      const first = (await owned(who.id)).length === 0;
-      return page(
-        newOrganizationPage(domain, nonce, {
-          first,
-          values,
-          essentials: await essentials(control),
-          error: ICON_REFUSED[icon],
-        }),
-        nonce,
-      );
-    }
     const created = await control.create({
       handle: values.handle,
       name: values.name,
       owner: who.id,
       adminEmail: who.email,
       ...(apps === undefined ? {} : { apps }),
-      ...(icon === undefined ? {} : { icon }),
     });
     if (!created.ok) {
       const first = (await owned(who.id)).length === 0;

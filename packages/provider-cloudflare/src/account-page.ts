@@ -229,7 +229,7 @@ export const newOrganizationPage = (
     `${options.first ? stepsBar(2) : ""}
 ${alert(options.error)}
 ${lead("An organization is your company or your team: its members, its apps, its data. You are its first admin.")}
-<form method="post" action="/orgs/new" enctype="multipart/form-data">
+<form method="post" action="/orgs/new">
 ${field(
   "org-name",
   "Organization name",
@@ -239,12 +239,6 @@ ${field(
 <div class="fg-field"><label class="fg-field-label" for="org-handle">Address</label>
 <div role="group" class="fg-input-group"><input class="fg-input-group-control" id="org-handle" aria-describedby="org-handle-hint" name="handle" pattern="[a-z][a-z0-9]{0,38}" maxlength="39" autocapitalize="none" spellcheck="false" placeholder="edicia" data-preview="org-preview" value="${escape(options.values?.handle ?? "")}" required><div role="group" class="fg-input-group-addon" data-align="inline-end"><span class="fg-input-group-text">.${escape(domain)}</span></div></div>
 <p class="fg-field-hint" id="org-handle-hint">Your members sign in at <b><span id="org-preview">edicia</span>.${escape(domain)}</b>, and each app gets its own address beside it. Lowercase letters and digits, starting with a letter: it cannot change.</p></div>
-${field(
-  "org-icon",
-  "Icon (optional)",
-  'name="icon" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml"',
-  "Shown beside its name, and as the tab icon of its address. PNG, JPEG, WebP or SVG, 256 KB at most. You can change it later.",
-)}
 ${essentialsFields(options.essentials ?? [])}
 ${key("Create the organization")}</form>
 ${options.first ? hint('You can also do it later, or from the terminal: <code>stackforge org create</code>. <a href="/">Later</a>') : hint('<a href="/">Back to the console</a>')}`,
