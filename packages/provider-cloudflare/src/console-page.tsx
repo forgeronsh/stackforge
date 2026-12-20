@@ -24,7 +24,7 @@ import {
   SubmissionsBody,
   type DeveloperView,
 } from "./console-developer.tsx";
-import type { Submission } from "./developer.ts";
+import type { PartnerRequest, Submission } from "./developer.ts";
 import {
   Activity01Icon,
   Analytics01Icon,
@@ -871,7 +871,7 @@ export type DeveloperPage =
     }
   | { kind: "submissions"; view: DeveloperView }
   | { kind: "submission"; submission: Submission }
-  | { kind: "review"; waiting: Submission[]; decided: Submission[] }
+  | { kind: "review"; waiting: Submission[]; decided: Submission[]; partners: PartnerRequest[] }
   | { kind: "reviewing"; submission: Submission; error?: string };
 
 /** A page of the Developer Program: Apps, Submissions, one submission, the review queue. */
@@ -954,7 +954,7 @@ export function developerPage(
         "Review",
         "/developer/review",
         [["Review"]],
-        <ReviewQueueBody waiting={page.waiting} decided={page.decided} />,
+        <ReviewQueueBody waiting={page.waiting} decided={page.decided} partners={page.partners} />,
         "The versions developers asked the Marketplace for, waiting for a decision.",
       );
     case "reviewing":

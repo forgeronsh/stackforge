@@ -27,6 +27,7 @@ import {
 import {
   DECISIONS,
   type Developer,
+  type PartnerRequest,
   type ProfileApp,
   type Release,
   type Submission,
@@ -41,6 +42,7 @@ export type ProfileEntry = ProfileApp & { releases: Release[] };
 export interface DeveloperView {
   developer: Developer | null;
   apps: ProfileEntry[];
+  partner: PartnerRequest | null;
   submissions: Submission[];
   /** The account's handle and name, for the join form. */
   handle: string;
@@ -228,12 +230,13 @@ export function DeveloperAppsBody({ view }: { view: DeveloperView }) {
           ["Member since", day(view.developer.joined)],
           [
             "Trust level",
-            <Tag key="t" tone="blue">
-              Developer
+            <Tag key="t" tone={view.partner?.state === "partner" ? "green" : "blue"}>
+              {view.partner?.state === "partner" ? "Partner" : "Developer"}
             </Tag>,
           ],
         ]}
       />
+      <PartnerBlock partner={view.partner} />
       {view.apps.length === 0 ? (
         <Empty
           title="No app yet"
@@ -282,6 +285,38 @@ export function DeveloperAppsBody({ view }: { view: DeveloperView }) {
           Rename the publisher
         </Button>
       </form>
+    </>
+  );
+}
+
+/** Partner: the badge on the apps made public, asked for from the profile. */
+function PartnerBlock({ partner }: { partner: PartnerRequest | null }) {
+  if (partner?.state === "partner")
+    return <Notice tone="green">You are a Partner: your public apps carry the badge.</Notice>;
+  return (
+    <>
+      <Heading
+        title="Become a Partner"
+        line="A Partner badge shows on the apps you make public. Forgeron checks who is in your organization and applies stronger legal rules: one more level of trust."
+      />
+      {partner?.state === "asking" ? (
+        <Notice tone="blue">Your request waits for a person of Forgeron.</Notice>
+      ) : null}
+      {partner?.state === "declined" ? (
+        <Notice tone="amber">{`Not granted: ${partner.reason}`}</Notice>
+      ) : null}
+      {partner?.state === "asking" ? null : (
+        <form method="post" action="/developer/partner" className="fg-b-col">
+          <Field label="Your organization" hint="Who is in it, and what you publish.">
+            {(control) => <Textarea {...control} name="note" rows={3} maxLength={2000} required />}
+          </Field>
+          <div className="fg-b-row">
+            <Button type="submit" variant="secondary" size="sm">
+              Ask to become a Partner
+            </Button>
+          </div>
+        </form>
+      )}
     </>
   );
 }
@@ -512,12 +547,38 @@ export function SubmissionBody({ s, reviewer }: { s: Submission; reviewer?: bool
 export function ReviewQueueBody({
   waiting,
   decided,
+  partners,
 }: {
   waiting: Submission[];
   decided: Submission[];
+  partners: PartnerRequest[];
 }) {
   return (
     <>
+      {partners
+        .filter((p) => p.state === "asking")
+        .map((p) => (
+          <form
+            key={p.account}
+            method="post"
+            action="/developer/review/partner"
+            className="fg-b-col"
+          >
+            <input type="hidden" name="account" value={p.account} />
+            <Heading title={`Partner request: ${p.name} (@${p.handle})`} line={p.note} />
+            <Field label="Reason" hint="Needed to refuse.">
+              {(control) => <Textarea {...control} name="reason" rows={2} maxLength={2000} />}
+            </Field>
+            <div className="fg-b-row">
+              <Button type="submit" name="answer" value="grant" variant="primary" size="sm">
+                Grant Partner
+              </Button>
+              <Button type="submit" name="answer" value="refuse" variant="secondary" size="sm">
+                Refuse
+              </Button>
+            </div>
+          </form>
+        ))}
       {waiting.length === 0 ? (
         <Empty title="Nothing waits" text="Every requested version has its decision." />
       ) : (

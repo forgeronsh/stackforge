@@ -9,6 +9,7 @@
  *                                            this call; the files Forgeron Cloud lacks come back
  *                                            in `missing`, sent with `PUT /v1/blobs/{digest}`
  *   POST /v1/marketplace {app, note}         asks for a place in the Marketplace
+ *   POST /v1/partner {note}                  asks to become a Partner (Forgeron checks the organization)
  *   GET  /v1/apps                            the apps of the profile, with their releases
  *   POST /v1/apps/{app}/visibility           {visibility}: private, shared or public
  *   POST /v1/apps/{app}/share                a new secret for the share link
@@ -104,6 +105,15 @@ export async function submissionsApi(
       ? ok({ ...publicSubmission(requested.submission), listed: requested.listed }, 201)
       : apiError(403, requested.code, requested.message);
   }
+  if (parts[0] === "partner" && parts.length === 1) {
+    if (request.method !== "POST") return apiError(405, "SF7001", "POST {note}.");
+    const given = (body() ?? {}) as Record<string, unknown>;
+    const asked = await control.requestPartner(
+      signed.account,
+      typeof given.note === "string" ? given.note : "",
+    );
+    return asked.ok ? ok(asked.request, 201) : apiError(403, asked.code, asked.message);
+  }
   if (parts[0] === "apps") {
     if (parts.length === 1) {
       if (request.method !== "GET") return apiError(405, "SF7001", "GET.");
@@ -142,7 +152,11 @@ export async function submissionsApi(
       return ok({ joined: true, developer: joined.developer });
     }
     const developer = await control.developerOf(signed.account);
-    return ok({ joined: developer !== null, developer });
+    return ok({
+      joined: developer !== null,
+      developer,
+      partner: developer === null ? null : await control.partnerOf(signed.account),
+    });
   }
   if (parts[0] !== "submissions") return apiError(404, "SF7001", "Nothing here.");
 

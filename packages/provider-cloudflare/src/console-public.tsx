@@ -32,7 +32,7 @@ export interface ProfileLine {
 }
 
 export const profilePage = (
-  profile: { developer: Developer; apps: ProfileLine[] } | null,
+  profile: { developer: Developer; partner: boolean; apps: ProfileLine[] } | null,
   handle: string,
   nonce: string,
 ): Rendered => {
@@ -52,7 +52,8 @@ export const profilePage = (
       developer.name,
       <>
         <Lead>
-          <Mono>{`@${developer.handle}`}</Mono> · Developer · since {developer.joined.slice(0, 10)}
+          <Mono>{`@${developer.handle}`}</Mono> · {profile.partner ? "Partner" : "Developer"} ·
+          since {developer.joined.slice(0, 10)}
         </Lead>
         {apps.length === 0 ? (
           <Lead>Nothing public yet.</Lead>
@@ -91,6 +92,7 @@ export const installPage = (
     name: string;
     about: About;
     shared: boolean;
+    partner: boolean;
   } | null,
   viewer: Viewer,
   share: string | null,
@@ -114,6 +116,11 @@ export const installPage = (
       <>
         <Lead>
           <Mono>{app.app}</Mono> {app.version} · by <a href={`/@${app.publisher}`}>{app.name}</a>{" "}
+          {app.partner ? (
+            <>
+              <Tag tone="blue">Partner</Tag>{" "}
+            </>
+          ) : null}
           <Tag tone={app.visibility === "marketplace" ? "green" : "gray"}>
             {app.visibility === "marketplace"
               ? "In the Marketplace"

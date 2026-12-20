@@ -237,6 +237,7 @@ export async function accountService(
         path === "/v1/submissions" ||
         path.startsWith("/v1/submissions/") ||
         path === "/v1/marketplace" ||
+        path === "/v1/partner" ||
         path === "/v1/apps" ||
         path.startsWith("/v1/apps/")) &&
       control !== undefined
@@ -616,6 +617,20 @@ export async function accountService(
       case "/developer/join":
         await control.joinDeveloperProgram(who.id, who.handle, text(form.get("name")));
         return redirect("/developer/apps", NO_STORE, 303);
+      case "/developer/partner": {
+        await control.requestPartner(who.id, text(form.get("note")));
+        return redirect("/developer/apps", NO_STORE, 303);
+      }
+      case "/developer/review/partner": {
+        if (!(await control.isReviewer(who.id))) return json(403, "FORBIDDEN", "Reviewers only.");
+        await control.decidePartner(
+          text(form.get("account")),
+          text(form.get("answer")) === "grant",
+          text(form.get("reason")),
+          `@${who.handle}`,
+        );
+        return redirect("/developer/review", NO_STORE, 303);
+      }
       case "/developer/apps/visibility": {
         const app = text(form.get("app"));
         const set = await control.setAppVisibility(
@@ -1131,6 +1146,7 @@ async function developerRoute(
     const view = {
       developer: profile.developer,
       apps: profile.apps,
+      partner: await control.partnerOf(who.id),
       submissions,
       handle: who.handle,
       name: who.name,
@@ -1157,7 +1173,11 @@ async function developerRoute(
   if (path === "/developer/review" || path.startsWith("/developer/review/")) {
     if (who.reviewer !== true) return null;
     if (path === "/developer/review")
-      return draw({ kind: "review", ...(await control.reviewQueue()) });
+      return draw({
+        kind: "review",
+        ...(await control.reviewQueue()),
+        partners: await control.partnerQueue(),
+      });
     const id = /^\/developer\/review\/(sub_[0-9A-HJKMNP-TV-Z]{26})$/.exec(path)?.[1];
     const found = id === undefined ? null : await control.submission(null, id);
     return found === null ? null : draw({ kind: "reviewing", submission: found });
