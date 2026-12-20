@@ -123,6 +123,14 @@ describe("the front door of an Organization", () => {
     expect((await say(appCookie)).status).toBe(401);
   });
 
+  it("answers a tab icon to a signed-out browser, at the sign-in and at an app's address", async () => {
+    for (const url of [`${SIGN_IN}/favicon.ico`, `${APP}/favicon.ico`, `${SIGN_IN}/_sf/org-icon`]) {
+      const reply = await at(url);
+      expect(reply.status).toBe(200);
+      expect(reply.headers.get("content-type")).toBe("image/svg+xml");
+    }
+  });
+
   it("goes back only to a path of the same address, and serves nothing elsewhere", async () => {
     const eve = (await org("addPerson", { name: "Eve2", email: "eve2@acme.test" })) as string;
     const { token } = (await org("startSession", eve, "passkey")) as { token: string };
