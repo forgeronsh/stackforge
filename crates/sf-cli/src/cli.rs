@@ -71,7 +71,9 @@ pub enum Command {
     /// Your place in the Developer Program of Forgeron Cloud
     #[command(subcommand)]
     Developer(DeveloperCommand),
-    /// Send the app to the Marketplace's review: built and sealed for every Organization
+    /// Put the app on your profile: built and sealed by Forgeron Cloud, sealed by you, private
+    Publish(PublishArgs),
+    /// Ask for a place in the Marketplace for your app's latest release
     Submit(SubmitArgs),
     /// What you submitted to the Marketplace, and what Forgeron decided
     Submissions,
@@ -130,7 +132,22 @@ pub struct JoinArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct PublishArgs {
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
+
+    /// A word for you and the reviewer: what this version brings
+    #[arg(long, short)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Args)]
 pub struct SubmitArgs {
+    /// The app's identifier (default: the project of the current folder)
+    #[arg(long)]
+    pub app: Option<String>,
+
     /// The project folder, if not the current one
     #[arg(long, short = 'C')]
     pub dir: Option<PathBuf>,

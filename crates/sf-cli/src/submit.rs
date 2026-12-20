@@ -1,7 +1,8 @@
-//! The Developer Program from the terminal: `stackforge developer join`, `submit` and
-//! `submissions`. A submission sends the app's source by digest like a deploy; Forgeron Cloud
-//! builds and seals it for every Organization, then a person of Forgeron reviews it before the
-//! Marketplace lists it.
+//! The Developer Program from the terminal: `stackforge developer join`, `publish`, `submit` and
+//! `submissions`. Publishing sends the app's source by digest like a deploy, sealed by this
+//! computer's key; Forgeron Cloud builds and seals it for every Organization and the release
+//! sits on your profile, private until you share it. `submit` then asks for the Marketplace,
+//! where a person of Forgeron reads a first version (or one asking for a new permission).
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -11,7 +12,7 @@ use sf_core::exit::Exit;
 use sf_diagnostics::Finding;
 use sf_term::Term;
 
-use crate::cli::{JoinArgs, SubmitArgs};
+use crate::cli::{JoinArgs, PublishArgs, SubmitArgs};
 use crate::codes;
 use crate::deploy::{
     Cloud, LOCKFILES, MAX_BYTES, MAX_FILES, POLL, answer, human_bytes, source_files, strings,
@@ -59,20 +60,20 @@ pub fn join(term: &Term, args: &JoinArgs) -> Result<Exit, Failure> {
         .unwrap_or_default();
     term.ok(step, &format!("publishing as @{handle}"));
     term.next(
-        "stackforge submit",
-        "sends an app of yours to the Marketplace's review",
+        "stackforge publish",
+        "puts an app of yours on your profile, private until you share it",
     );
     Ok(term.end(Exit::Done, json!({ "developer": joined.get("developer") })))
 }
 
-/// `stackforge submit`: the app of this folder to the Marketplace's review.
-pub fn submit(term: &Term, args: &SubmitArgs) -> Result<Exit, Failure> {
+/// `stackforge publish`: the app of this folder on your profile, built and sealed by Forgeron.
+pub fn publish(term: &Term, args: &PublishArgs) -> Result<Exit, Failure> {
     let dir = args.dir.clone().unwrap_or_else(|| PathBuf::from("."));
     let project = Project::find(&dir)?;
     let cloud = Cloud::new()?;
     term.header(
-        "submit",
-        &format!("{} → Marketplace", project.id),
+        "publish",
+        &format!("{} → your profile", project.id),
         json!({ "app": project.id }),
     );
 
@@ -83,7 +84,7 @@ pub fn submit(term: &Term, args: &SubmitArgs) -> Result<Exit, Failure> {
         return Err(Failure::new(
             Finding::error(
                 codes::NO_LOCKFILE,
-                "The project has no lockfile: a submission installs exactly it.",
+                "The project has no lockfile: a publication installs exactly it.",
             )
             .help("run `bun install` and keep bun.lock"),
         ));
@@ -94,7 +95,7 @@ pub fn submit(term: &Term, args: &SubmitArgs) -> Result<Exit, Failure> {
         return Err(Failure::new(Finding::error(
             codes::SOURCE_TOO_LARGE,
             format!(
-                "The source is {} in {} files: a submission takes 200 MB and 20,000 files at most.",
+                "The source is {} in {} files: a publication takes 200 MB and 20,000 files at most.",
                 human_bytes(total),
                 files.len()
             ),
@@ -154,7 +155,7 @@ pub fn submit(term: &Term, args: &SubmitArgs) -> Result<Exit, Failure> {
         submission = cloud.get(&format!("/v1/submissions/{id}"))?;
     }
     match text(&submission, "state") {
-        "in-review" => term.ok(
+        "published" => term.ok(
             step,
             &format!("{} {}", project.id, text(&submission, "version")),
         ),
@@ -174,13 +175,67 @@ pub fn submit(term: &Term, args: &SubmitArgs) -> Result<Exit, Failure> {
     term.line(&format!(
         "  {}",
         term.paint()
-            .dim("A person of Forgeron reviews it: the listing, the permissions, the app itself.")
+            .dim("It is on your profile, private: only your Organizations install it.")
     ));
     term.next(
-        "stackforge submissions",
-        "says when it is published, or what to change",
+        "stackforge submit",
+        "asks for a place in the Marketplace (the app must be public first)",
     );
     Ok(term.end(Exit::Done, json!({ "submission": submission })))
+}
+
+/// `stackforge submit`: the latest release of an app of your profile to the Marketplace.
+pub fn submit(term: &Term, args: &SubmitArgs) -> Result<Exit, Failure> {
+    let app = match &args.app {
+        Some(app) => app.clone(),
+        None => {
+            let dir = args.dir.clone().unwrap_or_else(|| PathBuf::from("."));
+            Project::find(&dir)?.id
+        }
+    };
+    let cloud = Cloud::new()?;
+    term.header(
+        "submit",
+        &format!("{app} → Marketplace"),
+        json!({ "app": app }),
+    );
+    let step = term.step("Ask", "for a place in the Marketplace");
+    let asked = cloud.post_ok(
+        "/v1/marketplace",
+        &json!({ "app": app, "note": args.note.clone().unwrap_or_default() }),
+    );
+    let asked = match asked {
+        Ok(asked) => asked,
+        Err(error) => {
+            term.fail(step, "refused");
+            return Err(error);
+        }
+    };
+    if asked.get("listed").and_then(Value::as_bool) == Some(true) {
+        term.ok(
+            step,
+            &format!("{app} {} is listed", text(&asked, "version")),
+        );
+        term.line(&format!(
+            "  {}",
+            term.paint().dim(
+                "It asks for no permission the listed version did not: no one needs to read it."
+            )
+        ));
+    } else {
+        term.ok(step, &format!("{app} {}", text(&asked, "version")));
+        term.line(&format!(
+            "  {}",
+            term.paint().dim(
+                "A person of Forgeron reads it: the listing, the permissions, the app itself."
+            )
+        ));
+        term.next(
+            "stackforge submissions",
+            "says when it is published, or what to change",
+        );
+    }
+    Ok(term.end(Exit::Done, json!({ "submission": asked })))
 }
 
 /// `stackforge submissions`: what the account submitted, newest first.

@@ -54,6 +54,7 @@ fn main() -> ExitCode {
         Command::Rollback(args) => deploy::rollback(&term, &args),
         Command::Status(args) => deploy::status(&term, &args),
         Command::Developer(DeveloperCommand::Join(args)) => submit::join(&term, &args),
+        Command::Publish(args) => submit::publish(&term, &args),
         Command::Submit(args) => submit::submit(&term, &args),
         Command::Submissions => submit::list(&term),
         Command::Sandbox(args) => sandbox::run(&args),
