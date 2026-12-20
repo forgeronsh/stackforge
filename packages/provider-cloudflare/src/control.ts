@@ -13,6 +13,7 @@ import type { TrustEnvelope, TrustRoot } from "@stackforge/contracts/trust";
 import { NAME } from "./address.ts";
 import { r2BackupStore, type BackupStore } from "./backup.ts";
 import type { BuildObject } from "./builds.ts";
+import type { StoredIcon } from "./icon.ts";
 import { systemKey, type OrgBindings, type OrgHostObject } from "./org.ts";
 import type SealService from "./seal-worker.ts";
 
@@ -137,6 +138,8 @@ export interface Organization {
   name: string;
   owner: string;
   created: number;
+  /** Whether it has set an icon of its own. */
+  icon: boolean;
 }
 
 export type CreateRefusal =
@@ -165,6 +168,17 @@ export class ControlObject extends DurableObject<ControlBindings> {
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS system_app (app TEXT PRIMARY KEY,
       digest TEXT NOT NULL, version TEXT NOT NULL, paths TEXT NOT NULL, clearances TEXT NOT NULL,
       released TEXT NOT NULL)`);
+    // The icon an Organization sets for itself: its avatar, and its favicon.
+    for (const column of [
+      "ALTER TABLE organization ADD COLUMN icon BLOB",
+      "ALTER TABLE organization ADD COLUMN icon_type TEXT",
+    ]) {
+      try {
+        ctx.storage.sql.exec(column);
+      } catch {
+        // the column is there already
+      }
+    }
     // A base app is released like a system app but installed on request (kind 'base').
     for (const column of [
       "ALTER TABLE system_app ADD COLUMN kind TEXT NOT NULL DEFAULT 'system'",
@@ -491,7 +505,10 @@ export class ControlObject extends DurableObject<ControlBindings> {
   #find(handle: string): Organization | null {
     const row = Array.from(
       this.ctx.storage.sql
-        .exec("SELECT handle, name, owner, created FROM organization WHERE handle = ?", handle)
+        .exec(
+          "SELECT handle, name, owner, created, icon_type FROM organization WHERE handle = ?",
+          handle,
+        )
         .raw(),
     )[0];
     return row
@@ -500,6 +517,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
           name: String(row[1]),
           owner: String(row[2]),
           created: Number(row[3]),
+          icon: row[4] !== null,
         }
       : null;
   }
@@ -517,21 +535,47 @@ export class ControlObject extends DurableObject<ControlBindings> {
     return this.exists(handle) ? (this.#find(handle)?.name ?? null) : null;
   }
 
+  /** The icon of the Organization at `handle`, while it answers; `null`: none set. */
+  iconOf(handle: string): StoredIcon | null {
+    if (!this.exists(handle)) return null;
+    const row = Array.from(
+      this.ctx.storage.sql
+        .exec("SELECT icon, icon_type FROM organization WHERE handle = ?", handle)
+        .raw(),
+    )[0];
+    if (row === undefined || row[0] === null || row[1] === null) return null;
+    return { bytes: row[0] as ArrayBuffer, type: String(row[1]) as StoredIcon["type"] };
+  }
+
+  /** Sets, or with `null` removes, the icon of an Organization its `owner` owns. */
+  setIcon(handle: string, owner: string, icon: StoredIcon | null): { ok: boolean } {
+    const found = this.#find(handle);
+    if (found === null || found.owner !== owner) return { ok: false };
+    this.ctx.storage.sql.exec(
+      "UPDATE organization SET icon = ?, icon_type = ? WHERE handle = ?",
+      icon?.bytes ?? null,
+      icon?.type ?? null,
+      handle,
+    );
+    return { ok: true };
+  }
+
   /** The Organizations a developer account owns. */
   organizations(owner: string): Organization[] {
     return Array.from(
       this.ctx.storage.sql
         .exec(
-          `SELECT handle, name, owner, created FROM organization WHERE owner = ? AND deleting = 0
-           ORDER BY handle`,
+          `SELECT handle, name, owner, created, icon_type FROM organization
+           WHERE owner = ? AND deleting = 0 ORDER BY handle`,
           owner,
         )
         .raw(),
-      ([handle, name, by, created]) => ({
+      ([handle, name, by, created, iconType]) => ({
         handle: String(handle),
         name: String(name),
         owner: String(by),
         created: Number(created),
+        icon: iconType !== null,
       }),
     );
   }
@@ -547,6 +591,8 @@ export class ControlObject extends DurableObject<ControlBindings> {
     adminEmail: string;
     /** The base apps ticked at creation; absent, the Essentials. */
     apps?: string[];
+    /** Its icon, already checked by `readIcon`. */
+    icon?: StoredIcon;
   }): Promise<Created | { ok: false; reason: CreateRefusal }> {
     const handle = input.handle.trim().toLowerCase();
     const name = input.name.trim();
@@ -564,13 +610,16 @@ export class ControlObject extends DurableObject<ControlBindings> {
         name,
         owner: input.owner,
         created: Math.floor(Date.now() / 1000),
+        icon: input.icon !== undefined,
       };
       this.ctx.storage.sql.exec(
-        "INSERT INTO organization (handle, name, owner, created) VALUES (?, ?, ?, ?)",
+        "INSERT INTO organization (handle, name, owner, created, icon, icon_type) VALUES (?, ?, ?, ?, ?, ?)",
         handle,
         name,
         input.owner,
         organization.created,
+        input.icon?.bytes ?? null,
+        input.icon?.type ?? null,
       );
       return {
         ok: true,

@@ -39,6 +39,7 @@ import {
 import { toSvg } from "@forgeron/icons/render";
 import type { Deploy, DeployEvent } from "@stackforge/contracts/deploy";
 import { CONSOLE_CSS } from "./console-css.ts";
+import { FORGERON_ICON } from "./icon.ts";
 import { escape, type Rendered } from "./sign-in-page.ts";
 
 /** The signed-in account, as the console shows it. */
@@ -52,6 +53,8 @@ export interface ConsoleAccount {
 export interface ConsoleOrganization {
   handle: string;
   name: string;
+  /** Whether it set an icon of its own: its avatar is then that image. */
+  icon?: boolean;
 }
 
 /** One Organization's page, as account.ts reads it from its control plane and Org Host. */
@@ -97,7 +100,9 @@ const ADMIN_APP = "forgeron.admin";
 const HUES = ["vio", "green", "amber", "blue", "red"] as const;
 
 /** The kit's Avatar: the same name always gets the same hue (avatar.tsx). */
-function avatar(name: string, ink = false): string {
+function avatar(name: string, ink = false, icon?: string): string {
+  if (icon !== undefined)
+    return `<img aria-hidden="true" alt="" data-slot="avatar" data-size="md" class="fg-avatar" src="${escape(icon)}" style="object-fit:cover">`;
   let h = 0;
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   const words = (name.split("@")[0] ?? "").split(/[\s._-]+/).filter(Boolean);
@@ -108,6 +113,10 @@ function avatar(name: string, ink = false): string {
   const tone = ink ? "fg-avatar-ink" : `fg-hue-${HUES[h % HUES.length] ?? "blue"}`;
   return `<span aria-hidden="true" data-slot="avatar" data-size="md" class="fg-avatar ${tone}">${escape(letters.toUpperCase())}</span>`;
 }
+
+/** An Organization's avatar: its own icon where it set one, its letters otherwise. */
+const orgAvatar = (o: ConsoleOrganization) =>
+  avatar(o.name, true, o.icon === true ? `/orgs/${o.handle}/icon` : undefined);
 
 type Tone = "green" | "amber" | "gray" | "red" | "blue";
 const badge = (text: string, tone: Tone = "gray", dot = false) =>
@@ -315,8 +324,8 @@ function shell(frame: Frame): string {
     org === undefined
       ? `<div class="fg-ws fg-ws-row"><a class="fg-ws-switch" href="/">${LOGO}<b>Forgeron Cloud</b></a></div>`
       : `<div class="fc-org"><a class="fg-nav-i fc-back" href="/orgs">${icon(ArrowLeft01Icon)}<span class="fg-ws-nav-t">All organizations</span></a>
-<details class="fc-switch"><summary class="fg-ws-switch" aria-label="Switch organization">${avatar(org.name, true)}<span class="fc-switch-n"><b>${escape(org.name)}</b><span class="fg-faint fg-mono">${escape(new URL(org.signIn).host)}</span></span>${icon(ArrowDown01Icon)}</summary>
-<div class="fc-menu">${organizations.map((o) => `<a class="fg-nav-i" href="/orgs/${escape(o.handle)}"${o.handle === org.handle ? ' aria-current="page"' : ""}>${avatar(o.name, true)}<span class="fg-ws-nav-t">${escape(o.name)}</span></a>`).join("")}<hr><a class="fg-nav-i" href="/orgs">All organizations</a><a class="fg-nav-i" href="/orgs/new">New organization</a></div></details></div>`;
+<details class="fc-switch"><summary class="fg-ws-switch" aria-label="Switch organization">${orgAvatar(org)}<span class="fc-switch-n"><b>${escape(org.name)}</b><span class="fg-faint fg-mono">${escape(new URL(org.signIn).host)}</span></span>${icon(ArrowDown01Icon)}</summary>
+<div class="fc-menu">${organizations.map((o) => `<a class="fg-nav-i" href="/orgs/${escape(o.handle)}"${o.handle === org.handle ? ' aria-current="page"' : ""}>${orgAvatar(o)}<span class="fg-ws-nav-t">${escape(o.name)}</span></a>`).join("")}<hr><a class="fg-nav-i" href="/orgs">All organizations</a><a class="fg-nav-i" href="/orgs/new">New organization</a></div></details></div>`;
   const crumbs = frame.crumbs
     .map(([label, href], i) =>
       i === frame.crumbs.length - 1
@@ -328,6 +337,7 @@ function shell(frame: Frame): string {
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="same-origin">
+<link rel="icon" href="${FORGERON_ICON}">
 <title>${escape(frame.title)} · Forgeron Cloud</title><style nonce="${nonce}">${CONSOLE_CSS}${CONSOLE_EXTRA}</style></head>
 <body><div class="fg-app fg-ws-app">
 <input type="checkbox" id="fc-nav" class="fc-nav-toggle" aria-label="Menu">
@@ -422,7 +432,7 @@ function organizationsTable(organizations: ConsoleOrganization[], domain: string
   return table(
     ["Organization", "Address", ""],
     organizations.map((o) => [
-      `<div class="fg-b-row">${avatar(o.name, true)}<a href="/orgs/${escape(o.handle)}"><b>${escape(o.name)}</b></a></div>`,
+      `<div class="fg-b-row">${orgAvatar(o)}<a href="/orgs/${escape(o.handle)}"><b>${escape(o.name)}</b></a></div>`,
       `<a class="fg-mono" href="https://${escape(o.handle)}.${escape(domain)}/">${escape(o.handle)}.${escape(domain)}</a>`,
       link(`/orgs/${o.handle}`, "Open"),
     ]),
@@ -764,7 +774,7 @@ export function organizationPage(
   const active = org.members.filter((m) => !m.disabled).length;
 
   const draw: Record<OrganizationSection, () => string> = {
-    "": () => `<div class="fc-headline">${avatar(org.name, true)}<div class="fg-b-col"><h2 class="fg-b-h2">${escape(org.name)}</h2><span class="fc-meta"><span data-slot="led" class="fg-led fg-led-success" aria-hidden="true"></span>Running<span class="fg-faint">·</span><span class="fg-mono">${escape(new URL(org.signIn).host)}</span></span></div></div>
+    "": () => `<div class="fc-headline">${orgAvatar(org)}<div class="fg-b-col"><h2 class="fg-b-h2">${escape(org.name)}</h2><span class="fc-meta"><span data-slot="led" class="fg-led fg-led-success" aria-hidden="true"></span>Running<span class="fg-faint">·</span><span class="fg-mono">${escape(new URL(org.signIn).host)}</span></span></div></div>
 ${join}
 ${stats([
   stat(
@@ -823,6 +833,10 @@ ${admin === undefined ? "" : `<div class="fg-b-row">${link(`${admin.url.replace(
         ["<b>Name</b>", escape(org.name)],
         ["<b>Handle</b>", `<span class="fg-mono">${escape(org.handle)}</span>`],
         ["<b>Address</b>", address(`${org.signIn}/`)],
+        [
+          "<b>Icon</b>",
+          `<div class="fg-b-row">${orgAvatar(org)}<form method="post" action="${base}/icon" enctype="multipart/form-data" class="fg-b-row"><input type="file" name="icon" accept="image/png,image/jpeg,image/webp,image/svg+xml" aria-label="Icon" required>${button("Upload")}</form>${org.icon === true ? post(`${base}/icon/remove`, "Remove") : ""}</div><p class="fg-field-hint">Shown beside the name and as the tab icon of its address and of its apps. PNG, JPEG, WebP or SVG, 256 KB at most.</p>`,
+        ],
       ],
     )}
 ${heading("Default app", "What opens at this organization's address. The hub, unless an admin picks another app.")}
