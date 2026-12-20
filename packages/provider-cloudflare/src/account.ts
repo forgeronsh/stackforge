@@ -15,7 +15,8 @@ import type { ControlObject, CreateRefusal } from "./control.ts";
 import { DEFAULT_REGION, parseRegion, type Region } from "./region.tsx";
 import { ICON_REFUSED, decodeIcon, iconResponse, readIcon, type StoredIcon } from "./icon.ts";
 import type { DeployEvent } from "@stackforge/contracts/deploy";
-import { deployApi, type DeployDoor } from "./deploy-api.ts";
+import { deployApi, signedCall, type DeployDoor } from "./deploy-api.ts";
+import { submissionsApi } from "./submissions-api.ts";
 import { operatorApi } from "./operator.ts";
 import type { OrgHostObject } from "./org.ts";
 import {
@@ -217,6 +218,24 @@ export async function accountService(
     const control = door.control?.();
     if (DEPLOY_PATHS.some((p) => path.startsWith(p)) && door.deploys && control !== undefined)
       return deployApi(request, url, accounts, control, door.deploys);
+    if (
+      (path === "/v1/developer" ||
+        path === "/v1/submissions" ||
+        path.startsWith("/v1/submissions/")) &&
+      control !== undefined
+    ) {
+      // The Developer Program's calls (submissions-api.ts), signed by the device.
+      const call = await signedCall(request, url, accounts);
+      if (call instanceof Response) return call;
+      const body = () => {
+        try {
+          return JSON.parse(new TextDecoder().decode(call.raw) || "{}") as unknown;
+        } catch {
+          return undefined;
+        }
+      };
+      return submissionsApi(request, path.split("/").slice(2), call.signed, control, body);
+    }
     if (path.startsWith("/v1/operator/") && control !== undefined)
       return operatorApi(request, url, control, door.operatorToken, {
         accounts,

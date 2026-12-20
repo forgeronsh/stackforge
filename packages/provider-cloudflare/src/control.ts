@@ -11,12 +11,27 @@ import { DEFAULT_REGION, REGIONS, parseRegion, type Region } from "./region.tsx"
 import { DurableObject } from "cloudflare:workers";
 import type { TrustEnvelope, TrustRoot } from "@stackforge/contracts/trust";
 
+import { ulid } from "@stackforge/host-core";
 import { NAME } from "./address.ts";
 import { r2BackupStore, type BackupStore } from "./backup.ts";
 import type { BuildObject } from "./builds.ts";
 import type { StoredIcon } from "./icon.ts";
 import { systemKey, type OrgBindings, type OrgHostObject } from "./org.ts";
 import type SealService from "./seal-worker.ts";
+import { blobKey, r2BlobStore, type BlobStore } from "./deploys.ts";
+import {
+  DECISIONS,
+  DeveloperStore,
+  WITHDRAWN,
+  isDecisionCode,
+  maySubmit,
+  publisherName,
+  type About,
+  type Developer,
+  type SourceFile,
+  type Submission,
+} from "./developer.ts";
+import { gzipTar } from "./tar.ts";
 
 /** The bindings of the control plane. */
 export interface ControlBindings extends OrgBindings {
@@ -32,7 +47,7 @@ export interface ControlBindings extends OrgBindings {
   /** The Builds service and the Seal Worker, which build and seal the system apps. */
   SF_BUILD?: DurableObjectNamespace<BuildObject>;
   SF_SEAL?: Service<SealService>;
-  /** Where the system apps' sealed files are kept. */
+  /** Where the system apps' sealed files are kept, and the files deploys send. */
   SF_BLOB_BUCKET?: R2Bucket;
 }
 
@@ -52,11 +67,6 @@ const BASE_APPS = ["forgeron.tasks"] as const;
 const ESSENTIALS: readonly string[] = ["forgeron.tasks"];
 
 /** What the Marketplace shows of a base app, read from its sealed manifest at release. */
-interface About {
-  name: string;
-  summary: string;
-  permissions: { permission: string; level: string | null; why: string | null }[];
-}
 
 /** Where a system release stands. */
 export interface SystemRelease {
@@ -423,6 +433,395 @@ export class ControlObject extends DurableObject<ControlBindings> {
     );
     return result.ok
       ? { ok: true, version: String(row.version) }
+      : { ok: false, message: `${result.code}: ${result.message}` };
+  }
+
+  // --- the Developer Program ---
+
+  #developerStore: DeveloperStore | undefined;
+
+  #developers(): DeveloperStore {
+    this.#developerStore ??= new DeveloperStore(this.ctx.storage.sql);
+    return this.#developerStore;
+  }
+
+  /** Where the files deploys and submissions send are kept; the tests give their own. */
+  protected sourceBlobs(): BlobStore | null {
+    return this.env.SF_BLOB_BUCKET === undefined ? null : r2BlobStore(this.env.SF_BLOB_BUCKET);
+  }
+
+  /** The account's place in the Developer Program, `null` before it joins. */
+  developerOf(account: string): Developer | null {
+    return this.#developers().developer(account);
+  }
+
+  /** Joins the Developer Program under the publisher's name `name` (or renames it). */
+  joinDeveloperProgram(
+    account: string,
+    handle: string,
+    name: string,
+  ): { ok: true; developer: Developer } | { ok: false; message: string } {
+    const publisher = publisherName(name);
+    if (publisher === null)
+      return { ok: false, message: "Give the name the Marketplace shows, 80 characters at most." };
+    return {
+      ok: true,
+      developer: this.#developers().join(account, handle, publisher, new Date().toISOString()),
+    };
+  }
+
+  /**
+   * Opens a submission of `app` from its source `files` (as `stackforge deploy` lists them):
+   * the files Forgeron Cloud lacks come back in `missing`, for the CLI to send.
+   */
+  async submit(input: {
+    account: string;
+    handle: string;
+    app: string;
+    files: SourceFile[];
+    note: string;
+  }): Promise<{ ok: true; submission: Submission } | { ok: false; code: string; message: string }> {
+    const store = this.#developers();
+    const developer = store.developer(input.account);
+    if (developer === null)
+      return {
+        ok: false,
+        code: "SF6021",
+        message:
+          "Join the Developer Program first: `stackforge developer join --name <publisher>`.",
+      };
+    const orgs = this.organizations(input.account).map((o) => o.handle);
+    if (!maySubmit(input.app, input.handle, orgs))
+      return {
+        ok: false,
+        code: "SF6022",
+        message: `${input.app} does not start with your handle (${input.handle}) nor one of your Organizations'.`,
+      };
+    const open = store.openOf(input.app);
+    if (open !== null)
+      return {
+        ok: false,
+        code: "SF6023",
+        message: `${input.app} already has a submission in progress (${open.id}): withdraw it first.`,
+      };
+    const blobs = this.sourceBlobs();
+    if (blobs === null)
+      return { ok: false, code: "SF7009", message: "Forgeron Cloud keeps no files here." };
+    const missing: string[] = [];
+    for (const file of input.files)
+      if (!missing.includes(file.digest) && !(await blobs.has(blobKey(file.digest))))
+        missing.push(file.digest);
+    const now = new Date().toISOString();
+    const submission: Submission = {
+      id: `sub_${ulid(Date.now(), crypto.getRandomValues(new Uint8Array(10)))}`,
+      account: input.account,
+      publisher: developer.handle,
+      app: input.app,
+      version: null,
+      state: "uploading",
+      note: input.note.slice(0, 2000),
+      files: input.files,
+      missing,
+      build: null,
+      digest: null,
+      paths: [],
+      about: null,
+      decision: null,
+      error: null,
+      created: now,
+      updated: now,
+    };
+    store.insert(submission);
+    return { ok: true, submission };
+  }
+
+  /** Builds a submission once every file is there: built for every Organization, then sealed. */
+  async startSubmission(
+    account: string,
+    id: string,
+  ): Promise<
+    | { ok: true; submission: Submission }
+    | { ok: false; code: string; message: string; missing?: string[] }
+  > {
+    const store = this.#developers();
+    const found = store.get(id);
+    if (found === null || found.account !== account)
+      return { ok: false, code: "SF7001", message: "There is no such submission." };
+    if (found.state !== "uploading") return { ok: true, submission: found };
+    const blobs = this.sourceBlobs();
+    if (blobs === null)
+      return { ok: false, code: "SF7009", message: "Forgeron Cloud keeps no files here." };
+    const files: [string, Uint8Array][] = [];
+    const missing: string[] = [];
+    for (const file of found.files) {
+      const bytes = await blobs.get(blobKey(file.digest));
+      if (bytes === null) missing.push(file.digest);
+      else files.push([file.path, bytes]);
+    }
+    if (missing.length > 0)
+      return {
+        ok: false,
+        code: "SF7003",
+        message: `${missing.length} file(s) are not uploaded yet.`,
+        missing,
+      };
+    const now = () => new Date().toISOString();
+    const build = `submission-${id.slice(4).toLowerCase()}`;
+    const [owner = ""] = found.app.split(".");
+    const orgs = this.organizations(account).map((o) => o.handle);
+    const request = {
+      app: found.app,
+      owner: {
+        kind: orgs.includes(owner) ? ("organization" as const) : ("person" as const),
+        handle: owner,
+      },
+      requestedBy: `@${found.publisher}`,
+    };
+    const source = await gzipTar(files);
+    let started: Awaited<ReturnType<BuildStub["start"]>>;
+    let name = build;
+    try {
+      started = await this.#build(build).start(
+        build,
+        { ...request, distribution: "catalog" },
+        source,
+      );
+      // A Builds service older than the Marketplace seals no `catalog` version: an internal
+      // one without `signedFor` installs in every Organization the same way.
+      if (
+        !started.ok &&
+        started.reason === "invalid_request" &&
+        started.detail?.startsWith("distribution")
+      ) {
+        name = `${build}-i`;
+        started = await this.#build(name).start(
+          name,
+          { ...request, distribution: "internal" },
+          source,
+        );
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        ok: true,
+        submission:
+          store.update(id, { state: "failed", error: message, missing: [] }, now()) ?? found,
+      };
+    }
+    if (!started.ok)
+      return {
+        ok: true,
+        submission:
+          store.update(
+            id,
+            {
+              state: "failed",
+              missing: [],
+              error: `The build could not start: ${started.reason}${started.detail ? ` (${started.detail})` : ""}.`,
+            },
+            now(),
+          ) ?? found,
+      };
+    return {
+      ok: true,
+      submission: store.update(id, { state: "building", build: name, missing: [] }, now()) ?? found,
+    };
+  }
+
+  /** Moves a building submission on: sealed, its files kept, then waiting for its review. */
+  async #advance(submission: Submission): Promise<Submission> {
+    if (submission.state !== "building" || submission.build === null) return submission;
+    const store = this.#developers();
+    const now = () => new Date().toISOString();
+    const fail = (error: string) =>
+      store.update(submission.id, { state: "failed", error }, now()) ?? submission;
+    const stub = this.#build(submission.build);
+    const status = await stub.status();
+    if (status === null) return fail("The build is gone.");
+    if (status.state === "queued" || status.state === "running") return submission;
+    if (status.state === "failed")
+      return fail(
+        `The build failed (${status.failure?.reason ?? "unknown"})${status.failure?.detail ? `: ${status.failure.detail}` : ""}.`,
+      );
+    if (status.state === "built") {
+      const seal = this.env.SF_SEAL;
+      if (seal === undefined) return fail("No Seal Worker is bound.");
+      const sealed = await seal.seal(submission.build);
+      if (!sealed.ok) return fail(`The Seal Worker did not seal it: ${sealed.reason}.`);
+    }
+    const files = await stub.files();
+    if (files === null) return fail("The sealed build has no files.");
+    const digest = String((await stub.status())?.digest ?? "");
+    let version = "";
+    try {
+      const manifest = JSON.parse(new TextDecoder().decode(files["manifest.json"])) as {
+        app?: { version?: string };
+      };
+      version = String(manifest.app?.version ?? "");
+    } catch {
+      return fail("The bundle has no readable manifest.json.");
+    }
+    if (store.taken(submission.app, version, submission.id))
+      return (
+        store.update(
+          submission.id,
+          {
+            state: "failed",
+            version,
+            error: `SF6024: ${submission.app} ${version} was already submitted: raise the version in the manifest.`,
+          },
+          now(),
+        ) ?? submission
+      );
+    const bucket = this.#blobs();
+    for (const [path, bytes] of Object.entries(files))
+      await bucket.put(systemKey(digest, path), bytes);
+    return (
+      store.update(
+        submission.id,
+        {
+          state: "in-review",
+          version,
+          digest,
+          paths: Object.keys(files),
+          about: aboutOf(files),
+        },
+        now(),
+      ) ?? submission
+    );
+  }
+
+  /** One submission of `account` (any, for a reviewer: `account` null), moved on. */
+  async submission(account: string | null, id: string): Promise<Submission | null> {
+    const found = this.#developers().get(id);
+    if (found === null || (account !== null && found.account !== account)) return null;
+    return this.#advance(found);
+  }
+
+  /** The account's submissions, newest first, each moved on. */
+  async submissionsOf(account: string): Promise<Submission[]> {
+    const list = this.#developers().ofAccount(account);
+    return Promise.all(list.map((s) => this.#advance(s)));
+  }
+
+  /** What reviewers see: the submissions waiting, oldest first, and the latest decisions. */
+  async reviewQueue(): Promise<{ waiting: Submission[]; decided: Submission[] }> {
+    const open = await Promise.all(
+      this.#developers()
+        .open()
+        .map((s) => this.#advance(s)),
+    );
+    return {
+      waiting: open.filter((s) => s.state === "in-review"),
+      decided: this.#developers().decided(),
+    };
+  }
+
+  /**
+   * A reviewer's decision on a submission in review: T-200 publishes it in the Marketplace,
+   * T-4xx asks for a new version, T-5xx refuses it. Any decision but T-200 needs its reason.
+   */
+  decideSubmission(
+    id: string,
+    code: string,
+    reason: string,
+    by: string,
+  ): { ok: true; submission: Submission } | { ok: false; message: string } {
+    const store = this.#developers();
+    const found = store.get(id);
+    if (found === null) return { ok: false, message: "There is no such submission." };
+    if (found.state !== "in-review")
+      return { ok: false, message: `This submission is ${found.state}, not in review.` };
+    if (!isDecisionCode(code)) return { ok: false, message: `${code} is not a decision code.` };
+    const why = reason.trim().slice(0, 2000);
+    if (code !== "T-200" && why === "")
+      return { ok: false, message: "Say why: the developer reads it." };
+    const decision = DECISIONS[code];
+    const at = new Date().toISOString();
+    if (decision.outcome === "published") {
+      if (found.version === null || found.digest === null || found.about === null)
+        return { ok: false, message: "This submission has no sealed version." };
+      store.publish({
+        app: found.app,
+        publisher: found.publisher,
+        version: found.version,
+        digest: found.digest,
+        paths: found.paths,
+        about: found.about,
+        submission: found.id,
+        published: at,
+      });
+    }
+    const submission = store.update(
+      id,
+      { state: decision.outcome, decision: { code, label: decision.label, reason: why, by, at } },
+      at,
+    );
+    return { ok: true, submission: submission ?? found };
+  }
+
+  /** The developer withdraws a submission not decided yet (T-900). */
+  withdrawSubmission(
+    account: string,
+    id: string,
+  ): { ok: true; submission: Submission } | { ok: false; message: string } {
+    const store = this.#developers();
+    const found = store.get(id);
+    if (found === null || found.account !== account)
+      return { ok: false, message: "There is no such submission." };
+    if (!["uploading", "building", "in-review"].includes(found.state))
+      return { ok: false, message: `This submission is ${found.state}: it cannot be withdrawn.` };
+    const at = new Date().toISOString();
+    const submission = store.update(
+      id,
+      {
+        state: "withdrawn",
+        decision: {
+          code: WITHDRAWN.code,
+          label: WITHDRAWN.label,
+          reason: "",
+          by: `@${found.publisher}`,
+          at,
+        },
+      },
+      at,
+    );
+    return { ok: true, submission: submission ?? found };
+  }
+
+  /** The Marketplace's apps of the developers: their published versions. */
+  listings(): {
+    app_id: string;
+    version: string;
+    publisher: string;
+    published: string;
+    about: About;
+  }[] {
+    return this.#developers()
+      .listings()
+      .map((l) => ({
+        app_id: l.app,
+        version: l.version,
+        publisher: l.publisher,
+        published: l.published,
+        about: l.about,
+      }));
+  }
+
+  /** Installs a published app of a developer in an Organization, as its admin asks. */
+  async installListing(
+    handle: string,
+    app: string,
+    by: string,
+  ): Promise<{ ok: true; version: string } | { ok: false; message: string }> {
+    const listing = this.#developers().listing(app);
+    if (listing === null) return { ok: false, message: `${app} is not in the Marketplace.` };
+    // The admin saw the app's permissions in the Marketplace before installing: their approval.
+    const result = await this.#org(handle).installStored(listing.digest, listing.paths, {
+      approval: by,
+    });
+    return result.ok
+      ? { ok: true, version: listing.version }
       : { ok: false, message: `${result.code}: ${result.message}` };
   }
 

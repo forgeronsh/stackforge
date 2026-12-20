@@ -1929,7 +1929,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           clearRequests: (app) => {
             this.ctx.storage.sql.exec("DELETE FROM sf_app_request WHERE app = ?", app);
           },
-          install: (app) => this.installMarketplaceApp(app),
+          install: (app, by) => this.installMarketplaceApp(app, by),
           now: () => new Date().toISOString(),
         }),
       },
@@ -1951,6 +1951,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   /** Installs one of them, as the control plane sealed it. The platform worker overrides it. */
   protected async installMarketplaceApp(
     _app: string,
+    _by: string,
   ): Promise<{ ok: true; version: string } | { ok: false; message: string }> {
     return { ok: false, message: "This server has no Marketplace." };
   }

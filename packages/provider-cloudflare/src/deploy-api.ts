@@ -94,20 +94,23 @@ async function verifyEd25519(rawKey: Uint8Array, message: Uint8Array, signature:
 /** The domain of the console's address (`console.<domain>`), the apps' too. */
 const domainOf = (url: URL) => url.hostname.slice(url.hostname.indexOf(".") + 1);
 
-export async function deployApi(
+/**
+ * Reads a call of the CLI and checks the device's signature over it: the body and who signed
+ * it, or the refusal to send back.
+ */
+export async function signedCall(
   request: Request,
   url: URL,
   accounts: DurableObjectStub<AccountsObject>,
-  control: DurableObjectStub<ControlObject>,
-  door: DeployDoor,
-): Promise<Response> {
+): Promise<
+  Response | { raw: Uint8Array<ArrayBuffer>; signed: { account: string; handle: string } }
+> {
   const raw = new Uint8Array(await request.arrayBuffer());
   const isBlob = url.pathname.startsWith("/v1/blobs/");
   if (raw.length > (isBlob ? BLOB_BYTES : JSON_BYTES))
     return apiError(413, "SF7011", "The body is larger than Forgeron Cloud takes.");
-  const device = request.headers.get(DEVICE) ?? "";
   const signed = await accounts.authorizeCall({
-    device,
+    device: request.headers.get(DEVICE) ?? "",
     at: request.headers.get(AT) ?? "",
     signature: request.headers.get(SIGNATURE) ?? "",
     method: request.method,
@@ -116,6 +119,20 @@ export async function deployApi(
   });
   if (!signed.ok)
     return apiError(401, "SF0015", `This device is not signed in (${signed.reason}).`);
+  return { raw, signed: { account: signed.account, handle: signed.handle } };
+}
+
+export async function deployApi(
+  request: Request,
+  url: URL,
+  accounts: DurableObjectStub<AccountsObject>,
+  control: DurableObjectStub<ControlObject>,
+  door: DeployDoor,
+): Promise<Response> {
+  const call = await signedCall(request, url, accounts);
+  if (call instanceof Response) return call;
+  const { raw, signed } = call;
+  const device = request.headers.get(DEVICE) ?? "";
   const identity = `@${signed.handle}`;
   const body = (): unknown => {
     try {

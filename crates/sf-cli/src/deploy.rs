@@ -25,13 +25,13 @@ use crate::project::Project;
 /// Folders never sent, whatever is in them: dependencies are installed from the lockfile.
 const SKIPPED_DIRS: &[&str] = &["node_modules"];
 /// The lockfiles a deploy installs from, the first found.
-const LOCKFILES: &[&str] = &["bun.lock", "bun.lockb"];
+pub(crate) const LOCKFILES: &[&str] = &["bun.lock", "bun.lockb"];
 /// At most this many files, and this many bytes in all (C7, SF7011).
-const MAX_FILES: usize = 20_000;
-const MAX_BYTES: u64 = 200 * 1024 * 1024;
+pub(crate) const MAX_FILES: usize = 20_000;
+pub(crate) const MAX_BYTES: u64 = 200 * 1024 * 1024;
 /// How long a deploy may take before the CLI stops following it (it goes on in the cloud).
 const FOLLOW_FOR: Duration = Duration::from_secs(30 * 60);
-const POLL: Duration = Duration::from_millis(400);
+pub(crate) const POLL: Duration = Duration::from_millis(400);
 /// The DSSE payload type of a release statement (C1).
 const IN_TOTO: &str = "application/vnd.in-toto+json";
 const SIGSTORE_BUNDLE: &str = "application/vnd.dev.sigstore.bundle.v0.3+json";
@@ -110,7 +110,7 @@ pub fn source_files(root: &Path) -> Result<(Vec<SourceFile>, Vec<String>), Failu
 }
 
 /// What Forgeron Cloud answered: the JSON, or an `ApiError` turned into a finding.
-fn answer(status: u16, body: &[u8]) -> Result<Value, Failure> {
+pub(crate) fn answer(status: u16, body: &[u8]) -> Result<Value, Failure> {
     let value: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     if (200..300).contains(&status) {
         return Ok(value);
@@ -131,13 +131,13 @@ fn answer(status: u16, body: &[u8]) -> Result<Value, Failure> {
 }
 
 /// The deploy API, in the name of this computer.
-struct Cloud {
+pub(crate) struct Cloud {
     settings: Settings,
     client: Client,
 }
 
 impl Cloud {
-    fn new() -> Result<Self, Failure> {
+    pub(crate) fn new() -> Result<Self, Failure> {
         let (settings, client) = settings()?;
         Ok(Self { settings, client })
     }
@@ -164,19 +164,19 @@ impl Cloud {
         .map_err(failure)
     }
 
-    fn get(&self, path: &str) -> Result<Value, Failure> {
+    pub(crate) fn get(&self, path: &str) -> Result<Value, Failure> {
         let (status, body) = self.raw("GET", path, &[], "application/json")?;
         answer(status, &body)
     }
 
-    fn post(&self, path: &str, body: &Value) -> Result<(u16, Value), Failure> {
+    pub(crate) fn post(&self, path: &str, body: &Value) -> Result<(u16, Value), Failure> {
         let raw = body.to_string();
         let (status, bytes) = self.raw("POST", path, raw.as_bytes(), "application/json")?;
         let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         Ok((status, value))
     }
 
-    fn post_ok(&self, path: &str, body: &Value) -> Result<Value, Failure> {
+    pub(crate) fn post_ok(&self, path: &str, body: &Value) -> Result<Value, Failure> {
         let (status, value) = self.post(path, body)?;
         answer(status, value.to_string().as_bytes())
     }
@@ -218,7 +218,7 @@ impl Cloud {
     }
 }
 
-fn human_bytes(bytes: u64) -> String {
+pub(crate) fn human_bytes(bytes: u64) -> String {
     #[expect(clippy::cast_precision_loss, reason = "a size for a person to read")]
     let b = bytes as f64;
     if b >= 1024.0 * 1024.0 {
@@ -399,7 +399,11 @@ fn deploy_failure(deploy: &Value, logs: &[String]) -> Failure {
     Failure::new(finding)
 }
 
-fn uploads(cloud: &Cloud, files: &[SourceFile], missing: &[String]) -> Result<u64, Failure> {
+pub(crate) fn uploads(
+    cloud: &Cloud,
+    files: &[SourceFile],
+    missing: &[String],
+) -> Result<u64, Failure> {
     let mut sent = 0_u64;
     let mut done: Vec<&str> = Vec::new();
     for file in files {
@@ -420,7 +424,7 @@ fn uploads(cloud: &Cloud, files: &[SourceFile], missing: &[String]) -> Result<u6
     Ok(sent)
 }
 
-fn strings(value: Option<&Value>) -> Vec<String> {
+pub(crate) fn strings(value: Option<&Value>) -> Vec<String> {
     value
         .and_then(Value::as_array)
         .map(|a| {
