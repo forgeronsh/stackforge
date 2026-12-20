@@ -175,7 +175,23 @@ export interface Listing {
   published: string;
 }
 
+/** A developer's request to become a Partner: a richer profile, checked by Forgeron. */
+export interface PartnerRequest {
+  account: string;
+  handle: string;
+  name: string;
+  state: "asking" | "partner" | "declined";
+  note: string;
+  reason: string;
+  created: string;
+  decided: string | null;
+  by: string | null;
+}
+
 const DEVELOPER_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS partner_request (account TEXT PRIMARY KEY, state TEXT NOT NULL,
+    note TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, decided TEXT,
+    decided_by TEXT)`,
   `CREATE TABLE IF NOT EXISTS developer (account TEXT PRIMARY KEY, handle TEXT NOT NULL,
     name TEXT NOT NULL, joined TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS submission (id TEXT PRIMARY KEY, account TEXT NOT NULL,
@@ -499,6 +515,56 @@ export class DeveloperStore {
       share,
       now,
       app,
+    );
+  }
+
+  /** The account's request to become a Partner, `null` before it asks. */
+  partner(account: string): PartnerRequest | null {
+    return this.partnerRequests().find((p) => p.account === account) ?? null;
+  }
+
+  /** Every request, those waiting first. */
+  partnerRequests(): PartnerRequest[] {
+    return this.#sql
+      .exec(
+        `SELECT p.*, d.handle, d.name FROM partner_request p JOIN developer d ON d.account = p.account
+         ORDER BY (p.state = 'asking') DESC, p.created`,
+      )
+      .toArray()
+      .map((r) => ({
+        account: String(r.account),
+        handle: String(r.handle),
+        name: String(r.name),
+        state: String(r.state) as PartnerRequest["state"],
+        note: String(r.note),
+        reason: String(r.reason),
+        created: String(r.created),
+        decided: text(r.decided ?? null),
+        by: text(r.decided_by ?? null),
+      }));
+  }
+
+  /** The developer asks (again, after a refusal); a Partner stays one. */
+  askPartner(account: string, note: string, now: string): void {
+    this.#sql.exec(
+      `INSERT INTO partner_request (account, state, note, created) VALUES (?, 'asking', ?, ?)
+       ON CONFLICT (account) DO UPDATE SET state = 'asking', note = excluded.note,
+         reason = '', created = excluded.created, decided = NULL, decided_by = NULL
+       WHERE partner_request.state != 'partner'`,
+      account,
+      note,
+      now,
+    );
+  }
+
+  decidePartner(account: string, partner: boolean, reason: string, by: string, now: string): void {
+    this.#sql.exec(
+      "UPDATE partner_request SET state = ?, reason = ?, decided = ?, decided_by = ? WHERE account = ?",
+      partner ? "partner" : "declined",
+      reason,
+      now,
+      by,
+      account,
     );
   }
 

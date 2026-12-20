@@ -436,5 +436,29 @@ describe("the Developer Program", () => {
     // Leaving the Marketplace takes the app out of it; the profile keeps it.
     await lea.call("POST", "/v1/apps/lea.notes/visibility", { visibility: "private" });
     expect(await control("listings")).toEqual([]);
+
+    const leaAccount = (
+      (await lea.call("GET", "/v1/developer")).body as unknown as { developer: { account: string } }
+    ).developer.account;
+    await lea.call("POST", "/v1/apps/lea.notes/visibility", { visibility: "public" });
+    // Partner: asked from the profile, decided by Forgeron, shown on the public pages.
+    expect((await lea.call("POST", "/v1/partner", { note: " " })).body).toMatchObject({
+      error: { code: "SF6031" },
+    });
+    expect((await lea.call("POST", "/v1/partner", { note: "Moreau SAS, 12 people." })).status).toBe(
+      201,
+    );
+    expect((await lea.call("GET", "/v1/developer")).body).toMatchObject({
+      partner: { state: "asking" },
+    });
+    expect(await control("decidePartner", leaAccount, false, "", "@forgeron")).toMatchObject({
+      ok: false,
+    });
+    expect(await control("decidePartner", leaAccount, true, "", "@forgeron")).toEqual({ ok: true });
+    expect(await (await at(`${ACCOUNT}/@lea`)).text()).toContain("Partner");
+    expect(await (await at(`${ACCOUNT}/m/lea.notes`)).text()).toContain("Partner");
+    expect((await lea.call("POST", "/v1/partner", { note: "again" })).body).toMatchObject({
+      error: { code: "SF6030" },
+    });
   }, 90_000);
 });

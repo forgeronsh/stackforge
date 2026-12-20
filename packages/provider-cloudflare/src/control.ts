@@ -32,6 +32,7 @@ import {
   type Developer,
   type DeveloperSeal,
   type Listing,
+  type PartnerRequest,
   type ProfileApp,
   type Release,
   type SourceFile,
@@ -999,6 +1000,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
   /** What anyone may see of a developer: their public and Marketplace apps. */
   publicProfile(handle: string): {
     developer: Developer;
+    partner: boolean;
     apps: { app: string; version: string; visibility: Visibility; about: About }[];
   } | null {
     const store = this.#developers();
@@ -1017,7 +1019,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
           ? []
           : [{ app: a.app, version: a.latest, visibility: a.visibility, about: release.about }];
       });
-    return { developer, apps };
+    return { developer, partner: store.partner(developer.account)?.state === "partner", apps };
   }
 
   /**
@@ -1036,6 +1038,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
     name: string;
     about: About;
     shared: boolean;
+    partner: boolean;
   } | null {
     const store = this.#developers();
     const entry = store.profileApp(app);
@@ -1057,7 +1060,61 @@ export class ControlObject extends DurableObject<ControlBindings> {
       name: developer?.name ?? entry.publisher,
       about: release.about,
       shared: entry.visibility === "shared",
+      partner: store.partner(entry.account)?.state === "partner",
     };
+  }
+
+  /** The developer asks to become a Partner: Forgeron checks who is in the organization. */
+  requestPartner(
+    account: string,
+    note: string,
+  ): { ok: true; request: PartnerRequest } | { ok: false; code: string; message: string } {
+    const store = this.#developers();
+    if (store.developer(account) === null)
+      return { ok: false, code: "SF6021", message: "Join the Developer Program first." };
+    const current = store.partner(account);
+    if (current?.state === "partner")
+      return { ok: false, code: "SF6030", message: "You are a Partner already." };
+    if (note.trim() === "")
+      return {
+        ok: false,
+        code: "SF6031",
+        message: "Say who is in the organization behind these apps: the reviewer reads it.",
+      };
+    store.askPartner(account, note.trim().slice(0, 2000), new Date().toISOString());
+    return { ok: true, request: store.partner(account) as PartnerRequest };
+  }
+
+  /** The account's request, `null` before it asks. */
+  partnerOf(account: string): PartnerRequest | null {
+    return this.#developers().partner(account);
+  }
+
+  /** What reviewers read: the requests, those waiting first. */
+  partnerQueue(): PartnerRequest[] {
+    return this.#developers().partnerRequests();
+  }
+
+  /** A reviewer's answer to a request: a Partner badge, or the reason it is not given. */
+  decidePartner(
+    account: string,
+    partner: boolean,
+    reason: string,
+    by: string,
+  ): { ok: true } | { ok: false; message: string } {
+    const store = this.#developers();
+    if (store.partner(account)?.state !== "asking")
+      return { ok: false, message: "This developer has no request waiting." };
+    if (!partner && reason.trim() === "")
+      return { ok: false, message: "Say why: the developer reads it." };
+    store.decidePartner(
+      account,
+      partner,
+      reason.trim().slice(0, 2000),
+      by,
+      new Date().toISOString(),
+    );
+    return { ok: true };
   }
 
   /** Whether the account owns the Organization whose owner reviews the Marketplace. */
