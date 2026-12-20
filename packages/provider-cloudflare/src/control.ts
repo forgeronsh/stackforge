@@ -6,6 +6,7 @@
  *
  * One object for the whole platform in phase 2; the list moves to a database when it grows.
  */
+import { euStub } from "./jurisdiction.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { TrustEnvelope, TrustRoot } from "@stackforge/contracts/trust";
 
@@ -484,7 +485,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
   }
 
   #org(handle: string): DurableObjectStub<OrgHostObject> {
-    return this.env.SF_ORG_HOST.get(this.env.SF_ORG_HOST.idFromName(handle));
+    return euStub(this.env.SF_ORG_HOST, handle);
   }
 
   #find(handle: string): Organization | null {

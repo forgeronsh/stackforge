@@ -12,10 +12,10 @@ import { hubAnswer, isHubPath } from "./hub.ts";
 import { isMcpPath, mcpService } from "./mcp.ts";
 import { dispatch } from "./dispatch.ts";
 import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
-import { APP_COOKIE, cookie, json, redirect, safeReturn, sameOrigin } from "./http.ts";
+import { appCookie, cookie, json, redirect, safeReturn, sameOrigin } from "./http.ts";
 import { accountService, type AccountDoor } from "./account.ts";
 import type { ControlObject } from "./control.ts";
-import type { InstalledApp } from "./org.ts";
+import type { InstalledApp, Resolution } from "./org.ts";
 import { signIn, type SignInDoor } from "./sign-in.ts";
 
 export { APP_COOKIE, ORG_COOKIE, type PlatformMail } from "./http.ts";
@@ -43,6 +43,26 @@ function withoutPlatformCookies(request: Request): Headers {
   return headers;
 }
 
+/**
+ * How long an Organization the control plane listed is taken as listed without asking again. The
+ * control plane is one object for every Organization, so asking it on each request is a hop for
+ * nothing; a deleted Organization goes on answering for this long, in each isolate.
+ */
+const LISTED_FOR_MS = 15_000;
+const listed = new Map<string, number>();
+
+async function organizationListed(door: Door, org: string): Promise<boolean> {
+  const now = Date.now();
+  const until = listed.get(org);
+  if (until !== undefined && until > now) return true;
+  const exists = await door.control!().exists(org);
+  if (exists) {
+    if (listed.size > 1000) listed.clear();
+    listed.set(org, now + LISTED_FOR_MS);
+  } else listed.delete(org);
+  return exists;
+}
+
 export async function frontDoor(request: Request, door: Door): Promise<Response> {
   const url = new URL(request.url);
   const hostname = url.hostname.toLowerCase();
@@ -61,7 +81,7 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
     });
   }
   // An Organization answers only while the control plane lists it: deleted, it is gone.
-  if (door.control && !(await door.control().exists(address.org)))
+  if (door.control && !(await organizationListed(door, address.org)))
     return json(404, "NOT_FOUND", "No such Organization.");
   const org = door.orgHost(address.org);
 
@@ -85,10 +105,10 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
     // Apps cleared for the Organization's own address answer there, around the sign-in's own
     // paths: the hub at the root, Administration under /admin.
     if (!signInPath(url)) {
+      const routed = await org.routePath(url.pathname, request.headers.get("cookie"));
       // The Organization's default app: its address opens it, through the sign-in handshake.
       if (url.pathname === "/" && (request.method === "GET" || request.method === "HEAD")) {
-        const chosen = await org.defaultApp();
-        const root = await org.appForPath("/");
+        const { chosen, root } = routed;
         if (chosen !== null && chosen !== root?.installed.slug) {
           const to = new URL(`${orgOrigin(address.org, door.domain)}/`);
           to.searchParams.set("app", chosen);
@@ -96,12 +116,21 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
           return redirect(to.toString(), { "cache-control": "no-store" });
         }
       }
-      const found = await org.appForPath(url.pathname);
-      if (found !== null) return app(request, url, door, address.org, found.installed, found.base);
+      if (routed.found !== null)
+        return app(
+          request,
+          url,
+          door,
+          address.org,
+          routed.found.installed,
+          routed.found.base,
+          routed.resolved,
+        );
     }
     return signIn(request, url, door, address.org);
   }
-  const installed = await org.appAt(address.app);
+  const routed = await org.routeApp(address.app, request.headers.get("cookie"));
+  const installed = routed.installed;
   if (!installed) return json(404, "NOT_FOUND", "No such app in this Organization.");
   // An app that opens at the Organization's address has that address alone: the same pages there.
   const moved = installed.paths.includes("/") ? "" : installed.paths[0];
@@ -109,11 +138,8 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
     return redirect(`${orgOrigin(address.org, door.domain)}${moved}${url.pathname}${url.search}`, {
       "cache-control": "no-store",
     });
-  return app(request, url, door, address.org, installed);
+  return app(request, url, door, address.org, installed, "", routed.resolved);
 }
-
-/** The app session's cookie: one name per app on the Organization's address. */
-const appCookie = (base: string) => (base === "" ? APP_COOKIE : `${APP_COOKIE}_${base.slice(1)}`);
 
 /** What a request carries, to send it on at another URL. */
 const requestInit = (request: Request): RequestInit => ({
@@ -151,6 +177,7 @@ async function app(
   orgName: string,
   installed: InstalledApp,
   base = "",
+  known?: Resolution | null,
 ): Promise<Response> {
   const org = door.orgHost(orgName);
   if (base !== "" && full.pathname === base)
@@ -186,7 +213,13 @@ async function app(
   }
 
   const token = cookie(request, sessionCookie);
-  const resolved = token === undefined ? null : await org.resolve(token, installed.app);
+  // The Org Host already read the session in the routing call; it is asked again only otherwise.
+  const resolved =
+    known !== undefined
+      ? known
+      : token === undefined
+        ? null
+        : await org.resolve(token, installed.app);
   if (!resolved?.ok) {
     const there = new URL(`${orgOrigin(orgName, door.domain)}/`);
     there.searchParams.set("app", installed.slug);
@@ -226,7 +259,7 @@ async function app(
     host: door.appHost(hostName),
     hostName,
     capability: door.capability,
-    code: await door.code(orgName, installed.app, installed.digest),
+    code: door.code(orgName, installed.app, installed.digest),
     person: resolved.person,
   });
 }

@@ -5,6 +5,7 @@
  * seal, then hands the sealed bundle to the Org Host, which checks it, migrates and switches. It
  * keeps the deploy's steps and events, for `stackforge deploy` to draw.
  */
+import { euStub } from "./jurisdiction.ts";
 import { DurableObject } from "cloudflare:workers";
 import {
   BUNDLE_SIGNATURE,
@@ -157,7 +158,7 @@ export class DeployObject extends DurableObject<DeployBindings> {
   protected orgHost(org: string): DeployOrgHost {
     const ns = this.env.SF_ORG_HOST;
     if (ns === undefined) throw new Error("No Org Host is bound (SF_ORG_HOST).");
-    return ns.get(ns.idFromName(org)) as unknown as DeployOrgHost;
+    return euStub(ns, org) as unknown as DeployOrgHost;
   }
 
   /**
