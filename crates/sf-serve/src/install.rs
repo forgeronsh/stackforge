@@ -74,6 +74,7 @@ pub(crate) struct LiveApp {
     integrity: IntegrityWatch,
     org: Option<Arc<Org>>,
     admin: Option<Arc<dyn sf_host::Admin>>,
+    bridges: Arc<crate::bridges::ServerBridges>,
     sink: Sink,
     stopped: Arc<dyn Fn(ServeEvent) + Send + Sync>,
     slot: RwLock<Option<Arc<Slot>>>,
@@ -193,6 +194,10 @@ impl LiveApp {
                 admin: self.admin.clone(),
                 realtime: None,
                 file_origin: self.org.as_ref().map(|org| org.origin(&self.name)),
+                bridges: Some((
+                    bundle.consumes.clone(),
+                    Arc::clone(&self.bridges) as Arc<dyn sf_host::Bridges>,
+                )),
             },
         )
         .map_err(|e| e.to_string())?;
@@ -328,6 +333,7 @@ pub(crate) struct Boot<'a> {
     pub org: Option<&'a Arc<Org>>,
     /// The server side of the Administration ops, with the members.
     pub admin: Option<&'a Arc<OrgAdmin>>,
+    pub bridges: &'a Arc<crate::bridges::ServerBridges>,
 }
 
 /// Opens the app's installer and starts its live version, if any; the app's front door either
@@ -380,6 +386,7 @@ pub(crate) fn boot(b: &Boot<'_>) -> Result<(Arc<LiveApp>, Arc<Front>), DevError>
         integrity: b.integrity.clone(),
         org: b.org.cloned(),
         admin: b.admin.map(|a| a.for_app(&b.spec.name)),
+        bridges: Arc::clone(b.bridges),
         sink: Arc::clone(&sink),
         stopped: Arc::clone(b.sink),
         slot: RwLock::new(None),

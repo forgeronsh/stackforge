@@ -260,6 +260,8 @@ pub enum ResourceKind {
     Secret,
     /// A run of a cron, a timer or a queue consumer: what durable steps belong to.
     Job,
+    /// An operation of another app the manifest consumes (`bridges.consumes`, Bridges v1).
+    Bridge,
     /// A realtime channel the pages of the app join (M03).
     Realtime,
 }
@@ -275,6 +277,7 @@ impl ResourceKind {
             Self::Schedule => "schedule",
             Self::Secret => "secret",
             Self::Job => "job",
+            Self::Bridge => "bridge",
             Self::Realtime => "realtime",
         }
     }
@@ -289,6 +292,7 @@ impl ResourceKind {
             "schedule" => Self::Schedule,
             "secret" => Self::Secret,
             "job" => Self::Job,
+            "bridge" => Self::Bridge,
             "realtime" => Self::Realtime,
             _ => return None,
         })
@@ -320,6 +324,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("step.put", Some(ResourceKind::Job)),
     ("realtime.publish", Some(ResourceKind::Realtime)),
     ("email.send", None),
+    ("bridge.call", Some(ResourceKind::Bridge)),
     ("people.get", None),
     ("people.search", None),
     ("teams.list", None),

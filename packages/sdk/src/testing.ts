@@ -12,9 +12,10 @@ import type { AppOptions } from "./app.ts";
 import type { Person } from "./context.ts";
 import type { TableDefinition } from "./data.ts";
 import type { JobDefinition, ScheduleDefinition, ScreenDefinition } from "./declarations.ts";
-import type { Branded } from "./definition.ts";
+import { definitionOf, type Branded } from "./definition.ts";
+import { isStackforgeError } from "./errors.ts";
 import type { OperationDefinition } from "./operations.ts";
-import { shapeOf, unwrap } from "./runtime/codec.ts";
+import { shapeOf, toJson, unwrap } from "./runtime/codec.ts";
 import { Writes, tableRepo } from "./runtime/database.ts";
 import {
   Engine,
@@ -24,7 +25,8 @@ import {
   type LogEntry,
   type TrustRecord,
 } from "./runtime/engine.ts";
-import { AppAccess, subjectsOf, type Grants } from "@stackforge/host-core";
+import { AppAccess, Failure, subjectsOf, type Grants } from "@stackforge/host-core";
+import { hostError } from "@stackforge/contracts/host-api";
 import { HostSession, MAIN, type HostTransport } from "./runtime/host.ts";
 import { tableSql } from "./runtime/migrations.ts";
 import { Registry, type Source } from "./runtime/registry.ts";
@@ -59,6 +61,15 @@ export interface TestAppOptions {
    * the Administration ops are unavailable, as on a server without members.
    */
   org?: { admin(op: string, args: unknown, by: string): unknown };
+  /**
+   * The other apps this app's bridges reach (Bridges v1): by app id, then operation, what the
+   * provider answers for a person. Throw a StackforgeError to refuse as the provider would.
+   * An app not listed is not installed: its calls are UNAVAILABLE.
+   */
+  providers?: Record<
+    string,
+    Record<string, (input: any, person: string) => unknown | Promise<unknown>>
+  >;
 }
 
 export interface TestDirectoryPerson {
@@ -231,6 +242,44 @@ export function testApp(options: TestAppOptions): TestApp {
         name: id,
       }),
       ...(options.org === undefined ? {} : { admin: options.org.admin }),
+      bridges: Object.fromEntries(
+        [...registry.consumes.values()].map((c) => {
+          const o = definitionOf(c)!.options;
+          return [
+            definitionOf(c)!.name,
+            {
+              app: String(o["app"]),
+              operation: String(o["operation"]),
+              major: Number(o["major"]),
+              hash: "sha256:test",
+            },
+          ];
+        }),
+      ),
+      bridge: async (call) => {
+        const provider = options.providers?.[call.consumed.app];
+        if (provider === undefined)
+          throw new Failure(
+            hostError(
+              "unavailable",
+              `The app ${call.consumed.app} is not installed in this Organization.`,
+            ),
+          );
+        const run = provider[call.consumed.operation];
+        if (run === undefined)
+          throw new Failure(
+            hostError(
+              "precondition_failed",
+              `The installed version of ${call.consumed.app} publishes no operation ${call.consumed.operation}.`,
+            ),
+          );
+        try {
+          return { output: toJson(await run(call.input, call.person)) ?? null };
+        } catch (error) {
+          if (!isStackforgeError(error)) throw error;
+          return { error: { code: error.code, message: error.message } };
+        }
+      },
     },
   );
   // Mail goes through the host: the testApp outbox reads what the host kept.

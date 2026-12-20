@@ -26,5 +26,9 @@ export default app({
       level: "sensitive",
       why: "Empty the trash every night: notes trashed for 30 days are deleted.",
     },
+    "bridges.consume": {
+      level: "sensitive",
+      why: "Turn a note into an issue of Tasks, with the rights the member has in Tasks.",
+    },
   },
 });

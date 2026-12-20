@@ -99,6 +99,8 @@ export interface Version {
   worker?: string;
   /** Pages and public files: path under `assets/` to its text. */
   assets?: Record<string, string>;
+  /** The manifest's `bridges` (provides and consumes). */
+  bridges?: unknown;
 }
 
 /** A bundle sealed by the organization and the build, its files in base64 by path. */
@@ -113,6 +115,7 @@ export async function sealedBundle(
         app: { id: v.app, version: v.version },
         resources: { database: {} },
         permissions: v.permissions ?? {},
+        ...(v.bridges === undefined ? {} : { bridges: v.bridges }),
       }),
     ),
   );

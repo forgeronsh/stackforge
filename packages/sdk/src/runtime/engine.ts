@@ -20,8 +20,8 @@ import {
   type MessageDefinition,
   type ScheduleDefinition,
 } from "../declarations.ts";
-import { definitionOf } from "../definition.ts";
-import { StackforgeError, isStackforgeError } from "../errors.ts";
+import { definitionOf, type Branded } from "../definition.ts";
+import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from "../errors.ts";
 import type { OperationDefinition } from "../operations.ts";
 import { decode, toJson } from "./codec.ts";
 import { Writes, kyselyFor, tableRepo } from "./database.ts";
@@ -344,6 +344,48 @@ export class Engine {
     );
   }
 
+  /**
+   * One call of an operation of another app (Bridges v1): the input checked against this app's
+   * copy of the contract, the call through the host, the output checked on the way back. The
+   * provider runs at once, outside this action's batch: its writes are its own.
+   */
+  async #bridge(scope: Scope, consumed: Branded, input: unknown): Promise<unknown> {
+    const info = definitionOf(consumed);
+    if (info?.kind !== "consume")
+      throw new StackforgeError("INTERNAL", "bridges.call takes a consume() declaration.");
+    const schemas = info.schemas as { input?: z.ZodType; output?: z.ZodType };
+    const parsed = schemas.input?.safeParse(input);
+    if (parsed !== undefined && !parsed.success) {
+      throw new StackforgeError("INVALID_INPUT", `Invalid input for the bridge \`${info.name}\`.`, {
+        issues: parsed.error.issues.map((i) => ({
+          path: i.path.filter((p): p is string | number => typeof p !== "symbol"),
+          message: i.message,
+        })),
+      });
+    }
+    const reply = await scope.session.call<{
+      output?: unknown;
+      error?: { code: string; message: string };
+    }>("bridge.call", info.name, {
+      input: toJson(parsed === undefined ? input : parsed.data) ?? null,
+    });
+    if (reply.error !== undefined) {
+      const code = (reply.error.code in ERROR_CODES ? reply.error.code : "INTERNAL") as ErrorCode;
+      throw new StackforgeError(code, reply.error.message, {
+        data: { bridge: info.name, app: info.options["app"] },
+      });
+    }
+    const output = schemas.output?.safeParse(reply.output);
+    if (output !== undefined && !output.success) {
+      throw new StackforgeError(
+        "INTERNAL",
+        `The answer of the bridge \`${info.name}\` does not match this app's copy of the contract.`,
+        { data: { bridge: info.name } },
+      );
+    }
+    return output === undefined ? reply.output : output.data;
+  }
+
   #log(
     scope: Scope,
     level: LogEntry["level"],
@@ -518,6 +560,12 @@ export class Engine {
           audit: {
             search: (filter: Record<string, unknown> = {}) => call("admin.audit.search", filter),
           },
+        };
+      },
+      bridges: () => {
+        this.#require("bridges.consume", "bridge.call", scope.caller);
+        return {
+          call: (consumed: Branded, input: unknown) => this.#bridge(scope, consumed, input),
         };
       },
       timers: () => ({

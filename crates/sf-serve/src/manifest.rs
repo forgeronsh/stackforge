@@ -52,6 +52,10 @@ pub struct AppBundle {
     pub permissions: Vec<String>,
     /// The access levels and profiles the app declares (`access`).
     pub access: AppAccess,
+    /// The operations of other apps it calls (`bridges.consumes`, Bridges v1).
+    pub consumes: BTreeMap<String, sf_host::Consumed>,
+    /// The operations it publishes for other apps (`bridges.provides`).
+    pub provides: Value,
     /// The realtime channels (`resources.realtime`), as the front checks a join against them.
     pub realtime: BTreeMap<String, sf_front::realtime::Channel>,
 }
@@ -213,6 +217,11 @@ impl AppBundle {
         let name = text("/app/name").unwrap_or_else(|| id.clone());
         let summary = text("/app/summary");
         let icon = text("/app/icon").and_then(|icon| icon_file(dir, &icon));
+        let consumes = sf_host::Consumed::from_manifest(&manifest);
+        let provides = manifest
+            .pointer("/bridges/provides")
+            .cloned()
+            .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
         Ok(Self {
             id,
             version,
@@ -225,6 +234,8 @@ impl AppBundle {
             crons,
             permissions,
             access,
+            consumes,
+            provides,
             realtime,
         })
     }

@@ -103,6 +103,7 @@ interface Version {
   permissions?: Record<string, unknown>;
   /** Sealed by the organization alone, without the build. */
   noBuild?: boolean;
+  bridges?: unknown;
 }
 
 const NOTES: [string, string] = [
@@ -128,6 +129,7 @@ async function bundle(v: Version): Promise<Map<string, Uint8Array<ArrayBuffer>>>
         app: { id: APP, version: v.version },
         resources: { database: {} },
         permissions: v.permissions ?? { "db.notes": { level: "standard" } },
+        ...(v.bridges === undefined ? {} : { bridges: v.bridges }),
       }),
     ),
   );
@@ -214,6 +216,7 @@ class FakeRuntime implements InstallRuntime {
   rows = ["a note"];
   serving: string | null = null;
   restores = 0;
+  consumers?: InstallRuntime["consumers"];
   async restorePoint() {
     return { ran: [...this.ran], rows: [...this.rows] };
   }
@@ -422,5 +425,51 @@ describe("the installer of the Organization Host", () => {
       );
     expect(installer.state.kept.length).toBe(9);
     expect(installer.state.kept[0]?.version).toBe("1.10.0");
+  });
+});
+
+describe("bridges between installed apps", () => {
+  const hash = (c: string) => `sha256:${c.repeat(64)}`;
+  const provides = (h: string, extra: Record<string, unknown> = {}) => ({
+    provides: { "file-issue": { action: "issues.file", version: "1.0.0", hash: h }, ...extra },
+    consumes: {},
+  });
+  const tasksConsumer = {
+    app: "moreau.tasks-board",
+    consumes: {
+      "file-issue": { app: APP, operation: "file-issue", major: 1, hash: hash("a") },
+    },
+  };
+
+  it("refuses a version that breaks an installed consumer, and takes one that keeps it", async () => {
+    const { runtime, installer } = setup();
+    runtime.consumers = () => [tasksConsumer];
+    await installer.receive(
+      await bundle({ version: "1.0.0", migrations: [NOTES], bridges: provides(hash("a")) }),
+      {},
+      policy(),
+      NOW,
+    );
+    const changed = await bundle({
+      version: "1.1.0",
+      migrations: [NOTES],
+      bridges: provides(hash("b")),
+    });
+    const refused = await installer.receive(changed, {}, policy(), NOW).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(InstallError);
+    expect(refused).toMatchObject({
+      code: "SF7009",
+      details: [expect.stringMatching(/^moreau\.tasks-board \(file-issue\): .*SF2008/)],
+    });
+    expect(runtime.serving).toBe("1.0.0");
+    const added = await bundle({
+      version: "1.2.0",
+      migrations: [NOTES],
+      bridges: provides(hash("a"), {
+        "close-issue": { action: "issues.close", version: "1.0.0", hash: hash("c") },
+      }),
+    });
+    await installer.receive(added, { approval: "p_ada" }, policy(), NOW);
+    expect(runtime.serving).toBe("1.2.0");
   });
 });

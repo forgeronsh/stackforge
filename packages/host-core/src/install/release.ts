@@ -158,7 +158,8 @@ function realtimeOf(value: unknown): Record<string, RealtimeChannelRule> {
 
 /**
  * The access a new version asks for beyond the live one: each new or widened permission whose
- * level is not `standard`, and the Bridges when they change (sf-install's `added_access`).
+ * level is not `standard`, and the bridges it consumes when they change: what it publishes for
+ * other apps asks for nothing (sf-install's `added_access`).
  */
 export function addedAccess(
   live: { permissions: Record<string, unknown>; bridges: unknown },
@@ -172,7 +173,12 @@ export function addedAccess(
     })
     .map(([id]) => id)
     .sort();
-  if (!same(live.bridges, next.bridges) && next.bridges !== null) added.push("bridges");
+  const consumes = (b: unknown) => objectOr(objectOr(b).consumes);
+  if (
+    !same(consumes(live.bridges), consumes(next.bridges)) &&
+    Object.keys(consumes(next.bridges)).length > 0
+  )
+    added.push("bridges");
   return added;
 }
 

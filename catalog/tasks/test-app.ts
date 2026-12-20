@@ -21,6 +21,7 @@ import { bulkUpdateIssues } from "./modules/issues/actions/bulk-update-issues.ac
 import { commentIssue } from "./modules/issues/actions/comment-issue.action.ts";
 import { createIssue } from "./modules/issues/actions/create-issue.action.ts";
 import { declineIssue } from "./modules/issues/actions/decline-issue.action.ts";
+import { fileIssue } from "./modules/issues/actions/file-issue.action.ts";
 import { editComment } from "./modules/issues/actions/edit-comment.action.ts";
 import { markDuplicate } from "./modules/issues/actions/mark-duplicate.action.ts";
 import { moveIssue } from "./modules/issues/actions/move-issue.action.ts";
@@ -132,6 +133,7 @@ const definitions = [
   createIssue,
   declineIssue,
   editComment,
+  fileIssue,
   markDuplicate,
   moveIssue,
   relateIssues,

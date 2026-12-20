@@ -452,6 +452,10 @@ impl Runtime {
                 admin: None,
                 realtime: Some(Arc::clone(&self.realtime)),
                 file_origin: Some(self.url.clone()),
+                bridges: Some((
+                    bundle.consumes.clone(),
+                    Arc::new(crate::bridges::NoProviders) as Arc<dyn sf_host::Bridges>,
+                )),
             },
         )?;
         if let Ok(mut current) = self.files_host.write() {

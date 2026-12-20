@@ -7,6 +7,7 @@ import {
   type Actor,
   type FileLimits,
   type HostDeps,
+  type HostSetup,
   type Mailbox,
 } from "@stackforge/host-core";
 import type { z } from "zod";
@@ -64,6 +65,9 @@ export class HostFake {
       admin?: (op: string, args: unknown, by: string) => unknown;
       /** The size and types of files the app declared, as the manifest's `resources.blob`. */
       files?: FileLimits;
+      /** The manifest's `bridges.consumes`, and who answers the calls (Bridges v1). */
+      bridges?: HostSetup["bridges"];
+      bridge?: HostDeps["bridge"];
       /** Signs the addresses of `blob.url`; absent, the fake hands out none. */
       fileUrl?: HostDeps["fileUrl"];
     } = {},
@@ -92,6 +96,7 @@ export class HostFake {
         grants: h.grants,
         integrity: h.integrity,
         ...(options.files === undefined ? {} : { files: options.files }),
+        ...(options.bridges === undefined ? {} : { bridges: options.bridges }),
       },
       {
         state: new HostState(memorySqlite(), { now: () => h.now, nextId }),
@@ -111,6 +116,7 @@ export class HostFake {
         sender: (appId, fromName) => ({ email: devSender(appId), name: fromName ?? appId }),
         mailStatus: "captured",
         ...(options.admin === undefined ? {} : { admin: options.admin }),
+        ...(options.bridge === undefined ? {} : { bridge: options.bridge }),
         realtime: (channel, key, event, data) => {
           this.published.push({ channel, key: key ?? null, event, data });
           return 0;

@@ -116,7 +116,7 @@ pub(crate) fn permissions(manifest: &Value) -> BTreeMap<String, Value> {
 
 /// The access a new version asks for beyond the live one: each new or widened permission whose
 /// level is not `standard` (as an extension update with no new warning installs alone), and the
-/// Bridges when they change.
+/// bridges it consumes when they change: what it publishes for other apps asks for nothing.
 pub(crate) fn added_access(
     live: &BTreeMap<String, Value>,
     live_bridges: &Value,
@@ -131,7 +131,12 @@ pub(crate) fn added_access(
         })
         .map(|(id, _)| id.clone())
         .collect();
-    if live_bridges != next_bridges && !next_bridges.is_null() {
+    if live_bridges.get("consumes") != next_bridges.get("consumes")
+        && next_bridges
+            .get("consumes")
+            .and_then(Value::as_object)
+            .is_some_and(|c| !c.is_empty())
+    {
         added.push("bridges".to_owned());
     }
     added
@@ -163,6 +168,21 @@ mod tests {
             ["email.send", "network.fetch"]
         );
         assert!(added_access(&next, &Value::Null, &next, &Value::Null).is_empty());
+    }
+
+    #[test]
+    fn only_new_consumed_bridges_need_an_admin() {
+        let none = perms(json!({}));
+        let provides =
+            json!({ "provides": { "file-issue": { "action": "issues.file" } }, "consumes": {} });
+        assert!(added_access(&none, &Value::Null, &none, &provides).is_empty());
+        let consumes =
+            json!({ "provides": {}, "consumes": { "file-issue": { "app": "forgeron.tasks" } } });
+        assert_eq!(
+            added_access(&none, &provides, &none, &consumes),
+            ["bridges"]
+        );
+        assert!(added_access(&none, &consumes, &none, &consumes).is_empty());
     }
 
     #[test]

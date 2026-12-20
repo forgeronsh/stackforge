@@ -26,6 +26,9 @@ import {
   Host,
   HostState,
   type Actor,
+  type Assurance,
+  type BridgeAnswer,
+  type BridgeCall,
   type CronJob,
   type DatabaseAccess,
   type HostDeps,
@@ -34,6 +37,7 @@ import {
   withLegacyFiles,
 } from "@stackforge/host-core";
 
+import type { ConsumedBridge } from "@stackforge/contracts/manifest";
 import { REALTIME_PATH, type RealtimeChannelRule } from "@stackforge/contracts/realtime";
 import { RealtimeHub } from "@stackforge/host-core";
 
@@ -75,6 +79,13 @@ interface DirectoryHost extends DurableObject {
   }>;
   /** An Administration op for a person, asked by the host of the app `caller`. */
   admin(op: string, args: unknown, by: string, caller: string): Promise<AdminReply>;
+  /** Where a bridge call of the app `from` goes (Bridges v1). */
+  bridgeTarget(
+    from: string,
+    consumed: ConsumedBridge,
+    person: string,
+    session: { session: string; assurance: Assurance } | null,
+  ): Promise<BridgeRoute>;
 }
 
 /** How long an App Host keeps the directory it read, in milliseconds. */
@@ -315,6 +326,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
     teams: Record<string, { name: string }>;
   } | null = null;
   #directoryAt = 0;
+  /**
+   * The session and assurance of each person's last ticket, as verified here: a bridge call
+   * hands them on to the provider's ticket (the call happens during that ticket's request).
+   */
+  #sessions = new Map<string, { session: string; assurance: Assurance }>();
 
   constructor(ctx: DurableObjectState, env: HostBindings) {
     super(ctx, env);
@@ -595,6 +611,44 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return null;
   }
 
+  /**
+   * Runs a request in another app of the Organization as a person, for a bridge call: through
+   * that app's own host and ticket, as the front door would. The platform worker's subclass does
+   * it (`bridgeDispatch`); without it, bridges are unavailable.
+   */
+  protected runIn(_target: BridgeTarget, _request: Request): Promise<Response> | null {
+    return null;
+  }
+
+  /**
+   * Runs a bridge call (Bridges v1): the Org Host says where it goes, then the provider's action
+   * runs as the person, through the provider's own host and ticket, as a request from the door.
+   */
+  async #bridge(org: string, call: BridgeCall): Promise<BridgeAnswer> {
+    const ns = this.env.SF_ORG_HOST;
+    if (ns === undefined) throw new Failure(hostError("unavailable", "No Organization here."));
+    const route = await euStub(ns, org).bridgeTarget(
+      call.from,
+      call.consumed,
+      call.person,
+      this.#sessions.get(call.person) ?? null,
+    );
+    if (!route.ok) throw new Failure(hostError(route.kind, route.message));
+    if ("refused" in route) return { error: route.refused };
+    const running = this.runIn(
+      route,
+      new Request(`https://bridge.internal/api/${route.action}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify(call.input ?? {}),
+      }),
+    );
+    if (running === null)
+      throw new Failure(hostError("unavailable", "Other apps cannot be reached from here."));
+    const response = await running;
+    return bridgeAnswer(response.status, await response.json().catch(() => null));
+  }
+
   /** The bundle this host serves, as its last configuration said; `null` before one. */
   protected codeDigest(): string | null {
     return this.#open() ? (this.#config?.digest ?? null) : null;
@@ -744,6 +798,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
     });
     if (!checked.ok) return undefined;
     const actor = checked.claims.actor;
+    if (actor.kind === "user")
+      this.#sessions.set(actor.person, { session: actor.session, assurance: actor.assurance });
     return actor.kind === "user"
       ? { kind: "user", id: actor.person }
       : { kind: "job", id: actor.name };
@@ -923,6 +979,12 @@ export class AppHostObject extends DurableObject<HostBindings> {
               if (!reply.ok) throw new Failure(hostError(reply.kind, reply.message));
               return reply.value;
             },
+            bridge: (call: BridgeCall) => {
+              const org = this.#orgOf(config);
+              if (org === null)
+                throw new Failure(hostError("unavailable", "No Organization here."));
+              return this.#bridge(org, call);
+            },
           }),
       // The app's message to the pages that joined the channel.
       realtime: (channel, key, event, data) => this.#hub().publish(channel, key, event, data),
@@ -970,4 +1032,40 @@ export class HostCapability extends WorkerEntrypoint<HostBindings, CapabilityPro
     }
     return euStub(ns, host).call(call);
   }
+}
+
+/** Where a bridge call goes: the provider's host (`<org>/<app>`), code and action, and the person. */
+export interface BridgeTarget {
+  host: string;
+  digest: string;
+  action: string;
+  person: {
+    kind: "user";
+    id: string;
+    session: string;
+    levels: string[];
+    assurance: Assurance;
+  };
+}
+
+/** Where a bridge call goes, or why it does not (the Org Host's `bridgeTarget`). */
+export type BridgeRoute =
+  | { ok: false; kind: "unavailable" | "precondition_failed"; message: string }
+  | { ok: true; refused: { code: string; message: string } }
+  | ({ ok: true } & BridgeTarget);
+
+/** What a provider's `/api/<action>` answered, as a bridge gives it back to the caller. */
+function bridgeAnswer(status: number, body: unknown): BridgeAnswer {
+  const reply = (typeof body === "object" && body !== null ? body : {}) as {
+    ok?: unknown;
+    result?: unknown;
+    error?: { code?: unknown; message?: unknown };
+  };
+  if (reply.ok === true) return { output: reply.result ?? null };
+  const code = typeof reply.error?.code === "string" ? reply.error.code : "INTERNAL";
+  const message =
+    typeof reply.error?.message === "string"
+      ? reply.error.message.slice(0, 1000)
+      : `The other app answered ${status}.`;
+  return { error: { code: code.slice(0, 64), message } };
 }

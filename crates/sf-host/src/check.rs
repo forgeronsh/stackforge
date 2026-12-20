@@ -222,6 +222,10 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             ))
         }
         "teams.list" => typed::<ops::HostOpsTeamsListArgs>(args),
+        "bridge.call" => {
+            typed::<ops::HostOpsBridgeCallArgs>(args)?;
+            ok(args.get("input").is_some())
+        }
         "admin.members.list" => typed::<ops::HostOpsAdminMembersListArgs>(args),
         "admin.members.invite" => typed::<ops::HostOpsAdminMembersInviteArgs>(args),
         "admin.members.set_disabled" => typed::<ops::HostOpsAdminMembersSetDisabledArgs>(args),

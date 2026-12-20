@@ -36,6 +36,7 @@ pub const SDK_FUNCTIONS: &[&str] = &[
     "page",
     "view",
     "bridge",
+    "consume",
     "service",
     "publicApi",
     "event",
