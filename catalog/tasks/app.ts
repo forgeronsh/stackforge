@@ -17,6 +17,12 @@ export default app({
       admin: { label: "Admin", levels: ["read", "write", "delete", "admin"] },
     },
   },
+  // Live pages: the issue lists read again when any issue changes, and an open issue shows who
+  // else looks at it and who is writing a comment.
+  realtime: {
+    issues: { access: "read", presence: false },
+    issue: { access: "read", presence: true, send: "read" },
+  },
   permissions: {
     "mcp.expose": {
       level: "sensitive",

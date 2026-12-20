@@ -56,6 +56,8 @@ pub struct AppBundle {
     pub consumes: BTreeMap<String, sf_host::Consumed>,
     /// The operations it publishes for other apps (`bridges.provides`).
     pub provides: Value,
+    /// The realtime channels (`resources.realtime`), as the front checks a join against them.
+    pub realtime: BTreeMap<String, sf_front::realtime::Channel>,
 }
 
 fn read_json(path: &Path) -> Result<Value, BundleError> {
@@ -181,6 +183,12 @@ impl AppBundle {
         for name in names(resources_of.and_then(|r| r.get("secrets"))) {
             resources.push(Resource::new(ResourceKind::Secret, name));
         }
+        let realtime = sf_front::realtime::Channel::from_manifest(
+            resources_of.and_then(|r| r.get("realtime")),
+        );
+        for name in realtime.keys() {
+            resources.push(Resource::new(ResourceKind::Realtime, name.clone()));
+        }
         let mut crons = Vec::new();
         if let Some(jobs) = manifest.get("jobs").and_then(Value::as_object) {
             for (name, job) in jobs {
@@ -228,6 +236,7 @@ impl AppBundle {
             access,
             consumes,
             provides,
+            realtime,
         })
     }
 

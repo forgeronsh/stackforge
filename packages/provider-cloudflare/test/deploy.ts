@@ -75,7 +75,10 @@ export const BUILD_KEY = Buffer.from([
  * the build key of the tests. Its account address is `console.forgeron.test`; a call to
  * `/v1/...` on the worker's own address reaches it too, as the CLI sends them.
  */
-export async function deployCloud(org: string): Promise<Workerd> {
+export async function deployCloud(
+  org: string,
+  more: Record<string, string> = {},
+): Promise<Workerd> {
   const ca = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, [
     "sign",
     "verify",
@@ -104,6 +107,7 @@ export async function deployCloud(org: string): Promise<Workerd> {
       SF_RELEASE_ID: "forgeron-release-test",
       SF_RELEASE_KEY: BUILD_KEY,
       SF_LOG_KEY: BUILD_KEY,
+      ...more,
     },
     loaders: ["LOADER"],
     entrypoints: { SF_SEAL: "SealService" },

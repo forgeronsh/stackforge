@@ -53,7 +53,8 @@
                           "queue",
                           "schedule",
                           "secret",
-                          "job"
+                          "job",
+                          "realtime"
                         ]
                       },
                       "name": {
@@ -1107,6 +1108,75 @@
           ],
           "additionalProperties": false
         },
+        "blob.url": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024
+                },
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "GET",
+                    "PUT"
+                  ]
+                },
+                "expires_seconds": {
+                  "default": 300,
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3600
+                },
+                "content_type": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                }
+              },
+              "required": [
+                "key",
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string"
+                },
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "GET",
+                    "PUT"
+                  ]
+                },
+                "expires_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                }
+              },
+              "required": [
+                "url",
+                "method",
+                "expires_at"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "blob.delete": {
           "type": "object",
           "properties": {
@@ -1585,6 +1655,51 @@
           ],
           "additionalProperties": false
         },
+        "realtime.publish": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                },
+                "event": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-zA-Z0-9_.-]{0,63}$"
+                },
+                "data": {
+                  "default": null,
+                  "$ref": "#/$defs/__schema4"
+                }
+              },
+              "required": [
+                "event"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "delivered": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "delivered"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "email.send": {
           "type": "object",
           "properties": {
@@ -2043,7 +2158,7 @@
               "type": "object",
               "properties": {
                 "input": {
-                  "$ref": "#/$defs/__schema4"
+                  "$ref": "#/$defs/__schema5"
                 }
               },
               "required": [
@@ -2055,7 +2170,7 @@
               "type": "object",
               "properties": {
                 "output": {
-                  "$ref": "#/$defs/__schema5"
+                  "$ref": "#/$defs/__schema6"
                 },
                 "error": {
                   "type": "object",
@@ -2148,7 +2263,7 @@
               "type": "object",
               "properties": {
                 "value": {
-                  "$ref": "#/$defs/__schema6"
+                  "$ref": "#/$defs/__schema7"
                 }
               },
               "required": [
@@ -2170,7 +2285,7 @@
               "type": "object",
               "properties": {
                 "value": {
-                  "$ref": "#/$defs/__schema7"
+                  "$ref": "#/$defs/__schema8"
                 }
               },
               "required": [
@@ -3114,7 +3229,7 @@
                 "history": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/__schema8"
+                    "$ref": "#/$defs/__schema9"
                   }
                 }
               },
@@ -3146,10 +3261,14 @@
               "properties": {
                 "only_trusted": {
                   "type": "boolean"
+                },
+                "official_builds_only": {
+                  "type": "boolean"
                 }
               },
               "required": [
-                "only_trusted"
+                "only_trusted",
+                "official_builds_only"
               ],
               "additionalProperties": false
             }
@@ -3168,6 +3287,9 @@
               "properties": {
                 "only_trusted": {
                   "type": "boolean"
+                },
+                "official_builds_only": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -3180,10 +3302,14 @@
               "properties": {
                 "only_trusted": {
                   "type": "boolean"
+                },
+                "official_builds_only": {
+                  "type": "boolean"
                 }
               },
               "required": [
-                "only_trusted"
+                "only_trusted",
+                "official_builds_only"
               ],
               "additionalProperties": false
             }
@@ -3576,7 +3702,7 @@
                 "events": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/__schema9"
+                    "$ref": "#/$defs/__schema10"
                   }
                 },
                 "more": {
@@ -3608,6 +3734,7 @@
         "blob.head",
         "blob.get",
         "blob.put",
+        "blob.url",
         "blob.delete",
         "blob.list",
         "queue.send",
@@ -3617,6 +3744,7 @@
         "secret.get",
         "step.get",
         "step.put",
+        "realtime.publish",
         "email.send",
         "people.get",
         "people.search",
@@ -3952,6 +4080,37 @@
           },
           "additionalProperties": {
             "$ref": "#/$defs/__schema9"
+          }
+        }
+      ]
+    },
+    "__schema10": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema10"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema10"
           }
         }
       ]

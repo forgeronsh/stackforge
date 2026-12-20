@@ -12,6 +12,7 @@
  * - Which migrations may run is the {@link MigrationRule}'s call: sf-install runs sf-migrate on
  *   the server; in Forgeron Cloud the build already ran it, and its seal says so.
  */
+import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
 import { compareSemver, type TrustEnvelope, type TrustLevel } from "@stackforge/contracts/trust";
 import { migrationsDigest } from "@stackforge/contracts/deploy";
 import {
@@ -29,6 +30,7 @@ import {
 } from "./release.ts";
 import { verifySeals, type Distribution, type InstallRefusal, type SealPolicy } from "./seal.ts";
 import { fileLimits, type FileLimits } from "../files.ts";
+import { outlineOf, type ManifestOutline } from "./outline.ts";
 import type { CronJob } from "../state.ts";
 
 /** How many versions are kept, the live one included, ready for a rollback. */
@@ -55,9 +57,13 @@ export interface Release {
   /** The size and types of files the app declared (`resources.blob`); absent: none declared. */
   files?: FileLimits;
   crons: CronJob[];
+  /** The realtime channels (`resources.realtime`); absent in versions kept before M03. */
+  realtime?: Record<string, RealtimeChannelRule>;
   receivedAt: string;
   /** What people see of the app: its manifest's name, summary and icon (under assets/). */
   about?: { name: string; summary?: string; icon?: string };
+  /** What the console shows of its manifest (pages, actions, views, events); absent before it did. */
+  outline?: ManifestOutline;
   liveSince?: string;
   /** Taken just before the first migration this version brought. */
   restorePoint?: { before: string; takenAt: string; point: unknown };
@@ -306,9 +312,11 @@ export class Installer {
       access: p.manifest.access ?? null,
       resources: p.resources,
       ...(fileLimits(p.manifest) === null ? {} : { files: fileLimits(p.manifest) as FileLimits }),
+      realtime: p.realtime,
       crons: p.crons,
       receivedAt: now,
       about: aboutOf(p.manifest),
+      outline: outlineOf(p.manifest),
       destructive: ruled.destructive,
     };
     // The first install of an app is approved when the admin installs it.

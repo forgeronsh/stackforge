@@ -77,6 +77,10 @@ export class AppHostObject extends BaseAppHost {
     return bucket((this.env as PlatformBindings).SF_CODE_BUCKET);
   }
 
+  protected override backupBucket(): R2Bucket | undefined {
+    return (this.env as PlatformBindings).SF_BACKUP_BUCKET;
+  }
+
   protected override appCode(): AppCode | null {
     const digest = this.codeDigest();
     return digest === null ? null : appCode(this.env as PlatformBindings, this.codeStore(), digest);
@@ -107,22 +111,37 @@ export class OrgHostObject extends BaseOrgHost {
   protected override async marketplaceCatalog(): Promise<MarketplaceApp[]> {
     const env = this.env as PlatformBindings;
     const control = env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control"));
-    return (await control.marketplace()).map((a) => ({
-      app_id: a.app_id,
-      name: a.name,
-      summary: a.summary,
-      version: a.version,
-      publisher: "forgeron",
-      permissions: a.permissions,
-    }));
+    const [base, listed] = await Promise.all([control.marketplace(), control.listings()]);
+    return [
+      ...base.map((a) => ({
+        app_id: a.app_id,
+        name: a.name,
+        summary: a.summary,
+        version: a.version,
+        publisher: "forgeron",
+        permissions: a.permissions,
+      })),
+      // The developers' apps, as Forgeron published them after their review.
+      ...listed.map((l) => ({
+        app_id: l.app_id,
+        name: l.about.name,
+        summary: l.about.summary,
+        version: l.version,
+        publisher: l.publisher,
+        permissions: l.about.permissions,
+      })),
+    ];
   }
 
   protected override async installMarketplaceApp(
     app: string,
+    by: string,
   ): Promise<{ ok: true; version: string } | { ok: false; message: string }> {
     const env = this.env as PlatformBindings;
     const control = env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control"));
-    return control.installBaseApp(this.handle(), app);
+    return app.startsWith("forgeron.")
+      ? control.installBaseApp(this.handle(), app)
+      : control.installListing(this.handle(), app, by);
   }
 
   protected override async mailInvitation(
@@ -210,6 +229,9 @@ export function platformDoor(
       digest === null ? NOTHING_LIVE : appCode(env, codeStore, digest),
     capability: (props) => ctx.exports.HostCapability({ props }),
     ...(codeStore === null ? {} : { assets: storeAssets(codeStore) }),
+    ...(env.SF_BLOB_BUCKET === undefined || env.SF_BACKUP_KEY === undefined
+      ? {}
+      : { files: { secret: env.SF_BACKUP_KEY, bucket: env.SF_BLOB_BUCKET } }),
     mail: (org, message) => sendMail(env, org, message),
     ...(env.SF_OPERATOR_TOKEN === undefined ? {} : { operatorToken: env.SF_OPERATOR_TOKEN }),
     ...deploysOf(env),

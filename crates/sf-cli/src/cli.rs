@@ -68,6 +68,17 @@ pub enum Command {
     Rollback(RollbackArgs),
     /// The version live in the Organization, the one waiting, those kept
     Status(StatusArgs),
+    /// Your place in the Developer Program of Forgeron Cloud
+    #[command(subcommand)]
+    Developer(DeveloperCommand),
+    /// Put the app on your profile: built and sealed by Forgeron Cloud, sealed by you, private
+    Publish(PublishArgs),
+    /// Ask for a place in the Marketplace for your app's latest release
+    Submit(SubmitArgs),
+    /// Have Forgeron countersign a bundle you built yourself
+    Countersign(CountersignArgs),
+    /// What you submitted to the Marketplace, and what Forgeron decided
+    Submissions,
     /// Run a program confined to some folders, without network (the cloud builder's)
     #[command(hide = true)]
     Sandbox(SandboxArgs),
@@ -107,6 +118,79 @@ pub struct OrgCreateArgs {
     /// An image for its icon (PNG, JPEG, WebP or SVG, 256 KB at most): its avatar and the tab icon of its addresses
     #[arg(long, value_name = "FILE")]
     pub icon: Option<std::path::PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DeveloperCommand {
+    /// Join the Developer Program: your apps can then go to the Marketplace
+    Join(JoinArgs),
+    /// Make a service key for a CI job: it uploads a bundle and has it countersigned, nothing else
+    Key(KeyArgs),
+    /// The service keys of your account
+    Keys,
+    /// Revoke a service key
+    Revoke(RevokeArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct KeyArgs {
+    /// What the key is for, for you (the CI job)
+    #[arg(long)]
+    pub name: String,
+}
+
+#[derive(Debug, Args)]
+pub struct RevokeArgs {
+    /// The key's id (`stackforge developer keys`)
+    pub id: String,
+}
+
+#[derive(Debug, Args)]
+pub struct JoinArgs {
+    /// The publisher's name the Marketplace shows under your apps
+    #[arg(long)]
+    pub name: String,
+}
+
+#[derive(Debug, Args)]
+pub struct PublishArgs {
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
+
+    /// A word for you and the reviewer: what this version brings
+    #[arg(long, short)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct SubmitArgs {
+    /// The app's identifier (default: the project of the current folder)
+    #[arg(long)]
+    pub app: Option<String>,
+
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
+
+    /// A word for the reviewer: what this version brings, how to try it
+    #[arg(long, short)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct CountersignArgs {
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
+
+    /// The .sfb to countersign (default: the one `stackforge build` wrote)
+    #[arg(long)]
+    pub bundle: Option<PathBuf>,
+
+    /// Where to write the sealed bundle (default: next to it, `-sealed.sfb`)
+    #[arg(long, short)]
+    pub out: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]

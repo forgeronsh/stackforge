@@ -394,6 +394,26 @@ export const CODES = {
     severity: "error",
     fixes: [],
   },
+  SF6021: {
+    title: "Join the Developer Program before you submit an app",
+    severity: "error",
+    fixes: [],
+  },
+  SF6022: {
+    title: "This app identifier is not yours to submit",
+    severity: "error",
+    fixes: [],
+  },
+  SF6023: {
+    title: "A version of this app already waits for its review",
+    severity: "error",
+    fixes: [],
+  },
+  SF6024: {
+    title: "This version of the app was already submitted",
+    severity: "error",
+    fixes: [],
+  },
   SF7012: {
     title: "The rebuild from your source is not the bundle you built",
     severity: "error",

@@ -164,6 +164,17 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             }
         }
         "blob.put" => typed::<ops::HostOpsBlobPutArgs>(args),
+        "blob.url" => {
+            typed::<ops::HostOpsBlobUrlArgs>(args)?;
+            match args.get("expires_seconds") {
+                None => Ok(()),
+                Some(_) => ok(within(
+                    int(args, "expires_seconds"),
+                    1,
+                    i64::try_from(host::limits::BLOB_URL_SECONDS).unwrap_or(i64::MAX),
+                )),
+            }
+        }
         "blob.delete" => {
             typed::<ops::HostOpsBlobDeleteArgs>(args)?;
             ok((1..=1000).contains(&len(args, "keys")))
@@ -190,6 +201,7 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             typed::<ops::HostOpsStepPutArgs>(args)?;
             ok(args.get("value").is_some())
         }
+        "realtime.publish" => typed::<ops::HostOpsRealtimePublishArgs>(args),
         "email.send" => {
             typed::<ops::HostOpsEmailSendArgs>(args)?;
             let (to, cc, bcc) = (len(args, "to"), len(args, "cc"), len(args, "bcc"));

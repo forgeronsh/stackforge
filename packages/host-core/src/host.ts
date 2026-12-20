@@ -17,6 +17,7 @@ import {
   type RecordingHeader,
 } from "@stackforge/contracts/host-api";
 import type { ConsumedBridge } from "@stackforge/contracts/manifest";
+import type { Json } from "@stackforge/contracts/realtime";
 import type { z } from "zod";
 
 import { byteLength, fromBase64 } from "./bytes.ts";
@@ -114,8 +115,24 @@ export interface DatabaseAccess {
   batch(name: string, statements: unknown[]): unknown;
 }
 
+/** What an address from `blob.url` lets its holder do, for the host to sign. */
+export interface FileUrlGrant {
+  resource: string;
+  key: string;
+  method: "GET" | "PUT";
+  /** Until when it works, as the host's clock writes it. */
+  expiresAt: string;
+  /** For a PUT: the media type the upload must declare, when the app asked for one. */
+  contentType?: string;
+}
+
 export interface HostDeps {
   state: HostState;
+  /**
+   * Signs an address for a file (`blob.url`): the platform that serves it checks the signature,
+   * the expiry and the app's declared limits. Absent, the host hands out no address.
+   */
+  fileUrl?(grant: FileUrlGrant): string | Promise<string>;
   /** Where the files (`blob.*`) are kept; absent, `state` keeps them in its SQLite. */
   files?: FileStore;
   databases: DatabaseAccess;
@@ -150,6 +167,11 @@ export interface HostDeps {
    * built. Absent: no other app is reachable from this host.
    */
   bridge?(call: BridgeCall): Promise<BridgeAnswer> | BridgeAnswer;
+  /**
+   * Hands the app's message to whoever joined the channel (realtime.publish): how many
+   * connections it reached. Absent: nobody is connected to this host.
+   */
+  realtime?(channel: string, key: string | undefined, event: string, data: Json): number;
 }
 
 /** A database executor on one database of this host, sync on SQLite in memory. */
@@ -334,6 +356,41 @@ export class Host {
       : reply;
   }
 
+  /** `blob.url`: an address for one file, for a GET of a file that exists or for a PUT. */
+  async #fileUrl(resource: Resource, a: Record<string, unknown>): Promise<unknown> {
+    const sign = this.#deps.fileUrl;
+    if (sign === undefined)
+      throw new Failure(hostError("unavailable", "This host hands out no file addresses."));
+    const method = a.method as "GET" | "PUT";
+    const key = a.key as string;
+    const contentType = a.content_type as string | undefined;
+    if (method === "PUT") {
+      if (resource.data_mode === "read")
+        throw new Failure(
+          hostError("permission_denied", "The data domain is granted for reading only."),
+        );
+      if (contentType !== undefined) checkFile(this.#setup.files, 0, contentType);
+    } else {
+      const found = this.#deps.files
+        ? await this.#deps.files.head(resource.name, key)
+        : (this.#deps.state.blob("blob.head", resource.name, { key }) as { object: unknown })
+            .object;
+      if (found === null)
+        throw new Failure(hostError("precondition_failed", `The blob \`${key}\` does not exist.`));
+    }
+    const expiresAt = new Date(Date.parse(this.#deps.now()) + (a.expires_seconds as number) * 1000)
+      .toISOString()
+      .replace(".000Z", "Z");
+    const url = await sign({
+      resource: resource.name,
+      key,
+      method,
+      expiresAt,
+      ...(contentType === undefined ? {} : { contentType }),
+    });
+    return { url, method, expires_at: expiresAt };
+  }
+
   async #guard(run: () => unknown): Promise<HostReply> {
     try {
       return ok(await run());
@@ -489,6 +546,8 @@ export class Host {
       case "kv.delete":
       case "kv.list":
         return state.kv(op, name, a);
+      case "blob.url":
+        return this.#fileUrl(resource, a);
       case "blob.head":
       case "blob.get":
       case "blob.put":
@@ -526,6 +585,21 @@ export class Host {
         return state.stepGet(name, a);
       case "step.put":
         return state.stepPut(name, a);
+      case "realtime.publish": {
+        if (byteLength(JSON.stringify(a.data ?? null)) > limits.realtime_message_bytes) {
+          throw new Failure(
+            hostError(
+              "too_large",
+              `A realtime message holds at most ${limits.realtime_message_bytes} bytes of JSON.`,
+            ),
+          );
+        }
+        const key = typeof a.key === "string" ? a.key : undefined;
+        return {
+          delivered:
+            this.#deps.realtime?.(name, key, String(a.event), (a.data ?? null) as Json) ?? 0,
+        };
+      }
       default:
         throw new Failure(hostError("unknown_op", `The op ${op} is not served by this host.`));
     }

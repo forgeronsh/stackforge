@@ -19,6 +19,7 @@ mod project;
 mod runtime;
 mod sandbox;
 mod serve;
+mod submit;
 mod template;
 
 use std::process::ExitCode;
@@ -27,7 +28,7 @@ use clap::Parser;
 use sf_core::exit::Exit;
 use sf_term::{Mode, Term};
 
-use crate::cli::{AuditCommand, Cli, Command, OrgCommand};
+use crate::cli::{AuditCommand, Cli, Command, DeveloperCommand, OrgCommand};
 use crate::failure::Failure;
 
 fn main() -> ExitCode {
@@ -52,6 +53,14 @@ fn main() -> ExitCode {
         Command::Deploy(args) => deploy::run(&term, &args, cli.verbose),
         Command::Rollback(args) => deploy::rollback(&term, &args),
         Command::Status(args) => deploy::status(&term, &args),
+        Command::Developer(DeveloperCommand::Join(args)) => submit::join(&term, &args),
+        Command::Developer(DeveloperCommand::Key(args)) => submit::key(&term, &args),
+        Command::Developer(DeveloperCommand::Keys) => submit::keys(&term),
+        Command::Developer(DeveloperCommand::Revoke(args)) => submit::revoke(&term, &args),
+        Command::Publish(args) => submit::publish(&term, &args),
+        Command::Submit(args) => submit::submit(&term, &args),
+        Command::Countersign(args) => submit::countersign(&term, &args),
+        Command::Submissions => submit::list(&term),
         Command::Sandbox(args) => sandbox::run(&args),
     };
     let exit = match result {

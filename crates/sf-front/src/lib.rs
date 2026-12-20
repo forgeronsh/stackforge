@@ -13,6 +13,7 @@
 
 pub mod assets;
 pub mod live;
+pub mod realtime;
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -100,6 +101,16 @@ pub trait Gate: Send + Sync {
     fn admit(&self, request: &Request) -> Admission;
 }
 
+/// Answers the addresses of an app's files (`/_sf/files/<token>`, from `blob.url`): they carry
+/// their own right, so they are served before any session is asked for.
+pub trait Files: Send + Sync {
+    /// The answer to `request`, whose path is `/_sf/files/<token>`.
+    fn answer(&self, token: String, request: Request) -> BoxFuture<'_, Response<Body>>;
+}
+
+/// Where the front answers the addresses of files.
+pub const FILES_PREFIX: &str = "/_sf/files/";
+
 /// A site of a server that is not an app (the sign-in of members).
 pub trait Site: Send + Sync {
     fn answer(&self, request: Request) -> BoxFuture<'_, Response<Body>>;
@@ -154,6 +165,10 @@ pub struct Front {
     pub on_served: Box<dyn Fn(Served) + Send + Sync>,
     /// The Local Runtime's count of reloads: pages opened in dev reload when it changes.
     pub live_reload: Option<tokio::sync::watch::Receiver<u64>>,
+    /// The app's realtime channels, served at [`realtime::REALTIME_PATH`]. `None`: not served.
+    pub realtime: Option<Arc<realtime::Hub>>,
+    /// The addresses of the app's files, when its host hands them out.
+    pub files: Option<Arc<dyn Files>>,
 }
 
 /// The front as an axum router.
@@ -226,6 +241,18 @@ async fn handle(State(front): State<Arc<Front>>, request: Request) -> Response<B
     let started = Instant::now();
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
+    if let (Some(files), Some(token)) = (&front.files, path.strip_prefix(FILES_PREFIX)) {
+        let token = token.to_owned();
+        let response = files.answer(token, request).await;
+        (front.on_served)(Served {
+            method: method.to_string(),
+            path,
+            status: response.status().as_u16(),
+            ms: started.elapsed().as_secs_f64() * 1000.0,
+            asset: false,
+        });
+        return response;
+    }
     let admission = if path.starts_with(CALLBACK_PREFIX) {
         None
     } else {
@@ -242,6 +269,20 @@ async fn handle(State(front): State<Arc<Front>>, request: Request) -> Response<B
         (status_page(StatusCode::NOT_FOUND, "Not found."), false)
     } else if let Some(Admission::Answer(response)) = admission {
         (response, false)
+    } else if let (Some(hub), true, Some(Admission::Pass { actor, header })) =
+        (&front.realtime, path == realtime::REALTIME_PATH, &admission)
+    {
+        (
+            open_realtime(
+                &front,
+                Arc::clone(hub),
+                request,
+                actor.clone(),
+                header.clone(),
+            )
+            .await,
+            false,
+        )
     } else if let (Some(reloads), true) = (&front.live_reload, path == live::RELOAD_PATH) {
         (live::events(reloads.clone()), true)
     } else if let assets::Answer::File { path: file, .. } = answer {
@@ -263,6 +304,94 @@ async fn handle(State(front): State<Arc<Front>>, request: Request) -> Response<B
         asset,
     });
     response
+}
+
+/// A page's realtime socket: for a person signed in, from a page of the app's own address.
+async fn open_realtime(
+    front: &Arc<Front>,
+    hub: Arc<realtime::Hub>,
+    request: Request,
+    actor: Actor,
+    header: Option<String>,
+) -> Response<Body> {
+    use axum::extract::FromRequestParts;
+    let Some(person) = header
+        .as_deref()
+        .and_then(realtime::Person::from_actor_header)
+    else {
+        return status_page(StatusCode::UNAUTHORIZED, "Sign in to use this app.");
+    };
+    let (mut parts, _body) = request.into_parts();
+    // Another site's page never opens a socket in a person's name.
+    let host = parts
+        .headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok());
+    let origin = parts
+        .headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok());
+    let same = match (origin, host) {
+        (Some(origin), Some(host)) => origin
+            .split_once("://")
+            .is_some_and(|(_, rest)| rest.eq_ignore_ascii_case(host)),
+        _ => false,
+    };
+    if !same {
+        return status_page(
+            StatusCode::FORBIDDEN,
+            "Open the socket from the app's own pages.",
+        );
+    }
+    let upgrade =
+        match axum::extract::ws::WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
+            Ok(upgrade) => upgrade,
+            Err(rejection) => return rejection.into_response(),
+        };
+    let front = Arc::clone(front);
+    upgrade
+        .on_upgrade(move |socket| async move {
+            let authorize = move |action: String, channel: String, key: Option<String>| {
+                let front = Arc::clone(&front);
+                let actor = actor.clone();
+                let header = header.clone();
+                async move { authorize_join(&front, actor, header, &action, &channel, key).await }
+            };
+            realtime::serve(socket, hub, person, authorize).await;
+        })
+        .into_response()
+}
+
+/// Asks the app's `authorize` action, as the person, whether they may join one instance of a
+/// channel: yes only on `true` or `{ allow: true }`.
+async fn authorize_join(
+    front: &Front,
+    actor: Actor,
+    header: Option<String>,
+    action: &str,
+    channel: &str,
+    key: Option<String>,
+) -> bool {
+    let body = serde_json::json!({ "channel": channel, "key": key }).to_string();
+    let Ok(request) = Request::post(format!("/api/{action}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body))
+    else {
+        return false;
+    };
+    let response = forward(front, request, actor, header, None).await;
+    let Ok(bytes) = response
+        .into_body()
+        .collect()
+        .await
+        .map(http_body_util::Collected::to_bytes)
+    else {
+        return false;
+    };
+    let reply: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    reply.get("ok") == Some(&serde_json::Value::Bool(true))
+        && (reply.get("result") == Some(&serde_json::Value::Bool(true))
+            || reply.pointer("/result/allow") == Some(&serde_json::Value::Bool(true)))
 }
 
 fn status_page(status: StatusCode, text: &str) -> Response<Body> {
@@ -474,6 +603,8 @@ mod tests {
             tickets: Arc::new(NoTickets),
             on_served: Box::new(|_| {}),
             live_reload: None,
+            realtime: None,
+            files: None,
         })
     }
 

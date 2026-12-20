@@ -21,11 +21,15 @@ function Issues() {
   const [layout, setLayout] = useState(search.get("layout") ?? "list");
   const [title, setTitle] = useState("");
   const teams = useQuery<typeof listTeams>("teams.list", {});
-  const issues = useQuery<typeof listIssues>("issues.list", {
-    ...(mine ? { assigneeIds: ["me"] } : {}),
-    ...(teamId ? { teamId } : {}),
-    limit: 500,
-  });
+  const issues = useQuery<typeof listIssues>(
+    "issues.list",
+    {
+      ...(mine ? { assigneeIds: ["me"] } : {}),
+      ...(teamId ? { teamId } : {}),
+      limit: 500,
+    },
+    { live: "issues" },
+  );
   const create = useAction<typeof createIssue>("issues.create");
   const fileIn = teamId || teams.data?.[0]?.id || "";
 

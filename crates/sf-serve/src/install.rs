@@ -190,11 +190,15 @@ impl LiveApp {
             &self.host_socket,
             &self.tickets,
             &sink,
-            self.admin.clone(),
-            Some((
-                bundle.consumes.clone(),
-                Arc::clone(&self.bridges) as Arc<dyn sf_host::Bridges>,
-            )),
+            app::Extras {
+                admin: self.admin.clone(),
+                realtime: None,
+                file_origin: self.org.as_ref().map(|org| org.origin(&self.name)),
+                bridges: Some((
+                    bundle.consumes.clone(),
+                    Arc::clone(&self.bridges) as Arc<dyn sf_host::Bridges>,
+                )),
+            },
         )
         .map_err(|e| e.to_string())?;
         self.integrity.adopt(&opened.host);
@@ -420,6 +424,12 @@ pub(crate) fn boot(b: &Boot<'_>) -> Result<(Arc<LiveApp>, Arc<Front>), DevError>
             });
         }),
         live_reload: None,
+        realtime: None,
+        files: b.org.is_some().then(|| {
+            let live = Arc::clone(&live);
+            Arc::new(crate::files::HostFiles::new(move || live.current_host()))
+                as Arc<dyn sf_front::Files>
+        }),
     });
     Ok((live, front))
 }

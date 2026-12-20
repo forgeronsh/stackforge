@@ -96,6 +96,7 @@ export function permissionChanges(
 
 export class OrgFake {
   onlyTrusted = false;
+  officialBuildsOnly = false;
   readonly people: Map<string, Required<Omit<OrgPerson, "name">> & { name: string | null }>;
   readonly teams: Map<string, { name: string; permissions: string[] }>;
   readonly apps: Map<string, OrgApp>;
@@ -231,10 +232,12 @@ export class OrgFake {
         return {};
       }
       case "admin.trust.get":
-        return { only_trusted: this.onlyTrusted };
+        return { only_trusted: this.onlyTrusted, official_builds_only: this.officialBuildsOnly };
       case "admin.trust.set":
         this.onlyTrusted = Boolean(args.only_trusted);
-        return { only_trusted: this.onlyTrusted };
+        if (args.official_builds_only !== undefined)
+          this.officialBuildsOnly = Boolean(args.official_builds_only);
+        return { only_trusted: this.onlyTrusted, official_builds_only: this.officialBuildsOnly };
       case "admin.apps.versions": {
         const app = this.#installed(args.app);
         const now = this.#now();

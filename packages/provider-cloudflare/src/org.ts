@@ -34,9 +34,11 @@ import {
 import {
   BACKUP_DAYS,
   backupKey,
+  backupMetaKey,
   nextBackupAt,
   openBackup,
   sealBackup,
+  type BackupMeta,
   type BackupStore,
 } from "./backup.ts";
 import { adminOp, type AdminReply } from "./admin.ts";
@@ -52,6 +54,7 @@ import {
   OAUTH_SCHEMA,
 } from "./oauth.ts";
 import { hasAssets, keepAssets } from "./assets.ts";
+import { backedUpRefs } from "./files.ts";
 import { keepCode } from "./code.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
 import type { AppData, AppHostObject, BridgeRoute, HostBindings, RestorePoint } from "./hosts.ts";
@@ -298,6 +301,8 @@ export interface OrganizationConfig {
   developerMode?: boolean;
   /** Set by an admin: only Official and Partner versions install (SF6020). */
   onlyTrusted?: boolean;
+  /** Set by an admin: only versions Forgeron Cloud built install (SF6033). */
+  officialBuildsOnly?: boolean;
 }
 
 /** How an install request ended. */
@@ -357,6 +362,10 @@ interface OrganizationBackup {
   apps: Record<string, AppData>;
 }
 
+/** Where the list of saved bytes a backup needs is kept (outside `<org>/`, which lists backups). */
+const refsKey = (org: string, backup: string) =>
+  `${org}.files-refs/${backup.slice(org.length + 1)}.json`;
+
 /** When the key of a backup says it was taken (see backupKey); NaN for another key. */
 const takenAt = (key: string) =>
   Date.parse(
@@ -364,6 +373,72 @@ const takenAt = (key: string) =>
       .replace(/\.sfb$/, "")
       .replace(/T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z$/, "T$1:$2:$3.$4Z"),
   );
+
+/** What the console's Hosting page reads of an Organization's server (see `OrgHostObject.hosting`). */
+export interface HostingFacts {
+  /** The bytes the Org Host's own database takes. */
+  server: number;
+  /** Each installed app, with what it takes; `null` when its host did not answer. */
+  apps: {
+    app: string;
+    slug: string;
+    database: number | null;
+    files: number | null;
+    /** The paths of the Organization's own address it opens at (`system.address`). */
+    paths: string[];
+  }[];
+  /** The backups kept, newest first; what an older one holds is `null` (not recorded then). */
+  backups: {
+    key: string;
+    at: number;
+    bytes: number | null;
+    apps: string[] | null;
+    files: number | null;
+  }[];
+  /** The latest entries of the install history, newest first. */
+  history: {
+    app: string;
+    at: string;
+    action: string;
+    version: string;
+    /** For a `live` entry: the app's first, which installed it (the others updated it). */
+    first: boolean;
+  }[];
+}
+
+/** The permissions a version asks, by id, with what each declares. */
+type PermissionFacts = Record<string, { level?: string; why?: string; targets?: string[] }>;
+
+/** One app as its Hosting page reads it: the live version's outline, its versions, its sizes. */
+export interface AppFacts {
+  app: string;
+  slug: string;
+  /** The paths of the Organization's own address it opens at (`system.address`). */
+  paths: string[];
+  /** The live version; `null` before one. */
+  live: {
+    version: string;
+    digest: string;
+    name: string;
+    receivedAt: string;
+    liveSince: string | null;
+    sealedBy: string[];
+    trust: string | null;
+    permissions: PermissionFacts;
+    bridges: { provides: string[]; consumes: string[] };
+    resources: { kind: string; name: string }[];
+    crons: { name: string; cron: string; timezone: string }[];
+    realtime: { name: string; presence: boolean }[];
+    files: { maxBytes: number; types: string[] } | null;
+    profiles: string[];
+    outline: NonNullable<Release["outline"]> | null;
+  } | null;
+  /** The version waiting for an admin, if any. */
+  pending: string | null;
+  /** The versions kept, newest first, the live one at the top. */
+  versions: { version: string; at: string; live: boolean }[];
+  sizes: { database: number; host: number; files: number } | null;
+}
 
 export class OrgHostObject extends DurableObject<OrgBindings> {
   constructor(ctx: DurableObjectState, env: OrgBindings) {
@@ -1478,6 +1553,21 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return this.#organization().onlyTrusted ?? false;
   }
 
+  /** Whether only versions built by Forgeron Cloud install here. */
+  officialBuildsOnly(): boolean {
+    return this.#organization().officialBuildsOnly ?? false;
+  }
+
+  /** An admin turns "only apps built by Forgeron Cloud" on or off. */
+  setOfficialBuildsOnly(value: boolean): void {
+    const config = this.#organization();
+    config.officialBuildsOnly = value;
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_org_config (k, v) VALUES ('organization', ?)",
+      JSON.stringify(config),
+    );
+  }
+
   /** An admin turns "only Official and Partner apps" on or off. */
   setOnlyTrusted(value: boolean): void {
     const config = this.#organization();
@@ -1555,7 +1645,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       const now = Date.now();
       const apps: Record<string, AppData> = {};
       for (const app of this.#rows("SELECT app FROM sf_install").map(([a]) => String(a)))
-        apps[app] = await this.#appHost(org, app).exportData();
+        apps[app] = await this.#appHost(org, app).exportData({ org, app });
       const backup: OrganizationBackup = {
         format: "stackforge-backup/1",
         org,
@@ -1564,19 +1654,198 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         apps,
       };
       const key = backupKey(org, now);
-      await store.put(key, await sealBackup(secret, org, backup));
+      const sealed = await sealBackup(secret, org, backup);
+      await store.put(key, sealed);
+      // Which saved bytes this backup needs, to keep them while it lives (see keepFiles).
+      const refs = Object.entries(apps).flatMap(([app, data]) =>
+        backedUpRefs(app, data.files ?? []),
+      );
+      await store.put(refsKey(org, key), new TextEncoder().encode(JSON.stringify(refs)));
+      const sealedFiles = Object.values(apps).flatMap((data) => data.files ?? []);
+      const meta: BackupMeta = {
+        at: new Date(now).toISOString(),
+        bytes: sealed.length,
+        apps: Object.keys(apps),
+        files: sealedFiles.length,
+        filesBytes: sealedFiles.reduce((total, f) => total + f.size, 0),
+      };
+      await store.put(backupMetaKey(org, key), new TextEncoder().encode(JSON.stringify(meta)));
       const old = (await store.list(`${org}/`)).filter(
         (k) => k !== key && now - takenAt(k) > BACKUP_DAYS * 86_400_000,
       );
-      if (old.length > 0) await store.delete(old);
+      if (old.length > 0) {
+        await store.delete([
+          ...old,
+          ...old.map((k) => refsKey(org, k)),
+          ...old.map((k) => backupMetaKey(org, k)),
+        ]);
+      }
+      await this.#dropUnusedFiles(store, org);
       return { key, apps: Object.keys(apps).length };
     });
+  }
+
+  /** Deletes the saved bytes of files that no backup left holds. */
+  async #dropUnusedFiles(store: BackupStore, org: string): Promise<void> {
+    const used = new Set<string>();
+    for (const key of await store.list(`${org}.files-refs/`)) {
+      const bytes = await store.get(key);
+      if (bytes !== null)
+        for (const ref of JSON.parse(new TextDecoder().decode(bytes)) as string[]) used.add(ref);
+    }
+    const prefix = `${org}.files/`;
+    const unused = (await store.list(prefix)).filter((k) => !used.has(k.slice(prefix.length)));
+    if (unused.length > 0) await store.delete(unused);
   }
 
   /** The keys of this Organization's backups, oldest first. */
   async listBackups(): Promise<string[]> {
     const { store, org } = this.#backups();
     return store.list(`${org}/`);
+  }
+
+  /**
+   * What the console's Hosting page reads: the size of this server and of each app, the backups
+   * with what each holds, and the latest install history. Sizes are what the storage reports;
+   * nothing here is a measure of requests or compute, which nothing counts yet.
+   */
+  async hosting(): Promise<HostingFacts> {
+    const store = this.backupStore();
+    const org = this.#rows("SELECT v FROM sf_org_config WHERE k = 'organization'")[0]
+      ? this.#organization().handle
+      : null;
+    const apps = await Promise.all(
+      this.#rows("SELECT app, slug FROM sf_app ORDER BY app").map(async ([app, slug]) => {
+        const sizes =
+          org === null
+            ? null
+            : await this.#appHost(org, String(app))
+                .sizes()
+                .catch(() => null);
+        return {
+          app: String(app),
+          slug: String(slug),
+          database: sizes === null ? null : sizes.database + sizes.host,
+          files: sizes === null ? null : sizes.files,
+          paths: addressPaths(this.installState(String(app))),
+        };
+      }),
+    );
+    const backups: HostingFacts["backups"] = [];
+    if (store !== null && org !== null) {
+      for (const key of (await store.list(`${org}/`)).reverse()) {
+        const bytes = await store.get(backupMetaKey(org, key));
+        let meta: BackupMeta | null = null;
+        try {
+          meta =
+            bytes === null ? null : (JSON.parse(new TextDecoder().decode(bytes)) as BackupMeta);
+        } catch {
+          meta = null;
+        }
+        backups.push({
+          key,
+          at: meta === null ? takenAt(key) : Date.parse(meta.at),
+          bytes: meta?.bytes ?? null,
+          apps: meta?.apps ?? null,
+          files: meta?.files ?? null,
+        });
+      }
+    }
+    return {
+      server: this.ctx.storage.sql.databaseSize,
+      apps,
+      backups,
+      history: this.#history60(),
+    };
+  }
+
+  /** The latest 60 entries of the install history, newest first, each marked if it installed. */
+  #history60(): HostingFacts["history"] {
+    const seen = new Set<string>();
+    const entries = this.#rows("SELECT app, entry FROM sf_install_history ORDER BY seq").map(
+      ([app, entry]) => {
+        const e = JSON.parse(String(entry)) as HistoryEntry;
+        const first = e.action === "live" && !seen.has(String(app));
+        if (e.action === "live") seen.add(String(app));
+        return { app: String(app), at: e.at, action: e.action, version: e.version, first };
+      },
+    );
+    return entries.slice(-60).reverse();
+  }
+
+  /** One app as its Hosting page reads it; `null` when the Organization has no such address. */
+  async appFacts(slug: string): Promise<AppFacts | null> {
+    const row = this.#rows("SELECT app FROM sf_app WHERE slug = ?", slug)[0];
+    if (row === undefined) return null;
+    const app = String(row[0]);
+    const state = this.installState(app);
+    const live = state?.current ?? null;
+    const org = this.#rows("SELECT v FROM sf_org_config WHERE k = 'organization'")[0]
+      ? this.#organization().handle
+      : null;
+    const sizes =
+      org === null
+        ? null
+        : await this.#appHost(org, app)
+            .sizes()
+            .catch(() => null);
+    const objectOf = (value: unknown): Record<string, Record<string, unknown>> =>
+      typeof value === "object" && value !== null
+        ? (value as Record<string, Record<string, unknown>>)
+        : {};
+    const bridges = (live?.bridges ?? null) as {
+      provides?: Record<string, unknown>;
+      consumes?: Record<string, { app?: string }>;
+    } | null;
+    const profiles = Object.values(
+      objectOf((live?.access as { profiles?: unknown } | null)?.profiles),
+    ).flatMap((p) => (typeof p.label === "string" ? [p.label] : []));
+    return {
+      app,
+      slug,
+      paths: addressPaths(state),
+      live:
+        live === null
+          ? null
+          : {
+              version: live.version,
+              digest: live.digest,
+              name: live.about?.name ?? app,
+              receivedAt: live.receivedAt,
+              liveSince: live.liveSince ?? null,
+              sealedBy: live.sealedBy,
+              trust: live.trustLevel ?? null,
+              permissions: live.permissions as PermissionFacts,
+              bridges: {
+                provides: Object.keys(bridges?.provides ?? {}),
+                consumes: Object.entries(bridges?.consumes ?? {}).map(
+                  ([name, c]) => `${name} (${c.app ?? "?"})`,
+                ),
+              },
+              resources: live.resources,
+              crons: live.crons,
+              realtime: Object.entries(live.realtime ?? {}).map(([name, rule]) => ({
+                name,
+                presence: (rule as { presence?: boolean }).presence === true,
+              })),
+              files: live.files ?? null,
+              profiles,
+              outline: live.outline ?? null,
+            },
+      pending: state?.pending?.release.version ?? null,
+      versions:
+        live === null
+          ? []
+          : [
+              { version: live.version, at: live.liveSince ?? live.receivedAt, live: true },
+              ...(state?.kept ?? []).map((r) => ({
+                version: r.version,
+                at: r.liveSince ?? r.receivedAt,
+                live: false,
+              })),
+            ],
+      sizes,
+    };
   }
 
   /**
@@ -1596,7 +1865,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       for (const app of this.#hostedApps())
         if (!(app in backup.apps)) await this.#appHost(org, app).destroy();
       for (const [app, data] of Object.entries(backup.apps))
-        await this.#appHost(org, app).importData(data);
+        await this.#appHost(org, app).importData(data, { org, app });
       loadTables(this.ctx.storage, backup.directory, restored);
       for (const table of ["app_session", "handshake_code", "org_session", "sf_challenge"])
         this.ctx.storage.sql.exec(`DELETE FROM ${table}`);
@@ -1634,7 +1903,12 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         for (const app of this.#hostedApps()) await this.#appHost(org, app).destroy();
         const store = this.backupStore();
         if (store !== null) {
-          const keys = await store.list(`${org}/`);
+          const keys = [
+            ...(await store.list(`${org}/`)),
+            ...(await store.list(`${org}.files-refs/`)),
+            ...(await store.list(`${org}.meta/`)),
+            ...(await store.list(`${org}.files/`)),
+          ];
           if (keys.length > 0) await store.delete(keys);
         }
       }
@@ -1780,6 +2054,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           name: `${org}/${app}`,
           crons: release.crons,
           digest: release.digest,
+          realtime: release.realtime,
         });
         const ran = Math.max(0, ...Object.values(migrated));
         return ran === 0 ? [] : release.migrations.slice(-ran).map((m) => m.name);
@@ -1874,6 +2149,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         organization: org.handle,
         developerMode: org.developerMode ?? false,
         onlyTrusted: org.onlyTrusted ?? false,
+        officialBuildsOnly: org.officialBuildsOnly ?? false,
       };
     };
     // Its code is kept by digest before the version can serve: files that match their
@@ -1961,6 +2237,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         setGrant: (a, s, g) => this.setGrant(a, s, g),
         onlyTrusted: () => this.onlyTrusted(),
         setOnlyTrusted: (v) => this.setOnlyTrusted(v),
+        officialBuildsOnly: () => this.officialBuildsOnly(),
+        setOfficialBuildsOnly: (v) => this.setOfficialBuildsOnly(v),
         installState: (a) => this.installState(a),
         installHistory: (a) => this.installHistory(a),
         approveInstall: (a, b) => this.approveInstall(a, b),
@@ -1993,7 +2271,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           clearRequests: (app) => {
             this.ctx.storage.sql.exec("DELETE FROM sf_app_request WHERE app = ?", app);
           },
-          install: (app) => this.installMarketplaceApp(app),
+          install: (app, by) => this.installMarketplaceApp(app, by),
           now: () => new Date().toISOString(),
         }),
       },
@@ -2015,6 +2293,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   /** Installs one of them, as the control plane sealed it. The platform worker overrides it. */
   protected async installMarketplaceApp(
     _app: string,
+    _by: string,
   ): Promise<{ ok: true; version: string } | { ok: false; message: string }> {
     return { ok: false, message: "This server has no Marketplace." };
   }

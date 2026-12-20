@@ -31,15 +31,31 @@ import {
   type BridgeCall,
   type CronJob,
   type DatabaseAccess,
+  type HostDeps,
   type HostSetup,
   type ListedPerson,
   withLegacyFiles,
 } from "@stackforge/host-core";
 
 import type { ConsumedBridge } from "@stackforge/contracts/manifest";
+import { REALTIME_PATH, type RealtimeChannelRule } from "@stackforge/contracts/realtime";
+import { RealtimeHub } from "@stackforge/host-core";
+
 import type { AdminReply } from "./admin.ts";
+import {
+  JOINED_TABLE,
+  PING,
+  PONG,
+  allowed,
+  attach,
+  personOf,
+  socketPeers,
+  type SocketPeer,
+} from "./realtime.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
-import { r2FileStore } from "./files.ts";
+import { appOrigin } from "./address.ts";
+import { FILE_URL_PATH, signFileUrl } from "./file-url.ts";
+import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
 import { durableSql } from "./sql.ts";
 
 /** The bindings the platform worker gives its hosts. */
@@ -48,6 +64,9 @@ export interface HostBindings {
   SF_DATABASE: DurableObjectNamespace<DatabaseObject>;
   /** The European bucket of the apps' files (`blob.*`); absent, an App Host keeps them in its SQLite. */
   SF_BLOB_BUCKET?: R2Bucket;
+  /** The domain Organizations live under, and the platform secret that signs file addresses. */
+  SF_DOMAIN?: string;
+  SF_BACKUP_KEY?: string;
   /** The Organization's Org Host, which serves the directory of people and teams. */
   SF_ORG_HOST?: DurableObjectNamespace<DirectoryHost>;
 }
@@ -97,6 +116,8 @@ export interface AppHostConfig {
   secrets?: Record<string, string>;
   people?: Record<string, ListedPerson>;
   teams?: Record<string, { name: string }>;
+  /** The realtime channels of the manifest (`resources.realtime`), by name. */
+  realtime?: Record<string, RealtimeChannelRule>;
 }
 
 /** An App Host config from a recording header: the form the conformance suite speaks. */
@@ -127,10 +148,13 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
 export interface AppData {
   host: TableDump;
   databases: Record<string, TableDump>;
+  /** The files kept in the object store: listed here, their bytes are in the backup bucket. */
+  files?: BackedUpFile[];
 }
 
 /** The host's tables a backup keeps: the audit is never rewound, tickets are short-lived. */
-const backedUp = (table: string) => table !== "sf_audit" && table !== "sf_ticket";
+const backedUp = (table: string) =>
+  table !== "sf_audit" && table !== "sf_ticket" && table !== "sf_rt_joined";
 
 type Outcome<T> = { ok: true; result: T } | { ok: false; error: HostError };
 
@@ -139,6 +163,11 @@ export type RestorePoint = { kind: "bookmark"; bookmark: string } | { kind: "cop
 
 /** One database resource of one app: nothing but the app's own tables. */
 export class DatabaseObject extends DurableObject {
+  /** The bytes this database takes. */
+  size(): number {
+    return this.ctx.storage.sql.databaseSize;
+  }
+
   /** Applies the migrations not applied yet, all or none; returns how many ran. */
   migrate(migrations: string[]): number {
     const driver = durableSql(this.ctx.storage);
@@ -305,7 +334,121 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   constructor(ctx: DurableObjectState, env: HostBindings) {
     super(ctx, env);
-    for (const statement of [CONFIG, TICKETS, AUDIT, MAIL]) ctx.storage.sql.exec(statement);
+    for (const statement of [CONFIG, TICKETS, AUDIT, MAIL, JOINED_TABLE])
+      ctx.storage.sql.exec(statement);
+    // A page's keep-alive is answered without waking the host.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
+  }
+
+  // Realtime (M03): the WebSockets of the app's pages, kept through the host's sleep.
+
+  /** The sockets of this host as the realtime hub's peers. */
+  #sockets() {
+    return socketPeers(() => this.ctx.getWebSockets(), this.ctx.storage.sql);
+  }
+
+  #hub(): RealtimeHub {
+    const channels = (this.#open() ? this.#config?.realtime : undefined) ?? {};
+    return new RealtimeHub(channels, this.#sockets(), (person, action, where) =>
+      this.#authorize(person as SocketPeer["person"], action, where),
+    );
+  }
+
+  /**
+   * A page's socket, handed by the front door once it checked the session: `x-stackforge-realtime`
+   * says who it is for. Nothing else is served here.
+   */
+  override async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname !== REALTIME_PATH || request.headers.get("upgrade") !== "websocket")
+      return new Response("Not found.", { status: 404 });
+    const person = personOf(request);
+    if (person === null || !this.#open())
+      return new Response("This app is not available.", { status: 503 });
+    await this.#refreshDirectory();
+    const listed = this.#directory?.people[person.id] ?? this.#config?.people?.[person.id];
+    const pair = new WebSocketPair();
+    const [client, server] = [pair[0], pair[1]];
+    this.ctx.acceptWebSocket(server);
+    attach(server, { ...person, name: listed?.name ?? null });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const sockets = this.#sockets();
+    const peer = sockets.of(ws);
+    if (peer === null) return ws.close(1008, "Unknown socket.");
+    await this.#hub().receive(peer, typeof message === "string" ? message : "");
+  }
+
+  override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+    this.#leave(ws);
+    // Completes the closing handshake the page started.
+    try {
+      ws.close(code === 1005 || code === 1006 ? 1000 : code, "Bye.");
+    } catch {
+      // Already closed.
+    }
+  }
+
+  override async webSocketError(ws: WebSocket): Promise<void> {
+    this.#leave(ws);
+  }
+
+  /** A socket is gone: its channels are forgotten, and the others see the person leave. */
+  #leave(ws: WebSocket): void {
+    const sockets = this.#sockets();
+    const peer = sockets.of(ws);
+    sockets.forget(ws);
+    if (peer !== null) this.#hub().drop(peer);
+  }
+
+  /**
+   * Asks the app's `authorize` action, as the person who joins, whether they may join one
+   * instance of a channel. The app answers `true` or `{ allow: true }`; anything else refuses.
+   */
+  async #authorize(
+    person: SocketPeer["person"],
+    action: string,
+    where: { ch: string; key?: string },
+  ): Promise<boolean> {
+    const config = this.#open() ? this.#config : null;
+    const code = this.appCode();
+    if (config?.name === undefined || code === null) return false;
+    const requestId = crypto.randomUUID();
+    const ticket = await this.#issue(
+      {
+        kind: "user",
+        person: person.id,
+        session: person.session,
+        access: person.levels,
+        assurance: person.assurance,
+      },
+      requestId,
+      REQUEST_TICKET_SECONDS,
+    );
+    const exports = (
+      this.ctx as unknown as {
+        exports: { HostCapability(o: { props: CapabilityProps }): unknown };
+      }
+    ).exports;
+    const capability = exports.HostCapability({ props: { host: config.name, ticket } });
+    const response = await code.entrypoint({ host: capability }).fetch(
+      new Request(`https://app.internal/api/${encodeURIComponent(action)}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-stackforge-request-id": requestId,
+          "x-stackforge-actor": JSON.stringify({
+            kind: "user",
+            id: person.id,
+            levels: person.levels,
+          }),
+        },
+        body: JSON.stringify({ channel: where.ch, key: where.key ?? null }),
+      }),
+    );
+    return allowed(await response.json().catch(() => null));
   }
 
   /**
@@ -360,21 +503,73 @@ export class AppHostObject extends DurableObject<HostBindings> {
    * What a backup keeps of this app: its databases and the host's state (keys, files, queues,
    * timers, preferences), but not the audit, which a restore never rewinds, nor tickets.
    */
-  async exportData(): Promise<AppData> {
+  async exportData(where?: { org: string; app: string }): Promise<AppData> {
     const databases: Record<string, TableDump> = {};
     for (const name of this.#databaseNames())
       databases[name] = await this.#database(name).exportTables();
-    return { host: dumpTables(this.ctx.storage, backedUp), databases };
+    const data: AppData = { host: dumpTables(this.ctx.storage, backedUp), databases };
+    const buckets = this.#fileBuckets();
+    if (where !== undefined && buckets !== null)
+      data.files = await backUpFiles(
+        buckets.files,
+        this.ctx.id.toString(),
+        buckets.backup,
+        where.org,
+        where.app,
+      );
+    return data;
+  }
+
+  /** What this app takes, in bytes: its databases, its own host, and the files it keeps. */
+  async sizes(): Promise<{ database: number; host: number; files: number }> {
+    let database = 0;
+    for (const name of this.#databaseNames()) database += await this.#database(name).size();
+    let files = 0;
+    const bucket = this.env.SF_BLOB_BUCKET;
+    if (bucket !== undefined) {
+      const prefix = `files/${this.ctx.id.toString()}/`;
+      let cursor: string | undefined;
+      do {
+        const page = await bucket.list({ prefix, ...(cursor === undefined ? {} : { cursor }) });
+        for (const object of page.objects) files += object.size;
+        cursor = page.truncated ? page.cursor : undefined;
+      } while (cursor !== undefined);
+    }
+    return { database, host: this.ctx.storage.sql.databaseSize, files };
+  }
+
+  /** Where backups keep the bytes of the files (the Org Host seals the rest); the platform says. */
+  protected backupBucket(): R2Bucket | undefined {
+    return undefined;
+  }
+
+  /** The buckets of files and of backups, when this host has both. */
+  #fileBuckets(): { files: R2Bucket; backup: R2Bucket } | null {
+    const files = this.env.SF_BLOB_BUCKET;
+    const backup = this.backupBucket();
+    return files === undefined || backup === undefined ? null : { files, backup };
   }
 
   /** Puts back what {@link exportData} gave: the version it ran is the Org Host's to set. */
-  async importData(data: AppData): Promise<void> {
+  async importData(data: AppData, where?: { org: string; app: string }): Promise<void> {
     // A database made after the backup goes: the version put back does not know it.
     for (const name of this.#databaseNames())
       if (!(name in data.databases)) await this.#database(name).destroy();
     loadTables(this.ctx.storage, data.host, backedUp);
     for (const [name, dump] of Object.entries(data.databases))
       await this.#database(name).importTables(dump);
+    const buckets = this.#fileBuckets();
+    if (where !== undefined && buckets !== null && data.files !== undefined) {
+      const missing = await restoreFiles(
+        buckets.files,
+        this.ctx.id.toString(),
+        buckets.backup,
+        where.org,
+        where.app,
+        data.files,
+      );
+      if (missing > 0) console.error("restore: files missing from the backup bucket", missing);
+    }
     this.#host = null;
     this.#state = null;
     this.#config = null;
@@ -383,6 +578,14 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /** Erases the app's host and databases for good: the Organization is deleted. */
   async destroy(): Promise<void> {
+    const files = this.env.SF_BLOB_BUCKET;
+    if (files !== undefined) {
+      const prefix = `files/${this.ctx.id.toString()}/`;
+      for (let page = await files.list({ prefix }); ; page = await files.list({ prefix })) {
+        if (page.objects.length > 0) await files.delete(page.objects.map((o) => o.key));
+        if (!page.truncated) break;
+      }
+    }
     for (const name of this.#databaseNames()) await this.#database(name).destroy();
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
@@ -602,6 +805,33 @@ export class AppHostObject extends DurableObject<HostBindings> {
       : { kind: "job", id: actor.name };
   }
 
+  /**
+   * The addresses `blob.url` hands out, for an app installed in an Organization: the front door
+   * of its own address checks them (see file-url.ts). Without a bucket, a domain or the secret,
+   * the host hands out none.
+   */
+  #fileUrls(config: AppHostConfig): Pick<HostDeps, "fileUrl"> {
+    const { SF_BLOB_BUCKET: bucket, SF_DOMAIN: domain, SF_BACKUP_KEY: secret } = this.env;
+    const [org, app] = config.name?.split("/") ?? [];
+    if (bucket === undefined || domain === undefined || secret === undefined) return {};
+    if (org === undefined || app === undefined || org === "" || app === "") return {};
+    const host = this.ctx.id.toString();
+    return {
+      fileUrl: async (grant) => {
+        const token = await signFileUrl(secret, {
+          h: host,
+          r: grant.resource,
+          k: grant.key,
+          m: grant.method,
+          e: Date.parse(grant.expiresAt),
+          ...(grant.contentType === undefined ? {} : { t: grant.contentType }),
+          ...(grant.method === "PUT" && config.setup.files ? { l: config.setup.files } : {}),
+        });
+        return `${appOrigin(app, org, domain)}${FILE_URL_PATH}${token}`;
+      },
+    };
+  }
+
   /** The Organization this host belongs to, when an Org Host serves it. */
   #orgOf(config: AppHostConfig): string | null {
     const org = config.name?.split("/")[0];
@@ -699,6 +929,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const bucket = this.env.SF_BLOB_BUCKET;
     this.#host = new Host(config.setup, {
       state: this.#state,
+      ...this.#fileUrls(config),
       ...(bucket === undefined
         ? {}
         : { files: withLegacyFiles(r2FileStore(bucket, this.ctx.id.toString()), this.#state) }),
@@ -755,6 +986,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
               return this.#bridge(org, call);
             },
           }),
+      // The app's message to the pages that joined the channel.
+      realtime: (channel, key, event, data) => this.#hub().publish(channel, key, event, data),
       // Until the mail provider is wired (P2-18), the cloud host keeps mail as development does.
       sender: (appId, fromName) => ({ email: `${appId}@apps.localhost`, name: fromName ?? appId }),
       mailStatus: "captured",

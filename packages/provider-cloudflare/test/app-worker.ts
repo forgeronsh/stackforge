@@ -42,6 +42,12 @@ export class ControlObject extends BaseControl {
     const ns = (this.env as unknown as Env).SF_BACKUP_BUCKET;
     return ns === undefined ? null : ns.get(ns.idFromName("system"));
   }
+
+  /** The files deploys and submissions send: the deploys' bucket of the tests. */
+  protected override sourceBlobs(): BlobStore | null {
+    const ns = (this.env as unknown as Env).SF_BACKUP_BUCKET;
+    return ns === undefined ? null : ns.get(ns.idFromName("blobs"));
+  }
 }
 import { BuildObject as BaseBuild } from "../src/builds.ts";
 import type { BuildRunner } from "../src/build.ts";
@@ -383,6 +389,13 @@ export default {
         ]),
       );
       return Response.json(await org.install(bytes, update ?? {}));
+    }
+    if (url.pathname === "/__test/control" && env.SF_CONTROL !== undefined) {
+      // One call of the control plane, as the platform worker makes it.
+      const { method, args } = (await request.json()) as { method: string; args: unknown[] };
+      const control = env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control"));
+      const target = control as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+      return Response.json((await target[method]?.(...args)) ?? null);
     }
     if (url.pathname === "/__test/served") return Response.json(served.splice(0));
     if (url.pathname === "/__test/mail") return Response.json(outbox.splice(0));

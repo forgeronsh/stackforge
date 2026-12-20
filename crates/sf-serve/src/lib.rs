@@ -8,6 +8,7 @@ mod app;
 mod bridges;
 mod codemode;
 pub mod dev;
+mod files;
 pub mod host_http;
 pub mod hub;
 pub mod install;

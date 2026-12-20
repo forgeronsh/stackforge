@@ -187,6 +187,8 @@ pub enum HostCallOp {
     BlobGet,
     #[serde(rename = "blob.put")]
     BlobPut,
+    #[serde(rename = "blob.url")]
+    BlobUrl,
     #[serde(rename = "blob.delete")]
     BlobDelete,
     #[serde(rename = "blob.list")]
@@ -205,6 +207,8 @@ pub enum HostCallOp {
     StepGet,
     #[serde(rename = "step.put")]
     StepPut,
+    #[serde(rename = "realtime.publish")]
+    RealtimePublish,
     #[serde(rename = "email.send")]
     EmailSend,
     #[serde(rename = "people.get")]
@@ -285,6 +289,7 @@ impl ::std::fmt::Display for HostCallOp {
             Self::BlobHead => f.write_str("blob.head"),
             Self::BlobGet => f.write_str("blob.get"),
             Self::BlobPut => f.write_str("blob.put"),
+            Self::BlobUrl => f.write_str("blob.url"),
             Self::BlobDelete => f.write_str("blob.delete"),
             Self::BlobList => f.write_str("blob.list"),
             Self::QueueSend => f.write_str("queue.send"),
@@ -294,6 +299,7 @@ impl ::std::fmt::Display for HostCallOp {
             Self::SecretGet => f.write_str("secret.get"),
             Self::StepGet => f.write_str("step.get"),
             Self::StepPut => f.write_str("step.put"),
+            Self::RealtimePublish => f.write_str("realtime.publish"),
             Self::EmailSend => f.write_str("email.send"),
             Self::PeopleGet => f.write_str("people.get"),
             Self::PeopleSearch => f.write_str("people.search"),
@@ -337,6 +343,7 @@ impl ::std::str::FromStr for HostCallOp {
             "blob.head" => Ok(Self::BlobHead),
             "blob.get" => Ok(Self::BlobGet),
             "blob.put" => Ok(Self::BlobPut),
+            "blob.url" => Ok(Self::BlobUrl),
             "blob.delete" => Ok(Self::BlobDelete),
             "blob.list" => Ok(Self::BlobList),
             "queue.send" => Ok(Self::QueueSend),
@@ -346,6 +353,7 @@ impl ::std::str::FromStr for HostCallOp {
             "secret.get" => Ok(Self::SecretGet),
             "step.get" => Ok(Self::StepGet),
             "step.put" => Ok(Self::StepPut),
+            "realtime.publish" => Ok(Self::RealtimePublish),
             "email.send" => Ok(Self::EmailSend),
             "people.get" => Ok(Self::PeopleGet),
             "people.search" => Ok(Self::PeopleSearch),

@@ -10,7 +10,21 @@
  * on the server: no hand-written markup for what the kit draws. Same policy as the sign-in: no
  * script, forms only.
  */
+import type { Region } from "./region.tsx";
+import { HostingPage, type HostingData, type HostingTab } from "./console-hosting.tsx";
+import { UpdatesPage } from "./console-updates.tsx";
 import { UsagePage } from "./console-usage.tsx";
+import {
+  AppBody,
+  DeveloperAppsBody,
+  type ProfileEntry,
+  ReviewBody,
+  ReviewQueueBody,
+  SubmissionBody,
+  SubmissionsBody,
+  type DeveloperView,
+} from "./console-developer.tsx";
+import type { PartnerRequest, Submission } from "./developer.ts";
 import {
   Activity01Icon,
   Analytics01Icon,
@@ -20,10 +34,8 @@ import {
   CircleIcon,
   CreditCardIcon,
   CustomerSupportIcon,
-  Database01Icon,
   FileSearchIcon,
   FingerPrintIcon,
-  Globe02Icon,
   HistoryIcon,
   Home01Icon,
   Key01Icon,
@@ -77,6 +89,8 @@ export interface ConsoleAccount {
   name: string;
   email: string | null;
   devices: { id: string; name: string; used: number }[];
+  /** Whether it reviews the Developer Program's submissions for Forgeron. */
+  reviewer?: boolean;
 }
 
 export interface ConsoleOrganization {
@@ -86,6 +100,10 @@ export interface ConsoleOrganization {
   icon?: boolean;
   /** Whether its owner hid its "Finish setting up" card, or skipped its setup. */
   setupHidden?: boolean;
+  /** Where its servers are; absent, Europe. */
+  region?: Region;
+  /** When it was created, in seconds. */
+  created?: number;
 }
 
 /** One Organization's page, as account.ts reads it from its control plane and Org Host. */
@@ -118,6 +136,8 @@ export interface OrganizationView extends ConsoleOrganization {
   invitations: { id: string; email: string; admin: boolean; expires: number }[];
   /** Its recent builds, loaded for the Usage page only. */
   builds?: BuildSummary[];
+  /** What its server reports, loaded for the Hosting pages only. */
+  hosting?: HostingData;
   /** Its MCP address: the tool list mode, who is connected, and what it did lately. */
   mcp: {
     classic: boolean;
@@ -201,6 +221,9 @@ function accountNav(account: ConsoleAccount, organizations: ConsoleOrganization[
         },
         { href: "/developer/team", label: "Developers", icon: UserMultiple02Icon },
         { href: "/developer/verification", label: "Verification", icon: Building03Icon },
+        ...(account.reviewer === true
+          ? [{ href: "/developer/review", label: "Review", icon: CheckmarkCircle02Icon }]
+          : []),
       ],
     },
     {
@@ -225,6 +248,7 @@ function organizationNav(org: OrganizationView): Nav {
         { href: base, label: "Overview", icon: Home01Icon },
         { href: `${base}/usage`, label: "Usage", icon: Analytics01Icon },
         { href: `${base}/apps`, label: "Apps", icon: Package02Icon, count: org.apps.length },
+        { href: `${base}/hosting`, label: "Hosting", icon: ServerStack01Icon },
         { href: `${base}/builds`, label: "Builds", icon: PackageProcess01Icon },
         { href: `${base}/updates`, label: "Updates", icon: RefreshIcon },
       ],
@@ -241,7 +265,6 @@ function organizationNav(org: OrganizationView): Nav {
       title: "Settings",
       items: [
         { href: `${base}/settings`, label: "General", icon: Settings01Icon },
-        { href: `${base}/settings/domains`, label: "Domains", icon: Globe02Icon },
         {
           href: `${base}/settings/members`,
           label: "Members",
@@ -249,8 +272,6 @@ function organizationNav(org: OrganizationView): Nav {
           count: org.members.length,
         },
         { href: `${base}/settings/mcp`, label: "AI access (MCP)", icon: Key01Icon },
-        { href: `${base}/settings/hosting`, label: "Hosting and limits", icon: ServerStack01Icon },
-        { href: `${base}/settings/data`, label: "Data and backups", icon: Database01Icon },
       ],
     },
   ];
@@ -615,28 +636,6 @@ const ACCOUNT_SECTIONS: Record<
       />
     ),
   },
-  "/developer/apps": {
-    title: "Apps",
-    group: "Developer Program",
-    sub: "The apps you publish, each under its reserved identifier.",
-    draw: () => (
-      <Soon
-        title="No app yet"
-        text={
-          <>
-            An app appears here once you deploy it with <Code>stackforge deploy</Code>.
-          </>
-        }
-        holds={[
-          <>
-            Each app's identifier (such as <Code>acme.crm</Code>), versions and where it is
-            installed
-          </>,
-          "Its permissions, as its manifest declares them",
-        ]}
-      />
-    ),
-  },
   "/developer/builds": {
     title: "Builds",
     group: "Developer Program",
@@ -648,22 +647,6 @@ const ACCOUNT_SECTIONS: Record<
         holds={[
           "Each build with its steps, its checks and its log",
           "The permissions a version adds, before it goes out",
-        ]}
-      />
-    ),
-  },
-  "/developer/submissions": {
-    title: "Submissions",
-    group: "Developer Program",
-    sub: "What you ask Forgeron to review: a Marketplace listing, exceptional access, early access.",
-    draw: () => (
-      <Soon
-        title="No submission"
-        text="Nothing waits for a review."
-        holds={[
-          "Marketplace listings and their updates",
-          "Requests for exceptional access and early features",
-          "Each decision, with its code and its reason",
         ]}
       />
     ),
@@ -876,6 +859,117 @@ const ACCOUNT_SECTIONS: Record<
 };
 
 /** A page of the account level other than the overview, or null when there is none. */
+/** What a Developer Program page shows, by its path. */
+export type DeveloperPage =
+  | { kind: "apps"; view: DeveloperView }
+  | {
+      kind: "app";
+      app: ProfileEntry;
+      organizations: { handle: string; name: string }[];
+      origin: string;
+      error?: string;
+    }
+  | { kind: "submissions"; view: DeveloperView }
+  | { kind: "submission"; submission: Submission }
+  | { kind: "review"; waiting: Submission[]; decided: Submission[]; partners: PartnerRequest[] }
+  | { kind: "reviewing"; submission: Submission; error?: string };
+
+/** A page of the Developer Program: Apps, Submissions, one submission, the review queue. */
+export function developerPage(
+  page: DeveloperPage,
+  account: ConsoleAccount,
+  organizations: ConsoleOrganization[],
+  nonce: string,
+): Rendered {
+  const group = "Developer Program";
+  const frame = (
+    title: string,
+    here: string,
+    crumbs: [string, string?][],
+    body: ReactNode,
+    line?: ReactNode,
+    refresh = false,
+  ): Rendered => ({
+    status: 200,
+    html: shell({
+      title,
+      account,
+      organizations,
+      here,
+      crumbs: [[group], ...crumbs],
+      body: (
+        <>
+          <PageHeading title={title} {...(line === undefined ? {} : { line })} />
+          {body}
+        </>
+      ),
+      nonce,
+      ...(refresh ? { refresh: true } : {}),
+    }),
+  });
+  const moving = (s: Submission) => s.state === "uploading" || s.state === "building";
+  switch (page.kind) {
+    case "apps":
+      return frame(
+        page.view.developer === null ? "Join the Developer Program" : "Apps",
+        "/developer/apps",
+        [["Apps"]],
+        <DeveloperAppsBody view={page.view} />,
+        page.view.developer === null
+          ? "Publish apps in the Marketplace of Forgeron Cloud, for every Organization."
+          : "The apps you publish, each under its reserved identifier.",
+      );
+    case "app":
+      return frame(
+        page.app.releases[0]?.about.name || page.app.app,
+        "/developer/apps",
+        [["Apps", "/developer/apps"], [page.app.app]],
+        <AppBody
+          app={page.app}
+          organizations={page.organizations}
+          origin={page.origin}
+          {...(page.error === undefined ? {} : { error: page.error })}
+        />,
+      );
+    case "submissions":
+      return frame(
+        "Submissions",
+        "/developer/submissions",
+        [["Submissions"]],
+        <SubmissionsBody view={page.view} />,
+        "Each publication on your profile and each Marketplace request, with its decision.",
+        page.view.submissions.some(moving),
+      );
+    case "submission":
+      return frame(
+        `${page.submission.app} ${page.submission.version ?? ""}`.trim(),
+        "/developer/submissions",
+        [["Submissions", "/developer/submissions"], [page.submission.id]],
+        <SubmissionBody s={page.submission} />,
+        undefined,
+        moving(page.submission),
+      );
+    case "review":
+      return frame(
+        "Review",
+        "/developer/review",
+        [["Review"]],
+        <ReviewQueueBody waiting={page.waiting} decided={page.decided} partners={page.partners} />,
+        "The versions developers asked the Marketplace for, waiting for a decision.",
+      );
+    case "reviewing":
+      return frame(
+        `${page.submission.app} ${page.submission.version ?? ""}`.trim(),
+        "/developer/review",
+        [["Review", "/developer/review"], [page.submission.id]],
+        <ReviewBody
+          s={page.submission}
+          {...(page.error === undefined ? {} : { error: page.error })}
+        />,
+      );
+  }
+}
+
 export function accountSectionPage(
   path: string,
   account: ConsoleAccount,
@@ -918,11 +1012,12 @@ const ORGANIZATION_SECTIONS = [
   "/audit",
   "/support",
   "/settings",
-  "/settings/domains",
   "/settings/members",
   "/settings/mcp",
-  "/settings/hosting",
-  "/settings/data",
+  "/hosting",
+  "/hosting/apps",
+  "/hosting/domains",
+  "/hosting/backups",
 ] as const;
 export type OrganizationSection = (typeof ORGANIZATION_SECTIONS)[number];
 
@@ -935,15 +1030,44 @@ const SECTION_TITLES: Record<OrganizationSection, [string, string?]> = {
   "/audit": ["Audit log", "Operations"],
   "/support": ["Support access", "Operations"],
   "/settings": ["General", "Settings"],
-  "/settings/domains": ["Domains", "Settings"],
   "/settings/members": ["Members", "Settings"],
   "/settings/mcp": ["AI access (MCP)", "Settings"],
-  "/settings/hosting": ["Hosting and limits", "Settings"],
-  "/settings/data": ["Data and backups", "Settings"],
+  "/hosting": ["Hosting"],
+  "/hosting/apps": ["Apps", "Hosting"],
+  "/hosting/domains": ["Domains", "Hosting"],
+  "/hosting/backups": ["Backups", "Hosting"],
+};
+
+/** The tab of the Hosting page a section is. */
+const HOSTING_SECTIONS: Partial<Record<OrganizationSection, HostingTab>> = {
+  "/hosting": "overview",
+  "/hosting/apps": "apps",
+  "/hosting/domains": "domains",
+  "/hosting/backups": "backups",
 };
 
 const when = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
 const stamp = (t: number) => new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ");
+
+/** The path of the title bar of a Hosting page: its tab, and the app under Apps. */
+function hostingCrumbs(
+  org: OrganizationView,
+  section: OrganizationSection,
+  tab: HostingTab,
+): [string, string?][] {
+  const base = `/orgs/${org.handle}`;
+  const found = org.hosting?.app;
+  if (tab === "apps" && found !== undefined)
+    return [
+      [org.name, base],
+      ["Hosting", `${base}/hosting`],
+      ["Apps", `${base}/hosting/apps`],
+      [found.facts?.live?.name ?? found.slug],
+    ];
+  return section === "/hosting"
+    ? [[org.name, base], ["Hosting"]]
+    : [[org.name, base], ["Hosting", `${base}/hosting`], [SECTION_TITLES[section][0]]];
+}
 
 /** One Organization: the section asked, inside its own sidebar. */
 export function organizationPage(
@@ -984,35 +1108,6 @@ export function organizationPage(
       </Notice>
       <Post action={`${base}/join`} label="Join as admin" variant="primary" />
     </>
-  );
-  const places = (
-    <Grid
-      head={["", "Address", "State"]}
-      rows={[
-        [
-          <b key="s">Sign-in</b>,
-          <Address key="a" url={`${org.signIn}/`} />,
-          <Tag key="t" tone="green" dot>
-            Live
-          </Tag>,
-        ],
-        [
-          <b key="h">Hub</b>,
-          hub === undefined ? <Faint>Not installed</Faint> : <Address url={hub.url} />,
-          <State key="s" app={hub} />,
-        ],
-        [
-          <b key="m">Administration</b>,
-          admin === undefined ? <Faint>Not installed</Faint> : <Address url={admin.url} />,
-          <State key="s" app={admin} />,
-        ],
-        ...apps.map((a) => [
-          <b key="n">{a.app}</b>,
-          <Address key="a" url={a.url} />,
-          <State key="s" app={a} />,
-        ]),
-      ]}
-    />
   );
   const appsTable =
     apps.length === 0 && hub === undefined && admin === undefined ? (
@@ -1089,6 +1184,11 @@ export function organizationPage(
       </div>
     );
 
+  const tab = HOSTING_SECTIONS[section];
+  const hostingBody =
+    tab === undefined || org.hosting === undefined ? null : (
+      <HostingPage org={org} data={org.hosting} tab={tab} now={Date.now()} />
+    );
   const draw: Record<OrganizationSection, () => ReactNode> = {
     "": () => (
       <>
@@ -1153,13 +1253,9 @@ export function organizationPage(
     "/usage": () => <UsagePage org={org} builds={org.builds ?? []} now={Date.now()} />,
     "/apps": () => appsTable,
     "/updates": () => (
-      <Soon
-        title="Up to date"
-        text="Forgeron Cloud keeps the Organization's runtime current."
-        holds={[
-          "New versions of the runtime, what they change, and when they are planned",
-          "Updates of the apps that wait for an admin's approval",
-        ]}
+      <UpdatesPage
+        apps={org.apps}
+        adminUrl={admin === undefined ? null : `${admin.url.replace(/\/$/, "")}/`}
       />
     ),
     "/logs": () => (
@@ -1313,20 +1409,6 @@ export function organizationPage(
               />,
             ],
           ]}
-        />
-      </>
-    ),
-    "/settings/domains": () => (
-      <>
-        <Heading
-          title="Places"
-          line="Where its members go. Every app signs in through the organization's address."
-        />
-        {places}
-        <Soon
-          title="No domain of your own yet"
-          text="Each app has an address under this Organization's."
-          holds={["Your own domain, checked by a DNS record"]}
         />
       </>
     ),
@@ -1493,27 +1575,17 @@ export function organizationPage(
         )}
       </>
     ),
-    "/settings/hosting": () => (
-      <Soon
-        title="One server for this Organization"
-        text="Its limits show here once its apps run online."
-        holds={["Where its data lives", "The limits of its database, files and compute"]}
-      />
-    ),
-    "/settings/data": () => (
-      <Soon
-        title="No backup yet"
-        text="Backups start with the first app that keeps data online."
-        holds={["Restore to any point of the last 30 days", "A full export, whenever you want it"]}
-      />
-    ),
+    "/hosting": () => hostingBody,
+    "/hosting/apps": () => hostingBody,
+    "/hosting/domains": () => hostingBody,
+    "/hosting/backups": () => hostingBody,
   };
   const [title, group] = SECTION_TITLES[section];
   const body = (
     <>
       {message?.error === undefined ? null : <Notice tone="red">{message.error}</Notice>}
       {message?.done === undefined ? null : <Notice tone="green">{message.done}</Notice>}
-      {section === "" ? null : (
+      {section === "" || tab !== undefined ? null : (
         <>
           <PageHeading title={title} />
           {section === "/settings/members" ? join : null}
@@ -1528,8 +1600,11 @@ export function organizationPage(
       title: section === "" ? org.name : `${title} · ${org.name}`,
       account,
       organizations,
-      here: `${base}${section}`,
-      crumbs: [[org.name, base], ...(group === undefined ? [] : [[group] as [string]]), [title]],
+      here: tab === undefined ? `${base}${section}` : `${base}/hosting`,
+      crumbs:
+        tab === undefined
+          ? [[org.name, base], ...(group === undefined ? [] : [[group] as [string]]), [title]]
+          : hostingCrumbs(org, section, tab),
       actions:
         org.joined && org.forgeron ? (
           <LinkKey href={`${org.signIn}/forgeron/start`} variant="primary">

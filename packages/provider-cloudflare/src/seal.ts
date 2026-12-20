@@ -11,6 +11,7 @@ import {
 } from "@stackforge/contracts/bundle";
 import { isReservedAppId, preAuthEncoding } from "@stackforge/contracts/trust";
 
+import { inspectBundle } from "./build.ts";
 import type { Signer } from "./signer.ts";
 
 const toBase64 = (bytes: Uint8Array) => {
@@ -31,7 +32,11 @@ export interface BuildSeal {
   };
 }
 
-export type SealRefusal = "invalid_statement" | "other_bundle" | "not_built_here";
+export type SealRefusal =
+  | "invalid_statement"
+  | "other_bundle"
+  | "not_built_here"
+  | "not_countersigned";
 
 /**
  * Seals `statement` for the bundle `digest` (`sha256:…`, of bundle.json) that a build made. The
@@ -41,14 +46,21 @@ export async function sealBuild(
   digest: string,
   statement: unknown,
   signer: Signer,
+  /**
+   * `built`: a bundle Forgeron's build worker made. `countersigned`: a bundle built elsewhere
+   * (the developer's workstation, their CI or a service key), which Forgeron only vouches for:
+   * the seal is the same, the statement's `signer.via` tells which one it is.
+   */
+  provenance: "built" | "countersigned" = "built",
 ): Promise<{ ok: true; seal: BuildSeal } | { ok: false; reason: SealRefusal }> {
   const parsed = ReleaseStatementSchema.safeParse(statement);
   if (!parsed.success) return { ok: false, reason: "invalid_statement" };
   const release: ReleaseStatement = parsed.data;
   if (`sha256:${release.subject[0]?.digest.sha256}` !== digest)
     return { ok: false, reason: "other_bundle" };
-  if (release.predicate.signer.via !== "build-worker")
-    return { ok: false, reason: "not_built_here" };
+  const built = release.predicate.signer.via === "build-worker";
+  if (provenance === "built" && !built) return { ok: false, reason: "not_built_here" };
+  if (provenance === "countersigned" && built) return { ok: false, reason: "not_countersigned" };
   const payload = new TextEncoder().encode(JSON.stringify(release));
   const signature = await signer.sign(preAuthEncoding(IN_TOTO_PAYLOAD_TYPE, payload));
   return {
@@ -130,4 +142,100 @@ export async function sealOfficialBuild(
   if (typeof app !== "string" || !isReservedAppId(app))
     return { ok: false, reason: "not_official" };
   return sealRecordedBuild(build, signer, log);
+}
+
+/** What a developer's CLI says of the Static Analyser's run before the bundle was packed. */
+export interface AnalysisClaim {
+  /** The CLI that ran it (its version). */
+  analyzer: string;
+  errors: number;
+  warnings: number;
+  /** The digest of bundle.json the run ended in: the claim names this bundle and no other. */
+  bundle: string;
+}
+
+export type CountersignRefusal =
+  | "bad_bundle"
+  | "analysis_errors"
+  | "analysis_other_bundle"
+  | "needs_clearance"
+  | "not_logged"
+  | SealRefusal;
+
+/**
+ * Forgeron's production countersign of a bundle built elsewhere (the developer's workstation, CI
+ * or a service key): the Seal Worker reads the archive itself (never a digest or a statement it
+ * is given), checks it is a whole app bundle of `app`, that the Static Analyser's run the CLI
+ * reports was clean and ended in this very bundle, and that it asks for no `system.*` or
+ * `feature.*` permission (those need a Clearance a person reads). It never builds, and sees no
+ * source: the seal says "a recognized developer sent this, its analysis was clean".
+ */
+export async function countersignBundle(
+  input: {
+    archive: Uint8Array<ArrayBuffer>;
+    app: string;
+    owner: { kind: "person" | "organization"; handle: string };
+    signer: { identity: string; via: "workstation" | "ci" | "service-key" };
+    analysis: AnalysisClaim;
+    at: string;
+  },
+  signer: Signer,
+  log?: SealLog,
+): Promise<
+  | {
+      ok: true;
+      seal: BuildSeal;
+      digest: string;
+      version: string;
+      permissions: string[];
+      logIndex: number | null;
+    }
+  | { ok: false; reason: CountersignRefusal; detail?: string }
+> {
+  const checked = await inspectBundle(
+    input.archive,
+    {
+      app: input.app,
+      owner: input.owner,
+      distribution: "internal",
+      requestedBy: input.signer.identity,
+    },
+    { id: "countersign", at: input.at },
+    input.signer,
+  );
+  if (!checked.ok)
+    return {
+      ok: false,
+      reason: "bad_bundle",
+      detail:
+        checked.detail === undefined ? checked.reason : `${checked.reason}: ${checked.detail}`,
+    };
+  const { analysis } = input;
+  if (analysis.errors !== 0)
+    return { ok: false, reason: "analysis_errors", detail: `${analysis.errors} error(s)` };
+  if (analysis.bundle !== checked.digest) return { ok: false, reason: "analysis_other_bundle" };
+  let permissions: string[] = [];
+  let version = "";
+  try {
+    const manifest = JSON.parse(new TextDecoder().decode(checked.files.get("manifest.json"))) as {
+      app?: { version?: string };
+      permissions?: Record<string, unknown>;
+    };
+    permissions = Object.keys(manifest.permissions ?? {});
+    version = String(manifest.app?.version ?? "");
+  } catch {
+    return { ok: false, reason: "bad_bundle", detail: "manifest.json" };
+  }
+  const exceptional = permissions.find((p) => p.startsWith("system.") || p.startsWith("feature."));
+  if (exceptional !== undefined)
+    return { ok: false, reason: "needs_clearance", detail: exceptional };
+  const sealed = await sealBuild(checked.digest, checked.statement, signer, "countersigned");
+  if (!sealed.ok) return sealed;
+  let logIndex: number | null = null;
+  if (log !== undefined) {
+    const logged = await log.append(new TextEncoder().encode(JSON.stringify(sealed.seal)));
+    if (!logged.ok) return { ok: false, reason: "not_logged" };
+    logIndex = logged.index;
+  }
+  return { ok: true, seal: sealed.seal, digest: checked.digest, version, permissions, logIndex };
 }

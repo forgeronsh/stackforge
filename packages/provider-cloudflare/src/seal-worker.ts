@@ -14,6 +14,10 @@ import type { BuildObject } from "./builds.ts";
 import type { LogObject } from "./log.ts";
 import { localSigner, type Signer } from "./signer.ts";
 import {
+  countersignBundle,
+  type AnalysisClaim,
+  type BuildSeal,
+  type CountersignRefusal,
   sealOfficialBuild,
   sealRecordedBuild,
   type RecordedBuild,
@@ -97,6 +101,34 @@ export default class SealService extends WorkerEntrypoint<SealBindings> {
     const sealed = await sealOfficialBuild(build, signer, log);
     if (!sealed.ok) return sealed;
     return { ok: true, logIndex: sealed.logIndex ?? 0 };
+  }
+
+  /**
+   * Counter-signs a bundle built elsewhere (see `countersignBundle`): the seal that goes in its
+   * signature.json, the bundle's digest and version. `not_configured` while the Worker has no
+   * release key or log.
+   */
+  async countersign(input: {
+    archive: Uint8Array<ArrayBuffer>;
+    app: string;
+    owner: { kind: "person" | "organization"; handle: string };
+    signer: { identity: string; via: "workstation" | "ci" | "service-key" };
+    analysis: AnalysisClaim;
+  }): Promise<
+    | { ok: true; seal: BuildSeal; digest: string; version: string; logIndex: number | null }
+    | { ok: false; reason: CountersignRefusal | "not_configured"; detail?: string }
+  > {
+    const logs = this.env.SF_LOG;
+    const signer = await releaseSigner(this.env);
+    if (logs === undefined || signer === null) return { ok: false, reason: "not_configured" };
+    const done = await countersignBundle(
+      { ...input, at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z") },
+      signer,
+      logs.get(logs.idFromName(SEAL_LOG)),
+    );
+    if (!done.ok) return done;
+    const { permissions: _kept, ...reply } = done;
+    return reply;
   }
 
   /** The log's public read API (`/checkpoint`, `/tile/…`), for the platform to serve. */

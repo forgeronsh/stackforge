@@ -205,6 +205,7 @@ pub mod limits {
     pub const BLOB_JSON_BYTES: usize = 8_388_608;
     pub const BLOB_BYTES: usize = 104_857_600;
     pub const BLOB_KEY_BYTES: usize = 1024;
+    pub const BLOB_URL_SECONDS: u64 = 3600;
     pub const QUEUE_MESSAGE_BYTES: usize = 131_072;
     pub const QUEUE_BATCH: usize = 100;
     pub const QUEUE_DELAY_SECONDS: i64 = 43_200;
@@ -215,6 +216,7 @@ pub mod limits {
     pub const PEOPLE_IDS: usize = 100;
     pub const PEOPLE_SEARCH_LIMIT: u64 = 50;
     pub const PREFERENCES_BYTES: usize = 65_536;
+    pub const REALTIME_MESSAGE_BYTES: usize = 32_768;
     pub const CALL_TIMEOUT_MS: u64 = 30_000;
 
     /// The limits as `host.hello` gives them, in the contract's names.
@@ -230,6 +232,7 @@ pub mod limits {
             "blob_json_bytes": BLOB_JSON_BYTES,
             "blob_bytes": BLOB_BYTES,
             "blob_key_bytes": BLOB_KEY_BYTES,
+            "blob_url_seconds": BLOB_URL_SECONDS,
             "queue_message_bytes": QUEUE_MESSAGE_BYTES,
             "queue_batch": QUEUE_BATCH,
             "queue_delay_seconds": QUEUE_DELAY_SECONDS,
@@ -241,6 +244,7 @@ pub mod limits {
             "people_ids": PEOPLE_IDS,
             "people_search_limit": PEOPLE_SEARCH_LIMIT,
             "preferences_bytes": PREFERENCES_BYTES,
+            "realtime_message_bytes": REALTIME_MESSAGE_BYTES,
         })
     }
 }
@@ -258,6 +262,8 @@ pub enum ResourceKind {
     Job,
     /// An operation of another app the manifest consumes (`bridges.consumes`, Bridges v1).
     Bridge,
+    /// A realtime channel the pages of the app join (M03).
+    Realtime,
 }
 
 impl ResourceKind {
@@ -272,6 +278,7 @@ impl ResourceKind {
             Self::Secret => "secret",
             Self::Job => "job",
             Self::Bridge => "bridge",
+            Self::Realtime => "realtime",
         }
     }
 
@@ -286,6 +293,7 @@ impl ResourceKind {
             "secret" => Self::Secret,
             "job" => Self::Job,
             "bridge" => Self::Bridge,
+            "realtime" => Self::Realtime,
             _ => return None,
         })
     }
@@ -304,6 +312,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("blob.head", Some(ResourceKind::Blob)),
     ("blob.get", Some(ResourceKind::Blob)),
     ("blob.put", Some(ResourceKind::Blob)),
+    ("blob.url", Some(ResourceKind::Blob)),
     ("blob.delete", Some(ResourceKind::Blob)),
     ("blob.list", Some(ResourceKind::Blob)),
     ("queue.send", Some(ResourceKind::Queue)),
@@ -313,6 +322,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("secret.get", Some(ResourceKind::Secret)),
     ("step.get", Some(ResourceKind::Job)),
     ("step.put", Some(ResourceKind::Job)),
+    ("realtime.publish", Some(ResourceKind::Realtime)),
     ("email.send", None),
     ("bridge.call", Some(ResourceKind::Bridge)),
     ("people.get", None),

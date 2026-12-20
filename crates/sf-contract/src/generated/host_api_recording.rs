@@ -377,6 +377,8 @@ pub enum HostRecordingLineVariant0ResourcesItemKind {
     Secret,
     #[serde(rename = "job")]
     Job,
+    #[serde(rename = "realtime")]
+    Realtime,
 }
 impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0ResourcesItemKind {
     type Error = self::error::ConversionError;
@@ -402,6 +404,7 @@ impl ::std::fmt::Display for HostRecordingLineVariant0ResourcesItemKind {
             Self::Schedule => f.write_str("schedule"),
             Self::Secret => f.write_str("secret"),
             Self::Job => f.write_str("job"),
+            Self::Realtime => f.write_str("realtime"),
         }
     }
 }
@@ -416,6 +419,7 @@ impl ::std::str::FromStr for HostRecordingLineVariant0ResourcesItemKind {
             "schedule" => Ok(Self::Schedule),
             "secret" => Ok(Self::Secret),
             "job" => Ok(Self::Job),
+            "realtime" => Ok(Self::Realtime),
             _ => Err("invalid value".into()),
         }
     }

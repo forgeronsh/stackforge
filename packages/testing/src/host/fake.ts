@@ -47,6 +47,8 @@ export class HostFake {
   readonly audit: AuditEvent[] = [];
   /** Every mail sent, oldest first: a fake host never sends, it keeps them. */
   readonly outbox: CapturedMail[] = [];
+  /** Every realtime message the app published, oldest first: nobody is connected to a fake. */
+  readonly published: { channel: string; key: string | null; event: string; data: unknown }[] = [];
   readonly #host: Host;
   /** Tickets issued by `ticket`, beside the header's. */
   readonly #tickets = new Map<string, Actor>();
@@ -66,6 +68,8 @@ export class HostFake {
       /** The manifest's `bridges.consumes`, and who answers the calls (Bridges v1). */
       bridges?: HostSetup["bridges"];
       bridge?: HostDeps["bridge"];
+      /** Signs the addresses of `blob.url`; absent, the fake hands out none. */
+      fileUrl?: HostDeps["fileUrl"];
     } = {},
   ) {
     const h = RecordingHeader.parse(header);
@@ -96,6 +100,7 @@ export class HostFake {
       },
       {
         state: new HostState(memorySqlite(), { now: () => h.now, nextId }),
+        ...(options.fileUrl === undefined ? {} : { fileUrl: options.fileUrl }),
         databases: localDatabases(databases),
         audit: {
           lastHash: () => audit.at(-1)?.hash ?? null,
@@ -112,6 +117,10 @@ export class HostFake {
         mailStatus: "captured",
         ...(options.admin === undefined ? {} : { admin: options.admin }),
         ...(options.bridge === undefined ? {} : { bridge: options.bridge }),
+        realtime: (channel, key, event, data) => {
+          this.published.push({ channel, key: key ?? null, event, data });
+          return 0;
+        },
         mail: (m) =>
           this.outbox.push({
             ...m,

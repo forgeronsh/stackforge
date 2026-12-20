@@ -31,7 +31,7 @@ pub use audit::{
 };
 pub use clock::Clock;
 pub use database::{Migration, MigrationError};
-pub use files::FileLimits;
+pub use files::{FILE_URL_PATH, FileGrant, FileLimits, FileUrls};
 pub use instance::{InstanceKey, KeyError, verify_signature};
 pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
 pub use people::{Directory, DirectoryReader, People, Person, PersonKind};
@@ -192,6 +192,7 @@ pub struct Host {
     listener: Option<Box<dyn Fn(HostEvent) + Send + Sync>>,
     /// For a development version (C9): past this time (RFC 3339), every call is refused.
     expires_at: Option<String>,
+    file_urls: Option<FileUrls>,
     /// Starts as the setup says, then follows the runtime's hourly self-check.
     integrity: Mutex<Integrity>,
     /// The audit chain was broken at start (SF6014).
@@ -201,6 +202,8 @@ pub struct Host {
     /// The operations of other apps the manifest consumes, by name, and who reaches the
     /// providers (Bridges v1); `None`: no other app is reachable.
     bridges: Option<(BTreeMap<String, Consumed>, Arc<dyn Bridges>)>,
+    /// Who hands the app's realtime messages to the pages (M03); `None`: nobody is connected.
+    realtime: Option<Arc<dyn Realtime>>,
 }
 
 /// An operation of another app the manifest consumes (`bridges.consumes`).
@@ -317,6 +320,13 @@ pub trait Bridges: Send + Sync {
     fn call(&self, request: &BridgeRequest<'_>) -> OpResult;
 }
 
+/// Where the app's realtime messages go (`realtime.publish`): the front's sockets.
+pub trait Realtime: Send + Sync {
+    /// Hands the message to whoever joined the channel (or its instance `key`): how many
+    /// sockets it reached.
+    fn publish(&self, channel: &str, key: Option<&str>, event: &str, data: &Value) -> usize;
+}
+
 /// The server side of the Administration ops (`admin.*`, P2-14): the host has checked the
 /// app's system permission, the integrity and the person of the ticket, and audited the call;
 /// the server checks that person's own rights and acts.
@@ -394,10 +404,12 @@ impl Host {
             mail_dir,
             listener: None,
             expires_at: None,
+            file_urls: None,
             integrity,
             chain_broken,
             admin: None,
             bridges: None,
+            realtime: None,
         };
         Ok((host, events))
     }
@@ -423,6 +435,72 @@ impl Host {
         self.expires_at = Some(at.into());
     }
 
+    /// Lets this host hand out addresses for its files (`blob.url`); the front that serves them
+    /// checks them with [`Host::open_file_url`].
+    pub fn serve_file_urls(&mut self, urls: FileUrls) {
+        self.file_urls = Some(urls);
+    }
+
+    /// What the address `token` allows, when this host signed it and it has not expired.
+    #[must_use]
+    pub fn open_file_url(&self, token: &str) -> Option<FileGrant> {
+        let now = jiff::Timestamp::now().as_second();
+        self.file_urls.as_ref()?.open(token, now)
+    }
+
+    /// The file an address downloads: its description and its bytes.
+    ///
+    /// # Errors
+    /// When the store cannot be read.
+    pub fn read_file(&self, grant: &FileGrant) -> Result<Option<(Value, Vec<u8>)>, HostError> {
+        lock(&self.store).describe(&grant.r, &grant.k)
+    }
+
+    /// Keeps the file an address uploads, under the limits the app declared.
+    ///
+    /// # Errors
+    /// `too_large` or `constraint_failed` when the app refuses the file.
+    pub fn write_file(
+        &self,
+        grant: &FileGrant,
+        content_type: Option<&str>,
+        body: &[u8],
+    ) -> OpResult {
+        if let Some(wanted) = &grant.t
+            && content_type.map(|t| {
+                t.split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_lowercase()
+            }) != Some(wanted.to_lowercase())
+        {
+            return Err(HostError::new(
+                ErrorKind::ConstraintFailed,
+                format!("This address takes {wanted} only."),
+            ));
+        }
+        let limits = self
+            .setup
+            .resources
+            .iter()
+            .find(|r| r.kind == ResourceKind::Blob && r.name == grant.r)
+            .and_then(|r| r.files.as_ref());
+        if let Some(limits) = limits {
+            limits.check(body.len(), content_type)?;
+        }
+        lock(&self.store).put_blob(
+            &grant.r,
+            &grant.k,
+            body,
+            content_type,
+            None,
+            None,
+            false,
+            &self.setup.clock.now(),
+        )
+    }
+
     /// Lets this host answer the Administration ops through `admin`. Only an app granted the
     /// system permissions reaches it.
     pub fn serve_admin(&mut self, admin: Arc<dyn Admin>) {
@@ -437,6 +515,11 @@ impl Host {
         bridges: Arc<dyn Bridges>,
     ) {
         self.bridges = Some((consumes, bridges));
+    }
+
+    /// Hands the app's realtime messages to `realtime` (the front's sockets).
+    pub fn serve_realtime(&mut self, realtime: Arc<dyn Realtime>) {
+        self.realtime = Some(realtime);
     }
 
     /// Calls `listener` for each later event (audit entries).
@@ -861,6 +944,60 @@ impl Host {
         })
     }
 
+    /// `blob.url`: an address to GET a file that exists or to PUT one the app accepts.
+    fn blob_url(&self, resource: &Resource, args: &Value) -> OpResult {
+        let Some(urls) = &self.file_urls else {
+            return Err(HostError::new(
+                ErrorKind::Unavailable,
+                "This host hands out no file addresses.",
+            ));
+        };
+        let key = args.get("key").and_then(Value::as_str).unwrap_or_default();
+        let method = args.get("method").and_then(Value::as_str).unwrap_or("GET");
+        let content_type = args.get("content_type").and_then(Value::as_str);
+        if method == "PUT" {
+            if resource.read_only {
+                return Err(HostError::new(
+                    ErrorKind::PermissionDenied,
+                    "The data domain is granted for reading only.",
+                ));
+            }
+            if let (Some(limits), Some(_)) = (&resource.files, content_type) {
+                limits.check(0, content_type)?;
+            }
+        } else if lock(&self.store).describe(&resource.name, key)?.is_none() {
+            return Err(HostError::new(
+                ErrorKind::PreconditionFailed,
+                format!("The blob `{key}` does not exist."),
+            ));
+        }
+        let seconds = args
+            .get("expires_seconds")
+            .and_then(Value::as_i64)
+            .unwrap_or(300);
+        let now = self.setup.clock.now();
+        let start = now
+            .parse::<jiff::Timestamp>()
+            .map_err(|_| HostError::new(ErrorKind::Internal, "The host clock cannot be read."))?;
+        let expires = start
+            .checked_add(jiff::SignedDuration::from_secs(seconds))
+            .map_err(|_| HostError::new(ErrorKind::Internal, "The expiry is out of range."))?;
+        let url = urls
+            .sign(&FileGrant {
+                r: resource.name.clone(),
+                k: key.to_owned(),
+                m: method.to_owned(),
+                exp: expires.as_second(),
+                t: content_type.map(str::to_owned),
+            })
+            .ok_or_else(|| HostError::new(ErrorKind::Internal, "The address cannot be signed."))?;
+        Ok(json!({
+            "url": url,
+            "method": method,
+            "expires_at": clock::format_timestamp(expires),
+        }))
+    }
+
     fn execute(
         &self,
         call: &check::Call,
@@ -884,6 +1021,7 @@ impl Host {
                 }
             }
             ResourceKind::Kv => lock(&self.store).kv(&call.op, &resource.name, args, &now),
+            ResourceKind::Blob if call.op == "blob.url" => self.blob_url(resource, args),
             ResourceKind::Blob => {
                 if call.op == "blob.put"
                     && let Some(limits) = &resource.files
@@ -912,6 +1050,28 @@ impl Host {
                 )),
             },
             ResourceKind::Bridge => Err(internal("a bridge call is not a resource op")),
+            ResourceKind::Realtime => {
+                let data = args.get("data").cloned().unwrap_or(Value::Null);
+                if data.to_string().len() > host::limits::REALTIME_MESSAGE_BYTES {
+                    return Err(HostError::new(
+                        ErrorKind::TooLarge,
+                        format!(
+                            "A realtime message holds at most {} bytes of JSON.",
+                            host::limits::REALTIME_MESSAGE_BYTES
+                        ),
+                    ));
+                }
+                let key = args.get("key").and_then(Value::as_str);
+                let event = args
+                    .get("event")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let delivered = self
+                    .realtime
+                    .as_ref()
+                    .map_or(0, |r| r.publish(&resource.name, key, event, &data));
+                Ok(json!({ "delivered": delivered }))
+            }
             ResourceKind::Queue | ResourceKind::Schedule | ResourceKind::Job => {
                 let jobs = self.jobs.as_ref().ok_or_else(|| {
                     HostError::new(

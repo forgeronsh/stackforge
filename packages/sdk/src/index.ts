@@ -14,6 +14,7 @@ export {
   type Interface,
   type ModuleOptions,
   type PermissionRequest,
+  type RealtimeChannel,
 } from "./app.ts";
 export type {
   Audit,
@@ -31,6 +32,7 @@ export type {
   Ids,
   JobRun,
   Kv,
+  Realtime,
   ListOptions,
   Logger,
   LogLevel,

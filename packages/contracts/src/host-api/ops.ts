@@ -23,6 +23,8 @@ export const limits = {
   blob_json_bytes: 8_388_608,
   blob_bytes: 104_857_600,
   blob_key_bytes: 1024,
+  /** The longest an address from blob.url works, in seconds. */
+  blob_url_seconds: 3600,
   /** Queues: messages of 128 KB, batches of 100. */
   queue_message_bytes: 131_072,
   queue_batch: 100,
@@ -41,6 +43,8 @@ export const limits = {
   people_search_limit: 50,
   /** A person's preferences for one app, as JSON. */
   preferences_bytes: 65_536,
+  /** A realtime message's data, as JSON: a notice, not a document (Pusher allows 10 KB, Ably 64). */
+  realtime_message_bytes: 32_768,
 } as const;
 
 const Statement = z.strictObject({
@@ -118,6 +122,7 @@ export const ResourceKind = z.enum([
   "schedule",
   "secret",
   "job",
+  "realtime",
 ]);
 
 /** A person of the Organization: `per_<ULID>` on a server, any short id in tests and in dev. */
@@ -313,6 +318,28 @@ export const operations = {
     }),
     result: z.strictObject({ object: BlobObject }),
   },
+  /**
+   * A short-lived address a browser (or any HTTP client) can GET or PUT the file at, with no
+   * token and without the bytes passing through the app: for an upload or a download of a file
+   * larger than a JSON call carries (`blob_json_bytes`). The host checks the app's declared size
+   * and types when the address is used, and refuses a PUT that breaks them.
+   */
+  "blob.url": {
+    kind: "blob",
+    args: z.strictObject({
+      key: BlobKey,
+      method: z.enum(["GET", "PUT"]),
+      /** How long the address works; at most `blob_url_seconds`. */
+      expires_seconds: z.int().min(1).max(limits.blob_url_seconds).default(300),
+      /** For PUT: the media type the upload must declare (checked against the app's types). */
+      content_type: z.string().min(1).max(255).optional(),
+    }),
+    result: z.strictObject({
+      url: z.string(),
+      method: z.enum(["GET", "PUT"]),
+      expires_at: Timestamp,
+    }),
+  },
   "blob.delete": {
     kind: "blob",
     args: z.strictObject({ keys: z.array(BlobKey).min(1).max(1000) }),
@@ -378,6 +405,23 @@ export const operations = {
     /** A step completes once: a second put of the same step keeps the first value. */
     args: z.strictObject({ run_id: RunId, step: StepName, value: z.json() }),
     result: z.strictObject({ stored: z.boolean() }),
+  },
+  /**
+   * Publishes a message on a realtime channel the manifest declares (M03): to everyone who joined
+   * the channel, or one instance of it (`key`, like an issue's id). The host adds who sent it
+   * (the app); `delivered` counts the connections it reached, none being a success.
+   */
+  "realtime.publish": {
+    kind: "realtime",
+    args: z.strictObject({
+      key: z
+        .string()
+        .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/)
+        .optional(),
+      event: z.string().regex(/^[a-z][a-zA-Z0-9_.-]{0,63}$/),
+      data: z.json().default(null),
+    }),
+    result: z.strictObject({ delivered: z.int().nonnegative() }),
   },
   /**
    * Sends a mail from the Organization's address (P2-07). No resource: the op is guarded by the
@@ -594,13 +638,20 @@ export const operations = {
   "admin.trust.get": {
     kind: "admin",
     args: z.strictObject({}),
-    result: z.strictObject({ only_trusted: z.boolean() }),
+    result: z.strictObject({ only_trusted: z.boolean(), official_builds_only: z.boolean() }),
   },
-  /** Turns "only Official and Partner apps" on or off. Apps already installed keep running. */
+  /**
+   * Turns "only Official and Partner apps" on or off, and, when given, "only apps built by
+   * Forgeron Cloud" (a version a developer built themselves and Forgeron counter-signed is then
+   * refused). Apps already installed keep running.
+   */
   "admin.trust.set": {
     kind: "admin",
-    args: z.strictObject({ only_trusted: z.boolean() }),
-    result: z.strictObject({ only_trusted: z.boolean() }),
+    args: z.strictObject({
+      only_trusted: z.boolean(),
+      official_builds_only: z.boolean().optional(),
+    }),
+    result: z.strictObject({ only_trusted: z.boolean(), official_builds_only: z.boolean() }),
   },
   /** Puts the waiting version live, as the admin of the ticket. */
   "admin.apps.approve": {

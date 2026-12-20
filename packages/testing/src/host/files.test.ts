@@ -107,3 +107,61 @@ describe("files an older host kept in SQLite", () => {
     expect(state.takeLegacyBlobs(10)).toEqual([]);
   });
 });
+
+describe("blob.url", () => {
+  const url = (host: HostFake, args: Record<string, unknown>) =>
+    host.call({ op: "blob.url", resource: "main", args: { key: "a.pdf", ...args } });
+  const sign = (g: { key: string; method: string; expiresAt: string }) =>
+    `https://x.test/${g.method}/${g.key}?until=${g.expiresAt}`;
+
+  it("hands out nothing on a host that does not sign", async () => {
+    expect(await url(new HostFake(header), { method: "PUT" })).toMatchObject({
+      ok: false,
+      error: { kind: "unavailable" },
+    });
+  });
+
+  it("signs a PUT for a type the app accepts, for 5 minutes by default", async () => {
+    const host = new HostFake(header, {
+      files: { maxBytes: 10, types: ["application/pdf"] },
+      fileUrl: sign,
+    });
+    expect(await url(host, { method: "PUT", content_type: "application/pdf" })).toEqual({
+      ok: true,
+      result: {
+        url: "https://x.test/PUT/a.pdf?until=2026-12-20T09:05:00Z",
+        method: "PUT",
+        expires_at: "2026-12-20T09:05:00Z",
+      },
+    });
+  });
+
+  it("refuses a PUT for a type the app did not declare", async () => {
+    const host = new HostFake(header, {
+      files: { maxBytes: 10, types: ["application/pdf"] },
+      fileUrl: sign,
+    });
+    expect(await url(host, { method: "PUT", content_type: "text/plain" })).toMatchObject({
+      ok: false,
+      error: { kind: "constraint_failed" },
+    });
+  });
+
+  it("signs a GET only for a file that exists", async () => {
+    const host = new HostFake(header, { fileUrl: sign });
+    expect(await url(host, { method: "GET" })).toMatchObject({
+      ok: false,
+      error: { kind: "precondition_failed" },
+    });
+    await put(host, "a.pdf", "x", "application/pdf");
+    expect((await url(host, { method: "GET" })).ok).toBe(true);
+  });
+
+  it("refuses an expiry past an hour", async () => {
+    const host = new HostFake(header, { fileUrl: sign });
+    expect(await url(host, { method: "GET", expires_seconds: 3601 })).toMatchObject({
+      ok: false,
+      error: { kind: "malformed_call" },
+    });
+  });
+});

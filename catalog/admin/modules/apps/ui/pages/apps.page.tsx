@@ -33,7 +33,32 @@ function Apps() {
               aria-label="Only Official and Partner apps"
               checked={policy.data.only_trusted}
               disabled={setPolicy.pending}
-              onCheckedChange={(on: boolean) => void setPolicy.run({ only_trusted: on })}
+              onCheckedChange={(on: boolean) =>
+                void setPolicy.run({
+                  only_trusted: on,
+                  official_builds_only: policy.data?.official_builds_only ?? false,
+                })
+              }
+            />
+          </div>
+          <div className="fg-ws-row-link">
+            <span className="fg-ws-row-t">
+              <span>Only apps built by Forgeron Cloud</span>
+              <span className="fg-faint">
+                Refuse versions a developer built themselves, even counter-signed by Forgeron. Apps
+                already installed keep running.
+              </span>
+            </span>
+            <Switch
+              aria-label="Only apps built by Forgeron Cloud"
+              checked={policy.data.official_builds_only}
+              disabled={setPolicy.pending}
+              onCheckedChange={(on: boolean) =>
+                void setPolicy.run({
+                  only_trusted: policy.data?.only_trusted ?? false,
+                  official_builds_only: on,
+                })
+              }
             />
           </div>
         </div>
