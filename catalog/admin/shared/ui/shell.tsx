@@ -23,13 +23,12 @@ import {
 import {
   AccountMenu,
   AppSwitcher,
-  Blueprint,
-  PixelLoader,
   WorkspaceShell,
-  type BlueprintScene,
   type WorkspaceLink,
-} from "@forgeron/ui";
-import "@forgeron/ui/styles.css";
+} from "@stackforge/ui/blocks/workspace";
+import { Blueprint, type BlueprintScene } from "@stackforge/ui/blueprint";
+import { PixelLoader } from "@stackforge/ui/pixel-loader";
+import "@stackforge/ui/styles.css";
 import { Link, useLauncher, useLocation } from "@stackforge/sdk/pages";
 import type { ReactNode } from "react";
 

@@ -1,6 +1,7 @@
 // Projects: each with its status, health, target date and how far its issues are; one opens on
 // its issues.
-import { Badge, ProgressRing } from "@forgeron/ui";
+import { Badge } from "@stackforge/ui/badge";
+import { ProgressRing } from "@stackforge/ui/trame-marks";
 import { page } from "@stackforge/sdk";
 import { Link, useLocation, useQuery } from "@stackforge/sdk/pages";
 

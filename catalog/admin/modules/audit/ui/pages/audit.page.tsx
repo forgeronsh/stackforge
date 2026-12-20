@@ -1,6 +1,9 @@
 // The audit log of every app, newest first: who, what, on what, allowed or refused. Filters by
 // member, app and decision; older events page in below.
-import { Badge, Button, SelectMenu, Table } from "@forgeron/ui";
+import { Badge } from "@stackforge/ui/badge";
+import { Button } from "@stackforge/ui/button";
+import { SelectMenu } from "@stackforge/ui/overlays";
+import { Table } from "@stackforge/ui/table";
 import { page } from "@stackforge/sdk";
 import { useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";

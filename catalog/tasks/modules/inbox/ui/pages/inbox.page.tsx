@@ -1,6 +1,8 @@
 // The inbox: what happened on the issues the person follows, newest first; opening a line marks
 // it read, and read lines can be cleared at once.
-import { Avatar, Button, Count } from "@forgeron/ui";
+import { Avatar } from "@stackforge/ui/avatar";
+import { Button } from "@stackforge/ui/button";
+import { Count } from "@stackforge/ui/trame-marks";
 import { page } from "@stackforge/sdk";
 import { Link, useAction, useQuery } from "@stackforge/sdk/pages";
 

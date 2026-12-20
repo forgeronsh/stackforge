@@ -1,6 +1,9 @@
 // Teams: every team with its people; a new team from its name. A team's page gives its people
 // and its roles in each app.
-import { Badge, Button, Dialog, Field, Input } from "@forgeron/ui";
+import { Badge } from "@stackforge/ui/badge";
+import { Button } from "@stackforge/ui/button";
+import { Dialog } from "@stackforge/ui/dialog";
+import { Field, Input } from "@stackforge/ui/form";
 import { page } from "@stackforge/sdk";
 import { Link, navigate, useAction, useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";

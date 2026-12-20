@@ -1,6 +1,7 @@
 // Triage: issues filed from outside a team wait here until someone accepts, declines or snoozes
 // them, as in Linear.
-import { Button, Select } from "@forgeron/ui";
+import { Button } from "@stackforge/ui/button";
+import { Select } from "@stackforge/ui/select";
 import { page } from "@stackforge/sdk";
 import { useAction, useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";

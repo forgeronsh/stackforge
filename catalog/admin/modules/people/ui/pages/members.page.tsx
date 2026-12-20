@@ -1,6 +1,12 @@
 // Members: everyone of the Organization with their teams, the invitations still waiting, and an
 // invitation sent from here. Turning a person off ends their sessions at once.
-import { Avatar, Badge, Button, Checkbox, Count, Dialog, Field, Input, Table } from "@forgeron/ui";
+import { Avatar } from "@stackforge/ui/avatar";
+import { Badge } from "@stackforge/ui/badge";
+import { Button } from "@stackforge/ui/button";
+import { Checkbox, Field, Input } from "@stackforge/ui/form";
+import { Count } from "@stackforge/ui/trame-marks";
+import { Dialog } from "@stackforge/ui/dialog";
+import { Table } from "@stackforge/ui/table";
 import { page } from "@stackforge/sdk";
 import { useAction, useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";

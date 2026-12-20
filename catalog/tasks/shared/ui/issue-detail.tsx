@@ -1,8 +1,8 @@
 // One issue as an assistant shows it in the conversation: its title, its marks, the buttons that
 // move it along, and a line to comment. A card holds it alone; a panel holds it beside a list.
 // It reaches the app only through queries and actions, as the person who opened the view.
-import { Button } from "@forgeron/ui";
-import "@forgeron/ui/styles.css";
+import { Button } from "@stackforge/ui/button";
+import "@stackforge/ui/styles.css";
 import { useAction, useQuery } from "@stackforge/sdk/views";
 import { useState } from "react";
 

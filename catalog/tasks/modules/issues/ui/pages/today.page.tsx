@@ -1,5 +1,6 @@
 // The person's day: their open issues by due date, what blocks each, and what they wait on.
-import { Badge, Count } from "@forgeron/ui";
+import { Badge } from "@stackforge/ui/badge";
+import { Count } from "@stackforge/ui/trame-marks";
 import { page } from "@stackforge/sdk";
 import { useQuery } from "@stackforge/sdk/pages";
 

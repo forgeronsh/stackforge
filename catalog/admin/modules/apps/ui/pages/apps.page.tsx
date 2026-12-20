@@ -1,6 +1,8 @@
 // Apps: every app of the Organization, its version, and a mark on the ones whose new version
 // waits for an approval.
-import { AppMark, Badge, Switch } from "@forgeron/ui";
+import { AppMark } from "@stackforge/ui/blocks/workspace";
+import { Badge } from "@stackforge/ui/badge";
+import { Switch } from "@stackforge/ui/controls";
 import { page } from "@stackforge/sdk";
 import { Link, useAction, useQuery } from "@stackforge/sdk/pages";
 

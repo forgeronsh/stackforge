@@ -1,6 +1,6 @@
 // Saved views: the person's own and the shared ones. Opening one lists its issues; "Save as
 // view" on a filter is in the list of issues.
-import { Badge } from "@forgeron/ui";
+import { Badge } from "@stackforge/ui/badge";
 import { page } from "@stackforge/sdk";
 import { Link, useLocation, useQuery } from "@stackforge/sdk/pages";
 

@@ -1,6 +1,7 @@
 // The person's day as a panel beside the conversation: their open issues on the left, the one
 // they pick on the right, where they can move it along and comment.
-import { Count, PriorityGlyph, StatusGlyph } from "@forgeron/ui";
+import { Count } from "@stackforge/ui/trame-marks";
+import { PriorityGlyph, StatusGlyph } from "@stackforge/ui/glyphs";
 import { view } from "@stackforge/sdk";
 import { useQuery } from "@stackforge/sdk/views";
 import { useState } from "react";

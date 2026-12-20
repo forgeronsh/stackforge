@@ -5,13 +5,13 @@ import { Home01Icon, UserCircleIcon } from "@forgeron/icons";
 import {
   AccountMenu,
   AppSwitcher,
-  PixelLoader,
   WorkspaceShell,
   WorkspaceTopBar,
   type WorkspaceApp,
   type WorkspaceLink,
-} from "@forgeron/ui";
-import "@forgeron/ui/styles.css";
+} from "@stackforge/ui/blocks/workspace";
+import { PixelLoader } from "@stackforge/ui/pixel-loader";
+import "@stackforge/ui/styles.css";
 import { Link, type Launcher } from "@stackforge/sdk/pages";
 import type { ReactNode } from "react";
 
