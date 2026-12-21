@@ -381,8 +381,9 @@ function shell(frame: Frame): string {
 /** Why no app is live yet, said as it is. */
 const BUILDS_NOTE = (
   <>
-    Apps come from the Marketplace, or from a terminal with <code>stackforge deploy</code>: each
-    build, with its steps and logs, is in Builds.
+    Apps come from the Marketplace, or from a terminal with{" "}
+    <code className="fg-mono">stackforge deploy</code>: each build, with its steps and logs, is in
+    Builds.
   </>
 );
 
@@ -401,7 +402,7 @@ const Soon = ({
   holds?: ReactNode[];
 }) => <Empty title={title} text={text} holds={holds} />;
 
-const Code = ({ children }: { children: ReactNode }) => <code>{children}</code>;
+const Code = ({ children }: { children: ReactNode }) => <code className="fg-mono">{children}</code>;
 
 const NEW_ORG_ACTION = <LinkKey href="/orgs/new">New organization</LinkKey>;
 

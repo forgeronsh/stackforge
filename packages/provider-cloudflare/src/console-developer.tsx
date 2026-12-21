@@ -87,7 +87,7 @@ function SubmissionTag({ state }: { state: SubmissionState }) {
 
 const day = (iso: string) => iso.slice(0, 10);
 const minute = (iso: string) => iso.slice(0, 16).replace("T", " ");
-const Code = ({ children }: { children: ReactNode }) => <code>{children}</code>;
+const Code = ({ children }: { children: ReactNode }) => <code className="fg-mono">{children}</code>;
 
 /** The steps a submission goes through, each done, current, declined or still to come. */
 function steps(s: Submission): { title: string; state: TimelineState; line: ReactNode }[] {
