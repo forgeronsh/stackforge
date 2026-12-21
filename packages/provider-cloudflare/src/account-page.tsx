@@ -355,8 +355,8 @@ export const newOrganizationPage = (
       </form>
       {options.first ? (
         <Hint>
-          You can also do it later, or from the terminal: <code>stackforge org create</code>.{" "}
-          <a href="/">Later</a>
+          You can also do it later, or from the terminal:{" "}
+          <code className="fg-mono">stackforge org create</code>. <a href="/">Later</a>
         </Hint>
       ) : (
         <Hint>
@@ -405,7 +405,7 @@ export const deviceConfirmPage = (
     "Sign in a device",
     <>
       <Lead>
-        Only if you ran <code>stackforge login</code> and it shows{" "}
+        Only if you ran <code className="fg-mono">stackforge login</code> and it shows{" "}
         <strong>{`${request.userCode.slice(0, 4)}-${request.userCode.slice(4)}`}</strong>. It will
         deploy and seal apps as you.
       </Lead>

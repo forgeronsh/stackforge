@@ -9,7 +9,7 @@ export interface EyebrowProps extends Omit<ComponentProps<"span">, "className" |
   children: ReactNode;
 }
 
-/** Eyebrow for a section or block: Forgeron Sans capitals (`text-eyebrow`), `ink-muted`. */
+/** Eyebrow for a section or block: Forgeron Pixel capitals (`text-eyebrow`), `ink-muted`. */
 export function Eyebrow({ className, asChild, children, ...rest }: EyebrowProps) {
   return renderPart("span", cx("fg-label-eyebrow", "text-eyebrow", className), asChild, {
     "data-slot": "eyebrow",

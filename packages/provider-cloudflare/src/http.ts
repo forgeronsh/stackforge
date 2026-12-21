@@ -48,7 +48,7 @@ export const sameOrigin = (request: Request, url: URL): boolean =>
 export const NO_STORE = { "cache-control": "no-store" };
 
 /** A page of the platform: never cached, never framed, one script and style by nonce, fonts
- * from data: URLs (the kit's Geist, inline in its stylesheet). */
+ * from data: URLs (our three faces, inline in the kit's stylesheet). */
 export function html(
   { status, html: body }: { status: number; html: string },
   nonce: string,
