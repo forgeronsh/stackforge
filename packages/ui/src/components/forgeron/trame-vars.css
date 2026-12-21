@@ -6,9 +6,9 @@
    One change, asked for by the owner: in the dark theme --ink-edge is #6f6f69 instead of --edge-ink, so a
    white key (primary button) shows a grey underside. */
 :root {
-  --ui: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --px: "Forgeron Sans", "Geist Mono", ui-monospace, monospace;
+  --ui: var(--font-text);
+  --mono: var(--font-code);
+  --px: var(--font-pixel);
   --r1: 3px;
   --r2: 5px;
   --r3: 8px;

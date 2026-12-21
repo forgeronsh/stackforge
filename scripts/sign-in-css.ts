@@ -1,6 +1,6 @@
 // Draws the stylesheet of the pages the local runtime draws itself (sign in, the code, an
 // invitation, the consent of an assistant) from @forgeron/ui: the kit's tokens, keys, fields,
-// alerts and its sign-in block, minified, with Geist inlined. sf-serve embeds the file and serves
+// alerts and its sign-in block, minified, with our three faces inlined. sf-serve embeds the file and serves
 // it inline under a hash in its Content Security Policy, so the pages need no other address. The
 // cloud's sign-in pages (provider-cloudflare) draw the same stylesheet, from a module; the cloud's
 // console draws a larger one, with the kit's workspace frame, tables and members block.
@@ -18,7 +18,6 @@ const OUT_CONSOLE = join(import.meta.dir, "../packages/provider-cloudflare/src/c
 /** The kit's files the pages need, in the order of its styles.css. */
 const PARTS = [
   "tokens.css",
-  "geist.css",
   "trame-vars.css",
   "elevation.css",
   "motion.css",
@@ -31,14 +30,14 @@ const PARTS = [
 ];
 /** The console's, and the cloud's sign-in pages': the whole kit (what real components draw needs its parts). */
 const CONSOLE_PARTS = ["styles.css"];
-/** The face kept: Geist for the text. The pixel face and Geist Mono are not used here. */
-const KEPT = /font-family:\s*"?Geist"?;/;
+/** The faces kept: ours only (Forgeron Text, Forgeron Pixel, Forgeron Pixel Mono), inlined by tokens.css. */
+const KEPT = /font-family:\s*"?Forgeron (?:Text|Pixel|Pixel Mono)"?;/;
 
 // The kit as installed in our code (packages/ui, from the registry), never the release tarball.
 const src = join(import.meta.dir, "../packages/ui/src/components/forgeron");
 const version = "@stackforge/ui";
 
-/** The kit's `parts`, bundled and minified, with only Geist's faces, inlined. */
+/** The kit's `parts`, bundled and minified, with only our faces, inlined. */
 async function sheet(parts: string[]): Promise<string> {
   const work = mkdtempSync(join(tmpdir(), "sign-in-css-"));
   let css: string;
@@ -58,7 +57,7 @@ async function sheet(parts: string[]): Promise<string> {
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
-  // The bundler inlines the faces' files; the faces the pages do not use are left out.
+  // The bundler inlines the faces' files; a face that is not ours is left out.
   css = css.replace(/@font-face\{[^}]*\}/g, (face) => (KEPT.test(face) ? face : ""));
   if (/url\((?!["']?data:)/.test(css)) {
     console.error("sign-in-css: a url() of the kit is not inlined; keep only data: URLs");
