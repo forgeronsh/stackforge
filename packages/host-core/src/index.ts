@@ -39,6 +39,7 @@ export {
   type ListedPerson,
   type Mailbox,
   type OutgoingMail,
+  type OutgoingNotification,
   type Resource,
 } from "./host.ts";
 export {

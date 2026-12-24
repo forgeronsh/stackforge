@@ -65,6 +65,10 @@ export default {
       return json({ ok: true });
     }
     if (url.pathname === "/pid") return json(process.pid);
+    if (url.pathname === "/slow") {
+      await new Promise((done) => setTimeout(done, 1000));
+      return new Response("slow");
+    }
     if (url.pathname === "/block") {
       // A stuck event loop, for the server's watchdog.
       for (;;);
@@ -163,6 +167,10 @@ export default {
     }
     if (url.pathname === "/actor") {
       return json(JSON.parse(request.headers.get("x-stackforge-actor") ?? "null"));
+    }
+    if (url.pathname === "/notify") {
+      const args = await request.json();
+      return json(await call(env, "notification.send", null, args, ctx));
     }
     if (url.pathname === "/secret") {
       const secret = await call(env, "secret.get", "NOTES_KEY", {}, ctx);

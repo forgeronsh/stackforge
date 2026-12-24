@@ -1,0 +1,295 @@
+//! `stackforge host` with the real binary: a server made from nothing behind a proxy, two apps of
+//! the catalog built and installed on it, a member who joins by an invitation link, a version
+//! that asks for more and waits, a kill -9, and a stop.
+//!
+//! It needs Bun, as the CI has: it never skips.
+
+#![cfg(test)]
+#![cfg(unix)]
+
+#[expect(
+    dead_code,
+    reason = "this test uses the binary and the repository only"
+)]
+mod common;
+
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use common::{BIN, repo};
+use serde_json::{Value, json};
+
+const DOMAIN: &str = "acme.test";
+
+/// The running server, killed with the test.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _killed = self.0.kill();
+        let _reaped = self.0.wait();
+    }
+}
+
+struct Host {
+    dir: PathBuf,
+    port: u16,
+}
+
+impl Host {
+    /// Makes a server in `dir`, listening on free ports.
+    fn init(dir: &Path) -> Self {
+        let host = Self {
+            dir: dir.to_path_buf(),
+            port: free_port(),
+        };
+        let state = dir.join("state");
+        let (code, end) = host.run(&[
+            "init",
+            "--org",
+            "acme",
+            "--name",
+            "Acme",
+            "--domain",
+            DOMAIN,
+            "--admin",
+            "ada@acme.test",
+            "--https",
+            "proxy",
+            "--state",
+            state.to_str().unwrap(),
+        ]);
+        assert_eq!(code, 0, "{end}");
+        assert!(end["instance"].as_str().unwrap().starts_with("inst_"));
+        let file = dir.join("host.toml");
+        let text = std::fs::read_to_string(&file)
+            .unwrap()
+            .replace(":8080", &format!(":{}", host.port))
+            .replace(":9464", &format!(":{}", free_port()));
+        std::fs::write(file, text).unwrap();
+        host
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(BIN);
+        command
+            .arg("host")
+            .args(args)
+            .arg("--json")
+            .arg("--config")
+            .arg(self.dir.join("host.toml"))
+            .current_dir(&self.dir);
+        command
+    }
+
+    /// Runs a command: its exit code and its last event.
+    fn run(&self, args: &[&str]) -> (i32, Value) {
+        let output = self.command(args).output().unwrap();
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        let lines: Vec<Value> = text
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect();
+        let mut end = lines.last().cloned().unwrap_or(Value::Null);
+        if let Some(d) = lines.iter().find(|l| l["event"] == "diagnostic") {
+            end["said"] = d.clone();
+        }
+        (output.status.code().unwrap_or(-1), end)
+    }
+
+    fn start(&self) -> Running {
+        let mut child = self
+            .command(&["start"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        for line in lines.by_ref().map_while(Result::ok) {
+            assert!(Instant::now() < deadline, "not ready in time");
+            if line.contains("\"kind\":\"ready\"") {
+                // Read until the end: a full pipe would stop the server.
+                std::thread::spawn(move || lines.for_each(drop));
+                return Running(child);
+            }
+            eprintln!("{line}");
+        }
+        panic!("the server stopped: {:?}", child.wait());
+    }
+
+    /// One request, as the proxy in front passes it.
+    fn request(&self, label: &str, method: &str, path: &str, cookie: &str, body: &str) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        let kind = if body.starts_with('{') {
+            "application/json"
+        } else {
+            "application/x-www-form-urlencoded"
+        };
+        write!(
+            stream,
+            "{method} {path} HTTP/1.0\r\nHost: {label}.{DOMAIN}\r\nX-Forwarded-Proto: https\r\nCookie: {cookie}\r\nContent-Type: {kind}\r\nAccept: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut answer = String::new();
+        let _read = stream.read_to_string(&mut answer);
+        answer
+    }
+}
+
+fn free_port() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.local_addr().unwrap().port()
+}
+
+fn cookie(answer: &str, name: &str) -> String {
+    answer
+        .lines()
+        .filter_map(|l| {
+            let (key, value) = l.split_once(": ")?;
+            key.eq_ignore_ascii_case("set-cookie").then_some(value)
+        })
+        .find_map(|v| v.split(';').next()?.strip_prefix(&format!("{name}=")))
+        .unwrap_or_else(|| panic!("no cookie {name} in {answer}"))
+        .to_owned()
+}
+
+fn location(answer: &str) -> &str {
+    answer
+        .lines()
+        .find_map(|l| {
+            l.strip_prefix("location: ")
+                .or(l.strip_prefix("Location: "))
+        })
+        .unwrap_or_else(|| panic!("no location in {answer}"))
+}
+
+/// Builds an app of the catalog, not sealed.
+fn build(app: &str, out: &Path) -> PathBuf {
+    let file = out.join(format!("{app}.sfb"));
+    let output = Command::new(BIN)
+        .arg("build")
+        .arg("-C")
+        .arg(repo().join("catalog").join(app))
+        .arg("--out")
+        .arg(&file)
+        .env("STACKFORGE_PACKAGES", repo().join("packages"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    file
+}
+
+fn signal(server: &Running, name: &str) {
+    let sent = Command::new("kill")
+        .args([name, &server.0.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+}
+
+#[test]
+fn an_organization_runs_its_own_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Host::init(dir.path());
+    // A server is made once.
+    assert_eq!(
+        host.run(&[
+            "init", "--org", "acme", "--name", "Acme", "--domain", DOMAIN, "--admin", "a@b.c"
+        ])
+        .0,
+        1
+    );
+    let mut server = host.start();
+    let (notes, admin) = (build("notes", dir.path()), build("admin", dir.path()));
+
+    // Unsealed bundles, sealed here with the Organization's key; Administration is a system app,
+    // which needs a Clearance too.
+    for (bundle, label) in [(&notes, "notes"), (&admin, "admin")] {
+        let (code, end) = host.run(&["install", bundle.to_str().unwrap()]);
+        assert_eq!(
+            (code, &end["outcome"]),
+            (0, &json!("live")),
+            "{label}: {end}"
+        );
+    }
+    let (code, end) = host.run(&["install", notes.to_str().unwrap()]);
+    assert_eq!(
+        (code, &end["outcome"]),
+        (0, &json!("already-live")),
+        "{end}"
+    );
+    let (_, status) = host.run(&["status"]);
+    assert_eq!(status["apps"].as_array().unwrap().len(), 2, "{status}");
+
+    // A member joins by the link the operator gets, and opens Notes.
+    let (code, end) = host.run(&["invite", "jules@acme.test", "--team", "admin"]);
+    assert_eq!(code, 0, "{end}");
+    let link = end["link"].as_str().unwrap();
+    let token = link
+        .strip_prefix(&format!("https://sign-in.{DOMAIN}/invite?token="))
+        .unwrap_or_else(|| panic!("{link}"));
+    let joined = host.request(
+        "sign-in",
+        "POST",
+        "/invite",
+        "",
+        &format!("token={token}&email=jules%40acme.test&name=Jules"),
+    );
+    let org = cookie(&joined, "__Host-sf_org");
+    let handshake = host.request(
+        "sign-in",
+        "GET",
+        "/?app=notes&return=%2F",
+        &format!("__Host-sf_org={org}"),
+        "",
+    );
+    let to = location(&handshake)
+        .strip_prefix(&format!("https://notes.{DOMAIN}"))
+        .unwrap()
+        .to_owned();
+    let session = format!(
+        "__Host-sf_session={}",
+        cookie(
+            &host.request("notes", "GET", &to, "", ""),
+            "__Host-sf_session"
+        )
+    );
+    let written = host.request(
+        "notes",
+        "POST",
+        "/api/notes.create",
+        &session,
+        r#"{"title":"Kept","body":"over a crash"}"#,
+    );
+    assert!(written.starts_with("HTTP/1.0 200"), "{written}");
+
+    // The machine dies: the next start finds the data, the apps and the session.
+    signal(&server, "-KILL");
+    let _dead = server.0.wait();
+    let mut server = host.start();
+    let listed = host.request("notes", "POST", "/api/notes.list", &session, "{}");
+    assert!(listed.contains("Kept"), "{listed}");
+
+    let (code, end) = host.run(&["remove", "notes"]);
+    assert_eq!(code, 0, "{end}");
+    let gone = host.request("notes", "GET", "/", &session, "");
+    assert!(gone.starts_with("HTTP/1.0 404"), "{gone}");
+
+    signal(&server, "-TERM");
+    let stopped = server.0.wait().unwrap();
+    assert!(stopped.success(), "SIGTERM stops it cleanly: {stopped}");
+    let (code, end) = host.run(&["status"]);
+    assert_eq!(code, 1, "{end}");
+}

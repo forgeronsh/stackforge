@@ -207,6 +207,7 @@ fn start(name: &str) -> Org {
         }))
     }));
     let config = ServeConfig {
+        server: None,
         apps,
         state_dir: root.join("state"),
         listen: "127.0.0.1:0".parse().unwrap(),

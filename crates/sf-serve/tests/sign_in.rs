@@ -215,6 +215,7 @@ fn members_sign_in_once_for_every_app_and_sign_out_of_all() {
         })
         .collect();
     let config = ServeConfig {
+        server: None,
         apps,
         state_dir: root.join("state"),
         listen: "127.0.0.1:0".parse().unwrap(),
@@ -247,6 +248,14 @@ fn members_sign_in_once_for_every_app_and_sign_out_of_all() {
         Some(format!("http://{sign_in}/?app=notes&return=/actor%3Fx%3D1").as_str())
     );
     assert_eq!(request(&url, &notes, "POST", "/actor", "", "").status, 401);
+
+    // The page of an app cannot post the sign-in's forms.
+    let from_app = format!("Origin: http://{notes}\r\nSec-Fetch-Site: same-site\r\n");
+    let form = "email=ada%40acme.test";
+    assert_eq!(
+        request_with(&url, &sign_in, "POST", "/code", "", form, &from_app).status,
+        403
+    );
 
     // Ada is invited into a team: the mail holds the link.
     org.members().put_team("sales", "Sales").unwrap();
@@ -513,6 +522,7 @@ fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
         })
         .collect();
     let config = ServeConfig {
+        server: None,
         apps,
         state_dir: root.join("state"),
         listen: "127.0.0.1:0".parse().unwrap(),
@@ -652,14 +662,8 @@ fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
     assert_eq!(statuses, [303, 303, 303, 200], "{}", page.body);
     let actor: Value = serde_json::from_str(&page.body).unwrap();
     assert_eq!(actor["id"], ada.as_str());
-    let in_notes = request(
-        &url,
-        &notes,
-        "GET",
-        "/_sf/launcher",
-        &format!("__Host-sf_session={}", notes_cookie.unwrap()),
-        "",
-    );
+    let notes_session = format!("__Host-sf_session={}", notes_cookie.unwrap());
+    let in_notes = request(&url, &notes, "GET", "/_sf/launcher", &notes_session, "");
     let in_notes: Value = serde_json::from_str(&in_notes.body).unwrap();
     assert_eq!(in_notes["current"], "notes");
     assert_eq!(in_notes["apps"], data["apps"]);
@@ -681,8 +685,65 @@ fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
     assert!(refused.body.contains(&format!("href=\"http://{hub}/\"")));
     assert!(!org.opens(&ada, "tasks") && org.opens(&ada, "notes"));
 
-    // The account, on the hub only: Ada sees her sessions and signs the other one out.
+    // Notes tells Ada something: it waits in her inbox, which every address of hers reads.
     let hub_session = format!("__Host-sf_session={hub_cookie}");
+    let notify = |person: &str, title: &str| -> Value {
+        let args = serde_json::json!({ "person": person, "title": title, "link": "/n/1" });
+        let sent = request(
+            &url,
+            &notes,
+            "POST",
+            "/notify",
+            &notes_session,
+            &args.to_string(),
+        );
+        serde_json::from_str(&sent.body).unwrap()
+    };
+    let inbox = |query: &str| -> Value {
+        let path = format!("/_sf/notifications{query}");
+        let reply = request(&url, &hub, "GET", &path, &hub_session, "");
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        serde_json::from_str(&reply.body).unwrap()
+    };
+    assert_eq!(notify(&ada, "First")["result"]["status"], "delivered");
+    assert_eq!(notify(&ada, "Second")["ok"], true);
+    assert_eq!(notify(&bob, "For Bob")["ok"], true);
+    let ghost = notify("per_0123456789ABCDEFGHJKMNPQRS", "Nobody");
+    assert_eq!(ghost["error"]["kind"], "precondition_failed", "{ghost}");
+    let page = inbox("");
+    assert_eq!(page["unread"], 2);
+    assert_eq!(page["notifications"][0]["title"], "Second");
+    assert_eq!(page["notifications"][1]["title"], "First");
+    assert_eq!(
+        page["notifications"][0]["url"],
+        format!("http://{notes}/n/1")
+    );
+    assert_eq!(page["notifications"][0]["appName"], "Notes");
+    let second = page["notifications"][0]["id"].as_str().unwrap();
+    assert_eq!(
+        inbox(&format!("?before={second}"))["notifications"][0]["title"],
+        "First"
+    );
+    let mark = |what: &str, header: &str| {
+        let path = format!("/_sf/notifications/{what}");
+        request_with(&url, &hub, "POST", &path, &hub_session, "", header).status
+    };
+    let from_page = "x-stackforge-request: 1\r\n";
+    assert_eq!(mark(&format!("{second}/read"), ""), 403);
+    assert_eq!(mark(&format!("{second}/read"), from_page), 200);
+    assert_eq!(inbox("")["unread"], 1);
+    let bobs = org
+        .members()
+        .inbox(&bob, &["notes".to_owned()], None)
+        .unwrap();
+    let theirs = bobs.notices[0].id;
+    assert_eq!(mark(&format!("{theirs}/read"), from_page), 404);
+    assert_eq!(mark("read-all", from_page), 200);
+    assert_eq!(inbox("")["unread"], 0);
+    let nobody = request(&url, &hub, "GET", "/_sf/notifications", "", "");
+    assert_eq!(nobody.status, 401);
+
+    // The account, on the hub only: Ada sees her sessions and signs the other one out.
     let (_phone, _) = org
         .members()
         .start_session(&ada, sf_core::access::Method::EmailCode, now() + 1)

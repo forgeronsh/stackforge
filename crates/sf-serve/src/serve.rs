@@ -13,8 +13,10 @@
 //! With [`ServeConfig::sign_in`], members sign in at `sign-in.<base domain>` and every request
 //! acts for its person, with their levels in the app ([`crate::sign_in`]); without it, requests
 //! act for no one. With it too, `mcp.<base domain>/mcp` is the Organization's one MCP address
-//! for the tools of every app, each acting for the member ([`crate::mcp`]). Not here yet: TLS
-//! (P2-18). Apps run on the server's Bun or Node.
+//! for the tools of every app, each acting for the member ([`crate::mcp`]).
+//!
+//! With [`ServeConfig::server`], it is a server in production: HTTPS, mail that leaves, metrics
+//! ([`crate::server`]). Apps run on the server's Bun or Node.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -25,24 +27,29 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use sf_core::host::{Actor, TicketIssuer};
-use sf_front::{BoxFuture, Front, Lease, Sites, Upstream};
+use sf_front::{BoxFuture, ByLabel, Front, Lease, Sites, Upstream};
 use sf_host::{Clock, SignedTickets};
 use sf_supervisor::Launch;
 use sf_supervisor::slot::{Policy, Slot, SlotEvent, SlotMetrics, StopReason};
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle as Task;
 
 use crate::McpTools;
+use crate::acme::{Challenges, Keeper};
 use crate::admin::{AdminApp, OrgAdmin};
 use crate::app;
-use crate::bridges::{self, BridgeApp, ServerBridges};
+use crate::bridges::{BridgeApp, ServerBridges};
 use crate::codemode::CodeMode;
 use crate::dev::{DevError, DevEvent, Sink};
-use crate::install::{self, InstallConfig, LiveApp};
+use crate::door::{self, Certs, Plain, Tls};
+use crate::floor::{Floor, Known};
+use crate::install::{self, Ground, InstallConfig, LiveApp};
 use crate::manifest::AppBundle;
 use crate::mcp::{MCP_LABEL, McpApp, McpSite};
+use crate::server::{Gauges, ServerConfig, ServerEvent, StateLock, Traffic};
 use crate::sign_in::{AppGate, AppInfo, Org, SIGN_IN_LABEL, SentMail, SignInConfig, SignInSite};
+use crate::smtp::MailQueue;
 
 /// One app of the server.
 #[derive(Debug, Clone)]
@@ -81,6 +88,8 @@ pub struct ServeConfig {
     pub install: Option<InstallConfig>,
     /// Members sign in (C10); needs `base_domain`. `None`: requests act for no one.
     pub sign_in: Option<SignInConfig>,
+    /// What a server in production adds; `None`: plain HTTP on a computer.
+    pub server: Option<ServerConfig>,
 }
 
 /// Where the runtime finds what its self-check believes (C9).
@@ -178,6 +187,8 @@ pub enum ServeEvent {
     },
     /// The sign-in mailed a code or an invitation (kept in `outbox/` for now).
     Mail(SentMail),
+    /// What the production side of the server did.
+    Server(ServerEvent),
 }
 
 /// Why the server could not start.
@@ -203,6 +214,10 @@ pub enum ServeError {
     Runtime(std::io::Error),
     #[error("the server has stopped")]
     Stopped,
+    #[error("the mail provider cannot be used: {0}")]
+    Mail(#[from] crate::smtp::MailError),
+    #[error("HTTPS cannot start: {0}")]
+    Certificate(#[from] crate::door::CertError),
 }
 
 /// The counters of one app.
@@ -215,7 +230,7 @@ pub struct AppMetrics {
 /// A running server.
 pub struct ServeHandle {
     url: String,
-    slots: Vec<(String, AppSlot)>,
+    slots: ByLabel<AppSlot>,
     org: Option<Arc<Org>>,
     shutdown: Option<oneshot::Sender<oneshot::Sender<()>>>,
     thread: Option<JoinHandle<()>>,
@@ -237,13 +252,7 @@ impl ServeHandle {
     /// The counters of every app, by name.
     #[must_use]
     pub fn metrics(&self) -> Vec<AppMetrics> {
-        self.slots
-            .iter()
-            .map(|(app, slot)| AppMetrics {
-                app: app.clone(),
-                slot: slot.metrics(),
-            })
-            .collect()
+        metrics_of(&self.slots.all())
     }
 
     /// The same counters in the Prometheus text format, for a scraper.
@@ -361,32 +370,35 @@ impl Upstream for SlotUpstream {
     }
 }
 
+/// Whether an app can answer at `<label>.<domain>`.
+pub(crate) fn check_label(label: &str) -> Result<(), ServeError> {
+    let valid = !label.is_empty()
+        && label.len() <= 63
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !valid {
+        return Err(ServeError::Config(format!(
+            "`{label}` is not an address label (lowercase letters, digits and `-`)"
+        )));
+    }
+    if label == SIGN_IN_LABEL || label == MCP_LABEL {
+        return Err(ServeError::Config(format!(
+            "`{label}` is an address of the server (sign-in, MCP), not of an app"
+        )));
+    }
+    Ok(())
+}
+
 fn check(config: &ServeConfig) -> Result<(), ServeError> {
-    if config.apps.is_empty() {
+    if config.apps.is_empty() && config.install.is_none() {
         return Err(ServeError::Config("no app to serve".into()));
     }
     let mut seen = BTreeSet::new();
     for app in &config.apps {
-        let valid = !app.name.is_empty()
-            && app.name.len() <= 63
-            && !app.name.starts_with('-')
-            && !app.name.ends_with('-')
-            && app
-                .name
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-        if !valid {
-            return Err(ServeError::Config(format!(
-                "`{}` is not an address label (lowercase letters, digits and `-`)",
-                app.name
-            )));
-        }
-        if app.name == SIGN_IN_LABEL || app.name == MCP_LABEL {
-            return Err(ServeError::Config(format!(
-                "`{}` is an address of the server (sign-in, MCP), not of an app",
-                app.name
-            )));
-        }
+        check_label(&app.name)?;
         if !seen.insert(app.name.as_str()) {
             return Err(ServeError::Config(format!(
                 "two apps are named `{}`",
@@ -410,10 +422,6 @@ fn open_org(
     let (Some(sign_in), Some(domain)) = (&config.sign_in, &config.base_domain) else {
         return Ok(None);
     };
-    std::fs::create_dir_all(&config.state_dir).map_err(|source| ServeError::State {
-        path: config.state_dir.clone(),
-        source,
-    })?;
     let mut apps = BTreeMap::new();
     // Installed apps tell their access when a version starts (`Org::register_app`).
     for spec in config.apps.iter().filter(|_| config.install.is_none()) {
@@ -446,7 +454,20 @@ pub fn serve(
     sink: impl Fn(ServeEvent) + Send + Sync + 'static,
 ) -> Result<ServeHandle, ServeError> {
     check(&config)?;
-    let sink: Arc<dyn Fn(ServeEvent) + Send + Sync> = Arc::new(sink);
+    std::fs::create_dir_all(&config.state_dir).map_err(|source| ServeError::State {
+        path: config.state_dir.clone(),
+        source,
+    })?;
+    let lock = StateLock::take(&config.state_dir).map_err(|source| ServeError::State {
+        path: config.state_dir.clone(),
+        source,
+    })?;
+    let traffic = Arc::new(Traffic::default());
+    let seen = Arc::clone(&traffic);
+    let sink: Arc<dyn Fn(ServeEvent) + Send + Sync> = Arc::new(move |event| {
+        seen.see(&event);
+        sink(event);
+    });
     let org = open_org(&config, &sink)?;
     let booted_org = org.clone();
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -460,11 +481,13 @@ pub fn serve(
     let thread = std::thread::Builder::new()
         .name("stackforge-serve".into())
         .spawn(move || {
+            // Held until every app has stopped.
+            let _lock = lock;
             runtime.block_on(async move {
-                match Server::boot(config, booted_org, Arc::clone(&sink)).await {
+                match Server::boot(config, booted_org, traffic, Arc::clone(&sink)).await {
                     Ok(server) => {
-                        let slots = server.apps.iter().map(|a| (a.name.clone(), a.slot.clone()));
-                        let _sent = started_tx.send(Ok((server.url.clone(), slots.collect())));
+                        let slots = server.known.slots.clone();
+                        let _sent = started_tx.send(Ok((server.url.clone(), slots)));
                         if let Ok(reply) = shutdown_rx.await {
                             server.shutdown().await;
                             let _sent = reply.send(());
@@ -495,12 +518,12 @@ pub fn serve(
     }
 }
 
-/// The host of an app, as it is now (an installed app changes it at each version).
+/// The host of an app, as it is now.
 type AppHost = Arc<dyn Fn() -> Option<Arc<sf_host::Host>> + Send + Sync>;
 
 /// The process of an app: fixed, or the version an installer made live (it changes).
 #[derive(Clone)]
-enum AppSlot {
+pub(crate) enum AppSlot {
     Fixed(Arc<Slot>),
     Installed(Arc<LiveApp>),
 }
@@ -514,26 +537,93 @@ impl AppSlot {
     }
 }
 
+/// An app that runs a fixed folder.
 struct RunningApp {
-    name: String,
-    slot: AppSlot,
+    slot: Arc<Slot>,
     tasks: Vec<Task<()>>,
 }
 
 struct Server {
     url: String,
+    /// The fixed apps; the installed ones are in `known`.
     apps: Vec<RunningApp>,
-    front: Task<()>,
-    integrity: Task<()>,
-    admin: Option<Task<()>>,
+    known: Known,
+    /// The doors: they end by themselves once `stop` is set, the requests in progress first.
+    fronts: Vec<Task<()>>,
+    stop: watch::Sender<bool>,
+    /// What runs beside the apps until the end: self-check, admin socket, mail, certificates.
+    beside: Vec<Task<()>>,
+}
+
+/// The app's way out for its mails, when the server has a provider.
+pub(crate) fn mailer(mail: Option<&Arc<MailQueue>>, app: &str) -> Option<Arc<dyn sf_host::Mailer>> {
+    mail.map(|queue| {
+        Arc::new(crate::smtp::AppMailer {
+            app: app.to_owned(),
+            queue: Arc::clone(queue),
+        }) as Arc<dyn sf_host::Mailer>
+    })
+}
+
+async fn bind(address: SocketAddr) -> Result<TcpListener, ServeError> {
+    let bound = TcpListener::bind(address).await;
+    let source = match bound {
+        Ok(listener) => return Ok(listener),
+        Err(e) => e,
+    };
+    // `[::]` means every address: on a machine without IPv6, those of IPv4.
+    let every = address.ip() == std::net::Ipv6Addr::UNSPECIFIED;
+    let taken = matches!(
+        source.kind(),
+        std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied
+    );
+    if every && !taken {
+        let plain = SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, address.port()));
+        if let Ok(listener) = TcpListener::bind(plain).await {
+            return Ok(listener);
+        }
+    }
+    Err(ServeError::Listen { address, source })
 }
 
 impl Server {
     async fn boot(
         config: ServeConfig,
         org: Option<Arc<Org>>,
+        traffic: Arc<Traffic>,
         sink: Arc<dyn Fn(ServeEvent) + Send + Sync>,
     ) -> Result<Self, ServeError> {
+        let production = config.server.clone().unwrap_or_default();
+        // What can be wrong in the operator's settings is told before any app starts.
+        let listener = bind(config.listen).await?;
+        let plain_listener = match production
+            .plain_listen
+            .filter(|_| production.tls.is_https())
+        {
+            Some(address) => Some(bind(address).await?),
+            None => None,
+        };
+        let metrics_listener = match production.metrics_listen {
+            Some(address) => Some(bind(address).await?),
+            None => None,
+        };
+        let certs = Arc::new(Certs::default());
+        if let Tls::Files { cert, key } = &production.tls {
+            certs.put_every(door::load_files(cert, key)?);
+        }
+        let mail = match &production.mail {
+            Some(smtp) => {
+                let hello = config.base_domain.as_deref().unwrap_or("localhost");
+                let queue = tokio::task::block_in_place(|| {
+                    MailQueue::open(&config.state_dir, smtp, hello)
+                })?;
+                Some(Arc::new(queue))
+            }
+            None => None,
+        };
+        if let (Some(org), Some(mail)) = (&org, &mail) {
+            org.send_through(Arc::clone(mail));
+        }
         let mkdir = |path: &Path| {
             std::fs::create_dir_all(path).map_err(|source| ServeError::State {
                 path: path.to_path_buf(),
@@ -550,6 +640,7 @@ impl Server {
         let check = tokio::task::block_in_place(|| self_check(config.trust.as_ref()));
         report_integrity(&sink, &check);
         let watch = IntegrityWatch::new(check.status);
+        let known = Known::default();
         // The Administration ops reach the members and the other apps through it.
         let admin = org.as_ref().map(|org| {
             OrgAdmin::new(
@@ -558,111 +649,106 @@ impl Server {
                 config
                     .apps
                     .iter()
+                    .filter(|_| config.install.is_none())
                     .map(|spec| AdminApp {
                         label: spec.name.clone(),
                         bundle_dir: spec.bundle_dir.clone(),
                     })
                     .collect(),
+                known.installed.clone(),
             )
         });
         // The apps reach each other's published operations through it (Bridges v1).
         let bridges = Arc::new(ServerBridges::new(org.clone()));
         let mut apps = Vec::new();
-        let mut fronts = BTreeMap::new();
-        let mut installed = BTreeMap::new();
-        let mut mcp_apps = BTreeMap::new();
-        for spec in &config.apps {
-            let booted = if config.install.is_some() {
-                install::boot(&install::Boot {
-                    spec,
-                    state_dir: &config.state_dir,
-                    sockets: &sockets,
-                    launcher: &launcher,
-                    js_runtime: &config.js_runtime,
-                    slot_policy: &config.policy,
-                    integrity: &watch,
-                    sink: &sink,
-                    org: org.as_ref(),
-                    admin: admin.as_ref(),
-                    bridges: &bridges,
-                })
-                .map(|(live, front)| {
-                    let dir = live.live_dir();
-                    if let Some(id) = bridges::app_id_of(&dir) {
-                        let current = Arc::clone(&live);
-                        bridges.add(
-                            id,
-                            BridgeApp {
-                                label: spec.name.clone(),
-                                front: Arc::clone(&front),
-                                bundle_dir: Arc::new(move || current.live_dir()),
-                            },
-                        );
-                    }
-                    installed.insert(spec.name.clone(), Arc::clone(&live));
-                    let current = Arc::clone(&live);
-                    let host: AppHost = Arc::new(move || current.current_host());
-                    (
-                        RunningApp {
-                            name: spec.name.clone(),
-                            slot: AppSlot::Installed(live),
-                            tasks: Vec::new(),
-                        },
-                        front,
-                        host,
-                    )
-                })
-            } else {
-                boot_app(
+        let mut beside = Vec::new();
+        let mut floor = None;
+        if let Some(install) = &config.install {
+            let always_on = config.apps.iter().filter(|a| a.always_on);
+            let opened = Arc::new(Floor::new(
+                Ground {
+                    instance: production
+                        .instance
+                        .clone()
+                        .unwrap_or_else(|| crate::LOCAL_HOST.to_owned()),
+                    state_dir: config.state_dir.clone(),
+                    sockets: sockets.clone(),
+                    launcher: launcher.clone(),
+                    js_runtime: config.js_runtime.clone(),
+                    slot_policy: config.policy.clone(),
+                    integrity: watch.clone(),
+                    sink: Arc::clone(&sink),
+                    org: org.clone(),
+                    admin,
+                    bridges: Arc::clone(&bridges),
+                    mail: mail.clone(),
+                },
+                known.clone(),
+                always_on.map(|a| a.name.clone()).collect(),
+            ));
+            tokio::task::block_in_place(|| open_installed(&opened, &config, &sink));
+            floor = Some((opened, install));
+        } else {
+            for spec in &config.apps {
+                let booted = boot_app(
                     &config,
                     spec,
                     org.as_ref(),
                     admin.as_ref(),
                     &bridges,
+                    mail.as_ref(),
                     &sockets,
                     &launcher,
                     &watch,
                     &sink,
-                )
-            }
-            .map_err(|source| ServeError::App {
-                app: spec.name.clone(),
-                source: Box::new(source),
-            });
-            let (running, front, host) = match booted {
-                Ok(booted) => booted,
-                Err(error) => {
-                    for app in apps {
-                        stop_app(app).await;
+                );
+                match booted {
+                    Ok((running, front, host)) => {
+                        known.mcp.insert(
+                            spec.name.as_str(),
+                            McpApp {
+                                front: Arc::clone(&front),
+                                host,
+                            },
+                        );
+                        known.fronts.insert(spec.name.as_str(), front);
+                        known.slots.insert(
+                            spec.name.as_str(),
+                            AppSlot::Fixed(Arc::clone(&running.slot)),
+                        );
+                        apps.push(running);
                     }
-                    return Err(error);
+                    Err(source) => {
+                        for app in apps {
+                            stop_app(app).await;
+                        }
+                        return Err(ServeError::App {
+                            app: spec.name.clone(),
+                            source: Box::new(source),
+                        });
+                    }
                 }
-            };
-            mcp_apps.insert(
-                spec.name.clone(),
-                McpApp {
-                    front: Arc::clone(&front),
-                    host,
-                },
-            );
-            fronts.insert(spec.name.clone(), front);
-            apps.push(running);
+            }
         }
-        if let Some(admin) = &admin {
-            admin.set_installed(installed.clone());
-        }
-        let mut admin = None;
-        if let Some(install) = &config.install {
+        let slots = known.slots.clone();
+        let gauges = Arc::new(Gauges {
+            instance: production.instance.clone(),
+            started: crate::sign_in::now(),
+            apps: Box::new(move || metrics_of(&slots.all())),
+            traffic,
+            mail: mail.clone(),
+            certs: production.tls.is_https().then(|| Arc::clone(&certs)),
+            integrity: watch.clone(),
+        });
+        if let Some((floor, install)) = floor {
             let socket = install
                 .admin_socket
                 .clone()
                 .unwrap_or_else(|| sockets.join("admin.sock"));
-            match install::serve_admin(&socket, installed, install.policy.clone()) {
-                Ok(task) => admin = Some(task),
+            match install::serve_admin(&socket, floor, install, Arc::clone(&gauges)) {
+                Ok(task) => beside.push(task),
                 Err(source) => {
-                    for app in apps {
-                        stop_app(app).await;
-                    }
+                    stop_installed(&known).await;
                     return Err(ServeError::App {
                         app: "admin".into(),
                         source: Box::new(source),
@@ -670,20 +756,13 @@ impl Server {
                 }
             }
         }
-        let listener = match TcpListener::bind(config.listen).await {
-            Ok(listener) => listener,
-            Err(source) => {
-                for app in apps {
-                    stop_app(app).await;
-                }
-                return Err(ServeError::Listen {
-                    address: config.listen,
-                    source,
-                });
-            }
-        };
         let address = listener.local_addr().unwrap_or(config.listen);
-        let url = format!("http://{address}");
+        let scheme = if production.tls.is_https() {
+            "https"
+        } else {
+            "http"
+        };
+        let url = format!("{scheme}://{address}");
         let mut sites = BTreeMap::new();
         if let Some(org) = &org {
             org.listening_on(address.port());
@@ -698,52 +777,221 @@ impl Server {
             };
             let mcp: Arc<dyn sf_front::Site> = Arc::new(McpSite {
                 org: Arc::clone(org),
-                apps: mcp_apps,
+                apps: known.mcp.clone(),
                 code_mode,
             });
             sites.insert(MCP_LABEL.to_owned(), mcp);
         }
         let sites = Arc::new(Sites {
             base_domain: config.base_domain.clone(),
-            apps: fronts,
+            apps: known.fronts.clone(),
             sites,
         });
-        let front = tokio::spawn(async move {
-            let _ended = axum::serve(listener, sf_front::sites_router(sites)).await;
-        });
+        let (stop, stopped) = watch::channel(false);
+        let mut fronts = Vec::new();
+        if production.tls.is_https() {
+            beside.extend(keep_certificates(
+                &config,
+                &production,
+                &sites,
+                &certs,
+                plain_listener,
+                address.port(),
+                &known.changed,
+                &stopped,
+                &mut fronts,
+                &sink,
+            ));
+        }
+        let acceptor = if production.tls.is_https() {
+            Some(door::acceptor(Arc::clone(&certs))?)
+        } else {
+            None
+        };
+        fronts.push(tokio::spawn(door::listen(
+            listener,
+            sf_front::sites_router(sites),
+            acceptor,
+            matches!(production.tls, Tls::Proxy),
+            stopped.clone(),
+        )));
+        if let Some(queue) = &mail {
+            let mail_sink = Arc::clone(&sink);
+            beside.push(tokio::spawn(Arc::clone(queue).run(move |event| {
+                mail_sink(ServeEvent::Server(ServerEvent::Mail(event)));
+            })));
+        }
+        if let Some(listener) = metrics_listener {
+            fronts.push(tokio::spawn(door::listen(
+                listener,
+                crate::server::router(gauges),
+                None,
+                false,
+                stopped.clone(),
+            )));
+        }
         for (spec, app) in config.apps.iter().zip(&apps) {
-            if spec.always_on
-                && let AppSlot::Fixed(slot) = &app.slot
-            {
+            if spec.always_on {
                 // Started now; the lease is let go at once, and the policy never stops it.
-                let _started = slot.acquire().await;
+                let _started = app.slot.acquire().await;
             }
         }
         sink(ServeEvent::Listening { url: url.clone() });
-        let integrity = tokio::spawn(recheck(
+        beside.push(tokio::spawn(recheck(
             config.trust.clone(),
             watch.clone(),
             Arc::clone(&sink),
-        ));
+        )));
         Ok(Self {
             url,
             apps,
-            front,
-            integrity,
-            admin,
+            known,
+            fronts,
+            stop,
+            beside,
         })
     }
 
     async fn shutdown(self) {
-        self.integrity.abort();
-        self.front.abort();
-        if let Some(admin) = &self.admin {
-            admin.abort();
+        // The doors first: the requests in progress end while their apps still run.
+        let _told = self.stop.send(true);
+        for front in self.fronts {
+            let _ended = front.await;
+        }
+        for task in self.beside {
+            task.abort();
         }
         for app in self.apps {
             stop_app(app).await;
         }
+        stop_installed(&self.known).await;
     }
+}
+
+/// Opens every installed app: those of the configuration, and those the state folder keeps. One
+/// that cannot open is told and left out: the others serve.
+fn open_installed(
+    floor: &Floor,
+    config: &ServeConfig,
+    sink: &Arc<dyn Fn(ServeEvent) + Send + Sync>,
+) {
+    let mut specs: BTreeMap<String, AppConfig> = floor
+        .found()
+        .into_iter()
+        .map(|label| {
+            let spec = AppConfig {
+                name: label.clone(),
+                bundle_dir: PathBuf::new(),
+                secrets: BTreeMap::new(),
+                always_on: false,
+            };
+            (label, spec)
+        })
+        .collect();
+    for spec in &config.apps {
+        specs.insert(spec.name.clone(), spec.clone());
+    }
+    for spec in specs.values() {
+        if let Err(error) = floor.boot(spec) {
+            sink(ServeEvent::App {
+                app: spec.name.clone(),
+                event: DevEvent::Warning {
+                    message: format!("The app cannot open: {error}"),
+                },
+            });
+        }
+    }
+}
+
+async fn stop_installed(known: &Known) {
+    // Together: a job that does not end holds the server once, not once per app.
+    let mut stopping = tokio::task::JoinSet::new();
+    for (_, live) in known.installed.all() {
+        stopping.spawn(async move { live.stop(Duration::from_secs(3)).await });
+    }
+    while stopping.join_next().await.is_some() {}
+}
+
+/// Starts what HTTPS needs beside the door: the plain port, and the certificates' upkeep.
+#[expect(clippy::too_many_arguments, reason = "the parts of the server it ties")]
+fn keep_certificates(
+    config: &ServeConfig,
+    production: &ServerConfig,
+    sites: &Arc<Sites>,
+    certs: &Arc<Certs>,
+    plain: Option<TcpListener>,
+    port: u16,
+    changed: &Arc<tokio::sync::Notify>,
+    stopped: &watch::Receiver<bool>,
+    fronts: &mut Vec<Task<()>>,
+    sink: &Arc<dyn Fn(ServeEvent) + Send + Sync>,
+) -> Vec<Task<()>> {
+    let domain = config
+        .base_domain
+        .as_deref()
+        .unwrap_or_default()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let public = config.sign_in.as_ref().and_then(|s| s.port).unwrap_or(port);
+    let challenges = Arc::new(Challenges::default());
+    if let Some(listener) = plain {
+        let router = door::plain_router(Plain {
+            domain: domain.clone(),
+            challenges: Arc::clone(&challenges),
+            port: (public != 443).then_some(public),
+        });
+        fronts.push(tokio::spawn(door::listen(
+            listener,
+            router,
+            None,
+            false,
+            stopped.clone(),
+        )));
+    }
+    let sink = Arc::clone(sink);
+    match &production.tls {
+        Tls::Off | Tls::Proxy => Vec::new(),
+        Tls::Files { cert, key } => vec![tokio::spawn(door::reload_files(
+            cert.clone(),
+            key.clone(),
+            Arc::clone(certs),
+            move |why| sink(ServeEvent::Server(ServerEvent::Warning(why))),
+        ))],
+        Tls::Acme(acme) => {
+            let sites = Arc::clone(sites);
+            let keeper = Keeper {
+                config: acme.clone(),
+                dir: config.state_dir.join("tls"),
+                certs: Arc::clone(certs),
+                challenges,
+                names: Box::new(move || {
+                    sites
+                        .labels()
+                        .into_iter()
+                        .map(|label| format!("{label}.{domain}"))
+                        .collect()
+                }),
+                wake: Arc::clone(changed),
+            };
+            tokio::task::block_in_place(|| {
+                let _made = crate::private::folder(&keeper.dir);
+                keeper.restore();
+            });
+            vec![tokio::spawn(keeper.run(move |event| {
+                sink(ServeEvent::Server(ServerEvent::Certificate(event)));
+            }))]
+        }
+    }
+}
+
+fn metrics_of(slots: &BTreeMap<String, AppSlot>) -> Vec<AppMetrics> {
+    slots
+        .iter()
+        .map(|(app, slot)| AppMetrics {
+            app: app.clone(),
+            slot: slot.metrics(),
+        })
+        .collect()
 }
 
 fn report_integrity(
@@ -783,10 +1031,7 @@ async fn stop_app(app: RunningApp) {
     for task in &app.tasks {
         task.abort();
     }
-    match &app.slot {
-        AppSlot::Fixed(slot) => slot.stop(StopReason::Shutdown).await,
-        AppSlot::Installed(live) => live.stop().await,
-    }
+    app.slot.stop(StopReason::Shutdown).await;
 }
 
 #[expect(
@@ -799,6 +1044,7 @@ fn boot_app(
     org: Option<&Arc<Org>>,
     admin: Option<&Arc<OrgAdmin>>,
     bridges: &Arc<ServerBridges>,
+    mail: Option<&Arc<MailQueue>>,
     sockets: &Path,
     launcher: &Path,
     integrity: &IntegrityWatch,
@@ -846,12 +1092,14 @@ fn boot_app(
         &app_sink,
         app::Extras {
             admin: admin.map(|a| a.for_app(&spec.name)),
+            inbox: org.map(|org| crate::hub::inbox_for(org, &spec.name)),
             realtime: Some(Arc::clone(&realtime)),
             file_origin: org.map(|org| org.origin(&spec.name)),
             bridges: Some((
                 bundle.consumes.clone(),
                 Arc::clone(bridges) as Arc<dyn sf_host::Bridges>,
             )),
+            mailer: mailer(mail, &spec.name),
         },
     )?;
     integrity.adopt(&opened.host);
@@ -938,8 +1186,7 @@ fn boot_app(
     let host = Arc::clone(&opened.host);
     Ok((
         RunningApp {
-            name: spec.name.clone(),
-            slot: AppSlot::Fixed(slot),
+            slot,
             tasks: vec![opened.server, jobs, monitor],
         },
         front,

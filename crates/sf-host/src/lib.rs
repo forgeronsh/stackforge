@@ -233,9 +233,23 @@ pub enum HostEvent {
     Audit(AuditEvent),
     /// A mail the host kept instead of sending it.
     Mail(Box<CapturedMail>),
+    /// A notification the app sent a person.
+    Notification(Box<Notification>),
     /// The audit log read at start is not a whole chain (SF6014): someone changed the store.
     /// An official or community host then counts as modified; a development host only warns.
     AuditChainBroken { seq: usize },
+}
+
+/// Who sends the mails of an app on a server ([`Host::serve_mail`]). Without one, the host keeps
+/// them and writes `.eml` files (development).
+pub trait Mailer: Send + Sync {
+    /// The address every mail comes from.
+    fn sender(&self) -> String;
+    /// Keeps the mail until it is sent. Once this answers, the mail is not lost by a crash.
+    ///
+    /// # Errors
+    /// Why the mail could not be kept, for the server's logs.
+    fn queue(&self, mail: &CapturedMail) -> Result<(), String>;
 }
 
 /// The data host: answers host-api/1 calls. `Send + Sync`: calls may come from any thread.
@@ -247,6 +261,8 @@ pub struct Host {
     store: Mutex<store::Store>,
     /// Where kept mails are written as `.eml` files, when the host has a folder.
     mail_dir: Option<PathBuf>,
+    /// Who sends the mails; `None`: they are kept, never sent.
+    mailer: Option<Arc<dyn Mailer>>,
     listener: Option<Box<dyn Fn(HostEvent) + Send + Sync>>,
     /// For a development version (C9): past this time (RFC 3339), every call is refused.
     expires_at: Option<String>,
@@ -262,6 +278,8 @@ pub struct Host {
     bridges: Option<(BTreeMap<String, Consumed>, Arc<dyn Bridges>)>,
     /// Who hands the app's realtime messages to the pages (M03); `None`: nobody is connected.
     realtime: Option<Arc<dyn Realtime>>,
+    /// The inboxes of the Organization (`notification.send`); `None`: nobody has one here.
+    inbox: Option<Arc<dyn Inbox>>,
     /// Who makes the app's calls outside (`http.fetch`); `None`: nothing is reachable.
     outside: Option<Arc<dyn Outside>>,
 }
@@ -387,6 +405,26 @@ pub trait Realtime: Send + Sync {
     fn publish(&self, channel: &str, key: Option<&str>, event: &str, data: &Value) -> usize;
 }
 
+/// A notification of the app for a person of the Organization (`notification.send`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notification {
+    pub person: String,
+    pub title: String,
+    pub body: Option<String>,
+    /// A path of the app.
+    pub link: Option<String>,
+    pub tag: Option<String>,
+}
+
+/// Where the app's notifications go: the inbox each person has in the Organization.
+pub trait Inbox: Send + Sync {
+    /// Leaves it in the inbox of its person, active in the directory; returns its id.
+    ///
+    /// # Errors
+    /// When the inbox cannot be written.
+    fn deliver(&self, notification: &Notification) -> Result<String, HostError>;
+}
+
 /// The server side of the Administration ops (`admin.*`, P2-14): the host has checked the
 /// app's system permission, the integrity and the person of the ticket, and audited the call;
 /// the server checks that person's own rights and acts.
@@ -462,6 +500,7 @@ impl Host {
             databases,
             store: Mutex::new(store),
             mail_dir,
+            mailer: None,
             listener: None,
             expires_at: None,
             file_urls: None,
@@ -470,6 +509,7 @@ impl Host {
             admin: None,
             bridges: None,
             realtime: None,
+            inbox: None,
             outside: None,
         };
         Ok((host, events))
@@ -494,6 +534,11 @@ impl Host {
     /// then refused and audited, its data kept for the next version (C9, SF6009).
     pub fn expire_at(&mut self, at: impl Into<String>) {
         self.expires_at = Some(at.into());
+    }
+
+    /// Sends the app's mails through `mailer` instead of keeping them as files.
+    pub fn serve_mail(&mut self, mailer: Arc<dyn Mailer>) {
+        self.mailer = Some(mailer);
     }
 
     /// Lets this host hand out addresses for its files (`blob.url`); the front that serves them
@@ -581,6 +626,11 @@ impl Host {
     /// Hands the app's realtime messages to `realtime` (the front's sockets).
     pub fn serve_realtime(&mut self, realtime: Arc<dyn Realtime>) {
         self.realtime = Some(realtime);
+    }
+
+    /// Leaves the app's notifications in `inbox`.
+    pub fn serve_inbox(&mut self, inbox: Arc<dyn Inbox>) {
+        self.inbox = Some(inbox);
     }
 
     /// Lets this app call the hosts its manifest names (`network.fetch`) through `outside`.
@@ -896,7 +946,9 @@ impl Host {
         }
         if self.integrity() == Integrity::Modified {
             let message = match call.op.as_str() {
-                "email.send" => "This installation was modified: sending is paused.",
+                "email.send" | "notification.send" => {
+                    "This installation was modified: sending is paused."
+                }
                 "http.fetch" => "This installation was modified: calling outside is paused.",
                 _ => "This installation was modified: sensitive data is paused.",
             };
@@ -919,6 +971,7 @@ impl Host {
             "people.get" => Ok(people::get(&self.setup.people, &call.args, with_teams)),
             "people.search" => Ok(people::search(&self.setup.people, &call.args, with_teams)),
             "teams.list" => Ok(people::teams(&self.setup.people)),
+            "notification.send" => self.notify(&call.args),
             _ => self.send_mail(call, actor),
         }
     }
@@ -1038,6 +1091,31 @@ impl Host {
         }
     }
 
+    fn notify(&self, args: &Value) -> OpResult {
+        let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
+        let notification = Notification {
+            person: text("person").unwrap_or_default(),
+            title: text("title").unwrap_or_default(),
+            body: text("body"),
+            link: text("link"),
+            tag: text("tag"),
+        };
+        if self.setup.people.person(&notification.person).is_none() {
+            return Err(HostError::new(
+                ErrorKind::PreconditionFailed,
+                format!("No person `{}` in this organization.", notification.person),
+            ));
+        }
+        let (id, status) = match &self.inbox {
+            Some(inbox) => (inbox.deliver(&notification)?, "delivered"),
+            None => (lock(&self.store).next_id("ntf"), "captured"),
+        };
+        if let Some(listener) = &self.listener {
+            listener(HostEvent::Notification(Box::new(notification)));
+        }
+        Ok(json!({ "id": id, "status": status }))
+    }
+
     /// A call outside the Organization: an address among the declared hosts, then the call
     /// itself. Audited either way with the host name as the resource, never the path nor the
     /// query.
@@ -1079,15 +1157,31 @@ impl Host {
             call.request_id.clone(),
             actor.clone(),
         )?;
+        let status = if self.mailer.is_some() {
+            "queued"
+        } else {
+            "captured"
+        };
         let store = lock(&self.store);
         if let Some(key) = &draft.idempotency_key {
             let since = clock::add_seconds(&now, -86_400).unwrap_or_default();
             if let Some(id) = store.mail_with_key(key, &since)? {
-                return Ok(json!({ "message_id": id, "deduplicated": true, "status": "captured" }));
+                return Ok(json!({ "message_id": id, "deduplicated": true, "status": status }));
             }
         }
         let mut mail = draft.mail;
         mail.message_id = store.next_id("eml");
+        // Queued before it is written down as sent: a call tried again after a failure here
+        // must not be told it already went.
+        if let Some(mailer) = &self.mailer {
+            mail.from.email = mailer.sender();
+            mailer.queue(&mail).map_err(|e| {
+                HostError::new(
+                    ErrorKind::Unavailable,
+                    format!("The mail could not be queued ({e})."),
+                )
+            })?;
+        }
         store.save_mail(
             &mail.message_id,
             &now,
@@ -1095,7 +1189,7 @@ impl Host {
             &mail.to_json(),
         )?;
         drop(store);
-        if let Some(dir) = &self.mail_dir {
+        if let Some(dir) = self.mail_dir.as_ref().filter(|_| self.mailer.is_none()) {
             let path = dir.join(format!("{}.eml", mail.message_id));
             // The mail is kept in the store whatever happens to the file: a full disk only
             // costs the developer the copy they open with a mail reader.
@@ -1108,7 +1202,7 @@ impl Host {
         if let Some(listener) = &self.listener {
             listener(HostEvent::Mail(Box::new(mail)));
         }
-        Ok(json!({ "message_id": id, "deduplicated": false, "status": "captured" }))
+        Ok(json!({ "message_id": id, "deduplicated": false, "status": status }))
     }
 
     fn hello(&self) -> Value {

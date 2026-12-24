@@ -92,6 +92,7 @@ pub fn run(term: &Term, args: &ServeArgs) -> Result<Exit, Failure> {
     let step = term.step("Starting", "front door, sign-in, apps");
     let printer = Printer::new(term);
     let config = ServeConfig {
+        server: None,
         apps,
         state_dir: state_dir.clone(),
         listen: ([127, 0, 0, 1], args.port).into(),
@@ -211,7 +212,7 @@ fn build(
 }
 
 /// The person of `email`, put in the admin team: created on the first start.
-fn first_admin(org: &sf_serve::sign_in::Org, email: &str) -> Result<String, Failure> {
+pub fn first_admin(org: &sf_serve::sign_in::Org, email: &str) -> Result<String, Failure> {
     let members = org.members();
     let failed = |e: &dyn std::fmt::Display| {
         Failure::new(Finding::error(
@@ -327,7 +328,7 @@ impl Printer {
                 &format!("{} runtime: {status}", p.dim("·")),
                 json!({ "kind": "integrity", "status": status }),
             ),
-            ServeEvent::Listening { .. } => {}
+            ServeEvent::Listening { .. } | ServeEvent::Server(_) => {}
         }
     }
 }

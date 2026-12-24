@@ -45,6 +45,18 @@ export const redirect = (location: string, headers: HeadersInit = {}, status = 3
 export const sameOrigin = (request: Request, url: URL): boolean =>
   request.headers.get("origin") === url.origin;
 
+/**
+ * Whether a request that changes something was made by a page of this very address. Browsers say
+ * where a request comes from (`Sec-Fetch-Site`; the older ones, `Origin`) and no page can forge
+ * either; a client that is no browser sends neither, and holds the session itself.
+ */
+export function fromOwnPages(request: Request, url: URL): boolean {
+  if (request.method === "GET" || request.method === "HEAD") return true;
+  const site = request.headers.get("sec-fetch-site");
+  if (site !== null) return site === "same-origin" || site === "none";
+  return request.headers.get("origin") === null || sameOrigin(request, url);
+}
+
 export const NO_STORE = { "cache-control": "no-store" };
 
 /** A page of the platform: never cached, never framed, one script and style by nonce, fonts

@@ -12,12 +12,15 @@ mod create;
 mod deploy;
 mod dev;
 mod failure;
+mod host;
+mod hostfile;
 mod identity;
 mod org;
 mod pipeline;
 mod project;
 mod runtime;
 mod sandbox;
+mod seal;
 mod secrets;
 mod serve;
 mod submit;
@@ -30,7 +33,9 @@ use clap::Parser;
 use sf_core::exit::Exit;
 use sf_term::{Mode, Term};
 
-use crate::cli::{AuditCommand, Cli, Command, DeveloperCommand, OrgCommand, SecretsCommand};
+use crate::cli::{
+    AuditCommand, Cli, Command, DeveloperCommand, OrgCommand, SecretsCommand, TrustCommand,
+};
 use crate::failure::Failure;
 
 fn main() -> ExitCode {
@@ -45,6 +50,9 @@ fn main() -> ExitCode {
         Command::Dev(args) => dev::run(&term, &args, cli.verbose),
         Command::Build(args) => build::run(&term, &args),
         Command::Serve(args) => serve::run(&term, &args),
+        Command::Host(args) => host::run(&term, &args),
+        Command::Trust(TrustCommand::InitRoot(args)) => seal::run_init_root(&term, &args),
+        Command::Trust(TrustCommand::Seal(args)) => seal::run_seal(&term, &args),
         Command::Audit(AuditCommand::Export(args)) => audit::export(&term, &args),
         Command::Audit(AuditCommand::Verify(args)) => audit::verify(&term, &args),
         Command::Secrets(SecretsCommand::Set(args)) => secrets::set(&term, &args),

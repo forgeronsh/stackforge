@@ -9,8 +9,8 @@
 //! - The front door checks the cookie before anything of the app answers, gives the request the
 //!   person's actor and levels, and never forwards the cookie.
 //!
-//! Mail stays in the server's `outbox/` as `.eml` until a mail provider is wired (P2-18), as
-//! the mails of apps do. Passkeys and company sign-in come later.
+//! A server with a mail provider sends its mails ([`crate::smtp`]); without one they stay in
+//! `outbox/` as `.eml`, as the mails of apps do. Passkeys and company sign-in come later.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -26,7 +26,7 @@ use http_body_util::BodyExt;
 use serde_json::json;
 use sf_core::access::{AppAccess, Method as ProofMethod, SessionPolicy};
 use sf_core::host::Actor;
-use sf_front::{Admission, BoxFuture, Gate, SESSION_COOKIE, Site, cookie};
+use sf_front::{Admission, BoxFuture, Gate, SESSION_COOKIE, Site, cookie, from_own_pages};
 use sf_host::{CapturedMail, Directory, Mailbox, Person, PersonKind};
 use sf_members::{MemberError, Members};
 
@@ -39,6 +39,9 @@ pub const ORG_COOKIE: &str = "__Host-sf_org";
 /// The paths an app's front answers itself.
 pub const SESSION_PATH: &str = "/_sf/session";
 pub const SIGN_OUT_PATH: &str = "/_sf/sign-out";
+/// How long a mailed code and an invitation's link work, as their mails say.
+const CODE_SECONDS: i64 = 10 * 60;
+const INVITATION_SECONDS: i64 = 7 * 86_400;
 /// The largest form the sign-in site reads.
 const FORM_BYTES: usize = 16 * 1024;
 
@@ -131,6 +134,8 @@ pub struct Org {
     /// Each app, by its label: given at boot, or by an installed version when it starts.
     apps: RwLock<BTreeMap<String, AppInfo>>,
     outbox: PathBuf,
+    /// Who sends the mails; none: they stay in `outbox`.
+    mail: OnceLock<Arc<crate::smtp::MailQueue>>,
     /// The server's state folder: where its Vault is.
     state_dir: PathBuf,
     on_mail: Box<dyn Fn(SentMail) + Send + Sync>,
@@ -167,9 +172,15 @@ impl Org {
             port: OnceLock::new(),
             apps: RwLock::new(apps),
             outbox: state_dir.join("outbox"),
+            mail: OnceLock::new(),
             state_dir: state_dir.to_path_buf(),
             on_mail: Box::new(on_mail),
         })
+    }
+
+    /// Sends the sign-in's mails through `queue` from now on.
+    pub(crate) fn send_through(&self, queue: Arc<crate::smtp::MailQueue>) {
+        let _set = self.mail.set(queue);
     }
 
     /// What an app's running version declares: its access gives the default grants on its
@@ -184,6 +195,14 @@ impl Org {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(name.to_owned(), info);
         Ok(())
+    }
+
+    /// The app of an address was removed: it leaves the launcher.
+    pub(crate) fn forget_app(&self, name: &str) {
+        self.apps
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(name);
     }
 
     /// The server's Vault.
@@ -325,6 +344,7 @@ impl Org {
             &format!(
                 "You are invited to join {org}.\n\nOpen this link within 7 days to accept:\n{link}\n\nIf you did not expect this invitation, ignore this mail.\n"
             ),
+            INVITATION_SECONDS,
         );
         Ok(link)
     }
@@ -356,15 +376,20 @@ impl Org {
         directory
     }
 
-    fn mail(&self, to: &str, subject: &str, text: &str) {
+    /// Mails `text`. `ttl`: how many seconds it is worth something, for a mail that waits.
+    fn mail(&self, to: &str, subject: &str, text: &str, ttl: i64) {
         let mut id = [0_u8; 8];
         let _filled = getrandom::fill(&mut id).is_ok();
         let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
         let mut mail = CapturedMail {
             message_id: format!("eml_sign_in_{hex}"),
-            at: now().to_string(),
+            at: chrono::DateTime::<chrono::Utc>::from(SystemTime::now())
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             from: Mailbox {
-                email: format!("no-reply@{}", self.domain),
+                email: self.mail.get().map_or_else(
+                    || format!("no-reply@{}", self.domain),
+                    |queue| queue.from().to_owned(),
+                ),
                 name: Some(self.config.org_name.clone()),
             },
             to: vec![Mailbox {
@@ -383,6 +408,17 @@ impl Org {
             actor: Actor::None,
             path: None,
         };
+        if let Some(queue) = self.mail.get() {
+            let kept = queue.push(SIGN_IN_LABEL, &mail, Some(ttl));
+            // The text holds a code or a link: it goes to the person only, never to the logs.
+            (self.on_mail)(SentMail {
+                to: to.to_owned(),
+                subject: subject.to_owned(),
+                text: kept.err().map(|e| e.to_string()).unwrap_or_default(),
+                path: None,
+            });
+            return;
+        }
         let path = self.outbox.join(format!("{}.eml", mail.message_id));
         if std::fs::create_dir_all(&self.outbox).is_ok()
             && std::fs::write(&path, mail.to_eml()).is_ok()
@@ -578,6 +614,10 @@ impl Site for SignInSite {
 impl SignInSite {
     async fn serve(&self, request: Request) -> Response<Body> {
         let org = &self.0;
+        // The forms of this site are its own pages': no other page signs a browser in or out.
+        if !from_own_pages(&request) {
+            return page(StatusCode::FORBIDDEN, "Not from this address", "");
+        }
         let method = request.method().clone();
         let path = request.uri().path().to_owned();
         let query = parse_form(request.uri().query().unwrap_or(""));
@@ -620,6 +660,7 @@ impl SignInSite {
                         &format!(
                             "Your sign-in code: {code}\n\nIt works once, for 10 minutes. If you did not ask for it, ignore this mail.\n"
                         ),
+                        CODE_SECONDS,
                     );
                 }
                 // The same page whether the address is someone's or not.

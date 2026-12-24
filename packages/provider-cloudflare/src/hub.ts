@@ -6,6 +6,10 @@
  * - `GET /_sf/launcher`: the Organization, the person, the hub's address, and the apps where the
  *   person holds at least one level (the hub aside).
  * - `GET /_sf/icons/<app>`: the mark of an app the person may open, from its bundle.
+ * - `GET /_sf/notifications[?before=<id>]`: the person's inbox across the apps they may open,
+ *   newest first, 50 a page, with the number of unread ones (`notification.send`).
+ *   `POST /_sf/notifications/<id>/read` and `POST /_sf/notifications/read-all` mark them read,
+ *   with the same header as below.
  * - On the hub only, the person's account: `GET /_sf/account` (profile and open sessions),
  *   `POST /_sf/account/sessions/<id>/sign-out` and `POST /_sf/account/sign-out-others`. A POST
  *   needs the `x-stackforge-request` header, which a page of another site cannot send without a
@@ -22,6 +26,8 @@ import type { InstalledApp, OrgHostObject, ResolvedPerson } from "./org.ts";
 
 const LAUNCHER_PATH = "/_sf/launcher";
 const ACCOUNT_PATH = "/_sf/account";
+const NOTIFICATIONS_PATH = "/_sf/notifications";
+const READ_ALL_PATH = `${NOTIFICATIONS_PATH}/read-all`;
 const ICONS_PREFIX = "/_sf/icons/";
 const SESSIONS_PREFIX = "/_sf/account/sessions/";
 const SIGN_OUT_OTHERS_PATH = "/_sf/account/sign-out-others";
@@ -36,6 +42,8 @@ const ICON_BYTES = 256 * 1024;
 export const isHubPath = (path: string) =>
   path === LAUNCHER_PATH ||
   path === ACCOUNT_PATH ||
+  path === NOTIFICATIONS_PATH ||
+  path.startsWith(`${NOTIFICATIONS_PATH}/`) ||
   path.startsWith("/_sf/account/") ||
   path.startsWith(ICONS_PREFIX);
 
@@ -51,6 +59,14 @@ const reply = (status: number, body: unknown) =>
   Response.json(body, { status, headers: { "cache-control": "no-store" } });
 const notFound = () =>
   reply(404, { ok: false, error: { code: "NOT_FOUND", message: "Not found." } });
+
+const notFromAPage = () =>
+  reply(403, {
+    ok: false,
+    error: { code: "FORBIDDEN", message: "Send this from a page of the Organization." },
+  });
+/** The id of a notification as an address gives it; one that does not read finds nothing. */
+const idOf = (text: string) => (/^[0-9]{1,15}$/.test(text) ? Number(text) : 0);
 
 export interface HubContext {
   org: string;
@@ -111,6 +127,29 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
       },
     });
   }
+  if (path === NOTIFICATIONS_PATH && read) {
+    const before = url.searchParams.get("before");
+    const inbox = await c.host.inboxOf(c.person.id, before === null ? null : idOf(before));
+    return reply(200, {
+      unread: inbox.unread,
+      notifications: inbox.entries.map(({ app, link, ...n }) => ({
+        ...n,
+        app: app.slug,
+        appName: app.name,
+        icon: app.icon === null ? null : `${ICONS_PREFIX}${app.slug}`,
+        url: `${addressOfApp(app, c.org, c.domain)}${(link ?? "/").slice(1)}`,
+      })),
+      next: inbox.next,
+    });
+  }
+  if (path.startsWith(`${NOTIFICATIONS_PATH}/`)) {
+    if (request.method !== "POST") return notFound();
+    if (!request.headers.has(REQUEST_HEADER)) return notFromAPage();
+    const one = /^\/([0-9]{1,15})\/read$/.exec(path.slice(NOTIFICATIONS_PATH.length))?.[1];
+    if (path !== READ_ALL_PATH && one === undefined) return notFound();
+    const done = await c.host.markRead(c.person.id, one === undefined ? null : Number(one));
+    return done ? reply(200, { ok: true }) : notFound();
+  }
   // The account answers on the hub's address only.
   const onHub = c.installed.slug === "hub" || c.installed.paths.includes("/");
   if (!onHub) return notFound();
@@ -124,11 +163,7 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
     });
   }
   if (request.method !== "POST") return notFound();
-  if (!request.headers.has(REQUEST_HEADER))
-    return reply(403, {
-      ok: false,
-      error: { code: "FORBIDDEN", message: "Send this from the account page." },
-    });
+  if (!request.headers.has(REQUEST_HEADER)) return notFromAPage();
   if (path.startsWith(SECRETS_PREFIX)) return ownSecret(request, path, c);
   let which: { session: string } | "others" | null = null;
   if (path === SIGN_OUT_OTHERS_PATH) which = "others";
