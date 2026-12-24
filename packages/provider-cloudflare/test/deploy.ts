@@ -124,6 +124,7 @@ export async function deployCloud(
       SF_LOG_KEY: BUILD_KEY,
       SF_REVOCATION_ID: "forgeron-revocation-test",
       SF_REVOCATION_KEY: REVOCATION_KEY,
+      SF_BACKUP_KEY: Buffer.alloc(32, 7).toString("base64"),
       ...more,
     },
     loaders: ["LOADER"],

@@ -58,6 +58,8 @@ pub struct AppBundle {
     pub provides: Value,
     /// The realtime channels (`resources.realtime`), as the front checks a join against them.
     pub realtime: BTreeMap<String, sf_front::realtime::Channel>,
+    /// The hosts `network.fetch` names (`targets`): what `http.fetch` may reach.
+    pub network: Vec<String>,
     /// The secrets it declares, the app's (`resources.secrets`) then each person's
     /// (`resources.personSecrets`), with what the Administration and the account show of them.
     pub secrets: Vec<SecretDecl>,
@@ -213,7 +215,16 @@ impl AppBundle {
             });
             resources.push(files);
         }
-        if declared("queue") {
+        // A handler of mode `queue` waits in the app's queue, which need not be declared.
+        let queued = manifest
+            .pointer("/events/handlers")
+            .and_then(Value::as_object)
+            .is_some_and(|handlers| {
+                handlers
+                    .values()
+                    .any(|h| h.get("mode").and_then(Value::as_str) == Some("queue"))
+            });
+        if declared("queue") || queued {
             resources.push(Resource::new(ResourceKind::Queue, SINGLE));
             resources.push(Resource::new(ResourceKind::Job, SINGLE));
         }
@@ -254,6 +265,13 @@ impl AppBundle {
         }
         let assets = Some(dir.join("assets")).filter(|a| a.is_dir());
         let permissions = names(manifest.get("permissions"));
+        let network = manifest
+            .get("permissions")
+            .and_then(|p| p.get("network.fetch")?.get("targets")?.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t.as_str().map(str::to_owned))
+            .collect();
         let access = manifest
             .get("access")
             .map(AppAccess::from_manifest)
@@ -282,6 +300,7 @@ impl AppBundle {
             consumes,
             provides,
             realtime,
+            network,
         })
     }
 
@@ -303,6 +322,7 @@ impl AppBundle {
             people,
             integrity: Integrity::Development,
             clock: Clock::System,
+            network: self.network.clone(),
         }
     }
 }

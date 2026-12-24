@@ -89,12 +89,27 @@ const accountsOf = (ns: Env["SF_ACCOUNTS"]) =>
 
 /** The backup bucket of the tests: an R2 bucket's few calls, on a Durable Object's storage. */
 export class BackupBucket extends DurableObject {
+  /** The bytes past the first megabyte: a value of a Durable Object holds 2 MiB at most. */
+  #rest(key: string): string {
+    return `\u0000${key}\u0000`;
+  }
+
   async put(key: string, bytes: Uint8Array): Promise<void> {
-    await this.ctx.storage.put(key, bytes);
+    const mega = 1 << 20;
+    await this.delete([key]);
+    await this.ctx.storage.put(key, bytes.slice(0, mega));
+    for (let i = 1; i * mega < bytes.length; i += 1)
+      await this.ctx.storage.put(
+        `${this.#rest(key)}${String(i).padStart(6, "0")}`,
+        bytes.slice(i * mega, (i + 1) * mega),
+      );
   }
 
   async get(key: string): Promise<Uint8Array<ArrayBuffer> | null> {
-    return (await this.ctx.storage.get<Uint8Array<ArrayBuffer>>(key)) ?? null;
+    const first = await this.ctx.storage.get<Uint8Array<ArrayBuffer>>(key);
+    if (first === undefined) return null;
+    const rest = await this.ctx.storage.list<Uint8Array<ArrayBuffer>>({ prefix: this.#rest(key) });
+    return new Uint8Array(await new Blob([first, ...rest.values()]).arrayBuffer());
   }
 
   async list(prefix: string): Promise<string[]> {
@@ -102,7 +117,10 @@ export class BackupBucket extends DurableObject {
   }
 
   async delete(keys: string[]): Promise<void> {
-    await this.ctx.storage.delete(keys);
+    for (const key of keys) {
+      const rest = await this.ctx.storage.list({ prefix: this.#rest(key) });
+      for (const k of [key, ...rest.keys()]) await this.ctx.storage.delete(k);
+    }
   }
 
   async has(key: string): Promise<boolean> {
@@ -273,6 +291,11 @@ const deploysOf = (env: Env) => {
 };
 
 export class AppHostObject extends BaseAppHost {
+  protected override backupStore(): BackupStore | null {
+    const ns = (this.env as Env).SF_BACKUP_BUCKET;
+    return ns === undefined ? null : ns.get(ns.idFromName("backups"));
+  }
+
   protected override appCode(): AppCode {
     return codeOf(this.env as Env);
   }
@@ -454,7 +477,14 @@ export default {
     if (url.pathname === "/__test/bucket") {
       // The bytes the bucket holds for a key, base64: what a reader of the bucket would see.
       const ns = env.SF_BACKUP_BUCKET;
-      const bytes = await ns?.get(ns.idFromName("backups")).get(url.searchParams.get("key") ?? "");
+      const bucket = ns?.get(ns.idFromName("backups"));
+      const prefix = url.searchParams.get("list");
+      if (prefix !== null)
+        return Response.json(
+          ((await bucket?.list(prefix)) ?? []).filter((key) => !key.startsWith("\u0000")),
+        );
+      if (request.method === "DELETE") await bucket?.delete([url.searchParams.get("key") ?? ""]);
+      const bytes = await bucket?.get(url.searchParams.get("key") ?? "");
       return Response.json(bytes ? btoa(String.fromCharCode(...bytes)) : null);
     }
     if (url.pathname === "/__test/audit") return Response.json(await host.audit());

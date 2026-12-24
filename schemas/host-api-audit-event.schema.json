@@ -85,6 +85,9 @@
             "null"
           ]
         },
+        "details": {
+          "type": "string"
+        },
         "prev_hash": {
           "type": [
             "string",

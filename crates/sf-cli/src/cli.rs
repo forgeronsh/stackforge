@@ -112,6 +112,12 @@ pub enum OrgCommand {
     Developers(OrgDevelopersCommand),
     /// Whether development and unsealed versions install in an Organization; `on` or `off` sets it
     DeveloperMode(OrgDeveloperModeArgs),
+    /// The backups Forgeron Cloud keeps of an Organization: one a night, for 30 days
+    Backups(OrgHandleArgs),
+    /// Back up an Organization now
+    Backup(OrgHandleArgs),
+    /// Put an Organization back as a backup holds it: people, apps and data; everyone signs in again
+    Restore(OrgRestoreArgs),
 }
 
 #[derive(Debug, Subcommand)]
@@ -152,6 +158,26 @@ pub struct OrgDeveloperModeArgs {
 pub enum OnOff {
     On,
     Off,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgHandleArgs {
+    /// The Organization's handle
+    pub handle: String,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgRestoreArgs {
+    /// The Organization's handle
+    pub handle: String,
+    /// The backup to go back to (`stackforge org backups <handle>`)
+    pub backup: String,
+    /// The handle again: what was written since the backup is undone
+    #[arg(long, value_name = "HANDLE")]
+    pub confirm: Option<String>,
+    /// Do not back up the Organization as it is now first: only when that backup fails
+    #[arg(long)]
+    pub without_backup: bool,
 }
 
 #[derive(Debug, Args)]

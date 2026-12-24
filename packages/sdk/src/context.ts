@@ -197,7 +197,12 @@ export interface Secrets {
 }
 
 export interface Http {
-  /** fetch, limited to the hosts listed in app.ts under `network.fetch`. */
+  /**
+   * fetch, limited to the hosts app.ts lists under `network.fetch` (`api.stripe.com`,
+   * `*.stripe.com`): https only, 8 MiB of body each way, 30 seconds. The host makes the call and
+   * audits the name it reached. It is the only way out: the global `fetch` reaches nothing on
+   * Forgeron Cloud. A host that cannot be reached is UNAVAILABLE, one not listed FORBIDDEN.
+   */
   fetch(url: string | URL, init?: RequestInit): Promise<Response>;
 }
 
@@ -240,7 +245,11 @@ export interface Files {
 }
 
 export interface Audit {
-  /** A business event worth keeping (who approved a discount): kept with the person and the request. */
+  /**
+   * A business event worth keeping (who approved a discount): kept in the audit log of the app
+   * with the person and the request, once the writes of the action are done. The name holds at
+   * most 100 characters, the details 8 KB as JSON.
+   */
   record(event: string, details?: Record<string, unknown>): void;
 }
 

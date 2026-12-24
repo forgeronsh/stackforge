@@ -22,6 +22,7 @@ fn host(now: &str, storage: &Storage) -> Host {
         people: People::Local,
         integrity: Integrity::Official,
         clock: Clock::Fixed(now.into()),
+        network: Vec::new(),
     };
     let (mut host, _) = Host::open(setup, storage, Arc::new(TicketBook::new()), None).unwrap();
     host.expire_at("2026-12-24T09:00:00Z");
@@ -63,6 +64,7 @@ fn an_expired_development_version_no_longer_answers_and_keeps_its_data() {
         people: People::Local,
         integrity: Integrity::Official,
         clock: Clock::Fixed("2026-12-24T09:00:00Z".into()),
+        network: Vec::new(),
     };
     let (next, _) = Host::open(setup, &storage, Arc::new(TicketBook::new()), None).unwrap();
     assert_eq!(next.call(&get, true).unwrap()["value"], "kept");
