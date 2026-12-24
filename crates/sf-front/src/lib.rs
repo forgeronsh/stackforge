@@ -196,6 +196,12 @@ impl Sites {
         self.apps.get(self.label(host)?.as_str())
     }
 
+    /// Every label something answers at, apps and sites.
+    #[must_use]
+    pub fn labels(&self) -> Vec<String> {
+        self.apps.keys().chain(self.sites.keys()).cloned().collect()
+    }
+
     /// The first label of an address under the base domain.
     fn label(&self, host: &str) -> Option<String> {
         let host = host.trim().trim_end_matches('.');

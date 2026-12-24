@@ -3,11 +3,14 @@
 //! JavaScript runtime, sf-front in front. [`serve`] is the same host on a server, with several
 //! apps that start on demand.
 
+pub mod acme;
 mod admin;
 mod app;
+mod authority;
 mod bridges;
 mod codemode;
 pub mod dev;
+pub mod door;
 mod files;
 pub mod host_http;
 pub mod hub;
@@ -16,8 +19,11 @@ pub mod manifest;
 pub mod mcp;
 mod outside;
 pub mod people;
+pub mod private;
 pub mod serve;
+pub mod server;
 pub mod sign_in;
+pub mod smtp;
 mod trust;
 pub mod vault;
 

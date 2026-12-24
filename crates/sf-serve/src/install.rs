@@ -81,6 +81,7 @@ pub(crate) struct LiveApp {
     org: Option<Arc<Org>>,
     admin: Option<Arc<dyn sf_host::Admin>>,
     bridges: Arc<crate::bridges::ServerBridges>,
+    mail: Option<Arc<crate::smtp::MailQueue>>,
     sink: Sink,
     stopped: Arc<dyn Fn(ServeEvent) + Send + Sync>,
     slot: RwLock<Option<Arc<Slot>>>,
@@ -212,6 +213,7 @@ impl LiveApp {
                     bundle.consumes.clone(),
                     Arc::clone(&self.bridges) as Arc<dyn sf_host::Bridges>,
                 )),
+                mailer: crate::serve::mailer(self.mail.as_ref(), &self.name),
             },
         )
         .map_err(|e| e.to_string())?;
@@ -348,6 +350,7 @@ pub(crate) struct Boot<'a> {
     /// The server side of the Administration ops, with the members.
     pub admin: Option<&'a Arc<OrgAdmin>>,
     pub bridges: &'a Arc<crate::bridges::ServerBridges>,
+    pub mail: Option<&'a Arc<crate::smtp::MailQueue>>,
 }
 
 /// Opens the app's installer and starts its live version, if any; the app's front door either
@@ -401,6 +404,7 @@ pub(crate) fn boot(b: &Boot<'_>) -> Result<(Arc<LiveApp>, Arc<Front>), DevError>
         org: b.org.cloned(),
         admin: b.admin.map(|a| a.for_app(&b.spec.name)),
         bridges: Arc::clone(b.bridges),
+        mail: b.mail.cloned(),
         sink: Arc::clone(&sink),
         stopped: Arc::clone(b.sink),
         slot: RwLock::new(None),

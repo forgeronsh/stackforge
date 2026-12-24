@@ -238,6 +238,18 @@ pub enum HostEvent {
     AuditChainBroken { seq: usize },
 }
 
+/// Who sends the mails of an app on a server ([`Host::serve_mail`]). Without one, the host keeps
+/// them and writes `.eml` files (development).
+pub trait Mailer: Send + Sync {
+    /// The address every mail comes from.
+    fn sender(&self) -> String;
+    /// Keeps the mail until it is sent. Once this answers, the mail is not lost by a crash.
+    ///
+    /// # Errors
+    /// Why the mail could not be kept, for the server's logs.
+    fn queue(&self, mail: &CapturedMail) -> Result<(), String>;
+}
+
 /// The data host: answers host-api/1 calls. `Send + Sync`: calls may come from any thread.
 pub struct Host {
     setup: Setup,
@@ -247,6 +259,8 @@ pub struct Host {
     store: Mutex<store::Store>,
     /// Where kept mails are written as `.eml` files, when the host has a folder.
     mail_dir: Option<PathBuf>,
+    /// Who sends the mails; `None`: they are kept, never sent.
+    mailer: Option<Arc<dyn Mailer>>,
     listener: Option<Box<dyn Fn(HostEvent) + Send + Sync>>,
     /// For a development version (C9): past this time (RFC 3339), every call is refused.
     expires_at: Option<String>,
@@ -462,6 +476,7 @@ impl Host {
             databases,
             store: Mutex::new(store),
             mail_dir,
+            mailer: None,
             listener: None,
             expires_at: None,
             file_urls: None,
@@ -494,6 +509,11 @@ impl Host {
     /// then refused and audited, its data kept for the next version (C9, SF6009).
     pub fn expire_at(&mut self, at: impl Into<String>) {
         self.expires_at = Some(at.into());
+    }
+
+    /// Sends the app's mails through `mailer` instead of keeping them as files.
+    pub fn serve_mail(&mut self, mailer: Arc<dyn Mailer>) {
+        self.mailer = Some(mailer);
     }
 
     /// Lets this host hand out addresses for its files (`blob.url`); the front that serves them
@@ -1079,15 +1099,31 @@ impl Host {
             call.request_id.clone(),
             actor.clone(),
         )?;
+        let status = if self.mailer.is_some() {
+            "queued"
+        } else {
+            "captured"
+        };
         let store = lock(&self.store);
         if let Some(key) = &draft.idempotency_key {
             let since = clock::add_seconds(&now, -86_400).unwrap_or_default();
             if let Some(id) = store.mail_with_key(key, &since)? {
-                return Ok(json!({ "message_id": id, "deduplicated": true, "status": "captured" }));
+                return Ok(json!({ "message_id": id, "deduplicated": true, "status": status }));
             }
         }
         let mut mail = draft.mail;
         mail.message_id = store.next_id("eml");
+        // Queued before it is written down as sent: a call tried again after a failure here
+        // must not be told it already went.
+        if let Some(mailer) = &self.mailer {
+            mail.from.email = mailer.sender();
+            mailer.queue(&mail).map_err(|e| {
+                HostError::new(
+                    ErrorKind::Unavailable,
+                    format!("The mail could not be queued ({e})."),
+                )
+            })?;
+        }
         store.save_mail(
             &mail.message_id,
             &now,
@@ -1095,7 +1131,7 @@ impl Host {
             &mail.to_json(),
         )?;
         drop(store);
-        if let Some(dir) = &self.mail_dir {
+        if let Some(dir) = self.mail_dir.as_ref().filter(|_| self.mailer.is_none()) {
             let path = dir.join(format!("{}.eml", mail.message_id));
             // The mail is kept in the store whatever happens to the file: a full disk only
             // costs the developer the copy they open with a mail reader.
@@ -1108,7 +1144,7 @@ impl Host {
         if let Some(listener) = &self.listener {
             listener(HostEvent::Mail(Box::new(mail)));
         }
-        Ok(json!({ "message_id": id, "deduplicated": false, "status": "captured" }))
+        Ok(json!({ "message_id": id, "deduplicated": false, "status": status }))
     }
 
     fn hello(&self) -> Value {

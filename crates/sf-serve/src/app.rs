@@ -53,6 +53,8 @@ pub(crate) struct Extras {
     pub file_origin: Option<String>,
     /// The other apps it reaches through bridges (Bridges v1); `None`: none.
     pub bridges: Option<HostBridges>,
+    /// Who sends the app's mails; `None`: they are kept as files.
+    pub mailer: Option<Arc<dyn sf_host::Mailer>>,
 }
 
 /// An app's host, open and served.
@@ -109,6 +111,9 @@ pub(crate) fn open_host(
     }
     if let Some(admin) = extras.admin {
         host.serve_admin(admin);
+    }
+    if let Some(mailer) = extras.mailer {
+        host.serve_mail(mailer);
     }
     if let Some((consumes, bridges)) = extras.bridges {
         host.serve_bridges(consumes, bridges);

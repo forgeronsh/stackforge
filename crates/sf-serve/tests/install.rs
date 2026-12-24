@@ -224,6 +224,7 @@ fn versions_arrive_through_the_admin_socket() {
     .is_ok();
     let socket = root.join("admin.sock");
     let config = ServeConfig {
+        server: None,
         apps: vec![AppConfig {
             name: "notes".into(),
             bundle_dir: PathBuf::new(),
