@@ -26,6 +26,8 @@ export interface WorkerdOptions {
   loaders?: string[];
   /** Service bindings to a named entrypoint of the worker itself (`env.NAME.method()`). */
   entrypoints?: Record<string, string>;
+  /** Service bindings to an HTTP server of this computer (`127.0.0.1:<port>`). */
+  servers?: Record<string, string>;
   compatibilityDate?: string;
 }
 
@@ -78,6 +80,9 @@ export async function startWorkerd(options: WorkerdOptions): Promise<Workerd> {
       ([name, entrypoint]) =>
         `(name = ${capnp(name)}, service = (name = "main", entrypoint = ${capnp(entrypoint)}))`,
     ),
+    ...Object.keys(options.servers ?? {}).map(
+      (name) => `(name = ${capnp(name)}, service = ${capnp(`server-${name}`)})`,
+    ),
   ];
   const namespaces = Object.values(options.durableObjects).map(
     (className) =>
@@ -90,6 +95,12 @@ const config :Workerd.Config = (
   services = [
     (name = "main", worker = .worker),
     (name = "storage", disk = (path = ${capnp(join(dir, "storage"))}, writable = true)),
+    ${Object.entries(options.servers ?? {})
+      .map(
+        ([name, address]) =>
+          `(name = ${capnp(`server-${name}`)}, external = (address = ${capnp(address)}, http = ())),`,
+      )
+      .join("\n    ")}
   ],
   sockets = [(name = "http", address = "127.0.0.1:${port}", http = (), service = "main")],
 );

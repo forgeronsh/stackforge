@@ -50,7 +50,7 @@ export class ControlObject extends BaseControl {
   }
 }
 import { BuildObject as BaseBuild } from "../src/builds.ts";
-import type { BuildRunner } from "../src/build.ts";
+import { containerRunner, type BuildRunner } from "../src/build.ts";
 import { localSigner } from "../src/signer.ts";
 import { sealRecordedBuild } from "../src/seal.ts";
 import type { LogObject } from "../src/log.ts";
@@ -71,6 +71,8 @@ interface Env extends HostBindings {
   /** Only where a test runs builds, and the build key (PKCS #8, base64) its Seal Worker uses. */
   SF_BUILD?: DurableObjectNamespace<BuildObject>;
   SF_TEST_BUILD_KEY?: string;
+  /** Only where a test builds for real: the builders of test/builder.ts. */
+  SF_TEST_BUILDER?: Fetcher;
   /** Only where a test deploys: the deploys, and where their files are kept. */
   SF_DEPLOY?: DurableObjectNamespace<DeployObject>;
   /** Only where a test keeps the public log of seals (with `SF_LOG_KEY`). */
@@ -222,12 +224,35 @@ async function fromTar(archive: Uint8Array<ArrayBuffer>, name: string) {
 }
 
 /**
- * A build without a container: the "source" is the bundle itself, which the stand-in reports
+ * The builder's container, on this computer: its server (`builder/main.ts`, run by
+ * test/builder.ts), a new one for each build, reached through a service binding.
+ */
+const localContainer = (builder: Fetcher, build: string) =>
+  ({
+    start() {},
+    getTcpPort: () => ({
+      fetch: (url: string, init: RequestInit = {}) =>
+        builder.fetch(url, { ...init, headers: { "x-test-build": build } }),
+    }),
+    destroy: async () => {
+      await builder.fetch("http://builder/", {
+        method: "DELETE",
+        headers: { "x-test-build": build },
+      });
+    },
+  }) as unknown as Container;
+
+/**
+ * Where a test has a real builder (`SF_TEST_BUILDER`), a build runs in it, as Forgeron Cloud
+ * runs one in its container. Elsewhere, a build without a container: the "source" is the bundle itself, which the stand-in reports
  * on and gives back; a source starting with `FAIL` is a failed build. A gzipped tar (what a
  * deploy sends) builds into its file `bundle.sfb`, or fails without one.
  */
 export class BuildObject extends BaseBuild {
   protected override runner(): BuildRunner {
+    const builder = (this.env as Env).SF_TEST_BUILDER;
+    if (builder !== undefined)
+      return containerRunner(localContainer(builder, this.ctx.id.toString()));
     return {
       async run(source, report) {
         report({ event: "builder", step: "unpack", status: "ok" });

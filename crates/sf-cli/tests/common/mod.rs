@@ -25,6 +25,8 @@ pub fn stackforge(dir: &Path, args: &[&str]) -> (i32, Vec<Value>) {
         .arg("--json")
         .current_dir(dir)
         .env("STACKFORGE_PACKAGES", repo().join("packages"))
+        // Nobody signed in, whoever runs the tests: `--owner me` is `local`.
+        .env("STACKFORGE_HOME", repo().join("target/nobody-signed-in"))
         .output()
         .unwrap();
     let events = String::from_utf8_lossy(&output.stdout)

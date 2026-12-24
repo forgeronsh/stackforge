@@ -13,6 +13,7 @@
  *   POST /v1/deploys/{id}/cancel
  *   POST /v1/orgs/{org}/apps/{app}/rollbacks   back to a version the Organization keeps
  *   GET  /v1/orgs/{org}/apps/{app}             the version live, those kept, the address
+ *   GET  /v1/orgs/{org}/apps/{app}/versions/{version}/bundle   its sealed .sfb
  */
 import { IN_TOTO_PAYLOAD_TYPE, SignatureEntrySchema } from "@stackforge/contracts/bundle";
 import {
@@ -30,6 +31,7 @@ import type { ControlObject } from "./control.ts";
 import { appOrigin } from "./address.ts";
 import { blobKey, type BlobStore, type DeployObject, type DeployOrgHost } from "./deploys.ts";
 import { NO_STORE } from "./http.ts";
+import { writeZip } from "./zip.ts";
 
 /** What the deploy API reaches. */
 export interface DeployDoor {
@@ -154,6 +156,31 @@ export async function serviceBlob(
   return ok({ digest, size: raw.length });
 }
 
+/**
+ * The sealed bundle of a version the Organization keeps, live or waiting, as a .sfb: from the
+ * deploy that brought it, found by the digest the Org Host installed. `null` when it keeps no
+ * such version, or got it otherwise (the Marketplace).
+ */
+async function sealedArchive(door: DeployDoor, org: string, app: string, version: string) {
+  const host = door.orgHost(org);
+  const state = await host.installState(app);
+  const releases = [state?.current, state?.pending?.release, ...(state?.kept ?? [])];
+  const digest = releases.find((r) => r?.version === version)?.digest;
+  if (digest === undefined) return null;
+  for (const { id } of (await host.deploys(100)).filter((d) => d.app === app)) {
+    const deploy = door.deploy(id);
+    if ((await deploy.view()).bundle?.digest !== digest) continue;
+    const files = await deploy.sealed();
+    if (files === null) continue;
+    return writeZip(
+      Object.entries(files)
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([path, bytes]) => ({ path, bytes })),
+    );
+  }
+  return null;
+}
+
 export async function deployApi(
   request: Request,
   url: URL,
@@ -269,6 +296,20 @@ export async function deployApi(
       });
       await door.orgHost(org).recordDeploy(id, app);
       return ok(deploy, result.ok ? 201 : 409);
+    }
+    if (parts.length === 7 && parts[4] === "versions" && parts[6] === "bundle") {
+      if (request.method !== "GET") return apiError(405, "SF7001", "GET a bundle.");
+      const version = decodeURIComponent(parts[5] ?? "");
+      const archive = await sealedArchive(door, org, app, version);
+      if (archive === null)
+        return apiError(
+          404,
+          "SF7001",
+          `${org} keeps no ${app} ${version} that was deployed to it.`,
+        );
+      return new Response(archive, {
+        headers: { ...NO_STORE, "content-type": "application/octet-stream" },
+      });
     }
     if (parts.length === 4 && request.method === "GET") {
       const host = door.orgHost(org);
