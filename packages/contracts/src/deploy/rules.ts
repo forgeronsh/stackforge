@@ -34,7 +34,8 @@ export function deployRequestProblems(request: DeployRequest): DeployRequestProb
 /** Where a deploy may go from each state. live, failed, cancelled and superseded are final. */
 export const DEPLOY_TRANSITIONS: Record<DeployState, readonly DeployState[]> = {
   uploading: ["queued", "failed", "cancelled"],
-  queued: ["building", "installing", "failed", "cancelled", "superseded"],
+  /** `waiting-seal`: a bundle built on the workstation has nothing to build here. */
+  queued: ["building", "waiting-seal", "installing", "failed", "cancelled", "superseded"],
   building: ["waiting-seal", "installing", "failed", "cancelled"],
   "waiting-seal": ["waiting-confirmation", "waiting-approval", "installing", "failed", "cancelled"],
   "waiting-confirmation": ["waiting-approval", "installing", "failed", "cancelled"],

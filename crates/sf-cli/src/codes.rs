@@ -57,6 +57,8 @@ pub const ONLY_STATIC: &str = "SF3002";
 pub const ONLY_RUNTIME: &str = "SF3003";
 /// The bundle has no seal this server trusts (C9).
 pub const NO_TRUSTED_SEAL: &str = "SF6002";
+/// The statement to seal is not of the bundle this computer built (C9).
+pub const OTHER_STATEMENT: &str = "SF6003";
 /// The trust root is older than the one already known, or expired (C9).
 pub const OLD_TRUST_ROOT: &str = "SF6011";
 /// An audit export does not verify: its chain, head or signature (C9, Integrity).
@@ -121,6 +123,7 @@ pub const TITLES: &[(&str, &str)] = &[
         WORKER_STOPPED,
         "The build worker stopped or could not start",
     ),
+    (OTHER_STATEMENT, "A seal does not match the bundle"),
     (NO_TRUSTED_SEAL, "The bundle has no seal this server trusts"),
     (
         OLD_TRUST_ROOT,

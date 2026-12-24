@@ -24,7 +24,7 @@ use axum::http::{HeaderValue, Method, Response, StatusCode, header};
 use axum::response::IntoResponse;
 use http_body_util::BodyExt;
 use serde_json::json;
-use sf_core::access::{AppAccess, Method as ProofMethod, SessionPolicy};
+use sf_core::access::{ADMIN_TEAM, AppAccess, Method as ProofMethod, SessionPolicy};
 use sf_core::host::Actor;
 use sf_front::{Admission, BoxFuture, Gate, SESSION_COOKIE, Site, cookie, from_own_pages};
 use sf_host::{CapturedMail, Directory, Mailbox, Person, PersonKind};
@@ -377,6 +377,16 @@ impl Org {
             }
         }
         directory
+    }
+
+    /// Mails every admin.
+    pub(crate) fn warn_admins(&self, subject: &str, text: &str) {
+        let people = self.members().people().unwrap_or_default();
+        for person in people {
+            if !person.disabled && person.teams.iter().any(|t| t == ADMIN_TEAM) {
+                self.mail(&person.email, subject, text, INVITATION_SECONDS);
+            }
+        }
     }
 
     /// Mails `text`. `ttl`: how many seconds it is worth something, for a mail that waits.

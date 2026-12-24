@@ -14,6 +14,7 @@ use sf_diagnostics::Finding;
 use sf_serve::acme::CertEvent;
 use sf_serve::backup::{self, BackupError, BackupEvent};
 use sf_serve::dev::DevEvent;
+use sf_serve::revoke::{Flagged, RevocationEvent};
 use sf_serve::serve::{ServeEvent, serve};
 use sf_serve::server::ServerEvent;
 use sf_serve::smtp::MailEvent;
@@ -21,7 +22,7 @@ use sf_term::Term;
 
 use crate::cli::{
     HostAppArgs, HostArgs, HostCommand, HostInitArgs, HostInstallArgs, HostInviteArgs,
-    HostRestoreArgs, HostRollbackArgs,
+    HostRestoreArgs, HostRevocationsArgs, HostRollbackArgs,
 };
 use crate::codes;
 use crate::failure::Failure;
@@ -48,6 +49,7 @@ pub fn run(term: &Term, args: &HostArgs) -> Result<Exit, Failure> {
         HostCommand::Invite(invite) => self::invite(term, &Socket::of(path)?, invite),
         HostCommand::Backup => back_up(term, path),
         HostCommand::Restore(args) => restore(term, path, args),
+        HostCommand::Revocations(args) => revocations(term, &Socket::of(path)?, args),
     }
 }
 
@@ -361,6 +363,36 @@ impl Printer {
                 &format!("{} backup failed: {error}", p.red("✗")),
                 json!({ "kind": "backup_failed", "error": error }),
             ),
+            ServeEvent::Server(ServerEvent::Revocations(RevocationEvent::Received {
+                sequence,
+                flagged,
+            })) => {
+                say(
+                    &format!("revocation list {sequence}"),
+                    json!({ "kind": "revocations", "sequence": sequence }),
+                );
+                for Flagged {
+                    app,
+                    version,
+                    reason,
+                } in &flagged
+                {
+                    say(
+                        &format!("{} {app} {version} is revoked: {reason}", p.red("✗")),
+                        json!({ "kind": "revoked", "app": app, "version": version, "reason": reason }),
+                    );
+                }
+            }
+            ServeEvent::Server(ServerEvent::Revocations(RevocationEvent::Silent {
+                hours,
+                error,
+            })) => say(
+                &format!(
+                    "{} revocation list not read for {hours} hours: {error}",
+                    p.yellow("▲")
+                ),
+                json!({ "kind": "revocations_silent", "hours": hours, "error": error }),
+            ),
             ServeEvent::Server(ServerEvent::Warning(message)) => say(
                 &format!("{} {message}", p.yellow("▲")),
                 json!({ "kind": "warning", "message": message }),
@@ -529,6 +561,27 @@ fn status(term: &Term, socket: &Socket) -> Result<Exit, Failure> {
             }
         }
         None => term.line("  Backup   none: no [backup] in the server's file"),
+    }
+    if let Some(list) = server.get("revocations").filter(|r| !r.is_null()) {
+        term.line(&match list.get("issued").and_then(Value::as_i64) {
+            Some(at) => format!(
+                "  Revoked  list {} of {}{}",
+                list["sequence"],
+                backup::when(at),
+                if list["stale"] == true {
+                    ", too old to say what is revoked today"
+                } else {
+                    ""
+                }
+            ),
+            None => "  Revoked  no list yet".to_owned(),
+        });
+        if let Some(error) = word(list, "error") {
+            term.line(&format!("           the last reading failed: {error}"));
+        }
+        for app in list["live"].as_array().into_iter().flatten() {
+            term.line(&revoked_line(app));
+        }
     }
     term.line("");
     let list = apps
@@ -714,6 +767,29 @@ fn remove(term: &Term, socket: &Socket, args: &HostAppArgs) -> Result<Exit, Fail
         word(&answer, "kept").unwrap_or("removed/")
     ));
     Ok(term.end(Exit::Done, answer))
+}
+
+fn revocations(term: &Term, socket: &Socket, args: &HostRevocationsArgs) -> Result<Exit, Failure> {
+    let list = std::fs::read(&args.list).map_err(|e| Failure::io(&args.list, &e))?;
+    let answer = socket.call("POST", "/v1/revocations", "application/json", &list)?;
+    let sequence = answer.get("sequence").and_then(Value::as_u64).unwrap_or(0);
+    term.line(&format!("  The server holds list {sequence}."));
+    let flagged = answer.get("flagged").and_then(Value::as_array);
+    for app in flagged.into_iter().flatten() {
+        term.line(&revoked_line(app));
+    }
+    Ok(term.end(Exit::Done, answer))
+}
+
+/// A live version that Forgeron's list takes down.
+fn revoked_line(app: &Value) -> String {
+    let of = |key| word(app, key).unwrap_or("-");
+    format!(
+        "  {} {} is revoked ({}): update it, or remove it.",
+        of("app"),
+        of("version"),
+        of("reason")
+    )
 }
 
 fn invite(term: &Term, socket: &Socket, args: &HostInviteArgs) -> Result<Exit, Failure> {
