@@ -124,5 +124,50 @@ fn create_test_build_and_dev_the_notes_app() {
         called["result"]["structuredContent"]["title"], "From Claude",
         "{called}"
     );
+
+    // The nightly job, listed and run now from another terminal.
+    let (code, events) = stackforge(&project, &["jobs"]);
+    assert_eq!(code, 0, "{events:#?}");
+    let cron = &end(&events)["crons"][0];
+    assert_eq!(cron["name"], "empty-trash", "{events:#?}");
+    let (code, events) = stackforge(&project, &["jobs", "run", "empty-trash"]);
+    assert_eq!(code, 0, "{events:#?}");
+    assert_eq!(end(&events)["ok"], true, "{events:#?}");
+    let soon = Duration::from_secs(60);
+    let fired = dev.wait("the job", soon, |e| e["kind"] == "fired");
+    assert_eq!(fired["name"], "empty-trash", "{fired}");
+    let (code, events) = stackforge(&project, &["jobs", "run", "nothing"]);
+    assert_eq!(code, 1);
+    assert!(events.iter().any(|e| e["code"] == "SF0020"), "{events:#?}");
+
+    // The people of the project, read again without a build.
+    std::fs::write(
+        project.join(".stackforge/people.json"),
+        r#"{ "people": {} }"#,
+    )
+    .unwrap();
+    let changed = dev.wait("people.json", soon, |e| e["kind"] == "changed");
+    assert_eq!(changed["path"], ".stackforge/people.json");
+    dev.wait("the reload", soon, |e| e["kind"] == "reloaded");
+
+    // A migration edited after it was applied: refused, and the app goes on.
+    let migration = project.join("migrations/20261217100000_notes.sql");
+    let sql = std::fs::read_to_string(&migration).unwrap();
+    std::fs::write(&migration, format!("{sql}\n-- edited\n")).unwrap();
+    let refused = dev.wait("the refusal", soon, |e| e["kind"] == "error");
+    assert!(
+        refused["message"]
+            .as_str()
+            .unwrap()
+            .contains("changed after it was applied"),
+        "{refused}"
+    );
+    let listed = http(&url, "GET", "/api/notes.list?input=%7B%7D", None);
+    assert_eq!(listed["result"][0]["title"], "From Claude", "{listed}");
     dev.stop();
+
+    // Nobody to ask any more.
+    let (code, events) = stackforge(&project, &["jobs"]);
+    assert_eq!(code, 1);
+    assert!(events.iter().any(|e| e["code"] == "SF0020"), "{events:#?}");
 }

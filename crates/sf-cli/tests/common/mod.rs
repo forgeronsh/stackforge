@@ -49,11 +49,25 @@ pub struct DevProcess {
     lines: std::sync::mpsc::Receiver<String>,
 }
 
+impl Drop for DevProcess {
+    /// A test that fails leaves no process behind.
+    fn drop(&mut self) {
+        let _killed = self.child.kill();
+        let _reaped = self.child.wait();
+    }
+}
+
 impl DevProcess {
     pub fn start(project: &Path) -> Self {
+        Self::spawn(project, &["dev", "--port", "0", "--json"])
+    }
+
+    /// Any command that runs until Ctrl+C, with `--json` among its `args`.
+    pub fn spawn(dir: &Path, args: &[&str]) -> Self {
         let mut child = Command::new(BIN)
-            .args(["dev", "--port", "0", "--json"])
-            .current_dir(project)
+            .args(args)
+            .current_dir(dir)
+            .env("STACKFORGE_PACKAGES", repo().join("packages"))
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
@@ -71,23 +85,29 @@ impl DevProcess {
     }
 
     pub fn ready_url(&mut self, within: Duration) -> String {
+        let ready = self.wait("ready", within, |e| e["event"] == "ready");
+        ready["url"].as_str().unwrap().to_owned()
+    }
+
+    /// The next event of the terminal that `wanted` accepts.
+    pub fn wait(&mut self, what: &str, within: Duration, wanted: impl Fn(&Value) -> bool) -> Value {
         let deadline = Instant::now() + within;
         let mut seen = Vec::new();
         while Instant::now() < deadline {
             let Ok(line) = self.lines.recv_timeout(Duration::from_millis(500)) else {
                 assert!(
                     self.child.try_wait().unwrap().is_none(),
-                    "dev stopped: {seen:#?}"
+                    "it stopped before {what}: {seen:#?}"
                 );
                 continue;
             };
             let event: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
-            if event["event"] == "ready" {
-                return event["url"].as_str().unwrap().to_owned();
+            if wanted(&event) {
+                return event;
             }
             seen.push(line);
         }
-        panic!("dev was not ready in time: {seen:#?}");
+        panic!("not in time: {what}: {seen:#?}");
     }
 
     pub fn stop(mut self) {
@@ -98,13 +118,13 @@ impl DevProcess {
         let deadline = Instant::now() + Duration::from_secs(20);
         while Instant::now() < deadline {
             if let Ok(Some(status)) = self.child.try_wait() {
-                assert!(status.success(), "dev exits 0 on Ctrl+C, got {status}");
+                assert!(status.success(), "it exits 0 on Ctrl+C, got {status}");
                 return;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
         let _killed = self.child.kill();
-        panic!("dev did not stop on Ctrl+C");
+        panic!("it did not stop on Ctrl+C");
     }
 }
 
