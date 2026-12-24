@@ -142,6 +142,12 @@ export class Writes {
     return result;
   }
 
+  /** A search, which sees the writes kept so far. Not tracked: the rows read after it are. */
+  search(args: Omit<OpArgs<"database.search">, "pending">): Promise<OpResult<"database.search">> {
+    const pending = this.pending.length > 0 ? { pending: [...this.pending] } : {};
+    return this.#session.call("database.search", MAIN, { ...args, ...pending });
+  }
+
   /**
    * Sends what is pending as one batch, unless what was read since the last one changed. In a
    * run, `progress` goes with it: the host saves the writes and how far the run is together.

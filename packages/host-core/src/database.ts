@@ -9,9 +9,11 @@ import { fingerprint } from "./digest.ts";
 import { SqlFailure, scalar, type SqlCell, type SqlDriver, type SqlParam } from "./driver.ts";
 import { Failure } from "./failure.ts";
 import { quotaRefusal } from "./quota-text.ts";
+import { dropSearch, ensureIndex, search, SearchWords, type Search } from "./search.ts";
 import { WorkStore, type Work } from "./work.ts";
 
 export type QueryResult = OpResult<"database.query">;
+type SearchResult = OpResult<"database.search">;
 export type Statement = { sql: string; params: SqlValue[] };
 export type TrackedStatement = Statement & {
   track?: boolean | undefined;
@@ -56,9 +58,15 @@ export interface DatabaseRoom {
 export interface Revisions {
   readonly epoch: string;
   undone: number;
+  /** The words of its search indexes, gone with the rows they were read from. */
+  readonly words: SearchWords;
 }
 
-export const newRevisions = (): Revisions => ({ epoch: crypto.randomUUID(), undone: 0 });
+export const newRevisions = (): Revisions => ({
+  epoch: crypto.randomUUID(),
+  undone: 0,
+  words: new SearchWords(),
+});
 
 /** Thrown to leave a transaction with nothing written. */
 const UNDO = Symbol("undo");
@@ -86,6 +94,7 @@ export class AppDatabase {
   /** Applies a bundle's migrations, in order, in one transaction. */
   static migrate(driver: SqlDriver, migrations: readonly string[]): void {
     driver.transaction(() => {
+      dropSearch(driver);
       for (const sql of migrations) driver.exec(sql);
     });
   }
@@ -100,21 +109,59 @@ export class AppDatabase {
     });
   }
 
+  /**
+   * Full-text search of a table. Its index is built at the first search, and by the first one
+   * after a migration, a restore or a change of its fields.
+   */
+  search({
+    pending = [],
+    ...wanted
+  }: Search & { pending?: Statement[] | undefined }): SearchResult {
+    if (this.#readOnly) {
+      throw new Failure(
+        hostError("permission_denied", "Data granted for reading only has no search index."),
+      );
+    }
+    const params = (wanted.where?.params ?? []).map(toSqlite);
+    const { words } = this.#revisions;
+    return refusing(0, () => {
+      this.#guarded(() => ensureIndex(this.#driver, wanted.table, Object.keys(wanted.fields)));
+      const find = (changes: number | null) => {
+        const found = search(this.#driver, wanted, params, () =>
+          words.of(this.#driver, wanted.table, changes),
+        );
+        return { ...found, hits: found.hits.map((hit) => ({ ...hit, id: fromSqlite(hit.id) })) };
+      };
+      return pending.length === 0
+        ? this.#guarded(() => find(this.#changes()))
+        : this.#undone(pending, () => find(null));
+    });
+  }
+
   /** The rows of a read once `pending` is written, which is then undone. */
   #afterPending(statement: Statement, pending: Statement[], track: boolean): QueryResult {
     const revision = this.#revision();
+    const result = this.#undone(pending, () => {
+      const written = this.#changes();
+      const rows = this.#run(statement, pending.length);
+      if (this.#changes() > written) {
+        throw new Failure(
+          hostError("forbidden_statement", "A query with pending writes only reads."),
+        );
+      }
+      return rows;
+    });
+    return track ? { ...result, read: { revision, digest: digestOf(result) } } : result;
+  }
+
+  /** What `read` gives once `pending` is written, which is then undone. */
+  #undone<T>(pending: Statement[], read: () => T): T {
     const before = this.#changes();
-    const seen: QueryResult[] = [];
+    const seen: T[] = [];
     try {
       this.#guarded(() => {
         for (const [index, write] of pending.entries()) this.#run(write, index);
-        const written = this.#changes();
-        seen.push(this.#run(statement, pending.length));
-        if (this.#changes() > written) {
-          throw new Failure(
-            hostError("forbidden_statement", "A query with pending writes only reads."),
-          );
-        }
+        seen.push(read());
         throw UNDO;
       });
     } catch (error) {
@@ -122,8 +169,7 @@ export class AppDatabase {
     } finally {
       this.#revisions.undone += this.#changes() - before;
     }
-    const result = seen[0]!;
-    return track ? { ...result, read: { revision, digest: digestOf(result) } } : result;
+    return seen[0]!;
   }
 
   batch({ statements, reads, work }: Batch, now: number): { results: QueryResult[] } {
@@ -215,7 +261,7 @@ export class AppDatabase {
         hostError("too_large", `Statement ${index} is longer than ${limits.sql_bytes} bytes.`),
       );
     }
-    try {
+    return refusing(index, () => {
       const { columns, rows } = this.#driver.exec(statement.sql, statement.params.map(toSqlite));
       if (columns.length > 0) {
         return {
@@ -243,26 +289,33 @@ export class AppDatabase {
           duration_ms: 0,
         },
       };
-    } catch (error) {
-      if (!(error instanceof SqlFailure)) throw error;
-      if (error.kind === "readonly") {
-        throw new Failure(
-          hostError(
-            "permission_denied",
-            `Statement ${index} writes to data granted for reading only.`,
-          ),
-        );
-      }
-      if (error.kind === "not_authorized") {
-        throw new Failure(
-          hostError("forbidden_statement", `Statement ${index} is not allowed: ${error.message}`),
-        );
-      }
-      if (error.kind === "constraint") {
-        throw new Failure(hostError("constraint_failed", `Statement ${index}: ${error.message}`));
-      }
-      throw new Failure(hostError("sql_error", `Statement ${index}: ${error.message}`));
+    });
+  }
+}
+
+/** Runs `work`, a failure of SQLite said as the host's refusal of the statement `index`. */
+function refusing<T>(index: number, work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    if (!(error instanceof SqlFailure)) throw error;
+    if (error.kind === "readonly") {
+      throw new Failure(
+        hostError(
+          "permission_denied",
+          `Statement ${index} writes to data granted for reading only.`,
+        ),
+      );
     }
+    if (error.kind === "not_authorized") {
+      throw new Failure(
+        hostError("forbidden_statement", `Statement ${index} is not allowed: ${error.message}`),
+      );
+    }
+    if (error.kind === "constraint") {
+      throw new Failure(hostError("constraint_failed", `Statement ${index}: ${error.message}`));
+    }
+    throw new Failure(hostError("sql_error", `Statement ${index}: ${error.message}`));
   }
 }
 

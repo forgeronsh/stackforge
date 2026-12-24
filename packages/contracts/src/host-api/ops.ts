@@ -28,6 +28,10 @@ export const limits = {
   batch_statements: 1000,
   /** Reads a batch asks the host to check again (`database.batch`, `reads`). */
   batch_reads: 1000,
+  /** database.search: the text asked for, the fields searched, the rows given. */
+  search_text: 500,
+  search_fields: 16,
+  search_limit: 100,
   /** Runs a batch may start, and cancel, with its writes (`database.batch`, `work`). */
   batch_runs: 1000,
   /** Workers KV: keys of 512 bytes. Values stay under 1 MiB so every target can hold them. */
@@ -81,6 +85,11 @@ const Statement = z.strictObject({
   sql: z.string().min(1).max(limits.sql_bytes),
   params: z.array(SqlValue).max(limits.sql_params).default([]),
 });
+
+const ColumnName = z
+  .string()
+  .max(128)
+  .regex(/^[A-Za-z_][A-Za-z0-9_]*$/);
 
 /**
  * What a tracked read saw, for `database.batch` to check that it still holds. Both are the
@@ -435,6 +444,45 @@ export const operations = {
         path: ["statements"],
       }),
     result: z.strictObject({ results: z.array(QueryResult) }),
+  },
+  "database.search": {
+    kind: "database",
+    /**
+     * Full-text search of one table, on the index the host builds and keeps for it: accents,
+     * capitals and plurals do not count, the last word may be a beginning, and what is written
+     * with a mistake is found after what matches exactly. The table has a column `id`.
+     */
+    args: z.strictObject({
+      table: ColumnName,
+      /** The columns searched, and what a word found in each weighs. */
+      fields: z
+        .record(ColumnName, z.number().positive().max(1000))
+        .refine((f) => Object.keys(f).length >= 1 && Object.keys(f).length <= limits.search_fields),
+      /** What a person typed. Every word is wanted; words between quotes are taken as they are. */
+      text: z.string().max(limits.search_text),
+      /** False: only the words as written, for a reference or a code. */
+      typos: z.boolean().default(true),
+      /** A condition on the columns of the table, as in `SELECT ... WHERE`. */
+      where: Statement.optional(),
+      limit: z.int().min(1).max(limits.search_limit).default(20),
+      /** As in `database.query`. */
+      pending: z.array(Statement).max(limits.batch_statements).optional(),
+    }),
+    result: z.strictObject({
+      /** The best first: the rows themselves are the caller's to read. */
+      hits: z.array(
+        z.strictObject({
+          id: SqlValue,
+          /** Found only by allowing typing mistakes. */
+          approximate: z.boolean(),
+        }),
+      ),
+      /**
+       * The words the search came down to, without accents or capitals, the nearest first; `*`
+       * ends one that is a beginning. They show the caller where a row answers.
+       */
+      words: z.array(z.string()),
+    }),
   },
   /** The run of a name by its id, or the last one of its key; `null` once the host forgot it. */
   "database.run": {

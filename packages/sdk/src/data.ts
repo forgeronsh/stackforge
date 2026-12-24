@@ -90,6 +90,11 @@ export interface TableOptions<S extends RowSchema> {
    * many("notes", { by: "dealId" }) }`. Reads load them with `with` and filter on them.
    */
   relations?: Record<string, Relation>;
+  /**
+   * The fields `search` looks in, and what a word found in each weighs: `{ title: 5, body: 1 }`.
+   * The host keeps their index: no migration, and changing them needs none.
+   */
+  search?: { [K in keyof z.output<S> & string]?: number };
 }
 
 export type TableDefinition<S extends RowSchema = RowSchema> = Branded & {
@@ -98,6 +103,7 @@ export type TableDefinition<S extends RowSchema = RowSchema> = Branded & {
   readonly indexes: readonly (readonly string[])[];
   readonly unique: readonly (readonly string[])[];
   readonly relations: Readonly<Record<string, Relation>>;
+  readonly search: Readonly<Record<string, number>>;
   /**
    * The schema of a filter on these fields, for the input of a query: a page, Claude or a saved
    * view then sends what `where` takes. `input: z.object({ filter: deals.filter(["stage"]) })`.
@@ -126,6 +132,13 @@ export function table<S extends RowSchema>(
 ): TableDefinition<S> {
   const { row, ...literal } = options;
   const { indexes = [], unique = [], relations = {} } = options;
+  const search = (options.search ?? {}) as Record<string, number>;
+  for (const [field, weight] of Object.entries(search)) {
+    if (!Object.hasOwn(shapeOf(row) ?? {}, field))
+      throw new TypeError(`The search of \`${name}\` names \`${field}\`, which it does not have.`);
+    if (!(weight > 0 && weight <= 1000))
+      throw new TypeError(`The search of \`${name}\` weighs \`${field}\` from 0 to 1,000.`);
+  }
   const schemas = {
     filter: (fields: readonly string[]) => filterSchema(name, row, fields) as never,
     pageOf: (loaded?: Record<string, z.ZodType>) =>
@@ -134,7 +147,7 @@ export function table<S extends RowSchema>(
         next: z.string().nullable(),
       }) as never,
   };
-  return brand(Object.freeze({ name, row, indexes, unique, relations, ...schemas }), {
+  return brand(Object.freeze({ name, row, indexes, unique, relations, search, ...schemas }), {
     kind: "table",
     name,
     options: { name, ...literal },

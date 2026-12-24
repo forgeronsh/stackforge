@@ -276,6 +276,23 @@ export interface RowPage<Row> {
   next: string | null;
 }
 
+export interface SearchOptions<Row> {
+  with?: With | undefined;
+  where?: Where<Row> | undefined;
+  /** Rows given, 1 to 100; default 20. */
+  limit?: number | undefined;
+  /** False: only the words as written, for a reference or a code. */
+  typos?: boolean | undefined;
+}
+
+export interface SearchResult<Row> {
+  row: Row;
+  /** Where the row answers: a few words around the first one found. */
+  excerpt: string;
+  /** Found only by allowing typing mistakes. */
+  approximate: boolean;
+}
+
 export interface AggregateOptions<Row> {
   /** One result per value of these fields. */
   by?: FieldOf<Row>[];
@@ -302,6 +319,14 @@ export interface TableRepo<Row extends { id: string }> {
   page(options?: RowPageOptions<Row>): Promise<RowPage<Row>>;
   /** Every row, however many: `for await (const deal of deals.each({ where }))`. */
   each(options?: Omit<RowPageOptions<Row>, "limit" | "after">): AsyncIterable<Row>;
+  /**
+   * The rows that answer what a person typed, the best first, in the fields the table names in
+   * `search`. Accents, capitals and plurals do not count, the last word may be unfinished, words
+   * between quotes are searched as they are, and what is typed with a mistake is found after what
+   * matches exactly. What an action finds is not checked again when it writes: `get` the row it
+   * decides on.
+   */
+  search(text: string, options?: SearchOptions<Row>): Promise<SearchResult<Row>[]>;
   count(where?: Where<Row>): Promise<number>;
   /**
    * Counts and sums: `aggregate({ by: ["stage"], count: true, sum: ["amount"] })` gives

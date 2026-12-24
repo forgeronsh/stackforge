@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 
 use crate::clock::{Clock, Started};
 use crate::quotas;
+use crate::search::{self, Search, Words};
 use crate::work::{self, Work};
 
 /// The table where the host notes the migrations it applied. The app cannot read or write it.
@@ -68,6 +69,7 @@ pub struct Room {
 
 pub struct Database {
     conn: Connection,
+    read_only: bool,
     /// Set while the host itself runs `BEGIN`, `COMMIT` or `ROLLBACK` for a batch.
     internal: Arc<AtomicBool>,
     /// The time this database has been open. `SQLite` counts the changes of one connection only,
@@ -78,6 +80,8 @@ pub struct Database {
     /// How many of the changes `SQLite` counted were writes of a read (`pending`), undone at
     /// once: `SQLite` does not take them off its count.
     undone: i64,
+    /// The words of its search indexes.
+    words: Words,
 }
 
 impl Database {
@@ -130,6 +134,8 @@ impl Database {
                 name: migration.name.clone(),
                 source,
             };
+            // They may be on what the migration changes; the next search builds them again.
+            search::drop_all(&conn).map_err(failed)?;
             // One migration, one transaction: it applies whole or not at all.
             conn.execute_batch(&format!(
                 "BEGIN; {}; INSERT INTO {MIGRATIONS_TABLE} (name, digest) VALUES ('{}', '{digest}'); COMMIT;",
@@ -156,10 +162,12 @@ impl Database {
         Ok((
             Self {
                 conn,
+                read_only,
                 internal,
                 epoch,
                 has_runs: false,
                 undone: 0,
+                words: Words::default(),
             },
             applied,
         ))
@@ -239,7 +247,17 @@ impl Database {
         let revision = self.revision()?;
         let before = self.changes()?;
         self.internal_sql("BEGIN")?;
-        let result = self.read_after(args, pending, clock, started);
+        let result = self.read_after(pending, clock, started, |db| {
+            let written = db.changes()?;
+            let rows = db.run(args, pending.len(), clock, started)?;
+            if db.changes()? > written {
+                return Err(HostError::new(
+                    ErrorKind::ForbiddenStatement,
+                    "A query with pending writes only reads.",
+                ));
+            }
+            Ok(rows)
+        });
         self.internal_sql("ROLLBACK")?;
         self.undone += self.changes()? - before;
         let mut result = result?;
@@ -249,25 +267,93 @@ impl Database {
         Ok(result)
     }
 
+    /// What `read` gives once `pending` is written, inside a transaction to undo.
     fn read_after(
-        &self,
-        args: &Value,
+        &mut self,
         pending: &[Value],
         clock: &Clock,
         started: Started,
+        read: impl FnOnce(&mut Self) -> OpResult,
     ) -> OpResult {
         for (index, write) in pending.iter().enumerate() {
             self.run(write, index, clock, started)?;
         }
-        let written = self.changes()?;
-        let result = self.run(args, pending.len(), clock, started)?;
-        if self.changes()? > written {
+        read(self)
+    }
+
+    /// Full-text search of a table. Its index is built at the first search, and by the first one
+    /// after a migration, a restore or a change of its fields.
+    pub fn search(
+        &mut self,
+        args: &Value,
+        clock: &Clock,
+        started: Started,
+        room: Option<Room>,
+    ) -> OpResult {
+        if self.read_only {
             return Err(HostError::new(
-                ErrorKind::ForbiddenStatement,
-                "A query with pending writes only reads.",
+                ErrorKind::PermissionDenied,
+                "Data granted for reading only has no search index.",
             ));
         }
-        Ok(result)
+        let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+        let fields: Vec<(&str, f64)> = args
+            .get("fields")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .map(|(name, weight)| (name.as_str(), weight.as_f64().unwrap_or(1.0)))
+            .collect();
+        let limit = args.get("limit").and_then(Value::as_u64);
+        let wanted = Search {
+            table: text("table"),
+            fields,
+            text: text("text"),
+            typos: args.get("typos").and_then(Value::as_bool).unwrap_or(true),
+            filter: args.get("where").map(|filter| {
+                let sql = filter.get("sql").and_then(Value::as_str);
+                (sql.unwrap_or_default(), params_of(filter))
+            }),
+            limit: limit
+                .and_then(|limit| usize::try_from(limit).ok())
+                .unwrap_or(20),
+        };
+        let names: Vec<&str> = wanted.fields.iter().map(|(name, _)| *name).collect();
+        let built_for = json!(names).to_string();
+        if !search::is_built(&self.conn, wanted.table, &built_for)
+            .map_err(|e| sql_failure(&e, 0))?
+        {
+            self.within(room, |db| {
+                db.internal.store(true, Ordering::SeqCst);
+                let built = search::build(&db.conn, wanted.table, &wanted.fields, &built_for);
+                db.internal.store(false, Ordering::SeqCst);
+                built.map(|()| Value::Null).map_err(|e| sql_failure(&e, 0))
+            })?;
+        }
+        let pending = args.get("pending").and_then(Value::as_array);
+        let Some(pending) = pending.filter(|writes| !writes.is_empty()) else {
+            let changes = self.changes()?;
+            return self.find(&wanted, Some(changes));
+        };
+        let before = self.changes()?;
+        self.internal_sql("BEGIN")?;
+        let result = self.read_after(pending, clock, started, |db| db.find(&wanted, None));
+        self.internal_sql("ROLLBACK")?;
+        self.undone += self.changes()? - before;
+        result
+    }
+
+    fn find(&mut self, wanted: &Search<'_>, changes: Option<i64>) -> OpResult {
+        let found = search::search(&self.conn, wanted, &mut self.words, changes)
+            .map_err(|e| sql_failure(&e, 0))?;
+        let hits: Vec<Value> = found
+            .hits
+            .iter()
+            .map(|hit| {
+                json!({ "id": from_sql(ValueRef::from(&hit.id)), "approximate": hit.approximate })
+            })
+            .collect();
+        Ok(json!({ "hits": hits, "words": found.words }))
     }
 
     /// The state of the database: the same revision means nothing was written in between.
@@ -406,11 +492,7 @@ impl Database {
                 ),
             ));
         }
-        let params: Vec<Sql> = statement
-            .get("params")
-            .and_then(Value::as_array)
-            .map(|p| p.iter().map(to_sql).collect())
-            .unwrap_or_default();
+        let params = params_of(statement);
         let mut prepared = self.conn.prepare(sql).map_err(|e| sql_failure(&e, index))?;
         let columns: Vec<String> = prepared.column_names().map(str::to_owned).collect();
         if !columns.is_empty() {
@@ -447,6 +529,11 @@ impl Database {
             "meta": { "changes": changes, "last_row_id": last_row_id, "rows_read": 0, "rows_written": changes, "duration_ms": clock.elapsed_ms(started) },
         }))
     }
+}
+
+fn params_of(statement: &Value) -> Vec<Sql> {
+    let params = statement.get("params").and_then(Value::as_array);
+    params.into_iter().flatten().map(to_sql).collect()
 }
 
 fn now_of(clock: &Clock) -> i64 {
@@ -509,6 +596,11 @@ fn authorize(ctx: &AuthContext<'_>, internal: &AtomicBool) -> Authorization {
         AuthAction::Select | AuthAction::Function { .. } | AuthAction::Recursive => {
             Authorization::Allow
         }
+        // FTS5 reads it before it writes to a search index; it says nothing and changes nothing.
+        AuthAction::Pragma {
+            pragma_name: "data_version",
+            pragma_value: None,
+        } => Authorization::Allow,
         _ => Authorization::Deny,
     }
 }
@@ -840,6 +932,42 @@ mod tests {
             let error = db.batch(&late, &clock, clock.started(), None).unwrap_err();
             assert_eq!(error.kind, ErrorKind::ConstraintFailed);
         }
+    }
+
+    /// A search index is on the tables a migration may change: it goes first, and comes back.
+    #[test]
+    fn a_migration_changes_a_searched_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("main.sqlite");
+        let migration = |name: &str, sql: &str| Migration {
+            name: name.into(),
+            sql: sql.into(),
+        };
+        let mut migrations = vec![migration(
+            "0001",
+            "CREATE TABLE t (id TEXT PRIMARY KEY, title TEXT, old TEXT)",
+        )];
+        let clock = Clock::Fixed("2026-12-17T09:00:00Z".into());
+        let find = |db: &mut Database, field: &str| {
+            let args = json!({ "table": "t", "fields": { field: 1 }, "text": "bonjuor" });
+            db.search(&args, &clock, clock.started(), None).unwrap()["hits"].clone()
+        };
+        let one = json!([{ "id": "a", "approximate": true }]);
+        let mut db = Database::open(Some(&path), "main", &migrations, false)
+            .unwrap()
+            .0;
+        query(&mut db, "INSERT INTO t VALUES ('a', 'x', 'Bonjour')").unwrap();
+        assert_eq!(find(&mut db, "old"), one);
+        drop(db);
+        migrations.push(migration(
+            "0002",
+            "UPDATE t SET title = old; ALTER TABLE t DROP COLUMN old",
+        ));
+        let mut db = Database::open(Some(&path), "main", &migrations, false)
+            .unwrap()
+            .0;
+        query(&mut db, "UPDATE t SET title = title || ' à tous'").unwrap();
+        assert_eq!(find(&mut db, "title"), one);
     }
 
     #[test]

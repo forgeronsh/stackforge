@@ -52,6 +52,8 @@ export type {
   RowPage,
   RelatedOptions,
   RowPageOptions,
+  SearchOptions,
+  SearchResult,
   Secrets,
   TableRepo,
   Timers,

@@ -132,6 +132,7 @@ export interface AuditLog {
 export interface DatabaseAccess {
   query(name: string, args: unknown): unknown;
   batch(name: string, args: unknown): unknown;
+  search(name: string, args: unknown): unknown;
   /** The run of a name, by its id or its key (`database.run`). */
   run(name: string, args: unknown): unknown;
 }
@@ -231,6 +232,7 @@ export function localDatabases(
     query: (name, args) => get(name).query(args as never),
     batch: (name, args) => get(name).batch(args as never, Date.parse(now())),
     run: (name, args) => get(name).run(args as never),
+    search: (name, args) => get(name).search(args as never),
   };
 }
 
@@ -262,6 +264,9 @@ function seenOf(op: OpName, resource: unknown, input: unknown) {
   const statements = Array.isArray(args.statements) ? args.statements : [];
   const sql = op === "database.batch" ? (statements[0] as { sql?: unknown })?.sql : args.sql;
   const more = statements.length > 1 ? `(${statements.length} statements) ` : "";
+  // What was looked for is a value: a trace shows only where.
+  if (op === "database.search")
+    return { target, detail: typeof args.table === "string" ? args.table.slice(0, 128) : null };
   return { target, detail: typeof sql === "string" ? `${more}${sql}` : null };
 }
 
@@ -836,6 +841,8 @@ export class Host {
       case "database.batch":
         this.#checkWork(name, a.work as Work | undefined);
         return databases.batch(name, a);
+      case "database.search":
+        return databases.search(name, a);
       case "database.run":
         return databases.run(name, a);
       case "kv.get":
