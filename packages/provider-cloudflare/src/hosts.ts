@@ -179,12 +179,13 @@ export interface AppData {
 }
 
 /**
- * The host's tables a backup keeps: the audit is never rewound, tickets are short-lived, and a
- * mail that waits to leave would leave again after a restore.
+ * The host's tables a backup keeps: the audit is never rewound, tickets and
+ * the counts of rate limits are short-lived, and a mail that waits to leave would leave again after a restore.
  */
 const backedUp = (table: string) =>
   table !== "sf_audit" &&
   table !== "sf_ticket" &&
+  table !== "sf_rate" &&
   table !== "sf_rt_joined" &&
   !isMailQueueTable(table);
 

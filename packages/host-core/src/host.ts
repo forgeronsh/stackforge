@@ -282,6 +282,12 @@ export class Host {
       return ok({});
     }
 
+    // A limit the app declares on itself: nothing to allow, only to count.
+    if (call.op === "rate.take") {
+      const args = operations["rate.take"].args.parse(call.args);
+      return this.#guard(() => this.#deps.state.takeRate(args));
+    }
+
     // The person's own ops: no permission, not audited, but a person's ticket.
     if ((personOps as readonly string[]).includes(call.op)) {
       const id = actor.kind === "user" ? actor.id : null;

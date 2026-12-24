@@ -66,6 +66,8 @@ export class HostFake {
     header: z.input<typeof RecordingHeader>,
     options: {
       person?: (id: string) => Mailbox | undefined;
+      /** The host's clock; absent, the header's fixed instant. */
+      now?: () => string;
       /** The server side of the Administration ops: an `OrgFake`'s `admin`. */
       admin?: (op: string, args: unknown, by: string) => unknown;
       /** The size and types of files the app declared, as the manifest's `resources.blob`. */
@@ -80,6 +82,7 @@ export class HostFake {
     } = {},
   ) {
     const h = RecordingHeader.parse(header);
+    const now = options.now ?? (() => h.now);
     const person = options.person ?? (() => undefined);
     let counter = 0;
     const nextId = (prefix: string) => {
@@ -107,7 +110,7 @@ export class HostFake {
         bridges: options.bridges ?? h.bridges,
       },
       {
-        state: new HostState(memorySqlite(), { now: () => h.now, nextId }),
+        state: new HostState(memorySqlite(), { now, nextId }),
         ...(options.fileUrl === undefined ? {} : { fileUrl: options.fileUrl }),
         databases: localDatabases(databases),
         audit: {
@@ -115,7 +118,7 @@ export class HostFake {
           nextSeq: () => audit.length,
           append: (event) => audit.push(event),
         },
-        now: () => h.now,
+        now,
         nextId,
         actor: (ticket) => h.tickets[ticket] ?? this.#tickets.get(ticket),
         secret: (name, person) =>
@@ -133,7 +136,7 @@ export class HostFake {
         },
         notify: (n) => {
           const id = nextId("ntf");
-          this.notifications.push({ ...n, id, at: h.now });
+          this.notifications.push({ ...n, id, at: now() });
           return id;
         },
         mail: (m) =>

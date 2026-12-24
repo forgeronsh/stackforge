@@ -26,6 +26,8 @@ export interface ErrorDetails {
   diagnostic?: string;
   /** Where an input failed validation. */
   issues?: { path: (string | number)[]; message: string }[];
+  /** Seconds before the same call can succeed, for `RATE_LIMITED` (the `Retry-After` of the API). */
+  retryAfter?: number;
   /** Anything else worth showing; never a secret. */
   data?: Record<string, unknown>;
 }

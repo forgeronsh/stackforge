@@ -1,0 +1,227 @@
+{
+  "suite": "host-api/1",
+  "group": "rate",
+  "title": "Rate limits: the host counts the calls of a key in a sliding window",
+  "header": {
+    "now": "2026-12-17T09:00:00Z",
+    "app": {
+      "id": "moreau.tasks",
+      "version": "1.4.0"
+    },
+    "resources": []
+  },
+  "guarantees": [
+    {
+      "id": "HA-RATE-01",
+      "title": "Calls are allowed up to the maximum, then refused with the wait, and none is audited",
+      "steps": [
+        {
+          "call": {
+            "op": "rate.take",
+            "resource": null,
+            "args": {
+              "key": "notes.add",
+              "max": 2,
+              "window_seconds": 60
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "allowed": true,
+              "remaining": 1,
+              "retry_after": 0
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "rate.take",
+            "resource": null,
+            "args": {
+              "key": "notes.add",
+              "max": 2,
+              "window_seconds": 60
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "allowed": true,
+              "remaining": 0,
+              "retry_after": 0
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "rate.take",
+            "resource": null,
+            "args": {
+              "key": "notes.add",
+              "max": 2,
+              "window_seconds": 60
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "allowed": false,
+              "remaining": 0,
+              "retry_after": 61
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "rate.take",
+            "resource": null,
+            "args": {
+              "key": "notes.add",
+              "max": 2,
+              "window_seconds": 60
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "allowed": false,
+              "remaining": 0,
+              "retry_after": 61
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-RATE-02",
+      "title": "Each key has its own count",
+      "steps": [
+        {
+          "call": {
+            "op": "rate.take",
+            "resource": null,
+            "args": {
+              "key": "notes.add:user:marie",
+              "max": 1,
+              "window_seconds": 60
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "allowed": true,
+              "remaining": 0,
+              "retry_after": 0
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "rate.take",
+            "resource": null,
+            "args": {
+              "key": "notes.add:user:marie",
+              "max": 1,
+              "window_seconds": 60
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "allowed": false,
+              "remaining": 0,
+              "retry_after": 61
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "rate.take",
+            "resource": null,
+            "args": {
+              "key": "notes.add:user:paul",
+              "max": 1,
+              "window_seconds": 60
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "allowed": true,
+              "remaining": 0,
+              "retry_after": 0
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-RATE-03",
+      "title": "A maximum or a window that is not positive, or a window past a year, is malformed",
+      "steps": [
+        {
+          "call": {
+            "op": "rate.take",
+            "resource": null,
+            "args": {
+              "key": "k",
+              "max": 0,
+              "window_seconds": 60
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "rate.take",
+            "resource": null,
+            "args": {
+              "key": "k",
+              "max": 2,
+              "window_seconds": 0
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "rate.take",
+            "resource": null,
+            "args": {
+              "key": "k",
+              "max": 2,
+              "window_seconds": 31536001
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          },
+          "audit": []
+        }
+      ]
+    }
+  ]
+}

@@ -45,6 +45,8 @@ export const limits = {
   people_search_limit: 50,
   /** A person's preferences for one app, as JSON. */
   preferences_bytes: 65_536,
+  /** The longest window of a rate limit: a year. */
+  rate_window_seconds: 31_536_000,
   /** A secret's value in the Vault (keys, tokens, a PEM certificate). */
   secret_bytes: 16_384,
   /** A realtime message's data, as JSON: a notice, not a document (Pusher allows 10 KB, Ably 64). */
@@ -667,6 +669,28 @@ export const operations = {
     }),
     result: z.strictObject({}),
   },
+  /**
+   * Counts one call against a limit the app declares (`rateLimit` of an action), or refuses it.
+   * Never more than `max` calls are allowed in any `window_seconds`; a refused call is not
+   * counted. `key` names the counter, chosen by the SDK: the action, and the person when the
+   * limit is theirs. No permission, not audited. The host keeps the count, so that it holds for
+   * every process of the app and survives a restart.
+   */
+  "rate.take": {
+    kind: "rate",
+    args: z.strictObject({
+      key: z.string().min(1).max(512),
+      max: z.int().positive(),
+      window_seconds: z.int().positive().max(limits.rate_window_seconds),
+    }),
+    result: z.strictObject({
+      allowed: z.boolean(),
+      /** Calls left before the next refusal. */
+      remaining: z.int().nonnegative(),
+      /** Seconds before a call is allowed again; 0 when this one was. */
+      retry_after: z.int().nonnegative(),
+    }),
+  },
   /*
    * Administration (P2-14): the ops of the system app Administration, each guarded by a system
    * permission (a Clearance granted by Forgeron to one app id) and called with the ticket of the
@@ -969,6 +993,7 @@ export type OpResult<O extends OpName> = z.infer<(typeof operations)[O]["result"
 export const resourceSchemaFor = (op: OpName) =>
   op === "host.hello" ||
   op === "audit.record" ||
+  op === "rate.take" ||
   op in permissionOps ||
   (personOps as readonly string[]).includes(op)
     ? z.null()
