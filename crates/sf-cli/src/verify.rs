@@ -123,6 +123,10 @@ pub fn run(term: &Term, args: &VerifyArgs, verbose: bool) -> Result<Exit, Failur
             .as_ref()
             .map(Policy::revoked_from)
             .unwrap_or_default(),
+        stolen_since: revocations
+            .as_ref()
+            .map(Policy::stolen_from)
+            .unwrap_or_default(),
         organization: organization.unwrap_or_default(),
         // A development version is read as what it is, not refused.
         developer_mode: true,

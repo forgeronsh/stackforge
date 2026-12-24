@@ -444,6 +444,7 @@ impl HostFile {
                 policy: sf_install::Policy {
                     root,
                     revoked: Default::default(),
+                    stolen_since: Default::default(),
                     organization: self.organization.handle.clone(),
                     developer_mode: self.trust.developer_mode,
                     only_trusted: false,
