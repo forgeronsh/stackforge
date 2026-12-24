@@ -22,6 +22,7 @@ mod secrets;
 mod serve;
 mod submit;
 mod template;
+mod verify;
 
 use std::process::ExitCode;
 
@@ -57,6 +58,7 @@ fn main() -> ExitCode {
         Command::Deploy(args) => deploy::run(&term, &args, cli.verbose),
         Command::Rollback(args) => deploy::rollback(&term, &args),
         Command::Status(args) => deploy::status(&term, &args),
+        Command::Verify(args) => verify::run(&term, &args, cli.verbose),
         Command::Developer(DeveloperCommand::Join(args)) => submit::join(&term, &args),
         Command::Developer(DeveloperCommand::Key(args)) => submit::key(&term, &args),
         Command::Developer(DeveloperCommand::Keys) => submit::keys(&term),

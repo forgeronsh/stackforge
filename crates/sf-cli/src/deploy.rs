@@ -158,17 +158,20 @@ impl Cloud {
         body: &[u8],
         content_type: &str,
     ) -> Result<(u16, Vec<u8>), Failure> {
-        let call = RawCall {
+        self.call(&RawCall {
             method,
             path,
             body,
             content_type,
             limit: 32 * 1024 * 1024,
-        };
+        })
+    }
+
+    pub(crate) fn call(&self, call: &RawCall<'_>) -> Result<(u16, Vec<u8>), Failure> {
         match &self.service_key {
-            Some(key) => sf_identity::bearer_request(&self.client, &call, key),
+            Some(key) => sf_identity::bearer_request(&self.client, call, key),
             None => {
-                sf_identity::signed_request(&self.settings, &self.client, &call, sf_identity::now())
+                sf_identity::signed_request(&self.settings, &self.client, call, sf_identity::now())
             }
         }
         .map_err(failure)
@@ -213,7 +216,7 @@ impl Cloud {
     }
 
     /// The Organization to deploy to: the one asked for, or the account's only one.
-    fn organization(&self, asked: Option<&str>) -> Result<String, Failure> {
+    pub(crate) fn organization(&self, asked: Option<&str>) -> Result<String, Failure> {
         if let Some(org) = asked {
             return Ok(org.to_owned());
         }

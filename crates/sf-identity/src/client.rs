@@ -97,6 +97,20 @@ impl Client {
         Ok(Self { base, agent })
     }
 
+    /// A public document of the service (its trust root), asked for by nobody in particular.
+    ///
+    /// # Errors
+    /// `Unreachable`, for an answer that is not a 200 with JSON too.
+    pub fn public(&self, path: &str) -> Result<Value, IdentityError> {
+        let response = self
+            .agent
+            .get(format!("{}{path}", self.base))
+            .call()
+            .map_err(|e| IdentityError::Unreachable(e.to_string()))?;
+        Self::read(path, response)?
+            .map_err(|reason| IdentityError::Unreachable(format!("{path} was refused: {reason}")))
+    }
+
     /// One call: the answer, or what the service refused.
     fn call<T: DeserializeOwned>(
         &self,

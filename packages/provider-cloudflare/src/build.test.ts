@@ -11,7 +11,7 @@ import { verifySeals } from "@stackforge/host-core/install";
 
 import { root } from "../test/bundle.ts";
 import { trustRoot } from "../test/sealed.ts";
-import { writeZip, type ZipEntry } from "../test/zip.ts";
+import { writeZip, type ZipEntry } from "./zip.ts";
 import { containerRunner, inspectBundle, requestProblem, type BuildRequest } from "./build.ts";
 import { localSigner } from "./signer.ts";
 import { sealRecordedBuild, type BuildSeal } from "./seal.ts";

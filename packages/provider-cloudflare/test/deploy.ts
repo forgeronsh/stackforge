@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { root } from "./bundle.ts";
 import { trustRoot } from "./sealed.ts";
-import { writeZip, type ZipEntry } from "./zip.ts";
+import { writeZip, type ZipEntry } from "../src/zip.ts";
 import { startWorkerd, type Workerd } from "../src/testing.ts";
 
 const sha256 = (bytes: Uint8Array) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;

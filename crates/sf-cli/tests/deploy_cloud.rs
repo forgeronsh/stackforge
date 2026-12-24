@@ -282,6 +282,8 @@ fn deploys_an_app_then_rolls_it_back() {
     assert_eq!(code, 1);
     assert_eq!(end(&events)["code"], "SF7009");
 
+    verifies(&cloud, home.path(), dir);
+
     // The same app on the profile: refused before joining the Developer Program, then built
     // and sealed by Forgeron Cloud, private on the profile. The Marketplace comes after it is
     // public: asking while private is refused.
@@ -311,4 +313,75 @@ fn deploys_an_app_then_rolls_it_back() {
     let (code, events) = stackforge(&cloud, home.path(), dir, &["submissions"]);
     assert_eq!(code, 0);
     assert_eq!(end(&events)["submissions"][0]["state"], "published");
+}
+
+/// `stackforge verify`, on the versions deployed by [`deploys_an_app_then_rolls_it_back`].
+fn verifies(cloud: &Cloud, home: &Path, dir: &Path) {
+    let verify = |args: &[&str]| {
+        let args: Vec<&str> = ["verify"].iter().chain(args).copied().collect();
+        let (code, events) = stackforge(cloud, home, dir, &args);
+        (code, end(&events).clone())
+    };
+
+    let (code, seen) = verify(&["lea.greeter@0.2.0"]);
+    assert_eq!(code, 0, "{seen}");
+    assert_eq!(seen["app"], "lea.greeter");
+    assert_eq!(seen["version"], "0.2.0");
+    assert_eq!(seen["distribution"], "internal");
+    assert_eq!(seen["level"], "developer");
+    assert_eq!(seen["publisher"], "lea");
+    assert_eq!(seen["signedFor"], "moreau");
+    assert_eq!(seen["signer"]["via"], "build-worker");
+
+    // Read by a person: the same, in words.
+    let shown = Command::new(BIN)
+        .args(["verify", "lea.greeter@0.2.0"])
+        .current_dir(dir)
+        .env("STACKFORGE_ACCOUNT_URL", &cloud.url)
+        .env("STACKFORGE_HOME", home)
+        .env_remove("STACKFORGE_ORG")
+        .output()
+        .unwrap();
+    let shown = String::from_utf8_lossy(&shown.stdout).into_owned();
+    for said in [
+        "@lea, for moreau",
+        "Forgeron Cloud, from source",
+        "installs only in moreau",
+        "Not checked here",
+    ] {
+        assert!(shown.contains(said), "{shown}");
+    }
+
+    // A version not kept, then what is no version at all.
+    let (code, seen) = verify(&["lea.greeter@0.0.1"]);
+    assert_eq!((code, &seen["code"]), (1, &json!("SF7001")), "{seen}");
+    let (code, seen) = verify(&["greeter"]);
+    assert_eq!((code, &seen["code"]), (2, &json!("SF0002")), "{seen}");
+
+    // A bundle built here has no seal; changed after its build, it is refused before that.
+    let (code, events) = stackforge(cloud, home, dir, &["build", "--out", "built.sfb"]);
+    assert_eq!(code, 0, "{events:?}");
+    let built = dir.join("built.sfb");
+    let (code, seen) = verify(&[built.to_str().unwrap()]);
+    assert_eq!((code, &seen["code"]), (1, &json!("SF6002")), "{seen}");
+
+    let mut files = sf_bundle::read_sfb(&built).unwrap();
+    files
+        .get_mut("manifest.json")
+        .expect("a bundle has a manifest")
+        .push(b' ');
+    let changed = home.join("changed.sfb");
+    sf_bundle::pack(&files, &changed).unwrap();
+    let (code, seen) = verify(&[changed.to_str().unwrap()]);
+    assert_eq!((code, &seen["code"]), (1, &json!("SF2003")), "{seen}");
+
+    // An older trust root than the one known here is never taken.
+    let root = home.join("trust-root.json");
+    let mut known: Value = serde_json::from_slice(&std::fs::read(&root).unwrap()).unwrap();
+    let fresh = known.clone();
+    known["version"] = json!(known["version"].as_i64().unwrap() + 1);
+    std::fs::write(&root, known.to_string()).unwrap();
+    let (code, seen) = verify(&["lea.greeter@0.2.0"]);
+    assert_eq!((code, &seen["code"]), (1, &json!("SF6011")), "{seen}");
+    std::fs::write(&root, fresh.to_string()).unwrap();
 }
