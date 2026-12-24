@@ -117,6 +117,17 @@ impl People {
         }
     }
 
+    /// The active people of a team, by id; none in the Local Runtime.
+    #[must_use]
+    pub fn in_team(&self, team: &str) -> Vec<String> {
+        let directory = self.directory();
+        let people = directory.iter().flat_map(|d| &d.people);
+        people
+            .filter(|(_, p)| !p.disabled && p.teams.iter().any(|t| t == team))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// An active person, by id.
     #[must_use]
     pub fn person(&self, id: &str) -> Option<Person> {

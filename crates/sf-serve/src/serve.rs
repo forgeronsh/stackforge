@@ -1240,7 +1240,7 @@ fn boot_app(
         bundle.crons.clone(),
         upstream,
         tickets,
-        Arc::clone(opened.host.telemetry()),
+        Arc::clone(&opened.host),
         app_sink,
     ));
     let monitor = slot.spawn_monitor();

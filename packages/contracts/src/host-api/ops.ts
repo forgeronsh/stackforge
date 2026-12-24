@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { QuotaName, QuotaView } from "./quotas.ts";
 import {
   ErrorGroup,
   MetricsFilter,
@@ -1125,6 +1126,25 @@ export const operations = {
     args: z.strictObject({ app: AppId }),
     result: z.strictObject({ errors: z.array(ErrorGroup) }),
   },
+  /** What an app may use here and what it used, quota by quota, under `system.logs.read`. */
+  "admin.quotas.get": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId }),
+    result: z.strictObject({ quotas: z.array(QuotaView) }),
+  },
+  /**
+   * Limits one app further, up to the platform's ceiling; `limit: null` goes back to it. Under
+   * `system.apps.manage`. Refused for the apps an admin acts with: they are never limited.
+   */
+  "admin.quotas.set": {
+    kind: "admin",
+    args: z.strictObject({
+      app: AppId,
+      name: QuotaName,
+      limit: z.int().nonnegative().nullable(),
+    }),
+    result: QuotaView,
+  },
 } as const;
 
 /** The ops guarded by a Trust permission instead of a declared resource, and that permission. */
@@ -1161,6 +1181,8 @@ export const permissionOps = {
   "admin.logs.run": "system.logs.read",
   "admin.metrics.get": "system.logs.read",
   "admin.errors.list": "system.logs.read",
+  "admin.quotas.get": "system.logs.read",
+  "admin.quotas.set": "system.apps.manage",
 } as const satisfies Partial<Record<keyof typeof operations, string>>;
 
 /** The ops of the person of the ticket: no resource, no permission, a person's ticket. */

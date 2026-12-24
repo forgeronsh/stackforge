@@ -16,6 +16,7 @@ mod instance;
 pub mod integrity;
 mod mail;
 mod people;
+mod quotas;
 mod store;
 mod telemetry;
 mod tickets;
@@ -42,6 +43,7 @@ pub use http::{Outside, OutsideReply, OutsideRequest};
 pub use instance::{InstanceKey, KeyError, verify_signature};
 pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
 pub use people::{Directory, DirectoryReader, People, Person, PersonKind};
+pub use quotas::{QUOTAS, is_unlimited, quota_amount, quota_text, read_quotas, set_quota};
 pub use telemetry::{AppError, HostCallSeen, RunEnd, RunStart, TELEMETRY_FILE, Telemetry};
 pub use tickets::{
     IssueError, JOB_TICKET_SECONDS, SignedTickets, TicketBook, TicketProblem, USER_TICKET_SECONDS,
@@ -244,6 +246,12 @@ pub enum HostEvent {
     /// The audit log read at start is not a whole chain (SF6014): someone changed the store.
     /// An official or community host then counts as modified; a development host only warns.
     AuditChainBroken { seq: usize },
+    /// The app has used 80 % of a quota set for it: told once a day at most for each.
+    NearQuota {
+        name: &'static str,
+        used: i64,
+        limit: i64,
+    },
 }
 
 /// Who sends the mails of an app on a server ([`Host::serve_mail`]). Without one, the host keeps
@@ -265,6 +273,8 @@ pub struct Host {
     jobs: Option<Arc<dyn OpHandler>>,
     databases: BTreeMap<String, Mutex<database::Database>>,
     store: Mutex<store::Store>,
+    /// The requests of the last minute.
+    minute: quotas::Minute,
     /// What it keeps of each run of the app.
     telemetry: Arc<Telemetry>,
     /// Where kept mails are written as `.eml` files, when the host has a folder.
@@ -518,6 +528,7 @@ impl Host {
             jobs,
             databases,
             store: Mutex::new(store),
+            minute: quotas::Minute::default(),
             telemetry: Arc::new(telemetry),
             mail_dir,
             mailer: None,
@@ -539,6 +550,155 @@ impl Host {
     #[must_use]
     pub fn telemetry(&self) -> &Arc<Telemetry> {
         &self.telemetry
+    }
+
+    /// Limits the app (`None`: no longer), as `admin.quotas.set` does.
+    ///
+    /// # Errors
+    /// When the store cannot be written.
+    pub fn set_quota(&self, name: &str, limit: Option<i64>) -> Result<(), HostError> {
+        lock(&self.store).set_quota(name, limit)
+    }
+
+    /// The limit of a quota of this app now; `None` without one.
+    fn quota(&self, name: &str) -> Result<Option<i64>, HostError> {
+        if is_unlimited(&self.setup.app_id) {
+            return Ok(None);
+        }
+        lock(&self.store).quota(name)
+    }
+
+    /// Counts one request to the app (a page, an action, a bridge call), of `person` when someone
+    /// is signed in.
+    ///
+    /// # Errors
+    /// `rate_limited`, with the wait, when the person or the app is over what it may do in a
+    /// minute.
+    pub fn take_request(&self, person: Option<&str>) -> Result<(), HostError> {
+        let limits = [
+            (
+                "requests_per_person",
+                person.map_or(Ok(None), |_| self.quota("requests_per_person"))?,
+            ),
+            ("requests", self.quota("requests")?),
+        ];
+        let now = self.telemetry.now() / 1000;
+        for (name, used) in self.minute.take(person.unwrap_or_default(), now, limits)? {
+            self.near(name, used);
+        }
+        Ok(())
+    }
+
+    /// Counts `n` more of a quota by day, or refuses them all with `rate_limited`.
+    fn take(&self, name: &'static str, n: i64) -> Result<(), HostError> {
+        let limit = self.quota(name)?;
+        let now = self.setup.clock.now();
+        let key = quotas::key(name);
+        let Some(limit) = limit else {
+            return lock(&self.store).rate_spend(&key, n, quotas::DAY, &now);
+        };
+        // Let go of the store before anyone hears of it.
+        let taken = lock(&self.store).rate_take(&key, limit, n, quotas::DAY, &now)?;
+        match taken {
+            store::Rate::Taken { remaining } => {
+                self.near(name, limit - remaining);
+                Ok(())
+            }
+            store::Rate::Full { retry_after } => Err(quotas::limited(name, limit, retry_after)),
+        }
+    }
+
+    /// How many jobs the app may be handed now, `most` at most. Past its quota they wait where
+    /// they are.
+    #[must_use]
+    pub fn jobs_left(&self, most: usize) -> usize {
+        let Ok(Some(limit)) = self.quota("jobs") else {
+            return most;
+        };
+        let used = lock(&self.store).rate_used(&quotas::key("jobs"), &self.setup.clock.now());
+        let left = limit - used.unwrap_or_default();
+        most.min(usize::try_from(left).unwrap_or_default())
+    }
+
+    /// Counts jobs handed to the app: there was room for them.
+    pub fn jobs_handed(&self, n: usize) {
+        let Ok(n) = i64::try_from(n) else { return };
+        if n == 0 {
+            return;
+        }
+        let (key, now) = (quotas::key("jobs"), self.setup.clock.now());
+        let used = {
+            let store = lock(&self.store);
+            store
+                .rate_spend(&key, n, quotas::DAY, &now)
+                .and_then(|()| store.rate_used(&key, &now))
+        };
+        if let Ok(used) = used {
+            self.near("jobs", used);
+        }
+    }
+
+    /// Refuses `bytes` more of files when the app is full.
+    pub(crate) fn room_for_files(&self, bytes: u64) -> Result<(), HostError> {
+        let Some(limit) = self.quota("file_bytes")? else {
+            return Ok(());
+        };
+        let used = lock(&self.store).blob_bytes()?;
+        let after = used.saturating_add(i64::try_from(bytes).unwrap_or(i64::MAX));
+        if after > limit {
+            return Err(quotas::full("file_bytes", limit));
+        }
+        self.near("file_bytes", after);
+        Ok(())
+    }
+
+    /// The bytes of every database but `except`.
+    fn databases_size(&self, except: Option<&str>) -> Result<i64, HostError> {
+        self.databases
+            .iter()
+            .filter(|(name, _)| Some(name.as_str()) != except)
+            .map(|(_, db)| lock(db).size())
+            .sum()
+    }
+
+    /// Tells the admins once a day that the app has used most of a quota, before anything is
+    /// refused.
+    fn near(&self, name: &'static str, used: i64) {
+        let Ok(Some(limit)) = self.quota(name) else {
+            return;
+        };
+        if limit == 0 || used.saturating_mul(10) < limit.saturating_mul(8) {
+            return;
+        }
+        let first = lock(&self.store).rate_take(
+            &format!("host:nearly:{name}"),
+            1,
+            1,
+            quotas::DAY,
+            &self.setup.clock.now(),
+        );
+        if !matches!(first, Ok(store::Rate::Taken { .. })) {
+            return;
+        }
+        if let Some(inbox) = &self.inbox {
+            for person in self.setup.people.in_team(sf_core::access::ADMIN_TEAM) {
+                // One inbox that cannot be written does not keep the others from hearing.
+                let _delivered = inbox.deliver(&Notification {
+                    person,
+                    title: format!("The app {} is close to its limit", self.setup.app_id),
+                    body: Some(format!(
+                        "{} so far, and it may use {}.",
+                        quota_text(name, used),
+                        quota_text(name, limit)
+                    )),
+                    link: None,
+                    tag: Some(format!("quota.{name}")),
+                });
+            }
+        }
+        if let Some(listener) = &self.listener {
+            listener(HostEvent::NearQuota { name, used, limit });
+        }
     }
 
     /// How sure the host is of itself now (the banner of `host.hello`).
@@ -1135,6 +1295,7 @@ impl Host {
             return self.deny(&audited, actor, None, error);
         }
         let request = http::request(url, &call.args)?;
+        self.take("http_calls", 1)?;
         self.record(&audited, "allow", None, actor, None, Some(permission));
         let outside = self.outside.as_ref().ok_or_else(|| {
             HostError::new(
@@ -1160,14 +1321,19 @@ impl Host {
         } else {
             "captured"
         };
-        let store = lock(&self.store);
         if let Some(key) = &draft.idempotency_key {
             let since = clock::add_seconds(&now, -86_400).unwrap_or_default();
-            if let Some(id) = store.mail_with_key(key, &since)? {
+            if let Some(id) = lock(&self.store).mail_with_key(key, &since)? {
                 return Ok(json!({ "message_id": id, "deduplicated": true, "status": status }));
             }
         }
         let mut mail = draft.mail;
+        let recipients = mail.to.len() + mail.cc.len() + mail.bcc.len();
+        self.take(
+            "mail_recipients",
+            i64::try_from(recipients).unwrap_or(i64::MAX),
+        )?;
+        let store = lock(&self.store);
         mail.message_id = store.next_id("eml");
         // Queued before it is written down as sent: a call tried again after a failure here
         // must not be told it already went.
@@ -1238,12 +1404,30 @@ impl Host {
                     .databases
                     .get(&resource.name)
                     .ok_or_else(|| internal("database not opened"))?;
+                // The others first, and one at a time: two calls never wait for each other.
+                let limit = self
+                    .quota("database_bytes")?
+                    .filter(|_| !resource.read_only);
+                let others = match limit {
+                    Some(_) => self.databases_size(Some(&resource.name))?,
+                    None => 0,
+                };
+                let room = limit.map(|limit| database::Room {
+                    max: limit - others,
+                    limit,
+                });
                 let mut db = lock(db);
-                if call.op == "database.batch" {
-                    db.batch(args, &self.setup.clock, started)
+                let result = if call.op == "database.batch" {
+                    db.batch(args, &self.setup.clock, started, room)
                 } else {
-                    db.query(args, &self.setup.clock, started)
+                    db.query(args, &self.setup.clock, started, room)
+                };
+                if room.is_some() {
+                    let size = db.size()?;
+                    drop(db);
+                    self.near("database_bytes", others + size);
                 }
+                result
             }
             ResourceKind::Kv => lock(&self.store).kv(&call.op, &resource.name, args, &now),
             ResourceKind::Blob if call.op == "blob.url" => self.blob_url(resource, args),
@@ -1251,14 +1435,15 @@ impl Host {
                 self.blob_upload(&call.op, resource, args)
             }
             ResourceKind::Blob => {
-                if call.op == "blob.put"
-                    && let Some(limits) = &resource.files
-                {
+                if call.op == "blob.put" {
                     let size = args
                         .get("body")
                         .and_then(Value::as_str)
                         .map_or(0, files::decoded_len);
-                    limits.check(size, args.get("content_type").and_then(Value::as_str))?;
+                    if let Some(limits) = &resource.files {
+                        limits.check(size, args.get("content_type").and_then(Value::as_str))?;
+                    }
+                    self.room_for_files(size)?;
                 }
                 let max = if streamed {
                     host::limits::BLOB_BYTES

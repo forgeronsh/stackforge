@@ -88,6 +88,13 @@ export interface TestAppOptions {
    * Absent, every address is UNAVAILABLE: a test never reaches the network by itself.
    */
   fetch?: (url: string, init: RequestInit) => Response | Promise<Response>;
+  /**
+   * What the app may use, to see what it does at the limit (`{ http_calls: 2 }`): past it, a call
+   * is refused as the platform refuses it. Absent, nothing is limited.
+   */
+  quotas?: Partial<
+    Record<"http_calls" | "mail_recipients" | "database_bytes" | "file_bytes", number>
+  >;
 }
 
 export interface TestDirectoryPerson {
@@ -275,6 +282,7 @@ export function testApp(options: TestAppOptions): TestApp {
       people: options.people ?? {},
       teams: options.teams ?? {},
       network: registry.app.permissions?.["network.fetch"]?.targets ?? [],
+      quotas: options.quotas ?? {},
     },
     {
       now: () => now.toISOString(),

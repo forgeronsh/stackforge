@@ -163,6 +163,16 @@ export interface Administration {
     filter?: Omit<OpArgs<"admin.metrics.get">, "app">,
   ): Admin<"admin.metrics.get">;
   errors(app: string): Admin<"admin.errors.list">;
+  /** What an app may use here, and what it used. */
+  readonly quotas: {
+    get(app: string): Admin<"admin.quotas.get">;
+    /** Limits the app; `null` goes back to the platform's own limit. */
+    set(
+      app: string,
+      name: OpArgs<"admin.quotas.set">["name"],
+      limit: number | null,
+    ): Admin<"admin.quotas.set">;
+  };
   readonly audit: {
     search(filter?: OpArgs<"admin.audit.search">): Admin<"admin.audit.search">;
   };

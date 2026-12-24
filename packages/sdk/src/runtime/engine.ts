@@ -762,6 +762,11 @@ export class Engine {
           metrics: (app: string, filter: Record<string, unknown> = {}) =>
             call("admin.metrics.get", { ...filter, app }),
           errors: (app: string) => call("admin.errors.list", { app }),
+          quotas: {
+            get: (app: string) => call("admin.quotas.get", { app }),
+            set: (app: string, name: string, limit: number | null) =>
+              call("admin.quotas.set", { app, name, limit }),
+          },
           audit: {
             search: (filter: Record<string, unknown> = {}) => call("admin.audit.search", filter),
           },

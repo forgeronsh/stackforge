@@ -169,12 +169,15 @@ describe("the mails of an app, in workerd", () => {
     const refused = await send("acme/many", { idempotency_key: "late" });
     expect(refused).toMatchObject({ ok: false, error: { kind: "rate_limited" } });
     expect(refused.error?.["retry_after"]).toBeGreaterThan(86_000);
-    // A refused mail is not remembered as sent: the same key passes the next day.
-    await pass("acme/many", 24 * 60 + 1);
+    // A refused mail is not remembered as sent: the same key passes the next day (a day is counted
+    // by slots of 24 minutes).
+    await pass("acme/many", 24 * 60 + 25);
     expect(await send("acme/many", { idempotency_key: "late" })).toMatchObject({
       ok: true,
       result: { deduplicated: false },
     });
+    // Its mail leaves before the next test counts the ones that do.
+    await settled("acme/many");
   });
 
   it("are in no backup: a restore sends nothing again", async () => {

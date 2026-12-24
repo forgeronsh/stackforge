@@ -100,6 +100,7 @@ impl Host {
         }
         // Long for a big file: not while holding the store.
         incoming.sync().map_err(|e| disk_error(&e))?;
+        self.room_for_files(incoming.size())?;
         lock(&self.store).keep(
             incoming,
             &NewFile {
@@ -190,6 +191,7 @@ impl Host {
             Finish::Done(object) => return Ok(object),
             Finish::Ready(ready) => ready,
         };
+        self.room_for_files(ready.size())?;
         ready.sync().map_err(|e| disk_error(&e))?;
         lock(&self.store).finish(&ready, &now)
     }
@@ -209,6 +211,7 @@ impl Host {
         let now = self.setup.clock.now();
         match op {
             "blob.upload" => {
+                self.room_for_files(args.get("size").and_then(Value::as_u64).unwrap_or(1))?;
                 let state =
                     lock(&self.store).open_upload(name, args, resource.files.as_ref(), &now)?;
                 Ok(json!({ "upload": self.addressed(name, state)? }))
@@ -307,6 +310,8 @@ impl Host {
             if let (Some(limits), Some(_)) = (&resource.files, content_type) {
                 limits.check(0, content_type)?;
             }
+            // Its size is known once it is sent: a full app gets no address.
+            self.room_for_files(1)?;
         } else if lock(&self.store).describe(&resource.name, key)?.is_none() {
             return Err(HostError::new(
                 ErrorKind::PreconditionFailed,

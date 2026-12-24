@@ -145,8 +145,44 @@ pub struct Ending {
 /// Follows a request until its [`Ending`].
 pub type OnEnding = Box<dyn FnOnce(Ending) + Send>;
 
-/// Keeps the log of what an app runs.
+/// Why a request does not reach the app now: a person, or all of them, asked too much.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Limited {
+    pub message: String,
+    /// In seconds.
+    pub retry_after: u64,
+}
+
+impl IntoResponse for Limited {
+    fn into_response(self) -> Response<Body> {
+        let body = serde_json::json!({
+            "ok": false,
+            "error": {
+                "code": "RATE_LIMITED",
+                "message": self.message,
+                "retryAfter": self.retry_after,
+            },
+        });
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, self.retry_after.to_string())],
+            axum::Json(body),
+        )
+            .into_response()
+    }
+}
+
+/// Keeps the log of what an app runs, and says when it runs too much.
 pub trait Runs: Send + Sync {
+    /// Counts a request, of `person` when someone is signed in, before anything of it reaches
+    /// the app.
+    ///
+    /// # Errors
+    /// When the person or the app is over what it may do in a minute.
+    fn admit(&self, _person: Option<&str>) -> Result<(), Limited> {
+        Ok(())
+    }
+
     /// A request goes to the app; what it returns hears how it ended. `None`: nobody follows it.
     fn begin(&self, handed: &Handed<'_>) -> Option<OnEnding>;
 }
@@ -525,6 +561,15 @@ pub async fn forward(
         .collect();
     for name in names {
         parts.headers.remove(name);
+    }
+    let person = match &actor {
+        Actor::User(person) => Some(person.as_str()),
+        _ => None,
+    };
+    if let Some(runs) = &front.runs
+        && let Err(limited) = runs.admit(person)
+    {
+        return limited.into_response();
     }
     // Nobody signed in: the request goes without a ticket, and its calls act for nobody.
     let ticket = match &actor {

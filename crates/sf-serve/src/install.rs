@@ -307,7 +307,7 @@ impl LiveApp {
             bundle.crons.clone(),
             upstream,
             Arc::clone(&self.tickets),
-            Arc::clone(opened.host.telemetry()),
+            Arc::clone(&opened.host),
             Arc::clone(&self.sink),
         ));
         let monitor = slot.spawn_monitor();
