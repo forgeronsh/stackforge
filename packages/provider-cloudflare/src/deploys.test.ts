@@ -497,13 +497,70 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     ).toMatchObject({ status: 409, body: { state: "failed", error: { code: "SF6005" } } });
   });
 
+  it("takes a bundle built on the workstation as a development version only", async () => {
+    const lea = devs.get("lea")!;
+    const send = async (distribution: string, bundle: Uint8Array) => {
+      const digest = sha256(bundle);
+      const created = await lea.call("POST", "/v1/orgs/moreau/apps/lea.notes/deploys", {
+        format: "stackforge.deploy-request/1",
+        organization: "moreau",
+        app: "lea.notes",
+        from: { kind: "bundle", bundle: { digest, size: bundle.length }, distribution },
+        cli: { version: "0.1.0" },
+      });
+      if (created.status !== 201) return created;
+      await lea.call("PUT", `/v1/blobs/${digest}`, bundle);
+      return lea.call("POST", `/v1/deploys/${String(created.body.id)}/start`, {});
+    };
+    const bundle = await notesBundle("1.5.0-dev.1");
+    await lea.call("POST", "/v1/orgs/moreau/developer-mode", { enabled: false });
+    expect(await send("development", bundle)).toMatchObject({
+      status: 409,
+      body: { error: { code: "SF7009" } },
+    });
+    await lea.call("POST", "/v1/orgs/moreau/developer-mode", { enabled: true });
+    // Nobody checked it: it cannot pass for a version of the Organization.
+    expect(await send("internal", bundle)).toMatchObject({
+      status: 400,
+      body: { error: { code: "SF7001" } },
+    });
+    // Another app's bundle, or something that is no bundle.
+    for (const wrong of [await notesBundle("1.5.0-dev.1", "lea.crm"), new Uint8Array([1, 2, 3])])
+      expect((await send("development", wrong)).body).toMatchObject({
+        state: "failed",
+        error: { code: "SF7001" },
+      });
+
+    const waiting = await send("development", bundle);
+    expect(waiting.body).toMatchObject({
+      state: "waiting-seal",
+      version: "1.5.0-dev.1",
+      distribution: "development",
+    });
+    const { seal } = waiting.body.needs as { seal: { statement: string } };
+    const said = JSON.parse(Buffer.from(seal.statement, "base64").toString());
+    expect(said.predicate).toMatchObject({
+      distribution: "development",
+      signedFor: "moreau",
+      signer: { via: "workstation" },
+    });
+    // Forgeron does not seal it, so it does not date it either.
+    expect(said.predicate).not.toHaveProperty("builtAt");
+    const live = await lea.call(
+      "POST",
+      `/v1/deploys/${String(waiting.body.id)}/seal`,
+      await publisherSeal(lea, seal.statement),
+    );
+    expect(live.body).toMatchObject({ state: "live", version: "1.5.0-dev.1" });
+  });
+
   it("keeps its own instance id, and an isolated instance takes only what Forgeron built", async () => {
     const lea = devs.get("lea")!;
     const { result: instance } = await org("instance");
     expect(instance).toMatch(/^inst_[0-9A-HJKMNP-TV-Z]{26}$/);
     await org("setIsolation", { on: true, allow: ["feature.ai", "feature.ai"] });
     expect((await org("isolation")).result).toEqual({ on: true, allow: ["feature.ai"] });
-    expect((await deploy(lea, "1.4.0")).sealed.body).toMatchObject({ state: "live" });
+    expect((await deploy(lea, "1.6.0")).sealed.body).toMatchObject({ state: "live" });
     await org("setIsolation", { on: false, allow: [] });
     expect((await org("isolation")).result).toEqual({ on: false, allow: [] });
     expect((await org("instance")).result).toBe(instance);

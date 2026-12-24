@@ -7,18 +7,24 @@
  */
 import { euStub } from "./jurisdiction.ts";
 import { DurableObject } from "cloudflare:workers";
-import type { SignatureEntry } from "@stackforge/contracts/bundle";
+import {
+  BUNDLE_SIGNATURE,
+  SIGNATURE_FORMAT,
+  type ReleaseStatement,
+  type SignatureEntry,
+} from "@stackforge/contracts/bundle";
 import type { Deploy, DeployEvent, DeployRequest, DeployState } from "@stackforge/contracts/deploy";
 import { DEPLOY_TRANSITIONS } from "@stackforge/contracts/deploy";
 import { toBase64 } from "@stackforge/host-core";
 
-import type { BuildRequest, BuildEvent } from "./build.ts";
+import { inspectBundle, type BuildRequest, type BuildEvent } from "./build.ts";
 import type { BuildObject } from "./builds.ts";
 import { addSeal } from "./seal.ts";
 import type SealService from "./seal-worker.ts";
 import type { InstallResult, OrgHostObject } from "./org.ts";
 import { appOrigin } from "./address.ts";
 import { gzipTar } from "./tar.ts";
+import { readZip } from "./zip.ts";
 
 /** Where the files of deploys are kept, by digest (`blobs/<hex>`): shared by every deploy. */
 export interface BlobStore {
@@ -349,13 +355,13 @@ export class DeployObject extends DurableObject<DeployBindings> {
         missing,
       };
     const request = JSON.parse(String(row.request)) as DeployRequest;
-    if (request.from.kind !== "source") {
-      this.#fail("SF7001", "Only a deploy from source is taken for now.", "upload");
-      return { ok: true, deploy: this.view() };
-    }
     const store = this.blobs();
     if (store === null) {
       this.#fail("SF7009", "Forgeron Cloud keeps no files (SF_BLOB_BUCKET).", "upload");
+      return { ok: true, deploy: this.view() };
+    }
+    if (request.from.kind === "bundle") {
+      await this.#takeBundle(request, request.from.bundle.digest, store);
       return { ok: true, deploy: this.view() };
     }
     const files: [string, Uint8Array][] = [];
@@ -370,17 +376,7 @@ export class DeployObject extends DurableObject<DeployBindings> {
     const source = await gzipTar(files);
     this.#step("upload", "done");
     this.#state("queued");
-    const [owner = ""] = request.app.split(".");
-    const buildRequest: BuildRequest = {
-      app: request.app,
-      owner: {
-        kind: owner === request.organization ? "organization" : "person",
-        handle: owner,
-      },
-      distribution: "internal",
-      signedFor: request.organization,
-      requestedBy: String(row.identity),
-    };
+    const buildRequest = this.#release(request, "internal");
     let build: DeployBuild;
     try {
       build = this.build(this.#buildName());
@@ -401,6 +397,53 @@ export class DeployObject extends DurableObject<DeployBindings> {
     this.#step("install-deps", "running");
     await this.ctx.storage.setAlarm(Date.now() + POLL_MS);
     return { ok: true, deploy: this.view() };
+  }
+
+  /** What the release says: the app, its owner, and the Organization it is for. */
+  #release(request: DeployRequest, distribution: "internal" | "development"): BuildRequest {
+    const [owner = ""] = request.app.split(".");
+    return {
+      app: request.app,
+      owner: {
+        kind: owner === request.organization ? "organization" : "person",
+        handle: owner,
+      },
+      distribution,
+      signedFor: request.organization,
+      requestedBy: String(this.#row()?.identity),
+    };
+  }
+
+  /**
+   * A development version: the bundle built on the developer's computer, read and checked here.
+   * Forgeron Cloud writes its statement and never seals it: the developer's seal is the only one.
+   */
+  async #takeBundle(request: DeployRequest, digest: string, store: BlobStore): Promise<void> {
+    const row = this.#row();
+    const archive = await store.get(blobKey(digest));
+    if (row === null) return;
+    if (archive === null) {
+      this.#fail("SF7003", "The bundle is gone from the store.", "upload");
+      return;
+    }
+    const checked = await inspectBundle(
+      new Uint8Array(archive),
+      this.#release(request, "development"),
+      { id: this.#buildName(), at: rfc3339(Date.now()) },
+      { identity: String(row.account), via: "workstation" },
+    );
+    if (!checked.ok) {
+      const detail = checked.detail === undefined ? "" : ` (${checked.detail})`;
+      this.#fail("SF7001", `The bundle cannot be used: ${checked.reason}${detail}.`, "upload");
+      return;
+    }
+    // `builtAt` is Forgeron's word on a bundle it seals: it does not seal this one.
+    const { builtAt: _, ...predicate } = checked.statement.predicate;
+    this.#step("upload", "done");
+    this.#state("queued");
+    for (const step of ["install-deps", "analyze", "build"] as const) this.#step(step, "skipped");
+    this.#step("seal", "running");
+    await this.#askSeal(checked.digest, archive.length, { ...checked.statement, predicate });
   }
 
   /** The build's name: the deploy's id, as the Builds service writes ids. */
@@ -471,17 +514,21 @@ export class DeployObject extends DurableObject<DeployBindings> {
       this.#fail("SF7009", "The sealed build has no statement.", "seal");
       return;
     }
-    const statement = record.statement as { predicate?: { app?: { version?: string } } };
-    const bytes = new TextEncoder().encode(JSON.stringify(record.statement));
     const files = await build.files();
     const size = Object.values(files ?? {}).reduce((n, b) => n + b.length, 0);
+    await this.#askSeal(record.digest, size, record.statement as ReleaseStatement);
+  }
+
+  /** Waits for the developer's seal on `statement`, of the bundle `digest`. */
+  async #askSeal(digest: string, size: number, statement: ReleaseStatement): Promise<void> {
+    const bytes = new TextEncoder().encode(JSON.stringify(statement));
     this.#set({
-      bundle: JSON.stringify({ digest: record.digest, size: Math.max(size, 1) }),
-      version: statement.predicate?.app?.version ?? null,
+      bundle: JSON.stringify({ digest, size: Math.max(size, 1) }),
+      version: statement.predicate.app.version,
     });
     const expiresAt = rfc3339(Date.now() + SEAL_MINUTES * 60_000);
     this.#state("waiting-seal", {
-      seal: { bundle: record.digest, statement: toBase64(bytes), expiresAt },
+      seal: { bundle: digest, statement: toBase64(bytes), expiresAt },
     });
     await this.ctx.storage.setAlarm(Date.parse(expiresAt) + 1000);
   }
@@ -575,9 +622,24 @@ export class DeployObject extends DurableObject<DeployBindings> {
   async sealed(): Promise<Record<string, Uint8Array<ArrayBuffer>> | null> {
     const row = this.#row();
     if (row === null || row.publisher === null) return null;
-    const files = await this.build(this.#buildName()).files();
+    const files = await this.#bundleFiles(row);
     if (files === null) return null;
     return addSeal(files, JSON.parse(String(row.publisher)) as SignatureEntry);
+  }
+
+  /** The bundle's files, with the seals it has before the developer's. */
+  async #bundleFiles(row: Row): Promise<Record<string, Uint8Array<ArrayBuffer>> | null> {
+    const { from } = JSON.parse(String(row.request)) as DeployRequest;
+    if (from.kind === "source") return this.build(this.#buildName()).files();
+    const archive = await this.blobs()?.get(blobKey(from.bundle.digest));
+    const read = archive ? await readZip(new Uint8Array(archive)) : null;
+    if (read === null || !read.ok) return null;
+    const subject = (JSON.parse(String(row.bundle)) as { digest: string }).digest;
+    const unsealed = { format: SIGNATURE_FORMAT, subject, signatures: [] };
+    return {
+      ...Object.fromEntries(read.files),
+      [BUNDLE_SIGNATURE]: new TextEncoder().encode(JSON.stringify(unsealed)),
+    };
   }
 
   /** The sealed bundle to the Org Host. */
@@ -609,7 +671,11 @@ export class DeployObject extends DurableObject<DeployBindings> {
             migrations: result.details.map((name) => ({
               name,
               destructive: true,
-              effects: ["marked destructive by the app: rows or columns it removes are lost"],
+              effects: [
+                row.distribution === "development"
+                  ? "runs on the live data, and no build of Forgeron checked it"
+                  : "marked destructive by the app: rows or columns it removes are lost",
+              ],
             })),
           },
         });
