@@ -2,18 +2,16 @@
 //!
 //! The loop, like Convex's: Static Analyser, then `load` and `bundle` in the build worker, then
 //! the Local Runtime serves that Bundle. A changed file runs it again (`invalidate` first) and
-//! reloads the app; the dev data stays. A failed rebuild keeps the last good version running
-//! and says why in one line. Ctrl+C stops everything.
+//! reloads the app; the dev data stays. `.env.local` and `.stackforge/people.json` reload it
+//! without a build. A failed rebuild, or a version that does not start, keeps the last good one
+//! running and says why in one line. Ctrl+C stops everything.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-use notify::RecursiveMode;
-use notify_debouncer_full::{DebounceEventResult, new_debouncer};
 use serde_json::json;
 use sf_core::exit::Exit;
 use sf_diagnostics::Finding;
@@ -26,6 +24,7 @@ use crate::codes;
 use crate::failure::Failure;
 use crate::pipeline::{self, Worker, source_of};
 use crate::project::{Project, STATE_DIR};
+use crate::watch::{self, Look, Watch};
 
 pub fn run(term: &Term, args: &DevArgs, verbose: bool) -> Result<Exit, Failure> {
     let start = args.dir.clone().unwrap_or_else(|| PathBuf::from("."));
@@ -37,6 +36,9 @@ pub fn run(term: &Term, args: &DevArgs, verbose: bool) -> Result<Exit, Failure> 
     );
     let bun = crate::runtime::bun()?;
     let bundle_dir = project.state_dir().join("dev/bundle");
+
+    // Before the first build: an edit made meanwhile is not missed.
+    let files = Watch::new([project.root.as_path()])?;
 
     let step = term.step("Starting", "Local Runtime, worker, SQLite");
     let mut worker = match Worker::start(&project, &bun, Mode::Dev) {
@@ -69,18 +71,21 @@ pub fn run(term: &Term, args: &DevArgs, verbose: bool) -> Result<Exit, Failure> 
         js_runtime: bun.clone(),
         secrets: secrets(&project.root),
         as_person: args.as_person.clone(),
+        reset: args.reset,
     };
     let handle = match sf_serve::dev::start(config, move |event| sink_term.event(event)) {
         Ok(handle) => handle,
         Err(error) => {
             term.fail(step, "the Local Runtime did not start");
-            return Err(Failure::new(
-                Finding::error(
-                    codes::RUNTIME_FAILED,
-                    format!("The Local Runtime could not start: {error}"),
-                )
-                .help("another `stackforge dev` may hold the port: try --port 0"),
-            ));
+            let mut finding = Finding::error(
+                codes::RUNTIME_FAILED,
+                format!("The Local Runtime could not start: {error}"),
+            );
+            if let Some(help) = start_help(&error) {
+                finding = finding.help(help);
+            }
+            worker.shutdown();
+            return Err(Failure::new(finding));
         }
     };
     term.ok(step, &format!("{modules} · {STATE_DIR}/dev"));
@@ -101,26 +106,16 @@ pub fn run(term: &Term, args: &DevArgs, verbose: bool) -> Result<Exit, Failure> 
     ctrlc::set_handler(move || flag.store(true, Ordering::Relaxed))
         .map_err(|e| Failure::bug(format!("cannot catch Ctrl+C: {e}")))?;
 
-    let (tx, rx) = channel::<DebounceEventResult>();
-    let mut debouncer = new_debouncer(Duration::from_millis(100), None, tx)
-        .map_err(|e| Failure::bug(format!("cannot watch files: {e}")))?;
-    debouncer
-        .watch(&project.root, RecursiveMode::Recursive)
-        .map_err(|e| Failure::bug(format!("cannot watch {}: {e}", project.root.display())))?;
-
     while !stop.load(Ordering::Relaxed) {
-        let events = match rx.recv_timeout(Duration::from_millis(200)) {
-            Ok(Ok(events)) => events,
-            Ok(Err(_)) | Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => break,
+        let paths = match files.look(Duration::from_millis(200)) {
+            Look::Changed(paths) => paths,
+            Look::Quiet => continue,
+            Look::Over => break,
         };
-        let mut changed: Vec<String> = events
+        let changed: Vec<String> = paths
             .iter()
-            .flat_map(|e| e.paths.iter())
-            .filter_map(|p| relevant(&project.root, p))
+            .filter_map(|p| watch::relevant(&project.root, p))
             .collect();
-        changed.sort();
-        changed.dedup();
         if changed.is_empty() {
             continue;
         }
@@ -132,12 +127,25 @@ pub fn run(term: &Term, args: &DevArgs, verbose: bool) -> Result<Exit, Failure> 
             );
         }
         let started = Instant::now();
-        if let Err(failure) = worker.invalidate(&changed) {
-            log_failure(term, &project.root, &failure.finding);
-            break;
+        if changed.iter().any(|path| path == watch::ENV_FILE) {
+            handle.set_secrets(secrets(&project.root));
         }
-        match rebuild(&mut worker, &project.root, &bundle_dir) {
-            Ok((_, dir)) => match handle.reload(Some(dir)) {
+        let source: Vec<String> = changed
+            .into_iter()
+            .filter(|path| !watch::is_setting(path))
+            .collect();
+        // The settings are not in the bundle: the one that is there serves again.
+        let built = if source.is_empty() {
+            Ok(None)
+        } else {
+            if let Err(failure) = worker.invalidate(&source) {
+                log_failure(term, &project.root, &failure.finding);
+                break;
+            }
+            rebuild(&mut worker, &project.root, &bundle_dir).map(|(_, dir)| Some(dir))
+        };
+        match built {
+            Ok(dir) => match handle.reload(dir) {
                 Ok(()) => term.log(
                     &format!(
                         "{} {}",
@@ -151,9 +159,12 @@ pub fn run(term: &Term, args: &DevArgs, verbose: bool) -> Result<Exit, Failure> 
                 ),
                 Err(error) => term.log(
                     &format!(
-                        "{} {} {error}",
+                        "{} {} {error}; the last good version keeps running{}",
                         p.red("✗"),
-                        p.red(codes::RUNTIME_FAILED)
+                        p.red(codes::RUNTIME_FAILED),
+                        start_help(&error)
+                            .map(|help| format!("\n  {}", p.dim(help)))
+                            .unwrap_or_default()
                     ),
                     json!({ "kind": "error", "code": codes::RUNTIME_FAILED, "message": error.to_string() }),
                 ),
@@ -167,7 +178,7 @@ pub fn run(term: &Term, args: &DevArgs, verbose: bool) -> Result<Exit, Failure> 
         }
     }
 
-    drop(debouncer);
+    drop(files);
     handle.shutdown();
     worker.shutdown();
     term.line("");
@@ -177,6 +188,21 @@ pub fn run(term: &Term, args: &DevArgs, verbose: bool) -> Result<Exit, Failure> 
             .dim("Stopped. The dev data stays in .stackforge/dev.")
     ));
     Ok(term.end(Exit::Done, json!({})))
+}
+
+/// What to do about a version the Local Runtime could not start, when there is one thing to do.
+fn start_help(error: &sf_serve::DevError) -> Option<&'static str> {
+    use sf_serve::DevError;
+    match error {
+        DevError::Port { .. } => {
+            Some("another program holds the port: try --port 0 for a free one")
+        }
+        DevError::Host(sf_host::OpenError::Migration(_)) => {
+            Some("to start from an empty database: stackforge dev --reset")
+        }
+        DevError::App(_) => Some("why it stopped is in the app's own lines above"),
+        _ => None,
+    }
 }
 
 enum Rebuild {
@@ -211,22 +237,6 @@ fn rebuild(
         .bundle(bundle_dir, false, true, &mut |_| {})
         .map_err(|f| Rebuild::Failed(Box::new(f)))?;
     Ok((analysis.summary(), bundled.dir))
-}
-
-/// The path to show for a changed file, or `None` for what is not the app's source.
-fn relevant(root: &Path, path: &Path) -> Option<String> {
-    let relative = path.strip_prefix(root).ok()?;
-    let first = relative.components().next()?.as_os_str().to_str()?;
-    if first.starts_with('.') || first == "node_modules" || first == "dist" {
-        return None;
-    }
-    let text = relative.to_str()?.replace('\\', "/");
-    // public/ goes in the bundle as it is: any file there counts (images, fonts...).
-    if first == "public" {
-        return Some(text);
-    }
-    let wanted = [".ts", ".tsx", ".js", ".json", ".sql", ".css", ".html"];
-    wanted.iter().any(|ext| text.ends_with(ext)).then_some(text)
 }
 
 /// One line for a failed rebuild: `✗ SF3001 message · file:line`.
@@ -311,7 +321,7 @@ impl TermSink {
                 self.term.log(&p.dim(&line), json!({ "kind": "app", "line": line }));
             }
             DevEvent::AppExited { status } => self.term.log(
-                &format!("{} the app stopped ({status}); it restarts on the next change", p.red("✗")),
+                &format!("{} the app stopped ({status}); it starts again at the next request", p.red("✗")),
                 json!({ "kind": "app_exited", "status": status }),
             ),
             DevEvent::Warning { message } => self.term.log(
@@ -381,9 +391,14 @@ impl TermSink {
                 &format!("{} migration {} {}", p.green("+"), database, p.dim(&name)),
                 json!({ "kind": "migration", "database": database, "name": name }),
             ),
-            DevEvent::Fired { source, name, run_id, ok } if self.verbose || self.json || !ok => self.term.log(
-                &format!("{} {source} {name} {}", if ok { p.green("↻") } else { p.red("✗") }, p.dim(&run_id)),
-                json!({ "kind": "fired", "source": source, "name": name, "run_id": run_id, "ok": ok }),
+            DevEvent::Fired { source, name, run_id, ok, error } if self.verbose || self.json || !ok => self.term.log(
+                &format!(
+                    "{} {source} {name} {}{}",
+                    if ok { p.green("↻") } else { p.red("✗") },
+                    p.dim(&run_id),
+                    error.as_deref().map(|e| format!("\n  {e}")).unwrap_or_default()
+                ),
+                json!({ "kind": "fired", "source": source, "name": name, "run_id": run_id, "ok": ok, "error": error }),
             ),
             _ => {}
         }
@@ -392,30 +407,7 @@ impl TermSink {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_env, relevant};
-    use std::path::Path;
-
-    #[test]
-    fn watches_only_the_source() {
-        let root = Path::new("/p");
-        assert_eq!(
-            relevant(root, Path::new("/p/modules/a/x.action.ts")).as_deref(),
-            Some("modules/a/x.action.ts")
-        );
-        assert_eq!(
-            relevant(root, Path::new("/p/.stackforge/dev/bundle/x.js")),
-            None
-        );
-        assert_eq!(
-            relevant(root, Path::new("/p/node_modules/x/index.ts")),
-            None
-        );
-        assert_eq!(relevant(root, Path::new("/p/notes.txt")), None);
-        assert_eq!(
-            relevant(root, Path::new("/p/public/logo.png")).as_deref(),
-            Some("public/logo.png")
-        );
-    }
+    use super::parse_env;
 
     #[test]
     fn reads_env_files() {

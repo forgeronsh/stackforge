@@ -46,6 +46,9 @@ pub enum Command {
     Create(CreateArgs),
     /// Run the app in the Local Runtime, rebuilt on every change
     Dev(DevArgs),
+    /// The jobs of the app `stackforge dev` runs: when each fires next, or run one now
+    #[command(args_conflicts_with_subcommands = true)]
+    Jobs(JobsArgs),
     /// Build a .sfb bundle, not sealed
     Build(BuildArgs),
     /// Run an Organization on this computer: several apps, members who sign in
@@ -394,6 +397,36 @@ pub struct DevArgs {
     /// Act as a person of .stackforge/people.json, with the levels of their teams
     #[arg(long = "as", value_name = "PERSON")]
     pub as_person: Option<String>,
+
+    /// Delete the local data first (.stackforge/dev/data): database, files, mails, timers
+    #[arg(long)]
+    pub reset: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct JobsArgs {
+    #[command(subcommand)]
+    pub command: Option<JobsCommand>,
+
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum JobsCommand {
+    /// Run a job now: a cron once, or the timers of a schedule that wait for their time
+    Run(JobsRunArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct JobsRunArgs {
+    /// The job, as the app declares it: notes.emptyTrash
+    pub name: String,
+
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -426,6 +459,10 @@ pub struct ServeArgs {
     /// `execute` (code mode)
     #[arg(long)]
     pub classic_mcp: bool,
+
+    /// Rebuild an app when its files change, and serve the new version
+    #[arg(long, short)]
+    pub watch: bool,
 }
 
 #[derive(Debug, Args)]

@@ -260,15 +260,18 @@ pub(crate) async fn jobs_loop(
                         "scheduled_at": timer.run_at,
                         "payload": timer.payload,
                     });
-                    let ok = fire(socket, &tickets, &timer.schedule, body).await;
-                    if ok {
+                    let error = fire(socket, &tickets, &timer.schedule, body).await.err();
+                    if error.is_none() {
                         let _done = tokio::task::block_in_place(|| jobs.timer_done(&timer.id));
                     }
+                    // The run just made counts: `attempts` is how many came before it.
+                    let error = error.map(|e| attempt(&e, timer.attempts + 1));
                     sink(DevEvent::Fired {
                         source: "timer",
                         name: timer.schedule,
                         run_id: timer.id,
-                        ok,
+                        ok: error.is_none(),
+                        error,
                     });
                 }
             }
@@ -284,22 +287,14 @@ pub(crate) async fn jobs_loop(
                 };
                 let socket = &lease.socket;
                 for cron in fires {
-                    let run_id = format!("{}@{}", cron.name, cron.scheduled_at);
-                    let body = json!({
-                        "type": "schedule.fire",
-                        "schedule": cron.name,
-                        "source": "cron",
-                        "timer_id": null,
-                        "run_id": run_id,
-                        "scheduled_at": cron.scheduled_at,
-                        "payload": null,
-                    });
-                    let ok = fire(socket, &tickets, &cron.name, body).await;
+                    let (run_id, body) = cron_fire(&cron.name, &cron.scheduled_at);
+                    let error = fire(socket, &tickets, &cron.name, body).await.err();
                     sink(DevEvent::Fired {
                         source: "cron",
                         name: cron.name,
                         run_id,
-                        ok,
+                        ok: error.is_none(),
+                        error,
                     });
                 }
             }
@@ -328,16 +323,71 @@ async fn wake(upstream: &Arc<dyn Upstream>, sink: &Sink) -> Option<sf_front::Lea
     }
 }
 
-async fn fire(socket: &Path, tickets: &SignedTickets, name: &str, mut body: Value) -> bool {
+/// Why a run failed, with what happens next: it is tried again, or given up.
+fn attempt(error: &str, attempts: i64) -> String {
+    let max = sf_jobs::MAX_ATTEMPTS;
+    if attempts >= max {
+        format!("{error} (attempt {attempts} of {max}: given up)")
+    } else {
+        format!("{error} (attempt {attempts} of {max}: it will be tried again)")
+    }
+}
+
+/// The run id and the callback of one firing of a cron.
+pub(crate) fn cron_fire(name: &str, scheduled_at: &str) -> (String, Value) {
+    let run_id = format!("{name}@{scheduled_at}");
+    let body = json!({
+        "type": "schedule.fire",
+        "schedule": name,
+        "source": "cron",
+        "timer_id": null,
+        "run_id": run_id,
+        "scheduled_at": scheduled_at,
+        "payload": null,
+    });
+    (run_id, body)
+}
+
+/// Why a callback failed, from the app's reply: its error's code and message when it gives them.
+fn refusal(reply: &Result<(u16, Value), sf_front::SendError>) -> String {
+    match reply {
+        Err(error) => error.to_string(),
+        Ok((status, value)) => {
+            let text = |key: &str| {
+                value
+                    .pointer(&format!("/error/{key}"))
+                    .and_then(Value::as_str)
+            };
+            match (text("code"), text("message")) {
+                (Some(code), Some(message)) => format!("{code}: {message}"),
+                _ => format!("the app answered {status}"),
+            }
+        }
+    }
+}
+
+/// Hands one firing to the app, with a ticket of the job's own.
+///
+/// # Errors
+/// Why the app did not run it to its end, in words.
+pub(crate) async fn fire(
+    socket: &Path,
+    tickets: &SignedTickets,
+    name: &str,
+    mut body: Value,
+) -> Result<(), String> {
     let Some(ticket) = TicketIssuer::issue(tickets, Actor::Job(name.to_owned())) else {
-        return false;
+        return Err("no ticket could be issued".into());
     };
     if let Some(map) = body.as_object_mut() {
         map.insert("ticket".into(), json!(ticket));
     }
     let reply = sf_front::post_json(socket, "/__stackforge/host/schedule", &body).await;
     tickets.revoke(&ticket);
-    matches!(reply, Ok((200, ref value)) if value.get("ok") == Some(&json!(true)))
+    match &reply {
+        Ok((200, value)) if value.get("ok") == Some(&json!(true)) => Ok(()),
+        _ => Err(refusal(&reply)),
+    }
 }
 
 async fn deliver(
@@ -352,7 +402,10 @@ async fn deliver(
     let Some(ticket) = TicketIssuer::issue(tickets, Actor::Job(format!("queue:{queue}"))) else {
         return;
     };
-    let ids: Vec<String> = messages.iter().map(|m| m.id.clone()).collect();
+    let ids: Vec<(String, i64)> = messages
+        .iter()
+        .map(|m| (m.id.clone(), m.attempts))
+        .collect();
     let body = json!({
         "type": "queue.deliver",
         "queue": queue,
@@ -363,6 +416,10 @@ async fn deliver(
     });
     let reply = sf_front::post_json(socket, "/__stackforge/host/queue", &body).await;
     tickets.revoke(&ticket);
+    let failure = match &reply {
+        Ok((200, _)) => "the app did not acknowledge the message".to_owned(),
+        _ => refusal(&reply),
+    };
     let (acked, retried) = match reply {
         Ok((200, value)) => {
             let acked: Vec<String> = value
@@ -397,13 +454,14 @@ async fn deliver(
     for (id, delay) in &retried {
         let _retried = tokio::task::block_in_place(|| jobs.retry(id, *delay, now));
     }
-    for id in ids {
-        let ok = acked.contains(&id);
+    for (id, attempts) in ids {
+        let error = (!acked.contains(&id)).then(|| attempt(&failure, attempts));
         sink(DevEvent::Fired {
             source: "queue",
             name: queue.to_owned(),
             run_id: id,
-            ok,
+            ok: error.is_none(),
+            error,
         });
     }
 }

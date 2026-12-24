@@ -89,7 +89,20 @@ impl Store {
         format!("{prefix}_{value:04}")
     }
 
+    /// Adds an event to the chain. In one transaction: while `stackforge dev` reloads, two hosts
+    /// are open on the store for a moment, and each event must follow the last one written.
     pub fn append_audit(&self, entry: &Entry<'_>) -> Result<AuditEvent, rusqlite::Error> {
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let appended = self.append_audit_locked(entry);
+        self.conn.execute_batch(if appended.is_ok() {
+            "COMMIT"
+        } else {
+            "ROLLBACK"
+        })?;
+        appended
+    }
+
+    fn append_audit_locked(&self, entry: &Entry<'_>) -> Result<AuditEvent, rusqlite::Error> {
         let last: Option<(i64, String)> = self
             .conn
             .query_row(
