@@ -115,6 +115,11 @@ export interface TableOptions<
    */
   trash?: T;
   /**
+   * The fields `search` looks in, and what a word found in each weighs: `{ title: 5, body: 1 }`.
+   * The host keeps their index: no migration, and changing them needs none.
+   */
+  search?: { [K in keyof z.output<S> & string]?: number };
+  /**
    * Keeps what each write changes, before and after, with who made it and in which action:
    * `true`, or `{ except: ["draft"], days: 730 }`. It is kept a year without `days`. The database
    * writes it down itself, so raw SQL (`db`) and cascades are in it too. Read it with `history`,
@@ -134,6 +139,7 @@ export type TableDefinition<
   readonly unique: readonly (readonly string[])[];
   readonly relations: Readonly<Rel>;
   readonly trash: T;
+  readonly search: Readonly<Record<string, number>>;
   readonly history: { readonly except: readonly string[]; readonly days: number } | undefined;
   /**
    * The schema of a filter on these fields, for the input of a query: a page, Claude or a saved
@@ -168,6 +174,13 @@ export function table<S extends RowSchema, Rel extends Relations = {}, T extends
     kept === undefined ? undefined : { except: kept.except ?? [], days: kept.days ?? 365 };
   if (trash !== undefined && !(Number.isInteger(trash.days) && trash.days >= 1))
     throw new TypeError(`The trash of \`${name}\` keeps rows a whole number of days, 1 or more.`);
+  const search = (options.search ?? {}) as Record<string, number>;
+  for (const [field, weight] of Object.entries(search)) {
+    if (!Object.hasOwn(shapeOf(row) ?? {}, field))
+      throw new TypeError(`The search of \`${name}\` names \`${field}\`, which it does not have.`);
+    if (!(weight > 0 && weight <= 1000))
+      throw new TypeError(`The search of \`${name}\` weighs \`${field}\` from 0 to 1,000.`);
+  }
   if (history !== undefined && !(Number.isInteger(history.days) && history.days >= 1))
     throw new TypeError(`The history of \`${name}\` is kept a whole number of days, 1 or more.`);
   const schemas = {
@@ -186,6 +199,7 @@ export function table<S extends RowSchema, Rel extends Relations = {}, T extends
       unique,
       relations,
       trash: trash as T,
+      search,
       history,
       ...schemas,
     }),

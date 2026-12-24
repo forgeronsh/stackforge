@@ -83,6 +83,7 @@ tempfile = "=3.27.0"
 thiserror = "=2.0.21"
 tokio = { version = "=1.54.2", features = ["rt-multi-thread", "net", "io-util", "process", "sync", "time", "macros", "fs"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
+unicode-normalization = "=0.1.26"
 url = "=2.5.9"
 toml = { version = "=1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider", "json"] }

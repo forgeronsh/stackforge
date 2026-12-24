@@ -356,6 +356,23 @@ export interface RowPage<Row> {
   next: string | null;
 }
 
+export interface SearchOptions<Row, Rel = unknown, W = With<Rel>> {
+  with?: Only<W, Rel> | undefined;
+  where?: Where<Row, Rel> | undefined;
+  /** Rows given, 1 to 100; default 20. */
+  limit?: number | undefined;
+  /** False: only the words as written, for a reference or a code. */
+  typos?: boolean | undefined;
+}
+
+export interface SearchResult<Row> {
+  row: Row;
+  /** Where the row answers: a few words around the first one found. */
+  excerpt: string;
+  /** Found only by allowing typing mistakes. */
+  approximate: boolean;
+}
+
 export interface AggregateOptions<Row, Rel = unknown> {
   /** One result per value of these fields. */
   by?: FieldOf<Row>[];
@@ -413,6 +430,17 @@ export interface TableRepo<Row extends { id: string }, Rel = unknown> {
   each<const W extends With<Rel> = {}, X extends InTrash | undefined = undefined>(
     options?: Omit<RowPageOptions<Row, Rel, W, X>, "limit" | "after">,
   ): AsyncIterable<Loaded<Row, Rel, W> & Dates<X>>;
+  /**
+   * The rows that answer what a person typed, the best first, in the fields the table names in
+   * `search`. Accents, capitals and plurals do not count, the last word may be unfinished, words
+   * between quotes are searched as they are, and what is typed with a mistake is found after what
+   * matches exactly. What an action finds is not checked again when it writes: `get` the row it
+   * decides on.
+   */
+  search<const W extends With<Rel> = {}>(
+    text: string,
+    options?: SearchOptions<Row, Rel, W>,
+  ): Promise<SearchResult<Loaded<Row, Rel, W>>[]>;
   count(where?: Where<Row, Rel>, options?: { trash?: InTrash | undefined }): Promise<number>;
   /**
    * Counts and sums: `aggregate({ by: ["stage"], count: true, sum: ["amount"] })` gives

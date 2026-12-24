@@ -1,4 +1,4 @@
-import type { SqlValue } from "@stackforge/contracts/host-api";
+import { limits, type SqlValue } from "@stackforge/contracts/host-api";
 import type { z } from "zod";
 
 import type {
@@ -26,6 +26,7 @@ import { sqlParam } from "./host.ts";
 import { entries, revert } from "./history.ts";
 import { bury, deletion, empty, unbury } from "./trash.ts";
 import { loads, type Loads } from "./load.ts";
+import { excerptOf } from "./excerpt.ts";
 
 /** Rows a `list` without a limit may give: beyond, the code must say how it reads them all. */
 const LIST_CAP = 1000;
@@ -243,6 +244,50 @@ export function tableRepo(
         yield* found.rows;
         after = found.next;
       } while (after !== null);
+    },
+    async search(text, options = {}) {
+      const { search: fields } = definition;
+      if (Object.keys(fields).length === 0) {
+        throw new StackforgeError(
+          "INVALID_INPUT",
+          `\`${name}\` has no search: name its fields in the table, \`search: { title: 5 }\`.`,
+        );
+      }
+      const filter = conditions(options.where, undefined);
+      const found = await writes.search({
+        table: name,
+        fields,
+        // Nobody types that much; a text pasted whole is searched by its beginning.
+        text: text.slice(0, limits.search_text),
+        limit: count("limit", options.limit ?? 20, 1, limits.search_limit),
+        ...(options.typos === undefined ? {} : { typos: options.typos }),
+        ...(filter.length === 0
+          ? {}
+          : {
+              where: {
+                sql: filter.map((c) => c.sql).join(" AND "),
+                params: filter.flatMap((c) => c.params),
+              },
+            }),
+      });
+      if (found.hits.length === 0) return [];
+      const related = loads(columns, options.with);
+      const rows = await select(
+        writes,
+        `SELECT ${t}.*${related.sql} FROM ${t} WHERE ${columns.sql("id")} IN (SELECT value FROM json_each(?))`,
+        [...related.params, JSON.stringify(found.hits.map((hit) => hit.id))],
+      );
+      const byId = new Map(rows.map((raw) => [raw.id, raw]));
+      const searched = Object.keys(fields).toSorted((a, b) => fields[b]! - fields[a]!);
+      return found.hits.flatMap(({ id, approximate }) => {
+        const raw = byId.get(id);
+        // Deleted since the search.
+        if (raw === undefined) return [];
+        const texts = searched.map((field) => String(raw[field] ?? ""));
+        return [
+          { row: withRelated(raw, related), excerpt: excerptOf(texts, found.words), approximate },
+        ];
+      });
     },
     async count(filter, options) {
       const w = where(filter, options?.trash);

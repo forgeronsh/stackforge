@@ -100,6 +100,8 @@ pub struct HostOps {
     pub database_query: HostOpsDatabaseQuery,
     #[serde(rename = "database.run")]
     pub database_run: HostOpsDatabaseRun,
+    #[serde(rename = "database.search")]
+    pub database_search: HostOpsDatabaseSearch,
     #[serde(rename = "email.send")]
     pub email_send: HostOpsEmailSend,
     #[serde(rename = "host.hello")]
@@ -13508,6 +13510,817 @@ impl ::std::str::FromStr for HostOpsDatabaseRunResultRunState {
         }
     }
 }
+#[doc = "`HostOpsDatabaseSearch`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsDatabaseSearch {
+    pub args: HostOpsDatabaseSearchArgs,
+    pub result: HostOpsDatabaseSearchResult,
+}
+#[doc = "`HostOpsDatabaseSearchArgs`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsDatabaseSearchArgs {
+    pub fields: ::std::collections::HashMap<HostOpsDatabaseSearchArgsFieldsKey, f64>,
+    #[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 20>")]
+    pub limit: ::std::num::NonZeroU64,
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub pending: ::std::vec::Vec<HostOpsDatabaseSearchArgsPendingItem>,
+    pub table: HostOpsDatabaseSearchArgsTable,
+    pub text: HostOpsDatabaseSearchArgsText,
+    #[serde(default = "defaults::default_bool::<true>")]
+    pub typos: bool,
+    #[serde(
+        rename = "where",
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub where_: ::std::option::Option<HostOpsDatabaseSearchArgsWhere>,
+}
+#[doc = "`HostOpsDatabaseSearchArgsFieldsKey`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseSearchArgsFieldsKey(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseSearchArgsFieldsKey {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseSearchArgsFieldsKey> for ::std::string::String {
+    fn from(value: HostOpsDatabaseSearchArgsFieldsKey) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseSearchArgsFieldsKey {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[A-Za-z_][A-Za-z0-9_]*$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[A-Za-z_][A-Za-z0-9_]*$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsDatabaseSearchArgsFieldsKey {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseSearchArgsFieldsKey {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseSearchArgsFieldsKey {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseSearchArgsFieldsKey {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseSearchArgsPendingItem`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsDatabaseSearchArgsPendingItem {
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub params: ::std::vec::Vec<HostOpsDatabaseSearchArgsPendingItemParamsItem>,
+    pub sql: HostOpsDatabaseSearchArgsPendingItemSql,
+}
+#[doc = "`HostOpsDatabaseSearchArgsPendingItemParamsItem`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum HostOpsDatabaseSearchArgsPendingItemParamsItem {
+    Variant0,
+    Variant1(f64),
+    Variant2(::std::string::String),
+    Variant3(bool),
+    Variant4 {
+        #[serde(rename = "$blob")]
+        blob: HostOpsDatabaseSearchArgsPendingItemParamsItemVariant4Blob,
+    },
+    Variant5 {
+        #[serde(rename = "$bigint")]
+        bigint: HostOpsDatabaseSearchArgsPendingItemParamsItemVariant5Bigint,
+    },
+}
+impl ::std::convert::From<f64> for HostOpsDatabaseSearchArgsPendingItemParamsItem {
+    fn from(value: f64) -> Self {
+        Self::Variant1(value)
+    }
+}
+impl ::std::convert::From<bool> for HostOpsDatabaseSearchArgsPendingItemParamsItem {
+    fn from(value: bool) -> Self {
+        Self::Variant3(value)
+    }
+}
+#[doc = "`HostOpsDatabaseSearchArgsPendingItemParamsItemVariant4Blob`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseSearchArgsPendingItemParamsItemVariant4Blob(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseSearchArgsPendingItemParamsItemVariant4Blob {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseSearchArgsPendingItemParamsItemVariant4Blob>
+    for ::std::string::String
+{
+    fn from(value: HostOpsDatabaseSearchArgsPendingItemParamsItemVariant4Blob) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseSearchArgsPendingItemParamsItemVariant4Blob {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags(
+                    "^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$",
+                    "u",
+                )
+                .unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err ("doesn't match pattern \"^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$\"" . into ()) ;
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsDatabaseSearchArgsPendingItemParamsItemVariant4Blob
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseSearchArgsPendingItemParamsItemVariant4Blob {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseSearchArgsPendingItemParamsItemVariant4Blob {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseSearchArgsPendingItemParamsItemVariant4Blob {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseSearchArgsPendingItemParamsItemVariant5Bigint`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseSearchArgsPendingItemParamsItemVariant5Bigint(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseSearchArgsPendingItemParamsItemVariant5Bigint {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseSearchArgsPendingItemParamsItemVariant5Bigint>
+    for ::std::string::String
+{
+    fn from(value: HostOpsDatabaseSearchArgsPendingItemParamsItemVariant5Bigint) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str>
+    for HostOpsDatabaseSearchArgsPendingItemParamsItemVariant5Bigint
+{
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^-?\\d+$", "u").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^-?\\d+$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsDatabaseSearchArgsPendingItemParamsItemVariant5Bigint
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseSearchArgsPendingItemParamsItemVariant5Bigint {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseSearchArgsPendingItemParamsItemVariant5Bigint {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de>
+    for HostOpsDatabaseSearchArgsPendingItemParamsItemVariant5Bigint
+{
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseSearchArgsPendingItemSql`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseSearchArgsPendingItemSql(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseSearchArgsPendingItemSql {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseSearchArgsPendingItemSql> for ::std::string::String {
+    fn from(value: HostOpsDatabaseSearchArgsPendingItemSql) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseSearchArgsPendingItemSql {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 100000usize {
+            return Err("longer than 100000 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsDatabaseSearchArgsPendingItemSql {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseSearchArgsPendingItemSql {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseSearchArgsPendingItemSql {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseSearchArgsPendingItemSql {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseSearchArgsTable`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseSearchArgsTable(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseSearchArgsTable {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseSearchArgsTable> for ::std::string::String {
+    fn from(value: HostOpsDatabaseSearchArgsTable) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseSearchArgsTable {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[A-Za-z_][A-Za-z0-9_]*$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[A-Za-z_][A-Za-z0-9_]*$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsDatabaseSearchArgsTable {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseSearchArgsTable {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseSearchArgsTable {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseSearchArgsTable {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseSearchArgsText`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseSearchArgsText(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseSearchArgsText {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseSearchArgsText> for ::std::string::String {
+    fn from(value: HostOpsDatabaseSearchArgsText) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseSearchArgsText {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 500usize {
+            return Err("longer than 500 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsDatabaseSearchArgsText {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseSearchArgsText {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseSearchArgsText {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseSearchArgsText {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseSearchArgsWhere`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsDatabaseSearchArgsWhere {
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub params: ::std::vec::Vec<HostOpsDatabaseSearchArgsWhereParamsItem>,
+    pub sql: HostOpsDatabaseSearchArgsWhereSql,
+}
+#[doc = "`HostOpsDatabaseSearchArgsWhereParamsItem`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum HostOpsDatabaseSearchArgsWhereParamsItem {
+    Variant0,
+    Variant1(f64),
+    Variant2(::std::string::String),
+    Variant3(bool),
+    Variant4 {
+        #[serde(rename = "$blob")]
+        blob: HostOpsDatabaseSearchArgsWhereParamsItemVariant4Blob,
+    },
+    Variant5 {
+        #[serde(rename = "$bigint")]
+        bigint: HostOpsDatabaseSearchArgsWhereParamsItemVariant5Bigint,
+    },
+}
+impl ::std::convert::From<f64> for HostOpsDatabaseSearchArgsWhereParamsItem {
+    fn from(value: f64) -> Self {
+        Self::Variant1(value)
+    }
+}
+impl ::std::convert::From<bool> for HostOpsDatabaseSearchArgsWhereParamsItem {
+    fn from(value: bool) -> Self {
+        Self::Variant3(value)
+    }
+}
+#[doc = "`HostOpsDatabaseSearchArgsWhereParamsItemVariant4Blob`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseSearchArgsWhereParamsItemVariant4Blob(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseSearchArgsWhereParamsItemVariant4Blob {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseSearchArgsWhereParamsItemVariant4Blob>
+    for ::std::string::String
+{
+    fn from(value: HostOpsDatabaseSearchArgsWhereParamsItemVariant4Blob) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseSearchArgsWhereParamsItemVariant4Blob {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags(
+                    "^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$",
+                    "u",
+                )
+                .unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err ("doesn't match pattern \"^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$\"" . into ()) ;
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsDatabaseSearchArgsWhereParamsItemVariant4Blob
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseSearchArgsWhereParamsItemVariant4Blob {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseSearchArgsWhereParamsItemVariant4Blob {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseSearchArgsWhereParamsItemVariant4Blob {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseSearchArgsWhereParamsItemVariant5Bigint`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseSearchArgsWhereParamsItemVariant5Bigint(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseSearchArgsWhereParamsItemVariant5Bigint {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseSearchArgsWhereParamsItemVariant5Bigint>
+    for ::std::string::String
+{
+    fn from(value: HostOpsDatabaseSearchArgsWhereParamsItemVariant5Bigint) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseSearchArgsWhereParamsItemVariant5Bigint {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^-?\\d+$", "u").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^-?\\d+$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsDatabaseSearchArgsWhereParamsItemVariant5Bigint
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseSearchArgsWhereParamsItemVariant5Bigint {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseSearchArgsWhereParamsItemVariant5Bigint {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseSearchArgsWhereParamsItemVariant5Bigint {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseSearchArgsWhereSql`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseSearchArgsWhereSql(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseSearchArgsWhereSql {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseSearchArgsWhereSql> for ::std::string::String {
+    fn from(value: HostOpsDatabaseSearchArgsWhereSql) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseSearchArgsWhereSql {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 100000usize {
+            return Err("longer than 100000 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsDatabaseSearchArgsWhereSql {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseSearchArgsWhereSql {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseSearchArgsWhereSql {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseSearchArgsWhereSql {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseSearchResult`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsDatabaseSearchResult {
+    pub hits: ::std::vec::Vec<HostOpsDatabaseSearchResultHitsItem>,
+    pub words: ::std::vec::Vec<::std::string::String>,
+}
+#[doc = "`HostOpsDatabaseSearchResultHitsItem`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsDatabaseSearchResultHitsItem {
+    pub approximate: bool,
+    pub id: HostOpsDatabaseSearchResultHitsItemId,
+}
+#[doc = "`HostOpsDatabaseSearchResultHitsItemId`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum HostOpsDatabaseSearchResultHitsItemId {
+    Variant0,
+    Variant1(f64),
+    Variant2(::std::string::String),
+    Variant3(bool),
+    Variant4 {
+        #[serde(rename = "$blob")]
+        blob: HostOpsDatabaseSearchResultHitsItemIdVariant4Blob,
+    },
+    Variant5 {
+        #[serde(rename = "$bigint")]
+        bigint: HostOpsDatabaseSearchResultHitsItemIdVariant5Bigint,
+    },
+}
+impl ::std::convert::From<f64> for HostOpsDatabaseSearchResultHitsItemId {
+    fn from(value: f64) -> Self {
+        Self::Variant1(value)
+    }
+}
+impl ::std::convert::From<bool> for HostOpsDatabaseSearchResultHitsItemId {
+    fn from(value: bool) -> Self {
+        Self::Variant3(value)
+    }
+}
+#[doc = "`HostOpsDatabaseSearchResultHitsItemIdVariant4Blob`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseSearchResultHitsItemIdVariant4Blob(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseSearchResultHitsItemIdVariant4Blob {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseSearchResultHitsItemIdVariant4Blob>
+    for ::std::string::String
+{
+    fn from(value: HostOpsDatabaseSearchResultHitsItemIdVariant4Blob) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseSearchResultHitsItemIdVariant4Blob {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags(
+                    "^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$",
+                    "u",
+                )
+                .unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err ("doesn't match pattern \"^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$\"" . into ()) ;
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsDatabaseSearchResultHitsItemIdVariant4Blob
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseSearchResultHitsItemIdVariant4Blob {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseSearchResultHitsItemIdVariant4Blob {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseSearchResultHitsItemIdVariant4Blob {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseSearchResultHitsItemIdVariant5Bigint`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseSearchResultHitsItemIdVariant5Bigint(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseSearchResultHitsItemIdVariant5Bigint {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseSearchResultHitsItemIdVariant5Bigint>
+    for ::std::string::String
+{
+    fn from(value: HostOpsDatabaseSearchResultHitsItemIdVariant5Bigint) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseSearchResultHitsItemIdVariant5Bigint {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^-?\\d+$", "u").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^-?\\d+$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsDatabaseSearchResultHitsItemIdVariant5Bigint
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseSearchResultHitsItemIdVariant5Bigint {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseSearchResultHitsItemIdVariant5Bigint {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseSearchResultHitsItemIdVariant5Bigint {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
 #[doc = "`HostOpsEmailSend`"]
 #[derive(
     :: serde :: Deserialize,
@@ -19824,6 +20637,9 @@ impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Sch
 }
 #[doc = " Generation of default values for serde."]
 pub mod defaults {
+    pub(super) fn default_bool<const V: bool>() -> bool {
+        V
+    }
     pub(super) fn default_u64<T, const V: u64>() -> T
     where
         T: ::std::convert::TryFrom<u64>,

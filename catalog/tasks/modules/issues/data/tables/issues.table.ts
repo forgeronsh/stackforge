@@ -13,4 +13,5 @@ export const issues = table("issues", {
     ["projectId"],
     ["cycleId"],
   ],
+  search: { title: 5, description: 1 },
 });

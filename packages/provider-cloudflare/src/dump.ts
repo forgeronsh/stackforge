@@ -4,6 +4,8 @@
  * precision on the way, as everywhere in a Durable Object's JavaScript (see sql.ts).
  */
 
+import { isSearchTable } from "@stackforge/host-core";
+
 export interface TableDump {
   /** `CREATE TABLE` and `CREATE INDEX` statements, tables first; `table` is the index's. */
   schema: { type: string; name: string; table: string; sql: string }[];
@@ -29,7 +31,10 @@ const decode = (value: unknown): unknown =>
     ? fromBase64(String(value.$b)).buffer
     : value;
 
-/** The tables and indexes of the object: never SQLite's, Cloudflare's, nor restore points. */
+/**
+ * The tables and indexes of the object: never SQLite's, Cloudflare's, restore points, nor search
+ * indexes, which the next search builds again.
+ */
 function objects(storage: Storage, only: (table: string) => boolean): TableDump["schema"] {
   return Array.from(
     storage.sql
@@ -46,7 +51,7 @@ function objects(storage: Storage, only: (table: string) => boolean): TableDump[
       table: String(table),
       sql: String(sql),
     }),
-  ).filter((o) => only(o.table));
+  ).filter((o) => only(o.table) && !isSearchTable(o.table));
 }
 
 const everything = () => true;

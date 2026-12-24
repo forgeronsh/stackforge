@@ -1,7 +1,7 @@
 //! Restore points of an app's databases: one SQLite file per database under `data/db/`, copied
-//! with `VACUUM INTO` (a consistent, compact copy) while the app is stopped, and put back by
-//! writing beside and renaming. The host's own store (`host.sqlite`: kv, blobs, audit) is never
-//! rewound: the audit chain only grows.
+//! page by page while the app is stopped (`VACUUM` would number the rows again, and a search
+//! index names them by their number), and put back by writing beside and renaming. The host's own
+//! store (`host.sqlite`: kv, blobs, audit) is never rewound: the audit chain only grows.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -46,7 +46,7 @@ pub(crate) fn snapshot(db_dir: &Path, point: &Path) -> Result<(), Refusal> {
             Refusal::new("SF7009", "The server could not open a database to copy it.")
                 .detail(e.to_string())
         })?;
-        conn.execute("VACUUM INTO ?1", [copy.to_string_lossy().as_ref()])
+        conn.backup("main", &copy, None::<fn(rusqlite::backup::Progress)>)
             .map_err(|e| {
                 Refusal::new(
                     "SF7009",

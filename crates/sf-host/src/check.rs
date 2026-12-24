@@ -119,6 +119,14 @@ fn statement(args: &Value) -> Result<(), ()> {
     ok(len(args, "params") <= limits::SQL_PARAMS)
 }
 
+/// A table or a column, as `database.search` names them.
+fn is_name(name: &str) -> bool {
+    name.len() <= 128
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && !name.is_empty()
+}
+
 fn message(args: &Value) -> Result<(), ()> {
     ok(within(
         int(args, "delay_seconds"),
@@ -142,6 +150,27 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             ok(pending.len() <= limits::BATCH_STATEMENTS)?;
             pending.iter().try_for_each(statement)?;
             statement(args)
+        }
+        "database.search" => {
+            typed::<ops::HostOpsDatabaseSearchArgs>(args)?;
+            let text = args.get("text").and_then(Value::as_str).unwrap_or_default();
+            ok(text.encode_utf16().count() <= limits::SEARCH_TEXT)?;
+            ok(within(int(args, "limit"), 1, limits::SEARCH_LIMIT))?;
+            let fields = args.get("fields").and_then(Value::as_object).ok_or(())?;
+            ok((1..=limits::SEARCH_FIELDS).contains(&fields.len()))?;
+            ok(fields
+                .values()
+                .all(|weight| weight.as_f64().is_some_and(|w| w > 0.0 && w <= 1000.0)))?;
+            let table = args
+                .get("table")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            ok(is_name(table) && fields.keys().all(|field| is_name(field)))?;
+            args.get("where").map_or(Ok(()), statement)?;
+            let pending = args.get("pending").and_then(Value::as_array);
+            let pending = pending.map(Vec::as_slice).unwrap_or_default();
+            ok(pending.len() <= limits::BATCH_STATEMENTS)?;
+            pending.iter().try_for_each(statement)
         }
         "database.batch" => {
             typed::<ops::HostOpsDatabaseBatchArgs>(args)?;

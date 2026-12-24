@@ -33,6 +33,7 @@ export {
   type Revisions,
   type Statement,
 } from "./database.ts";
+export { dropSearch, isSearchTable } from "./search.ts";
 export { stateFiles, withLegacyFiles } from "./state-files.ts";
 export { isUploadTable, partBytesFor, PartsLost, Uploads, type UploadState } from "./uploads.ts";
 export { md5Hex, sha256 } from "./digest.ts";

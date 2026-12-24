@@ -58,6 +58,8 @@ export type {
   RelatedOptions,
   RowPageOptions,
   RunState,
+  SearchOptions,
+  SearchResult,
   Secrets,
   Sequences,
   TableRepo,

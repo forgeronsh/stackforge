@@ -34,6 +34,7 @@ test("filters by assignee, label, priority, family, words and due date", async (
   expect(await keys({ priorities: [1, 3] })).toEqual(["OPS-1", "OPS-2"]);
   expect(await keys({ families: ["started"] })).toEqual([]);
   expect(await keys({ search: "ROLLING" })).toEqual(["OPS-3"]);
+  expect(await keys({ search: "rollnig" })).toEqual(["OPS-3"]);
   expect(await keys({ search: "ops-2" })).toEqual(["OPS-2"]);
   expect(await keys({ dueBefore: "2027-01-31" })).toEqual(["OPS-2"]);
   expect(await keys({ orderBy: "priority" })).toEqual(["OPS-1", "OPS-2", "OPS-3"]);
