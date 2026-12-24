@@ -13,6 +13,13 @@ import { elementOf, shapeOf, storageOf, typeOf, unwrap } from "./runtime/codec.t
 
 export const FRAMEWORK_COLUMNS = ["createdAt", "updatedAt", "createdBy"] as const;
 
+/** What a trash adds: when and by whom the row was deleted, and with which one it comes back. */
+export const TRASH_COLUMNS = ["deletedAt", "deletedBy", "deletedWith"] as const;
+
+/** The columns of a table that its row schema does not name. */
+export const addedColumns = (table: Pick<TableDefinition, "trash">): readonly string[] =>
+  table.trash === undefined ? FRAMEWORK_COLUMNS : [...FRAMEWORK_COLUMNS, ...TRASH_COLUMNS];
+
 type RowSchema = z.ZodType<{ id: string }>;
 
 /**
@@ -22,22 +29,22 @@ type RowSchema = z.ZodType<{ id: string }>;
 export type OnDelete = "restrict" | "cascade" | "setNull";
 
 /** The row a field points at: `one("companies", { by: "companyId" })`. */
-export interface One {
+export interface One<To extends string = string, By extends string = string> {
   readonly kind: "one";
-  readonly to: string;
-  readonly by: string;
+  readonly to: To;
+  readonly by: By;
   readonly onDelete: OnDelete;
 }
 /** The rows of another table whose `by` points here: `many("notes", { by: "dealId" })`. */
-export interface Many {
+export interface Many<To extends string = string> {
   readonly kind: "many";
-  readonly to: string;
+  readonly to: To;
   readonly by: string;
 }
 /** The rows linked here by a table of links: `many("labels", { through: "deal_labels" })`. */
-export interface ManyThrough {
+export interface ManyThrough<To extends string = string> {
   readonly kind: "through";
-  readonly to: string;
+  readonly to: To;
   readonly through: string;
   readonly from?: string | undefined;
   readonly target?: string | undefined;
@@ -49,7 +56,10 @@ export type Relation = One | Many | ManyThrough;
  * that no row has, whoever writes it. Tables are named, not imported, so that two modules may
  * point at each other. Deleting a row that others point at is refused, unless `onDelete` says so.
  */
-export const one = (to: string, options: { by: string; onDelete?: OnDelete }): One => ({
+export const one = <const To extends string, const By extends string>(
+  to: To,
+  options: { by: By; onDelete?: OnDelete },
+): One<To, By> => ({
   kind: "one",
   to,
   by: options.by,
@@ -61,11 +71,11 @@ export const one = (to: string, options: { by: string; onDelete?: OnDelete }): O
  * `through`, the rows linked by a table that has a `one` to each side; when it has two to the
  * same table, `from` names its relation to this side and `target` the other.
  */
-export function many(to: string, options: { by: string }): Many;
-export function many(
-  to: string,
+export function many<To extends string>(to: To, options: { by: string }): Many<To>;
+export function many<To extends string>(
+  to: To,
   options: { through: string; from?: string; target?: string },
-): ManyThrough;
+): ManyThrough<To>;
 export function many(
   to: string,
   options: { by?: string; through?: string; from?: string; target?: string },
@@ -76,7 +86,15 @@ export function many(
     : { kind: "through", to, through, from, target };
 }
 
-export interface TableOptions<S extends RowSchema> {
+type Relations = Record<string, Relation>;
+
+type Trash = { readonly days: number } | undefined;
+
+export interface TableOptions<
+  S extends RowSchema,
+  Rel extends Relations = Relations,
+  T extends Trash = Trash,
+> {
   description?: string;
   row: S;
   indexes?: string[][];
@@ -89,7 +107,13 @@ export interface TableOptions<S extends RowSchema> {
    * How rows point at each other: `{ company: one("companies", { by: "companyId" }), notes:
    * many("notes", { by: "dealId" }) }`. Reads load them with `with` and filter on them.
    */
-  relations?: Record<string, Relation>;
+  relations?: Rel;
+  /**
+   * Deleting a row puts it in a trash, for this many days: it leaves every read, `restore` brings
+   * it back with what was deleted along with it (`onDelete: "cascade"`), and the host empties the
+   * trash each night. Raw SQL (`db`) still sees the rows in the trash: filter on `deletedAt`.
+   */
+  trash?: T;
   /**
    * The fields `search` looks in, and what a word found in each weighs: `{ title: 5, body: 1 }`.
    * The host keeps their index: no migration, and changing them needs none.
@@ -97,12 +121,17 @@ export interface TableOptions<S extends RowSchema> {
   search?: { [K in keyof z.output<S> & string]?: number };
 }
 
-export type TableDefinition<S extends RowSchema = RowSchema> = Branded & {
+export type TableDefinition<
+  S extends RowSchema = RowSchema,
+  Rel extends Relations = Relations,
+  T extends Trash = Trash,
+> = Branded & {
   readonly name: string;
   readonly row: S;
   readonly indexes: readonly (readonly string[])[];
   readonly unique: readonly (readonly string[])[];
-  readonly relations: Readonly<Record<string, Relation>>;
+  readonly relations: Readonly<Rel>;
+  readonly trash: T;
   readonly search: Readonly<Record<string, number>>;
   /**
    * The schema of a filter on these fields, for the input of a query: a page, Claude or a saved
@@ -126,12 +155,14 @@ export type TableDefinition<S extends RowSchema = RowSchema> = Branded & {
  * `export const deals = table("deals", { description, row: Deal, indexes: [["stage"]] })`, and
  * `unique: [["reference"]]` for what no two rows may share.
  */
-export function table<S extends RowSchema>(
+export function table<S extends RowSchema, Rel extends Relations = {}, T extends Trash = undefined>(
   name: string,
-  options: TableOptions<S>,
-): TableDefinition<S> {
+  options: TableOptions<S, Rel, T>,
+): TableDefinition<S, Rel, T> {
   const { row, ...literal } = options;
-  const { indexes = [], unique = [], relations = {} } = options;
+  const { indexes = [], unique = [], relations = {} as Rel, trash } = options;
+  if (trash !== undefined && !(Number.isInteger(trash.days) && trash.days >= 1))
+    throw new TypeError(`The trash of \`${name}\` keeps rows a whole number of days, 1 or more.`);
   const search = (options.search ?? {}) as Record<string, number>;
   for (const [field, weight] of Object.entries(search)) {
     if (!Object.hasOwn(shapeOf(row) ?? {}, field))
@@ -147,12 +178,24 @@ export function table<S extends RowSchema>(
         next: z.string().nullable(),
       }) as never,
   };
-  return brand(Object.freeze({ name, row, indexes, unique, relations, search, ...schemas }), {
-    kind: "table",
-    name,
-    options: { name, ...literal },
-    schemas: { row },
-  });
+  return brand(
+    Object.freeze({
+      name,
+      row,
+      indexes,
+      unique,
+      relations,
+      trash: trash as T,
+      search,
+      ...schemas,
+    }),
+    {
+      kind: "table",
+      name,
+      options: { name, ...literal },
+      schemas: { row },
+    },
+  );
 }
 
 /** A moment, or a day, as JSON carries it. */

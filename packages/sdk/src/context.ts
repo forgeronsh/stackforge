@@ -1,5 +1,6 @@
 import type { OpArgs, OpName, OpResult } from "@stackforge/contracts/host-api";
 import type { Kysely } from "kysely";
+import type { z } from "zod";
 
 /*
  * What the code of an action, query, job or handler receives as its second argument. It is
@@ -225,10 +226,16 @@ type FieldOf<Row> = keyof Stored<Row> & string;
  * A relation filters on the rows it gives: `company: { country: "FR" }`, `notes: { none: {} }`.
  * Every condition holds. A field set to undefined is refused, as it would match every row.
  */
-export type Where<Row> = { [F in FieldOf<Row>]?: FieldFilter<Stored<Row>[F]> } & {
-  AND?: readonly Where<Row>[];
-  OR?: readonly Where<Row>[];
-  NOT?: Where<Row>;
+export type Where<Row, Rel = unknown> = { [F in FieldOf<Row>]?: FieldFilter<Stored<Row>[F]> } & {
+  [R in Exclude<keyof Rel, keyof Row>]?: Rel[R] extends { kind: "one"; to: infer To }
+    ? WhereIn<To> | null
+    : Rel[R] extends { to: infer To }
+      ? { some?: WhereIn<To>; none?: WhereIn<To> }
+      : never;
+} & {
+  AND?: readonly Where<Row, Rel>[];
+  OR?: readonly Where<Row, Rel>[];
+  NOT?: Where<Row, Rel>;
 };
 
 /**
@@ -242,27 +249,100 @@ export type OrderBy<Row> = { [F in FieldOf<Row>]?: "asc" | "desc" | "a-z" | "z-a
  * orderBy: { createdAt: "desc" }, with: { author: true } } }`. The row a `one` points at only
  * takes `with`. More than 1,000 rows for one relation are refused without a `limit`.
  */
-export interface With {
-  [relation: string]: boolean | RelatedOptions | undefined;
-}
-export interface RelatedOptions {
-  where?: Record<string, unknown> | undefined;
-  orderBy?: Record<string, "asc" | "desc" | "a-z" | "z-a"> | undefined;
+export type With<Rel = unknown> = unknown extends Rel
+  ? { [relation: string]: boolean | RelatedOptions | undefined }
+  : {
+      [R in keyof Rel]?: Rel[R] extends { kind: infer Kind; to: infer To }
+        ?
+            | boolean
+            | undefined
+            | (Kind extends "one"
+                ? { with?: With<RelIn<To>> }
+                : RelatedOptions<RowIn<To>, RelIn<To>>)
+        : never;
+    };
+export interface RelatedOptions<Row = any, Rel = unknown> {
+  where?: Where<Row, Rel> | undefined;
+  orderBy?: OrderBy<Row> | undefined;
   limit?: number | undefined;
-  with?: With | undefined;
+  with?: With<Rel> | undefined;
 }
 
-export interface ListOptions<Row> {
-  with?: With | undefined;
-  where?: Where<Row> | undefined;
+/**
+ * The tables of the app, by name: `stackforge dev` and `stackforge build` fill it in the
+ * `stackforge.d.ts` they write. Each table of the context then has the type of its rows.
+ */
+export interface AppTables {}
+
+type RowIn<T> = T extends keyof AppTables
+  ? AppTables[T] extends { readonly row: infer S extends z.ZodType<{ id: string }> }
+    ? z.output<S>
+    : any
+  : any;
+type RelIn<T> = T extends keyof AppTables
+  ? AppTables[T] extends { readonly relations: infer Rel }
+    ? Rel
+    : unknown
+  : unknown;
+type WhereIn<T> = T extends keyof AppTables ? Where<RowIn<T>, RelIn<T>> : Record<string, unknown>;
+
+/** The options of one relation in a `with`. */
+type Inner<W> = W extends { with: infer Deeper } ? Deeper : {};
+
+/** A row with the relations that `with` asked for. */
+export type Loaded<Row, Rel, W> = Row &
+  (unknown extends Rel
+    ? { [R in keyof W]: any }
+    : {
+        [R in keyof W & keyof Rel as W[R] extends false | undefined ? never : R]: Rel[R] extends {
+          kind: infer Kind;
+          to: infer To;
+        }
+          ? Kind extends "one"
+            ? Loaded<RowIn<To>, RelIn<To>, Inner<W[R]>> | EmptyLink<Row, Rel[R]>
+            : Loaded<RowIn<To>, RelIn<To>, Inner<W[R]>>[]
+          : never;
+      });
+/**
+ * `null` when the field that points may be empty, or when the row it points at may be in a trash:
+ * the database keeps the others true.
+ */
+type EmptyLink<Row, Link> = Link extends { by: infer By extends keyof Row; to: infer To }
+  ? undefined extends Row[By]
+    ? null
+    : null extends Row[By]
+      ? null
+      : To extends keyof AppTables
+        ? AppTables[To] extends { readonly trash: undefined }
+          ? never
+          : null
+        : null
+  : null;
+type Dates<X> = X extends InTrash ? Trashed : unknown;
+/** Refuses the names that are not relations, which an inferred type lets through. */
+type Only<W, Rel> = unknown extends Rel ? W : W & { [K in Exclude<keyof W, keyof Rel>]: never };
+
+/** In a table with a `trash`: the deleted rows only, or with the others. By default, none. */
+export type InTrash = "only" | "with";
+/** What a row read with `trash` also says. */
+export interface Trashed {
+  deletedAt: Date | null;
+  deletedBy: string | null;
+}
+
+export interface ListOptions<Row, Rel = unknown, W = With<Rel>, X = InTrash> {
+  trash?: X | undefined;
+  with?: Only<W, Rel> | undefined;
+  where?: Where<Row, Rel> | undefined;
   orderBy?: OrderBy<Row> | undefined;
   /** Without it, more than 1,000 rows are refused: use `page` or `each`. */
   limit?: number | undefined;
 }
 
-export interface RowPageOptions<Row> {
-  with?: With | undefined;
-  where?: Where<Row> | undefined;
+export interface RowPageOptions<Row, Rel = unknown, W = With<Rel>, X = InTrash> {
+  trash?: X | undefined;
+  with?: Only<W, Rel> | undefined;
+  where?: Where<Row, Rel> | undefined;
   orderBy?: OrderBy<Row> | undefined;
   /** Rows of a page, 1 to 1,000; default 50. */
   limit?: number | undefined;
@@ -276,9 +356,9 @@ export interface RowPage<Row> {
   next: string | null;
 }
 
-export interface SearchOptions<Row> {
-  with?: With | undefined;
-  where?: Where<Row> | undefined;
+export interface SearchOptions<Row, Rel = unknown, W = With<Rel>> {
+  with?: Only<W, Rel> | undefined;
+  where?: Where<Row, Rel> | undefined;
   /** Rows given, 1 to 100; default 20. */
   limit?: number | undefined;
   /** False: only the words as written, for a reference or a code. */
@@ -293,7 +373,7 @@ export interface SearchResult<Row> {
   approximate: boolean;
 }
 
-export interface AggregateOptions<Row> {
+export interface AggregateOptions<Row, Rel = unknown> {
   /** One result per value of these fields. */
   by?: FieldOf<Row>[];
   count?: true;
@@ -301,7 +381,13 @@ export interface AggregateOptions<Row> {
   avg?: FieldOf<Row>[];
   min?: FieldOf<Row>[];
   max?: FieldOf<Row>[];
-  where?: Where<Row> | undefined;
+  trash?: InTrash | undefined;
+  where?: Where<Row, Rel> | undefined;
+}
+
+export interface FindOptions<Rel = unknown, W = With<Rel>, X = InTrash> {
+  with?: Only<W, Rel> | undefined;
+  trash?: X | undefined;
 }
 
 /**
@@ -309,16 +395,28 @@ export interface AggregateOptions<Row> {
  * one batch when the action returns (all apply or none); a read after them already sees them,
  * and nobody else does before the end.
  */
-export interface TableRepo<Row extends { id: string }> {
+export interface TableRepo<Row extends { id: string }, Rel = unknown> {
   /** The row, or NOT_FOUND. */
-  get(id: string, options?: { with?: With | undefined }): Promise<Row>;
+  get<const W extends With<Rel> = {}, X extends InTrash | undefined = undefined>(
+    id: string,
+    options?: FindOptions<Rel, W, X>,
+  ): Promise<Loaded<Row, Rel, W> & Dates<X>>;
   /** The row, or null. */
-  find(id: string, options?: { with?: With | undefined }): Promise<Row | null>;
-  list(options?: ListOptions<Row>): Promise<Row[]>;
+  find<const W extends With<Rel> = {}, X extends InTrash | undefined = undefined>(
+    id: string,
+    options?: FindOptions<Rel, W, X>,
+  ): Promise<(Loaded<Row, Rel, W> & Dates<X>) | null>;
+  list<const W extends With<Rel> = {}, X extends InTrash | undefined = undefined>(
+    options?: ListOptions<Row, Rel, W, X>,
+  ): Promise<(Loaded<Row, Rel, W> & Dates<X>)[]>;
   /** The rows one page at a time: no row is seen twice or missed while others are added. */
-  page(options?: RowPageOptions<Row>): Promise<RowPage<Row>>;
+  page<const W extends With<Rel> = {}, X extends InTrash | undefined = undefined>(
+    options?: RowPageOptions<Row, Rel, W, X>,
+  ): Promise<RowPage<Loaded<Row, Rel, W> & Dates<X>>>;
   /** Every row, however many: `for await (const deal of deals.each({ where }))`. */
-  each(options?: Omit<RowPageOptions<Row>, "limit" | "after">): AsyncIterable<Row>;
+  each<const W extends With<Rel> = {}, X extends InTrash | undefined = undefined>(
+    options?: Omit<RowPageOptions<Row, Rel, W, X>, "limit" | "after">,
+  ): AsyncIterable<Loaded<Row, Rel, W> & Dates<X>>;
   /**
    * The rows that answer what a person typed, the best first, in the fields the table names in
    * `search`. Accents, capitals and plurals do not count, the last word may be unfinished, words
@@ -326,13 +424,16 @@ export interface TableRepo<Row extends { id: string }> {
    * matches exactly. What an action finds is not checked again when it writes: `get` the row it
    * decides on.
    */
-  search(text: string, options?: SearchOptions<Row>): Promise<SearchResult<Row>[]>;
-  count(where?: Where<Row>): Promise<number>;
+  search<const W extends With<Rel> = {}>(
+    text: string,
+    options?: SearchOptions<Row, Rel, W>,
+  ): Promise<SearchResult<Loaded<Row, Rel, W>>[]>;
+  count(where?: Where<Row, Rel>, options?: { trash?: InTrash | undefined }): Promise<number>;
   /**
    * Counts and sums: `aggregate({ by: ["stage"], count: true, sum: ["amount"] })` gives
    * `[{ stage: "new", count: 12, sum: { amount: 48000 } }]`; without `by`, a single result.
    */
-  aggregate(options: AggregateOptions<Row>): Promise<any[]>;
+  aggregate(options: AggregateOptions<Row, Rel>): Promise<any[]>;
   insert(row: Row): Promise<Row>;
   /** Any number of rows, in a few statements. */
   insertMany(rows: readonly Row[]): Promise<Row[]>;
@@ -341,12 +442,23 @@ export interface TableRepo<Row extends { id: string }> {
   /** Changes the fields given, and those only; NOT_FOUND when no row has this id. */
   patch(id: string, set: Partial<Omit<Row, "id">>): Promise<Row>;
   /** Changes the same fields of every row that matches; how many did. */
-  updateMany(options: { where: Where<Row>; set: Partial<Omit<Row, "id">> }): Promise<number>;
-  /** Insert or replace. */
+  updateMany(options: { where: Where<Row, Rel>; set: Partial<Omit<Row, "id">> }): Promise<number>;
+  /** Insert or replace; a row in the trash is replaced there, and stays there. */
   save(row: Row): Promise<Row>;
-  delete(id: string): Promise<void>;
+  /**
+   * Deletes the row, and those that point at it with `onDelete: "cascade"`; CONFLICT when another
+   * row still points at one of them. With a `trash` they go there together, unless `forever`.
+   */
+  delete(id: string, options?: { forever?: boolean | undefined }): Promise<void>;
   /** Deletes every row that matches; how many did. An empty `where` is refused. */
-  deleteMany(options: { where: Where<Row> }): Promise<number>;
+  deleteMany(options: { where: Where<Row, Rel>; forever?: boolean | undefined }): Promise<number>;
+  /**
+   * Takes a row out of the trash, with what was deleted along with it. NOT_FOUND when it is not
+   * there, CONFLICT when what it points at is still there or its unique fields were taken since.
+   */
+  restore(id: string): Promise<Row>;
+  /** Deletes for good the rows in the trash, all or those that match; how many. */
+  emptyTrash(where?: Where<Row, Rel>): Promise<number>;
 }
 
 export interface Events {
@@ -619,7 +731,9 @@ export interface BaseContext {
 }
 
 /** Tables and services of the app join the built-ins under their own names. */
-export type Context = BaseContext & { readonly [name: string]: any };
+export type Context = BaseContext & {
+  readonly [T in keyof AppTables]: TableRepo<RowIn<T>, RelIn<T>>;
+} & { readonly [name: string]: any };
 
 /** What a job receives as its first argument. */
 export interface JobRun {

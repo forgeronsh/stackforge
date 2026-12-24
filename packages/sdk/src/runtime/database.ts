@@ -61,6 +61,7 @@ export class Writes {
   /** The reads since the last batch, one per statement and rows; `revision` is the first one's. */
   readonly #reads = new Map<string, Read>();
   #revision: string | undefined;
+  #unchecked = false;
 
   constructor(session: HostSession, mode: "batch" | "forbid") {
     this.#session = session;
@@ -114,6 +115,14 @@ export class Writes {
     return this.#start.length < before;
   }
 
+  /** Takes back the writes kept since there were `length` of them. */
+  undoTo(length: number): void {
+    if (length === this.pending.length) return;
+    this.pending.length = length;
+    // What was read after them can no longer be checked: any write of another is then a conflict.
+    this.#unchecked = true;
+  }
+
   /** A read of the app; in a batch, kept to be checked when the batch goes out. */
   async read(sql: string, params: SqlValue[]): Promise<Rows> {
     const track = this.mode === "batch";
@@ -165,13 +174,19 @@ export class Writes {
     };
     const revision = this.#revision;
     const queries = [...this.#reads.values()];
+    const unchecked = this.#unchecked;
     this.forgetReads();
     const reply = await this.#session.reply("database.batch", MAIN, {
       statements,
       ...(revision === undefined
         ? {}
         : // Too many to check one by one: any write since the first read is then a conflict.
-          { reads: { revision, queries: queries.length > limits.batch_reads ? [] : queries } }),
+          {
+            reads: {
+              revision,
+              queries: unchecked || queries.length > limits.batch_reads ? [] : queries,
+            },
+          }),
       ...(Object.keys(work).length === 0 ? {} : { work }),
     });
     if (reply.ok) return;
@@ -184,6 +199,7 @@ export class Writes {
   /** What was read so far decides nothing that comes next. */
   forgetReads(): void {
     this.#reads.clear();
+    this.#unchecked = false;
     this.#revision = undefined;
   }
 }

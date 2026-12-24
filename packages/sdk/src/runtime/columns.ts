@@ -1,7 +1,7 @@
 import type { SqlValue } from "@stackforge/contracts/host-api";
 import type { z } from "zod";
 
-import { FRAMEWORK_COLUMNS, type One, type Relation, type TableDefinition } from "../data.ts";
+import { addedColumns, type One, type Relation, type TableDefinition } from "../data.ts";
 import { StackforgeError } from "../errors.ts";
 import { encode, shapeOf, storageOf, typeOf, unwrap } from "./codec.ts";
 import { sqlParam } from "./host.ts";
@@ -23,6 +23,9 @@ export const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 export const invalid = (message: string) => new StackforgeError("INVALID_INPUT", message);
 
+/** Of the columns a row schema does not name, those that hold a moment. */
+const DATES = new Set(["createdAt", "updatedAt", "deletedAt"]);
+
 /** The columns of a table, and how a value of each is stored. */
 export class Columns {
   readonly shape: Record<string, z.ZodType>;
@@ -36,7 +39,7 @@ export class Columns {
     readonly depth: number = 0,
   ) {
     this.shape = shapeOf(table.row) ?? {};
-    this.#known = new Set([...Object.keys(this.shape), ...FRAMEWORK_COLUMNS]);
+    this.#known = new Set([...Object.keys(this.shape), ...addedColumns(table)]);
   }
 
   sql(name: string): string {
@@ -52,9 +55,16 @@ export class Columns {
     return Object.hasOwn(relations, name) ? relations[name] : undefined;
   }
 
+  /** Holds for the rows that are not in the trash; nothing where the table has none. */
+  live(): string[] {
+    return this.table.trash === undefined ? [] : [`${this.sql("deletedAt")} IS NULL`];
+  }
+
   nullable(name: string): boolean {
     const schema = this.shape[name];
-    return schema === undefined ? name === "createdBy" : unwrap(schema).nullable;
+    return schema === undefined
+      ? !DATES.has(name) || name === "deletedAt"
+      : unwrap(schema).nullable;
   }
 
   value(name: string, value: unknown): SqlValue {
@@ -74,7 +84,7 @@ export class Columns {
 
   #type(name: string): string {
     const schema = this.shape[name];
-    if (schema === undefined) return name === "createdBy" ? "string" : "date";
+    if (schema === undefined) return DATES.has(name) ? "date" : "string";
     return typeOf(schema);
   }
 
@@ -84,7 +94,10 @@ export class Columns {
   }
 }
 
-/** The rows a relation gives, for the row its reader is on: `FROM <from> WHERE <on>`. */
+/**
+ * The rows a relation gives, for the row its reader is on: `FROM <from> WHERE <on>`. Those in the
+ * trash are not among them.
+ */
 export function joined(
   columns: Columns,
   relation: Relation,
@@ -93,17 +106,18 @@ export function joined(
   const table = tableNamed(columns.tables, relation.to);
   const target = new Columns(table, columns.tables, `_${depth}`, depth);
   const from = `${quote(table.name)} AS ${quote(target.alias)}`;
+  const all = (...conditions: string[]) => [...conditions, ...target.live()].join(" AND ");
   switch (relation.kind) {
     case "one":
-      return { from, on: `${target.sql("id")} = ${columns.sql(relation.by)}`, target };
+      return { from, on: all(`${target.sql("id")} = ${columns.sql(relation.by)}`), target };
     case "many":
-      return { from, on: `${target.sql(relation.by)} = ${columns.sql("id")}`, target };
+      return { from, on: all(`${target.sql(relation.by)} = ${columns.sql("id")}`), target };
     case "through": {
       const { link, here, there } = links(columns.tables, columns.table, relation);
       const middle = new Columns(link, columns.tables, `_l${depth}`, depth);
       return {
         from: `${quote(link.name)} AS ${quote(middle.alias)} JOIN ${from} ON ${target.sql("id")} = ${middle.sql(there.by)}`,
-        on: `${middle.sql(here.by)} = ${columns.sql("id")}`,
+        on: all(`${middle.sql(here.by)} = ${columns.sql("id")}`, ...middle.live()),
         target,
       };
     }
@@ -148,7 +162,7 @@ export function checkRelations(tables: Tables): void {
     for (const [name, relation] of Object.entries(table.relations)) {
       const wrong = (why: string) =>
         new TypeError(`The relation \`${name}\` of table \`${table.name}\`: ${why}`);
-      if (name in shape || FRAMEWORK_COLUMNS.includes(name as never))
+      if (name in shape || addedColumns(table).includes(name))
         throw wrong("a field already has this name.");
       const target = tables.get(relation.to);
       if (target === undefined) throw wrong(`no table is named \`${relation.to}\`.`);

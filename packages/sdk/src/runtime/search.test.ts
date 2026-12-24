@@ -11,6 +11,12 @@ const notes = table("notes", {
   row: Note,
   search: { title: 5, body: 1 },
 });
+const kept = table("kept", {
+  description: "Notes with a trash.",
+  row: Note,
+  search: { title: 1 },
+  trash: { days: 30 },
+});
 const plain = table("plain", { description: "Not searched.", row: Note });
 const definition = app({ id: "test.notes", name: "Notes", description: "Notes." } as never);
 
@@ -30,7 +36,7 @@ const reads = code(query, "read");
 const writes = code(action, "write");
 
 const mount = () => {
-  const mounted = testApp({ app: definition, definitions: [notes, plain, reads, writes] });
+  const mounted = testApp({ app: definition, definitions: [notes, plain, kept, reads, writes] });
   const go = (kind: any) => (body: (ctx: any) => unknown) =>
     mounted.run(kind, { body: bodies.push(body) - 1 } as never) as Promise<any>;
   return { read: go(reads), write: go(writes) };
@@ -55,6 +61,19 @@ describe("search", () => {
     expect(await read((ctx) => ctx.notes.search("reunoin", { typos: false }))).toEqual([]);
     const one = await read((ctx) => ctx.notes.search("réunion", { where: { id: { ne: "a" } } }));
     expect(one.map((f: any) => f.row.id)).toEqual(["b"]);
+  });
+
+  it("leaves the trash out", async () => {
+    const { read, write } = mount();
+    await write(async (ctx) => {
+      await ctx.kept.insertMany([
+        { id: "a", title: "Budget 2026", body: null },
+        { id: "b", title: "Budget 2027", body: null },
+      ]);
+      await ctx.kept.delete("a");
+    });
+    const found = await read((ctx) => ctx.kept.search("budget", { where: { body: null } }));
+    expect(found.map((f: any) => f.row.id)).toEqual(["b"]);
   });
 
   it("an action finds what it just wrote", async () => {

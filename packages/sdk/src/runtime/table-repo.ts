@@ -1,8 +1,14 @@
 import { limits, type SqlValue } from "@stackforge/contracts/host-api";
 import type { z } from "zod";
 
-import type { AggregateOptions, ListOptions, RowPageOptions, TableRepo } from "../context.ts";
-import { FRAMEWORK_COLUMNS, type TableDefinition } from "../data.ts";
+import type {
+  AggregateOptions,
+  InTrash,
+  ListOptions,
+  RowPageOptions,
+  TableRepo,
+} from "../context.ts";
+import { addedColumns, type TableDefinition } from "../data.ts";
 import { StackforgeError } from "../errors.ts";
 import { decode, decodeRow, encode } from "./codec.ts";
 import { select, type Writes } from "./database.ts";
@@ -17,6 +23,7 @@ import {
   type SortKey,
 } from "./filter.ts";
 import { sqlParam } from "./host.ts";
+import { bury, deletion, empty, unbury } from "./trash.ts";
 import { loads, type Loads } from "./load.ts";
 import { excerptOf } from "./excerpt.ts";
 
@@ -42,25 +49,62 @@ export function tableRepo(
   const { name } = definition;
   const t = quote(name);
   const row = definition.row as z.ZodType<Row>;
-  const own = Object.keys(shape).filter((f) => !FRAMEWORK_COLUMNS.includes(f as never));
+  const added = addedColumns(definition);
+  const own = Object.keys(shape).filter((f) => !added.includes(f));
   const everyColumn = [...own, "createdAt", "updatedAt", "createdBy"];
 
   const read = (raw: Record<string, unknown>) => {
     const decoded = decodeRow(raw, row);
-    for (const column of FRAMEWORK_COLUMNS) if (!(column in shape)) delete decoded[column];
+    for (const column of added) if (!(column in shape)) delete decoded[column];
     for (const column of Object.keys(decoded))
       if (column.startsWith("_sort")) delete decoded[column];
     return row.parse(decoded);
   };
-  const withRelated = (raw: Record<string, unknown>, related: Loads) => {
+  const withRelated = (raw: Record<string, unknown>, related: Loads, trash?: InTrash) => {
     const rows = related.take(raw);
-    return { ...read(raw), ...rows };
+    const { deletedAt, deletedBy } = raw;
+    return {
+      ...read(raw),
+      ...(trash === undefined
+        ? {}
+        : { deletedAt: deletedAt === null ? null : new Date(String(deletedAt)), deletedBy }),
+      ...rows,
+    };
   };
-  const where = (filter: unknown): Sql => {
-    if (filter === undefined) return { sql: "", params: [] };
-    const { sql, params } = condition(columns, filter);
-    return { sql: ` WHERE ${sql}`, params };
+  const needsTrash = (what: string) => {
+    if (definition.trash === undefined) {
+      throw new StackforgeError(
+        "INVALID_INPUT",
+        `${what} on \`${name}\` needs a \`trash\` in its table.`,
+      );
+    }
   };
+  /** The conditions of a read: the filter, and which side of the trash. */
+  const conditions = (filter: unknown, trash: InTrash | undefined): Sql[] => {
+    if (trash !== undefined) {
+      needsTrash("`trash`");
+      if (trash !== "only" && trash !== "with")
+        throw new StackforgeError("INVALID_INPUT", '`trash` is "only" or "with".');
+    }
+    const side =
+      trash === undefined
+        ? columns.live()
+        : trash === "only"
+          ? [`${columns.sql("deletedAt")} IS NOT NULL`]
+          : [];
+    return [
+      ...(filter === undefined ? [] : [condition(columns, filter)]),
+      ...side.map((sql) => ({ sql, params: [] })),
+    ];
+  };
+  const where = (filter: unknown, trash?: InTrash, more: Sql[] = []): Sql => {
+    const all = [...more, ...conditions(filter, trash)];
+    return {
+      sql: all.length === 0 ? "" : ` WHERE ${all.map((c) => c.sql).join(" AND ")}`,
+      params: all.flatMap((c) => c.params),
+    };
+  };
+  const withId = (id: string): Sql => ({ sql: `${columns.sql("id")} = ?`, params: [id] });
   /** The filter of a write on many rows, which must say which ones. */
   const chosen = (method: string, filter: unknown): Sql => {
     if (typeof filter !== "object" || filter === null || Object.keys(filter).length === 0) {
@@ -81,7 +125,13 @@ export function tableRepo(
   const changes = (set: Record<string, unknown>) => {
     const names = Object.keys(set).filter((f) => set[f] !== undefined);
     for (const field of names) {
-      if (!own.includes(field) || field === "id") columns.sql(field);
+      columns.sql(field);
+      if (!own.includes(field)) {
+        throw new StackforgeError(
+          "INVALID_INPUT",
+          `\`${field}\` of \`${name}\` is kept by Stackforge.`,
+        );
+      }
       if (field === "id") {
         throw new StackforgeError("INVALID_INPUT", `The id of a row of \`${name}\` never changes.`);
       }
@@ -116,12 +166,11 @@ export function tableRepo(
         nullable: false,
       });
     const limit = count("limit", options.limit ?? PAGE, 1, LIST_CAP);
-    const filter = options.where === undefined ? undefined : condition(columns, options.where);
     const from =
       options.after === undefined || options.after === null
-        ? undefined
-        : afterSql(keys, readCursor(keys, options.after));
-    const conditions = [filter, from].filter((c) => c !== undefined);
+        ? []
+        : [afterSql(keys, readCursor(keys, options.after))];
+    const w = where(options.where, options.trash, from);
     const extra = keys
       .filter((k) => k.as !== undefined)
       .map((k) => `, ${k.sql} AS ${quote(k.as!)}`);
@@ -129,9 +178,8 @@ export function tableRepo(
     const rows = await select(
       writes,
       `SELECT ${t}.*${extra.join("")}${related.sql} FROM ${t}` +
-        (conditions.length === 0 ? "" : ` WHERE ${conditions.map((c) => c.sql).join(" AND ")}`) +
-        `${orderSql(keys)} LIMIT ${limit + 1}`,
-      [...related.params, ...conditions.flatMap((c) => c.params)],
+        `${w.sql}${orderSql(keys)} LIMIT ${limit + 1}`,
+      [...related.params, ...w.params],
     );
     const shown = rows.slice(0, limit);
     const last = shown.at(-1);
@@ -142,7 +190,7 @@ export function tableRepo(
             keys.map((k) => sqlParam(last[k.as ?? k.name])),
           )
         : null;
-    return { rows: shown.map((raw) => withRelated(raw, related)), next };
+    return { rows: shown.map((raw) => withRelated(raw, related, options.trash)), next };
   };
 
   return {
@@ -155,15 +203,15 @@ export function tableRepo(
     },
     async find(id, options) {
       const related = loads(columns, options?.with);
-      const rows = await select(
-        writes,
-        `SELECT ${t}.*${related.sql} FROM ${t} WHERE ${columns.sql("id")} = ? LIMIT 1`,
-        [...related.params, id],
-      );
-      return rows[0] === undefined ? null : withRelated(rows[0], related);
+      const w = where(undefined, options?.trash, [withId(id)]);
+      const rows = await select(writes, `SELECT ${t}.*${related.sql} FROM ${t}${w.sql} LIMIT 1`, [
+        ...related.params,
+        ...w.params,
+      ]);
+      return rows[0] === undefined ? null : withRelated(rows[0], related, options?.trash);
     },
     async list(options: ListOptions<Row> = {}) {
-      const w = where(options.where);
+      const w = where(options.where, options.trash);
       const related = loads(columns, options.with);
       const order = orderSql(sortKeys(columns, options.orderBy));
       const limit =
@@ -181,7 +229,7 @@ export function tableRepo(
           `\`${name}.list\` found more than ${LIST_CAP} rows: read them by \`page\`, go through them all with \`each\`, or give a \`limit\`.`,
         );
       }
-      return rows.map((raw) => withRelated(raw, related));
+      return rows.map((raw) => withRelated(raw, related, options.trash));
     },
     page,
     async *each(options = {}) {
@@ -204,7 +252,7 @@ export function tableRepo(
           `\`${name}\` has no search: name its fields in the table, \`search: { title: 5 }\`.`,
         );
       }
-      const filter = options.where === undefined ? undefined : condition(columns, options.where);
+      const filter = conditions(options.where, undefined);
       const found = await writes.search({
         table: name,
         fields,
@@ -212,7 +260,14 @@ export function tableRepo(
         text: text.slice(0, limits.search_text),
         limit: count("limit", options.limit ?? 20, 1, limits.search_limit),
         ...(options.typos === undefined ? {} : { typos: options.typos }),
-        ...(filter === undefined ? {} : { where: filter }),
+        ...(filter.length === 0
+          ? {}
+          : {
+              where: {
+                sql: filter.map((c) => c.sql).join(" AND "),
+                params: filter.flatMap((c) => c.params),
+              },
+            }),
       });
       if (found.hits.length === 0) return [];
       const related = loads(columns, options.with);
@@ -233,14 +288,14 @@ export function tableRepo(
         ];
       });
     },
-    async count(filter) {
-      const w = where(filter);
+    async count(filter, options) {
+      const w = where(filter, options?.trash);
       const rows = await select(writes, `SELECT COUNT(*) AS "n" FROM ${t}${w.sql}`, w.params);
       return Number(rows[0]?.n ?? 0);
     },
     async aggregate(options: AggregateOptions<Row>) {
-      const { by = [], count: counted, where: filter, ...functions } = options;
-      const w = where(filter);
+      const { by = [], count: counted, where: filter, trash, ...functions } = options;
+      const w = where(filter, trash);
       const wanted: { path: [string, string?]; sql: string }[] = by.map((field) => ({
         path: [field],
         sql: columns.sql(field),
@@ -314,9 +369,10 @@ export function tableRepo(
     async update(input) {
       const v = values(input);
       const set = own.filter((c) => c !== "id");
+      const w = where(undefined, undefined, [withId(v.parsed.id)]);
       writes.add({
-        sql: `UPDATE ${t} SET ${[...set, "updatedAt"].map((c) => `${quote(c)} = ?`).join(", ")} WHERE "id" = ?`,
-        params: [...set.map((c) => v.stored[own.indexOf(c)] ?? null), stamp().now, v.parsed.id],
+        sql: `UPDATE ${t} SET ${[...set, "updatedAt"].map((c) => `${quote(c)} = ?`).join(", ")}${w.sql}`,
+        params: [...set.map((c) => v.stored[own.indexOf(c)] ?? null), stamp().now, ...w.params],
       });
       return v.parsed as never;
     },
@@ -352,14 +408,35 @@ export function tableRepo(
       });
       return v.parsed as never;
     },
-    async delete(id) {
-      writes.add({ sql: `DELETE FROM ${t} WHERE "id" = ?`, params: [id] });
+    async delete(id, options) {
+      if (definition.trash === undefined || options?.forever === true)
+        writes.add({ sql: `DELETE FROM ${t} WHERE "id" = ?`, params: [id] });
+      else {
+        const w = where(undefined, undefined, [withId(id)]);
+        await bury(definition, tables, writes, stamp(), w);
+      }
     },
-    async deleteMany({ where: filter }) {
+    async deleteMany({ where: filter, forever }) {
       const w = chosen("deleteMany", filter);
       const matched = await this.count(filter);
-      if (matched > 0) writes.add({ sql: `DELETE FROM ${t}${w.sql}`, params: w.params });
+      if (matched === 0) return 0;
+      if (definition.trash === undefined || forever === true)
+        writes.add({ sql: `DELETE FROM ${t}${w.sql}`, params: w.params });
+      else await bury(definition, tables, writes, stamp(), w);
       return matched;
+    },
+    async restore(id) {
+      needsTrash("restore");
+      await unbury(definition, tables, writes, id);
+      return this.get(id) as never;
+    },
+    async emptyTrash(filter) {
+      needsTrash("emptyTrash");
+      const matching = filter === undefined ? { sql: "1", params: [] } : condition(columns, filter);
+      return empty(definition, tables, writes, matching, (ids) => {
+        writes.add(deletion(name, ids));
+        return Promise.resolve(ids.length);
+      });
     },
   };
 }

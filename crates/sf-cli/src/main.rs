@@ -28,6 +28,7 @@ mod secrets;
 mod serve;
 mod submit;
 mod template;
+mod types;
 mod verify;
 mod watch;
 

@@ -1,6 +1,6 @@
 import { query, z } from "@stackforge/sdk";
 
-import { Note, type NoteRow } from "../domain/entities/note.entity.ts";
+import { Note } from "../domain/entities/note.entity.ts";
 import { Tag } from "../domain/value-objects/tag.vo.ts";
 
 export const listNotes = query(
@@ -20,13 +20,11 @@ export const listNotes = query(
   async ({ tag, search, trash, limit }, { notes, person }) => {
     const where = {
       trashedAt: trash ? { ne: null } : null,
-      OR: [{ visibility: "team" }, { authorId: person.id }],
+      OR: [{ visibility: "team" as const }, { authorId: person.id }],
       ...(tag === undefined ? {} : { tags: { has: tag } }),
     };
     if (search !== undefined)
-      return (await notes.search(search, { where, limit: Math.min(limit, 100) })).map(
-        (r: { row: NoteRow }) => r.row,
-      );
+      return (await notes.search(search, { where, limit: Math.min(limit, 100) })).map((r) => r.row);
     return notes.list({
       where,
       orderBy: { pinned: "desc", updatedAt: "desc", id: "desc" },

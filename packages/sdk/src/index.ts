@@ -18,6 +18,7 @@ export {
 } from "./app.ts";
 export type {
   AggregateOptions,
+  AppTables,
   Audit,
   BaseContext,
   Bridges,
@@ -39,7 +40,10 @@ export type {
   Kv,
   Realtime,
   FieldFilter,
+  FindOptions,
+  InTrash,
   ListOptions,
+  Loaded,
   AppTelemetry,
   Logger,
   LogLevel,
@@ -57,6 +61,7 @@ export type {
   Secrets,
   TableRepo,
   Timers,
+  Trashed,
   Where,
   With,
 } from "./context.ts";

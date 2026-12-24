@@ -16,6 +16,9 @@ use sf_jobs::CronJob;
 /// The name the host gives the app's single database, kv, blob store and queue.
 pub const SINGLE: &str = "main";
 
+/// The cron the SDK answers for the apps with a trash (`tables.*.trash`).
+const NIGHTLY_CRON: &str = "_sf.nightly";
+
 /// Why a bundle could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum BundleError {
@@ -262,6 +265,19 @@ impl AppBundle {
                 });
             }
         }
+        // Each night, the SDK deletes for good what stayed long enough in a table's trash.
+        let trash = manifest
+            .get("tables")
+            .and_then(Value::as_object)
+            .is_some_and(|tables| tables.values().any(|t| t.get("trash").is_some()));
+        if trash {
+            resources.push(Resource::new(ResourceKind::Job, NIGHTLY_CRON));
+            crons.push(CronJob {
+                name: NIGHTLY_CRON.to_owned(),
+                expression: "17 3 * * *".to_owned(),
+                timezone: "UTC".to_owned(),
+            });
+        }
         let assets = Some(dir.join("assets")).filter(|a| a.is_dir());
         let permissions = names(manifest.get("permissions"));
         let network = manifest
@@ -391,5 +407,50 @@ mod tests {
             "{:?}",
             bundle.permissions
         );
+    }
+
+    #[test]
+    fn a_table_with_a_trash_gets_its_cron() {
+        let from =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundle/valid/crm");
+        assert!(
+            AppBundle::read(&from)
+                .unwrap()
+                .crons
+                .iter()
+                .all(|c| c.name != NIGHTLY_CRON)
+        );
+        let dir = std::env::temp_dir().join(format!("sf-trash-{}", std::process::id()));
+        copy(&from, &dir);
+        let path = dir.join("manifest.json");
+        let mut manifest: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for table in manifest["tables"].as_object_mut().unwrap().values_mut() {
+            table["trash"] = serde_json::json!({ "days": 30 });
+        }
+        std::fs::write(&path, manifest.to_string()).unwrap();
+        let bundle = AppBundle::read(&dir).unwrap();
+        assert_eq!(
+            bundle
+                .crons
+                .iter()
+                .filter(|c| c.name == NIGHTLY_CRON)
+                .count(),
+            1
+        );
+        let _cleaned = std::fs::remove_dir_all(&dir).is_ok();
+    }
+
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.path().is_dir() {
+                copy(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
     }
 }

@@ -16,6 +16,7 @@ use crate::codes;
 use crate::failure::Failure;
 use crate::pipeline::{self, Worker, source_of};
 use crate::project::Project;
+use crate::types;
 
 pub fn run(term: &Term, args: &BuildArgs) -> Result<Exit, Failure> {
     let start = args.dir.clone().unwrap_or_else(|| PathBuf::from("."));
@@ -102,6 +103,7 @@ pub fn make(term: &Term, project: &Project, out: &Path, sourcemap: bool) -> Resu
         return Ok(Made::Refused(summary_fail(term, &analysis.findings)));
     }
     term.ok(step, &analysis.summary());
+    types::write(&project.root, &analysis.skeleton);
 
     let step = term.step("Schemas", "running Zod in the worker");
     let mut worker = match Worker::start(project, &bun, Mode::Build) {
