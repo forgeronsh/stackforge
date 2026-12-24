@@ -10,6 +10,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use sf_diagnostics::Finding;
 use sf_serve::acme::{AcmeConfig, LETS_ENCRYPT};
+use sf_serve::backup::{BackupConfig, RecoveryKey};
 use sf_serve::door::Tls;
 use sf_serve::install::InstallConfig;
 use sf_serve::serve::{AppConfig, ServeConfig, TrustFiles};
@@ -36,6 +37,7 @@ pub struct HostFile {
     pub https: Https,
     pub mail: Option<Mail>,
     pub trust: Trust,
+    pub backup: Option<Backup>,
     /// Settings of one app, by the first label of its address.
     #[serde(default)]
     pub apps: BTreeMap<String, App>,
@@ -138,6 +140,49 @@ pub struct Trust {
     pub developer_mode: bool,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Backup {
+    pub folder: PathBuf,
+    /// The recovery key, which opens them.
+    pub key_file: PathBuf,
+    /// The hour of the daily one, UTC; `never` makes them only when asked.
+    #[serde(default = "daily")]
+    pub at: String,
+    /// How many are kept.
+    #[serde(default = "a_month")]
+    pub keep: usize,
+    /// A command run after each one, with its path as last argument.
+    #[serde(default)]
+    pub after: Vec<String>,
+}
+
+fn daily() -> String {
+    "03:00".into()
+}
+
+const fn a_month() -> usize {
+    30
+}
+
+/// `03:00`, in minutes after midnight.
+fn minutes(at: &str) -> Option<u32> {
+    let (hours, minutes) = at.split_once(':')?;
+    let (hours, minutes): (u32, u32) = (hours.parse().ok()?, minutes.parse().ok()?);
+    (hours < 24 && minutes < 60).then(|| hours.saturating_mul(60).saturating_add(minutes))
+}
+
+/// Reads a recovery key from its file.
+pub fn recovery_key(path: &Path) -> Result<RecoveryKey, Failure> {
+    let text = std::fs::read_to_string(path).map_err(|e| Failure::io(path, &e))?;
+    RecoveryKey::parse(&text).ok_or_else(|| {
+        wrong(
+            path,
+            "not a recovery key: it is a line that starts with sfrk_",
+        )
+    })
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct App {
@@ -194,7 +239,52 @@ impl HostFile {
                 full(p);
             }
         }
+        if let Some(backup) = &mut file.backup {
+            full(&mut backup.folder);
+            full(&mut backup.key_file);
+        }
         Ok(file)
+    }
+
+    /// How this server, whose file is `path`, is backed up.
+    pub fn backup(&self, path: &Path) -> Result<Option<BackupConfig>, Failure> {
+        let Some(backup) = &self.backup else {
+            return Ok(None);
+        };
+        let at = match backup.at.as_str() {
+            "never" => None,
+            at => Some(minutes(at).ok_or_else(|| {
+                wrong(
+                    path,
+                    format!("[backup] at = \"{at}\": write 03:00, or never"),
+                )
+            })?),
+        };
+        let mut files = vec![std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())];
+        let mail = self.mail.as_ref();
+        files.extend(
+            [
+                mail.and_then(|m| m.password_file.clone()),
+                mail.and_then(|m| m.ca.clone()),
+                self.https.ca.clone(),
+                self.https.cert.clone(),
+                self.https.key.clone(),
+                Some(self.trust.root.clone()),
+                self.trust.runtime_release.clone(),
+            ]
+            .into_iter()
+            .flatten(),
+        );
+        Ok(Some(BackupConfig {
+            instance: self.instance.id.clone(),
+            organization: self.organization.handle.clone(),
+            folder: backup.folder.clone(),
+            key: recovery_key(&backup.key_file)?,
+            keep: backup.keep,
+            at,
+            after: backup.after.clone(),
+            files,
+        }))
     }
 
     /// The Organization's keys, when this machine has them.
@@ -334,6 +424,7 @@ impl HostFile {
                 plain_listen: self.server.plain_listen,
                 mail: self.smtp()?,
                 metrics_listen: self.server.metrics_listen,
+                backup: self.backup(path)?,
             }),
         })
     }
@@ -354,6 +445,9 @@ pub struct Fresh<'a> {
     pub mail: Option<FreshMail<'a>>,
     pub root: &'a Path,
     pub keys: Option<&'a Path>,
+    /// The file of the recovery key.
+    pub recovery: &'a Path,
+    pub backups: &'a Path,
 }
 
 pub struct FreshMail<'a> {
@@ -429,7 +523,12 @@ pub fn write(fresh: &Fresh<'_>) -> String {
          listen = \"{listen}\"\n{plain}\n# Prometheus /metrics and /healthz: never on a public address.\n\
          metrics_listen = \"127.0.0.1:9464\"\n\n\
          [https]\n{https}\n{mail}\n\
-         [trust]\nroot = {}\n{keys}",
+         [trust]\nroot = {}\n{keys}\n\
+         [backup]\n# Encrypted with the recovery key: without it nobody opens them, you included.\n\
+         folder = {}\nkey_file = {}\n\
+         # Each day at this hour, UTC (or \"never\"), and how many are kept.\nat = \"03:00\"\nkeep = 30\n\
+         # A disk that dies takes the backups beside it: copy them elsewhere. The path comes last.\n\
+         # after = [\"/usr/local/bin/copy-backup\"]\n",
         q(fresh.instance),
         q(fresh.instance_name),
         q(fresh.handle),
@@ -438,6 +537,8 @@ pub fn write(fresh: &Fresh<'_>) -> String {
         q(fresh.domain),
         p(fresh.state),
         p(fresh.root),
+        p(fresh.backups),
+        p(fresh.recovery),
     )
 }
 
@@ -465,6 +566,8 @@ mod tests {
             }),
             root: Path::new("root.json"),
             keys: Some(Path::new("trust")),
+            recovery: Path::new("recovery.key"),
+            backups: Path::new("/var/lib/stackforge/backups"),
         })
     }
 
@@ -477,6 +580,15 @@ mod tests {
                 assert_eq!(file.https.mode, https);
                 assert_eq!(file.mail.is_some(), mail);
             }
+        }
+    }
+
+    #[test]
+    fn an_hour_is_read_or_refused() {
+        assert_eq!(minutes("03:00"), Some(180));
+        assert_eq!(minutes("23:59"), Some(1439));
+        for wrong in ["", "3", "24:00", "03:60", "a:b", "-1:00"] {
+            assert_eq!(minutes(wrong), None, "{wrong}");
         }
     }
 

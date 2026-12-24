@@ -203,8 +203,10 @@ fn runs_an_app_end_to_end() {
         "POST /host-api/1/kv.get HTTP/1.1\r\nHost: host\r\nConnection: close\r\nContent-Length: 8\r\n\r\nnot json"
     )
     .unwrap();
-    let mut response = String::new();
-    stream.read_to_string(&mut response).unwrap();
+    // Closed with the body unread, the connection may end as a reset, after the answer.
+    let mut response = Vec::new();
+    let _reset = stream.read_to_end(&mut response);
+    let response = String::from_utf8(response).unwrap();
     assert!(response.starts_with("HTTP/1.1 401"), "{response}");
     assert!(response.contains("\"unauthenticated\""), "{response}");
 

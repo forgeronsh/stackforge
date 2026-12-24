@@ -13,5 +13,5 @@ path = "junit.xml"
 catalog-apps = { max-threads = 1 }
 
 [[profile.default.overrides]]
-filter = 'package(sf-cli) and (binary(admin_local) or binary(hub_browser) or binary(mcp_address) or binary(notes_local) or binary(serve_local) or binary(tasks_local))'
+filter = 'package(sf-cli) and (binary(admin_local) or binary(host) or binary(hub_browser) or binary(mcp_address) or binary(notes_local) or binary(serve_local) or binary(tasks_local))'
 test-group = 'catalog-apps'

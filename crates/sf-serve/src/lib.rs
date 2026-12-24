@@ -6,7 +6,9 @@
 pub mod acme;
 mod admin;
 mod app;
+mod archive;
 mod authority;
+pub mod backup;
 mod bridges;
 mod codemode;
 pub mod dev;

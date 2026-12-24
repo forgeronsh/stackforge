@@ -141,6 +141,9 @@ pub struct Org {
     on_mail: Box<dyn Fn(SentMail) + Send + Sync>,
 }
 
+/// The members' database, in the state folder.
+pub(crate) const MEMBERS_FILE: &str = "members.sqlite";
+
 /// Seconds since the epoch.
 pub(crate) fn now() -> i64 {
     SystemTime::now()
@@ -161,7 +164,7 @@ impl Org {
         apps: BTreeMap<String, AppInfo>,
         on_mail: impl Fn(SentMail) + Send + Sync + 'static,
     ) -> Result<Self, SignInError> {
-        let members = Members::file(&state_dir.join("members.sqlite"), config.policy)?;
+        let members = Members::file(&state_dir.join(MEMBERS_FILE), config.policy)?;
         for (name, info) in &apps {
             members.install_app(name, &info.access)?;
         }
