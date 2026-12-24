@@ -1,6 +1,5 @@
 // Overview: the Organization at a glance. What waits for an admin (versions that ask for more,
 // invitations not taken yet), its figures, and the last things done in its apps.
-import { AppMark } from "@stackforge/ui/blocks/workspace";
 import { Badge } from "@stackforge/ui/badge";
 import { Button } from "@stackforge/ui/button";
 import { page } from "@stackforge/sdk";
@@ -9,7 +8,15 @@ import { Link, useLauncher, useQuery } from "@stackforge/sdk/pages";
 import type { listApps } from "../../../apps/index.ts";
 import type { searchAudit } from "../../../audit/index.ts";
 import type { listMembers, listTeams } from "../../../people/index.ts";
-import { Empty, Head, Loading, Shell, when } from "../../../../shared/ui/shell.tsx";
+import {
+  AppIcon,
+  Empty,
+  Head,
+  Loading,
+  Section,
+  Shell,
+  when,
+} from "../../../../shared/ui/shell.tsx";
 
 function Stat(props: { label: string; value: string; hint: string; to: string }) {
   return (
@@ -48,10 +55,7 @@ function Overview() {
         error={members.error ?? apps.error}
         loading={(members.loading && !members.data) || (apps.loading && !apps.data)}
       />
-      <div
-        className="fg-ws-cards"
-        style={{ gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))" }}
-      >
+      <div className="adm-stats">
         <Stat
           label="Members"
           value={String(people.filter((p) => !p.disabled).length)}
@@ -77,44 +81,38 @@ function Overview() {
           to="/members"
         />
       </div>
-      <div className="fg-slab fg-ws-card">
-        <span className="fg-b-row">
-          <b>Needs you</b>
-          <span className="fg-sp fg-faint">{needs}</span>
-        </span>
-        {needs === 0 ? (
-          <p className="fg-muted">Nothing waits for you.</p>
-        ) : (
-          <>
-            {waiting.map((app) => (
-              <Link key={app.id} to={`/apps/${app.id}`} className="fg-ws-row-link">
-                <AppMark app={{ name: app.name }} size={24} />
-                <span className="fg-ws-row-t">
-                  <span>A new version of {app.name} asks for more</span>
-                  <span className="fg-faint">Approve it, or keep {app.version}.</span>
-                </span>
-                <Button size="sm">Review</Button>
-              </Link>
-            ))}
-            {invitations.map((invitation) => (
-              <Link key={invitation.id} to="/members" className="fg-ws-row-link">
-                <span className="fg-ws-row-t">
-                  <span>{invitation.email} has not joined yet</span>
-                  <span className="fg-faint">The link expires {when(invitation.expires_at)}.</span>
-                </span>
-                <Badge tone="warning">Invited</Badge>
-              </Link>
-            ))}
-          </>
-        )}
-      </div>
-      <div className="fg-slab fg-ws-card">
-        <span className="fg-b-row">
-          <b>Last done</b>
-          <Link to="/audit" className="fg-sp fg-faint">
+      <Section title="Needs you" aside={<span className="fg-faint">{needs}</span>}>
+        {needs === 0 ? <p className="fg-muted adm-note">Nothing waits for you.</p> : null}
+        {waiting.map((app, i) => (
+          <Link key={app.id} to={`/apps/${app.id}`} className="fg-ws-row-link adm-row">
+            <AppIcon id={app.id} name={app.name} size={28} />
+            <span className="fg-ws-row-t">
+              <span>A new version of {app.name} asks for more</span>
+              <span className="fg-faint">Approve it, or keep {app.version}.</span>
+            </span>
+            <Button size="sm" variant={i === 0 ? "primary" : "secondary"}>
+              Review
+            </Button>
+          </Link>
+        ))}
+        {invitations.map((invitation) => (
+          <Link key={invitation.id} to="/members" className="fg-ws-row-link adm-row">
+            <span className="fg-ws-row-t">
+              <span>{invitation.email} has not joined yet</span>
+              <span className="fg-faint">The link expires {when(invitation.expires_at)}.</span>
+            </span>
+            <Badge tone="warning">Invited</Badge>
+          </Link>
+        ))}
+      </Section>
+      <Section
+        title="Last done"
+        aside={
+          <Link to="/audit" className="fg-faint">
             Audit log
           </Link>
-        </span>
+        }
+      >
         {audit.data && done.length === 0 ? (
           <Empty
             scene="search"
@@ -123,7 +121,7 @@ function Overview() {
           />
         ) : null}
         {done.map((event) => (
-          <div key={event.seq} className="fg-ws-row-link">
+          <div key={event.seq} className="adm-row">
             <span className="fg-ws-row-t">
               <span>
                 <span className="fg-mono">{event.op}</span>{" "}
@@ -140,7 +138,7 @@ function Overview() {
             {event.decision === "deny" ? <Badge tone="danger">Refused</Badge> : null}
           </div>
         ))}
-      </div>
+      </Section>
     </Shell>
   );
 }

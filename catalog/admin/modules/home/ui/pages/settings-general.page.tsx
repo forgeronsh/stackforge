@@ -5,7 +5,7 @@ import { page } from "@stackforge/sdk";
 import { useLauncher } from "@stackforge/sdk/pages";
 import type { ReactNode } from "react";
 
-import { Head, Shell } from "../../../../shared/ui/shell.tsx";
+import { Head, Section, Shell } from "../../../../shared/ui/shell.tsx";
 
 function General() {
   const launcher = useLauncher();
@@ -25,28 +25,20 @@ function General() {
   return (
     <Shell title="General">
       <Head title="General" sub="The Organization's name and where its people go." />
-      <div className="fg-slab fg-ws-card">
+      <div className="adm-list">
         {rows.map(([label, value]) => (
-          <span key={label} className="fg-b-row">
-            <span className="fg-faint" style={{ width: 140 }}>
-              {label}
-            </span>
+          <div key={label} className="adm-row">
+            <span className="fg-faint adm-label">{label}</span>
             <span>{value}</span>
-          </span>
+          </div>
         ))}
       </div>
-      <div className="fg-slab fg-ws-card">
-        <span className="fg-b-row">
-          <b>Name and address</b>
-          <span className="fg-sp">
-            <Badge variant="outline">Forgeron Cloud</Badge>
-          </span>
-        </span>
-        <p className="fg-muted">
+      <Section title="Name and address" aside={<Badge variant="outline">Forgeron Cloud</Badge>}>
+        <p className="fg-muted adm-note">
           The name, the address and the sign-in methods of the Organization are set in the Forgeron
           Cloud console, under its Settings.
         </p>
-      </div>
+      </Section>
     </Shell>
   );
 }

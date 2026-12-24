@@ -33,14 +33,14 @@ function Team() {
       <Loading error={teams.error} loading={teams.loading && !teams.data} />
       {error ? <p className="fg-ws-error">{error}</p> : null}
       <div className="fg-ws-stack">
-        <Card>
+        <Card className="adm-flat">
           <CardHeader>
             <CardTitle>People</CardTitle>
           </CardHeader>
           <CardContent>
             {inTeam.length === 0 ? <p className="fg-faint">Nobody yet.</p> : null}
             {inTeam.map((p) => (
-              <div key={p.id} className="fg-ws-line" style={{ justifyContent: "space-between" }}>
+              <div key={p.id} className="adm-row" style={{ justifyContent: "space-between" }}>
                 <span>
                   {p.name ?? p.email} {p.name ? <span className="fg-faint">{p.email}</span> : null}
                 </span>
