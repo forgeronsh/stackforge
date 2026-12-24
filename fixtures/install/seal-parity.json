@@ -7776,6 +7776,387 @@
     },
     {
       "asks": {
+        "appId": "moreau.notes",
+        "permissions": [
+          "db.notes"
+        ],
+        "version": "1.0.0"
+      },
+      "clearances": [],
+      "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+      "expected": {
+        "refused": "SF6005"
+      },
+      "name": "dated-by-forgeron-after-the-theft",
+      "now": "2026-12-17T12:00:00Z",
+      "policy": {
+        "developerMode": false,
+        "officialBuildsOnly": false,
+        "onlyTrusted": false,
+        "organization": "moreau",
+        "revoked": [
+          "device:dev_01JF0000000000000000000ADA"
+        ],
+        "root": {
+          "authorities": [
+            {
+              "id": "moreau-root",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+              },
+              "owner": "moreau",
+              "role": "organization",
+              "validFrom": "2026-12-17T09:00:00Z"
+            },
+            {
+              "id": "forgeron-release-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg="
+              },
+              "role": "release-ca",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-review-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEAZr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+              },
+              "role": "review",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-identity-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEAMd6+VdN8cidosTcTHKpghwgLLgtguUvXhdFFdc+kmLw="
+              },
+              "role": "identity-ca",
+              "validFrom": "2026-12-01T00:00:00Z"
+            }
+          ],
+          "expiresAt": "2027-12-17T09:00:00Z",
+          "format": "stackforge.trust-root/1",
+          "issuedAt": "2026-12-17T09:00:00Z",
+          "logs": [],
+          "version": 1
+        },
+        "stolenSince": {
+          "device:dev_01JF0000000000000000000ADA": "2026-12-17T10:30:00Z"
+        }
+      },
+      "signature": {
+        "format": "stackforge.signature/1",
+        "signatures": [
+          {
+            "dsseEnvelope": {
+              "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoibW9yZWF1Lm5vdGVzIiwidmVyc2lvbiI6IjEuMC4wIn0sImJ1aWx0QXQiOiIyMDI2LTEyLTE3VDExOjAwOjAwWiIsImRpc3RyaWJ1dGlvbiI6ImludGVybmFsIiwiZ3JhbnRzIjpbXSwibWFuaWZlc3QiOnsiZGlnZXN0Ijoic2hhMjU2OjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEiLCJwZXJtaXNzaW9ucyI6InNoYTI1NjoyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyIn0sIm93bmVyIjp7ImhhbmRsZSI6Im1vcmVhdSIsImtpbmQiOiJvcmdhbml6YXRpb24ifSwic2lnbmVkRm9yIjoibW9yZWF1Iiwic2lnbmVyIjp7ImlkZW50aXR5IjoiZm9yZ2Vyb24tYnVpbGQvZGVwXzEiLCJ2aWEiOiJ3b3Jrc3RhdGlvbiJ9fSwicHJlZGljYXRlVHlwZSI6Imh0dHBzOi8vZ2l0aHViLmNvbS9mb3JnZXJvbnNoL3N0YWNrZm9yZ2UvYXR0ZXN0YXRpb24vcmVsZWFzZS92MSIsInN1YmplY3QiOlt7ImRpZ2VzdCI6eyJzaGEyNTYiOiI1ZjNhOWExYzBiOGU3ZDZmNGEyYjFjMGQ5ZThmN2E2YjVjNGQzZTJmMWEwYjljOGQ3ZTZmNWE0YjNjMmQxZTBmIn0sIm5hbWUiOiJidW5kbGUuanNvbiJ9XX0=",
+              "payloadType": "application/vnd.in-toto+json",
+              "signatures": [
+                {
+                  "keyid": "dev_01JF0000000000000000000ADA",
+                  "sig": "xH7jWye58rAyaEzFFuIQwlbFPhkIr4XyjZfTseKOIheHmUHYm4zXaRXB9T/xWoz7zJkU4lkrBX44E4s3sry8BQ=="
+                }
+              ]
+            },
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "role": "publisher",
+            "verificationMaterial": {
+              "certificate": {
+                "rawBytes": "MIIDCjCCArygAwIBAgIQWlpaWlpaWlpaWlpaWlpaWjAFBgMrZXAwNDEfMB0GA1UEAwwWZm9yZ2Vyb24taWRlbnRpdHktdGVzdDERMA8GA1UECgwIRm9yZ2Vyb24wHhcNMjYxMjE1MDkwMDAwWhcNMjYxMjIyMDkwMDAwWjAOMQwwCgYDVQQDDANsZWEwKjAFBgMrZXADIQDVQgfaGUl33PRq2/7CvC51tS1aikIYT+39wAAk8OPo2qOCAggwggIEMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMDMB0GA1UdDgQWBBTX4eCEviE7AeUGhSr4GYuZgLQ+AzAfBgNVHSMEGDAWgBTjerzXnv0I25RRipA5Uv/p+K9+izCCAY0GFGmBovX1wZGJwpLdru7t4oal7NYpBIIBcwyCAW97ImV4cGlyZXNBdCI6IjIwMjYtMTItMjJUMDk6MDA6MDBaIiwiZm9ybWF0Ijoic3RhY2tmb3JnZS5pZGVudGl0eS8xIiwiaXNzdWVkQXQiOiIyMDI2LTEyLTE1VDA5OjAwOjAwWiIsIm9yZ2FuaXphdGlvbnMiOlt7ImNvdW50ZXJzaWduIjoiY3NfMDFKRjAwMDAwMDAwMDAwMDAwMDAwMDBBREEiLCJoYW5kbGUiOiJtb3JlYXUifV0sInN1YmplY3QiOnsiYWNjb3VudCI6ImFjY3RfMDFKRjAwMDAwMDAwMDAwMDAwMDAwMDBBREEiLCJkZXZpY2UiOnsiaWQiOiJkZXZfMDFKRjAwMDAwMDAwMDAwMDAwMDAwMDBBREEiLCJuYW1lIjoiTMOpYSdzIGxhcHRvcCJ9LCJoYW5kbGUiOiJsZWEiLCJraW5kIjoicGVyc29uIiwibmFtZSI6IkzDqWEgTW9yZWF1In19MAUGAytlcANBAEoPCYZQj0mEOfj7Oe848sYd19hpGlEdy+kjuTA3zln8idfsW8Q/n9bJA6whqIOIhDxJYQnKGY/DsYMvFyHMyww="
+              },
+              "tlogEntries": []
+            }
+          },
+          {
+            "dsseEnvelope": {
+              "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoibW9yZWF1Lm5vdGVzIiwidmVyc2lvbiI6IjEuMC4wIn0sImJ1aWx0QXQiOiIyMDI2LTEyLTE3VDExOjAwOjAwWiIsImRpc3RyaWJ1dGlvbiI6ImludGVybmFsIiwiZ3JhbnRzIjpbXSwibWFuaWZlc3QiOnsiZGlnZXN0Ijoic2hhMjU2OjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEiLCJwZXJtaXNzaW9ucyI6InNoYTI1NjoyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyIn0sIm93bmVyIjp7ImhhbmRsZSI6Im1vcmVhdSIsImtpbmQiOiJvcmdhbml6YXRpb24ifSwic2lnbmVkRm9yIjoibW9yZWF1Iiwic2lnbmVyIjp7ImlkZW50aXR5IjoiZm9yZ2Vyb24tYnVpbGQvZGVwXzEiLCJ2aWEiOiJ3b3Jrc3RhdGlvbiJ9fSwicHJlZGljYXRlVHlwZSI6Imh0dHBzOi8vZ2l0aHViLmNvbS9mb3JnZXJvbnNoL3N0YWNrZm9yZ2UvYXR0ZXN0YXRpb24vcmVsZWFzZS92MSIsInN1YmplY3QiOlt7ImRpZ2VzdCI6eyJzaGEyNTYiOiI1ZjNhOWExYzBiOGU3ZDZmNGEyYjFjMGQ5ZThmN2E2YjVjNGQzZTJmMWEwYjljOGQ3ZTZmNWE0YjNjMmQxZTBmIn0sIm5hbWUiOiJidW5kbGUuanNvbiJ9XX0=",
+              "payloadType": "application/vnd.in-toto+json",
+              "signatures": [
+                {
+                  "keyid": "forgeron-release-test",
+                  "sig": "BfXWAUrheSf7fJafCe6UYmN+fi7ubzYJAJqHZhAG6cH8Eng6IEpptoANM1yx/McE4RN9E8kraY/tgqda0gaYCQ=="
+                }
+              ]
+            },
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "role": "build",
+            "verificationMaterial": {
+              "publicKey": {
+                "hint": "forgeron-release-test"
+              },
+              "tlogEntries": []
+            }
+          }
+        ],
+        "subject": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f"
+      }
+    },
+    {
+      "asks": {
+        "appId": "moreau.notes",
+        "permissions": [
+          "db.notes"
+        ],
+        "version": "1.0.0"
+      },
+      "clearances": [],
+      "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+      "expected": {
+        "ok": {
+          "distribution": "internal",
+          "expiresAt": null,
+          "level": "developer",
+          "levelNote": null,
+          "partner": null,
+          "publisher": {
+            "account": "acct_01JF0000000000000000000ADA",
+            "device": "dev_01JF0000000000000000000ADA",
+            "handle": "lea"
+          },
+          "relies": [
+            "authority:forgeron-identity-test",
+            "authority:forgeron-release-test",
+            "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+            "device:dev_01JF0000000000000000000ADA",
+            "identity-certificate:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+          ],
+          "sealedBy": [
+            "forgeron-release-test"
+          ]
+        }
+      },
+      "name": "dated-by-forgeron-before-the-theft",
+      "now": "2026-12-17T12:00:00Z",
+      "policy": {
+        "developerMode": false,
+        "officialBuildsOnly": false,
+        "onlyTrusted": false,
+        "organization": "moreau",
+        "revoked": [
+          "device:dev_01JF0000000000000000000ADA"
+        ],
+        "root": {
+          "authorities": [
+            {
+              "id": "moreau-root",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+              },
+              "owner": "moreau",
+              "role": "organization",
+              "validFrom": "2026-12-17T09:00:00Z"
+            },
+            {
+              "id": "forgeron-release-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg="
+              },
+              "role": "release-ca",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-review-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEAZr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+              },
+              "role": "review",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-identity-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEAMd6+VdN8cidosTcTHKpghwgLLgtguUvXhdFFdc+kmLw="
+              },
+              "role": "identity-ca",
+              "validFrom": "2026-12-01T00:00:00Z"
+            }
+          ],
+          "expiresAt": "2027-12-17T09:00:00Z",
+          "format": "stackforge.trust-root/1",
+          "issuedAt": "2026-12-17T09:00:00Z",
+          "logs": [],
+          "version": 1
+        },
+        "stolenSince": {
+          "device:dev_01JF0000000000000000000ADA": "2026-12-17T11:30:00Z"
+        }
+      },
+      "signature": {
+        "format": "stackforge.signature/1",
+        "signatures": [
+          {
+            "dsseEnvelope": {
+              "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoibW9yZWF1Lm5vdGVzIiwidmVyc2lvbiI6IjEuMC4wIn0sImJ1aWx0QXQiOiIyMDI2LTEyLTE3VDExOjAwOjAwWiIsImRpc3RyaWJ1dGlvbiI6ImludGVybmFsIiwiZ3JhbnRzIjpbXSwibWFuaWZlc3QiOnsiZGlnZXN0Ijoic2hhMjU2OjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEiLCJwZXJtaXNzaW9ucyI6InNoYTI1NjoyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyIn0sIm93bmVyIjp7ImhhbmRsZSI6Im1vcmVhdSIsImtpbmQiOiJvcmdhbml6YXRpb24ifSwic2lnbmVkRm9yIjoibW9yZWF1Iiwic2lnbmVyIjp7ImlkZW50aXR5IjoiZm9yZ2Vyb24tYnVpbGQvZGVwXzEiLCJ2aWEiOiJ3b3Jrc3RhdGlvbiJ9fSwicHJlZGljYXRlVHlwZSI6Imh0dHBzOi8vZ2l0aHViLmNvbS9mb3JnZXJvbnNoL3N0YWNrZm9yZ2UvYXR0ZXN0YXRpb24vcmVsZWFzZS92MSIsInN1YmplY3QiOlt7ImRpZ2VzdCI6eyJzaGEyNTYiOiI1ZjNhOWExYzBiOGU3ZDZmNGEyYjFjMGQ5ZThmN2E2YjVjNGQzZTJmMWEwYjljOGQ3ZTZmNWE0YjNjMmQxZTBmIn0sIm5hbWUiOiJidW5kbGUuanNvbiJ9XX0=",
+              "payloadType": "application/vnd.in-toto+json",
+              "signatures": [
+                {
+                  "keyid": "dev_01JF0000000000000000000ADA",
+                  "sig": "xH7jWye58rAyaEzFFuIQwlbFPhkIr4XyjZfTseKOIheHmUHYm4zXaRXB9T/xWoz7zJkU4lkrBX44E4s3sry8BQ=="
+                }
+              ]
+            },
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "role": "publisher",
+            "verificationMaterial": {
+              "certificate": {
+                "rawBytes": "MIIDCjCCArygAwIBAgIQWlpaWlpaWlpaWlpaWlpaWjAFBgMrZXAwNDEfMB0GA1UEAwwWZm9yZ2Vyb24taWRlbnRpdHktdGVzdDERMA8GA1UECgwIRm9yZ2Vyb24wHhcNMjYxMjE1MDkwMDAwWhcNMjYxMjIyMDkwMDAwWjAOMQwwCgYDVQQDDANsZWEwKjAFBgMrZXADIQDVQgfaGUl33PRq2/7CvC51tS1aikIYT+39wAAk8OPo2qOCAggwggIEMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMDMB0GA1UdDgQWBBTX4eCEviE7AeUGhSr4GYuZgLQ+AzAfBgNVHSMEGDAWgBTjerzXnv0I25RRipA5Uv/p+K9+izCCAY0GFGmBovX1wZGJwpLdru7t4oal7NYpBIIBcwyCAW97ImV4cGlyZXNBdCI6IjIwMjYtMTItMjJUMDk6MDA6MDBaIiwiZm9ybWF0Ijoic3RhY2tmb3JnZS5pZGVudGl0eS8xIiwiaXNzdWVkQXQiOiIyMDI2LTEyLTE1VDA5OjAwOjAwWiIsIm9yZ2FuaXphdGlvbnMiOlt7ImNvdW50ZXJzaWduIjoiY3NfMDFKRjAwMDAwMDAwMDAwMDAwMDAwMDBBREEiLCJoYW5kbGUiOiJtb3JlYXUifV0sInN1YmplY3QiOnsiYWNjb3VudCI6ImFjY3RfMDFKRjAwMDAwMDAwMDAwMDAwMDAwMDBBREEiLCJkZXZpY2UiOnsiaWQiOiJkZXZfMDFKRjAwMDAwMDAwMDAwMDAwMDAwMDBBREEiLCJuYW1lIjoiTMOpYSdzIGxhcHRvcCJ9LCJoYW5kbGUiOiJsZWEiLCJraW5kIjoicGVyc29uIiwibmFtZSI6IkzDqWEgTW9yZWF1In19MAUGAytlcANBAEoPCYZQj0mEOfj7Oe848sYd19hpGlEdy+kjuTA3zln8idfsW8Q/n9bJA6whqIOIhDxJYQnKGY/DsYMvFyHMyww="
+              },
+              "tlogEntries": []
+            }
+          },
+          {
+            "dsseEnvelope": {
+              "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoibW9yZWF1Lm5vdGVzIiwidmVyc2lvbiI6IjEuMC4wIn0sImJ1aWx0QXQiOiIyMDI2LTEyLTE3VDExOjAwOjAwWiIsImRpc3RyaWJ1dGlvbiI6ImludGVybmFsIiwiZ3JhbnRzIjpbXSwibWFuaWZlc3QiOnsiZGlnZXN0Ijoic2hhMjU2OjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEiLCJwZXJtaXNzaW9ucyI6InNoYTI1NjoyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyIn0sIm93bmVyIjp7ImhhbmRsZSI6Im1vcmVhdSIsImtpbmQiOiJvcmdhbml6YXRpb24ifSwic2lnbmVkRm9yIjoibW9yZWF1Iiwic2lnbmVyIjp7ImlkZW50aXR5IjoiZm9yZ2Vyb24tYnVpbGQvZGVwXzEiLCJ2aWEiOiJ3b3Jrc3RhdGlvbiJ9fSwicHJlZGljYXRlVHlwZSI6Imh0dHBzOi8vZ2l0aHViLmNvbS9mb3JnZXJvbnNoL3N0YWNrZm9yZ2UvYXR0ZXN0YXRpb24vcmVsZWFzZS92MSIsInN1YmplY3QiOlt7ImRpZ2VzdCI6eyJzaGEyNTYiOiI1ZjNhOWExYzBiOGU3ZDZmNGEyYjFjMGQ5ZThmN2E2YjVjNGQzZTJmMWEwYjljOGQ3ZTZmNWE0YjNjMmQxZTBmIn0sIm5hbWUiOiJidW5kbGUuanNvbiJ9XX0=",
+              "payloadType": "application/vnd.in-toto+json",
+              "signatures": [
+                {
+                  "keyid": "forgeron-release-test",
+                  "sig": "BfXWAUrheSf7fJafCe6UYmN+fi7ubzYJAJqHZhAG6cH8Eng6IEpptoANM1yx/McE4RN9E8kraY/tgqda0gaYCQ=="
+                }
+              ]
+            },
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "role": "build",
+            "verificationMaterial": {
+              "publicKey": {
+                "hint": "forgeron-release-test"
+              },
+              "tlogEntries": []
+            }
+          }
+        ],
+        "subject": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f"
+      }
+    },
+    {
+      "asks": {
+        "appId": "moreau.notes",
+        "permissions": [
+          "db.notes"
+        ],
+        "version": "1.0.0"
+      },
+      "clearances": [],
+      "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+      "expected": {
+        "refused": "SF6005"
+      },
+      "name": "dated-with-a-stolen-forgeron-key",
+      "now": "2026-12-17T12:00:00Z",
+      "policy": {
+        "developerMode": false,
+        "officialBuildsOnly": false,
+        "onlyTrusted": false,
+        "organization": "moreau",
+        "revoked": [
+          "authority:forgeron-release-test"
+        ],
+        "root": {
+          "authorities": [
+            {
+              "id": "moreau-root",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+              },
+              "owner": "moreau",
+              "role": "organization",
+              "validFrom": "2026-12-17T09:00:00Z"
+            },
+            {
+              "id": "forgeron-release-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg="
+              },
+              "role": "release-ca",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-review-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEAZr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+              },
+              "role": "review",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-identity-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEAMd6+VdN8cidosTcTHKpghwgLLgtguUvXhdFFdc+kmLw="
+              },
+              "role": "identity-ca",
+              "validFrom": "2026-12-01T00:00:00Z"
+            }
+          ],
+          "expiresAt": "2027-12-17T09:00:00Z",
+          "format": "stackforge.trust-root/1",
+          "issuedAt": "2026-12-17T09:00:00Z",
+          "logs": [],
+          "version": 1
+        },
+        "stolenSince": {
+          "authority:forgeron-release-test": "2026-12-17T11:30:00Z"
+        }
+      },
+      "signature": {
+        "format": "stackforge.signature/1",
+        "signatures": [
+          {
+            "dsseEnvelope": {
+              "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoibW9yZWF1Lm5vdGVzIiwidmVyc2lvbiI6IjEuMC4wIn0sImJ1aWx0QXQiOiIyMDI2LTEyLTE3VDExOjAwOjAwWiIsImRpc3RyaWJ1dGlvbiI6ImludGVybmFsIiwiZ3JhbnRzIjpbXSwibWFuaWZlc3QiOnsiZGlnZXN0Ijoic2hhMjU2OjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEiLCJwZXJtaXNzaW9ucyI6InNoYTI1NjoyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyIn0sIm93bmVyIjp7ImhhbmRsZSI6Im1vcmVhdSIsImtpbmQiOiJvcmdhbml6YXRpb24ifSwic2lnbmVkRm9yIjoibW9yZWF1Iiwic2lnbmVyIjp7ImlkZW50aXR5IjoiZm9yZ2Vyb24tYnVpbGQvZGVwXzEiLCJ2aWEiOiJ3b3Jrc3RhdGlvbiJ9fSwicHJlZGljYXRlVHlwZSI6Imh0dHBzOi8vZ2l0aHViLmNvbS9mb3JnZXJvbnNoL3N0YWNrZm9yZ2UvYXR0ZXN0YXRpb24vcmVsZWFzZS92MSIsInN1YmplY3QiOlt7ImRpZ2VzdCI6eyJzaGEyNTYiOiI1ZjNhOWExYzBiOGU3ZDZmNGEyYjFjMGQ5ZThmN2E2YjVjNGQzZTJmMWEwYjljOGQ3ZTZmNWE0YjNjMmQxZTBmIn0sIm5hbWUiOiJidW5kbGUuanNvbiJ9XX0=",
+              "payloadType": "application/vnd.in-toto+json",
+              "signatures": [
+                {
+                  "keyid": "dev_01JF0000000000000000000ADA",
+                  "sig": "xH7jWye58rAyaEzFFuIQwlbFPhkIr4XyjZfTseKOIheHmUHYm4zXaRXB9T/xWoz7zJkU4lkrBX44E4s3sry8BQ=="
+                }
+              ]
+            },
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "role": "publisher",
+            "verificationMaterial": {
+              "certificate": {
+                "rawBytes": "MIIDCjCCArygAwIBAgIQWlpaWlpaWlpaWlpaWlpaWjAFBgMrZXAwNDEfMB0GA1UEAwwWZm9yZ2Vyb24taWRlbnRpdHktdGVzdDERMA8GA1UECgwIRm9yZ2Vyb24wHhcNMjYxMjE1MDkwMDAwWhcNMjYxMjIyMDkwMDAwWjAOMQwwCgYDVQQDDANsZWEwKjAFBgMrZXADIQDVQgfaGUl33PRq2/7CvC51tS1aikIYT+39wAAk8OPo2qOCAggwggIEMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMDMB0GA1UdDgQWBBTX4eCEviE7AeUGhSr4GYuZgLQ+AzAfBgNVHSMEGDAWgBTjerzXnv0I25RRipA5Uv/p+K9+izCCAY0GFGmBovX1wZGJwpLdru7t4oal7NYpBIIBcwyCAW97ImV4cGlyZXNBdCI6IjIwMjYtMTItMjJUMDk6MDA6MDBaIiwiZm9ybWF0Ijoic3RhY2tmb3JnZS5pZGVudGl0eS8xIiwiaXNzdWVkQXQiOiIyMDI2LTEyLTE1VDA5OjAwOjAwWiIsIm9yZ2FuaXphdGlvbnMiOlt7ImNvdW50ZXJzaWduIjoiY3NfMDFKRjAwMDAwMDAwMDAwMDAwMDAwMDBBREEiLCJoYW5kbGUiOiJtb3JlYXUifV0sInN1YmplY3QiOnsiYWNjb3VudCI6ImFjY3RfMDFKRjAwMDAwMDAwMDAwMDAwMDAwMDBBREEiLCJkZXZpY2UiOnsiaWQiOiJkZXZfMDFKRjAwMDAwMDAwMDAwMDAwMDAwMDBBREEiLCJuYW1lIjoiTMOpYSdzIGxhcHRvcCJ9LCJoYW5kbGUiOiJsZWEiLCJraW5kIjoicGVyc29uIiwibmFtZSI6IkzDqWEgTW9yZWF1In19MAUGAytlcANBAEoPCYZQj0mEOfj7Oe848sYd19hpGlEdy+kjuTA3zln8idfsW8Q/n9bJA6whqIOIhDxJYQnKGY/DsYMvFyHMyww="
+              },
+              "tlogEntries": []
+            }
+          },
+          {
+            "dsseEnvelope": {
+              "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoibW9yZWF1Lm5vdGVzIiwidmVyc2lvbiI6IjEuMC4wIn0sImJ1aWx0QXQiOiIyMDI2LTEyLTE3VDExOjAwOjAwWiIsImRpc3RyaWJ1dGlvbiI6ImludGVybmFsIiwiZ3JhbnRzIjpbXSwibWFuaWZlc3QiOnsiZGlnZXN0Ijoic2hhMjU2OjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEiLCJwZXJtaXNzaW9ucyI6InNoYTI1NjoyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyIn0sIm93bmVyIjp7ImhhbmRsZSI6Im1vcmVhdSIsImtpbmQiOiJvcmdhbml6YXRpb24ifSwic2lnbmVkRm9yIjoibW9yZWF1Iiwic2lnbmVyIjp7ImlkZW50aXR5IjoiZm9yZ2Vyb24tYnVpbGQvZGVwXzEiLCJ2aWEiOiJ3b3Jrc3RhdGlvbiJ9fSwicHJlZGljYXRlVHlwZSI6Imh0dHBzOi8vZ2l0aHViLmNvbS9mb3JnZXJvbnNoL3N0YWNrZm9yZ2UvYXR0ZXN0YXRpb24vcmVsZWFzZS92MSIsInN1YmplY3QiOlt7ImRpZ2VzdCI6eyJzaGEyNTYiOiI1ZjNhOWExYzBiOGU3ZDZmNGEyYjFjMGQ5ZThmN2E2YjVjNGQzZTJmMWEwYjljOGQ3ZTZmNWE0YjNjMmQxZTBmIn0sIm5hbWUiOiJidW5kbGUuanNvbiJ9XX0=",
+              "payloadType": "application/vnd.in-toto+json",
+              "signatures": [
+                {
+                  "keyid": "forgeron-release-test",
+                  "sig": "BfXWAUrheSf7fJafCe6UYmN+fi7ubzYJAJqHZhAG6cH8Eng6IEpptoANM1yx/McE4RN9E8kraY/tgqda0gaYCQ=="
+                }
+              ]
+            },
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "role": "build",
+            "verificationMaterial": {
+              "publicKey": {
+                "hint": "forgeron-release-test"
+              },
+              "tlogEntries": []
+            }
+          }
+        ],
+        "subject": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f"
+      }
+    },
+    {
+      "asks": {
         "appId": "forgeron.notes",
         "permissions": [
           "db.notes"
@@ -11981,6 +12362,126 @@
             "verificationMaterial": {
               "publicKey": {
                 "hint": "moreau-root"
+              },
+              "tlogEntries": []
+            }
+          }
+        ],
+        "subject": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f"
+      }
+    },
+    {
+      "asks": {
+        "appId": "moreau.notes",
+        "permissions": [
+          "db.notes"
+        ],
+        "version": "1.0.0"
+      },
+      "clearances": [],
+      "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+      "expected": {
+        "refused": "SF6005"
+      },
+      "name": "no-date-from-forgeron-and-a-theft",
+      "now": "2026-12-17T12:00:00Z",
+      "policy": {
+        "developerMode": false,
+        "officialBuildsOnly": false,
+        "onlyTrusted": false,
+        "organization": "moreau",
+        "revoked": [
+          "device:dev_01JF0000000000000000000ADA"
+        ],
+        "root": {
+          "authorities": [
+            {
+              "id": "moreau-root",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+              },
+              "owner": "moreau",
+              "role": "organization",
+              "validFrom": "2026-12-17T09:00:00Z"
+            },
+            {
+              "id": "forgeron-release-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg="
+              },
+              "role": "release-ca",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-review-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEAZr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo="
+              },
+              "role": "review",
+              "validFrom": "2026-12-01T00:00:00Z"
+            },
+            {
+              "id": "forgeron-identity-test",
+              "key": {
+                "alg": "ed25519",
+                "spki": "MCowBQYDK2VwAyEAMd6+VdN8cidosTcTHKpghwgLLgtguUvXhdFFdc+kmLw="
+              },
+              "role": "identity-ca",
+              "validFrom": "2026-12-01T00:00:00Z"
+            }
+          ],
+          "expiresAt": "2027-12-17T09:00:00Z",
+          "format": "stackforge.trust-root/1",
+          "issuedAt": "2026-12-17T09:00:00Z",
+          "logs": [],
+          "version": 1
+        },
+        "stolenSince": {
+          "device:dev_01JF0000000000000000000ADA": "2026-12-17T11:30:00Z"
+        }
+      },
+      "signature": {
+        "format": "stackforge.signature/1",
+        "signatures": [
+          {
+            "dsseEnvelope": {
+              "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoibW9yZWF1Lm5vdGVzIiwidmVyc2lvbiI6IjEuMC4wIn0sImRpc3RyaWJ1dGlvbiI6ImludGVybmFsIiwiZ3JhbnRzIjpbXSwibWFuaWZlc3QiOnsiZGlnZXN0Ijoic2hhMjU2OjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEiLCJwZXJtaXNzaW9ucyI6InNoYTI1NjoyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyIn0sIm93bmVyIjp7ImhhbmRsZSI6Im1vcmVhdSIsImtpbmQiOiJvcmdhbml6YXRpb24ifSwic2lnbmVkRm9yIjoibW9yZWF1Iiwic2lnbmVyIjp7ImlkZW50aXR5IjoiZm9yZ2Vyb24tYnVpbGQvZGVwXzEiLCJ2aWEiOiJidWlsZC13b3JrZXIifX0sInByZWRpY2F0ZVR5cGUiOiJodHRwczovL2dpdGh1Yi5jb20vZm9yZ2Vyb25zaC9zdGFja2ZvcmdlL2F0dGVzdGF0aW9uL3JlbGVhc2UvdjEiLCJzdWJqZWN0IjpbeyJkaWdlc3QiOnsic2hhMjU2IjoiNWYzYTlhMWMwYjhlN2Q2ZjRhMmIxYzBkOWU4ZjdhNmI1YzRkM2UyZjFhMGI5YzhkN2U2ZjVhNGIzYzJkMWUwZiJ9LCJuYW1lIjoiYnVuZGxlLmpzb24ifV19",
+              "payloadType": "application/vnd.in-toto+json",
+              "signatures": [
+                {
+                  "keyid": "dev_01JF0000000000000000000ADA",
+                  "sig": "XzuoT1HdJQJEoJizl7dcnrhU6Q9e0y0Vi6XVYiFs/Xxc/0c/Nx30dz2Jomh4OSvHatgAgKzaZYdYSPpk8SiGBg=="
+                }
+              ]
+            },
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "role": "publisher",
+            "verificationMaterial": {
+              "certificate": {
+                "rawBytes": "MIIDCjCCArygAwIBAgIQWlpaWlpaWlpaWlpaWlpaWjAFBgMrZXAwNDEfMB0GA1UEAwwWZm9yZ2Vyb24taWRlbnRpdHktdGVzdDERMA8GA1UECgwIRm9yZ2Vyb24wHhcNMjYxMjE1MDkwMDAwWhcNMjYxMjIyMDkwMDAwWjAOMQwwCgYDVQQDDANsZWEwKjAFBgMrZXADIQDVQgfaGUl33PRq2/7CvC51tS1aikIYT+39wAAk8OPo2qOCAggwggIEMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMDMB0GA1UdDgQWBBTX4eCEviE7AeUGhSr4GYuZgLQ+AzAfBgNVHSMEGDAWgBTjerzXnv0I25RRipA5Uv/p+K9+izCCAY0GFGmBovX1wZGJwpLdru7t4oal7NYpBIIBcwyCAW97ImV4cGlyZXNBdCI6IjIwMjYtMTItMjJUMDk6MDA6MDBaIiwiZm9ybWF0Ijoic3RhY2tmb3JnZS5pZGVudGl0eS8xIiwiaXNzdWVkQXQiOiIyMDI2LTEyLTE1VDA5OjAwOjAwWiIsIm9yZ2FuaXphdGlvbnMiOlt7ImNvdW50ZXJzaWduIjoiY3NfMDFKRjAwMDAwMDAwMDAwMDAwMDAwMDBBREEiLCJoYW5kbGUiOiJtb3JlYXUifV0sInN1YmplY3QiOnsiYWNjb3VudCI6ImFjY3RfMDFKRjAwMDAwMDAwMDAwMDAwMDAwMDBBREEiLCJkZXZpY2UiOnsiaWQiOiJkZXZfMDFKRjAwMDAwMDAwMDAwMDAwMDAwMDBBREEiLCJuYW1lIjoiTMOpYSdzIGxhcHRvcCJ9LCJoYW5kbGUiOiJsZWEiLCJraW5kIjoicGVyc29uIiwibmFtZSI6IkzDqWEgTW9yZWF1In19MAUGAytlcANBAEoPCYZQj0mEOfj7Oe848sYd19hpGlEdy+kjuTA3zln8idfsW8Q/n9bJA6whqIOIhDxJYQnKGY/DsYMvFyHMyww="
+              },
+              "tlogEntries": []
+            }
+          },
+          {
+            "dsseEnvelope": {
+              "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJwcmVkaWNhdGUiOnsiYXBwIjp7ImlkIjoibW9yZWF1Lm5vdGVzIiwidmVyc2lvbiI6IjEuMC4wIn0sImRpc3RyaWJ1dGlvbiI6ImludGVybmFsIiwiZ3JhbnRzIjpbXSwibWFuaWZlc3QiOnsiZGlnZXN0Ijoic2hhMjU2OjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEiLCJwZXJtaXNzaW9ucyI6InNoYTI1NjoyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyIn0sIm93bmVyIjp7ImhhbmRsZSI6Im1vcmVhdSIsImtpbmQiOiJvcmdhbml6YXRpb24ifSwic2lnbmVkRm9yIjoibW9yZWF1Iiwic2lnbmVyIjp7ImlkZW50aXR5IjoiZm9yZ2Vyb24tYnVpbGQvZGVwXzEiLCJ2aWEiOiJidWlsZC13b3JrZXIifX0sInByZWRpY2F0ZVR5cGUiOiJodHRwczovL2dpdGh1Yi5jb20vZm9yZ2Vyb25zaC9zdGFja2ZvcmdlL2F0dGVzdGF0aW9uL3JlbGVhc2UvdjEiLCJzdWJqZWN0IjpbeyJkaWdlc3QiOnsic2hhMjU2IjoiNWYzYTlhMWMwYjhlN2Q2ZjRhMmIxYzBkOWU4ZjdhNmI1YzRkM2UyZjFhMGI5YzhkN2U2ZjVhNGIzYzJkMWUwZiJ9LCJuYW1lIjoiYnVuZGxlLmpzb24ifV19",
+              "payloadType": "application/vnd.in-toto+json",
+              "signatures": [
+                {
+                  "keyid": "forgeron-release-test",
+                  "sig": "CpCvOPAzwvq6IYpP8YWd5FYmJlLBbLhE1ReaCjoUThCAmnSRNDzv2vRpwen3vG4yYHjCjNo4Ao+PlFKeCwZKDw=="
+                }
+              ]
+            },
+            "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "role": "build",
+            "verificationMaterial": {
+              "publicKey": {
+                "hint": "forgeron-release-test"
               },
               "tlogEntries": []
             }

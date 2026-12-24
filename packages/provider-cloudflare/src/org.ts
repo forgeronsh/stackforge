@@ -15,6 +15,7 @@ import type { InstallPlace } from "./grants.ts";
 import type { AuditEvent } from "@stackforge/contracts/host-api";
 import {
   revokedSet,
+  stolenSince,
   type Revocation,
   type Revocations,
   type TrustEnvelope,
@@ -1848,6 +1849,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return {
       root: org.root,
       revoked: list === null ? new Set() : revokedSet(list),
+      stolenSince: list === null ? undefined : stolenSince(list),
       organization: org.handle,
       instance: this.instance(),
       developerMode: org.developerMode ?? false,

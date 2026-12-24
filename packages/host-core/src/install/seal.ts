@@ -39,6 +39,7 @@ import {
   preAuthEncoding,
   ed25519Spki,
   readIdentityCertificate,
+  revokedUnder,
   verifyIdentityCertificate,
   type Clearance,
   type ClearedRelease,
@@ -56,6 +57,8 @@ export interface SealPolicy {
   root: TrustRoot;
   /** Revoked things as `<kind>:<subject>` (`bundle:sha256:…`, `authority:moreau-root`). */
   revoked: ReadonlySet<string>;
+  /** Since when a stolen key was in other hands: a version proven older is still good. */
+  stolenSince?: ReadonlyMap<string, string> | undefined;
   /** The organization this server belongs to (its handle). */
   organization: string;
   /** Which of its instances this server is (`inst_…`), when it knows. */
@@ -110,6 +113,8 @@ export interface SealedRelease {
   /** The Partner approval behind its level. */
   partner?: PartnerGrant;
   expiresAt: string | null;
+  /** When Forgeron built or dated it, from its own seal. */
+  builtAt?: string;
 }
 
 /** A release whose seals passed. */
@@ -133,6 +138,8 @@ export interface Sealed {
   partner: PartnerGrant | null;
   /** RFC 3339, for a development release. */
   expiresAt: string | null;
+  /** When Forgeron built or dated it, from its own seal. */
+  builtAt?: string;
 }
 
 /** What the bundle asks of the server, from its manifest. */
@@ -331,7 +338,7 @@ export async function verifySeals(
     const message = preAuthEncoding(IN_TOTO_PAYLOAD_TYPE, payload);
     if (!(await verifyEd25519(seal.spki, message, sig)))
       return refuse("SF6003", "A seal does not match the bundle.");
-    const gone = seal.relies.find((r) => policy.revoked.has(r));
+    const gone = revokedUnder(seal.relies, policy, { builtAt });
     if (gone !== undefined) return revokedRefusal(gone);
     if (seal.authority && !inWindow(seal.authority, now)) {
       outsideWindow.push(seal.authority.id);
@@ -465,6 +472,7 @@ export async function verifySeals(
     relies: [...relies].sort(),
     partner,
     expiresAt: expiresAt === null ? null : new Date(expiresAt).toISOString().replace(".000Z", "Z"),
+    ...(builtAt === undefined ? {} : { builtAt }),
   };
 }
 

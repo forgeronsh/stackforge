@@ -79,6 +79,24 @@ fn list(sequence: u64, entries: &[(&str, &str, &str)]) -> Value {
     })
 }
 
+/// Keys stolen at a date: `(kind, subject, compromisedAt)`.
+fn stolen(entries: &[(&str, &str, &str)]) -> Value {
+    let named: Vec<_> = entries
+        .iter()
+        .map(|(kind, subject, _)| (*kind, *subject, "key-compromise"))
+        .collect();
+    let mut list = list(4, &named);
+    for (entry, (_, _, at)) in list["entries"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip(entries)
+    {
+        entry["compromisedAt"] = json!(at);
+    }
+    signed(&list, REVOCATIONS, "forgeron-revocation-test", 25)
+}
+
 fn good(entries: &[(&str, &str, &str)]) -> Value {
     signed(
         &list(4, entries),
@@ -135,7 +153,52 @@ fn cases() -> Vec<Case> {
     let development = json!({ "distribution": "development", "expiresAt": "2026-12-20T12:00:00Z" });
     let mut forged = good(&[bundle]);
     forged["payload"] = signed(&list(9, &[]), REVOCATIONS, "x", 25)["payload"].clone();
+    // The version came on the 16th at noon; Forgeron built the dated ones on the 10th.
+    let ada = ("device", "dev_01JF0000000000000000000ADA");
+    let ca = ("authority", "forgeron-release-test");
+    let built = |came: &str| json!({ "builtAt": "2026-12-10T00:00:00Z", "receivedAt": came });
     vec![
+        case(
+            "a-version-that-came-before-the-theft",
+            stolen(&[(ada.0, ada.1, "2026-12-16T18:00:00Z")]),
+        ),
+        case(
+            "a-version-that-came-after-the-theft",
+            stolen(&[(ada.0, ada.1, "2026-12-16T09:00:00Z")]),
+        ),
+        case(
+            "a-version-that-came-as-the-key-was-stolen",
+            stolen(&[(ada.0, ada.1, "2026-12-16T12:00:00Z")]),
+        ),
+        of(
+            "a-version-forgeron-built-before-the-theft",
+            stolen(&[(ada.0, ada.1, "2026-12-12T00:00:00Z")]),
+            built("2026-12-16T12:00:00Z"),
+        ),
+        of(
+            "a-version-forgeron-built-with-the-stolen-key",
+            stolen(&[(ca.0, ca.1, "2026-12-12T00:00:00Z")]),
+            built("2026-12-16T12:00:00Z"),
+        ),
+        of(
+            "a-version-here-before-forgerons-key-was-stolen",
+            stolen(&[(ca.0, ca.1, "2026-12-12T00:00:00Z")]),
+            built("2026-12-11T00:00:00Z"),
+        ),
+        case(
+            "one-of-two-stolen-keys-was-stolen-before",
+            stolen(&[
+                (ada.0, ada.1, "2026-12-16T18:00:00Z"),
+                (ca.0, ca.1, "2026-12-12T00:00:00Z"),
+            ]),
+        ),
+        case(
+            "the-earliest-date-of-a-theft-counts",
+            stolen(&[
+                (ada.0, ada.1, "2026-12-16T18:00:00Z"),
+                (ada.0, ada.1, "2026-12-16T09:00:00Z"),
+            ]),
+        ),
         case("a-list-that-names-something-else", good(&one)),
         case("a-revoked-bundle", good(&[bundle])),
         case(
@@ -257,6 +320,7 @@ fn run(root: &Value, case: &Value) -> Value {
     let policy = Policy {
         root,
         revoked: list.entries.iter().map(key_of).collect::<BTreeSet<_>>(),
+        stolen_since: Policy::stolen_from(&list),
         organization: "moreau".into(),
         developer_mode: case["developerMode"].as_bool().unwrap(),
         only_trusted: false,

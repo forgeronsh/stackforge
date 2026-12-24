@@ -15,6 +15,7 @@ interface Case {
   policy: {
     root: unknown;
     revoked: string[];
+    stolenSince?: Record<string, string>;
     organization: string;
     developerMode: boolean;
     onlyTrusted?: boolean;
@@ -43,6 +44,7 @@ describe("seal checks at install, the same as sf-install", () => {
       {
         root: TrustRootSchema.parse(c.policy.root),
         revoked: new Set(c.policy.revoked),
+        stolenSince: new Map(Object.entries(c.policy.stolenSince ?? {})),
         organization: c.policy.organization,
         developerMode: c.policy.developerMode,
         onlyTrusted: c.policy.onlyTrusted ?? false,

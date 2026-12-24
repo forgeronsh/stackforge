@@ -122,6 +122,7 @@ impl ServerTrust {
         let mut policy = self.configured.clone();
         if let Some(list) = &kept.revocations {
             policy.revoked.extend(Policy::revoked_from(list));
+            policy.stolen_since = Policy::stolen_from(list);
         }
         let set = |to: &mut bool, change: &Option<Changed>| {
             if let Some(change) = change {
@@ -264,6 +265,7 @@ mod tests {
         Policy {
             root: serde_json::from_value(root).unwrap(),
             revoked: BTreeSet::new(),
+            stolen_since: std::collections::BTreeMap::new(),
             organization: "acme".into(),
             instance: None,
             developer_mode: false,

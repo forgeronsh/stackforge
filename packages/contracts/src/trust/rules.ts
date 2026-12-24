@@ -74,6 +74,64 @@ export function revokedSet(list: Revocations): RevokedSet {
   return new Set(list.entries.map((e) => `${e.kind}:${e.subject}`));
 }
 
+/** The kinds of keys a thief may hold: what they signed before the theft is still good. */
+const STOLEN_KINDS: ReadonlySet<string> = new Set(["device", "identity-certificate", "authority"]);
+
+/**
+ * Since when each stolen key of the list may have been in other hands, by `<kind>:<subject>`.
+ * Only what was revoked for a theft, and for nothing else, whose date Forgeron gave: anything
+ * else is revoked whatever the date.
+ */
+export function stolenSince(list: Revocations): ReadonlyMap<string, string> {
+  const since = new Map<string, string>();
+  const always = new Set<string>();
+  for (const e of list.entries) {
+    const key = `${e.kind}:${e.subject}`;
+    if (
+      !STOLEN_KINDS.has(e.kind) ||
+      e.reason !== "key-compromise" ||
+      e.compromisedAt === undefined
+    ) {
+      always.add(key);
+      continue;
+    }
+    const known = since.get(key);
+    if (known === undefined || Date.parse(e.compromisedAt) < Date.parse(known))
+      since.set(key, e.compromisedAt);
+  }
+  for (const key of always) since.delete(key);
+  return since;
+}
+
+/** What proves that a version existed at a date. A date its signer wrote proves nothing. */
+export interface AgeProofs {
+  /** When Forgeron built or dated it, from its own seal. */
+  builtAt?: string | undefined;
+  /** When this server first took it. */
+  receivedAt?: string | undefined;
+}
+
+/**
+ * What takes down a version that stands on `relies`, if anything: the first thing revoked,
+ * unless it is a stolen key and the version is proven older than the theft. Forgeron's date
+ * says nothing about one of the root's own keys: it may be the stolen one.
+ */
+export function revokedUnder(
+  relies: Iterable<string>,
+  policy: { revoked: RevokedSet; stolenSince?: ReadonlyMap<string, string> | undefined },
+  proofs: AgeProofs,
+): string | undefined {
+  for (const key of relies) {
+    if (!policy.revoked.has(key)) continue;
+    const since = Date.parse(policy.stolenSince?.get(key) ?? "");
+    const dates = key.startsWith("authority:")
+      ? [proofs.receivedAt]
+      : [proofs.builtAt, proofs.receivedAt];
+    if (!dates.some((at) => at !== undefined && Date.parse(at) < since)) return key;
+  }
+  return undefined;
+}
+
 export type ClearanceProblem =
   | "clearance_revoked"
   | "clearance_expired"
