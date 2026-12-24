@@ -182,6 +182,73 @@
                 },
                 "track": {
                   "type": "boolean"
+                },
+                "pending": {
+                  "maxItems": 1000,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "sql": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100000
+                      },
+                      "params": {
+                        "default": [],
+                        "maxItems": 100,
+                        "type": "array",
+                        "items": {
+                          "anyOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "boolean"
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "$blob": {
+                                  "type": "string",
+                                  "format": "base64",
+                                  "contentEncoding": "base64",
+                                  "pattern": "^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$"
+                                }
+                              },
+                              "required": [
+                                "$blob"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "$bigint": {
+                                  "type": "string",
+                                  "pattern": "^-?\\d+$"
+                                }
+                              },
+                              "required": [
+                                "$bigint"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "sql"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [
@@ -334,7 +401,7 @@
               "type": "object",
               "properties": {
                 "statements": {
-                  "maxItems": 100,
+                  "maxItems": 1000,
                   "type": "array",
                   "items": {
                     "type": "object",
@@ -472,6 +539,11 @@
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 128
+                          },
+                          "after": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1000
                           }
                         },
                         "required": [

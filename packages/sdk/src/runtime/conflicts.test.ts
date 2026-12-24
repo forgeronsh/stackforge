@@ -79,7 +79,7 @@ const pay = action(
 const night = job(
   { name: "night", cron: "0 0 * * *", timezone: "UTC" },
   async ({ step }, { counters: rows, events }) => {
-    const all: { id: string }[] = await step("all", () => rows.list({ orderBy: ["id", "asc"] }));
+    const all: { id: string }[] = await step("all", () => rows.list({ orderBy: { id: "asc" } }));
     for (const { id } of all) {
       await step(`add-${id}`, async () => {
         const row = await rows.get(id);
@@ -143,6 +143,37 @@ describe("two actions on the same row", () => {
     expect(await totals(on)).toEqual([1, 1]);
     expect(on.logs.filter((l) => l.message.includes("runs again"))).toEqual([]);
   });
+});
+
+it("a write does not hide that what was read before it changed", async () => {
+  const free = action(
+    {
+      name: "counters.free",
+      description: "Whether a counter was still at zero, asked before and after writing it.",
+      access: "write",
+      input: z.object({}),
+      output: z.array(z.int()),
+    },
+    async (_input, { counters: rows, http }) => {
+      const zero = () => rows.count({ id: "a", total: 0 });
+      const before = await zero();
+      await http.fetch("https://pay.example/", { method: "GET" });
+      await rows.update({ id: "a", team: "ops", name: "a", total: 0, closedAt: null });
+      return [before, await zero()];
+    },
+  );
+  let calls = 0;
+  const on: TestApp = testApp({
+    app: shop,
+    definitions: [counters, added, add, free],
+    fetch: async () => {
+      calls += 1;
+      if (calls === 1) await on.run(add, { id: "a" });
+      return new Response("ok");
+    },
+  });
+  await on.seed(counters, { id: "a", team: "ops", name: "a", total: 0 });
+  expect(await on.run(free, {})).toEqual([0, 1]);
 });
 
 describe("an action that already acted outside the database", () => {

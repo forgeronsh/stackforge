@@ -27,8 +27,7 @@ export const planningApi = publicApi("planning", ({ cycles, projects, milestones
   },
   /** Cycles not completed that have started: the ones to take a daily snapshot of. */
   running: async (): Promise<CycleRow[]> => {
-    const rows: CycleRow[] = await cycles.list();
-    return rows.filter((c) => c.completedAt === null && c.startsAt <= clock.now());
+    return cycles.list({ where: { completedAt: null, startsAt: { lte: clock.now() } } });
   },
 }));
 

@@ -10,8 +10,7 @@ export const rollOverCycle = handler(
   { name: "roll-over-cycle", event: "cycle.completed", mode: "queue" },
   async (payload, { issues, tracker }) => {
     const { cycleId, nextCycleId } = payload as { cycleId: string; nextCycleId: string | null };
-    const rows: IssueRow[] = await issues.list({ where: { cycleId } });
-    for (const issue of rows) {
+    for await (const issue of issues.each({ where: { cycleId } }) as AsyncIterable<IssueRow>) {
       if (issue.trashedAt) continue;
       const open = issue.family === "unstarted" || issue.family === "started";
       const leaves = issue.family === "backlog" || issue.family === "triage";

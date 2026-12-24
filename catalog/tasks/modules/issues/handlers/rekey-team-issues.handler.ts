@@ -11,8 +11,7 @@ export const rekeyTeamIssues = handler(
   { name: "rekey-team-issues", event: "team.keyChanged", mode: "queue" },
   async (payload, { issues, identifiers }) => {
     const { teamId, to } = payload as { teamId: string; from: string; to: string };
-    const rows: IssueRow[] = await issues.list({ where: { teamId } });
-    for (const issue of rows) {
+    for await (const issue of issues.each({ where: { teamId } }) as AsyncIterable<IssueRow>) {
       const key = IssueKey.of("", to, issue.number);
       if (key === issue.key) continue;
       await identifiers.save({ id: key, issueId: issue.id, teamId, number: issue.number });

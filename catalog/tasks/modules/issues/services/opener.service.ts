@@ -66,7 +66,6 @@ export const opener = service("opener", (ctx: Context) => {
       });
       const placed = await tracker.autoCycle(team, Issue.setStatus(draft, status, clock.now()));
       const issue: IssueRow = await issues.insert(await tracker.serviceLevel(team, null, placed));
-      tracker.remember(issue);
       await tracker.record(issue.id, "created");
       events.emit("issue.created", {
         issueId: issue.id,

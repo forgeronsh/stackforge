@@ -27,6 +27,8 @@ import {
 } from "@stackforge/contracts/trust";
 import {
   AppDatabase,
+  newRevisions,
+  type Revisions,
   fromBase64,
   toBase64,
   Failure,
@@ -278,8 +280,8 @@ const NO_CODE_WAIT = 60_000;
  * start again.
  */
 export class DatabaseObject extends DurableObject<HostBindings> {
-  /** The time this database has been open, for the revisions it hands out: new when its content is replaced. */
-  #epoch: string = crypto.randomUUID();
+  /** What its revisions are made of: new when its content is replaced. */
+  #revisions: Revisions = newRevisions();
   #work: WorkStore | null = null;
 
   #runs(): WorkStore {
@@ -384,7 +386,7 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     driver.exec("CREATE TABLE IF NOT EXISTS _sf_migration (n INTEGER PRIMARY KEY)");
     const done = Number(driver.exec("SELECT count(*) FROM _sf_migration").rows[0]?.[0] ?? 0);
     const pending = migrations.slice(done);
-    if (pending.length > 0) this.#epoch = crypto.randomUUID();
+    if (pending.length > 0) this.#revisions = newRevisions();
     this.ctx.storage.transactionSync(() => {
       for (const [i, sql] of pending.entries()) {
         driver.exec(sql);
@@ -568,7 +570,7 @@ export class DatabaseObject extends DurableObject<HostBindings> {
 
   #putBack(id: number): void {
     // The counter of changes starts again on other rows: what was read before is no longer known.
-    this.#epoch = crypto.randomUUID();
+    this.#revisions = newRevisions();
     this.#work = null;
     const sql = this.ctx.storage.sql;
     const saved = this.#saved(id);
@@ -601,7 +603,7 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     await this.#checkAlarm();
     if (kind === "batch" || !READS.test(String((payload as { sql?: unknown }).sql)))
       await this.#writable();
-    const db = new AppDatabase(durableSql(this.ctx.storage), readOnly, this.#epoch);
+    const db = new AppDatabase(durableSql(this.ctx.storage), readOnly, this.#revisions);
     try {
       if (kind === "run") return { ok: true, result: db.run(payload as never) };
       if (kind === "query") return { ok: true, result: db.query(payload as never) };

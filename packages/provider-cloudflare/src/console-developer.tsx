@@ -240,6 +240,7 @@ export function DeveloperAppsBody({ view }: { view: DeveloperView }) {
       <PartnerBlock partner={view.partner} />
       {view.apps.length === 0 ? (
         <Empty
+          stamp="marketplace"
           title="No app yet"
           text={
             <>
@@ -470,6 +471,7 @@ export function SubmissionsBody({ view }: { view: DeveloperView }) {
   if (view.submissions.length === 0)
     return (
       <Empty
+        stamp="submissions"
         title="No submission"
         text={
           view.developer === null ? (
@@ -581,7 +583,11 @@ export function ReviewQueueBody({
           </form>
         ))}
       {waiting.length === 0 ? (
-        <Empty title="Nothing waits" text="Every requested version has its decision." />
+        <Empty
+          stamp="success"
+          title="Nothing waits"
+          text="Every requested version has its decision."
+        />
       ) : (
         <SubmissionsTable list={waiting} base="/developer/review" />
       )}

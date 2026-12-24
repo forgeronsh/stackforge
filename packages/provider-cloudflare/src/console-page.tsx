@@ -28,7 +28,7 @@ import type { PartnerRequest, Submission } from "./developer.ts";
 import {
   Activity01Icon,
   Analytics01Icon,
-  ArrowLeft01Icon,
+  ArrowDown01Icon,
   Building03Icon,
   CheckmarkCircle02Icon,
   CircleIcon,
@@ -43,6 +43,7 @@ import {
   Notification01Icon,
   Package02Icon,
   PackageProcess01Icon,
+  PlusSignIcon,
   RefreshIcon,
   ServerStack01Icon,
   Settings01Icon,
@@ -80,6 +81,7 @@ import {
   Who,
   doc,
 } from "./console-ui.tsx";
+import { Stamp, type StampName } from "./stamps.tsx";
 import { FORGERON_ICON } from "./icon.ts";
 import type { Rendered } from "./sign-in-page.tsx";
 
@@ -169,6 +171,17 @@ export function setupChecklist(view: {
 const HUB_APP = "forgeron.hub";
 const ADMIN_APP = "forgeron.admin";
 
+/** The Stamp of an app: Forgeron's own have theirs, any other the Marketplace's. */
+const APP_STAMPS: Record<string, StampName> = {
+  [HUB_APP]: "hub",
+  [ADMIN_APP]: "administration",
+  "forgeron.tasks": "tasks",
+  "forgeron.knowledge": "knowledge",
+  "forgeron.people": "people",
+  "forgeron.requests": "requests",
+};
+const appStamp = (app: string): StampName => APP_STAMPS[app] ?? "marketplace";
+
 /** An Organization's avatar: its own icon where it set one, its letters otherwise. */
 function OrgAvatar({ org }: { org: ConsoleOrganization }) {
   return (
@@ -244,7 +257,6 @@ function organizationNav(org: OrganizationView): Nav {
   return [
     {
       items: [
-        { href: "/orgs", label: "All organizations", icon: ArrowLeft01Icon },
         { href: base, label: "Overview", icon: Home01Icon },
         { href: `${base}/usage`, label: "Usage", icon: Analytics01Icon },
         { href: `${base}/apps`, label: "Apps", icon: Package02Icon, count: org.apps.length },
@@ -294,6 +306,85 @@ interface Frame {
   refresh?: boolean;
 }
 
+/**
+ * The switcher of the sidebar: where one is, and on a click the other places to go. The browser's
+ * own popover opens and closes it (Escape, a click outside), with no script.
+ */
+function Switcher({
+  organizations,
+  org,
+}: {
+  organizations: ConsoleOrganization[];
+  org: OrganizationView | undefined;
+}) {
+  return (
+    <div className="fg-ws-launch">
+      <button type="button" className="fg-ws-switch" popoverTarget="fc-switch">
+        {org === undefined ? <Logo variant="symbol" size={18} /> : <OrgAvatar org={org} />}
+        <b>{org === undefined ? "Forgeron Cloud" : org.name}</b>
+        <Icon icon={ArrowDown01Icon} size={12} variant="mono" />
+      </button>
+      <nav id="fc-switch" popover="auto" className="fg-ws-pop fc-switch-pop" aria-label="Go to">
+        <a href="/" {...(org === undefined ? { "aria-current": "true" as const } : {})}>
+          <Logo variant="symbol" size={18} />
+          Your account
+        </a>
+        {organizations.map((o) => (
+          <a
+            key={o.handle}
+            href={`/orgs/${o.handle}`}
+            {...(o.handle === org?.handle ? { "aria-current": "true" as const } : {})}
+          >
+            <OrgAvatar org={o} />
+            {o.name}
+          </a>
+        ))}
+        <a href="/orgs">
+          <Icon icon={ServerStack01Icon} size={12} variant="mono" />
+          All organizations
+        </a>
+        <a href="/orgs/new">
+          <Icon icon={PlusSignIcon} size={12} variant="mono" />
+          New organization
+        </a>
+      </nav>
+    </div>
+  );
+}
+
+/**
+ * The menu key of the title bar on a phone: the kit's shell opens its sidebar as a drawer from
+ * `data-drawer`, which React would set in an app. The pages of the console run no React in the
+ * browser, so these lines do, with the same ways out: Escape, the backdrop, the key again.
+ */
+const DRAWER_SCRIPT = `
+const app = document.querySelector(".fg-ws-app");
+const key = app?.querySelector(".fg-ws-menu");
+const main = app?.querySelector(".fg-main");
+if (app && key && main) {
+  const scrim = document.createElement("button");
+  scrim.type = "button";
+  scrim.className = "fg-ws-scrim";
+  scrim.tabIndex = -1;
+  scrim.setAttribute("aria-label", "Close the menu");
+  app.querySelector(".fg-side")?.after(scrim);
+  const set = (open) => {
+    if (open) app.dataset.drawer = "open"; else delete app.dataset.drawer;
+    key.setAttribute("aria-expanded", String(open));
+    main.inert = open;
+    if (open) app.querySelector(".fg-side a, .fg-side button")?.focus(); else key.focus();
+  };
+  key.addEventListener("click", () => set(true));
+  scrim.addEventListener("click", () => set(false));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && app.dataset.drawer) set(false);
+  });
+  matchMedia("(min-width: 761px)").addEventListener("change", () => {
+    if (app.dataset.drawer) set(false);
+  });
+}
+`;
+
 /** The frame of every console page: the kit's workspace shell, then the page in its column. */
 function shell(frame: Frame): string {
   const { account, org, here } = frame;
@@ -308,20 +399,12 @@ function shell(frame: Frame): string {
       ...(n.href === here ? { current: true } : {}),
     })),
   }));
-  const switcher =
-    org === undefined ? (
-      <a className="fg-ws-switch" href="/">
-        <Logo variant="symbol" size={22} />
-        <b>Forgeron Cloud</b>
-      </a>
-    ) : (
-      <a className="fg-ws-switch" href={`/orgs/${org.handle}`}>
-        <OrgAvatar org={org} />
-        <b>{org.name}</b>
-      </a>
-    );
-  const crumbs = frame.crumbs.map(([label, href], i) =>
-    i === frame.crumbs.length - 1 ? (
+  const switcher = <Switcher organizations={frame.organizations} org={org} />;
+  // The title bar says where one is inside the sidebar's own place: the switcher above already
+  // names the Organization.
+  const path = org !== undefined && frame.crumbs.length > 1 ? frame.crumbs.slice(1) : frame.crumbs;
+  const crumbs = path.map(([label, href], i) =>
+    i === path.length - 1 ? (
       <b key={i}>{label}</b>
     ) : (
       <span key={i}>
@@ -373,6 +456,7 @@ function shell(frame: Frame): string {
             <div className="fg-members-in">{frame.body}</div>
           </div>
         </WorkspaceShell>
+        <script nonce={frame.nonce} dangerouslySetInnerHTML={{ __html: DRAWER_SCRIPT }} />
       </body>
     </html>,
   );
@@ -393,14 +477,16 @@ const PageHeading = ({ title, line }: { title: string; line?: ReactNode }) => (
 
 /** A section with nothing behind it yet: says so, and what it will hold. */
 const Soon = ({
+  stamp,
   title,
   text,
   holds = [],
 }: {
+  stamp?: StampName;
   title: string;
   text: ReactNode;
   holds?: ReactNode[];
-}) => <Empty title={title} text={text} holds={holds} />;
+}) => <Empty title={title} text={text} holds={holds} {...(stamp === undefined ? {} : { stamp })} />;
 
 const Code = ({ children }: { children: ReactNode }) => <code className="fg-mono">{children}</code>;
 
@@ -611,6 +697,7 @@ const ACCOUNT_SECTIONS: Record<
     sub: "What your Organizations use, month by month.",
     draw: () => (
       <Soon
+        stamp="usage"
         title="Nothing counted yet"
         text="No app runs online yet, so there is nothing to count."
         holds={[
@@ -627,6 +714,7 @@ const ACCOUNT_SECTIONS: Record<
     sub: "Billing profiles, the payment method and invoices.",
     draw: () => (
       <Soon
+        stamp="billing"
         title="Nothing is billed"
         text="Forgeron Cloud bills nothing for now: no card is asked."
         holds={[
@@ -643,6 +731,7 @@ const ACCOUNT_SECTIONS: Record<
     sub: "Forgeron Cloud builds and seals each version of your apps.",
     draw: () => (
       <Soon
+        stamp="builds"
         title="No build yet"
         text={BUILDS_NOTE}
         holds={[
@@ -658,6 +747,7 @@ const ACCOUNT_SECTIONS: Record<
     sub: "Who you are to the Organizations that install your apps.",
     draw: () => (
       <Soon
+        stamp="trust"
         title="Nothing sealed yet"
         text="Every version is sealed when it is built: the first seal shows here."
         holds={[
@@ -682,6 +772,7 @@ const ACCOUNT_SECTIONS: Record<
           ]}
         />
         <Soon
+          stamp="requests"
           title="No request yet"
           text="Asking for a system permission comes with Submissions."
         />
@@ -747,6 +838,7 @@ const ACCOUNT_SECTIONS: Record<
           ]}
         />
         <Soon
+          stamp="people"
           title="Only you for now"
           text="Inviting other developers comes with the Developer Program."
         />
@@ -759,6 +851,7 @@ const ACCOUNT_SECTIONS: Record<
     sub: "Prove the company behind your apps.",
     draw: () => (
       <Soon
+        stamp="trust"
         title="Not verified"
         text="Verification is not open yet."
         holds={["The company, by its registration number", "Its domain, by a DNS record"]}
@@ -1112,41 +1205,28 @@ export function organizationPage(
   );
   const appsTable =
     apps.length === 0 && hub === undefined && admin === undefined ? (
-      <Empty title="No app yet" text={BUILDS_NOTE} />
+      <Empty stamp="marketplace" title="No app yet" text={BUILDS_NOTE} />
     ) : (
       <>
-        <Grid
-          head={["App", "Address", "Version"]}
-          rows={[
-            ...(hub === undefined
-              ? []
-              : [
-                  [
-                    <span key="n">
-                      <b>Hub</b> <Tag>System</Tag>
-                    </span>,
-                    <Address key="a" url={hub.url} />,
-                    <State key="s" app={hub} />,
-                  ],
-                ]),
-            ...(admin === undefined
-              ? []
-              : [
-                  [
-                    <span key="n">
-                      <b>Administration</b> <Tag>System</Tag>
-                    </span>,
-                    <Address key="a" url={admin.url} />,
-                    <State key="s" app={admin} />,
-                  ],
-                ]),
-            ...apps.map((a) => [
-              <b key="n">{a.app}</b>,
-              <Address key="a" url={a.url} />,
-              <State key="s" app={a} />,
-            ]),
-          ]}
-        />
+        <ul className="fc-list">
+          {[
+            ...(hub === undefined ? [] : [{ app: hub, name: "Hub", system: true }]),
+            ...(admin === undefined ? [] : [{ app: admin, name: "Administration", system: true }]),
+            ...apps.map((a) => ({ app: a, name: a.app, system: false })),
+          ].map(({ app, name, system }) => (
+            <li key={app.app}>
+              <Stamp name={appStamp(app.app)} size={28} />
+              <span className="fc-list-main">
+                <span className="fc-inline">
+                  <b>{name}</b>
+                  {system ? <Tag>System</Tag> : null}
+                </span>
+                <Address url={app.url} />
+              </span>
+              <State app={app} />
+            </li>
+          ))}
+        </ul>
         <p className="fg-muted">{BUILDS_NOTE}</p>
       </>
     );
@@ -1161,17 +1241,17 @@ export function organizationPage(
   const left = checklist.filter((c) => !c.done);
   const setupCard =
     org.setupHidden === true || left.length === 0 ? null : (
-      <div className="fg-slab fc-finish">
-        <div className="fc-split">
+      <section>
+        <div className="fc-sec-head">
           <div className="fg-b-col">
-            <h2 className="fg-b-h3">Finish setting up {org.name}</h2>
+            <h3 className="fg-b-h3">Finish setting up {org.name}</h3>
             <p className="fg-muted">
               {checklist.length - left.length} of {checklist.length} done. Each step takes a minute.
             </p>
           </div>
           <Post action={`${base}/setup/hide`} label="Hide" />
         </div>
-        <ul className="fc-finish-list">
+        <ul className="fc-list">
           {checklist.map((c) => (
             <li key={c.label} {...(c.done ? { className: "fc-finish-done" } : {})}>
               <Icon icon={c.done ? CheckmarkCircle02Icon : CircleIcon} size={12} variant="mono" />
@@ -1182,7 +1262,7 @@ export function organizationPage(
             </li>
           ))}
         </ul>
-      </div>
+      </section>
     );
 
   const tab = HOSTING_SECTIONS[section];
@@ -1261,6 +1341,7 @@ export function organizationPage(
     ),
     "/logs": () => (
       <Soon
+        stamp="logs"
         title="No log yet"
         text="Logs start with the first app that runs online."
         holds={[
@@ -1272,6 +1353,7 @@ export function organizationPage(
     "/audit": () => (
       <>
         <Soon
+          stamp="audit"
           title="In Administration for now"
           text="The Organization's server keeps a chained audit log: who did what, in which app. Administration shows it."
         />
@@ -1284,6 +1366,7 @@ export function organizationPage(
     ),
     "/support": () => (
       <Soon
+        stamp="support-agent"
         title="Closed"
         text="Forgeron support cannot see this Organization."
         holds={[
@@ -1442,7 +1525,7 @@ export function organizationPage(
           </Button>
         </form>
         {org.members.length === 0 ? (
-          <Empty title="No member yet" text="Join it yourself, or invite someone." />
+          <Empty stamp="people" title="No member yet" text="Join it yourself, or invite someone." />
         ) : (
           <Grid
             head={["Member", "Role", "State", "Forgeron account", ""]}
@@ -1637,6 +1720,7 @@ export function unknownOrganizationPage(
       crumbs: [["Not found"]],
       body: (
         <Empty
+          stamp="page-not-found"
           title="No such organization"
           text="It is not one of yours."
           action={<LinkKey href="/">Back to the overview</LinkKey>}
@@ -1804,6 +1888,7 @@ export function buildsPage(
       />
       {builds.length === 0 ? (
         <Empty
+          stamp="builds"
           title="No build yet"
           text={
             <>
@@ -1858,6 +1943,7 @@ export function buildPage(
       nonce,
       "Build",
       <Empty
+        stamp="page-not-found"
         title="No such build"
         text="This Organization has no build with this number."
         action={<LinkKey href={base}>All builds</LinkKey>}

@@ -821,6 +821,363 @@
           }
         }
       ]
+    },
+    {
+      "id": "HA-DB-15",
+      "title": "A read sees the writes given as pending, which are then undone",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT count(*) FROM tasks",
+              "params": [],
+              "pending": [
+                {
+                  "sql": "INSERT INTO tasks (title) VALUES (?)",
+                  "params": ["a"]
+                },
+                {
+                  "sql": "INSERT INTO tasks (title) VALUES (?)",
+                  "params": ["b"]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [[2]]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT count(*) FROM tasks",
+              "params": []
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [[0]]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-DB-16",
+      "title": "A read with pending writes leaves the revision as it was",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT count(*) FROM tasks",
+              "params": [],
+              "track": true
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [[0]]
+            }
+          },
+          "save": {
+            "revision": "/result/read/revision",
+            "digest": "/result/read/digest"
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT count(*) FROM tasks",
+              "params": [],
+              "pending": [
+                {
+                  "sql": "INSERT INTO tasks (title) VALUES (?)",
+                  "params": ["a"]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [[1]]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO tasks (title) VALUES (?)",
+                  "params": ["a"]
+                }
+              ],
+              "reads": {
+                "revision": "$revision",
+                "queries": []
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-DB-17",
+      "title": "A read made after pending writes is checked at its place in the batch",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT count(*) FROM tasks",
+              "params": [],
+              "track": true,
+              "pending": [
+                {
+                  "sql": "INSERT INTO tasks (title) VALUES (?)",
+                  "params": ["a"]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [[1]]
+            }
+          },
+          "save": {
+            "revision": "/result/read/revision",
+            "digest": "/result/read/digest"
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "UPDATE tasks SET title = 'x'",
+              "params": []
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO tasks (title) VALUES (?)",
+              "params": ["other"]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO tasks (title) VALUES (?)",
+                  "params": ["a"]
+                },
+                {
+                  "sql": "INSERT INTO tasks (title) VALUES (?)",
+                  "params": ["b"]
+                }
+              ],
+              "reads": {
+                "revision": "$revision",
+                "queries": [
+                  {
+                    "sql": "SELECT count(*) FROM tasks",
+                    "params": [],
+                    "digest": "$digest",
+                    "after": 1
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed",
+              "code": "SF4012"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "DELETE FROM tasks",
+              "params": []
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO tasks (title) VALUES (?)",
+                  "params": ["a"]
+                },
+                {
+                  "sql": "INSERT INTO tasks (title) VALUES (?)",
+                  "params": ["b"]
+                }
+              ],
+              "reads": {
+                "revision": "$revision",
+                "queries": [
+                  {
+                    "sql": "SELECT count(*) FROM tasks",
+                    "params": [],
+                    "digest": "$digest",
+                    "after": 1
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-DB-18",
+      "title": "A pending write the database refuses refuses the read",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT count(*) FROM tasks",
+              "params": [],
+              "pending": [
+                {
+                  "sql": "INSERT INTO tasks (id, title) VALUES (1, 'a')",
+                  "params": []
+                },
+                {
+                  "sql": "INSERT INTO tasks (id, title) VALUES (1, 'b')",
+                  "params": []
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "constraint_failed"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT count(*) FROM tasks",
+              "params": [],
+              "pending": [
+                {
+                  "sql": "DROP TABLE tasks",
+                  "params": []
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "forbidden_statement",
+              "code": "SF4009"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO tasks (title) VALUES (?)",
+              "params": ["a"],
+              "pending": [
+                {
+                  "sql": "INSERT INTO tasks (title) VALUES (?)",
+                  "params": ["b"]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "forbidden_statement",
+              "code": "SF4009"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT count(*) FROM tasks",
+              "params": []
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [[0]]
+            }
+          }
+        }
+      ]
     }
   ]
 }

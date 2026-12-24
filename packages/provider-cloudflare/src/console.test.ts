@@ -310,8 +310,13 @@ describe("the console, without the CLI", () => {
       .map((m) => m[1] ?? m[2] ?? "")
       .filter((href) => href.startsWith("/"));
     expect(entries).toContain("/billing");
-    // The page is the kit's workspace shell.
+    // The page is the kit's workspace shell; its switcher is the browser's popover, and the
+    // menu key of a phone is wired by the one script the page's policy lets in.
     expect(home).toContain("fg-ws-app");
+    expect(home).toContain('popoverTarget="fc-switch"');
+    const shown = await at(`${CONSOLE}/`, { cookie });
+    const nonce = /'nonce-([^']+)'/.exec(shown.headers.get("content-security-policy") ?? "")?.[1];
+    expect(await shown.text()).toContain(`<script nonce="${nonce}">`);
     expect(entries).toContain("/developer/submissions");
     for (const href of [
       ...entries,

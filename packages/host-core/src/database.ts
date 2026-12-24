@@ -12,11 +12,16 @@ import { WorkStore, type Work } from "./work.ts";
 
 export type QueryResult = OpResult<"database.query">;
 export type Statement = { sql: string; params: SqlValue[] };
-export type TrackedStatement = Statement & { track?: boolean | undefined };
+export type TrackedStatement = Statement & {
+  track?: boolean | undefined;
+  /** Writes applied for this read only, then undone (`database.query`, `pending`). */
+  pending?: Statement[] | undefined;
+};
+type TrackedRead = Statement & { digest: string; after?: number | undefined };
 export type Batch = {
   statements: Statement[];
   /** The reads the statements were decided on (`database.batch`, `reads`). */
-  reads?: { revision: string; queries: (Statement & { digest: string })[] } | undefined;
+  reads?: { revision: string; queries: TrackedRead[] } | undefined;
   /** The runs that start, move on or end with the statements. */
   work?: Work | undefined;
 };
@@ -26,26 +31,39 @@ const forbidden =
   /^\s*(create|alter|drop|attach|detach|pragma|vacuum|reindex|begin|commit|rollback|savepoint|release)\b/i;
 
 /** The host's own tables beside the app's: its migrations, its runs. */
-const hidden = /\b_sf_/i;
+const hidden = /\b_sf_(run|step|host)\b/i;
 
 /** Only an insert has a row id of its own; SQLite would repeat the previous one otherwise. */
 const inserts = /^\s*(insert|replace)\b/i;
 
 /**
- * One database resource. `readOnly`: the data domain is granted for reading only. `epoch` names
- * the time the database has been open: SQLite counts the changes of one connection only, so a
- * count means nothing after a restart, and a revision of another epoch never matches.
+ * What the revisions of a database are made of, kept as long as its connection. `epoch` names the
+ * time it has been open: SQLite counts the changes of one connection only, so a count means
+ * nothing after a restart, and a revision of another epoch never matches. `undone` is how many of
+ * the changes SQLite counted were writes of a read (`pending`), undone at once: SQLite does not
+ * take them off its count.
  */
+export interface Revisions {
+  readonly epoch: string;
+  undone: number;
+}
+
+export const newRevisions = (): Revisions => ({ epoch: crypto.randomUUID(), undone: 0 });
+
+/** Thrown to leave a transaction with nothing written. */
+const UNDO = Symbol("undo");
+
+/** One database resource. `readOnly`: the data domain is granted for reading only. */
 export class AppDatabase {
   readonly #driver: SqlDriver;
   readonly #readOnly: boolean;
-  readonly #epoch: string;
+  readonly #revisions: Revisions;
   #runs: WorkStore | undefined;
 
-  constructor(driver: SqlDriver, readOnly = false, epoch: string = crypto.randomUUID()) {
+  constructor(driver: SqlDriver, readOnly = false, revisions: Revisions = newRevisions()) {
     this.#driver = driver;
     this.#readOnly = readOnly;
-    this.#epoch = epoch;
+    this.#revisions = revisions;
   }
 
   /** Applies a bundle's migrations, in order, in one transaction. */
@@ -55,7 +73,8 @@ export class AppDatabase {
     });
   }
 
-  query({ track, ...statement }: TrackedStatement): QueryResult {
+  query({ track, pending = [], ...statement }: TrackedStatement): QueryResult {
+    if (pending.length > 0) return this.#afterPending(statement, pending, track === true);
     return this.#guarded(() => {
       const result = this.#run(statement, 0);
       return track === true
@@ -64,12 +83,43 @@ export class AppDatabase {
     });
   }
 
+  /** The rows of a read once `pending` is written, which is then undone. */
+  #afterPending(statement: Statement, pending: Statement[], track: boolean): QueryResult {
+    const revision = this.#revision();
+    const before = this.#changes();
+    const seen: QueryResult[] = [];
+    try {
+      this.#guarded(() => {
+        for (const [index, write] of pending.entries()) this.#run(write, index);
+        const written = this.#changes();
+        seen.push(this.#run(statement, pending.length));
+        if (this.#changes() > written) {
+          throw new Failure(
+            hostError("forbidden_statement", "A query with pending writes only reads."),
+          );
+        }
+        throw UNDO;
+      });
+    } catch (error) {
+      if (error !== UNDO) throw error;
+    } finally {
+      this.#revisions.undone += this.#changes() - before;
+    }
+    const result = seen[0]!;
+    return track ? { ...result, read: { revision, digest: digestOf(result) } } : result;
+  }
+
   batch({ statements, reads, work }: Batch, now: number): { results: QueryResult[] } {
     // Before the transaction: it may create its tables.
     const runs = work === undefined ? undefined : this.#work();
     return this.#guarded(() => {
-      if (reads !== undefined) this.#check(reads);
-      const results = statements.map((statement, index) => this.#run(statement, index));
+      const again = reads === undefined ? [] : this.#toCheck(reads);
+      const results: QueryResult[] = [];
+      for (let index = 0; index <= statements.length; index += 1) {
+        for (const read of again) if ((read.after ?? 0) === index) this.#check(read, index);
+        const statement = statements[index];
+        if (statement !== undefined) results.push(this.#run(statement, index));
+      }
       if (work !== undefined) runs?.apply(work, now);
       return { results };
     });
@@ -89,22 +139,19 @@ export class AppDatabase {
   }
 
   #revision(): string {
-    return `${this.#epoch}:${this.#changes()}`;
+    return `${this.#revisions.epoch}:${this.#changes() - this.#revisions.undone}`;
+  }
+
+  /** The reads to make again: none when nothing was written since; refused when none is named. */
+  #toCheck(reads: NonNullable<Batch["reads"]>): TrackedRead[] {
+    if (reads.revision === this.#revision()) return [];
+    if (reads.queries.length === 0) throw changed();
+    return reads.queries;
   }
 
   /** Refuses a batch decided on rows that are no longer the ones there. */
-  #check(reads: NonNullable<Batch["reads"]>): void {
-    if (reads.revision === this.#revision()) return;
-    const holds =
-      reads.queries.length > 0 &&
-      reads.queries.every(
-        ({ digest, ...query }, index) => digestOf(this.#run(query, index)) === digest,
-      );
-    if (!holds) {
-      throw new Failure(
-        hostError("precondition_failed", "The data this batch was decided on changed meanwhile."),
-      );
-    }
+  #check({ sql, params, digest }: TrackedRead, index: number): void {
+    if (digestOf(this.#run({ sql, params }, index)) !== digest) throw changed();
   }
 
   /**
@@ -192,6 +239,12 @@ export class AppDatabase {
       throw new Failure(hostError("sql_error", `Statement ${index}: ${error.message}`));
     }
   }
+}
+
+function changed(): Failure {
+  return new Failure(
+    hostError("precondition_failed", "The data this batch was decided on changed meanwhile."),
+  );
 }
 
 /** The rows of a read as one mark: compared only with a mark made here. */

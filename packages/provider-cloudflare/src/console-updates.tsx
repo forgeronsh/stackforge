@@ -49,7 +49,11 @@ export function UpdatesPage({
       )}
       <Heading title="Apps" line="The version of each app that runs now, and what it waits for." />
       {apps.length === 0 ? (
-        <Empty title="No app yet" text="Updates of an app show here once it is installed." />
+        <Empty
+          stamp="marketplace"
+          title="No app yet"
+          text="Updates of an app show here once it is installed."
+        />
       ) : (
         <Grid
           head={["App", "Version", "State"]}
@@ -70,6 +74,7 @@ export function UpdatesPage({
       )}
       <Heading title="Runtime" />
       <Empty
+        stamp="success"
         title="Nothing to do"
         text="Forgeron Cloud keeps the Organization's runtime current, and does not ask you to update it."
       />

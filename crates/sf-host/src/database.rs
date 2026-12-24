@@ -22,8 +22,8 @@ use crate::work::{self, Work};
 /// The table where the host notes the migrations it applied. The app cannot read or write it.
 const MIGRATIONS_TABLE: &str = "_stackforge_migrations";
 
-/// How the names of the host's other tables start (the runs). The app cannot reach them either.
-const HOST_TABLES: &str = "_sf_";
+/// The host's other tables (the runs). The app cannot reach them either.
+const HOST_TABLES: [&str; 2] = ["_sf_run", "_sf_step"];
 
 /// The largest integer JSON carries exactly: beyond it a value is tagged `$bigint`.
 const SAFE_INTEGER: i64 = 9_007_199_254_740_991;
@@ -66,6 +66,9 @@ pub struct Database {
     epoch: String,
     /// The tables of the runs are there.
     has_runs: bool,
+    /// How many of the changes `SQLite` counted were writes of a read (`pending`), undone at
+    /// once: `SQLite` does not take them off its count.
+    undone: i64,
 }
 
 impl Database {
@@ -147,95 +150,151 @@ impl Database {
                 internal,
                 epoch,
                 has_runs: false,
+                undone: 0,
             },
             applied,
         ))
     }
 
     pub fn query(&mut self, args: &Value, clock: &Clock, started: Started) -> OpResult {
+        let pending = args.get("pending").and_then(Value::as_array);
+        if let Some(pending) = pending.filter(|writes| !writes.is_empty()) {
+            return self.query_after(args, pending, clock, started);
+        }
         let mut result = self.run(args, 0, clock, started)?;
         if args.get("track").and_then(Value::as_bool) == Some(true) {
-            let read = json!({ "revision": self.revision()?, "digest": digest_of(&result) });
-            if let Some(object) = result.as_object_mut() {
-                object.insert("read".to_owned(), read);
-            }
+            mark(&mut result, &self.revision()?);
+        }
+        Ok(result)
+    }
+
+    /// The rows of a read once `pending` is written, which is then undone.
+    fn query_after(
+        &mut self,
+        args: &Value,
+        pending: &[Value],
+        clock: &Clock,
+        started: Started,
+    ) -> OpResult {
+        let revision = self.revision()?;
+        let before = self.changes()?;
+        self.internal_sql("BEGIN")?;
+        let result = self.read_after(args, pending, clock, started);
+        self.internal_sql("ROLLBACK")?;
+        self.undone += self.changes()? - before;
+        let mut result = result?;
+        if args.get("track").and_then(Value::as_bool) == Some(true) {
+            mark(&mut result, &revision);
+        }
+        Ok(result)
+    }
+
+    fn read_after(
+        &self,
+        args: &Value,
+        pending: &[Value],
+        clock: &Clock,
+        started: Started,
+    ) -> OpResult {
+        for (index, write) in pending.iter().enumerate() {
+            self.run(write, index, clock, started)?;
+        }
+        let written = self.changes()?;
+        let result = self.run(args, pending.len(), clock, started)?;
+        if self.changes()? > written {
+            return Err(HostError::new(
+                ErrorKind::ForbiddenStatement,
+                "A query with pending writes only reads.",
+            ));
         }
         Ok(result)
     }
 
     /// The state of the database: the same revision means nothing was written in between.
     fn revision(&self) -> Result<String, HostError> {
-        let changes: i64 = self
-            .conn
-            .query_row("SELECT total_changes()", [], |row| row.get(0))
-            .map_err(|e| sql_failure(&e, 0))?;
-        Ok(format!("{}:{changes}", self.epoch))
+        Ok(format!("{}:{}", self.epoch, self.changes()? - self.undone))
     }
 
-    /// Refuses a batch decided on rows that are no longer the ones there: when the database moved
-    /// past the revision, every query must still give the rows of its digest.
-    fn check_reads(&self, reads: &Value, clock: &Clock, started: Started) -> Result<(), HostError> {
+    /// The changes `SQLite` counted since the database is open, undone ones included.
+    fn changes(&self) -> Result<i64, HostError> {
+        self.conn
+            .query_row("SELECT total_changes()", [], |row| row.get(0))
+            .map_err(|e| sql_failure(&e, 0))
+    }
+
+    /// The reads of a batch to make again: none when nothing was written since its revision;
+    /// refused when it names none.
+    fn to_check<'a>(&self, args: &'a Value) -> Result<&'a [Value], HostError> {
+        let Some(reads) = args.get("reads") else {
+            return Ok(&[]);
+        };
         if reads.get("revision").and_then(Value::as_str) == Some(self.revision()?.as_str()) {
-            return Ok(());
+            return Ok(&[]);
         }
-        let queries = reads
-            .get("queries")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        let mut holds = !queries.is_empty();
-        for (index, query) in queries.iter().enumerate() {
-            if !holds {
-                break;
-            }
-            let now = digest_of(&self.run(query, index, clock, started)?);
-            holds = query.get("digest").and_then(Value::as_str) == Some(now.as_str());
-        }
-        if holds {
-            Ok(())
-        } else {
-            Err(HostError::new(
-                ErrorKind::PreconditionFailed,
-                "The data this batch was decided on changed meanwhile.",
-            ))
+        match reads.get("queries").and_then(Value::as_array) {
+            Some(queries) if !queries.is_empty() => Ok(queries),
+            _ => Err(changed()),
         }
     }
 
     pub fn batch(&mut self, args: &Value, clock: &Clock, started: Started) -> OpResult {
-        let statements = args
-            .get("statements")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
         let work = args.get("work");
         if work.is_some() {
             self.keep_runs()?;
         }
+        self.transaction(|| {
+            let results = self.write(args, clock, started)?;
+            if let Some(work) = work {
+                self.internally(|| Work(&self.conn).apply(work, now_of(clock)))?;
+            }
+            Ok(json!({ "results": results }))
+        })
+    }
+
+    /// Keeps all that `act` writes, or nothing.
+    fn transaction<T>(&self, act: impl FnOnce() -> Result<T, HostError>) -> Result<T, HostError> {
         self.internal_sql("BEGIN IMMEDIATE")?;
-        if let Some(reads) = args.get("reads")
-            && let Err(error) = self.check_reads(reads, clock, started)
-        {
+        // A constraint checked only at the commit leaves the transaction open.
+        let done = act().and_then(|done| self.internal_sql("COMMIT").map(|()| done));
+        if done.is_err() {
             self.internal_sql("ROLLBACK")?;
-            return Err(error);
         }
+        done
+    }
+
+    /// The statements of a batch, inside its transaction. A read it was decided on runs again
+    /// after the statements that were pending at the time (`after`), and must give the same rows.
+    fn write(
+        &self,
+        args: &Value,
+        clock: &Clock,
+        started: Started,
+    ) -> Result<Vec<Value>, HostError> {
+        let statements = args.get("statements").and_then(Value::as_array);
+        let statements = statements.map(Vec::as_slice).unwrap_or_default();
+        let reads = self.to_check(args)?;
         let mut results = Vec::with_capacity(statements.len());
-        for (index, statement) in statements.iter().enumerate() {
-            match self.run(statement, index, clock, started) {
-                Ok(result) => results.push(result),
-                Err(error) => {
-                    self.internal_sql("ROLLBACK")?;
-                    return Err(error);
+        for index in 0..=statements.len() {
+            let place = index as u64;
+            for read in reads {
+                if read
+                    .get("after")
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default()
+                    != place
+                {
+                    continue;
+                }
+                let now = digest_of(&self.run(read, index, clock, started)?);
+                if read.get("digest").and_then(Value::as_str) != Some(now.as_str()) {
+                    return Err(changed());
                 }
             }
+            if let Some(statement) = statements.get(index) {
+                results.push(self.run(statement, index, clock, started)?);
+            }
         }
-        if let Some(work) = work
-            && let Err(error) = self.internally(|| Work(&self.conn).apply(work, now_of(clock)))
-        {
-            self.internal_sql("ROLLBACK")?;
-            return Err(error);
-        }
-        self.internal_sql("COMMIT")?;
-        Ok(json!({ "results": results }))
+        Ok(results)
     }
 
     /// Reads or moves the runs of the app, in a transaction of its own; `now` in milliseconds.
@@ -245,10 +304,7 @@ impl Database {
         act: impl FnOnce(&Work<'_>, i64) -> Result<T, HostError>,
     ) -> Result<T, HostError> {
         self.keep_runs()?;
-        self.internal_sql("BEGIN IMMEDIATE")?;
-        let done = self.internally(|| act(&Work(&self.conn), now_of(clock)));
-        self.internal_sql(if done.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
-        done
+        self.transaction(|| self.internally(|| act(&Work(&self.conn), now_of(clock))))
     }
 
     /// Creates the tables of the runs the first time they are needed.
@@ -270,7 +326,10 @@ impl Database {
 
     fn internal_sql(&self, sql: &str) -> Result<(), HostError> {
         self.internally(|| self.conn.execute_batch(sql))
-            .map_err(|e| HostError::new(ErrorKind::Internal, format!("{sql} failed: {e}")))
+            .map_err(|e| match sql_failure(&e, 0) {
+                failure if failure.kind == ErrorKind::ConstraintFailed => failure,
+                _ => HostError::new(ErrorKind::Internal, format!("{sql} failed: {e}")),
+            })
     }
 
     fn run(&self, statement: &Value, index: usize, clock: &Clock, started: Started) -> OpResult {
@@ -337,6 +396,21 @@ fn now_of(clock: &Clock) -> i64 {
     work::millis(&clock.now()).unwrap_or_default()
 }
 
+/// Adds the mark of a tracked read to its result.
+fn mark(result: &mut Value, revision: &str) {
+    let read = json!({ "revision": revision, "digest": digest_of(result) });
+    if let Some(object) = result.as_object_mut() {
+        object.insert("read".to_owned(), read);
+    }
+}
+
+fn changed() -> HostError {
+    HostError::new(
+        ErrorKind::PreconditionFailed,
+        "The data this batch was decided on changed meanwhile.",
+    )
+}
+
 /// The rows of a read as one mark: compared only with a mark made here.
 fn digest_of(result: &Value) -> String {
     let rows = json!([result.get("columns"), result.get("rows")]).to_string();
@@ -350,9 +424,9 @@ fn authorize(ctx: &AuthContext<'_>, internal: &AtomicBool) -> Authorization {
     }
     let touches_host_table = |table: &str| {
         table.eq_ignore_ascii_case(MIGRATIONS_TABLE)
-            || table
-                .get(..HOST_TABLES.len())
-                .is_some_and(|start| start.eq_ignore_ascii_case(HOST_TABLES))
+            || HOST_TABLES
+                .iter()
+                .any(|name| table.eq_ignore_ascii_case(name))
     };
     match ctx.action {
         AuthAction::Read { table_name, .. }
@@ -651,6 +725,46 @@ mod tests {
             .runs(&at(61), |w, now| w.lease(now, Some("evt_1")))
             .unwrap();
         assert_eq!(back[0].tries, 1);
+    }
+
+    /// What relations, the trash and the history need of the engine, under the authorizer.
+    #[test]
+    fn keys_partial_indexes_and_host_triggers_work_for_the_app() {
+        let migrations = vec![Migration {
+            name: "0001".into(),
+            sql: "CREATE TABLE parent (id TEXT PRIMARY KEY, email TEXT, deletedAt TEXT);
+                  CREATE UNIQUE INDEX live ON parent (email) WHERE deletedAt IS NULL;
+                  CREATE TABLE child (id TEXT PRIMARY KEY, parentId TEXT REFERENCES parent (id) ON DELETE CASCADE);
+                  CREATE TABLE late (id TEXT, parentId TEXT REFERENCES parent (id) DEFERRABLE INITIALLY DEFERRED);
+                  CREATE TABLE _sf_history (row TEXT, changes TEXT);
+                  CREATE TRIGGER _sf_child AFTER DELETE ON child BEGIN
+                    INSERT INTO _sf_history VALUES (OLD.id, (SELECT json_group_object(value ->> 0, value -> 1) FROM json_each(json_array(json_array('parentId', OLD.parentId)))));
+                  END"
+                .into(),
+        }];
+        let mut db = Database::open(None, "main", &migrations, false).unwrap().0;
+        let run = |db: &mut Database, sql: &str| query(db, sql).map(|r| r["rows"].clone());
+        let kind = |r: Result<Value, HostError>| r.unwrap_err().kind;
+        run(&mut db, "INSERT INTO parent VALUES ('p1', 'a', NULL)").unwrap();
+        run(&mut db, "INSERT INTO child VALUES ('c1', 'p1')").unwrap();
+        let orphan = run(&mut db, "INSERT INTO child VALUES ('c2', 'nobody')");
+        assert_eq!(kind(orphan), ErrorKind::ConstraintFailed);
+        let twice = run(&mut db, "INSERT INTO parent VALUES ('p2', 'a', NULL)");
+        assert_eq!(kind(twice), ErrorKind::ConstraintFailed);
+        run(&mut db, "UPDATE parent SET deletedAt = 'x' WHERE id = 'p1'").unwrap();
+        run(&mut db, "INSERT INTO parent VALUES ('p2', 'a', NULL)").unwrap();
+        run(&mut db, "DELETE FROM parent WHERE id = 'p1'").unwrap();
+        assert_eq!(
+            run(&mut db, "SELECT row, changes FROM _sf_history").unwrap(),
+            json!([["c1", "{\"parentId\":\"p1\"}"]])
+        );
+        // A key checked at the end refuses the batch and leaves no transaction open.
+        let late = json!({ "statements": [{ "sql": "INSERT INTO late VALUES ('l', 'nobody')" }] });
+        let clock = Clock::Fixed("2026-12-17T09:00:00Z".into());
+        for _ in 0..2 {
+            let error = db.batch(&late, &clock, clock.started()).unwrap_err();
+            assert_eq!(error.kind, ErrorKind::ConstraintFailed);
+        }
     }
 
     #[test]
