@@ -3,6 +3,8 @@ import type { z } from "zod";
 
 import type {
   AggregateOptions,
+  CustomValue,
+  CustomValues,
   InTrash,
   ListOptions,
   RowPageOptions,
@@ -12,7 +14,7 @@ import { addedColumns, type TableDefinition } from "../data.ts";
 import { StackforgeError } from "../errors.ts";
 import { decode, decodeRow, encode } from "./codec.ts";
 import { select, type Writes } from "./database.ts";
-import { Columns, quote, type Sql, type Tables } from "./columns.ts";
+import { Columns, invalid, quote, type Sql, type Tables } from "./columns.ts";
 import {
   afterSql,
   condition,
@@ -23,6 +25,7 @@ import {
   type SortKey,
 } from "./filter.ts";
 import { sqlParam } from "./host.ts";
+import { customsOf, fieldsOf } from "./fields.ts";
 import { entries, revert } from "./history.ts";
 import { bury, deletion, empty, unbury } from "./trash.ts";
 import { loads, type Loads } from "./load.ts";
@@ -45,7 +48,14 @@ export function tableRepo(
   writes: Writes,
   stamp: () => { now: string; by: string },
 ): TableRepo<any> {
-  const columns = new Columns(definition, tables);
+  const customs = customsOf(writes);
+  const columns = new Columns(definition, tables, definition.name, 0, customs);
+  const { customFields } = definition;
+  const anyCustom = [...tables.values()].some((table) => table.customFields);
+  /** A filter or a sort on custom fields needs their definitions, read before. */
+  const ready = async (options: unknown) => {
+    if (anyCustom && mentions(options)) await customs.load();
+  };
   const { shape } = columns;
   const { name } = definition;
   const t = quote(name);
@@ -125,6 +135,7 @@ export function tableRepo(
   /** The columns and values of the fields a patch names, each checked with its own schema. */
   const changes = (set: Record<string, unknown>) => {
     const names = Object.keys(set).filter((f) => set[f] !== undefined);
+    const isCustom = (field: string) => customFields && field === "custom";
     for (const field of names) {
       columns.sql(field);
       if (!own.includes(field)) {
@@ -138,6 +149,7 @@ export function tableRepo(
       }
     }
     const params = names.map((f) => {
+      if (isCustom(f)) return JSON.stringify(set[f]);
       const parsed = shape[f]!.safeParse(set[f]);
       if (!parsed.success) {
         throw new StackforgeError("INVALID_INPUT", `\`${f}\` of \`${name}\` is not valid.`, {
@@ -150,13 +162,35 @@ export function tableRepo(
       return sqlParam(encode(parsed.data, shape[f]));
     });
     return {
-      sql: [...names, "updatedAt"].map((c) => `${quote(c)} = ?`).join(", "),
+      sql: [...names, "updatedAt"]
+        .map((c) => (isCustom(c) ? `"custom" = json_patch("custom", ?)` : `${quote(c)} = ?`))
+        .join(", "),
       params: [...params, stamp().now] as SqlValue[],
     };
+  };
+  /**
+   * A row to write whole, its custom fields checked; `kept`: it does not name them, so those the
+   * row has stay as they are.
+   */
+  const whole = async (input: unknown, replaces: boolean) => {
+    const given = (input as { custom?: Record<string, CustomValue | null> }).custom;
+    if (!customFields) return { v: values(input), kept: false };
+    if (typeof (given ?? {}) !== "object" || Array.isArray(given))
+      throw invalid('`custom` is an object: `{ cf_k3v9x2ab: "North" }`.');
+    const id = (input as Row).id;
+    const there = replaces
+      ? await select(writes, `SELECT "custom" FROM ${t} WHERE "id" = ?`, [id])
+      : [];
+    const before = JSON.parse(String(there[0]?.["custom"] ?? "{}")) as CustomValues;
+    if (given === undefined)
+      return { v: values({ ...(input as Row), custom: before }), kept: true };
+    await customs.check(name, [given], before);
+    return { v: values({ ...(input as Row), custom: filled(given) }), kept: false };
   };
   const insertion = `INSERT INTO ${t} (${everyColumn.map(quote).join(", ")}) VALUES (${everyColumn.map(() => "?").join(", ")})`;
 
   const page = async (options: RowPageOptions<Row> = {}) => {
+    await ready(options);
     const keys: SortKey[] = sortKeys(columns, options.orderBy);
     // Always a last key that no two rows share, so that no row is seen twice or missed.
     if (!keys.some((k) => k.name === "id"))
@@ -195,6 +229,7 @@ export function tableRepo(
   };
 
   return {
+    fields: fieldsOf(definition, tables, writes, stamp),
     async get(id, options) {
       const found = await this.find(id, options);
       if (found === null) {
@@ -203,6 +238,7 @@ export function tableRepo(
       return found;
     },
     async find(id, options) {
+      await ready(options);
       const related = loads(columns, options?.with);
       const w = where(undefined, options?.trash, [withId(id)]);
       const rows = await select(writes, `SELECT ${t}.*${related.sql} FROM ${t}${w.sql} LIMIT 1`, [
@@ -212,6 +248,7 @@ export function tableRepo(
       return rows[0] === undefined ? null : withRelated(rows[0], related, options?.trash);
     },
     async list(options: ListOptions<Row> = {}) {
+      await ready(options);
       const w = where(options.where, options.trash);
       const related = loads(columns, options.with);
       const order = orderSql(sortKeys(columns, options.orderBy));
@@ -290,11 +327,13 @@ export function tableRepo(
       });
     },
     async count(filter, options) {
+      await ready(filter);
       const w = where(filter, options?.trash);
       const rows = await select(writes, `SELECT COUNT(*) AS "n" FROM ${t}${w.sql}`, w.params);
       return Number(rows[0]?.n ?? 0);
     },
     async aggregate(options: AggregateOptions<Row>) {
+      await ready(options);
       const { by = [], count: counted, where: filter, trash, ...functions } = options;
       const w = where(filter, trash);
       const wanted: { path: [string, string?]; sql: string }[] = by.map((field) => ({
@@ -352,12 +391,20 @@ export function tableRepo(
       }) as never;
     },
     async insert(input) {
-      const v = values(input);
+      const { v } = await whole(input, false);
       writes.add({ sql: insertion, params: v.all });
       return v.parsed as never;
     },
     async insertMany(inputs) {
-      const all = inputs.map(values);
+      const given = inputs as { custom?: Record<string, CustomValue | null> }[];
+      if (customFields)
+        await customs.check(
+          name,
+          given.map((input) => input.custom ?? {}),
+        );
+      const all = inputs.map((input, i) =>
+        values(customFields ? { ...input, custom: filled(given[i]!.custom ?? {}) } : input),
+      );
       // One JSON parameter for hundreds of rows: a statement binds 100 values at most.
       const cells = everyColumn.map((_, i) => `value ->> ${i}`).join(", ");
       for (const rows of chunks(all.map((v) => JSON.stringify(v.all))))
@@ -368,8 +415,8 @@ export function tableRepo(
       return all.map((v) => v.parsed) as never;
     },
     async update(input) {
-      const v = values(input);
-      const set = own.filter((c) => c !== "id");
+      const { v, kept } = await whole(input, true);
+      const set = own.filter((c) => c !== "id" && !(kept && c === "custom"));
       const w = where(undefined, undefined, [withId(v.parsed.id)]);
       writes.add({
         sql: `UPDATE ${t} SET ${[...set, "updatedAt"].map((c) => `${quote(c)} = ?`).join(", ")}${w.sql}`,
@@ -379,9 +426,16 @@ export function tableRepo(
     },
     async patch(id, set) {
       const current = await this.get(id);
+      const custom = customFields ? set.custom : undefined;
+      const before = (current as unknown as { custom: CustomValues }).custom;
+      if (custom !== undefined) await customs.check(name, [custom], before);
       const change = changes(set as Record<string, unknown>);
       // The whole row is checked too: a rule may bind two fields.
-      const next = row.parse({ ...current, ...defined(set as Record<string, unknown>) });
+      const next = row.parse({
+        ...current,
+        ...defined(set as Record<string, unknown>),
+        ...(custom === undefined ? {} : { custom: filled({ ...before, ...custom }) }),
+      });
       if (change.params.length > 1)
         writes.add({
           sql: `UPDATE ${t} SET ${change.sql} WHERE "id" = ?`,
@@ -390,6 +444,8 @@ export function tableRepo(
       return next as never;
     },
     async updateMany({ where: filter, set }) {
+      await ready(filter);
+      if (customFields && set.custom !== undefined) await customs.check(name, [set.custom]);
       const w = chosen("updateMany", filter);
       const change = changes(set as Record<string, unknown>);
       const matched = await this.count(filter);
@@ -401,8 +457,8 @@ export function tableRepo(
       return matched;
     },
     async save(input) {
-      const v = values(input);
-      const set = [...own.filter((c) => c !== "id"), "updatedAt"];
+      const { v, kept } = await whole(input, true);
+      const set = [...own.filter((c) => c !== "id" && !(kept && c === "custom")), "updatedAt"];
       writes.add({
         sql: `${insertion} ON CONFLICT ("id") DO UPDATE SET ${set.map((c) => `${quote(c)} = excluded.${quote(c)}`).join(", ")}`,
         params: v.all,
@@ -418,6 +474,7 @@ export function tableRepo(
       }
     },
     async deleteMany({ where: filter, forever }) {
+      await ready(filter);
       const w = chosen("deleteMany", filter);
       const matched = await this.count(filter);
       if (matched === 0) return 0;
@@ -443,6 +500,7 @@ export function tableRepo(
     },
     async emptyTrash(filter) {
       needsTrash("emptyTrash");
+      await ready(filter);
       const matching = filter === undefined ? { sql: "1", params: [] } : condition(columns, filter);
       return empty(definition, tables, writes, matching, (ids) => {
         writes.add(deletion(name, ids));
@@ -477,6 +535,17 @@ function count(name: string, value: number, min: number, max: number): number {
   }
   return value;
 }
+
+/** Whether a filter, a sort or a `with` names `custom`, at any depth. */
+function mentions(options: unknown): boolean {
+  if (Array.isArray(options)) return options.some(mentions);
+  if (typeof options !== "object" || options === null || options instanceof Date) return false;
+  return Object.entries(options).some(([key, value]) => key === "custom" || mentions(value));
+}
+
+/** The values of custom fields without the empty ones. */
+const filled = (custom: Record<string, CustomValue | null>) =>
+  Object.fromEntries(Object.entries(custom).filter(([, v]) => v !== null)) as CustomValues;
 
 const defined = (set: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(set).filter(([, v]) => v !== undefined));

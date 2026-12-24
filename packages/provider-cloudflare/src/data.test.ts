@@ -60,6 +60,25 @@ export const orphan = action(
   (_i, { deals }) => deals.insert({ id: "x", companyId: "nobody", number: 1, hot: false }).then(() => undefined),
 );
 export const notes = table("notes", { row: z.object({ id: z.string() }), trash: { days: 30 } });
+export const places = table("places", { row: z.object({ id: z.string() }), customFields: true });
+export const place = action(
+  { name: "deals.place", description: "Adds a field and a place.", access: "write", input: z.object({ region: z.string() }), output: z.string() },
+  async ({ region }, { places, ids }) => {
+    const found = (await places.fields.list()).find((f) => f.label === "Region");
+    const { id } = found ?? (await places.fields.define({ label: "Region", type: "choice", options: ["North", "1"], fast: true }));
+    await places.insert({ id: ids.next("p"), custom: { [id]: region } });
+    return id;
+  },
+);
+export const placed = query(
+  { name: "deals.places", description: "Places.", access: "read", input: z.object({ filter: places.filter(["custom"]) }), output: places.pageOf() },
+  ({ filter }, { places }) => places.page({ where: filter }),
+);
+export const planned = query(
+  { name: "deals.plan", description: "How a filter runs.", access: "read", input: z.object({ field: z.string() }), output: z.any() },
+  async ({ field }, { db }) =>
+    db.selectFrom("sqlite_master").select("sql").where("name", "=", "_sf_field_" + field).execute(),
+);
 export const note = action(
   { name: "deals.dropNote", description: "Writes a note and deletes it.", access: "write", input: z.object({ id: z.string() }) },
   async ({ id }, { notes }) => { await notes.insert({ id }); await notes.delete(id); },
@@ -88,9 +107,17 @@ CREATE UNIQUE INDEX "deals_companyId_number_unique" ON "deals" ("companyId", "nu
 CREATE TABLE "notes" ("id" TEXT PRIMARY KEY NOT NULL,
   "createdAt" TEXT NOT NULL, "updatedAt" TEXT NOT NULL, "createdBy" TEXT,
   "deletedAt" TEXT, "deletedBy" TEXT, "deletedWith" TEXT);
+CREATE TABLE "places" ("id" TEXT PRIMARY KEY NOT NULL, "custom" TEXT NOT NULL DEFAULT '{}',
+  "createdAt" TEXT NOT NULL, "updatedAt" TEXT NOT NULL, "createdBy" TEXT);
 `;
 
 let worker: Workerd;
+const appHost = async (method: string, ...args: unknown[]) => {
+  const body = JSON.stringify({ method, args });
+  const reply = await worker.fetch("/__test/app-host", { method: "POST", body });
+  expect(reply.status).toBe(200);
+  return ((await reply.json()) as { result: unknown }).result;
+};
 const run = async (name: string, input: unknown) => {
   const reply = await worker.fetch(`/api/${name}`, { method: "POST", body: JSON.stringify(input) });
   const { result, error } = (await reply.json()) as { result?: any; error?: unknown };
@@ -171,12 +198,6 @@ describe("the tables of an app in workerd", () => {
   });
 
   it("keeps the history, also through a backup put back", async () => {
-    const appHost = async (method: string, ...args: unknown[]) => {
-      const body = JSON.stringify({ method, args });
-      const reply = await worker.fetch("/__test/app-host", { method: "POST", body });
-      expect(reply.status).toBe(200);
-      return ((await reply.json()) as { result: unknown }).result;
-    };
     const created = (await run("deals.change", { hot: false })).body;
     expect(created).toMatchObject([
       { kind: "update", action: "deals.change", changes: { hot: [true, false] } },
@@ -189,6 +210,20 @@ describe("the tables of an app in workerd", () => {
     const back = (await run("deals.change", { hot: false, to: created[1].id })).body;
     expect(back).toHaveLength(3);
     expect(back[0].changes).toEqual({ hot: [false, true] });
+  });
+
+  it("filters on a custom field with its index, also through a backup put back", async () => {
+    const field = (await run("deals.place", { region: "North" })).body;
+    await run("deals.place", { region: "1" });
+    const only = async (region: string) =>
+      (await run("deals.places", { filter: { custom: { [field]: region } } })).body.rows;
+    const index = async () => (await run("deals.plan", { field })).body;
+    expect(await only("1")).toMatchObject([{ custom: { [field]: "1" } }]);
+    expect(await index()).toHaveLength(1);
+    await appHost("importData", await appHost("exportData"));
+    await open("2027-01-10T06:00:00Z");
+    expect(await only("North")).toHaveLength(1);
+    expect(await index()).toHaveLength(1);
   });
 
   it("numbers without a hole", async () => {

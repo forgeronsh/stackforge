@@ -515,6 +515,10 @@
           ],
           "additionalProperties": false
         },
+        "customFields": {
+          "type": "boolean",
+          "const": true
+        },
         "history": {
           "type": "object",
           "properties": {

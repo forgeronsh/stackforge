@@ -34,6 +34,7 @@ import {
   dropHistory,
   HOST_TABLES,
   type HistoryRules,
+  keepFields,
   keepHistory,
   newRevisions,
   type Revisions,
@@ -430,6 +431,7 @@ export class DatabaseObject extends DurableObject<HostBindings> {
         driver.exec("INSERT INTO _sf_migration (n) VALUES (?)", [done + i]);
       }
       keepHistory(driver, history);
+      keepFields(driver);
     });
     return pending.length;
   }

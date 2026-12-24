@@ -134,6 +134,8 @@ export const TableSchema = z
      * night for an app where a table says so.
      */
     trash: z.strictObject({ days: z.int().min(1).max(36_500) }).optional(),
+    /** Admins add fields of their own to its rows; the host keeps the indexes of those that ask. */
+    customFields: z.literal(true).optional(),
     /**
      * The host writes down what each write changes, but for the fields of `except`, and forgets
      * it after this many days (365 without a number).
