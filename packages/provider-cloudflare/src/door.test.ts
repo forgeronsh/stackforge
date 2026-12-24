@@ -124,6 +124,45 @@ describe("the front door of an Organization", () => {
     expect((await say(appCookie)).status).toBe(401);
   });
 
+  it("takes a session's write from the app's own pages only", async () => {
+    await org("installApp", "local.hello", {});
+    const kim = (await org("addPerson", { name: "Kim", email: "kim@acme.test" })) as string;
+    await org("addToTeam", kim, "admin");
+    const { token } = (await org("startSession", kim, "passkey")) as { token: string };
+    const coded = await at(`${SIGN_IN}/?app=hello&return=/`, {
+      cookie: `__Host-sf_org=${token}`,
+    });
+    const cookie = setCookie(await at(coded.headers.get("location") ?? ""));
+    const write = async (headers: Record<string, string>, method = "POST") =>
+      (
+        await at(`${APP}/api/greetings.sayHello`, {
+          method,
+          body: JSON.stringify({ name: "Bob" }),
+          headers,
+          cookie,
+        })
+      ).status;
+
+    // What a browser says of the page that asks.
+    const other = "https://hello-globex.forgeron.test";
+    expect(await write({ "sec-fetch-site": "same-site", origin: other })).toBe(403);
+    expect(await write({ "sec-fetch-site": "cross-site", origin: "https://evil.test" })).toBe(403);
+    expect(await write({ "sec-fetch-site": "same-site", origin: other }, "PUT")).toBe(403);
+    // A browser without that header still names the page's address, or `null`.
+    expect(await write({ origin: other })).toBe(403);
+    expect(await write({ origin: "null" })).toBe(403);
+    // The app's own pages, and a client that is no browser.
+    expect(await write({ "sec-fetch-site": "same-origin", origin: APP })).toBe(200);
+    expect(await write({ origin: APP })).toBe(200);
+    expect(await write({})).toBe(200);
+    // Following a link from elsewhere still opens the app.
+    const read = await at(`${APP}/api/greetings.list`, {
+      headers: { "sec-fetch-site": "same-site" },
+      cookie,
+    });
+    expect(read.status).toBe(200);
+  });
+
   it("answers a tab icon to a signed-out browser, at the sign-in and at an app's address", async () => {
     for (const url of [`${SIGN_IN}/favicon.ico`, `${APP}/favicon.ico`, `${SIGN_IN}/_sf/org-icon`]) {
       const reply = await at(url);

@@ -249,6 +249,14 @@ fn members_sign_in_once_for_every_app_and_sign_out_of_all() {
     );
     assert_eq!(request(&url, &notes, "POST", "/actor", "", "").status, 401);
 
+    // The page of an app cannot post the sign-in's forms.
+    let from_app = format!("Origin: http://{notes}\r\nSec-Fetch-Site: same-site\r\n");
+    let form = "email=ada%40acme.test";
+    assert_eq!(
+        request_with(&url, &sign_in, "POST", "/code", "", form, &from_app).status,
+        403
+    );
+
     // Ada is invited into a team: the mail holds the link.
     org.members().put_team("sales", "Sales").unwrap();
     let link = org.invite("ada@acme.test", &["sales"], None).unwrap();
