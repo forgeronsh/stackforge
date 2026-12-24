@@ -212,7 +212,7 @@ fn build(
 }
 
 /// The person of `email`, put in the admin team: created on the first start.
-fn first_admin(org: &sf_serve::sign_in::Org, email: &str) -> Result<String, Failure> {
+pub fn first_admin(org: &sf_serve::sign_in::Org, email: &str) -> Result<String, Failure> {
     let members = org.members();
     let failed = |e: &dyn std::fmt::Display| {
         Failure::new(Finding::error(

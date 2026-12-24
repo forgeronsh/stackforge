@@ -50,6 +50,11 @@ pub enum Command {
     Build(BuildArgs),
     /// Run an Organization on this computer: several apps, members who sign in
     Serve(ServeArgs),
+    /// Your Organization's own server: make it, run it, install apps on it
+    Host(Box<HostArgs>),
+    /// Your Organization's own keys, for the apps of its own servers
+    #[command(subcommand)]
+    Trust(TrustCommand),
     /// Export the audit log, or check an export offline
     #[command(subcommand)]
     Audit(AuditCommand),
@@ -98,6 +103,157 @@ pub struct SandboxArgs {
     /// The program and its arguments
     #[arg(last = true, required = true)]
     pub command: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct HostArgs {
+    /// The server's file
+    #[arg(long, global = true, env = "STACKFORGE_HOST_CONFIG", value_name = "FILE", default_value = crate::hostfile::DEFAULT_PATH)]
+    pub config: PathBuf,
+    #[command(subcommand)]
+    pub command: HostCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum HostCommand {
+    /// Make a server: its file, its data folder, its identity, its trust root
+    Init(Box<HostInitArgs>),
+    /// Run the server until it is told to stop
+    Start,
+    /// The server, its mail, its certificates, its apps
+    Status,
+    /// Install an app or a new version of it, sealed here when this machine has the keys
+    Install(HostInstallArgs),
+    /// Let in the version that waits because it asks for more
+    Approve(HostAppArgs),
+    /// Refuse the version that waits
+    Decline(HostAppArgs),
+    /// Go back to a version the server keeps
+    Rollback(HostRollbackArgs),
+    /// Take an app off the server; its data is set aside, not erased
+    Remove(HostAppArgs),
+    /// Invite a person, and show the link
+    Invite(HostInviteArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct HostInitArgs {
+    /// The Organization's handle: lowercase letters, digits and `-`
+    #[arg(long)]
+    pub org: String,
+    /// The Organization's name, as people read it
+    #[arg(long)]
+    pub name: String,
+    /// The domain of the server: each app answers at `<app>.<domain>`
+    #[arg(long)]
+    pub domain: String,
+    /// The address of the first admin
+    #[arg(long, value_name = "EMAIL")]
+    pub admin: String,
+    /// This server's name, when the Organization has several
+    #[arg(long, value_name = "NAME")]
+    pub instance_name: Option<String>,
+    /// Where the data lives
+    #[arg(long, value_name = "DIR", default_value = crate::hostfile::DEFAULT_STATE)]
+    pub state: PathBuf,
+    /// Who speaks HTTPS
+    #[arg(long, value_enum, default_value_t)]
+    pub https: crate::hostfile::HttpsMode,
+    /// The certificate chain, in PEM (--https files)
+    #[arg(long, value_name = "FILE")]
+    pub cert: Option<PathBuf>,
+    /// Its private key, in PEM (--https files)
+    #[arg(long, value_name = "FILE")]
+    pub key: Option<PathBuf>,
+    /// Your mail provider's SMTP server
+    #[arg(long, value_name = "HOST")]
+    pub smtp: Option<String>,
+    /// The account at the mail provider
+    #[arg(long, value_name = "USER")]
+    pub smtp_user: Option<String>,
+    /// The address mails come from (default: apps@<domain>)
+    #[arg(long, value_name = "EMAIL")]
+    pub smtp_from: Option<String>,
+    /// A trust root made elsewhere (`stackforge trust init-root`): no key on this server
+    #[arg(long, value_name = "FILE", conflicts_with = "with")]
+    pub root: Option<PathBuf>,
+    /// Another root to believe too: Forgeron's
+    #[arg(long, value_name = "FILE")]
+    pub with: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct HostInstallArgs {
+    /// The .sfb that `stackforge build` wrote
+    pub bundle: PathBuf,
+    /// The first label of its address (default: the app's name)
+    #[arg(long, value_name = "LABEL")]
+    pub at: Option<String>,
+    /// A destructive migration you accept, by its file name
+    #[arg(long, value_name = "MIGRATION")]
+    pub confirm_migrations: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct HostAppArgs {
+    /// The app, by the first label of its address (`notes`)
+    pub app: String,
+}
+
+#[derive(Debug, Args)]
+pub struct HostRollbackArgs {
+    /// The app, by the first label of its address (`notes`)
+    pub app: String,
+    /// The version to go back to
+    pub version: String,
+    /// Restore the data from before a destructive migration: what was written since is lost
+    #[arg(long)]
+    pub restore_data: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HostInviteArgs {
+    /// Their address
+    pub email: String,
+    /// A team they join, by id (`admin`)
+    #[arg(long)]
+    pub team: Vec<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TrustCommand {
+    /// Draw the Organization's keys and write its trust root
+    InitRoot(InitRootArgs),
+    /// Seal a bundle with the Organization's key, on a machine that is not the server
+    Seal(SealArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct InitRootArgs {
+    /// The Organization's handle
+    #[arg(long)]
+    pub org: String,
+    /// The folder for the root and the keys
+    #[arg(long, short, value_name = "DIR")]
+    pub out: PathBuf,
+    /// Another root to believe too: Forgeron's
+    #[arg(long, value_name = "FILE")]
+    pub with: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct SealArgs {
+    /// The .sfb that `stackforge build` wrote
+    pub bundle: PathBuf,
+    /// The Organization's handle
+    #[arg(long)]
+    pub org: String,
+    /// The folder of its keys (`stackforge trust init-root --out`)
+    #[arg(long, value_name = "DIR")]
+    pub keys: PathBuf,
+    /// Where to write the sealed bundle (default: beside it, `.sealed.sfb`)
+    #[arg(long, short)]
+    pub out: Option<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]

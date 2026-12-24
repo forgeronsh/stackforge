@@ -227,6 +227,7 @@ fn a_certificate_from_an_authority_and_a_mail_through_a_provider() {
     let mut config = config(
         &root,
         ServerConfig {
+            instance: None,
             tls: Tls::Acme(AcmeConfig {
                 directory: env("SF_TEST_ACME"),
                 contact: Some("ops@acme.test".into()),
