@@ -482,8 +482,8 @@ mod tests {
 
     #[test]
     fn a_misspelt_setting_is_refused() {
-        let text = fresh(HttpsMode::Acme, false).replace("contact", "contcat");
+        let text = fresh(HttpsMode::Acme, false).replace("contact", "contacts");
         let error = toml::from_str::<HostFile>(&text).unwrap_err().to_string();
-        assert!(error.contains("contcat"), "{error}");
+        assert!(error.contains("contacts"), "{error}");
     }
 }
