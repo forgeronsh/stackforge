@@ -159,7 +159,7 @@ export type MessageDefinition<P extends z.ZodType = z.ZodType> = Branded & {
 
 /**
  * A message written once, rendered per channel. The channels are the keys of `renders`; each
- * needs its permission (email.send, sms.send, chat.send), except in-app.
+ * needs its permission (notifications.in-app, email.send, sms.send, chat.send).
  */
 export function message<P extends z.ZodType>(
   options: { name: string; description?: string; payload: P },
@@ -175,9 +175,9 @@ export function message<P extends z.ZodType>(
   });
 }
 
-/** The Trust permission each channel needs; in-app needs none. */
-export const CHANNEL_PERMISSIONS: Readonly<Record<Channel, string | null>> = {
-  "in-app": null,
+/** The Trust permission each channel needs, as the manifest's rules say it. */
+export const CHANNEL_PERMISSIONS: Readonly<Record<Channel, string>> = {
+  "in-app": "notifications.in-app",
   email: "email.send",
   sms: "sms.send",
   chat: "chat.send",

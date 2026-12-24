@@ -503,6 +503,35 @@ export const operations = {
     }),
   },
   /**
+   * Leaves a notification in the inbox a person has in the Organization, across its apps, under
+   * the Trust permission `notifications.in-app`. An unknown or disabled person is
+   * `precondition_failed`, as for a mail.
+   */
+  "notification.send": {
+    kind: "notification",
+    args: z.strictObject({
+      person: PersonId,
+      title: z.string().min(1).max(200),
+      body: z.string().max(1000).optional(),
+      /** Where it opens: a path of this app (`/deals/dl_1`), never another address. */
+      link: z
+        .string()
+        .max(1024)
+        .regex(/^\/([^\s/\\][^\s\\]*)?$/)
+        .optional(),
+      /** The message of the app it comes from (`deal.stale`): never a person's data. */
+      tag: z
+        .string()
+        .regex(/^[a-z][a-z0-9_.-]{0,63}$/)
+        .optional(),
+    }),
+    result: z.strictObject({
+      id: z.string(),
+      /** `captured`: this host has no Organization (development), so nobody's inbox has it. */
+      status: z.enum(["delivered", "captured"]),
+    }),
+  },
+  /**
    * The directory of the Organization (P2-13, C10), read under the Trust permission
    * `directory.members.read`. Ids the directory does not know come back in `missing`.
    */
@@ -828,6 +857,7 @@ export const operations = {
 /** The ops guarded by a Trust permission instead of a declared resource, and that permission. */
 export const permissionOps = {
   "email.send": "email.send",
+  "notification.send": "notifications.in-app",
   "people.get": "directory.members.read",
   "people.search": "directory.members.read",
   "teams.list": "directory.teams.read",

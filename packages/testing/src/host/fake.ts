@@ -9,6 +9,7 @@ import {
   type HostDeps,
   type HostSetup,
   type Mailbox,
+  type OutgoingNotification,
 } from "@stackforge/host-core";
 import type { z } from "zod";
 
@@ -47,6 +48,8 @@ export class HostFake {
   readonly audit: AuditEvent[] = [];
   /** Every mail sent, oldest first: a fake host never sends, it keeps them. */
   readonly outbox: CapturedMail[] = [];
+  /** Every notification sent, oldest first. */
+  readonly notifications: (OutgoingNotification & { id: string; at: string })[] = [];
   /** Every realtime message the app published, oldest first: nobody is connected to a fake. */
   readonly published: { channel: string; key: string | null; event: string; data: unknown }[] = [];
   readonly #host: Host;
@@ -121,6 +124,11 @@ export class HostFake {
         realtime: (channel, key, event, data) => {
           this.published.push({ channel, key: key ?? null, event, data });
           return 0;
+        },
+        notify: (n) => {
+          const id = nextId("ntf");
+          this.notifications.push({ ...n, id, at: h.now });
+          return id;
         },
         mail: (m) =>
           this.outbox.push({

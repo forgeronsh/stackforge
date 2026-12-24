@@ -858,7 +858,7 @@ export class Engine {
     const value = message.payload.parse(payload);
     for (const channel of message.channels) {
       const permission = CHANNEL_PERMISSIONS[channel];
-      if (permission !== null && !this.granted(permission)) {
+      if (!this.granted(permission)) {
         this.#options.sinks.trust({
           at: this.now().toISOString(),
           op: `message.${channel}`,
@@ -879,13 +879,19 @@ export class Engine {
           to: [{ person: to }],
           subject,
           ...mailBody(body),
-          tag: message.name
-            .toLowerCase()
-            .replace(/[^a-z0-9_.-]/g, "-")
-            .slice(0, 64),
+          tag: tagOf(message.name),
         });
         continue;
       }
+      if (channel === "in-app") {
+        this.#notifyInApp(scope, {
+          person: to,
+          ...(render(value) as { title: string; body?: string; link?: string }),
+          tag: tagOf(message.name),
+        });
+        continue;
+      }
+      // sms and chat have no host op yet.
       const delivery = {
         channel,
         to,
@@ -940,6 +946,31 @@ export class Engine {
     });
   }
 
+  /** Checks a notification now, and leaves it in the person's inbox once the writes are saved. */
+  #notifyInApp(scope: Scope, args: Record<string, unknown>): void {
+    if (scope.writes.mode === "forbid") {
+      throw new StackforgeError("INTERNAL", "A query cannot notify: do it from an action.");
+    }
+    const parsed = operations["notification.send"].args.safeParse(args);
+    if (!parsed.success) {
+      throw new StackforgeError("INVALID_INPUT", "Invalid notification.", {
+        issues: parsed.error.issues.map((i) => ({
+          path: i.path.filter((p): p is string | number => typeof p !== "symbol"),
+          message: i.message,
+        })),
+      });
+    }
+    scope.afterCommit.push(async () => {
+      try {
+        await scope.session.call("notification.send", null, parsed.data);
+      } catch (error) {
+        this.#log(scope, "error", "A notification could not be delivered.", {
+          error: describe(error),
+        });
+      }
+    });
+  }
+
   /**
    * Checks a mail now, so that a wrong one fails in the code that wrote it, and sends it once
    * the scope's writes are saved: a failed action or job sends nothing.
@@ -966,6 +997,13 @@ export class Engine {
     });
   }
 }
+
+/** A message's name as the short label a host keeps with what it sends. */
+const tagOf = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]/g, "-")
+    .slice(0, 64);
 
 type MailArgs = Record<string, unknown>;
 

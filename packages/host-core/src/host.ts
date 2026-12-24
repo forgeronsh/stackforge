@@ -70,6 +70,16 @@ export interface OutgoingMail {
   actor: Actor;
 }
 
+/** A notification of the app for a person of the Organization (`notification.send`). */
+export interface OutgoingNotification {
+  person: string;
+  title: string;
+  body: string | null;
+  /** A path of the app. */
+  link: string | null;
+  tag: string | null;
+}
+
 /** What the installation says of the app: fixed for the life of a host. */
 export interface HostSetup {
   app: { id: string; version: string };
@@ -159,6 +169,11 @@ export interface HostDeps {
   mailStatus: "queued" | "captured";
   /** Takes a mail the host accepted. */
   mail(message: OutgoingMail): void;
+  /**
+   * Leaves a notification in a person's inbox, for an active person of the directory; returns
+   * its id. Absent: the host has no Organization, and keeps nothing.
+   */
+  notify?(notification: OutgoingNotification): string | Promise<string>;
   /**
    * The server side of the Administration ops (`admin.*`, P2-14), as the person `by`: it checks
    * that person's own rights and acts. Throws a `Failure` to refuse. Absent: unavailable.
@@ -279,7 +294,10 @@ export class Host {
         );
       }
       if (this.#setup.integrity === "modified") {
-        const what = call.op === "email.send" ? "sending" : "sensitive data";
+        const what =
+          call.op === "email.send" || call.op === "notification.send"
+            ? "sending"
+            : "sensitive data";
         return deny(
           fail("integrity_degraded", `This installation was modified: ${what} is paused.`),
           actor,
@@ -291,6 +309,7 @@ export class Host {
       if (call.op === "people.get") return this.#guard(() => this.#get(call.args, withTeams));
       if (call.op === "people.search") return this.#guard(() => this.#search(call.args, withTeams));
       if (call.op === "teams.list") return this.#guard(() => this.#teams());
+      if (call.op === "notification.send") return this.#guard(() => this.#notification(call.args));
       return this.#guard(() =>
         this.#email(call, actor, operations["email.send"].args.parse(call.args)),
       );
@@ -728,6 +747,20 @@ export class Host {
     }
     state.setPreferences(person, text);
     return {};
+  }
+
+  async #notification(input: unknown) {
+    const a = operations["notification.send"].args.parse(input);
+    if (this.#active(a.person) === null) {
+      throw new Failure(
+        hostError("precondition_failed", `No person \`${a.person}\` in this organization.`),
+      );
+    }
+    const { body = null, link = null, tag = null } = a;
+    const id = await this.#deps.notify?.({ person: a.person, title: a.title, body, link, tag });
+    return id === undefined
+      ? { id: this.#deps.nextId("ntf"), status: "captured" }
+      : { id, status: "delivered" };
   }
 
   #email(call: Call, actor: Actor, a: z.output<(typeof operations)["email.send"]["args"]>) {

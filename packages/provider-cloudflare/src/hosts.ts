@@ -31,6 +31,7 @@ import {
   type BridgeCall,
   type CronJob,
   type DatabaseAccess,
+  type OutgoingNotification,
   type HostDeps,
   type HostSetup,
   type ListedPerson,
@@ -81,6 +82,8 @@ interface DirectoryHost extends DurableObject {
   admin(op: string, args: unknown, by: string, caller: string): Promise<AdminReply>;
   /** A value of the Organization's Vault for the app: its own, or a person's. */
   secretValue(app: string, name: string, person: string | null): Promise<string | undefined>;
+  /** Leaves a notification of the app in a person's inbox; returns its id. */
+  notify(app: string, notification: OutgoingNotification): Promise<string>;
   /** Where a bridge call of the app `from` goes (Bridges v1). */
   bridgeTarget(
     from: string,
@@ -883,12 +886,17 @@ export class AppHostObject extends DurableObject<HostBindings> {
     await this.#refreshDirectory();
     let reply = await host.call(input);
     // Someone just joined: the directory read a moment ago does not list them yet.
-    if (!reply.ok && reply.error.kind === "person_unknown" && Date.now() - this.#directoryAt > 0) {
+    const op = typeof input === "object" && input !== null ? (input as { op?: unknown }).op : null;
+    const unlisted =
+      !reply.ok &&
+      (reply.error.kind === "person_unknown" ||
+        (reply.error.kind === "precondition_failed" &&
+          (op === "notification.send" || op === "email.send")));
+    if (unlisted && Date.now() - this.#directoryAt > 0) {
       await this.#refreshDirectory(true);
       reply = await host.call(input);
     }
     // A timer set or cancelled moves the alarm.
-    const op = typeof input === "object" && input !== null ? (input as { op?: unknown }).op : null;
     if (op === "schedule.at" || op === "schedule.cancel") await this.#arm();
     return reply;
   }
@@ -1005,6 +1013,13 @@ export class AppHostObject extends DurableObject<HostBindings> {
               )) as AdminReply;
               if (!reply.ok) throw new Failure(hostError(reply.kind, reply.message));
               return reply.value;
+            },
+            notify: async (notification: OutgoingNotification) => {
+              const org = this.#orgOf(config);
+              const ns = this.env.SF_ORG_HOST;
+              if (org === null || ns === undefined)
+                throw new Failure(hostError("unavailable", "No Organization here."));
+              return euStub(ns, org).notify(config.setup.app.id, notification);
             },
             bridge: (call: BridgeCall) => {
               const org = this.#orgOf(config);

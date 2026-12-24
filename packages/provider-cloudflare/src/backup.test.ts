@@ -115,6 +115,14 @@ describe("backups of an Organization", () => {
     const cookie = await signIn(eve);
     expect((await say(cookie, "Ada")).status).toBe(200);
 
+    await org("notify", "local.hello", {
+      person: eve,
+      title: "Hi",
+      body: null,
+      link: null,
+      tag: null,
+    });
+
     const { key, apps } = (await org("backup")) as { key: string; apps: number };
     expect(apps).toBe(1);
     expect(key).toMatch(/^globex\/\d{4}-\d\d-\d\dT[\d-]+Z\.sfb$/);
@@ -172,6 +180,10 @@ describe("backups of an Organization", () => {
     expect((await say(cookie, "Cy")).status).toBe(401);
     const again = await signIn(eve);
     expect(await names(again)).toEqual(["Ada"]);
+    expect(await org("inboxOf", eve, null)).toMatchObject({
+      unread: 1,
+      entries: [{ title: "Hi" }],
+    });
     const people = (await org("people")) as { email: string }[];
     expect(people.map((p) => p.email)).toEqual(["eve@globex.test"]);
     const teams = (await org("teams")) as { id: string }[];

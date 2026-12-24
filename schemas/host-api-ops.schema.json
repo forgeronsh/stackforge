@@ -2081,6 +2081,69 @@
           ],
           "additionalProperties": false
         },
+        "notification.send": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "person": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "body": {
+                  "type": "string",
+                  "maxLength": 1000
+                },
+                "link": {
+                  "type": "string",
+                  "maxLength": 1024,
+                  "pattern": "^\\/([^\\s/\\\\][^\\s\\\\]*)?$"
+                },
+                "tag": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_.-]{0,63}$"
+                }
+              },
+              "required": [
+                "person",
+                "title"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "delivered",
+                    "captured"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "status"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "people.get": {
           "type": "object",
           "properties": {
@@ -4050,6 +4113,7 @@
         "step.put",
         "realtime.publish",
         "email.send",
+        "notification.send",
         "people.get",
         "people.search",
         "bridge.call",

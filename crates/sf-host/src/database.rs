@@ -167,12 +167,7 @@ impl Database {
 
     /// Refuses a batch decided on rows that are no longer the ones there: when the database moved
     /// past the revision, every query must still give the rows of its digest.
-    fn check_reads(
-        &self,
-        reads: &Value,
-        clock: &Clock,
-        started: Started,
-    ) -> Result<(), HostError> {
+    fn check_reads(&self, reads: &Value, clock: &Clock, started: Started) -> Result<(), HostError> {
         if reads.get("revision").and_then(Value::as_str) == Some(self.revision()?.as_str()) {
             return Ok(());
         }

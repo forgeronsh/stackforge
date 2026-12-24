@@ -133,6 +133,7 @@ export interface TestApp {
   /**
    * What the app sent, by channel. `email` holds the mails the host kept (`ctx.email.send` and
    * the email of `notify`): `to` is the first address, `message` the tag, `content` the mail.
+   * `in-app` holds the notifications it delivered: `content` is `{ title, body, link }`.
    */
   readonly outbox: Readonly<Record<"email" | "sms" | "chat" | "in-app", Delivery[]>>;
   /**
@@ -290,7 +291,7 @@ export function testApp(options: TestAppOptions): TestApp {
       },
     },
   );
-  // Mail goes through the host: the testApp outbox reads what the host kept.
+  // Mail and notifications go through the host: the testApp outbox reads what the host kept.
   Object.defineProperty(outbox, "email", {
     enumerable: true,
     get: (): Delivery[] =>
@@ -300,6 +301,17 @@ export function testApp(options: TestAppOptions): TestApp {
         message: mail.tag ?? "",
         content: mail,
         at: mail.at,
+      })),
+  });
+  Object.defineProperty(outbox, "in-app", {
+    enumerable: true,
+    get: (): Delivery[] =>
+      host.notifications.map(({ person, tag, title, body, link, at }) => ({
+        channel: "in-app",
+        to: person,
+        message: tag ?? "",
+        content: { title, body, link },
+        at,
       })),
   });
   const transport = fakeTransport(host);

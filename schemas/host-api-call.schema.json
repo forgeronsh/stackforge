@@ -30,6 +30,7 @@
             "step.put",
             "realtime.publish",
             "email.send",
+            "notification.send",
             "people.get",
             "people.search",
             "bridge.call",

@@ -14,6 +14,7 @@ describe("the host-api/1 suite", () => {
       "database",
       "email",
       "kv",
+      "notification",
       "people",
       "queue-schedule",
       "secrets",

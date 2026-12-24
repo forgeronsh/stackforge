@@ -213,6 +213,7 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             ok(len(args, "attachments") <= limits::EMAIL_ATTACHMENTS)?;
             ok(args.get("text").is_some() || args.get("html").is_some())
         }
+        "notification.send" => typed::<ops::HostOpsNotificationSendArgs>(args),
         "people.get" => {
             typed::<ops::HostOpsPeopleGetArgs>(args)?;
             ok((1..=limits::PEOPLE_IDS).contains(&len(args, "ids")))

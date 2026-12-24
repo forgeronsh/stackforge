@@ -78,7 +78,7 @@ export function fromHostError(op: string, error: HostError): StackforgeError {
 function repeatable(op: string, args: unknown): boolean {
   if (op === "schedule.at") return (args as { key?: string }).key !== undefined;
   if (op.startsWith("admin.")) return /\.(list|get|search|versions)$/.test(op);
-  return !["queue.send", "queue.send_batch", "bridge.call", "email.send"].includes(op);
+  return !["queue.send", "queue.send_batch", "bridge.call"].includes(op);
 }
 
 /** The calls of one request, job or delivery: they carry its request id and ticket. */
