@@ -229,6 +229,8 @@ pub enum HostCallOp {
     PersonPreferencesPut,
     #[serde(rename = "audit.record")]
     AuditRecord,
+    #[serde(rename = "telemetry.write")]
+    TelemetryWrite,
     #[serde(rename = "admin.members.list")]
     AdminMembersList,
     #[serde(rename = "admin.members.invite")]
@@ -273,6 +275,14 @@ pub enum HostCallOp {
     AdminSecretsDelete,
     #[serde(rename = "admin.audit.search")]
     AdminAuditSearch,
+    #[serde(rename = "admin.logs.search")]
+    AdminLogsSearch,
+    #[serde(rename = "admin.logs.run")]
+    AdminLogsRun,
+    #[serde(rename = "admin.metrics.get")]
+    AdminMetricsGet,
+    #[serde(rename = "admin.errors.list")]
+    AdminErrorsList,
 }
 impl ::std::convert::TryFrom<&str> for HostCallOp {
     type Error = self::error::ConversionError;
@@ -322,6 +332,7 @@ impl ::std::fmt::Display for HostCallOp {
             Self::PersonPreferencesGet => f.write_str("person.preferences.get"),
             Self::PersonPreferencesPut => f.write_str("person.preferences.put"),
             Self::AuditRecord => f.write_str("audit.record"),
+            Self::TelemetryWrite => f.write_str("telemetry.write"),
             Self::AdminMembersList => f.write_str("admin.members.list"),
             Self::AdminMembersInvite => f.write_str("admin.members.invite"),
             Self::AdminMembersSetDisabled => f.write_str("admin.members.set_disabled"),
@@ -344,6 +355,10 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AdminSecretsSet => f.write_str("admin.secrets.set"),
             Self::AdminSecretsDelete => f.write_str("admin.secrets.delete"),
             Self::AdminAuditSearch => f.write_str("admin.audit.search"),
+            Self::AdminLogsSearch => f.write_str("admin.logs.search"),
+            Self::AdminLogsRun => f.write_str("admin.logs.run"),
+            Self::AdminMetricsGet => f.write_str("admin.metrics.get"),
+            Self::AdminErrorsList => f.write_str("admin.errors.list"),
         }
     }
 }
@@ -382,6 +397,7 @@ impl ::std::str::FromStr for HostCallOp {
             "person.preferences.get" => Ok(Self::PersonPreferencesGet),
             "person.preferences.put" => Ok(Self::PersonPreferencesPut),
             "audit.record" => Ok(Self::AuditRecord),
+            "telemetry.write" => Ok(Self::TelemetryWrite),
             "admin.members.list" => Ok(Self::AdminMembersList),
             "admin.members.invite" => Ok(Self::AdminMembersInvite),
             "admin.members.set_disabled" => Ok(Self::AdminMembersSetDisabled),
@@ -404,6 +420,10 @@ impl ::std::str::FromStr for HostCallOp {
             "admin.secrets.set" => Ok(Self::AdminSecretsSet),
             "admin.secrets.delete" => Ok(Self::AdminSecretsDelete),
             "admin.audit.search" => Ok(Self::AdminAuditSearch),
+            "admin.logs.search" => Ok(Self::AdminLogsSearch),
+            "admin.logs.run" => Ok(Self::AdminLogsRun),
+            "admin.metrics.get" => Ok(Self::AdminMetricsGet),
+            "admin.errors.list" => Ok(Self::AdminErrorsList),
             _ => Err("invalid value".into()),
         }
     }

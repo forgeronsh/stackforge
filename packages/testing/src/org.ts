@@ -4,7 +4,12 @@
  * Local Runtime; it checks the admin's own rights the same way (the platform permissions of
  * their teams), and keeps what each op changed so that a test can read it back.
  */
-import { hostError, type AuditEvent } from "@stackforge/contracts/host-api";
+import {
+  MetricsFilter,
+  RunFilter,
+  hostError,
+  type AuditEvent,
+} from "@stackforge/contracts/host-api";
 import {
   BUILT_IN_TEAMS,
   Failure,
@@ -16,6 +21,7 @@ import {
   type MarketplaceApp,
   type MarketplaceRequest,
   type Grant,
+  type Telemetry,
 } from "@stackforge/host-core";
 
 export interface OrgPerson {
@@ -57,6 +63,8 @@ export interface OrgFakeOptions {
   apps?: Record<string, OrgApp>;
   /** The audit of each app's host, read by `admin.audit.search`. */
   audit?: () => AuditEvent[];
+  /** What each app's host kept of its runs (`HostFake.telemetry`), by address label. */
+  telemetry?: Record<string, Telemetry>;
   now?: () => string;
   /** The Forgeron apps the Marketplace offers; installing one puts it in `apps`. */
   marketplace?: MarketplaceApp[];
@@ -65,6 +73,9 @@ export interface OrgFakeOptions {
 const refuse = (kind: Parameters<typeof hostError>[0], message: string): never => {
   throw new Failure(hostError(kind, message));
 };
+
+const without = (args: Record<string, unknown>, key: string) =>
+  Object.fromEntries(Object.entries(args).filter(([name]) => name !== key));
 
 const version = (v: OrgVersion, now: string, live: boolean) => ({
   version: v.version,
@@ -114,6 +125,7 @@ export class OrgFake {
   readonly marketplaceApps: MarketplaceApp[];
   readonly marketplaceRequests: MarketplaceRequest[] = [];
   readonly #audit: () => AuditEvent[];
+  readonly #telemetry: Record<string, Telemetry>;
   readonly #now: () => string;
 
   constructor(options: OrgFakeOptions = {}) {
@@ -137,6 +149,7 @@ export class OrgFake {
     this.apps = new Map(Object.entries(options.apps ?? {}));
     this.marketplaceApps = options.marketplace ?? [];
     this.#audit = options.audit ?? (() => []);
+    this.#telemetry = options.telemetry ?? {};
     this.#now = options.now ?? (() => new Date().toISOString());
   }
 
@@ -321,10 +334,22 @@ export class OrgFake {
         const limit = (args.limit as number | undefined) ?? 100;
         return { events: matching.slice(0, limit), more: matching.length > limit };
       }
+      case "admin.logs.search":
+        return this.#telemetryOf(args.app).search(RunFilter.parse(without(args, "app")));
+      case "admin.logs.run":
+        return { detail: this.#telemetryOf(args.app).run(args.run) };
+      case "admin.metrics.get":
+        return this.#telemetryOf(args.app).metrics(MetricsFilter.parse(without(args, "app")));
+      case "admin.errors.list":
+        return { errors: this.#telemetryOf(args.app).errors() };
       default:
         return refuse("unknown_op", `No Administration op \`${op}\`.`);
     }
   };
+
+  #telemetryOf(app: string): Telemetry {
+    return this.#telemetry[app] ?? refuse("precondition_failed", `No app ${app} here.`);
+  }
 
   #marketplace(op: string, args: Record<string, any>, by: string, admin: boolean): unknown {
     const reply = marketplaceOp(

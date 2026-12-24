@@ -15,6 +15,7 @@ pub mod integrity;
 mod mail;
 mod people;
 mod store;
+mod telemetry;
 mod tickets;
 
 use std::collections::BTreeMap;
@@ -37,6 +38,7 @@ pub use http::{Outside, OutsideReply, OutsideRequest};
 pub use instance::{InstanceKey, KeyError, verify_signature};
 pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
 pub use people::{Directory, DirectoryReader, People, Person, PersonKind};
+pub use telemetry::{AppError, HostCallSeen, RunEnd, RunStart, TELEMETRY_FILE, Telemetry};
 pub use tickets::{
     IssueError, JOB_TICKET_SECONDS, SignedTickets, TicketBook, TicketProblem, USER_TICKET_SECONDS,
 };

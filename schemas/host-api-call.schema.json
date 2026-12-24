@@ -39,6 +39,7 @@
             "person.preferences.get",
             "person.preferences.put",
             "audit.record",
+            "telemetry.write",
             "admin.members.list",
             "admin.members.invite",
             "admin.members.set_disabled",
@@ -60,7 +61,11 @@
             "admin.secrets.list",
             "admin.secrets.set",
             "admin.secrets.delete",
-            "admin.audit.search"
+            "admin.audit.search",
+            "admin.logs.search",
+            "admin.logs.run",
+            "admin.metrics.get",
+            "admin.errors.list"
           ]
         },
         "resource": {

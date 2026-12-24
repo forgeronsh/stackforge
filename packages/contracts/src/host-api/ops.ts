@@ -1,5 +1,14 @@
 import { z } from "zod";
 
+import {
+  ErrorGroup,
+  MetricsFilter,
+  MetricsView,
+  RunDetail,
+  RunFilter,
+  RunPage,
+  TelemetryBatch,
+} from "./telemetry.ts";
 import { Base64, Metadata, ResourceName, SecretName, SqlValue, Timestamp } from "./values.ts";
 
 /*
@@ -667,6 +676,17 @@ export const operations = {
     }),
     result: z.strictObject({}),
   },
+  /**
+   * What the app says of the run it is in: its log lines, spans, counters, and the error it did
+   * not expect. The host adds them to the run of `ctx.request_id`, takes out the secrets it gave,
+   * and drops what is past the limits rather than refuse: a log never breaks an app. No resource,
+   * no permission, not audited.
+   */
+  "telemetry.write": {
+    kind: "telemetry",
+    args: TelemetryBatch,
+    result: z.strictObject({ dropped: z.int().nonnegative() }),
+  },
   /*
    * Administration (P2-14): the ops of the system app Administration, each guarded by a system
    * permission (a Clearance granted by Forgeron to one app id) and called with the ticket of the
@@ -923,6 +943,30 @@ export const operations = {
     }),
     result: z.strictObject({ events: z.array(z.json()), more: z.boolean() }),
   },
+  /** The runs of an app with their log lines, newest first, under `system.logs.read`. */
+  "admin.logs.search": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId, ...RunFilter.shape }),
+    result: RunPage,
+  },
+  /** One run in full: its calls to the host and its spans; null once it is no longer kept. */
+  "admin.logs.run": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId, run: z.string().min(1).max(256) }),
+    result: z.strictObject({ detail: RunDetail.nullable() }),
+  },
+  /** How much an app runs, how fast, how often it fails, by minute or by hour. */
+  "admin.metrics.get": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId, ...MetricsFilter.shape }),
+    result: MetricsView,
+  },
+  /** The errors of an app, the same ones grouped, the latest first. */
+  "admin.errors.list": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId }),
+    result: z.strictObject({ errors: z.array(ErrorGroup) }),
+  },
 } as const;
 
 /** The ops guarded by a Trust permission instead of a declared resource, and that permission. */
@@ -955,6 +999,10 @@ export const permissionOps = {
   "admin.secrets.set": "system.apps.manage",
   "admin.secrets.delete": "system.apps.manage",
   "admin.audit.search": "system.audit.read",
+  "admin.logs.search": "system.logs.read",
+  "admin.logs.run": "system.logs.read",
+  "admin.metrics.get": "system.logs.read",
+  "admin.errors.list": "system.logs.read",
 } as const satisfies Partial<Record<keyof typeof operations, string>>;
 
 /** The ops of the person of the ticket: no resource, no permission, a person's ticket. */
@@ -969,6 +1017,7 @@ export type OpResult<O extends OpName> = z.infer<(typeof operations)[O]["result"
 export const resourceSchemaFor = (op: OpName) =>
   op === "host.hello" ||
   op === "audit.record" ||
+  op === "telemetry.write" ||
   op in permissionOps ||
   (personOps as readonly string[]).includes(op)
     ? z.null()

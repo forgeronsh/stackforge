@@ -4,6 +4,7 @@
 // It imports the bundle's entry module, whose default export is `{ fetch(request, env, ctx) }`
 // as on the Forgeron Runtime, and serves it on the Unix socket STACKFORGE_APP_URL names. The app
 // reaches the host through env.host (host-api/1, STACKFORGE_HOST_URL and STACKFORGE_HOST_TOKEN).
+import { AsyncLocalStorage } from "node:async_hooks";
 import { rmSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -14,6 +15,10 @@ if (!entry || !listen.startsWith("unix:")) {
   process.exit(2);
 }
 const socket = listen.slice("unix:".length);
+
+// Follows a run through its promises: the SDK puts `console.log` in the log of the request that
+// wrote it.
+globalThis[Symbol.for("stackforge.run-context")] = new AsyncLocalStorage();
 
 const mod = await import(pathToFileURL(entry).href);
 const app = mod.default;

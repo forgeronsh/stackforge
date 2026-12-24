@@ -123,3 +123,13 @@ export {
   type RealtimePeers,
   type RealtimePerson,
 } from "./realtime.ts";
+export {
+  TELEMETRY_KEEP,
+  TELEMETRY_TABLES,
+  Telemetry,
+  runOfPath,
+  type HostCallSeen,
+  type RunEnd,
+  type RunStart,
+  type TelemetryOptions,
+} from "./telemetry.ts";

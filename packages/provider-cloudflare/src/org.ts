@@ -45,7 +45,13 @@ import {
   type BackupMeta,
   type BackupStore,
 } from "./backup.ts";
-import { adminOp, type AdminReply } from "./admin.ts";
+import {
+  adminOp,
+  telemetryOp,
+  type AdminReply,
+  type AppTelemetry,
+  type TelemetryOp,
+} from "./admin.ts";
 import { NAME } from "./address.ts";
 import {
   OAuthStore,
@@ -2393,6 +2399,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         rollbackInstall: (a, t, r) => this.rollbackInstall(a, t, r),
         sendInvitation: (invitation) => this.mailInvitation(this.#handle(), invitation),
         auditOfApps: () => this.#auditOfApps(),
+        telemetryOf: (a) => this.#telemetryOf(a),
         secretDeclarations: (a) => this.secretDeclarations(a),
         secretsSet: (a) => this.secretsSet(a, ""),
         setSecret: (a, n, v, b) => this.setSecret(a, "", n, v, b),
@@ -2476,6 +2483,23 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       this.#hostedApps().map((app) => this.#appHost(org, app).audit()),
     );
     return lists.flat();
+  }
+
+  #telemetryOf(app: string): AppTelemetry {
+    return this.#appHost(this.#handle(), app) as unknown as AppTelemetry;
+  }
+
+  /**
+   * What an app logged and how it runs, for the owner of the Organization at their terminal (the
+   * deploy API checked who they are): by its id or its address label; null when it is not here.
+   */
+  async readTelemetry(
+    app: string,
+    op: TelemetryOp,
+    args: Record<string, unknown>,
+  ): Promise<unknown> {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    return row === undefined ? null : telemetryOp(this.#telemetryOf(row.app), op, args);
   }
 
   /** An admin approves the version of `app` waiting for more access. */

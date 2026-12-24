@@ -34,6 +34,7 @@ export type {
   Kv,
   Realtime,
   ListOptions,
+  AppTelemetry,
   Logger,
   LogLevel,
   Mail,

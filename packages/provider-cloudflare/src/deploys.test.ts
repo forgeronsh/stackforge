@@ -263,6 +263,23 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect(second.sealed.body).toMatchObject({ state: "live", version: "1.1.0" });
 
     const status = await lea.call("GET", "/v1/orgs/moreau/apps/lea.notes");
+    // The owner of the Organization reads what the app logged, by its id or its address label.
+    const filter = encodeURIComponent(JSON.stringify({ level: "warn", limit: 5 }));
+    for (const app of ["lea.notes", "notes"]) {
+      const base = `/v1/orgs/moreau/apps/${app}`;
+      expect(await lea.call("GET", `${base}/logs?filter=${filter}`)).toMatchObject({
+        status: 200,
+        body: { runs: [], more: false },
+      });
+      expect((await lea.call("GET", `${base}/logs/none`)).body).toEqual({ detail: null });
+      expect((await lea.call("GET", `${base}/metrics`)).body).toMatchObject({ step: "hour" });
+      expect((await lea.call("GET", `${base}/errors`)).body).toEqual({ errors: [] });
+    }
+    expect((await lea.call("GET", "/v1/orgs/moreau/apps/gone/logs")).status).toBe(404);
+    const bad = encodeURIComponent('{"level":"loud"}');
+    expect((await lea.call("GET", `/v1/orgs/moreau/apps/notes/logs?filter=${bad}`)).status).toBe(
+      400,
+    );
     expect(status.body).toMatchObject({
       app: "lea.notes",
       address: "https://notes-moreau.forgeron.test/",
@@ -310,6 +327,7 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     const theirs = await eve.call("POST", "/v1/orgs/moreau/apps/eve.notes/deploys", {});
     expect(theirs).toMatchObject({ status: 403, body: { error: { code: "SF7002" } } });
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes")).status).toBe(403);
+    expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/logs")).status).toBe(403);
 
     const bytes = new TextEncoder().encode("hello");
     const lie = await eve.call("PUT", `/v1/blobs/${sha256("other")}`, bytes);

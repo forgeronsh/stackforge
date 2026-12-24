@@ -13,6 +13,10 @@
  *   POST /v1/deploys/{id}/cancel
  *   POST /v1/orgs/{org}/apps/{app}/rollbacks   back to a version the Organization keeps
  *   GET  /v1/orgs/{org}/apps/{app}             the version live, those kept, the address
+ *   GET  /v1/orgs/{org}/apps/{app}/logs?filter=<json>      its runs with their log lines
+ *   GET  /v1/orgs/{org}/apps/{app}/logs/{run}              one run in full
+ *   GET  /v1/orgs/{org}/apps/{app}/metrics?filter=<json>   how it runs, by minute or hour
+ *   GET  /v1/orgs/{org}/apps/{app}/errors                  its errors, grouped
  */
 import { IN_TOTO_PAYLOAD_TYPE, SignatureEntrySchema } from "@stackforge/contracts/bundle";
 import {
@@ -22,10 +26,12 @@ import {
   RollbackRequestSchema,
   deployRequestProblems,
 } from "@stackforge/contracts/deploy";
+import { MetricsFilter, RunFilter } from "@stackforge/contracts/host-api";
 import { preAuthEncoding } from "@stackforge/contracts/trust";
 import { fromBase64, ulid } from "@stackforge/host-core";
 
 import type { AccountsObject } from "./accounts.ts";
+import type { TelemetryOp } from "./admin.ts";
 import type { ControlObject } from "./control.ts";
 import { appOrigin } from "./address.ts";
 import { blobKey, type BlobStore, type DeployObject, type DeployOrgHost } from "./deploys.ts";
@@ -154,6 +160,37 @@ export async function serviceBlob(
   return ok({ digest, size: raw.length });
 }
 
+/** Which reading of an app's logs a path asks for, its filter checked; null for another path. */
+function telemetryRead(
+  parts: string[],
+  url: URL,
+):
+  | { ok: true; op: TelemetryOp; args: Record<string, unknown> }
+  | { ok: false; message: string }
+  | null {
+  const [what, run, ...rest] = parts;
+  if (rest.length > 0) return null;
+  if (what === "logs" && run !== undefined)
+    return { ok: true, op: "admin.logs.run", args: { run: decodeURIComponent(run) } };
+  if (run !== undefined) return null;
+  if (what === "errors") return { ok: true, op: "admin.errors.list", args: {} };
+  if (what !== "logs" && what !== "metrics") return null;
+  let filter: unknown;
+  try {
+    filter = JSON.parse(url.searchParams.get("filter") ?? "{}");
+  } catch {
+    return { ok: false, message: "The filter is not JSON." };
+  }
+  const parsed = (what === "logs" ? RunFilter : MetricsFilter).safeParse(filter);
+  if (!parsed.success)
+    return { ok: false, message: `The filter is malformed: ${parsed.error.message}` };
+  return {
+    ok: true,
+    op: what === "logs" ? "admin.logs.search" : "admin.metrics.get",
+    args: parsed.data,
+  };
+}
+
 export async function deployApi(
   request: Request,
   url: URL,
@@ -200,6 +237,15 @@ export async function deployApi(
         "SF7002",
         `You cannot deploy to ${org}: it is not an Organization of your account.`,
       );
+    // What runs in the Organization is its owner's to read, whoever made the app.
+    const read = request.method === "GET" ? telemetryRead(parts.slice(4), url) : null;
+    if (read !== null) {
+      if (!read.ok) return apiError(400, "SF7001", read.message);
+      const found = await door.orgHost(org).readTelemetry(app, read.op, read.args);
+      return found === null
+        ? apiError(404, "SF7001", `There is no app ${app} in ${org}.`)
+        : ok(found);
+    }
     const [owner] = app.split(".");
     if (owner !== org && owner !== signed.handle)
       return apiError(

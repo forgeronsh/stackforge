@@ -66,6 +66,10 @@ export const PERMISSIONS = {
   "system.usage.manage": { level: "system", summary: "Change usage limits and budgets" },
   "system.apps.manage": { level: "system", summary: "Install, update and remove apps" },
   "system.audit.read": { level: "system", summary: "Read the audit log" },
+  "system.logs.read": {
+    level: "system",
+    summary: "Read the logs, metrics and errors of the other apps",
+  },
   "system.auth.manage": { level: "system", summary: "Manage sign-in and single sign-on" },
   "system.address": {
     level: "system",

@@ -32,6 +32,8 @@ export interface Door extends SignInDoor, Partial<Omit<AccountDoor, "mail" | "or
   /** The code of an installed app: the bundle `digest` names, `null` before any install. */
   code(org: string, app: string, digest: string | null): AppCode | Promise<AppCode>;
   capability(props: CapabilityProps): unknown;
+  /** Keeps the platform running once the answer left (`ctx.waitUntil`). */
+  later(work: Promise<unknown>): void;
   /** The pages and public files of installed versions, where they are kept. */
   assets?: AssetReader;
   /** Serves the addresses `blob.url` hands out: the platform's secret and the files' bucket. */
@@ -118,6 +120,7 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
           appHost: door.appHost,
           code: door.code,
           capability: door.capability,
+          later: door.later,
           ...(door.assets ? { assets: door.assets } : {}),
           nameOf: async (name) => (door.control ? await door.control().nameOf(name) : null),
         },
@@ -325,5 +328,6 @@ async function app(
     capability: door.capability,
     code: door.code(orgName, installed.app, installed.digest),
     person: resolved.person,
+    later: door.later,
   });
 }

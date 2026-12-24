@@ -774,6 +774,31 @@ describe("the Administration ops of an Organization", () => {
     });
   });
 
+  it("reads what an app logged for a person who may see apps, and for no one else", async () => {
+    const dev = (await org("addPerson", { name: "Dev", email: "dev@admin.test" })) as string;
+    await org("addToTeam", dev, "developer");
+    for (const [op, args, value] of [
+      ["admin.logs.search", {}, { more: false }],
+      ["admin.logs.run", { run: "nothing" }, { detail: null }],
+      ["admin.metrics.get", { step: "minute" }, { step: "minute" }],
+      ["admin.errors.list", {}, { errors: [] }],
+    ] as const) {
+      expect({ op, reply: await admin(op, { app: "hello", ...args }, dev) }).toMatchObject({
+        op,
+        reply: { ok: true, value },
+      });
+      expect({ op, reply: await admin(op, { app: "nowhere", ...args }, dev) }).toMatchObject({
+        op,
+        reply: { ok: false, kind: "precondition_failed" },
+      });
+    }
+    const eve = (await org("addPerson", { name: "Eve", email: "eve@admin.test" })) as string;
+    expect(await admin("admin.logs.search", { app: "hello" }, eve)).toMatchObject({
+      ok: false,
+      kind: "permission_denied",
+    });
+  });
+
   it("reaches the Org Host from the App Host of Administration, for the person of the ticket", async () => {
     await worker.fetch("/__test/open?host=acme/forgeron.admin", {
       method: "POST",

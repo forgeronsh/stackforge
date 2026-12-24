@@ -61,7 +61,12 @@ export type DeployBuild = Remote<
 export type DeployOrgHost = Remote<
   Pick<
     OrgHostObject,
-    "install" | "installState" | "installHistory" | "rollbackInstall" | "recordDeploy"
+    | "install"
+    | "installState"
+    | "installHistory"
+    | "rollbackInstall"
+    | "recordDeploy"
+    | "readTelemetry"
   >
 >;
 
