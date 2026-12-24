@@ -175,8 +175,15 @@ function resourcesOf(manifest: Record<string, unknown>): {
       timezone: typeof j.timezone === "string" ? j.timezone : "UTC",
     });
   }
+  if (Object.values(objectOr(manifest.tables)).some((t) => objectOr(t).trash !== undefined)) {
+    resources.push({ kind: "job", name: NIGHTLY_CRON.name });
+    crons.push(NIGHTLY_CRON);
+  }
   return { resources, crons, secrets, realtime: realtimeOf(declared.realtime) };
 }
+
+/** Each night, the SDK deletes for good what stayed long enough in a table's trash. */
+const NIGHTLY_CRON: CronJob = { name: "_sf.nightly", cron: "17 3 * * *", timezone: "UTC" };
 
 /** The channels of `resources.realtime`, as the host checks a join against them. */
 function realtimeOf(value: unknown): Record<string, RealtimeChannelRule> {

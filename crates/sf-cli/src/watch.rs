@@ -8,6 +8,7 @@ use notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 
 use crate::failure::Failure;
+use crate::types::TYPES_FILE;
 
 /// The app's secrets in dev, read again when the file changes.
 pub const ENV_FILE: &str = ".env.local";
@@ -71,6 +72,9 @@ pub fn relevant(root: &Path, path: &Path) -> Option<String> {
     let text = relative.to_str()?.replace('\\', "/");
     if is_setting(&text) {
         return Some(text);
+    }
+    if text == TYPES_FILE {
+        return None;
     }
     let first = relative.components().next()?.as_os_str().to_str()?;
     if first.starts_with('.') || first == "node_modules" || first == "dist" {

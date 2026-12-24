@@ -31,6 +31,7 @@ use crate::codes;
 use crate::failure::Failure;
 use crate::pipeline::{self, Worker};
 use crate::project::Project;
+use crate::types;
 use crate::watch::{self, Look, Watch};
 
 /// An app's process stops after this long without a request; the next one starts it again.
@@ -340,6 +341,7 @@ fn build(
         show(term, &project.root, &analysis.findings);
         return Ok(None);
     }
+    types::write(&project.root, &analysis.skeleton);
     let mut worker = Worker::start(project, bun, Mode::Build)?;
     let loaded = worker.load(&analysis, &mut |_| {})?;
     if loaded.findings.iter().any(Finding::is_error) {
