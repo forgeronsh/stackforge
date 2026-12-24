@@ -651,17 +651,7 @@ impl ::std::str::FromStr for HostRecordingLineVariant0Recording {
     }
 }
 #[doc = "`HostRecordingLineVariant0ResourcesItem`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostRecordingLineVariant0ResourcesItem {
     #[serde(
@@ -676,6 +666,11 @@ pub struct HostRecordingLineVariant0ResourcesItem {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub data_mode: ::std::option::Option<HostRecordingLineVariant0ResourcesItemDataMode>,
+    #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+    pub history: ::std::collections::HashMap<
+        ::std::string::String,
+        HostRecordingLineVariant0ResourcesItemHistoryValue,
+    >,
     pub kind: HostRecordingLineVariant0ResourcesItemKind,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub migrations: ::std::vec::Vec<::std::string::String>,
@@ -739,6 +734,24 @@ impl ::std::str::FromStr for HostRecordingLineVariant0ResourcesItemDataMode {
             _ => Err("invalid value".into()),
         }
     }
+}
+#[doc = "`HostRecordingLineVariant0ResourcesItemHistoryValue`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0ResourcesItemHistoryValue {
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub except: ::std::vec::Vec<::std::string::String>,
 }
 #[doc = "`HostRecordingLineVariant0ResourcesItemKind`"]
 #[derive(

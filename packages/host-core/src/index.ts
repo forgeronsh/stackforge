@@ -26,6 +26,7 @@ export {
 export { Failure } from "./failure.ts";
 export {
   AppDatabase,
+  HOST_TABLES,
   newRevisions,
   type DatabaseRoom,
   type QueryResult,
@@ -172,3 +173,4 @@ export {
   type RunOutcome,
   type Work,
 } from "./work.ts";
+export { dropHistory, historyTriggers, keepHistory, type HistoryRules } from "./history.ts";

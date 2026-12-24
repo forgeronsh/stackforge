@@ -373,6 +373,19 @@ export interface FindOptions<Rel = unknown, W = With<Rel>, X = InTrash> {
   trash?: X | undefined;
 }
 
+/** One write that changed a row, as the history of its table keeps it. */
+export interface HistoryEntry<Row = any> {
+  readonly id: number;
+  readonly at: Date;
+  /** The person who made it, or the job; null for a write that no action made. */
+  readonly by: string | null;
+  /** The action, query or job: `deals.move`. */
+  readonly action: string | null;
+  readonly kind: "insert" | "update" | "delete" | "trash" | "restore";
+  /** Each field that changed: `{ stage: ["new", "won"] }`. */
+  readonly changes: { readonly [F in keyof Row]?: readonly [Row[F] | null, Row[F] | null] };
+}
+
 /**
  * A table of the app, under its name in the context. In an action, writes are kept and sent as
  * one batch when the action returns (all apply or none); a read after them already sees them,
@@ -429,8 +442,36 @@ export interface TableRepo<Row extends { id: string }, Rel = unknown> {
    * there, CONFLICT when what it points at is still there or its unique fields were taken since.
    */
   restore(id: string): Promise<Row>;
+  /**
+   * What happened to a row, the last write first, in a table with a `history`; 50 entries, or
+   * `limit`. `before` an entry's id gives the older ones. A deleted row keeps its history.
+   */
+  history(
+    id: string,
+    options?: { limit?: number | undefined; before?: number | undefined },
+  ): Promise<HistoryEntry<Row>[]>;
+  /**
+   * Puts the fields of a row back as they were right after an entry of its history, and brings the
+   * row back when it was deleted since. It is a new change, which the history keeps too.
+   */
+  revert(id: string, options: { to: number }): Promise<Row>;
   /** Deletes for good the rows in the trash, all or those that match; how many. */
   emptyTrash(where?: Where<Row, Rel>): Promise<number>;
+}
+
+/**
+ * Numbers in a row, without a hole: the number is taken with the writes of the action, so an
+ * action that fails gives it back. Take the number when the thing becomes final (an invoice that
+ * is issued), never for a draft that may be deleted. Actions that take a number of the same
+ * series at the same time go one after the other.
+ */
+export interface Sequences {
+  /** The next number, from 1: `await sequences.next("invoice", { per: "2026" })`. */
+  next(name: string, options?: { per?: string | number }): Promise<number>;
+  /** The last number given, 0 before the first. */
+  last(name: string, options?: { per?: string | number }): Promise<number>;
+  /** Says that numbers up to `n` are taken, by another tool for instance. Never goes back. */
+  skipTo(name: string, n: number, options?: { per?: string | number }): Promise<void>;
 }
 
 export interface Events {
@@ -686,6 +727,7 @@ export interface BaseContext {
   authorize(rule: string, subject?: unknown): void;
   /** Kysely on the app's database; in an action its writes join the batch. */
   readonly db: Kysely<any>;
+  readonly sequences: Sequences;
   readonly events: Events;
   readonly notify: Notify;
   readonly email: Email;
