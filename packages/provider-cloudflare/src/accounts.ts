@@ -337,10 +337,12 @@ export class AccountsObject extends DurableObject<AccountBindings> {
     return { token, expires };
   }
 
-  /** Whether a handle can be taken: its form, and nobody holds it. */
+  /** Whether a handle can be taken: its form, nobody holds it, and it is not `local`, which
+   *  stands for an app's owner before its person signs in. */
   handleFree(handle: string): boolean {
     return (
       /^[a-z][a-z0-9-]{0,38}$/.test(handle) &&
+      handle !== "local" &&
       this.#rows("SELECT 1 FROM account WHERE handle = ?", handle).length === 0
     );
   }

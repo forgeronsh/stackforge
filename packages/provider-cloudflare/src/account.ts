@@ -261,6 +261,9 @@ export async function accountService(
         ? json(404, "NOT_FOUND", "Forgeron has revoked nothing yet.")
         : Response.json(list, { headers: { "cache-control": "public, max-age=300" } });
     }
+    // What every server of Forgeron Cloud trusts: public keys, for `stackforge verify`.
+    if (path === "/v1/trust-root" && request.method === "GET" && control !== undefined)
+      return Response.json(await control.trustRoot(), { headers: NO_STORE });
     const bearer = request.headers.get("authorization") ?? "";
     if (bearer.startsWith("Bearer sfk_") && control !== undefined) {
       // A CI job's service key: it uploads a bundle and has it sealed, nothing else.

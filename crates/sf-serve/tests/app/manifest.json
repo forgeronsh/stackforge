@@ -11,6 +11,7 @@
     "personSecrets": {},
     "realtime": {}
   },
+  "permissions": { "notifications.in-app": { "level": "standard" } },
   "jobs": {},
   "data": []
 }

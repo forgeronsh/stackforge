@@ -29,6 +29,7 @@ export const crm = app({
     },
   },
   permissions: {
+    "notifications.in-app": { level: "standard", why: "Tell the owner in the app." },
     "email.send": { level: "sensitive", why: "Remind the owner of a stale deal." },
     "jobs.background": { level: "sensitive", why: "Look for stale deals every morning." },
     "network.fetch": { level: "sensitive", why: "Fetch company data.", targets: ["api.insee.fr"] },

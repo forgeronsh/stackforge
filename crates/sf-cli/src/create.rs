@@ -118,7 +118,7 @@ fn answers(args: &CreateArgs, ask: bool, yes: bool) -> Result<Answers, Failure> 
     };
 
     let owner = match args.owner.as_deref() {
-        Some("me") => LOCAL_OWNER.to_owned(),
+        Some("me") => me(),
         Some(handle) => {
             check_segment(handle).map_err(|p| bad_name(handle, &p.to_string()))?;
             handle.to_owned()
@@ -128,7 +128,12 @@ fn answers(args: &CreateArgs, ask: bool, yes: bool) -> Result<Answers, Failure> 
                 (
                     "me".to_owned(),
                     "Just me".to_owned(),
-                    format!("{LOCAL_OWNER}.{name}, set for real when you sign in"),
+                    match me() {
+                        me if me == LOCAL_OWNER => {
+                            format!("{LOCAL_OWNER}.{name}, yours for real at your first deploy")
+                        }
+                        me => app_id(&me, &name),
+                    },
                 ),
                 (
                     "org".to_owned(),
@@ -146,10 +151,10 @@ fn answers(args: &CreateArgs, ask: bool, yes: bool) -> Result<Answers, Failure> 
                 .map_err(cancelled)?
                 .trim()
                 .to_owned(),
-                _ => LOCAL_OWNER.to_owned(),
+                _ => me(),
             }
         }
-        None if yes => LOCAL_OWNER.to_owned(),
+        None if yes => me(),
         None => return Err(needs_answer("the owner", "--owner me, or --owner <handle>")),
     };
     Ok(Answers {
@@ -157,6 +162,14 @@ fn answers(args: &CreateArgs, ask: bool, yes: bool) -> Result<Answers, Failure> 
         template,
         owner,
     })
+}
+
+/// The owner `me` stands for: your handle once this computer is signed in, else `local`, which
+/// the first deploy replaces by it.
+fn me() -> String {
+    crate::identity::my_handle()
+        .filter(|handle| check_segment(handle).is_ok())
+        .unwrap_or_else(|| LOCAL_OWNER.to_owned())
 }
 
 fn check_empty(dir: &Path) -> Result<(), Failure> {
@@ -173,27 +186,26 @@ fn check_empty(dir: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
+/// The Stackforge packages the project gets: those this binary carries, or a checkout's.
 fn packages(args: &CreateArgs, dir: &Path) -> Result<Packages, Failure> {
     if template::in_stackforge_workspace(dir) {
         return Ok(Packages::Workspace);
     }
-    let found = args
-        .packages
-        .clone()
-        .or_else(template::default_packages_dir)
-        .filter(|d| d.join("sdk/package.json").is_file());
-    let Some(folder) = found else {
-        return Err(Failure::new(
-            Finding::error(
-                codes::NO_PACKAGES,
-                "The Stackforge packages to install are not found",
-            )
-            .note("Stackforge is not published yet: a project links the packages of a checkout")
-            .help("pass --packages <checkout>/packages, or set STACKFORGE_PACKAGES"),
-        ));
+    let Some(folder) = &args.packages else {
+        return Ok(Packages::Vendored(template::embedded_packages()));
     };
-    let folder = std::fs::canonicalize(&folder).map_err(|e| Failure::io(&folder, &e))?;
-    Ok(Packages::Folder(folder))
+    template::packages_in(folder)
+        .map(Packages::Vendored)
+        .map_err(|e| {
+            Failure::new(
+                Finding::error(
+                    codes::NO_PACKAGES,
+                    format!("{} does not hold the Stackforge packages", folder.display()),
+                )
+                .note(e.to_string())
+                .help("pass the packages/ folder of a Stackforge checkout, or leave --packages and STACKFORGE_PACKAGES out"),
+            )
+        })
 }
 
 fn install_dependencies(bun: &Path, dir: &Path) -> Result<String, Failure> {

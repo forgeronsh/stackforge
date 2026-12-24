@@ -147,3 +147,30 @@ export const sha256 = (text: string): string => `sha256:${toHex(sha256Bytes(utf8
 
 /** The hex MD5 of bytes: a blob's etag. */
 export const md5Hex = (bytes: Uint8Array): string => toHex(md5Bytes(bytes));
+
+/**
+ * A 128-bit mark of a text, to see that rows changed: four 32-bit lanes of murmur-like mixing.
+ * Not a cryptographic hash. The SHA-256 above runs at some 25 MB/s, too slow to pay on every
+ * read of an action, and nobody gains from two rows that collide: only their own write.
+ */
+export function fingerprint(text: string): string {
+  let a = 0x243f6a88;
+  let b = 0x85a308d3;
+  let c = 0x13198a2e;
+  let d = 0x03707344;
+  for (let i = 0; i < text.length; i += 1) {
+    const unit = text.charCodeAt(i);
+    a = Math.imul(b ^ unit, 0x239b961b) ^ (a >>> 15);
+    b = Math.imul(c ^ unit, 0xab0e9789) ^ (b >>> 13);
+    c = Math.imul(d ^ unit, 0x38b34ae5) ^ (c >>> 16);
+    d = Math.imul(a ^ unit, 0xa1e38b93) ^ (d >>> 14);
+  }
+  const lanes = [a ^ text.length, b, c, d].map((lane) => {
+    let h = lane ^ (lane >>> 16);
+    h = Math.imul(h, 0x85ebca6b);
+    h ^= h >>> 13;
+    h = Math.imul(h, 0xc2b2ae35);
+    return ((h ^ (h >>> 16)) >>> 0).toString(16).padStart(8, "0");
+  });
+  return lanes.join("");
+}

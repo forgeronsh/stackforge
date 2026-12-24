@@ -1,0 +1,74 @@
+# Deploys the Builds service of Forgeron Cloud (packages/provider-cloudflare,
+# wrangler.builds.jsonc): its Worker and the image of its builder, with the CLI of this commit.
+# By hand only (Actions, Deploy the Builds service, Run workflow): after a merge that changes
+# the CLI's build or analysis, `builder/`, or what `src/builds-worker.ts` imports. Until then the
+# service keeps the version it has, which refuses what is newer than it.
+#
+# The image builds a real app here before anything is deployed (scripts/smoke-builder.ts).
+#
+# Secrets: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, as deploy-cloud.yml. The token also
+# needs Workers Containers Write on the account.
+name: Deploy the Builds service
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: "Deploy to production (unticked: build and test the image only)"
+        type: boolean
+        default: false
+
+permissions: {}
+
+# Never beside a deploy of the platform or a release of the system apps, which use the builds.
+concurrency:
+  group: deploy-cloud
+  cancel-in-progress: false
+
+jobs:
+  builds:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Build the CLI of the image
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release --locked -p sf-cli --target x86_64-unknown-linux-musl
+      - name: Build an app with the image
+        working-directory: packages/provider-cloudflare
+        run: |
+          set -euo pipefail
+          bun scripts/builder-context.ts
+          bun scripts/smoke-builder.ts
+      - name: Check the configuration
+        working-directory: packages/provider-cloudflare
+        run: bunx wrangler@4.176.0 deploy --config wrangler.builds.jsonc --dry-run
+      - name: Deploy
+        if: inputs.deploy && github.ref == 'refs/heads/main'
+        working-directory: packages/provider-cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error title=Missing secret::the repository secret $name is not set (Settings, Secrets and variables, Actions). Nothing was deployed."
+              exit 1
+            fi
+          done
+          bunx wrangler@4.176.0 deploy --config wrangler.builds.jsonc

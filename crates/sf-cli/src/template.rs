@@ -1,9 +1,14 @@
 //! The templates of `create`, embedded by build.rs from examples/, and how a template becomes a
-//! project: its app id in app.ts, its name in package.json, and its Stackforge dependencies.
+//! project: its app id in app.ts, its name in package.json, and its Stackforge packages, copied
+//! under `vendor/`. They are not published: in the project, they go wherever it goes, so its
+//! lockfile installs as well in Forgeron Cloud's builder as on this computer.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use crate::project::set_app_id;
 
 include!(concat!(env!("OUT_DIR"), "/templates.rs"));
+include!("shipped.rs");
 
 /// The template `create` offers first.
 pub const DEFAULT: &str = "hello";
@@ -34,14 +39,100 @@ pub fn hint(name: &str) -> &'static str {
     }
 }
 
-/// What the project's package.json points its Stackforge packages at.
+/// A Stackforge package, as a project gets it.
+#[derive(Clone, Debug)]
+pub struct Package {
+    /// `@stackforge/<something>`, from its package.json.
+    name: String,
+    /// Its folder of packages/, and of the project's `vendor/`.
+    folder: String,
+    files: Vec<(String, Vec<u8>)>,
+}
+
+/// Where the project's Stackforge packages come from.
 #[derive(Clone, Debug)]
 pub enum Packages {
     /// Inside the Stackforge repository's workspaces: keep `workspace:*`.
     Workspace,
-    /// A folder holding the packages (`packages/` of a Stackforge checkout): `file:` links, and
-    /// overrides so that their own `workspace:*` dependencies resolve too.
-    Folder(PathBuf),
+    /// Copied into the project, under `vendor/`.
+    Vendored(Vec<Package>),
+}
+
+/// The folder of a project that holds its Stackforge packages.
+const VENDOR: &str = "vendor";
+
+const VENDOR_README: &str = "\
+# Stackforge packages
+
+The Stackforge packages this project runs on, copied here by `stackforge create`: they are not
+published on a registry. Commit this folder, since `bun.lock` and `stackforge deploy` need it. Do
+not edit it.
+";
+
+impl Package {
+    fn new(folder: &str, files: Vec<(String, Vec<u8>)>) -> Option<Self> {
+        let (_, text) = files.iter().find(|(path, _)| path == "package.json")?;
+        let json: serde_json::Value = serde_json::from_slice(text).ok()?;
+        Some(Self {
+            name: json.get("name")?.as_str()?.to_owned(),
+            folder: folder.to_owned(),
+            files,
+        })
+    }
+
+    fn package_json(&self) -> &str {
+        self.files
+            .iter()
+            .find(|(path, _)| path == "package.json")
+            .and_then(|(_, bytes)| std::str::from_utf8(bytes).ok())
+            .unwrap_or_default()
+    }
+}
+
+/// The packages this binary carries: those of the sources it was built from.
+pub fn embedded_packages() -> Vec<Package> {
+    PACKAGES
+        .iter()
+        .filter_map(|(folder, files)| {
+            let files = files
+                .iter()
+                .map(|(path, bytes)| ((*path).to_owned(), bytes.to_vec()))
+                .collect();
+            Package::new(folder, files)
+        })
+        .collect()
+}
+
+/// The packages of a `packages/` folder of a checkout (`--packages`).
+pub fn packages_in(dir: &Path) -> std::io::Result<Vec<Package>> {
+    let mut found = Vec::new();
+    for folder in SHIPPED_PACKAGES {
+        let mut files = Vec::new();
+        read_shipped(&dir.join(folder), "", &mut files)?;
+        found.extend(Package::new(folder, files));
+    }
+    Ok(found)
+}
+
+fn read_shipped(
+    dir: &Path,
+    prefix: &str,
+    files: &mut Vec<(String, Vec<u8>)>,
+) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !shipped_file(&name) {
+            continue;
+        }
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            read_shipped(&entry.path(), &format!("{prefix}{name}/"), files)?;
+        } else if kind.is_file() {
+            files.push((format!("{prefix}{name}"), std::fs::read(entry.path())?));
+        }
+    }
+    Ok(())
 }
 
 /// The files of a new project from a template.
@@ -68,9 +159,69 @@ pub fn render(
         .collect();
     if !out.iter().any(|(p, _)| p == ".gitignore") {
         out.push((".gitignore".to_owned(), GITIGNORE.as_bytes().to_vec()));
-        out.sort();
+    }
+    if let Packages::Vendored(all) = packages {
+        let named = out
+            .iter()
+            .find(|(p, _)| p == "package.json")
+            .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+            .unwrap_or_default();
+        out.extend(vendored(&named, all));
+    }
+    out.sort();
+    out
+}
+
+/// The files of `vendor/`: the packages the project's package.json names and what they depend on
+/// in turn, each pointing at the others by a relative `file:` link.
+fn vendored(package_json: &str, all: &[Package]) -> Vec<(String, Vec<u8>)> {
+    let mut out = vec![(
+        format!("{VENDOR}/README.md"),
+        VENDOR_README.as_bytes().to_vec(),
+    )];
+    for package in reachable(package_json, all) {
+        for (path, bytes) in &package.files {
+            let bytes = if path == "package.json" {
+                let text = without_block(package.package_json(), "devDependencies");
+                link(&text, "../", all).into_bytes()
+            } else {
+                bytes.clone()
+            };
+            out.push((format!("{VENDOR}/{}/{path}", package.folder), bytes));
+        }
     }
     out
+}
+
+/// `workspace:*` dependencies as `file:` ones, `prefix` before each package's folder.
+fn link(package_json: &str, prefix: &str, all: &[Package]) -> String {
+    all.iter().fold(package_json.to_owned(), |text, package| {
+        text.replace(
+            &format!("\"{}\": \"workspace:*\"", package.name),
+            &format!("\"{}\": \"file:{prefix}{}\"", package.name, package.folder),
+        )
+    })
+}
+
+/// A package.json without one of its flat blocks (`devDependencies`), by text: the order of
+/// `exports` and `imports` means something, so the file is not written again from a map.
+fn without_block(text: &str, key: &str) -> String {
+    let Some(start) = text.find(&format!("\"{key}\"")) else {
+        return text.to_owned();
+    };
+    let Some(end) = text
+        .get(start..)
+        .and_then(|rest| rest.find('}'))
+        .map(|at| start + at + 1)
+    else {
+        return text.to_owned();
+    };
+    let head = text.get(..start).unwrap_or_default();
+    let tail = text.get(end..).unwrap_or_default();
+    match tail.trim_start().strip_prefix(',') {
+        Some(rest) => format!("{head}{}", rest.trim_start()),
+        None => format!("{}{tail}", head.trim_end().trim_end_matches(',')),
+    }
 }
 
 /// What a project never commits: dependencies and what Stackforge writes.
@@ -79,17 +230,6 @@ const GITIGNORE: &str = "node_modules/\n.stackforge/\n.env.local\n";
 /// The build worker comes with `@stackforge/build`: a project needs it to run dev and build.
 const BUILD_PACKAGE: &str = "@stackforge/build";
 
-fn set_app_id(source: &str, app_id: &str) -> String {
-    match crate::project::id_span(source) {
-        Some((start, end)) => format!(
-            "{}{app_id}{}",
-            source.get(..start).unwrap_or_default(),
-            source.get(end..).unwrap_or_default()
-        ),
-        None => source.to_owned(),
-    }
-}
-
 /// Sets the `"name"` and rewrites the `@stackforge/*` dependencies, by text so that the file
 /// keeps its order and layout.
 fn package_json(text: &str, project: &str, packages: &Packages) -> String {
@@ -97,30 +237,9 @@ fn package_json(text: &str, project: &str, packages: &Packages) -> String {
     if !out.contains(BUILD_PACKAGE) {
         out = add_dev_dependency(&out, BUILD_PACKAGE, "workspace:*");
     }
-    let Packages::Folder(dir) = packages else {
-        return out;
-    };
-    let all = stackforge_packages(dir);
-    let names = reachable(&out, &all);
-    for (name, path) in &names {
-        let from = format!("\"{name}\": \"workspace:*\"");
-        let to = format!("\"{name}\": \"file:{}\"", path.display());
-        out = out.replace(&from, &to);
-    }
-    if names.is_empty() || out.contains("\"overrides\"") {
-        return out;
-    }
-    let overrides = names
-        .iter()
-        .map(|(name, path)| format!("    \"{name}\": \"file:{}\"", path.display()))
-        .collect::<Vec<_>>()
-        .join(",\n");
-    match out.rfind('}') {
-        Some(end) => {
-            let head = out.get(..end).unwrap_or_default().trim_end();
-            format!("{head},\n  \"overrides\": {{\n{overrides}\n  }}\n}}\n")
-        }
-        None => out,
+    match packages {
+        Packages::Workspace => out,
+        Packages::Vendored(all) => link(&out, &format!("./{VENDOR}/"), all),
     }
 }
 
@@ -171,70 +290,31 @@ fn replace_string_value(text: &str, key: &str, value: &str) -> String {
     )
 }
 
-/// The packages the project installs: those its package.json names, and what they depend on
-/// in turn. Bun resolves the devDependencies of a `file:` package too, so they count.
-fn reachable(package_json: &str, all: &[(String, PathBuf)]) -> Vec<(String, PathBuf)> {
-    let deps_of = |text: &str| -> Vec<String> {
-        let json: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
-        ["dependencies", "devDependencies", "peerDependencies"]
-            .iter()
-            .filter_map(|k| json.get(k).and_then(|d| d.as_object()))
-            .flat_map(|d| d.keys().cloned())
-            .filter(|n| n.starts_with("@stackforge/"))
-            .collect()
-    };
-    let mut todo = deps_of(package_json);
-    let mut seen: Vec<(String, PathBuf)> = Vec::new();
+/// The packages the project installs: those its package.json names, and what they depend on in
+/// turn (not their devDependencies, which `vendor/` leaves out).
+fn reachable<'a>(package_json: &str, all: &'a [Package]) -> Vec<&'a Package> {
+    let mut todo = stackforge_deps(package_json, &["dependencies", "devDependencies"]);
+    let mut seen: Vec<&Package> = Vec::new();
     while let Some(name) = todo.pop() {
-        if seen.iter().any(|(n, _)| *n == name) {
+        if seen.iter().any(|p| p.name == name) {
             continue;
         }
-        let Some((_, folder)) = all.iter().find(|(n, _)| *n == name) else {
+        let Some(package) = all.iter().find(|p| p.name == name) else {
             continue;
         };
-        if let Ok(text) = std::fs::read_to_string(folder.join("package.json")) {
-            let json: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-            for key in ["dependencies", "devDependencies", "peerDependencies"] {
-                if let Some(d) = json.get(key).and_then(|d| d.as_object()) {
-                    todo.extend(d.keys().filter(|n| n.starts_with("@stackforge/")).cloned());
-                }
-            }
-        }
-        seen.push((name, folder.clone()));
+        todo.extend(stackforge_deps(package.package_json(), &["dependencies"]));
+        seen.push(package);
     }
-    seen.sort();
     seen
 }
 
-/// Every package of a packages folder: (name from its package.json, its folder), sorted.
-pub fn stackforge_packages(dir: &Path) -> Vec<(String, PathBuf)> {
-    let mut found = Vec::new();
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return found;
-    };
-    for entry in entries.flatten() {
-        let folder = entry.path();
-        let Ok(text) = std::fs::read_to_string(folder.join("package.json")) else {
-            continue;
-        };
-        let name = serde_json::from_str::<serde_json::Value>(&text)
-            .ok()
-            .and_then(|v| v.get("name").and_then(|n| n.as_str()).map(str::to_owned));
-        if let Some(name) = name.filter(|n| n.starts_with("@stackforge/")) {
-            found.push((name, folder));
-        }
-    }
-    found.sort();
-    found
-}
-
-/// Where the Stackforge packages are when no flag says it: the checkout this binary was built
-/// from, while it still exists (phase 1, nothing is published).
-pub fn default_packages_dir() -> Option<PathBuf> {
-    let dir = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../packages"));
-    std::fs::canonicalize(dir)
-        .ok()
-        .filter(|d| d.join("sdk/package.json").is_file())
+fn stackforge_deps(package_json: &str, keys: &[&str]) -> Vec<String> {
+    let json: serde_json::Value = serde_json::from_str(package_json).unwrap_or_default();
+    keys.iter()
+        .filter_map(|k| json.get(k).and_then(|d| d.as_object()))
+        .flat_map(|d| d.keys().cloned())
+        .filter(|n| n.starts_with("@stackforge/"))
+        .collect()
 }
 
 /// True when `dir` is inside a Stackforge checkout's `examples/`, where `workspace:*` resolves.
@@ -250,8 +330,11 @@ pub fn in_stackforge_workspace(dir: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Packages, package_json, set_app_id};
-    use std::path::PathBuf;
+    use super::{
+        Packages, embedded_packages, files, names, package_json, packages_in, render, set_app_id,
+        without_block,
+    };
+    use std::path::Path;
 
     #[test]
     fn writes_the_new_app_id() {
@@ -290,34 +373,78 @@ mod tests {
     }
 
     #[test]
-    fn links_a_packages_folder_with_overrides() {
-        let dir = tempfile::tempdir().unwrap();
-        for (folder, name) in [
-            ("sdk", "@stackforge/sdk"),
-            ("contracts", "@stackforge/contracts"),
-            ("build", "@stackforge/build"),
-            ("socle", "@stackforge/socle"),
-        ] {
-            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
-            std::fs::write(
-                dir.path().join(folder).join("package.json"),
-                if folder == "sdk" {
-                    format!("{{\"name\":\"{name}\",\"dependencies\":{{\"@stackforge/contracts\":\"workspace:*\"}}}}")
-                } else {
-                    format!("{{\"name\":\"{name}\"}}")
-                },
-            )
-            .unwrap();
+    fn a_project_carries_every_package_it_installs() {
+        let packages = Packages::Vendored(embedded_packages());
+        for template in names() {
+            let out = render(files(template).unwrap(), "lea.crm", "crm", &packages);
+            let text = |path: &str| {
+                let (_, bytes) = out
+                    .iter()
+                    .find(|(p, _)| p == path)
+                    .unwrap_or_else(|| panic!("{template}: no {path}"));
+                String::from_utf8(bytes.clone()).unwrap()
+            };
+            let mut manifests = vec!["package.json".to_owned()];
+            manifests.extend(
+                out.iter()
+                    .map(|(p, _)| p.clone())
+                    .filter(|p| p.starts_with("vendor/") && p.ends_with("/package.json")),
+            );
+            assert!(manifests.len() > 5, "{manifests:?}");
+            for manifest in manifests {
+                let json: serde_json::Value = serde_json::from_str(&text(&manifest)).unwrap();
+                let dir = manifest.trim_end_matches("package.json");
+                assert!(dir.is_empty() || json.get("devDependencies").is_none());
+                for key in ["dependencies", "devDependencies"] {
+                    let deps = json.get(key).and_then(|d| d.as_object());
+                    for (name, spec) in deps.into_iter().flatten() {
+                        let spec = spec.as_str().unwrap();
+                        assert!(!spec.starts_with("workspace:"), "{manifest}: {name} {spec}");
+                        // A link stays in the project, and what it names is there.
+                        if let Some(link) = spec.strip_prefix("file:") {
+                            let folder = link
+                                .strip_prefix(if dir.is_empty() { "./vendor/" } else { "../" })
+                                .unwrap_or_else(|| panic!("{manifest}: {name} {spec}"));
+                            let there = text(&format!("vendor/{folder}/package.json"));
+                            assert!(there.contains(&format!("\"{name}\"")), "{name} {spec}");
+                        }
+                    }
+                }
+            }
+            // The repository's own tests and configuration stay out.
+            assert!(!out.iter().any(|(p, _)| {
+                p.starts_with("vendor/")
+                    && (p.ends_with(".test.ts") || p.ends_with("tsconfig.json"))
+            }));
         }
-        let text = "{\n  \"name\": \"hello\",\n  \"dependencies\": {\n    \"@stackforge/sdk\": \"workspace:*\"\n  }\n}\n";
-        let out = package_json(text, "crm", &Packages::Folder(PathBuf::from(dir.path())));
-        let json: serde_json::Value = serde_json::from_str(&out).unwrap();
-        let sdk = format!("file:{}", dir.path().join("sdk").display());
-        assert_eq!(json["dependencies"]["@stackforge/sdk"], sdk.as_str());
-        assert_eq!(json["overrides"]["@stackforge/sdk"], sdk.as_str());
-        assert!(json["overrides"]["@stackforge/contracts"].is_string());
-        assert!(json["overrides"].get("@stackforge/socle").is_none());
-        let build = format!("file:{}", dir.path().join("build").display());
-        assert_eq!(json["devDependencies"]["@stackforge/build"], build.as_str());
+    }
+
+    #[test]
+    fn a_checkout_gives_the_same_packages_as_the_binary() {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../packages"));
+        let sorted = |mut packages: Vec<super::Package>| {
+            for p in &mut packages {
+                p.files.sort();
+            }
+            packages
+                .into_iter()
+                .map(|p| (p.name, p.folder, p.files))
+                .collect::<Vec<_>>()
+        };
+        assert!(sorted(packages_in(dir).unwrap()) == sorted(embedded_packages()));
+    }
+
+    #[test]
+    fn removes_a_block_wherever_it_is() {
+        for text in [
+            r#"{ "a": 1, "devDependencies": { "x": "1" }, "b": 2 }"#,
+            r#"{ "a": 1, "b": 2, "devDependencies": { "x": "1" } }"#,
+            r#"{ "devDependencies": {}, "a": 1, "b": 2 }"#,
+            r#"{ "a": 1, "b": 2 }"#,
+        ] {
+            let json: serde_json::Value =
+                serde_json::from_str(&without_block(text, "devDependencies")).unwrap();
+            assert_eq!(json, serde_json::json!({ "a": 1, "b": 2 }), "{text}");
+        }
     }
 }

@@ -17,6 +17,7 @@ use sf_core::access::app::{AppAccess, Grant};
 use sf_core::access::platform::admin_op_permission;
 use sf_core::access::subject::{ADMIN_TEAM, Subject};
 use sf_core::host::{ErrorKind, HostError, OpResult};
+use sf_front::ByLabel;
 use sf_install::{Refusal, Release, Rollback, revocations};
 use sf_members::MemberError;
 
@@ -38,26 +39,26 @@ pub(crate) struct OrgAdmin {
     org: Arc<Org>,
     state_dir: PathBuf,
     apps: Vec<AdminApp>,
-    /// The installed apps, known once every app has booted.
-    installed: OnceLock<BTreeMap<String, Arc<LiveApp>>>,
+    /// The installed apps, which come and go while the server runs.
+    installed: ByLabel<Arc<LiveApp>>,
     /// What the server trusts, when its apps are installed from sealed bundles.
     trust: OnceLock<Arc<ServerTrust>>,
 }
 
 impl OrgAdmin {
-    pub(crate) fn new(org: Arc<Org>, state_dir: &Path, apps: Vec<AdminApp>) -> Arc<Self> {
+    pub(crate) fn new(
+        org: Arc<Org>,
+        state_dir: &Path,
+        apps: Vec<AdminApp>,
+        installed: ByLabel<Arc<LiveApp>>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             org,
             state_dir: state_dir.to_path_buf(),
             apps,
-            installed: OnceLock::new(),
+            installed,
             trust: OnceLock::new(),
         })
-    }
-
-    /// The installed apps, once booted.
-    pub(crate) fn set_installed(&self, installed: BTreeMap<String, Arc<LiveApp>>) {
-        let _set = self.installed.set(installed);
     }
 
     /// What the server trusts, once its admin socket is about to answer.
@@ -80,22 +81,30 @@ impl OrgAdmin {
     }
 
     fn installed(&self, label: &str) -> Option<Arc<LiveApp>> {
-        self.installed.get()?.get(label).cloned()
+        self.installed.get(label)
     }
 
-    fn app(&self, label: &str) -> Result<&AdminApp, HostError> {
-        self.apps
-            .iter()
+    /// Every app of the server: the fixed ones, then the installed ones.
+    fn apps(&self) -> Vec<AdminApp> {
+        let installed = self.installed.all();
+        let mut apps = self.apps.clone();
+        apps.extend(installed.into_iter().map(|(label, live)| AdminApp {
+            label,
+            bundle_dir: live.live_dir(),
+        }));
+        apps
+    }
+
+    fn app(&self, label: &str) -> Result<AdminApp, HostError> {
+        self.apps()
+            .into_iter()
             .find(|a| a.label == label)
             .ok_or_else(|| refused(format!("No app `{label}` on this server.")))
     }
 
     /// The manifest of the version that serves.
     fn manifest(&self, app: &AdminApp) -> Value {
-        let dir = self
-            .installed(&app.label)
-            .map_or_else(|| app.bundle_dir.clone(), |live| live.live_dir());
-        std::fs::read_to_string(dir.join("manifest.json"))
+        std::fs::read_to_string(app.bundle_dir.join("manifest.json"))
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or(Value::Null)
@@ -447,7 +456,7 @@ fn teams_list(admin: &OrgAdmin) -> OpResult {
 
 fn apps_list(admin: &OrgAdmin) -> OpResult {
     let mut apps = Vec::new();
-    for app in &admin.apps {
+    for app in &admin.apps() {
         let manifest = admin.manifest(app);
         let text = |pointer: &str| {
             manifest
@@ -515,7 +524,7 @@ fn set_access(admin: &OrgAdmin, args: &Value) -> OpResult {
         .and_then(Grant::from_json)
         .ok_or_else(|| refused("The grant is not one of all, profile, custom, none."))?;
     let declared = admin
-        .manifest(app)
+        .manifest(&app)
         .get("access")
         .cloned()
         .unwrap_or(Value::Null);
@@ -567,7 +576,7 @@ fn trust_check(admin: &OrgAdmin) -> Value {
     let list = admin.trust.get().and_then(|t| t.list());
     let entries = list.as_ref().map_or(&[][..], |l| l.entries.as_slice());
     let mut versions = Vec::new();
-    for app in &admin.apps {
+    for app in &admin.apps() {
         let Some(live) = admin.installed(&app.label) else {
             continue;
         };
@@ -749,7 +758,7 @@ fn audit_search(admin: &OrgAdmin, args: &Value) -> OpResult {
         .unwrap_or(100);
     let mut events: Vec<Value> = Vec::new();
     for entry in admin
-        .apps
+        .apps()
         .iter()
         .filter(|a| app.is_none_or(|l| l == a.label))
     {
@@ -863,8 +872,8 @@ mod tests {
                 label: "notes".into(),
                 bundle_dir: notes,
             }],
+            ByLabel::default(),
         );
-        shared.set_installed(BTreeMap::new());
         Fixture {
             admin: shared.for_app("admin"),
             dir,

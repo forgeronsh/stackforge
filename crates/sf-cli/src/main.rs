@@ -12,16 +12,22 @@ mod create;
 mod deploy;
 mod dev;
 mod failure;
+mod host;
+mod hostfile;
 mod identity;
+mod jobs;
 mod org;
 mod pipeline;
 mod project;
 mod runtime;
 mod sandbox;
+mod seal;
 mod secrets;
 mod serve;
 mod submit;
 mod template;
+mod verify;
+mod watch;
 
 use std::process::ExitCode;
 
@@ -29,7 +35,9 @@ use clap::Parser;
 use sf_core::exit::Exit;
 use sf_term::{Mode, Term};
 
-use crate::cli::{AuditCommand, Cli, Command, DeveloperCommand, OrgCommand, SecretsCommand};
+use crate::cli::{
+    AuditCommand, Cli, Command, DeveloperCommand, OrgCommand, SecretsCommand, TrustCommand,
+};
 use crate::failure::Failure;
 
 fn main() -> ExitCode {
@@ -42,8 +50,12 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Create(args) => create::run(&term, &args, cli.yes),
         Command::Dev(args) => dev::run(&term, &args, cli.verbose),
+        Command::Jobs(args) => jobs::run(&term, &args),
         Command::Build(args) => build::run(&term, &args),
         Command::Serve(args) => serve::run(&term, &args),
+        Command::Host(args) => host::run(&term, &args),
+        Command::Trust(TrustCommand::InitRoot(args)) => seal::run_init_root(&term, &args),
+        Command::Trust(TrustCommand::Seal(args)) => seal::run_seal(&term, &args),
         Command::Audit(AuditCommand::Export(args)) => audit::export(&term, &args),
         Command::Audit(AuditCommand::Verify(args)) => audit::verify(&term, &args),
         Command::Secrets(SecretsCommand::Set(args)) => secrets::set(&term, &args),
@@ -62,6 +74,7 @@ fn main() -> ExitCode {
         Command::Deploy(args) => deploy::run(&term, &args, cli.verbose),
         Command::Rollback(args) => deploy::rollback(&term, &args),
         Command::Status(args) => deploy::status(&term, &args),
+        Command::Verify(args) => verify::run(&term, &args, cli.verbose),
         Command::Developer(DeveloperCommand::Join(args)) => submit::join(&term, &args),
         Command::Developer(DeveloperCommand::Key(args)) => submit::key(&term, &args),
         Command::Developer(DeveloperCommand::Keys) => submit::keys(&term),

@@ -26,7 +26,7 @@ use http_body_util::BodyExt;
 use serde_json::json;
 use sf_core::access::{AppAccess, Method as ProofMethod, SessionPolicy};
 use sf_core::host::Actor;
-use sf_front::{Admission, BoxFuture, Gate, SESSION_COOKIE, Site, cookie};
+use sf_front::{Admission, BoxFuture, Gate, SESSION_COOKIE, Site, cookie, from_own_pages};
 use sf_host::{CapturedMail, Directory, Mailbox, Person, PersonKind};
 use sf_members::{MemberError, Members};
 
@@ -195,6 +195,14 @@ impl Org {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(name.to_owned(), info);
         Ok(())
+    }
+
+    /// The app of an address was removed: it leaves the launcher.
+    pub(crate) fn forget_app(&self, name: &str) {
+        self.apps
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(name);
     }
 
     /// The server's Vault.
@@ -606,6 +614,10 @@ impl Site for SignInSite {
 impl SignInSite {
     async fn serve(&self, request: Request) -> Response<Body> {
         let org = &self.0;
+        // The forms of this site are its own pages': no other page signs a browser in or out.
+        if !from_own_pages(&request) {
+            return page(StatusCode::FORBIDDEN, "Not from this address", "");
+        }
         let method = request.method().clone();
         let path = request.uri().path().to_owned();
         let query = parse_form(request.uri().query().unwrap_or(""));
