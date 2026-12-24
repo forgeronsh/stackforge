@@ -84,7 +84,6 @@ export function Shell(props: {
           apps={launcher?.apps ?? []}
           current={launcher?.current ?? "tasks"}
           hub={launcher?.hub}
-          system={["admin"]}
         />
       }
       nav={PLACES.map((section) => ({

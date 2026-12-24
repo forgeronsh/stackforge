@@ -15,6 +15,9 @@ import "@stackforge/ui/styles.css";
 import { Link, type Launcher } from "@stackforge/sdk/pages";
 import type { ReactNode } from "react";
 
+import { Grain } from "./grain.tsx";
+import "./hub.css";
+
 /** The account page is listed as an app of the switcher, after the apps of the person. */
 const ACCOUNT_ID = "account";
 
@@ -31,7 +34,7 @@ function Switcher(props: { launcher: Launcher; current?: string }) {
       apps={appsOf(props.launcher)}
       {...(props.current ? { current: props.current } : {})}
       hub={props.launcher.hub}
-      system={["admin", ACCOUNT_ID]}
+      system={[ACCOUNT_ID]}
     />
   );
 }
@@ -57,7 +60,7 @@ function Account(props: { launcher: Launcher; wide?: boolean }) {
   );
 }
 
-/** The home page's frame: the top bar, then a centred column. */
+/** The home page's frame: the top bar, then a sheet with a centred column. */
 export function HubFrame(props: { launcher: Launcher; children: ReactNode }) {
   return (
     <>
@@ -65,7 +68,10 @@ export function HubFrame(props: { launcher: Launcher; children: ReactNode }) {
         switcher={<Switcher launcher={props.launcher} />}
         end={<Account launcher={props.launcher} />}
       />
-      <main className="fg-ws-hub">{props.children}</main>
+      <div className="hub-sheet">
+        <Grain className="hub-corners" />
+        <main className="fg-ws-hub">{props.children}</main>
+      </div>
     </>
   );
 }

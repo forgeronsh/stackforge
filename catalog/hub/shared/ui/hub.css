@@ -1,0 +1,155 @@
+/* The home page of the hub: one sheet on the ground, the grain in its corners, a tile per app.
+   Layout and the tiles' colours only; everything else is the kit's. */
+.hub-sheet {
+  position: relative;
+  isolation: isolate;
+  min-height: calc(100vh - 56px);
+  margin: 0 8px 8px;
+  border: 1px solid var(--rim);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.hub-corners {
+  --grain-1: var(--line-2);
+  --grain-2: var(--ink-3);
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 380px;
+  image-rendering: pixelated;
+}
+.hub-sheet .fg-ws-hub {
+  max-width: 960px;
+  gap: 56px;
+  padding-top: 52px;
+}
+.hub-hero {
+  text-align: center;
+}
+.hub-hero h1 {
+  margin: 0 0 10px;
+  font: 700 40px/1.1 var(--px);
+  text-wrap: balance;
+}
+.hub-hero p {
+  margin: 0;
+  color: var(--ink-2);
+}
+.hub-apps {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 28px 20px;
+}
+.hub-app {
+  display: flex;
+  flex: 0 1 222px;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  line-height: 20px;
+  text-decoration: none;
+}
+.hub-app b {
+  color: var(--ink);
+  font: 700 16px/22px var(--px);
+}
+.hub-view {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 10;
+  margin-bottom: 10px;
+  border: 1px solid var(--rim);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 2px 0 var(--rim);
+  overflow: hidden;
+  transition:
+    translate 0.18s steps(3),
+    box-shadow 0.18s steps(3);
+}
+.hub-app:hover .hub-view {
+  translate: 0 -2px;
+  border-color: var(--ink);
+  box-shadow: 0 4px 0 var(--ink);
+}
+.hub-app:focus-visible {
+  outline: none;
+}
+.hub-app:focus-visible .hub-view {
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.hub-grain {
+  --grain-1: var(--line-2);
+  --grain-2: var(--ink-3);
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+.hub-view > :not(.hub-grain) {
+  position: relative;
+}
+.hub-stamp {
+  image-rendering: pixelated;
+}
+.hub-app[data-app="tasks"] .hub-grain {
+  --grain-1: light-dark(#ffc7a3, #65300f);
+  --grain-2: light-dark(#c24100, #e8671f);
+}
+.hub-app[data-app="notes"] .hub-grain,
+.hub-app[data-app="knowledge"] .hub-grain {
+  --grain-1: light-dark(#97e8c3, #13543c);
+  --grain-2: light-dark(#0a7a55, #25b483);
+}
+.hub-app[data-app="helpdesk"] .hub-grain {
+  --grain-1: light-dark(#aad4ff, #1b437f);
+  --grain-2: light-dark(#1860d8, #4c94ff);
+}
+.hub-app[data-app="crm"] .hub-grain {
+  --grain-1: light-dark(#ffbcdd, #6a1f4b);
+  --grain-2: light-dark(#c02476, #ee5ba8);
+}
+.hub-end {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+.hub-end h2 {
+  margin: 0;
+  font: 700 20px/26px var(--px);
+}
+.hub-end p {
+  margin: 0 0 12px;
+  color: var(--ink-2);
+}
+.hub-claude {
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+}
+@media (max-width: 760px) {
+  .hub-sheet .fg-ws-hub {
+    gap: 40px;
+    padding: 32px 14px 80px;
+  }
+  .hub-hero h1 {
+    font-size: 32px;
+  }
+  .hub-apps {
+    gap: 20px 12px;
+    justify-content: flex-start;
+  }
+  .hub-app {
+    flex-basis: calc(50% - 6px);
+    max-width: calc(50% - 6px);
+  }
+}

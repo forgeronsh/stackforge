@@ -11,6 +11,7 @@ export default app({
   name: "Administration",
   summary:
     "Invite members, make teams, give them roles in each app, approve versions, read the audit.",
+  icon: "assets/icon.svg",
   modules: ["home", "people", "apps", "marketplace", "audit"],
   interfaces: ["web", "api"],
   // The admin team gets every level of every app. Everyone else only opens the Marketplace, to
