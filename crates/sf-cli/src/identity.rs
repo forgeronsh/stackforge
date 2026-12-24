@@ -17,7 +17,7 @@ use crate::failure::Failure;
 /// Another address for Forgeron Cloud's console (a test deployment).
 const ACCOUNT_URL: &str = "STACKFORGE_ACCOUNT_URL";
 /// Where Forgeron Cloud's console answers.
-const DEFAULT_ACCOUNT_URL: &str = "https://console.forgeron.sh";
+pub const DEFAULT_ACCOUNT_URL: &str = "https://console.forgeron.sh";
 
 fn home() -> Result<PathBuf, Failure> {
     let var = |name: &str| {

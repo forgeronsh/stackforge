@@ -24,6 +24,7 @@ pub mod mcp;
 mod outside;
 pub mod people;
 pub mod private;
+pub mod revoke;
 pub mod serve;
 pub mod server;
 pub mod sign_in;

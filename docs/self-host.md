@@ -61,6 +61,25 @@ To keep the keys off the server, make them elsewhere (`stackforge trust init-roo
 keys`), give the server only the root (`host init --root keys/root.json`), and seal each app on
 that machine (`stackforge trust seal app.sfb --org acme --keys keys`).
 
+## Apps sealed by Forgeron
+
+Your server trusts your Organization's key alone. To run apps that Forgeron seals too, give it
+Forgeron's public keys when you make it:
+
+```bash
+curl -o forgeron.json https://console.forgeron.sh/v1/trust-root
+stackforge host init … --with forgeron.json
+```
+
+The server then reads what Forgeron revoked every fifteen minutes. A revoked version keeps running,
+the admins get a mail, `host status` shows it, and it can no longer be installed. With no way out to
+the Internet, write `revocations = ""` under `[trust]` and bring the list yourself:
+
+```bash
+curl -o revocations.json https://console.forgeron.sh/v1/revocations
+stackforge host revocations revocations.json
+```
+
 ## The people
 
 The first admin signs in at any app's address with the address given to `host init`.
