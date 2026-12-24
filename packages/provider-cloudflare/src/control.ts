@@ -6,6 +6,7 @@
  *
  * One object for the whole platform in phase 2; the list moves to a database when it grows.
  */
+import { baseUpdate } from "./base-update.ts";
 import { regionStub } from "./jurisdiction.ts";
 import { DEFAULT_REGION, REGIONS, parseRegion, type Region } from "./region.tsx";
 import { DurableObject } from "cloudflare:workers";
@@ -13,6 +14,7 @@ import type { SignatureEntry } from "@stackforge/contracts/bundle";
 import type { Revocations, TrustEnvelope, TrustRoot } from "@stackforge/contracts/trust";
 
 import { fromBase64, toBase64, ulid } from "@stackforge/host-core";
+import type { HistoryEntry, InstallState } from "@stackforge/host-core/install";
 import { identityAuthority, type AccountBindings } from "./accounts.ts";
 import type { Owned } from "./attestations.ts";
 import {
@@ -107,7 +109,7 @@ const SYSTEM_APPS = ["forgeron.hub", "forgeron.admin"] as const;
 /**
  * Forgeron's base apps: sealed once per version like the system apps and kept the same way, but
  * an Organization installs them (offered, ticked, when it is created, or from its Marketplace)
- * and an admin can remove them. `ESSENTIALS` are the ones offered ticked at creation.
+ * and an admin can remove them. `reconcile` keeps an installed one up to date. `ESSENTIALS` are the ones offered ticked at creation.
  */
 const BASE_APPS = ["forgeron.tasks"] as const;
 const ESSENTIALS: readonly string[] = ["forgeron.tasks"];
@@ -613,8 +615,8 @@ export class ControlObject extends DurableObject<ControlBindings> {
       version,
       build,
     );
-    // A base app is installed where an admin asks, never by the release.
-    if ((SYSTEM_APPS as readonly string[]).includes(release.app)) await this.reconcile();
+    // Installs a system app everywhere, and updates a base app where it is installed.
+    await this.reconcile();
     return { release: this.#release(build), events };
   }
 
@@ -1865,22 +1867,31 @@ export class ControlObject extends DurableObject<ControlBindings> {
 
   /**
    * Brings one Organization up to date: Forgeron's newer authorities in its trust root, and
-   * each system app at its released version. Never removes or downgrades anything.
+   * each system app at its released version, and each base app it has installed: one that asks for
+   * more access waits for an admin. Never installs a base app, removes or downgrades anything.
    */
   async reconcileOrganization(handle: string): Promise<Reconciled> {
     const org = this.#org(handle);
     const trusted = await this.prepareTrust(handle);
     const apps: Reconciled["apps"] = [];
     const rows = this.ctx.storage.sql
-      .exec(
-        "SELECT app, digest, paths, clearances FROM system_app WHERE kind = 'system' ORDER BY app",
-      )
+      .exec("SELECT app, digest, version, paths, clearances, kind FROM system_app ORDER BY app")
       .toArray();
     for (const row of rows) {
       const app = String(row.app);
       const digest = String(row.digest);
-      const state = (await org.installState(app)) as { current: { digest: string } | null } | null;
+      const base = String(row.kind) === "base";
       try {
+        const state = (await org.installState(app)) as InstallState | null;
+        if (base) {
+          const history = (await org.installHistory(app)) as HistoryEntry[];
+          const update = baseUpdate(state, history, { digest, version: String(row.version) });
+          if (update === "skip") continue;
+          if (update === "waiting") {
+            apps.push({ app, outcome: "waiting-approval" });
+            continue;
+          }
+        }
         if (state?.current?.digest === digest) {
           // Installed before pages were kept: they are kept now.
           if (!(await org.assetsKept(digest)))
@@ -1890,7 +1901,8 @@ export class ControlObject extends DurableObject<ControlBindings> {
         }
         const clearances = JSON.parse(String(row.clearances)) as TrustEnvelope[];
         const result = await org.installStored(digest, JSON.parse(String(row.paths)) as string[], {
-          approval: "forgeron",
+          // A base app was the admin's choice: more access asks them again.
+          ...(base ? {} : { approval: "forgeron" }),
           ...(clearances.length > 0 ? { clearances } : {}),
         });
         apps.push(

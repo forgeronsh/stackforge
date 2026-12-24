@@ -2,7 +2,6 @@
 // asks for beyond the live one, approve or decline it; the kept ones, roll back to one. And its
 // secrets (Secrets): each value sealed in the Vault, set or replaced, never shown again.
 import { Alert } from "@stackforge/ui/alert";
-import { AppMark } from "@stackforge/ui/blocks/workspace";
 import { Badge } from "@stackforge/ui/badge";
 import { Button } from "@stackforge/ui/button";
 import {
@@ -22,7 +21,15 @@ import { page } from "@stackforge/sdk";
 import { useAction, useParams, useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";
 
-import { Empty, Loading, Shell, failure, when, Crumbs } from "../../../../shared/ui/shell.tsx";
+import {
+  AppIcon,
+  Empty,
+  Loading,
+  Shell,
+  failure,
+  when,
+  Crumbs,
+} from "../../../../shared/ui/shell.tsx";
 import type { listTeams } from "../../../people/index.ts";
 import type { approveVersion } from "../../actions/approve-version.action.ts";
 import type { declineVersion } from "../../actions/decline-version.action.ts";
@@ -47,7 +54,7 @@ function Access(props: { app: AppView }) {
   const names = new Map((teams.data?.teams ?? []).map((t) => [t.id, t.name]));
   const subjects = ["everyone", ...[...names.keys()].map((id) => `team:${id}`)];
   return (
-    <div className="fg-ws-stack">
+    <div className="adm-sec">
       {error ? <Alert tone="danger">{error}</Alert> : null}
       <p className="fg-faint">
         {props.app.name} declares {props.app.profiles.length} roles. A person gets every level of
@@ -56,7 +63,7 @@ function Access(props: { app: AppView }) {
       {subjects.map((subject) => {
         const grant = grantOf(props.app.access, subject);
         return (
-          <div key={subject} className="fg-ws-line" style={{ justifyContent: "space-between" }}>
+          <div key={subject} className="adm-row" style={{ justifyContent: "space-between" }}>
             <span>{subjectLabel(subject, names)}</span>
             <SelectMenu
               label={`Role of ${subjectLabel(subject, names)}`}
@@ -392,7 +399,7 @@ function App() {
       {app ? (
         <div className="fg-ws-head">
           <div className="fg-b-row">
-            <AppMark app={{ name: app.name }} size={36} system={app.app_id === "forgeron.admin"} />
+            <AppIcon id={app.id} name={app.name} size={36} />
             <div className="fg-b-col">
               <h2 className="fg-b-h2">{app.name}</h2>
               <p className="fg-faint fg-mono">

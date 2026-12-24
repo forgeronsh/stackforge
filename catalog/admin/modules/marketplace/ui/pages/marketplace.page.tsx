@@ -1,7 +1,6 @@
 // Marketplace: Forgeron's apps this Organization can install. An admin reads what an app asks for
 // before installing it; anyone else asks the admins, with a line on why. Requests wait here.
 import { Alert } from "@stackforge/ui/alert";
-import { AppMark } from "@stackforge/ui/blocks/workspace";
 import { Badge } from "@stackforge/ui/badge";
 import { Button } from "@stackforge/ui/button";
 import { Input } from "@stackforge/ui/form";
@@ -9,7 +8,16 @@ import { page } from "@stackforge/sdk";
 import { useAction, useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";
 
-import { Empty, Head, Loading, Shell, failure, when } from "../../../../shared/ui/shell.tsx";
+import {
+  AppIcon,
+  Empty,
+  Head,
+  Loading,
+  Section,
+  Shell,
+  failure,
+  when,
+} from "../../../../shared/ui/shell.tsx";
 import type { dismissRequests } from "../../actions/dismiss-requests.action.ts";
 import type { installApp } from "../../actions/install-app.action.ts";
 import type { requestApp } from "../../actions/request-app.action.ts";
@@ -53,12 +61,15 @@ function Marketplace() {
         />
       ) : null}
       {apps.length > 0 ? (
-        <div className="fg-slab fg-ws-card">
+        <div className="adm-list">
           {apps.map((app) => (
-            <div key={app.app_id} className="fg-ws-stack">
-              <div className="fg-ws-line" style={{ justifyContent: "space-between" }}>
+            <div key={app.app_id} className="adm-row">
+              <div
+                className="fg-ws-line"
+                style={{ justifyContent: "space-between", width: "100%" }}
+              >
                 <span className="fg-ws-line">
-                  <AppMark app={{ name: app.name }} size={32} />
+                  <AppIcon id={app.app_id.replace(/^forgeron\./, "")} name={app.name} size={32} />
                   <span className="fg-ws-row-t">
                     <span>
                       {app.name} <span className="fg-faint fg-mono">{app.version}</span>
@@ -135,12 +146,11 @@ function Marketplace() {
         </div>
       ) : null}
       {requests.length > 0 ? (
-        <div className="fg-slab fg-ws-card">
-          <b>Requests</b>
+        <Section title="Requests">
           {requests.map((r) => (
             <div
               key={`${r.app_id}-${r.person}`}
-              className="fg-ws-line"
+              className="adm-row"
               style={{ justifyContent: "space-between" }}
             >
               <span>
@@ -154,7 +164,7 @@ function Marketplace() {
               </Button>
             </div>
           ))}
-        </div>
+        </Section>
       ) : null}
     </Shell>
   );
