@@ -28,7 +28,15 @@ export interface OperationOptions<I extends z.ZodType, O extends z.ZodType | und
   interfaces?: Interface[];
   /** Positional arguments of `stackforge run`, by input field. */
   cliArgs?: string[];
-  rateLimit?: { per: "person" | "app"; max: number; window: string };
+  /** How often it may be called: past it, callers get `RATE_LIMITED` and how long to wait. */
+  rateLimit?: RateLimit;
+}
+
+/** At most `max` calls in any `window` (`30s`, `10m`, `1h`, `1d`), by each person or by all. */
+export interface RateLimit {
+  per: "person" | "app";
+  max: number;
+  window: string;
 }
 
 /** Rows read with Kysely come untyped: they are decoded and checked against the output at run time. */

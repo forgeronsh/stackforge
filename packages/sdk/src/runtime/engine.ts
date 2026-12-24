@@ -1,5 +1,11 @@
 import { parseScreen, type Screen } from "@stackforge/blocks";
-import { CounterName, limits, operations, permissionOps } from "@stackforge/contracts/host-api";
+import {
+  CounterName,
+  limits,
+  operations,
+  permissionOps,
+  type OpResult,
+} from "@stackforge/contracts/host-api";
 
 import { z } from "zod";
 
@@ -23,11 +29,11 @@ import {
 } from "../declarations.ts";
 import { definitionOf, type Branded } from "../definition.ts";
 import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from "../errors.ts";
-import type { OperationDefinition } from "../operations.ts";
+import type { OperationDefinition, RateLimit } from "../operations.ts";
 import { decode, toJson } from "./codec.ts";
 import { WriteConflict, Writes, kyselyFor, tableRepo } from "./database.ts";
 import { filesOf } from "./files.ts";
-import { HostSession, MAIN, toBase64, type HostTransport } from "./host.ts";
+import { HostSession, MAIN, fromHostError, toBase64, type HostTransport } from "./host.ts";
 import { hostFetch } from "./http.ts";
 import { Registry, type Source } from "./registry.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
@@ -124,6 +130,19 @@ interface Scope {
   records: BusinessRecord[];
 }
 
+const WINDOW_UNITS = { s: 1, m: 60, h: 3600, d: 86_400 };
+
+/** The seconds of a window as `rateLimit` writes it: `30s`, `10m`, `1h`, `1d`. */
+function windowSeconds(window: string): number {
+  const [, count, unit] = /^([1-9][0-9]*)([smhd])$/.exec(window) ?? [];
+  if (count === undefined)
+    throw new StackforgeError(
+      "INTERNAL",
+      `A rate limit's window is a number and s, m, h or d ("10m"), not "${window}".`,
+    );
+  return Number(count) * WINDOW_UNITS[unit as keyof typeof WINDOW_UNITS];
+}
+
 /** How many times code runs when others keep changing what it read, the first time included. */
 const MAX_RUNS = 10;
 /** The longest wait before running again. */
@@ -193,6 +212,7 @@ export class Engine {
         })),
       });
     }
+    if (options.rateLimit !== undefined) await this.#limit(name, options.rateLimit, caller);
     const { result, scope } = await this.#transact(
       name,
       () =>
@@ -207,6 +227,40 @@ export class Engine {
     const value = output === undefined ? result : output.parse(decode(result, output));
     await this.#after(scope);
     return value;
+  }
+
+  /**
+   * Counts this call against the action's `rateLimit`, or refuses it. The host counts, for every
+   * process of the app; a call refused before (access, input) and a run again after a write
+   * conflict count for nothing.
+   */
+  async #limit(name: string, limit: RateLimit, caller: Caller): Promise<void> {
+    const { kind, id } = caller.person;
+    const session = new HostSession(
+      caller.transport ?? this.#options.transport,
+      caller.requestId,
+      caller.ticket,
+    );
+    const reply = await session.reply("rate.take", null, {
+      key: limit.per === "person" ? `${name}:${kind}:${id}` : name,
+      max: limit.max,
+      window_seconds: windowSeconds(limit.window),
+    });
+    if (!reply.ok) {
+      if (reply.error.kind !== "unknown_op") throw fromHostError("rate.take", reply.error);
+      throw new StackforgeError(
+        "UNAVAILABLE",
+        `\`${name}\` has a rate limit, and this Stackforge host is too old to count calls: update it.`,
+      );
+    }
+    const { allowed, retry_after } = reply.result as OpResult<"rate.take">;
+    if (allowed) return;
+    const whose = limit.per === "person" ? "per person" : "for the whole app";
+    throw new StackforgeError(
+      "RATE_LIMITED",
+      `\`${name}\` allows ${limit.max} ${limit.max === 1 ? "call" : "calls"} every ${limit.window} ${whose}: try again in ${retry_after} s.`,
+      { retryAfter: retry_after },
+    );
   }
 
   /**

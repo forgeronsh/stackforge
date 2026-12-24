@@ -762,6 +762,9 @@ impl Host {
             if call.op == "audit.record" {
                 return self.business_event(&call, &actor);
             }
+            if call.op == "rate.take" {
+                return lock(&self.store).take_rate(&call.args, &self.setup.clock.now());
+            }
             if host::is_person_op(&call.op) {
                 return self.person_op(&call, &actor);
             }

@@ -65,6 +65,7 @@ export function fromHostError(op: string, error: HostError): StackforgeError {
     {
       diagnostic: error.code,
       ...(error.permission === undefined ? {} : { permission: error.permission }),
+      ...(error.retry_after === undefined ? {} : { retryAfter: error.retry_after }),
       ...(error.data_domain === undefined ? {} : { data: { dataDomain: error.data_domain, op } }),
     },
     error,

@@ -2,7 +2,7 @@
  * The host's own state for one app (kv, blobs, queues, timers, durable steps, mail
  * keys), in SQLite tables of the host, never in a database the app can query.
  */
-import { hostError, limits } from "@stackforge/contracts/host-api";
+import { hostError, limits, type OpArgs, type OpResult } from "@stackforge/contracts/host-api";
 
 import { byteLength, fromBase64, fromUtf8, toBase64, toBase64Url, utf8 } from "./bytes.ts";
 import { Failure } from "./database.ts";
@@ -34,6 +34,10 @@ const SCHEMA = [
     value TEXT NOT NULL, PRIMARY KEY (job, run_id, step))`,
   `CREATE TABLE IF NOT EXISTS sf_mail_key (key TEXT PRIMARY KEY, message_id TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_preference (person TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+  // `until`: when (ms) the calls counted in this row stop counting.
+  `CREATE TABLE IF NOT EXISTS sf_rate (key TEXT NOT NULL, until INTEGER NOT NULL,
+    calls INTEGER NOT NULL, PRIMARY KEY (key, until))`,
+  `CREATE INDEX IF NOT EXISTS sf_rate_until ON sf_rate (until)`,
 ];
 
 const bytesOf = (cell: SqlCell): Uint8Array =>
@@ -56,6 +60,12 @@ function partsEtag(parts: SentPart[]): string {
 export const MAX_TIMER_ATTEMPTS = 5;
 /** How long a delivered message stays hidden before it comes back, unless acknowledged. */
 export const LEASE_SECONDS = 30;
+/**
+ * A rate limit counts calls by slots of 1/60 of its window, and a slot counts until all its calls
+ * have left the window: never more than `max` in any window, at the price of a wait longer by one
+ * slot at most, and of 61 rows at most per key.
+ */
+const RATE_SLOTS = 60;
 /** Two sends with the same dedup key within this window enqueue one message. */
 const DEDUP_SECONDS = 86_400;
 
@@ -657,6 +667,36 @@ export class HostState {
         [person, value],
       );
     }
+  }
+
+  // --- rate limits ---
+
+  /** Counts one call of `key`, unless `max` calls already count in the window. */
+  takeRate(a: OpArgs<"rate.take">): OpResult<"rate.take"> {
+    const now = Date.parse(this.#clock.now());
+    this.#sql.exec("DELETE FROM sf_rate WHERE until <= ?", [now]);
+    const slots = this.#sql.exec("SELECT until, calls FROM sf_rate WHERE key = ? ORDER BY until", [
+      a.key,
+    ]).rows;
+    let used = slots.reduce((sum, row) => sum + Number(row[1]), 0);
+    if (used >= a.max) {
+      // Allowed again once enough of the oldest calls have left the window.
+      let until = now;
+      for (const row of slots) {
+        until = Number(row[0]);
+        used -= Number(row[1]);
+        if (used < a.max) break;
+      }
+      return { allowed: false, remaining: 0, retry_after: Math.ceil((until - now) / 1000) };
+    }
+    const window = a.window_seconds * 1000;
+    const slot = Math.ceil(window / RATE_SLOTS);
+    this.#sql.exec(
+      `INSERT INTO sf_rate (key, until, calls) VALUES (?, ?, 1)
+       ON CONFLICT (key, until) DO UPDATE SET calls = calls + 1`,
+      [a.key, (Math.floor(now / slot) + 1) * slot + window],
+    );
+    return { allowed: true, remaining: a.max - used - 1, retry_after: 0 };
   }
 
   rememberMailKey(key: string, messageId: string): void {

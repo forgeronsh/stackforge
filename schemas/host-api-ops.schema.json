@@ -3068,6 +3068,66 @@
           ],
           "additionalProperties": false
         },
+        "rate.take": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "max": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "window_seconds": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 31536000
+                }
+              },
+              "required": [
+                "key",
+                "max",
+                "window_seconds"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "allowed": {
+                  "type": "boolean"
+                },
+                "remaining": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "retry_after": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "allowed",
+                "remaining",
+                "retry_after"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "telemetry.write": {
           "type": "object",
           "properties": {
@@ -6022,6 +6082,7 @@
         "person.preferences.get",
         "person.preferences.put",
         "audit.record",
+        "rate.take",
         "telemetry.write",
         "admin.members.list",
         "admin.members.invite",

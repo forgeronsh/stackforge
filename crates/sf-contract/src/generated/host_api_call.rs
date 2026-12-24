@@ -239,6 +239,8 @@ pub enum HostCallOp {
     PersonPreferencesPut,
     #[serde(rename = "audit.record")]
     AuditRecord,
+    #[serde(rename = "rate.take")]
+    RateTake,
     #[serde(rename = "telemetry.write")]
     TelemetryWrite,
     #[serde(rename = "admin.members.list")]
@@ -349,6 +351,7 @@ impl ::std::fmt::Display for HostCallOp {
             Self::PersonPreferencesGet => f.write_str("person.preferences.get"),
             Self::PersonPreferencesPut => f.write_str("person.preferences.put"),
             Self::AuditRecord => f.write_str("audit.record"),
+            Self::RateTake => f.write_str("rate.take"),
             Self::TelemetryWrite => f.write_str("telemetry.write"),
             Self::AdminMembersList => f.write_str("admin.members.list"),
             Self::AdminMembersInvite => f.write_str("admin.members.invite"),
@@ -420,6 +423,7 @@ impl ::std::str::FromStr for HostCallOp {
             "person.preferences.get" => Ok(Self::PersonPreferencesGet),
             "person.preferences.put" => Ok(Self::PersonPreferencesPut),
             "audit.record" => Ok(Self::AuditRecord),
+            "rate.take" => Ok(Self::RateTake),
             "telemetry.write" => Ok(Self::TelemetryWrite),
             "admin.members.list" => Ok(Self::AdminMembersList),
             "admin.members.invite" => Ok(Self::AdminMembersInvite),

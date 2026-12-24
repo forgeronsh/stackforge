@@ -274,13 +274,13 @@ export function testApp(options: TestAppOptions): TestApp {
       network: registry.app.permissions?.["network.fetch"]?.targets ?? [],
     },
     {
+      now: () => now.toISOString(),
       person: (id) => ({
         email: `${id.toLowerCase().replace(/[^a-z0-9._-]/g, "-")}@people.test`,
         name: id,
       }),
       ...(options.org === undefined ? {} : { admin: options.org.admin }),
       ...(fileAccess === null ? {} : { files: fileAccess }),
-      now: () => now.toISOString(),
       fileUrl: (grant) => {
         const url = `https://files.test/_sf/files/${addresses.size + 1}`;
         addresses.set(url, grant);

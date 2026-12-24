@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS audit (seq INTEGER PRIMARY KEY, event TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS mail (id TEXT PRIMARY KEY, at TEXT NOT NULL, idempotency_key TEXT, mail TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS mail_key ON mail (idempotency_key, at);
 CREATE TABLE IF NOT EXISTS preference (person TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS rate (key TEXT NOT NULL, until INTEGER NOT NULL, calls INTEGER NOT NULL, PRIMARY KEY (key, until));
+CREATE INDEX IF NOT EXISTS rate_until ON rate (until);
 ";
 
 pub struct Store {
@@ -239,6 +241,55 @@ impl Store {
                 .execute("DELETE FROM preference WHERE person = ?1", params![person]),
         };
         result.map(drop).map_err(|e| store_error(&e))
+    }
+
+    /// `rate.take`: counts one call of a key, unless `max` calls already count in the window.
+    ///
+    /// Calls are counted by slots of 1/60 of the window, and a slot counts until all its calls
+    /// have left the window: never more than `max` in any window (as `takeRate` of host-core).
+    pub fn take_rate(&self, args: &Value, now: &str) -> OpResult {
+        const SLOTS: i64 = 60;
+        let int = |key: &str| args.get(key).and_then(Value::as_i64).unwrap_or(1);
+        let (key, max) = (text(args, "key").unwrap_or_default(), int("max"));
+        let window = int("window_seconds").saturating_mul(1000);
+        let now = now
+            .parse::<jiff::Timestamp>()
+            .map_err(|_| HostError::new(ErrorKind::Internal, "The host clock is not readable."))?
+            .as_millisecond();
+        let slots = self.rate_slots(key, now).map_err(|e| store_error(&e))?;
+        let mut used: i64 = slots.iter().map(|(_, calls)| calls).sum();
+        if used >= max {
+            // Allowed again once enough of the oldest calls have left the window.
+            let mut free_at = now;
+            for (until, calls) in slots {
+                free_at = until;
+                used -= calls;
+                if used < max {
+                    break;
+                }
+            }
+            let wait = (free_at - now + 999) / 1000;
+            return Ok(json!({ "allowed": false, "remaining": 0, "retry_after": wait }));
+        }
+        let slot = (window + SLOTS - 1) / SLOTS;
+        self.conn
+            .execute(
+                "INSERT INTO rate (key, until, calls) VALUES (?1, ?2, 1)
+                 ON CONFLICT (key, until) DO UPDATE SET calls = calls + 1",
+                params![key, (now / slot + 1) * slot + window],
+            )
+            .map_err(|e| store_error(&e))?;
+        Ok(json!({ "allowed": true, "remaining": max - used - 1, "retry_after": 0 }))
+    }
+
+    /// The slots of a key that still count at `now`, oldest first; the others are forgotten.
+    fn rate_slots(&self, key: &str, now: i64) -> Result<Vec<(i64, i64)>, rusqlite::Error> {
+        self.conn
+            .execute("DELETE FROM rate WHERE until <= ?1", params![now])?;
+        self.conn
+            .prepare("SELECT until, calls FROM rate WHERE key = ?1 ORDER BY until")?
+            .query_map(params![key], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
     }
 
     /// Every mail kept, oldest first, as [`crate::CapturedMail::to_json`] wrote it.

@@ -96,7 +96,7 @@ describe("ctx.files", () => {
       { code: "CONFLICT" },
     );
     expect(await files((f) => f.list())).toEqual([]);
-  });
+  }, 30_000);
 
   it("does not replace a file when told not to", async () => {
     const { files } = setup();

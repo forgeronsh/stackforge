@@ -75,6 +75,8 @@ export class HostFake {
     header: z.input<typeof RecordingHeader>,
     options: {
       person?: (id: string) => Mailbox | undefined;
+      /** The host's clock; absent, the header's fixed instant. */
+      now?: () => string;
       /** The server side of the Administration ops: an `OrgFake`'s `admin`. */
       admin?: (op: string, args: unknown, by: string) => unknown;
       /** The size and types of files the app declared, as the manifest's `resources.blob`. */
@@ -82,8 +84,6 @@ export class HostFake {
       /** The manifest's `bridges.consumes`, and who answers the calls (Bridges v1). */
       bridges?: HostSetup["bridges"];
       bridge?: HostDeps["bridge"];
-      /** The clock; absent, the header's instant, which never moves. */
-      now?: () => string;
       /** Signs the addresses of `blob.url`; absent, the fake hands out none. */
       fileUrl?: HostDeps["fileUrl"];
       /** Answers the calls outside (`http.fetch`); absent, what the header's `outside` says. */

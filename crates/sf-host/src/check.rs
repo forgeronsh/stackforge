@@ -305,6 +305,15 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         }
         "person.preferences.get" => typed::<ops::HostOpsPersonPreferencesGetArgs>(args),
         "audit.record" => typed::<ops::HostOpsAuditRecordArgs>(args),
+        "rate.take" => {
+            typed::<ops::HostOpsRateTakeArgs>(args)?;
+            ok(within(int(args, "max"), 1, i64::MAX))?;
+            ok(within(
+                int(args, "window_seconds"),
+                1,
+                limits::RATE_WINDOW_SECONDS,
+            ))
+        }
         "person.preferences.put" => {
             typed::<ops::HostOpsPersonPreferencesPutArgs>(args)?;
             ok(args.get("value").is_some())
