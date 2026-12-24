@@ -1,0 +1,759 @@
+{
+  "suite": "host-api/1",
+  "group": "quotas",
+  "title": "Quotas: what an app may use, refused past it, and what frees room always passes",
+  "header": {
+    "now": "2026-12-24T09:00:00Z",
+    "app": {
+      "id": "moreau.crm",
+      "version": "1.4.0"
+    },
+    "resources": [
+      {
+        "kind": "database",
+        "name": "main",
+        "migrations": ["CREATE TABLE note (id INTEGER PRIMARY KEY, body TEXT NOT NULL)"]
+      },
+      {
+        "kind": "kv",
+        "name": "main"
+      },
+      {
+        "kind": "blob",
+        "name": "main"
+      }
+    ],
+    "grants": ["network.fetch", "email.send"],
+    "network": ["api.example.com"],
+    "outside": {
+      "https://api.example.com/a": {
+        "body": "a"
+      }
+    },
+    "people": {
+      "usr_marie": {
+        "email": "marie@moreau.fr"
+      }
+    },
+    "tickets": {
+      "tkt_marie": {
+        "kind": "user",
+        "id": "usr_marie"
+      }
+    },
+    "quotas": {
+      "http_calls": 2,
+      "mail_recipients": 3,
+      "file_bytes": 8,
+      "database_bytes": 400000
+    }
+  },
+  "guarantees": [
+    {
+      "id": "HA-QUOTA-01",
+      "title": "Calls outside stop at the limit with the wait, and the refused one never leaves",
+      "steps": [
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.example.com/a"
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.example.com/a"
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.example.com/a"
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "rate_limited",
+              "code": "SF4013",
+              "retry_after": 87120
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "kv.get",
+            "resource": "main",
+            "args": {
+              "key": "a"
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "value": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-QUOTA-02",
+      "title": "A mail counts for its recipients, all or none; a refused one may go later under its key",
+      "steps": [
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "c0@example.com"
+                },
+                {
+                  "email": "c1@example.com"
+                }
+              ],
+              "subject": "Hi",
+              "text": "Hello"
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "deduplicated": false
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "c0@example.com"
+                },
+                {
+                  "email": "c1@example.com"
+                }
+              ],
+              "subject": "Hi",
+              "text": "Hello",
+              "idempotency_key": "late"
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "rate_limited",
+              "code": "SF4013",
+              "retry_after": 87120
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "c0@example.com"
+                }
+              ],
+              "subject": "Hi",
+              "text": "Hello",
+              "idempotency_key": "late"
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "deduplicated": false
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "c0@example.com"
+                }
+              ],
+              "subject": "Hi",
+              "text": "Hello",
+              "idempotency_key": "late"
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "deduplicated": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-QUOTA-03",
+      "title": "An app full of files keeps reading and deleting, and writes again once it freed some",
+      "steps": [
+        {
+          "call": {
+            "op": "blob.put",
+            "resource": "main",
+            "args": {
+              "key": "a",
+              "body": "aGVsbG8="
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "object": {
+                "size": 5
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.put",
+            "resource": "main",
+            "args": {
+              "key": "b",
+              "body": "aGVsbG8="
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "too_large"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.get",
+            "resource": "main",
+            "args": {
+              "key": "a"
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "body": "aGVsbG8="
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.delete",
+            "resource": "main",
+            "args": {
+              "keys": ["a"]
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "deleted": 1
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.put",
+            "resource": "main",
+            "args": {
+              "key": "b",
+              "body": "aGVsbG8="
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "object": {
+                "size": 5
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-QUOTA-04",
+      "title": "What would make a full database grow is undone, the whole batch with it",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO note (body) VALUES ('a')",
+              "params": []
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "meta": {
+                "changes": 1
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO note (body) VALUES (hex(zeroblob(400000)))",
+              "params": []
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "too_large"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO note (body) VALUES ('b')",
+                  "params": []
+                },
+                {
+                  "sql": "INSERT INTO note (body) VALUES (hex(zeroblob(400000)))",
+                  "params": []
+                }
+              ]
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "too_large"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT count(*) AS n FROM note",
+              "params": []
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [[1]]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "DELETE FROM note",
+              "params": []
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "meta": {
+                "changes": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-QUOTA-05",
+      "title": "The app's own rate limits never count on the host's counters",
+      "steps": [
+        {
+          "call": {
+            "op": "rate.take",
+            "resource": null,
+            "args": {
+              "key": "host:http_calls",
+              "max": 100,
+              "window_seconds": 60
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "allowed": true,
+              "remaining": 99
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.example.com/a"
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.example.com/a"
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-QUOTA-06",
+      "title": "A file in parts needs room when it is announced, and again when it is whole",
+      "steps": [
+        {
+          "call": {
+            "op": "blob.upload",
+            "resource": "main",
+            "args": {
+              "key": "big",
+              "size": 9
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "too_large"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload",
+            "resource": "main",
+            "args": {
+              "key": "a",
+              "size": 5
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "upload": {
+                "key": "a"
+              }
+            }
+          },
+          "save": {
+            "one": "/result/upload/id"
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload",
+            "resource": "main",
+            "args": {
+              "key": "b",
+              "size": 5
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "upload": {
+                "key": "b"
+              }
+            }
+          },
+          "save": {
+            "two": "/result/upload/id"
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_part",
+            "resource": "main",
+            "args": {
+              "id": "$one",
+              "part": 1,
+              "body": "aGVsbG8="
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_part",
+            "resource": "main",
+            "args": {
+              "id": "$two",
+              "part": 1,
+              "body": "aGVsbG8="
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_complete",
+            "resource": "main",
+            "args": {
+              "id": "$one"
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "object": {
+                "size": 5
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_complete",
+            "resource": "main",
+            "args": {
+              "id": "$two"
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "too_large"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.delete",
+            "resource": "main",
+            "args": {
+              "keys": ["a"]
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "deleted": 1
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_complete",
+            "resource": "main",
+            "args": {
+              "id": "$two"
+            },
+            "ctx": {
+              "ticket": "tkt_marie",
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "object": {
+                "size": 5
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

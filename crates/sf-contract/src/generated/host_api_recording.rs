@@ -54,6 +54,8 @@ pub enum HostRecordingLine {
                 HostRecordingLineVariant0ProvidersValueValue,
             >,
         >,
+        #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+        quotas: ::std::collections::HashMap<HostRecordingLineVariant0QuotasKey, i64>,
         recording: HostRecordingLineVariant0Recording,
         resources: ::std::vec::Vec<HostRecordingLineVariant0ResourcesItem>,
         #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
@@ -529,6 +531,77 @@ pub struct HostRecordingLineVariant0ProvidersValueValue {
 pub struct HostRecordingLineVariant0ProvidersValueValueError {
     pub code: ::std::string::String,
     pub message: ::std::string::String,
+}
+#[doc = "`HostRecordingLineVariant0QuotasKey`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostRecordingLineVariant0QuotasKey {
+    #[serde(rename = "requests_per_person")]
+    RequestsPerPerson,
+    #[serde(rename = "requests")]
+    Requests,
+    #[serde(rename = "http_calls")]
+    HttpCalls,
+    #[serde(rename = "mail_recipients")]
+    MailRecipients,
+    #[serde(rename = "jobs")]
+    Jobs,
+    #[serde(rename = "database_bytes")]
+    DatabaseBytes,
+    #[serde(rename = "file_bytes")]
+    FileBytes,
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0QuotasKey {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostRecordingLineVariant0QuotasKey {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0QuotasKey {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::RequestsPerPerson => f.write_str("requests_per_person"),
+            Self::Requests => f.write_str("requests"),
+            Self::HttpCalls => f.write_str("http_calls"),
+            Self::MailRecipients => f.write_str("mail_recipients"),
+            Self::Jobs => f.write_str("jobs"),
+            Self::DatabaseBytes => f.write_str("database_bytes"),
+            Self::FileBytes => f.write_str("file_bytes"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0QuotasKey {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "requests_per_person" => Ok(Self::RequestsPerPerson),
+            "requests" => Ok(Self::Requests),
+            "http_calls" => Ok(Self::HttpCalls),
+            "mail_recipients" => Ok(Self::MailRecipients),
+            "jobs" => Ok(Self::Jobs),
+            "database_bytes" => Ok(Self::DatabaseBytes),
+            "file_bytes" => Ok(Self::FileBytes),
+            _ => Err("invalid value".into()),
+        }
+    }
 }
 #[doc = "`HostRecordingLineVariant0Recording`"]
 #[derive(

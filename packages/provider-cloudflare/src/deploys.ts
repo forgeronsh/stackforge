@@ -69,6 +69,7 @@ export type DeployOrgHost = Remote<
     | "recordDeploy"
     | "deploys"
     | "readTelemetry"
+    | "appQuotas"
     | "developerMode"
     | "setDeveloperMode"
     | "isolation"

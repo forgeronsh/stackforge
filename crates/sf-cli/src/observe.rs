@@ -1,4 +1,5 @@
-//! `stackforge logs`, `metrics` and `errors`: what an app did, as its host keeps it. The same
+//! `stackforge logs`, `metrics` and `errors`: what an app did, as its host keeps it; `quotas`:
+//! what it may use. The same
 //! commands read the project's own `stackforge dev`, an app of a server on this computer
 //! (`--state`) and an app of an Organization on Forgeron Cloud (`--org`, `--cloud`).
 
@@ -12,7 +13,7 @@ use sf_diagnostics::Finding;
 use sf_host::Telemetry;
 use sf_term::{Paint, Term, pad};
 
-use crate::cli::{ErrorsArgs, InstanceArg, LogsArgs, MetricsArgs, WhereArgs};
+use crate::cli::{ErrorsArgs, InstanceArg, LogsArgs, MetricsArgs, QuotasArgs, WhereArgs};
 use crate::codes;
 use crate::deploy::Cloud;
 use crate::failure::Failure;
@@ -121,11 +122,83 @@ impl Source {
         }
     }
 
+    /// Limits the app; `None`: no longer.
+    fn limit(&self, name: &str, limit: Option<i64>) -> Result<(), Failure> {
+        match self {
+            Self::Folder(data) => {
+                sf_host::set_quota(data, name, limit).map_err(|e| quotas_failed(&e))
+            }
+            Self::Cloud { cloud, base } => cloud
+                .post_ok(
+                    &format!("{base}/quotas"),
+                    &json!({ "name": name, "limit": limit }),
+                )
+                .map(|_| ()),
+        }
+    }
+
+    fn quotas(&self) -> Result<Vec<Value>, Failure> {
+        match self {
+            Self::Folder(data) => sf_host::read_quotas(data).map_err(|e| quotas_failed(&e)),
+            Self::Cloud { cloud, base } => {
+                Ok(list(&cloud.get(&format!("{base}/quotas"))?, "quotas").to_vec())
+            }
+        }
+    }
+
     fn every(&self) -> Duration {
         match self {
             Self::Folder(_) => EVERY_LOCAL,
             Self::Cloud { .. } => EVERY_CLOUD,
         }
+    }
+}
+
+fn quotas_failed(error: &sf_core::host::HostError) -> Failure {
+    Failure::new(Finding::error(codes::IO, error.message.clone()))
+}
+
+/// `http_calls=2000` or `file_bytes=5GB`: a quota and its limit.
+fn setting(text: &str) -> Result<(&str, i64), Failure> {
+    text.split_once('=')
+        .and_then(|(name, limit)| {
+            let digits = limit.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+            let unit: i64 = match limit.strip_prefix(digits)? {
+                "" => 1,
+                "KB" => 1024,
+                "MB" => 1024 * 1024,
+                "GB" => 1024 * 1024 * 1024,
+                _ => return None,
+            };
+            let limit = digits.parse::<u32>().ok()?;
+            Some((known(name).ok()?, i64::from(limit).checked_mul(unit)?))
+        })
+        .ok_or_else(|| {
+            Failure::new(
+                Finding::error(
+                    codes::USAGE,
+                    format!("`{text}` is not a quota and its limit."),
+                )
+                .help(format!(
+                    "write http_calls=2000 or file_bytes=5GB, with one of {}",
+                    names()
+                )),
+            )
+        })
+}
+
+fn names() -> String {
+    sf_host::QUOTAS.map(|(name, _)| name).join(", ")
+}
+
+fn known(name: &str) -> Result<&str, Failure> {
+    if sf_host::QUOTAS.iter().any(|(known, _)| *known == name) {
+        Ok(name)
+    } else {
+        Err(Failure::new(
+            Finding::error(codes::USAGE, format!("There is no quota `{name}`."))
+                .help(format!("one of {}", names())),
+        ))
     }
 }
 
@@ -666,9 +739,74 @@ pub fn errors(term: &Term, args: &ErrorsArgs) -> Result<Exit, Failure> {
     Ok(term.end(Exit::Done, json!({ "errors": groups.len() })))
 }
 
+pub fn quotas(term: &Term, args: &QuotasArgs) -> Result<Exit, Failure> {
+    // Every word is read before anything changes.
+    let mut changes = Vec::new();
+    for text in &args.set {
+        let (name, limit) = setting(text)?;
+        changes.push((name, Some(limit)));
+    }
+    for name in &args.reset {
+        changes.push((known(name)?, None));
+    }
+    let source = Source::find(term, "quotas", &args.at)?;
+    for (name, limit) in changes {
+        source.limit(name, limit)?;
+    }
+    let found = source.quotas()?;
+    let p = term.paint();
+    for quota in &found {
+        term.event(&event("quota", quota));
+        let name = text(quota, "name");
+        let amount = |key: &str| {
+            quota
+                .get(key)
+                .and_then(Value::as_i64)
+                .map(|n| sf_host::quota_amount(name, n))
+        };
+        let window = match quota.get("window_seconds").and_then(Value::as_i64) {
+            Some(60) => " in a minute",
+            Some(_) => " in 24 hours",
+            None => "",
+        };
+        term.line(&format!(
+            "  {}{}{}{}",
+            pad(name, 22),
+            pad(&amount("used").unwrap_or_default(), 12),
+            amount("limit").map_or_else(|| "no limit".to_owned(), |limit| format!("of {limit}")),
+            p.dim(window),
+        ));
+    }
+    term.line("");
+    term.next(
+        "stackforge quotas --set <name>=<limit>",
+        "to limit the app further",
+    );
+    Ok(term.end(Exit::Done, json!({ "quotas": found.len() })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quota_is_set_by_name_with_a_count_or_a_size() {
+        assert_eq!(setting("http_calls=20").ok(), Some(("http_calls", 20)));
+        assert_eq!(
+            setting("file_bytes=5GB").ok(),
+            Some(("file_bytes", 5 << 30))
+        );
+        for wrong in [
+            "",
+            "http_calls",
+            "http_calls=",
+            "calls=2",
+            "jobs=-1",
+            "jobs=2go",
+        ] {
+            assert!(setting(wrong).is_err(), "{wrong}");
+        }
+    }
 
     #[test]
     fn reads_a_while_ago_and_a_time() {

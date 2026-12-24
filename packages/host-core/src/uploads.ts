@@ -178,23 +178,28 @@ export class Uploads {
   readonly #files: FileStore;
   readonly #limit: FileLimits | undefined;
   readonly #clock: { now(): string; nextId(prefix: string): string };
+  readonly #room: (bytes: number, written: boolean) => Promise<void>;
 
   constructor(
     ledger: UploadLedger,
     files: FileStore,
     limit: FileLimits | undefined,
     clock: { now(): string; nextId(prefix: string): string },
+    /** Refuses what the app has no room for: before the parts, then when the file is made. */
+    room: (bytes: number, written: boolean) => Promise<void>,
   ) {
     this.#ledger = ledger;
     this.#files = files;
     this.#limit = limit;
     this.#clock = clock;
+    this.#room = room;
   }
 
   async open(resource: string, a: NewUpload): Promise<UploadState> {
     const size = a.size ?? null;
     checkFile(this.#limit, size ?? 0, a.content_type);
     if (a.if_none_match === "*") await this.#mustBeNew(resource, a.key);
+    await this.#room(size ?? 1, false);
     const now = this.#clock.now();
     for (const old of this.#ledger.expired(now)) await this.#forget(old);
     const file = {
@@ -281,6 +286,10 @@ export class Uploads {
     const parts = this.#ledger.parts(id);
     this.#checkWhole(row, parts);
     if (row.onlyNew) await this.#mustBeNew(row.resource, row.key);
+    await this.#room(
+      parts.reduce((sum, p) => sum + p.size, 0),
+      true,
+    );
     let object: FileInfo | null;
     if (parts.length === 0) {
       // An empty file has no part: it is written at once.

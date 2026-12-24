@@ -17,6 +17,7 @@ use sf_core::host::{ErrorKind, HostError, OpResult, limits};
 use sha2::{Digest, Sha256};
 
 use crate::clock::{Clock, Started};
+use crate::quotas;
 use crate::work::{self, Work};
 
 /// The table where the host notes the migrations it applied. The app cannot read or write it.
@@ -55,6 +56,14 @@ pub enum MigrationError {
     Changed { database: String, name: String },
     #[error("the system has no randomness to give: {0}")]
     Random(#[from] getrandom::Error),
+}
+
+/// What a database may still take (the quota `database_bytes`), in bytes.
+#[derive(Debug, Clone, Copy)]
+pub struct Room {
+    pub max: i64,
+    /// The app's limit for all its databases, for the message.
+    pub limit: i64,
 }
 
 pub struct Database {
@@ -156,11 +165,62 @@ impl Database {
         ))
     }
 
-    pub fn query(&mut self, args: &Value, clock: &Clock, started: Started) -> OpResult {
+    /// The bytes the database holds, free pages left out.
+    pub fn size(&self) -> Result<i64, HostError> {
+        self.internal.store(true, Ordering::SeqCst);
+        let bytes = size(&self.conn);
+        self.internal.store(false, Ordering::SeqCst);
+        bytes.map_err(|e| HostError::new(ErrorKind::Internal, format!("No size: {e}")))
+    }
+
+    /// Runs `work` (a query or a batch) in a transaction that is undone when it makes the
+    /// database grow past `room`: what reads or frees room passes on a full one.
+    fn within<T>(
+        &mut self,
+        room: Option<Room>,
+        work: impl FnOnce(&mut Self) -> Result<T, HostError>,
+    ) -> Result<T, HostError> {
+        let before = match room {
+            Some(_) => self.size()?,
+            None => 0,
+        };
+        self.internal_sql("BEGIN IMMEDIATE")?;
+        let done = work(self).and_then(|result| {
+            if let Some(room) = room {
+                let after = self.size()?;
+                if after > before && after > room.max {
+                    return Err(quotas::full("database_bytes", room.limit));
+                }
+            }
+            Ok(result)
+        });
+        // A constraint checked only by the commit leaves the transaction open.
+        let done = done.and_then(|result| self.internal_sql("COMMIT").map(|()| result));
+        if done.is_err() {
+            self.internal_sql("ROLLBACK")?;
+        }
+        done
+    }
+
+    pub fn query(
+        &mut self,
+        args: &Value,
+        clock: &Clock,
+        started: Started,
+        room: Option<Room>,
+    ) -> OpResult {
+        // What these writes take is undone with them.
         let pending = args.get("pending").and_then(Value::as_array);
         if let Some(pending) = pending.filter(|writes| !writes.is_empty()) {
             return self.query_after(args, pending, clock, started);
         }
+        match room {
+            Some(_) => self.within(room, |db| db.query_alone(args, clock, started)),
+            None => self.query_alone(args, clock, started),
+        }
+    }
+
+    fn query_alone(&mut self, args: &Value, clock: &Clock, started: Started) -> OpResult {
         let mut result = self.run(args, 0, clock, started)?;
         if args.get("track").and_then(Value::as_bool) == Some(true) {
             mark(&mut result, &self.revision()?);
@@ -237,29 +297,24 @@ impl Database {
         }
     }
 
-    pub fn batch(&mut self, args: &Value, clock: &Clock, started: Started) -> OpResult {
+    pub fn batch(
+        &mut self,
+        args: &Value,
+        clock: &Clock,
+        started: Started,
+        room: Option<Room>,
+    ) -> OpResult {
         let work = args.get("work");
         if work.is_some() {
             self.keep_runs()?;
         }
-        self.transaction(|| {
-            let results = self.write(args, clock, started)?;
+        self.within(room, |db| {
+            let results = db.write(args, clock, started)?;
             if let Some(work) = work {
-                self.internally(|| Work(&self.conn).apply(work, now_of(clock)))?;
+                db.internally(|| Work(&db.conn).apply(work, now_of(clock)))?;
             }
             Ok(json!({ "results": results }))
         })
-    }
-
-    /// Keeps all that `act` writes, or nothing.
-    fn transaction<T>(&self, act: impl FnOnce() -> Result<T, HostError>) -> Result<T, HostError> {
-        self.internal_sql("BEGIN IMMEDIATE")?;
-        // A constraint checked only at the commit leaves the transaction open.
-        let done = act().and_then(|done| self.internal_sql("COMMIT").map(|()| done));
-        if done.is_err() {
-            self.internal_sql("ROLLBACK")?;
-        }
-        done
     }
 
     /// The statements of a batch, inside its transaction. A read it was decided on runs again
@@ -304,7 +359,9 @@ impl Database {
         act: impl FnOnce(&Work<'_>, i64) -> Result<T, HostError>,
     ) -> Result<T, HostError> {
         self.keep_runs()?;
-        self.transaction(|| self.internally(|| act(&Work(&self.conn), now_of(clock))))
+        self.within(None, |db| {
+            db.internally(|| act(&Work(&db.conn), now_of(clock)))
+        })
     }
 
     /// Creates the tables of the runs the first time they are needed.
@@ -408,6 +465,16 @@ fn changed() -> HostError {
     HostError::new(
         ErrorKind::PreconditionFailed,
         "The data this batch was decided on changed meanwhile.",
+    )
+}
+
+/// The bytes a database holds, free pages left out.
+pub(crate) fn size(conn: &Connection) -> Result<i64, rusqlite::Error> {
+    conn.query_row(
+        "SELECT (page_count - freelist_count) * page_size
+         FROM pragma_page_count, pragma_freelist_count, pragma_page_size",
+        [],
+        |row| row.get(0),
     )
 }
 
@@ -557,6 +624,7 @@ fn from_sql(value: ValueRef<'_>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::work::PARALLEL_RUNS;
 
     fn db(read_only: bool) -> Database {
         let migrations = vec![Migration {
@@ -573,6 +641,7 @@ mod tests {
             &json!({ "sql": sql }),
             &Clock::Fixed("2026-12-17T09:00:00Z".into()),
             Clock::Fixed(String::new()).started(),
+            None,
         )
     }
 
@@ -613,7 +682,7 @@ mod tests {
     }
 
     fn batch(db: &mut Database, args: &Value) -> OpResult {
-        db.batch(args, &at(0), Clock::Fixed(String::new()).started())
+        db.batch(args, &at(0), Clock::Fixed(String::new()).started(), None)
     }
 
     fn event(id: &str) -> Value {
@@ -629,7 +698,7 @@ mod tests {
         )
         .unwrap();
         let run = db
-            .runs(&at(0), |w, now| w.lease(now, None))
+            .runs(&at(0), |w, now| w.lease(now, None, PARALLEL_RUNS))
             .unwrap()
             .remove(0);
         let step = |value: &str| {
@@ -644,7 +713,7 @@ mod tests {
         assert_eq!(twice.kind, ErrorKind::ConstraintFailed);
         db.runs(&at(1), |w, now| w.reclaim(now)).unwrap();
         let again = db
-            .runs(&at(1), |w, now| w.lease(now, None))
+            .runs(&at(1), |w, now| w.lease(now, None, PARALLEL_RUNS))
             .unwrap()
             .remove(0);
         assert!(again.attempt > run.attempt);
@@ -676,7 +745,9 @@ mod tests {
             let mut waits = Vec::new();
             loop {
                 let leased = db
-                    .runs(&at(0), |w, now| w.lease(now, run["id"].as_str()))
+                    .runs(&at(0), |w, now| {
+                        w.lease(now, run["id"].as_str(), PARALLEL_RUNS)
+                    })
                     .unwrap();
                 let attempt = leased[0].attempt();
                 let wake = db.runs(&at(0), |w, now| {
@@ -702,10 +773,12 @@ mod tests {
             &json!({ "statements": [], "work": { "start": runs } }),
         )
         .unwrap();
-        let first = db.runs(&at(0), |w, now| w.lease(now, None)).unwrap();
+        let first = db
+            .runs(&at(0), |w, now| w.lease(now, None, PARALLEL_RUNS))
+            .unwrap();
         assert_eq!(first.len(), crate::PARALLEL_RUNS);
         assert!(
-            db.runs(&at(0), |w, now| w.lease(now, None))
+            db.runs(&at(0), |w, now| w.lease(now, None, PARALLEL_RUNS))
                 .unwrap()
                 .is_empty()
         );
@@ -716,13 +789,15 @@ mod tests {
             w.release(&first[1].attempt(), now + 60_000)
         })
         .unwrap();
-        let next = db.runs(&at(0), |w, now| w.lease(now, None)).unwrap();
+        let next = db
+            .runs(&at(0), |w, now| w.lease(now, None, PARALLEL_RUNS))
+            .unwrap();
         assert_eq!(
             next.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
             ["evt_10", "evt_11"]
         );
         let back = db
-            .runs(&at(61), |w, now| w.lease(now, Some("evt_1")))
+            .runs(&at(61), |w, now| w.lease(now, Some("evt_1"), PARALLEL_RUNS))
             .unwrap();
         assert_eq!(back[0].tries, 1);
     }
@@ -762,7 +837,7 @@ mod tests {
         let late = json!({ "statements": [{ "sql": "INSERT INTO late VALUES ('l', 'nobody')" }] });
         let clock = Clock::Fixed("2026-12-17T09:00:00Z".into());
         for _ in 0..2 {
-            let error = db.batch(&late, &clock, clock.started()).unwrap_err();
+            let error = db.batch(&late, &clock, clock.started(), None).unwrap_err();
             assert_eq!(error.kind, ErrorKind::ConstraintFailed);
         }
     }

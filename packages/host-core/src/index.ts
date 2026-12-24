@@ -27,6 +27,7 @@ export { Failure } from "./failure.ts";
 export {
   AppDatabase,
   newRevisions,
+  type DatabaseRoom,
   type QueryResult,
   type Revisions,
   type Statement,
@@ -36,6 +37,7 @@ export { isUploadTable, partBytesFor, PartsLost, Uploads, type UploadState } fro
 export { md5Hex, sha256 } from "./digest.ts";
 export {
   SqlFailure,
+  scalar,
   type SqlCell,
   type SqlDriver,
   type SqlFailureKind,
@@ -143,6 +145,14 @@ export {
   type RealtimePeers,
   type RealtimePerson,
 } from "./realtime.ts";
+export { quotaText } from "./quota-text.ts";
+export {
+  QUOTA_TABLE,
+  Quotas,
+  type DailyQuota,
+  type QuotaLimits,
+  type QuotaOptions,
+} from "./quotas.ts";
 export {
   TELEMETRY_KEEP,
   TELEMETRY_TABLES,

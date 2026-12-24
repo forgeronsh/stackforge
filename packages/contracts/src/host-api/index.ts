@@ -23,6 +23,7 @@ export {
   type OpArgs,
   type OpResult,
 } from "./ops.ts";
+export { QuotaName, QuotaView, quotaWindows } from "./quotas.ts";
 export {
   RecordingExchange,
   RecordingHeader,

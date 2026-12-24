@@ -286,6 +286,19 @@ describe("stackforge deploy against Forgeron Cloud", () => {
       expect((await lea.call("GET", `${base}/errors`)).body).toEqual({ errors: [] });
     }
     expect((await lea.call("GET", "/v1/orgs/moreau/apps/gone/logs")).status).toBe(404);
+    // What it may use: the owner sets less than the platform gives, never more.
+    const quotas = "/v1/orgs/moreau/apps/notes/quotas";
+    const limitOf = async (reply: Promise<{ body: unknown }>) =>
+      ((await reply).body as { quotas: { name: string; limit: number }[] }).quotas.find(
+        (q) => q.name === "http_calls",
+      )?.limit;
+    expect(await limitOf(lea.call("GET", quotas))).toBe(20_000);
+    const set = (limit: number | null) => lea.call("POST", quotas, { name: "http_calls", limit });
+    expect(await limitOf(set(10))).toBe(10);
+    expect((await set(20_001)).status).toBe(409);
+    expect((await set(-1)).status).toBe(400);
+    expect(await limitOf(set(null))).toBe(20_000);
+    expect((await lea.call("GET", "/v1/orgs/moreau/apps/gone/quotas")).status).toBe(404);
     expect((await lea.call("GET", "/v1/orgs/moreau/apps/notes/logs/%zz")).status).toBe(400);
     const bad = encodeURIComponent('{"level":"loud"}');
     expect((await lea.call("GET", `/v1/orgs/moreau/apps/notes/logs?filter=${bad}`)).status).toBe(
@@ -360,6 +373,7 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect(theirs).toMatchObject({ status: 403, body: { error: { code: "SF7002" } } });
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes")).status).toBe(403);
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/logs")).status).toBe(403);
+    expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/quotas")).status).toBe(403);
 
     const bytes = new TextEncoder().encode("hello");
     const lie = await eve.call("PUT", `/v1/blobs/${sha256("other")}`, bytes);
@@ -429,6 +443,9 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     }
     // They read what their own app logs; the others' logs are the owner's to read.
     expect((await sam.call("GET", `${theirs}/logs`)).status).toBe(200);
+    expect((await sam.call("GET", `${theirs}/quotas`)).status).toBe(200);
+    const more = { name: "http_calls", limit: null };
+    expect(await sam.call("POST", `${theirs}/quotas`, more)).toMatchObject({ status: 403 });
     for (const app of ["lea.notes", "notes", "moreau.board"])
       expect(await sam.call("GET", `/v1/orgs/moreau/apps/${app}/logs`)).toMatchObject(refused);
     // The address of another app is not theirs to take.

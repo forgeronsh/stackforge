@@ -47,10 +47,10 @@ export async function dispatch(d: Dispatch): Promise<Response> {
     path: path.slice(0, 512),
     person: p.id,
   };
-  let ticket: string;
+  let issued: Awaited<ReturnType<AppHostObject["issueRequestTicket"]>>;
   let code: AppCode;
   try {
-    [ticket, code] = await Promise.all([
+    [issued, code] = await Promise.all([
       d.host.issueRequestTicket(
         {
           kind: "user",
@@ -80,6 +80,17 @@ export async function dispatch(d: Dispatch): Promise<Response> {
       { status: 503 },
     );
   }
+  if (typeof issued !== "string") {
+    const { message, retry_after: wait = 1 } = issued.refused;
+    console.warn(
+      JSON.stringify({ source: "platform", event: "app.limited", host: d.hostName, requestId }),
+    );
+    return Response.json(
+      { ok: false, error: { code: "RATE_LIMITED", message, retryAfter: wait } },
+      { status: 429, headers: { "retry-after": String(wait) } },
+    );
+  }
+  const ticket = issued;
   const headers = new Headers(d.request.headers);
   for (const name of PLATFORM_HEADERS) headers.delete(name);
   headers.set("x-stackforge-request-id", requestId);

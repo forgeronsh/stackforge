@@ -110,7 +110,10 @@ pub(crate) fn open_host(
                     "SF6014 The audit log chain is broken at event {seq}: the store was changed outside the host."
                 ),
             }),
-            HostEvent::Audit(_) | HostEvent::Mail(_) | HostEvent::Notification(_) => {}
+            HostEvent::Audit(_)
+            | HostEvent::Mail(_)
+            | HostEvent::Notification(_)
+            | HostEvent::NearQuota { .. } => {}
         }
     }
     if let Some(at) = expires_at {
@@ -155,6 +158,13 @@ pub(crate) fn open_host(
             person: n.person.clone(),
             title: n.title.clone(),
             link: n.link.clone(),
+        }),
+        HostEvent::NearQuota { name, used, limit } => audit_sink(DevEvent::Warning {
+            message: format!(
+                "The app is close to its limit: {} so far, and it may use {}.",
+                sf_host::quota_text(name, used),
+                sf_host::quota_text(name, limit)
+            ),
         }),
         HostEvent::Migrated { .. } | HostEvent::AuditChainBroken { .. } => {}
     });
@@ -394,6 +404,10 @@ async fn runs_loop(app: &App, jobs: &Jobs, crons: &[CronJob], upstream: &Arc<dyn
 /// Makes a run of each cron firing that is due, then moves the cron on: a host that stops in
 /// between starts the same run again, which changes nothing.
 fn start_crons(host: &Host, jobs: &Jobs, crons: &[CronJob], now: &str) -> Result<(), String> {
+    // Over its quota of jobs, a cron stays due: it fires once there is room again.
+    if host.jobs_left(1) == 0 {
+        return Ok(());
+    }
     for fire in jobs.due_crons(now, crons).map_err(|e| e.to_string())? {
         host.start_cron(&fire.name, &fire.scheduled_at)
             .map_err(|e| e.to_string())?;
@@ -499,7 +513,11 @@ async fn older_jobs_loop(app: &App, jobs: &Jobs, upstream: &Arc<dyn Upstream>) {
     loop {
         tokio::time::sleep(TICK).await;
         let now = clock.now();
-        match tokio::task::block_in_place(|| jobs.lease_messages(&now, 100)) {
+        match tokio::task::block_in_place(|| {
+            let leased = jobs.lease_messages(&now, host.jobs_left(100))?;
+            host.jobs_handed(leased.iter().map(|(_, messages)| messages.len()).sum());
+            Ok::<_, sf_jobs::JobsError>(leased)
+        }) {
             Ok(batches) if !batches.is_empty() => {
                 // A message left leased comes back once its lease is over.
                 if let Some(lease) = wake(upstream, sink).await {
@@ -523,7 +541,11 @@ async fn older_jobs_loop(app: &App, jobs: &Jobs, upstream: &Arc<dyn Upstream>) {
                 message: error.to_string(),
             }),
         }
-        match tokio::task::block_in_place(|| jobs.due_timers(&now)) {
+        match tokio::task::block_in_place(|| {
+            let due = jobs.due_timers(&now, host.jobs_left(usize::MAX))?;
+            host.jobs_handed(due.len());
+            Ok::<_, sf_jobs::JobsError>(due)
+        }) {
             Ok(timers) if !timers.is_empty() => {
                 let Some(lease) = wake(upstream, sink).await else {
                     continue;

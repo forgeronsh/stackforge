@@ -303,9 +303,14 @@ impl Work<'_> {
         Ok(json!({ "run": run }))
     }
 
-    /// Hands over the runs whose time has come, the earliest first, as far as there is room; or
-    /// the one named, if it waits.
-    pub(crate) fn lease(&self, now: i64, only: Option<&str>) -> Result<Vec<LeasedRun>, HostError> {
+    /// Hands over the runs whose time has come, the earliest first, as far as there is room and
+    /// `most` at once; or the one named, if it waits.
+    pub(crate) fn lease(
+        &self,
+        now: i64,
+        only: Option<&str>,
+        most: usize,
+    ) -> Result<Vec<LeasedRun>, HostError> {
         let read = |row: &Row<'_>| {
             Ok(LeasedRun {
                 id: row.get(0)?,
@@ -330,7 +335,7 @@ impl Work<'_> {
                 read,
             )?,
             None => {
-                let room = PARALLEL_RUNS.saturating_sub(self.running()?);
+                let room = PARALLEL_RUNS.saturating_sub(self.running()?).min(most);
                 self.rows(
                     &format!("{columns} WHERE wake <= ?1 ORDER BY wake, seq LIMIT ?2"),
                     params![now, i64::try_from(room).unwrap_or(0)],
