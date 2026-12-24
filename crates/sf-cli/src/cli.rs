@@ -466,6 +466,11 @@ pub struct DeployArgs {
     #[arg(long, value_name = "MIGRATION")]
     pub confirm_migrations: Vec<String>,
 
+    /// Try it now: built on this computer and sealed by you alone, for 7 days at most. The
+    /// Organization's owner turns developer mode on first
+    #[arg(long, conflicts_with = "built")]
+    pub dev: bool,
+
     /// The digest of the bundle you built yourself (`sha256:…`): Forgeron Cloud rebuilds your
     /// source and goes on only if it gets the same bundle
     #[arg(long, value_name = "DIGEST")]

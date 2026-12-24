@@ -25,90 +25,11 @@ pub fn run(term: &Term, args: &BuildArgs) -> Result<Exit, Failure> {
         &format!("{} {}", project.id, project.version),
         json!({ "app": project.id, "version": project.version }),
     );
-
-    let step = term.step("Config", "reading");
-    let bun = match crate::runtime::bun() {
-        Ok(bun) => bun,
-        Err(failure) => {
-            term.fail(step, "Bun not found");
-            return Err(failure);
-        }
+    let out = args.out.clone().unwrap_or_else(|| default_out(&project));
+    let packed = match make(term, &project, &out, !args.no_sourcemap)? {
+        Made::Bundle(packed) => packed,
+        Made::Refused(exit) => return Ok(exit),
     };
-    term.ok(step, "app.ts, package.json");
-
-    let step = term.step("Analyze", "Static Analyser, no execution");
-    let analysis = pipeline::analyze(&project.root)?;
-    show(term, &project.root, &analysis.findings);
-    if analysis.has_errors() {
-        term.fail(step, &refused(&analysis.findings));
-        return Ok(summary_fail(term, &analysis.findings));
-    }
-    term.ok(step, &analysis.summary());
-
-    let step = term.step("Schemas", "running Zod in the worker");
-    let mut worker = match Worker::start(&project, &bun, Mode::Build) {
-        Ok(w) => w,
-        Err(failure) => {
-            term.fail(step, "the build worker did not start");
-            return Err(failure);
-        }
-    };
-    let loaded = match worker.load(&analysis, &mut |_| {}) {
-        Ok(loaded) => loaded,
-        Err(failure) => {
-            term.fail(step, "the app did not load");
-            return Err(failure);
-        }
-    };
-    show(term, &project.root, &loaded.findings);
-    if loaded.findings.iter().any(Finding::is_error) {
-        term.fail(step, &refused(&loaded.findings));
-        worker.shutdown();
-        return Ok(summary_fail(term, &loaded.findings));
-    }
-    term.ok(
-        step,
-        &format!(
-            "{} schemas, {} definitions",
-            loaded.schemas, loaded.definitions
-        ),
-    );
-
-    let step = term.step("Worker", "bundling");
-    let work_dir = project.state_dir().join("build");
-    let bundled = match worker.bundle(&work_dir, true, !args.no_sourcemap, &mut |_| {}) {
-        Ok(b) => b,
-        Err(failure) => {
-            term.fail(step, "bundling failed");
-            return Err(failure);
-        }
-    };
-    worker.shutdown();
-    let files = sf_bundle::read_dir(&bundled.dir).map_err(|e| bundle_failure(&bundled.dir, &e))?;
-    let size: usize = files
-        .iter()
-        .filter(|(p, _)| p.starts_with("worker/"))
-        .map(|(_, b)| b.len())
-        .sum();
-    term.ok(step, &format!("worker/ {}", kilobytes(size)));
-
-    let step = term.step("Bundle", "writing .sfb");
-    let out = args.out.clone().unwrap_or_else(|| {
-        project.state_dir().join("dist").join(format!(
-            "{}-{}.sfb",
-            project.short_name(),
-            project.version
-        ))
-    });
-    let packed = match pack_and_check(&files, &out, &bundled.digest) {
-        Ok(packed) => packed,
-        Err(failure) => {
-            term.fail(step, "the bundle does not verify");
-            return Err(failure);
-        }
-    };
-    let short = short_digest(&packed.digest);
-    term.ok(step, &format!("{} files · {short}", packed.files));
 
     let p = term.paint();
     let shown = out
@@ -139,6 +60,107 @@ pub fn run(term: &Term, args: &BuildArgs) -> Result<Exit, Failure> {
             "sealed": false,
         }),
     ))
+}
+
+/// Where a build goes when the command does not say.
+pub fn default_out(project: &Project) -> PathBuf {
+    project.state_dir().join("dist").join(format!(
+        "{}-{}.sfb",
+        project.short_name(),
+        project.version
+    ))
+}
+
+/// What came of a build.
+pub enum Made {
+    Bundle(sf_bundle::Packed),
+    /// The project has errors, shown and counted: the command ends there.
+    Refused(Exit),
+}
+
+/// Builds the project into `out`, a line per phase.
+pub fn make(term: &Term, project: &Project, out: &Path, sourcemap: bool) -> Result<Made, Failure> {
+    let step = term.step("Config", "reading");
+    let bun = match crate::runtime::bun() {
+        Ok(bun) => bun,
+        Err(failure) => {
+            term.fail(step, "Bun not found");
+            return Err(failure);
+        }
+    };
+    term.ok(step, "app.ts, package.json");
+
+    let step = term.step("Analyze", "Static Analyser, no execution");
+    let mut analysis = pipeline::analyze(&project.root)?;
+    // package.json's version, unless the command gave the project another.
+    if let Some(version) = analysis.skeleton.pointer_mut("/manifest/app/version") {
+        *version = json!(project.version);
+    }
+    show(term, &project.root, &analysis.findings);
+    if analysis.has_errors() {
+        term.fail(step, &refused(&analysis.findings));
+        return Ok(Made::Refused(summary_fail(term, &analysis.findings)));
+    }
+    term.ok(step, &analysis.summary());
+
+    let step = term.step("Schemas", "running Zod in the worker");
+    let mut worker = match Worker::start(project, &bun, Mode::Build) {
+        Ok(w) => w,
+        Err(failure) => {
+            term.fail(step, "the build worker did not start");
+            return Err(failure);
+        }
+    };
+    let loaded = match worker.load(&analysis, &mut |_| {}) {
+        Ok(loaded) => loaded,
+        Err(failure) => {
+            term.fail(step, "the app did not load");
+            return Err(failure);
+        }
+    };
+    show(term, &project.root, &loaded.findings);
+    if loaded.findings.iter().any(Finding::is_error) {
+        term.fail(step, &refused(&loaded.findings));
+        worker.shutdown();
+        return Ok(Made::Refused(summary_fail(term, &loaded.findings)));
+    }
+    term.ok(
+        step,
+        &format!(
+            "{} schemas, {} definitions",
+            loaded.schemas, loaded.definitions
+        ),
+    );
+
+    let step = term.step("Worker", "bundling");
+    let work_dir = project.state_dir().join("build");
+    let bundled = match worker.bundle(&work_dir, true, sourcemap, &mut |_| {}) {
+        Ok(b) => b,
+        Err(failure) => {
+            term.fail(step, "bundling failed");
+            return Err(failure);
+        }
+    };
+    worker.shutdown();
+    let files = sf_bundle::read_dir(&bundled.dir).map_err(|e| bundle_failure(&bundled.dir, &e))?;
+    let size: usize = files
+        .iter()
+        .filter(|(p, _)| p.starts_with("worker/"))
+        .map(|(_, b)| b.len())
+        .sum();
+    term.ok(step, &format!("worker/ {}", kilobytes(size)));
+
+    let step = term.step("Bundle", "writing .sfb");
+    let packed = match pack_and_check(&files, out, &bundled.digest) {
+        Ok(packed) => packed,
+        Err(failure) => {
+            term.fail(step, "the bundle does not verify");
+            return Err(failure);
+        }
+    };
+    let short = short_digest(&packed.digest);
+    term.ok(step, &format!("{} files · {short}", packed.files));
+    Ok(Made::Bundle(packed))
 }
 
 /// Verifies the folder, packs it, reads the archive back and verifies it again: a .sfb is only
