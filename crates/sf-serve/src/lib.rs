@@ -20,6 +20,7 @@ pub mod mcp;
 mod outside;
 pub mod people;
 pub mod private;
+mod runs;
 pub mod serve;
 pub mod server;
 pub mod sign_in;

@@ -61,6 +61,8 @@ const NAMES: usize = 200;
 const LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
 
 // `TELEMETRY_LIMITS` of the contract.
+/// Lines, and spans, in one `telemetry.write`.
+pub(crate) const BATCH: usize = 256;
 const TEXT_BYTES: usize = 8192;
 const COUNTS: usize = 50;
 const RUN_LINES: usize = 1000;
@@ -428,16 +430,31 @@ impl Telemetry {
     }
 
     /// The runs kept in the folder of a host, to read them (`stackforge logs`), whether that host
-    /// runs or not. `None`: the app never ran there.
+    /// runs or not. An app that never ran there has nothing to say.
     ///
     /// # Errors
     /// When the file cannot be opened.
-    pub fn read_folder(dir: &Path) -> Result<Option<Self>, rusqlite::Error> {
+    pub fn read_folder(dir: &Path) -> Result<Self, rusqlite::Error> {
         let path = dir.join(TELEMETRY_FILE);
-        if !path.is_file() {
-            return Ok(None);
+        if path.is_file() {
+            Self::file(&path, Clock::System, "")
+        } else {
+            Self::memory(Clock::System, "")
         }
-        Self::file(&path, Clock::System, "").map(Some)
+    }
+
+    /// Answers one of the four ops that read it (`admin.logs.*`, `admin.metrics.get`,
+    /// `admin.errors.list`), for Administration and for the CLI.
+    ///
+    /// # Errors
+    /// When the store cannot be read.
+    pub fn answer(&self, op: &str, args: &Value) -> Result<Value, rusqlite::Error> {
+        match op {
+            "admin.logs.search" => self.search(args),
+            "admin.logs.run" => Ok(json!({ "detail": self.run(str_of(args, "run"))? })),
+            "admin.metrics.get" => self.metrics(args),
+            _ => Ok(json!({ "errors": self.errors()? })),
+        }
     }
 
     fn on(conn: Connection, clock: Clock, version: &str) -> Result<Self, rusqlite::Error> {
@@ -550,6 +567,11 @@ impl Telemetry {
     /// app that went quiet has no next run to do it.
     pub fn flush(&self) {
         self.lock().flush();
+    }
+
+    /// Whether an app may be told of a call: not of its own log, nor of its first hello.
+    pub(crate) fn counts(op: &str) -> bool {
+        !matches!(op, "telemetry.write" | "host.hello")
     }
 }
 
@@ -1240,14 +1262,15 @@ mod tests {
     fn keeps_what_was_going_on_when_the_host_stops() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(TELEMETRY_FILE);
-        assert!(Telemetry::read_folder(dir.path()).unwrap().is_none());
+        let nothing = Telemetry::read_folder(dir.path()).unwrap();
+        assert_eq!(nothing.errors().unwrap(), json!([]));
         let telemetry = Telemetry::file(&path, Clock::System, "1.0.0").unwrap();
         telemetry.open(&RunStart::request("r1", "/deals/42", None));
         let done = RunStart::request("r2", "/api/deals.move", Some("per_1".to_owned()));
         telemetry.close(&done, &RunEnd::default(), 12.0);
         telemetry.write(Some("r2"), &json!({ "counts": { "deals.moved": 1 } }));
         drop(telemetry);
-        let again = Telemetry::read_folder(dir.path()).unwrap().unwrap();
+        let again = Telemetry::read_folder(dir.path()).unwrap();
         assert_eq!(again.run("r1").unwrap()["run"]["ms"], Value::Null);
         assert_eq!(again.run("r1").unwrap()["run"]["name"], json!("page"));
         let metrics = again.metrics(&json!({ "step": "minute" })).unwrap();

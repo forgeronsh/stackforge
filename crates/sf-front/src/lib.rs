@@ -119,6 +119,61 @@ pub trait Site: Send + Sync {
     fn answer(&self, request: Request) -> BoxFuture<'_, Response<Body>>;
 }
 
+/// A request the front hands to the app, as whoever keeps the app's log hears of it.
+#[derive(Debug, Clone, Copy)]
+pub struct Handed<'a> {
+    /// Its request id, which the app gets too.
+    pub id: &'a str,
+    pub path: &'a str,
+    pub actor: &'a Actor,
+    /// Another app calls it through a bridge ([`ByBridge`]).
+    pub by_bridge: bool,
+}
+
+/// How the app answered.
+#[derive(Debug, Clone, Default)]
+pub struct Ending {
+    /// `None`: whoever asked left before the answer.
+    pub status: Option<u16>,
+    /// Why there was no answer: the app stopped, or could not start.
+    pub error: Option<String>,
+}
+
+/// Follows a request until its [`Ending`].
+pub type OnEnding = Box<dyn FnOnce(Ending) + Send>;
+
+/// Keeps the log of what an app runs.
+pub trait Runs: Send + Sync {
+    /// A request goes to the app; what it returns hears how it ended. `None`: nobody follows it.
+    fn begin(&self, handed: &Handed<'_>) -> Option<OnEnding>;
+}
+
+/// Marks a request (its extensions) that another app makes through a bridge.
+#[derive(Debug, Clone, Copy)]
+pub struct ByBridge;
+
+/// Tells the ending of a request, even when whoever asked leaves before the answer.
+struct Following(Option<OnEnding>);
+
+impl Following {
+    fn ended(&mut self, status: u16, error: Option<String>) {
+        if let Some(tell) = self.0.take() {
+            tell(Ending {
+                status: Some(status),
+                error,
+            });
+        }
+    }
+}
+
+impl Drop for Following {
+    fn drop(&mut self) {
+        if let Some(tell) = self.0.take() {
+            tell(Ending::default());
+        }
+    }
+}
+
 /// The value of one cookie of a request.
 #[must_use]
 pub fn cookie(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
@@ -172,6 +227,8 @@ pub struct Front {
     pub realtime: Option<Arc<realtime::Hub>>,
     /// The addresses of the app's files, when its host hands them out.
     pub files: Option<Arc<dyn Files>>,
+    /// Who keeps the log of what the app runs.
+    pub runs: Option<Arc<dyn Runs>>,
 }
 
 /// The front as an axum router.
@@ -466,6 +523,14 @@ pub async fn forward(
     if let Ok(r) = HeaderValue::from_str(&id) {
         parts.headers.insert(REQUEST_ID_HEADER, r);
     }
+    let mut following = Following(front.runs.as_ref().and_then(|runs| {
+        runs.begin(&Handed {
+            id: &id,
+            path: parts.uri.path(),
+            actor: &actor,
+            by_bridge: parts.extensions.get::<ByBridge>().is_some(),
+        })
+    }));
     if let Some(actor) = actor_header.and_then(|json| HeaderValue::from_str(&json).ok()) {
         parts.headers.insert(ACTOR_HEADER, actor);
     }
@@ -474,14 +539,14 @@ pub async fn forward(
         Ok(lease) => lease,
         Err(error) => {
             revoke(&front.tickets, ticket.as_deref());
-            return status_page(
-                StatusCode::BAD_GATEWAY,
-                &format!("The app could not start ({error})."),
-            );
+            let why = format!("The app could not start ({error}).");
+            following.ended(StatusCode::BAD_GATEWAY.as_u16(), Some(why.clone()));
+            return status_page(StatusCode::BAD_GATEWAY, &why);
         }
     };
     match send(&lease.socket, request).await {
         Ok(response) => {
+            following.ended(response.status().as_u16(), None);
             // The ticket and the lease live as long as the response: let go once its body is
             // dropped.
             let tickets = Arc::clone(&front.tickets);
@@ -495,6 +560,10 @@ pub async fn forward(
         }
         Err(error) => {
             revoke(&front.tickets, ticket.as_deref());
+            following.ended(
+                StatusCode::BAD_GATEWAY.as_u16(),
+                Some(format!("The app stopped on this request ({error}).")),
+            );
             status_page(
                 StatusCode::BAD_GATEWAY,
                 &format!(
@@ -564,7 +633,7 @@ where
     Ok(sender.send_request(request).await?)
 }
 
-/// Posts JSON to the app (a host callback) and reads its JSON reply.
+/// Posts JSON to the app (a host callback) under `request_id`, and reads its JSON reply.
 ///
 /// # Errors
 /// When the app cannot be reached or does not answer JSON.
@@ -572,8 +641,10 @@ pub async fn post_json(
     socket: &Path,
     path: &str,
     body: &serde_json::Value,
+    request_id: &str,
 ) -> Result<(u16, serde_json::Value), SendError> {
     let request = Request::post(path)
+        .header(REQUEST_ID_HEADER, request_id)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Full::new(Bytes::from(body.to_string())))
         .map_err(|e| SendError::Connect(socket.to_path_buf(), std::io::Error::other(e)))?;
@@ -612,6 +683,7 @@ mod tests {
             live_reload: None,
             realtime: None,
             files: None,
+            runs: None,
         })
     }
 

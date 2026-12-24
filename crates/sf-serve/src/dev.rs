@@ -295,7 +295,7 @@ struct Runtime {
     actor_header: Arc<RwLock<String>>,
     /// The pages' realtime sockets: they outlive a rebuild, which only changes the channels.
     realtime: Arc<sf_front::realtime::Hub>,
-    /// The host of the running session, for the addresses of files.
+    /// The host of the running session, for the addresses of files and the log of its runs.
     files_host: Arc<RwLock<Option<Arc<sf_host::Host>>>>,
     session: Option<Session>,
     exited: mpsc::UnboundedReceiver<String>,
@@ -356,6 +356,10 @@ impl Runtime {
             live_reload: Some(reloads_rx),
             realtime: Some(Arc::clone(&realtime)),
             files: Some(Arc::new(crate::files::HostFiles::new({
+                let current = Arc::clone(&files_host);
+                move || current.read().ok().and_then(|h| h.clone())
+            }))),
+            runs: Some(Arc::new(crate::runs::HostRuns::new({
                 let current = Arc::clone(&files_host);
                 move || current.read().ok().and_then(|h| h.clone())
             }))),
@@ -469,6 +473,7 @@ impl Runtime {
         if let Ok(mut current) = self.files_host.write() {
             *current = Some(Arc::clone(&opened.host));
         }
+        let telemetry = Arc::clone(opened.host.telemetry());
         let host_server = opened.server;
         let jobs = opened.jobs;
         let env = app::app_env(
@@ -515,6 +520,7 @@ impl Runtime {
             crons,
             Arc::new(self.paths.app_socket.clone()),
             Arc::clone(&self.tickets),
+            telemetry,
             Arc::clone(&self.sink),
         ));
         // Watches for the app's own exit: the process handle stays here, a pid is enough.

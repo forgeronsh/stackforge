@@ -46,7 +46,7 @@ export const LogLine = z.strictObject({
 });
 export type LogLine = z.infer<typeof LogLine>;
 
-/** A piece of the app's own work, timed by the app (`ctx.trace`). */
+/** A piece of the app's own work, timed by the app (`ctx.telemetry.trace`). */
 export const AppSpan = z.strictObject({
   name: z.string().min(1).max(128),
   at: Timestamp,

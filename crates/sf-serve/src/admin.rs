@@ -173,6 +173,9 @@ impl sf_host::Admin for AdminFor {
                 "The Marketplace lives in an Organization on Forgeron Cloud: a local server has none.",
             )),
             "admin.audit.search" => audit_search(admin, args),
+            "admin.logs.search" | "admin.logs.run" | "admin.metrics.get" | "admin.errors.list" => {
+                telemetry_read(admin, op, text("app"), args)
+            }
             "admin.secrets.list" => secrets_list(admin, text("app")),
             "admin.secrets.set" | "admin.secrets.delete" => {
                 secret_change(admin, op, text("app"), text("name"), args, by)
@@ -259,6 +262,15 @@ fn secret_change(
         .set(label, None, name, value, by)
         .map_err(vault_error)?;
     Ok(json!({ "updated_at": updated_at }))
+}
+
+/// What an app did, read from the folder of its host: it answers for an app that sleeps too.
+fn telemetry_read(admin: &OrgAdmin, op: &str, label: &str, args: &Value) -> OpResult {
+    let app = admin.app(label)?;
+    let data = admin.state_dir.join("apps").join(&app.label).join("data");
+    sf_host::Telemetry::read_folder(&data)
+        .and_then(|telemetry| telemetry.answer(op, args))
+        .map_err(|e| HostError::new(ErrorKind::Internal, format!("The log failed: {e}")))
 }
 
 fn refused(message: impl Into<String>) -> HostError {

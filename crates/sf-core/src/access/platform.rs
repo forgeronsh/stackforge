@@ -219,7 +219,8 @@ pub fn admin_op_permission(op: &str) -> Option<&'static str> {
         "admin.marketplace.list" | "admin.marketplace.request" => "marketplace.read",
         "admin.marketplace.install" | "admin.marketplace.dismiss" => "marketplace.write",
         "admin.audit.search" => "audit.read",
-        "admin.secrets.list" => "apps.read",
+        "admin.secrets.list" | "admin.logs.search" | "admin.logs.run" | "admin.metrics.get"
+        | "admin.errors.list" => "apps.read",
         "admin.secrets.set" | "admin.secrets.delete" => "apps.secrets",
         _ => return None,
     })

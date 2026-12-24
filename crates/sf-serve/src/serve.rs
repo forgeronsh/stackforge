@@ -1119,12 +1119,17 @@ fn boot_app(
                 Some(Arc::clone(&host))
             })) as Arc<dyn sf_front::Files>
         }),
+        runs: Some(Arc::new(crate::runs::HostRuns::new({
+            let host = Arc::clone(&opened.host);
+            move || Some(Arc::clone(&host))
+        }))),
     });
     let jobs = tokio::spawn(app::jobs_loop(
         opened.jobs,
         bundle.crons.clone(),
         upstream,
         tickets,
+        Arc::clone(opened.host.telemetry()),
         app_sink,
     ));
     let monitor = slot.spawn_monitor();
