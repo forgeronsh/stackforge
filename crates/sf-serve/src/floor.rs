@@ -127,7 +127,7 @@ impl Floor {
             org.forget_app(label);
         }
         if let Some(live) = live {
-            live.stop().await;
+            live.stop(std::time::Duration::from_secs(3)).await;
         }
     }
 

@@ -566,9 +566,24 @@ pub(crate) fn mailer(mail: Option<&Arc<MailQueue>>, app: &str) -> Option<Arc<dyn
 }
 
 async fn bind(address: SocketAddr) -> Result<TcpListener, ServeError> {
-    TcpListener::bind(address)
-        .await
-        .map_err(|source| ServeError::Listen { address, source })
+    let bound = TcpListener::bind(address).await;
+    let source = match bound {
+        Ok(listener) => return Ok(listener),
+        Err(e) => e,
+    };
+    // `[::]` means every address: on a machine without IPv6, those of IPv4.
+    let every = address.ip() == std::net::Ipv6Addr::UNSPECIFIED;
+    let taken = matches!(
+        source.kind(),
+        std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied
+    );
+    if every && !taken {
+        let plain = SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, address.port()));
+        if let Ok(listener) = TcpListener::bind(plain).await {
+            return Ok(listener);
+        }
+    }
+    Err(ServeError::Listen { address, source })
 }
 
 impl Server {
@@ -889,9 +904,12 @@ fn open_installed(
 }
 
 async fn stop_installed(known: &Known) {
+    // Together: a job that does not end holds the server once, not once per app.
+    let mut stopping = tokio::task::JoinSet::new();
     for (_, live) in known.installed.all() {
-        live.stop().await;
+        stopping.spawn(async move { live.stop(Duration::from_secs(3)).await });
     }
+    while stopping.join_next().await.is_some() {}
 }
 
 /// Starts what HTTPS needs beside the door: the plain port, and the certificates' upkeep.

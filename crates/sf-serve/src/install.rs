@@ -34,8 +34,8 @@ use sf_core::host::Actor;
 use sf_front::{BoxFuture, Front, Lease, Upstream};
 use sf_host::{Clock, SignedTickets};
 use sf_install::{Installer, Outcome, Policy, Refusal, Release, Rollback, Runtime, Update};
-use sf_supervisor::Launch;
-use sf_supervisor::slot::{Policy as SlotPolicy, Slot, SlotEvent, SlotMetrics, StopReason};
+use sf_supervisor::slot::{Policy as SlotPolicy, Slot, SlotEvent, SlotMetrics};
+use sf_supervisor::{Launch, StartError};
 use tokio::net::UnixListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle as Task;
@@ -59,6 +59,8 @@ const MAX_BUNDLE_BYTES: usize = 200 * 1024 * 1024;
 
 /// How long a request waits for a version being switched.
 const SWITCH_WAIT: Duration = Duration::from_secs(30);
+/// How long the requests in progress get to end before the version that answers them stops.
+const SWITCH_DRAIN: Duration = Duration::from_secs(10);
 
 /// A server whose apps are installed from sealed bundles.
 #[derive(Debug, Clone)]
@@ -129,11 +131,11 @@ impl LiveApp {
         self.current_slot().map(|s| s.metrics()).unwrap_or_default()
     }
 
-    /// Stops the app and closes its data.
-    pub(crate) async fn stop(&self) {
+    /// Stops the app, what is in progress ending first (`within`), and closes its data.
+    pub(crate) async fn stop(&self, within: Duration) {
         let slot = self.slot.write().ok().and_then(|mut s| s.take());
         if let Some(slot) = slot {
-            slot.stop(StopReason::Shutdown).await;
+            slot.retire(within).await;
         }
         let tasks: Vec<Task<()>> = self
             .tasks
@@ -311,13 +313,20 @@ impl Upstream for LiveApp {
         Box::pin(async move {
             // A version is being switched: the request waits for the next one.
             let mut switching = self.switching.subscribe();
-            let _over = tokio::time::timeout(SWITCH_WAIT, switching.wait_for(|on| !on))
-                .await
-                .is_ok();
-            let slot = self
-                .current_slot()
-                .ok_or_else(|| "No version of this app is installed yet.".to_owned())?;
-            let lease = slot.acquire().await.map_err(|e| e.to_string())?;
+            let mut tries = 0;
+            let lease = loop {
+                let _over = tokio::time::timeout(SWITCH_WAIT, switching.wait_for(|on| !on))
+                    .await
+                    .is_ok();
+                let slot = self
+                    .current_slot()
+                    .ok_or_else(|| "No version of this app is installed yet.".to_owned())?;
+                match slot.acquire().await {
+                    // Taken just before a switch began: the next version answers.
+                    Err(StartError::Retired) if tries < 3 => tries += 1,
+                    lease => break lease.map_err(|e| e.to_string())?,
+                }
+            };
             Ok(Lease {
                 socket: lease.socket().to_path_buf(),
                 guard: Some(Box::new(lease)),
@@ -371,7 +380,7 @@ struct Switch<'a> {
 impl Runtime for Switch<'_> {
     fn pause(&mut self) -> Result<(), String> {
         self.app.switching.send_replace(true);
-        self.handle.block_on(self.app.stop());
+        self.handle.block_on(self.app.stop(SWITCH_DRAIN));
         Ok(())
     }
 
