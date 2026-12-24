@@ -22,6 +22,7 @@ import {
 } from "@forgeron/icons";
 import {
   AccountMenu,
+  AppMark,
   AppSwitcher,
   WorkspaceShell,
   type WorkspaceLink,
@@ -31,6 +32,8 @@ import { PixelLoader } from "@stackforge/ui/pixel-loader";
 import "@stackforge/ui/styles.css";
 import { Link, useLauncher, useLocation } from "@stackforge/sdk/pages";
 import type { ReactNode } from "react";
+
+import "./admin.css";
 
 // The places of the workspace prototype (round 3): Administration, Organization, Settings.
 const PLACES = [
@@ -111,6 +114,7 @@ export function Shell(props: { title: ReactNode; tools?: ReactNode; children: Re
   return (
     <WorkspaceShell
       label="Administration"
+      className="adm"
       link={RouterLink}
       switcher={
         <AppSwitcher
@@ -121,7 +125,8 @@ export function Shell(props: { title: ReactNode; tools?: ReactNode; children: Re
         />
       }
       nav={(admin ? PLACES : MEMBER_PLACES).map((section) => ({
-        title: section.title,
+        // The first places carry no heading: the app's name is just above them.
+        ...(section.title === "Administration" ? {} : { title: section.title }),
         items: section.items.map((place) => ({
           label: place.label,
           href: place.to,
@@ -154,6 +159,25 @@ export function Shell(props: { title: ReactNode; tools?: ReactNode; children: Re
       <div className="fg-ws-body">{props.children}</div>
     </WorkspaceShell>
   );
+}
+
+/** A titled part of a page: a pixel heading on a line, what sits on its right, its rows. */
+export function Section(props: { title: ReactNode; aside?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="adm-sec">
+      <div className="adm-sec-h">
+        <h3>{props.title}</h3>
+        {props.aside}
+      </div>
+      {props.children}
+    </section>
+  );
+}
+
+/** An app's mark: its Stamp when the person's apps have one, else its first letter. */
+export function AppIcon(props: { id: string; name: string; size: number }) {
+  const icon = useLauncher()?.apps.find((app) => app.id === props.id)?.icon;
+  return <AppMark app={{ name: props.name, icon: icon ?? null }} size={props.size} />;
 }
 
 /** The head of a page: its name, one line, its actions. */

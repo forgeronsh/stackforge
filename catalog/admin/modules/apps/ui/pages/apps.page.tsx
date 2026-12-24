@@ -1,12 +1,11 @@
 // Apps: every app of the Organization, its version, and a mark on the ones whose new version
 // waits for an approval.
-import { AppMark } from "@stackforge/ui/blocks/workspace";
 import { Badge } from "@stackforge/ui/badge";
 import { Switch } from "@stackforge/ui/controls";
 import { page } from "@stackforge/sdk";
 import { Link, useAction, useQuery } from "@stackforge/sdk/pages";
 
-import { Empty, Head, Loading, Shell } from "../../../../shared/ui/shell.tsx";
+import { AppIcon, Empty, Head, Loading, Shell } from "../../../../shared/ui/shell.tsx";
 import type { setTrustPolicy } from "../../actions/set-trust-policy.action.ts";
 import type { getTrustPolicy } from "../../queries/get-trust-policy.query.ts";
 import type { listApps } from "../../queries/list-apps.query.ts";
@@ -21,8 +20,8 @@ function Apps() {
       <Head title="Apps" sub="Every app of the Organization, its version, and who opens it." />
       <Loading error={apps.error} loading={apps.loading && !apps.data} />
       {policy.data ? (
-        <div className="fg-slab fg-ws-card">
-          <div className="fg-ws-row-link">
+        <div className="adm-list">
+          <div className="adm-row">
             <span className="fg-ws-row-t">
               <span>Only Official and Partner apps</span>
               <span className="fg-faint">
@@ -41,7 +40,7 @@ function Apps() {
               }
             />
           </div>
-          <div className="fg-ws-row-link">
+          <div className="adm-row">
             <span className="fg-ws-row-t">
               <span>Only apps built by Forgeron Cloud</span>
               <span className="fg-faint">
@@ -67,14 +66,10 @@ function Apps() {
         <Empty scene="tray" title="No app yet" description="Deploy an app: it shows up here." />
       ) : null}
       {list.length > 0 ? (
-        <div className="fg-slab fg-ws-card">
+        <div className="adm-list">
           {list.map((app) => (
-            <Link key={app.id} to={`/apps/${app.id}`} className="fg-ws-row-link">
-              <AppMark
-                app={{ name: app.name }}
-                size={24}
-                system={app.app_id === "forgeron.admin"}
-              />
+            <Link key={app.id} to={`/apps/${app.id}`} className="fg-ws-row-link adm-row">
+              <AppIcon id={app.id} name={app.name} size={28} />
               <span className="fg-ws-row-t">
                 <span>{app.name}</span>
                 <span className="fg-faint fg-mono">{app.app_id}</span>

@@ -3,7 +3,7 @@
 import type { BlueprintScene } from "@stackforge/ui/blueprint";
 import type { ReactNode } from "react";
 
-import { Empty, Head, Shell } from "./shell.tsx";
+import { Empty, Head, Section, Shell } from "./shell.tsx";
 
 export function Pending(props: {
   title: string;
@@ -20,14 +20,13 @@ export function Pending(props: {
       {props.children}
       <Empty scene={props.scene} title={props.now} description={props.description} />
       {props.holds.length > 0 ? (
-        <div className="fg-slab fg-ws-card">
-          <b>What this page will hold</b>
-          <ul className="fg-muted" style={{ margin: 0, paddingLeft: 18 }}>
-            {props.holds.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
-        </div>
+        <Section title="What this page will hold">
+          {props.holds.map((line) => (
+            <div key={line} className="adm-row fg-muted">
+              {line}
+            </div>
+          ))}
+        </Section>
       ) : null}
     </Shell>
   );
