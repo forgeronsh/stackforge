@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use sf_core::exit::Exit;
 use sf_diagnostics::Finding;
 use sf_serve::acme::CertEvent;
+use sf_serve::backup::{self, BackupError, BackupEvent};
 use sf_serve::dev::DevEvent;
 use sf_serve::serve::{ServeEvent, serve};
 use sf_serve::server::ServerEvent;
@@ -20,7 +21,7 @@ use sf_term::Term;
 
 use crate::cli::{
     HostAppArgs, HostArgs, HostCommand, HostInitArgs, HostInstallArgs, HostInviteArgs,
-    HostRollbackArgs,
+    HostRestoreArgs, HostRollbackArgs,
 };
 use crate::codes;
 use crate::failure::Failure;
@@ -45,6 +46,8 @@ pub fn run(term: &Term, args: &HostArgs) -> Result<Exit, Failure> {
         HostCommand::Rollback(back) => rollback(term, &Socket::of(path)?, back),
         HostCommand::Remove(app) => remove(term, &Socket::of(path)?, app),
         HostCommand::Invite(invite) => self::invite(term, &Socket::of(path)?, invite),
+        HostCommand::Backup => back_up(term, path),
+        HostCommand::Restore(args) => restore(term, path, args),
     }
 }
 
@@ -91,6 +94,10 @@ fn init(term: &Term, path: &Path, args: &HostInitArgs) -> Result<Exit, Failure> 
     );
     let io = |p: &Path, e: std::io::Error| Failure::io(p, &e);
     std::fs::create_dir_all(&folder).map_err(|e| io(&folder, e))?;
+    // Tried before any key is drawn: a server made by half could not be made again.
+    let trial = folder.join(".stackforge-init");
+    sf_serve::private::write(&trial, b"").map_err(|e| io(&folder, e))?;
+    std::fs::remove_file(&trial).map_err(|e| io(&trial, e))?;
     sf_serve::private::folder(&state).map_err(|e| io(&state, e))?;
 
     let instance = seal::new_id("inst")?;
@@ -112,6 +119,17 @@ fn init(term: &Term, path: &Path, args: &HostInitArgs) -> Result<Exit, Failure> 
             let keys = seal::init_root(&args.org, &dir, args.with.as_deref())?;
             (keys.root(), Some(dir))
         }
+    };
+    // Beside the file, not in the state folder: a backup never holds the key that opens it.
+    let recovery = folder.join("recovery.key");
+    let recovery_key = if recovery.exists() {
+        hostfile::recovery_key(&recovery)?
+    } else {
+        let key = backup::RecoveryKey::draw()
+            .map_err(|e| Failure::bug(format!("no random bytes: {e}")))?;
+        sf_serve::private::write(&recovery, format!("{}\n", key.text()).as_bytes())
+            .map_err(|e| io(&recovery, e))?;
+        key
     };
     let password = folder.join("smtp.password");
     if args.smtp.is_some() && !password.exists() {
@@ -141,6 +159,8 @@ fn init(term: &Term, path: &Path, args: &HostInitArgs) -> Result<Exit, Failure> 
         }),
         root: &root,
         keys: keys.as_deref(),
+        recovery: &recovery,
+        backups: &state.join("backups"),
     });
     std::fs::write(&path, text).map_err(|e| io(&path, e))?;
 
@@ -167,6 +187,10 @@ fn init(term: &Term, path: &Path, args: &HostInitArgs) -> Result<Exit, Failure> 
             state.join("trust").display()
         ));
     }
+    term.line("");
+    term.line("  Recovery key, which opens the backups. Keep it away from this machine:");
+    term.line(&format!("  {}", recovery_key.text()));
+    term.line("");
     term.next("stackforge host start", "runs the server");
     Ok(term.end(
         Exit::Done,
@@ -175,6 +199,7 @@ fn init(term: &Term, path: &Path, args: &HostInitArgs) -> Result<Exit, Failure> 
             "state": state.display().to_string(),
             "instance": instance,
             "root": root.display().to_string(),
+            "recovery_key_file": recovery.display().to_string(),
         }),
     ))
 }
@@ -187,6 +212,7 @@ fn start(term: &Term, path: &Path) -> Result<Exit, Failure> {
         None => crate::runtime::bun()?,
     };
     let config = file.serve(path, js)?;
+    let without_backup = file.backup.is_none();
     let without_mail = config.server.as_ref().is_none_or(|s| s.mail.is_none());
     // Asked to stop while it starts, it stops once started.
     let stop = Arc::new(AtomicBool::new(false));
@@ -213,6 +239,12 @@ fn start(term: &Term, path: &Path) -> Result<Exit, Failure> {
         term.log(
             "No mail provider ([mail]): sign-in codes and invitations stay in outbox/.",
             json!({ "kind": "warning", "message": "no mail provider" }),
+        );
+    }
+    if without_backup {
+        term.log(
+            "No [backup] in the server's file: nothing is backed up.",
+            json!({ "kind": "warning", "message": "no backup" }),
         );
     }
     let org = server
@@ -313,6 +345,22 @@ impl Printer {
                     json!({ "kind": "mail_failed", "id": id, "app": app, "error": error }),
                 ),
             },
+            ServeEvent::Server(ServerEvent::Backup(BackupEvent::Written { backup, ms })) => {
+                say(
+                    &format!("backup {} ({})", backup.path.display(), size(backup.bytes)),
+                    json!({ "kind": "backup", "backup": backup.json(), "ms": ms }),
+                );
+                for name in &backup.damaged {
+                    say(
+                        &format!("{} SQLite finds {name} damaged", p.red("✗")),
+                        json!({ "kind": "damaged", "database": name }),
+                    );
+                }
+            }
+            ServeEvent::Server(ServerEvent::Backup(BackupEvent::Failed { error })) => say(
+                &format!("{} backup failed: {error}", p.red("✗")),
+                json!({ "kind": "backup_failed", "error": error }),
+            ),
             ServeEvent::Server(ServerEvent::Warning(message)) => say(
                 &format!("{} {message}", p.yellow("▲")),
                 json!({ "kind": "warning", "message": message }),
@@ -393,8 +441,8 @@ impl Socket {
         body: &[u8],
     ) -> std::io::Result<Vec<u8>> {
         let mut stream = std::os::unix::net::UnixStream::connect(&self.path)?;
-        // An install waits for the app to stop, its data to migrate and the new version to start.
-        stream.set_read_timeout(Some(Duration::from_secs(600)))?;
+        // An install waits for data to migrate, a backup for its copy to elsewhere.
+        stream.set_read_timeout(Some(Duration::from_secs(2 * 3600)))?;
         write!(
             stream,
             "{method} {path} HTTP/1.1\r\nHost: admin\r\nAuthorization: Bearer {}\r\nConnection: close\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n",
@@ -447,6 +495,22 @@ fn status(term: &Term, socket: &Socket) -> Result<Exit, Failure> {
     }
     if let Some(certificates) = server.get("certificates").and_then(Value::as_array) {
         term.line(&format!("  HTTPS    {} certificates", certificates.len()));
+    }
+    match server.get("backup").filter(|b| !b.is_null()) {
+        Some(backup) => {
+            let last = backup.get("last").and_then(Value::as_i64).map_or_else(
+                || "none yet".to_owned(),
+                |at| {
+                    let bytes = backup.get("bytes").and_then(Value::as_u64).unwrap_or(0);
+                    format!("{} ({})", backup::when(at), size(bytes))
+                },
+            );
+            term.line(&format!("  Backup   {last}"));
+            if let Some(error) = word(backup, "error") {
+                term.line(&format!("           the last one failed: {error}"));
+            }
+        }
+        None => term.line("  Backup   none: no [backup] in the server's file"),
     }
     term.line("");
     let list = apps
@@ -643,6 +707,156 @@ fn invite(term: &Term, socket: &Socket, args: &HostInviteArgs) -> Result<Exit, F
     term.line("  Invited. The link, if the mail does not arrive (7 days, one use):");
     term.line(&format!("  {}", word(&answer, "link").unwrap_or_default()));
     Ok(term.end(Exit::Done, answer))
+}
+
+/// A number of bytes, for people.
+fn size(bytes: u64) -> String {
+    const MIB: u64 = 1024 * 1024;
+    if bytes < MIB {
+        format!("{} KB", bytes.div_ceil(1024))
+    } else {
+        format!(
+            "{}.{} MB",
+            bytes / MIB,
+            (bytes % MIB).saturating_mul(10) / MIB
+        )
+    }
+}
+
+fn backup_failure(error: &BackupError) -> Failure {
+    let finding = Finding::error(codes::IO, error.to_string());
+    Failure::new(match error {
+        BackupError::Running => finding.help("systemctl stop stackforge, or stop the container"),
+        _ => finding,
+    })
+}
+
+/// Asks the running server, or does it here when none runs.
+fn back_up(term: &Term, path: &Path) -> Result<Exit, Failure> {
+    let file = HostFile::read(path)?;
+    let config = file.backup(path)?.ok_or_else(|| {
+        Failure::new(Finding::error(
+            codes::USAGE,
+            format!("{} has no [backup].", path.display()),
+        ))
+    })?;
+    let written = match backup::create(&file.server.state, &config) {
+        Ok(written) => written.json(),
+        Err(BackupError::Running) => Socket::at(&file)?.json("POST", "/v1/backups", &json!({}))?,
+        Err(e) => return Err(backup_failure(&e)),
+    };
+    term.line(&format!(
+        "  Backup  {} ({})",
+        word(&written, "path").unwrap_or_default(),
+        size(written.get("bytes").and_then(Value::as_u64).unwrap_or(0))
+    ));
+    for name in written
+        .get("damaged")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        term.line(&format!(
+            "  ▲ SQLite finds {name} damaged: it is kept as it is."
+        ));
+    }
+    Ok(term.end(Exit::Done, json!({ "backup": written })))
+}
+
+/// Restores this server, or makes it again from the backup alone on a new machine.
+fn restore(term: &Term, path: &Path, args: &HostRestoreArgs) -> Result<Exit, Failure> {
+    let absolute = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let from = absolute(&args.backup);
+    let known = path.exists();
+    let key_file = match (&args.key_file, known) {
+        (Some(file), _) => file.clone(),
+        (None, true) => HostFile::read(path)?
+            .backup
+            .map(|b| b.key_file)
+            .ok_or_else(|| Failure::new(Finding::error(codes::USAGE, "Give --key-file.")))?,
+        (None, false) => {
+            return Err(Failure::new(
+                Finding::error(codes::USAGE, "A new machine needs --key-file.")
+                    .help("write the recovery key that `stackforge host init` showed in a file"),
+            ));
+        }
+    };
+    let key = hostfile::recovery_key(&key_file)?;
+    let failed = |e: BackupError| backup_failure(&e);
+    if args.check {
+        let about = backup::check(&from, &key).map_err(failed)?;
+        term.line(&format!(
+            "  Whole   {} · {} · {}",
+            about.organization,
+            about.instance,
+            backup::when(about.created)
+        ));
+        return Ok(term.end(Exit::Done, json!({ "about": about })));
+    }
+    if !known {
+        make_again(path, &from, &key)?;
+    }
+    let file = HostFile::read(path)?;
+    let backups = file.backup.as_ref().map(|b| b.folder.as_path());
+    let restored = backup::restore(
+        &from,
+        &key,
+        &file.server.state,
+        backups,
+        Some(&file.instance.id),
+    )
+    .map_err(failed)?;
+    term.line(&format!(
+        "  Restored  {} as of {}",
+        restored.about.instance,
+        backup::when(restored.about.created)
+    ));
+    if let Some(aside) = &restored.aside {
+        term.line(&format!(
+            "  What it replaced is in {}: remove it when all is well.",
+            aside.display()
+        ));
+    }
+    term.line("  Everyone signs in again. A person disabled since then must be disabled again.");
+    term.next("stackforge host start", "runs the server");
+    Ok(term.end(
+        Exit::Done,
+        json!({
+            "about": restored.about,
+            "aside": restored.aside.map(|a| a.display().to_string()),
+        }),
+    ))
+}
+
+/// Writes the server's file, and the others that lived outside its state folder, where they were:
+/// never over one that is there. The server's own file goes to `path`.
+fn make_again(path: &Path, from: &Path, key: &backup::RecoveryKey) -> Result<(), Failure> {
+    let files = backup::outside(from, key).map_err(|e| backup_failure(&e))?;
+    let mut files = files.into_iter();
+    let (_, host) = files
+        .next()
+        .ok_or_else(|| Failure::bug("the backup has no server file"))?;
+    let put = |at: &Path, bytes: &[u8]| -> Result<(), Failure> {
+        if let Some(folder) = at.parent() {
+            std::fs::create_dir_all(folder).map_err(|e| Failure::io(folder, &e))?;
+        }
+        sf_serve::private::write(at, bytes).map_err(|e| Failure::io(at, &e))
+    };
+    for (at, bytes) in files {
+        if !at.exists() {
+            put(&at, &bytes)?;
+        }
+    }
+    put(path, &host)?;
+    // The key the next backups are made with.
+    let file = HostFile::read(path)?;
+    if let Some(backup) = &file.backup
+        && !backup.key_file.exists()
+    {
+        put(&backup.key_file, format!("{}\n", key.text()).as_bytes())?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -134,6 +134,22 @@ pub enum HostCommand {
     Remove(HostAppArgs),
     /// Invite a person, and show the link
     Invite(HostInviteArgs),
+    /// Make a backup now, encrypted with the recovery key
+    Backup,
+    /// Put a backup in place of a stopped server's state, or make the server again elsewhere
+    Restore(HostRestoreArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct HostRestoreArgs {
+    /// The backup (`.sfbackup`)
+    pub backup: PathBuf,
+    /// The recovery key's file (default: the one `host.toml` names)
+    #[arg(long, value_name = "FILE")]
+    pub key_file: Option<PathBuf>,
+    /// Only check that the backup is whole and that the key opens it
+    #[arg(long)]
+    pub check: bool,
 }
 
 #[derive(Debug, Args)]
