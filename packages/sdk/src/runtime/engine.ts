@@ -2,6 +2,7 @@ import { parseScreen, type Screen } from "@stackforge/blocks";
 import {
   CounterName,
   RunPerson,
+  SEND_RUN,
   limits,
   operations,
   permissionOps,
@@ -53,7 +54,7 @@ import { tableRepo } from "./table-repo.ts";
 import { forget, opening } from "./history.ts";
 import { NIGHTLY_JOB, purge } from "./trash.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
-import { Course } from "./workflow.ts";
+import { Course, isFinal } from "./workflow.ts";
 
 /*
  * The one place where definitions run: the app's server (createWorker) and testApp both go
@@ -370,6 +371,7 @@ export class Engine {
     if (run.kind === "cron") return this.runJob(run.name, at, caller, own);
     if (run.kind === "timer") return this.runSchedule(run.name, run.input, at, caller, own);
     const theirs = { ...caller, person: run.person ?? caller.person };
+    if (run.name === SEND_RUN) return this.#sendKept(run.input, theirs, own);
     if (run.kind === "workflow") return this.#workflow(run, steps, theirs, own);
     await this.#queued(run.name, run.input, theirs, own);
   }
@@ -1361,15 +1363,7 @@ export class Engine {
         })),
       });
     }
-    scope.afterCommit.push(async () => {
-      try {
-        await scope.session.call("notification.send", null, parsed.data);
-      } catch (error) {
-        this.#log(scope, "error", "A notification could not be delivered.", {
-          error: describe(error),
-        });
-      }
-    });
+    this.#send(scope, "notification.send", parsed.data);
   }
 
   /**
@@ -1389,15 +1383,66 @@ export class Engine {
         })),
       });
     }
+    this.#send(scope, "email.send", parsed.data);
+  }
+
+  /**
+   * Sends once the scope's writes are saved. The host keeps it with them, as a run of its own: a
+   * process that stops in between loses nothing, and a send that fails is tried again. One too big
+   * to be kept (a mail with files) leaves from here, right after the writes.
+   */
+  #send(scope: Scope, op: SendOp, given: unknown): void {
+    const args = JSON.parse(JSON.stringify(given)) as Record<string, Json>;
+    const input = { op, args };
+    const bytes = new TextEncoder().encode(JSON.stringify(input)).length;
+    if (this.#options.queued === "host" && bytes <= limits.queue_message_bytes) {
+      const id = this.#runId("evt");
+      scope.writes.start({
+        id,
+        kind: "event",
+        name: SEND_RUN,
+        input,
+        person: personOf(scope.caller),
+      });
+      return;
+    }
     scope.afterCommit.push(async () => {
       try {
-        await scope.session.call("email.send", null, args);
+        await scope.session.call(op, null, args);
       } catch (error) {
-        this.#log(scope, "error", "A mail could not be sent.", { error: describe(error) });
+        this.#log(scope, "error", NOT_SENT[op], { error: describe(error) });
       }
     });
   }
+
+  /** Does what {@link #send} left with the writes. A refusal that would stay the same ends it. */
+  async #sendKept(input: unknown, caller: Caller, own: OwnRun): Promise<void> {
+    const { op, args } = KEPT.parse(input);
+    const scope = this.#scope(SEND_RUN, caller, "batch", undefined, own);
+    // A mail whose answer was lost does not leave twice.
+    const once = op === "email.send" ? { idempotency_key: own.id, ...args } : args;
+    try {
+      await scope.session.call(op, null, once);
+    } catch (error) {
+      if (!isFinal(error)) throw error;
+      this.#log(scope, "error", NOT_SENT[op], { error: describe(error) });
+      caller.recorder?.fail(error);
+    }
+    await this.#commit(scope, { end: true });
+  }
 }
+
+const NOT_SENT = {
+  "email.send": "A mail could not be sent.",
+  "notification.send": "A notification could not be delivered.",
+} as const;
+type SendOp = keyof typeof NOT_SENT;
+
+/** What a run of the name `SEND_RUN` carries. */
+const KEPT = z.object({
+  op: z.enum(["email.send", "notification.send"]),
+  args: z.record(z.string(), z.unknown()),
+});
 
 /** A message's name as the short label a host keeps with what it sends. */
 const tagOf = (name: string) =>

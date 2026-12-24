@@ -16,6 +16,7 @@ export {
   HostOps,
   OpName,
   RunPerson,
+  SEND_RUN,
   limits,
   operations,
   permissionOps,
