@@ -44,6 +44,7 @@ import {
   type Grants,
 } from "@stackforge/host-core";
 import { hostError } from "@stackforge/contracts/host-api";
+import { NIGHTLY_CRON } from "@stackforge/host-core/install";
 import { HostSession, MAIN, type HostTransport } from "./runtime/host.ts";
 import { tableSql } from "./runtime/migrations.ts";
 import { Registry, type Source } from "./runtime/registry.ts";
@@ -172,6 +173,8 @@ export interface TestApp {
     values?: Partial<Row>,
   ): Promise<Row>;
   rows(table: string | TableDefinition): Promise<Record<string, unknown>[]>;
+  /** What the host does each night, now: it empties the trash. `clock.advance` does it too. */
+  nightly(): Promise<void>;
   runJob(job: JobDefinition, run?: { runId?: string }): Promise<void>;
   runSchedule<I extends z.ZodType>(
     schedule: ScheduleDefinition<I>,
@@ -467,11 +470,15 @@ export function testApp(options: TestAppOptions): TestApp {
 
   const clock: TestClock = new TestClock({
     now: new Date(options.now ?? "2027-01-01T09:00:00Z"),
-    crons: [...registry.jobs.values()].map(({ name, options: { cron, timezone } }) => ({
-      name,
-      cron,
-      timezone,
-    })),
+    crons: [
+      ...[...registry.jobs.values()].map(({ name, options: { cron, timezone } }) => ({
+        name,
+        cron,
+        timezone,
+      })),
+      // As at install: the host empties the trash of the tables that have one.
+      ...([...registry.tables.values()].some((t) => t.trash !== undefined) ? [NIGHTLY_CRON] : []),
+    ],
     runs: () => host.runs,
     advance: (leased) =>
       clock.stoppable(leased.run.name, transport, (reached) =>
@@ -632,6 +639,16 @@ export function testApp(options: TestAppOptions): TestApp {
           by: "",
         })).list();
       },
+      nightly: () =>
+        settled(
+          engine.nightly(
+            { scheduledAt: now() },
+            {
+              person: { kind: "job", id: NIGHTLY_CRON.name, levels: [] },
+              requestId: requestOf("job"),
+            },
+          ),
+        ),
       runJob: (job, run) => direct(job.name, run, (at, by) => engine.runJob(job.name, at, by)),
       runSchedule: (schedule, input, run) =>
         direct(schedule.name, run, (at, by) => engine.runSchedule(schedule.name, input, at, by)),

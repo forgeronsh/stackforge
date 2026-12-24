@@ -19,6 +19,7 @@ export {
   DESTRUCTIVE_MARK,
   addedAccess,
   declaredDestructive,
+  NIGHTLY_CRON,
   networkTargets,
   parseRelease,
   type DeclaredResource,

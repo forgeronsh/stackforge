@@ -13,5 +13,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["app.ts", "test-app.ts", "modules"]
+  "include": ["app.ts", "stackforge.d.ts", "test-app.ts", "modules"]
 }

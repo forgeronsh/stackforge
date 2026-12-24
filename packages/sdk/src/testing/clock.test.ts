@@ -99,6 +99,25 @@ describe("app.clock", () => {
     expect(() => t.clock.jump("soon")).toThrow("Not a length of time: `soon`");
   });
 
+  it("empties the trash each night", async () => {
+    const drafts = table("drafts", { row: z.object({ id: z.string() }), trash: { days: 2 } });
+    const drop = action(
+      { name: "drafts.drop", description: "Drop.", access: "write", input: z.object({}) },
+      async (_, ctx) => {
+        await ctx.drafts.delete("one");
+        return {};
+      },
+    );
+    const t = testApp({ app: desk, definitions: [drafts, drop] });
+    await t.seed(drafts, { id: "one" });
+    await t.run(drop, {});
+    const emptied = () => t.logs.filter((l) => l.message.startsWith("Emptied the trash"));
+    await t.clock.advance("2 days");
+    expect(emptied()).toHaveLength(0);
+    await t.clock.advance("1 day");
+    expect(emptied()).toHaveLength(1);
+  });
+
   it("tries a handler again later, and gives up in the end", async () => {
     const t = mount();
     t.fail("kv.get", { times: 2 });

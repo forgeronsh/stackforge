@@ -29,6 +29,7 @@ mod serve;
 mod simulate;
 mod submit;
 mod template;
+mod types;
 mod verify;
 mod watch;
 
