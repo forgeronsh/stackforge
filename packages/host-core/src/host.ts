@@ -260,6 +260,13 @@ export class Host {
     }
     if (call.op === "host.hello") return ok(this.#hello());
 
+    // The app's own events: nothing to allow, only to keep.
+    if (call.op === "audit.record") {
+      const { event, details } = operations["audit.record"].args.parse(call.args);
+      this.#record({ ...call, resource: event }, "allow", null, actor, undefined, null, details);
+      return ok({});
+    }
+
     // The person's own ops: no permission, not audited, but a person's ticket.
     if ((personOps as readonly string[]).includes(call.op)) {
       const id = actor.kind === "user" ? actor.id : null;
@@ -861,6 +868,7 @@ export class Host {
     actor: Actor,
     resource: Resource | undefined,
     permission: string | null,
+    details?: string,
   ) {
     const { audit } = this.#deps;
     const body = {
@@ -876,6 +884,7 @@ export class Host {
       request_id: call.ctx?.request_id ?? null,
       data_domain: resource?.data_domain ?? null,
       permission,
+      ...(details === undefined ? {} : { details }),
       prev_hash: audit.lastHash(),
     };
     audit.append({ ...body, hash: sha256(canonicalJson(body)) });

@@ -2413,6 +2413,39 @@
           ],
           "additionalProperties": false
         },
+        "audit.record": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "event": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "details": {
+                  "type": "string",
+                  "maxLength": 8192
+                }
+              },
+              "required": [
+                "event"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "admin.members.list": {
           "type": "object",
           "properties": {
@@ -4034,6 +4067,7 @@
         "teams.list",
         "person.preferences.get",
         "person.preferences.put",
+        "audit.record",
         "admin.members.list",
         "admin.members.invite",
         "admin.members.set_disabled",

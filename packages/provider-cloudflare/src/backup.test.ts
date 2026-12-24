@@ -259,11 +259,11 @@ describe("backups of an Organization", () => {
     const facts = async () =>
       (
         await sql(`SELECT (SELECT count(*) || ' ' || sum(length(message)) || ' ' ||
-          sum(unicode(message) * rowid) FROM greetings), (SELECT group_concat(id || parent) FROM node),
+          sum(unicode(message) * rowid) FROM greetings), (SELECT group_concat(id || '>' || parent) FROM node),
           (SELECT group_concat(id || hex(bytes)) FROM code)`)
       ).result.rows;
     const before = await facts();
-    expect(before[0]?.slice(1)).toEqual(["ac,ba,cb", "x00FF,y"]);
+    expect(before[0]?.slice(1)).toEqual(["a>c,b>a,c>b", "x00FF,y"]);
 
     // A write while the backup is read waits for its end; the app goes on reading.
     const [taken] = await Promise.all([

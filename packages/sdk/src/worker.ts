@@ -76,7 +76,8 @@ function consoleSinks(outbox: Delivery[]): Sinks {
   return {
     log: (entry) => line("log", entry),
     trust: (record) => line("audit", record),
-    business: (record) => line("business_audit", record),
+    // Kept by the host, in the audit log.
+    business: () => {},
     deliver: (delivery) => {
       outbox.push(delivery);
       if (outbox.length > 200) outbox.shift();

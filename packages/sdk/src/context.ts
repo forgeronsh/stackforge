@@ -239,7 +239,11 @@ export interface Files {
 }
 
 export interface Audit {
-  /** A business event worth keeping (who approved a discount): kept with the person and the request. */
+  /**
+   * A business event worth keeping (who approved a discount): kept in the audit log of the app
+   * with the person and the request, once the writes of the action are done. The name holds at
+   * most 100 characters, the details 8 KB as JSON.
+   */
   record(event: string, details?: Record<string, unknown>): void;
 }
 

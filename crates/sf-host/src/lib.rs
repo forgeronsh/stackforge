@@ -624,6 +624,7 @@ impl Host {
             request_id: note.request_id,
             data_domain: None,
             permission: note.permission,
+            details: None,
         };
         let event = lock(&self.store).append_audit(&entry)?;
         if let Some(listener) = &self.listener {
@@ -716,6 +717,9 @@ impl Host {
             }
         }
         let Some(kind) = call.kind else {
+            if call.op == "audit.record" {
+                return self.business_event(&call, &actor);
+            }
             if host::is_person_op(&call.op) {
                 return self.person_op(&call, &actor);
             }
@@ -839,6 +843,31 @@ impl Host {
                 },
             )),
         }
+    }
+
+    /// `audit.record`: a business event of the app, kept in the audit log with who did it.
+    fn business_event(&self, call: &check::Call, actor: &Actor) -> OpResult {
+        let entry = audit::Entry {
+            at: self.setup.clock.now(),
+            app_id: &self.setup.app_id,
+            app_version: &self.setup.app_version,
+            op: &call.op,
+            resource: call.args.get("event").and_then(Value::as_str),
+            decision: "allow",
+            reason: None,
+            actor,
+            request_id: call.request_id.as_deref(),
+            data_domain: None,
+            permission: None,
+            details: call.args.get("details").and_then(Value::as_str),
+        };
+        let event = lock(&self.store).append_audit(&entry).map_err(|_| {
+            HostError::new(ErrorKind::Internal, "The audit log could not be written.")
+        })?;
+        if let Some(listener) = &self.listener {
+            listener(HostEvent::Audit(event));
+        }
+        Ok(json!({}))
     }
 
     /// An op of the person of the ticket (`person.preferences.*`): no permission, not audited,
@@ -1272,6 +1301,7 @@ impl Host {
             request_id: call.request_id.as_deref(),
             data_domain: resource.and_then(|r| r.data_domain.as_deref()),
             permission,
+            details: None,
         };
         // An audit write that fails must not pass silently, but it cannot change the reply
         // either: the listener hears of it as an event with an empty hash.

@@ -73,6 +73,9 @@ export async function runGuarantee(
           reason: event.reason,
           data_domain: event.data_domain,
           actor_id: event.actor.id,
+          ...(event.op === "audit.record"
+            ? { resource: event.resource, details: event.details }
+            : {}),
         }));
         for (const problem of mismatches(step.audit, added))
           failures.push(`${where}: audit ${problem}`);

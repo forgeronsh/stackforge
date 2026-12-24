@@ -23,6 +23,12 @@ pub struct AuditEvent {
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub data_domain: ::std::option::Option<::std::string::String>,
     pub decision: AuditEventDecision,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub details: ::std::option::Option<::std::string::String>,
     pub hash: ::std::string::String,
     pub op: ::std::string::String,
     #[serde(deserialize_with = "::std::option::Option::deserialize")]

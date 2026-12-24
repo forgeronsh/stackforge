@@ -335,6 +335,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("teams.list", None),
     ("person.preferences.get", None),
     ("person.preferences.put", None),
+    ("audit.record", None),
     ("admin.members.list", None),
     ("admin.members.invite", None),
     ("admin.members.set_disabled", None),
