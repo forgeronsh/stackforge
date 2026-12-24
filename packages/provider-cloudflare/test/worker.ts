@@ -5,13 +5,70 @@
 import type { RecordingHeader } from "@stackforge/contracts/host-api";
 
 import {
+  recordedBridge,
+  recordedOutside,
+  type HostDeps,
+  type Outside,
+} from "@stackforge/host-core";
+
+import {
+  AppHostObject as BaseAppHost,
   configFromHeader,
+  type AppCode,
   type AppHostConfig,
   type HostBindings,
   type TicketActor,
 } from "../src/hosts.ts";
 
-export { AppHostObject, DatabaseObject, HostCapability } from "../src/hosts.ts";
+export { DatabaseObject, HostCapability } from "../src/hosts.ts";
+
+/** What surrounds the host in a test: a recording's outside world and apps, and `authorize`. */
+interface StandIns {
+  outside: RecordingHeader["outside"];
+  providers: RecordingHeader["providers"];
+  /** By instance key, what the app's authorize action answers; `"fails"`: it breaks. */
+  authorize: Record<string, boolean | "fails">;
+}
+
+export class AppHostObject extends BaseAppHost {
+  surround(standIns: StandIns): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_config (k, v) VALUES ('stand_ins', ?)",
+      JSON.stringify(standIns),
+    );
+  }
+
+  #standIns(): StandIns {
+    const row = Array.from(
+      this.ctx.storage.sql.exec("SELECT v FROM sf_config WHERE k = 'stand_ins'").raw(),
+    )[0];
+    return row === undefined
+      ? { outside: {}, providers: {}, authorize: {} }
+      : (JSON.parse(String(row[0])) as StandIns);
+  }
+
+  protected override outside(): Outside {
+    return recordedOutside(this.#standIns().outside);
+  }
+
+  protected override bridges(): HostDeps["bridge"] {
+    return recordedBridge(this.#standIns().providers);
+  }
+
+  protected override appCode(): AppCode {
+    return {
+      entrypoint: () => ({
+        fetch: async (request) => {
+          const { key } = (await request.json()) as { key: string | null };
+          const answer = this.#standIns().authorize[key ?? ""] ?? false;
+          return answer === "fails"
+            ? new Response("The app broke.", { status: 500 })
+            : Response.json({ ok: true, result: { allow: answer } });
+        },
+      }),
+    };
+  }
+}
 
 interface Exports {
   HostCapability(options: { props: { host: string; ticket?: string } }): {
@@ -22,7 +79,7 @@ interface Exports {
 export default {
   async fetch(
     request: Request,
-    env: HostBindings,
+    env: Omit<HostBindings, "SF_APP_HOST"> & { SF_APP_HOST: DurableObjectNamespace<AppHostObject> },
     ctx: ExecutionContext & { exports: Exports },
   ): Promise<Response> {
     // A page's realtime socket, as the front door hands it to the App Host (`?name=&person=`).
@@ -43,6 +100,7 @@ export default {
       name?: string;
       header?: RecordingHeader;
       realtime?: AppHostConfig["realtime"];
+      authorize?: StandIns["authorize"];
       call?: unknown;
       ticket?: string;
       actor?: TicketActor;
@@ -51,8 +109,14 @@ export default {
     const path = new URL(request.url).pathname;
     if (path === "/open") {
       const name = crypto.randomUUID();
+      await host(name).surround({
+        outside: body.header!.outside ?? {},
+        providers: body.header!.providers ?? {},
+        authorize: body.authorize ?? {},
+      });
       await host(name).configure({
         ...configFromHeader(body.header!),
+        name,
         ...(body.realtime ? { realtime: body.realtime } : {}),
       });
       return Response.json({ name });

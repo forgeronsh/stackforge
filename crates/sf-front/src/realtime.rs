@@ -119,6 +119,7 @@ enum Refusal {
     TooLarge,
     TooMany,
     NotJoined,
+    Unavailable,
 }
 
 impl Refusal {
@@ -130,6 +131,7 @@ impl Refusal {
             Self::TooLarge => "too_large",
             Self::TooMany => "too_many",
             Self::NotJoined => "not_joined",
+            Self::Unavailable => "unavailable",
         }
     }
 
@@ -141,6 +143,7 @@ impl Refusal {
             Self::TooLarge => "This is larger than realtime/1 allows.",
             Self::TooMany => "A connection joins at most 100 channels.",
             Self::NotJoined => "Join the channel first.",
+            Self::Unavailable => "The app could not decide; try again.",
         }
     }
 }
@@ -355,11 +358,11 @@ impl Hub {
     }
 
     /// Answers one frame of the socket `id`. `authorize` asks the app's action whether this
-    /// person may join one instance (`action`, channel, key).
+    /// person may join one instance (`action`, channel, key); `None`: it could not answer.
     pub async fn receive<F, Fut>(&self, id: u64, text: &str, authorize: F)
     where
         F: FnOnce(String, String, Option<String>) -> Fut,
-        Fut: Future<Output = bool>,
+        Fut: Future<Output = Option<bool>>,
     {
         let frame = match parse(text) {
             Ok(Some(frame)) => frame,
@@ -398,10 +401,12 @@ impl Hub {
                 {
                     return self.refuse(id, Refusal::TooMany, at);
                 }
-                if let Some(action) = &rule.authorize
-                    && !authorize(action.clone(), ch.to_owned(), key.map(str::to_owned)).await
-                {
-                    return self.refuse(id, Refusal::Forbidden, at);
+                if let Some(action) = &rule.authorize {
+                    match authorize(action.clone(), ch.to_owned(), key.map(str::to_owned)).await {
+                        Some(true) => {}
+                        Some(false) => return self.refuse(id, Refusal::Forbidden, at),
+                        None => return self.refuse(id, Refusal::Unavailable, at),
+                    }
                 }
                 let mut peers = lock(&self.peers);
                 let Some(peer) = peers.get_mut(&id) else {
@@ -441,6 +446,12 @@ impl Hub {
                 }
             }
             "presence" => {
+                let joined = lock(&self.peers)
+                    .get(&id)
+                    .is_some_and(|p| p.joined.contains_key(&topic));
+                if !joined {
+                    return self.refuse(id, Refusal::NotJoined, at);
+                }
                 if !rule.presence {
                     return self.refuse(id, Refusal::Forbidden, at);
                 }
@@ -519,10 +530,9 @@ fn members(peers: &HashMap<u64, Peer>, topic: &str) -> Vec<Value> {
         .into_iter()
         .map(|(id, (name, state, _))| (id, name, state))
         .collect();
-    list.sort_by(|a, b| {
-        let na = a.1.as_deref().unwrap_or(&a.0);
-        let nb = b.1.as_deref().unwrap_or(&b.0);
-        na.cmp(nb).then_with(|| a.0.cmp(&b.0))
+    // Any case, then by id: the same order on every host.
+    list.sort_by_cached_key(|(id, name, _)| {
+        (name.as_deref().unwrap_or(id).to_lowercase(), id.clone())
     });
     list.into_iter()
         .map(|(id, name, state)| json!({ "id": id, "name": name, "state": state }))
@@ -545,7 +555,7 @@ pub async fn serve<F, Fut>(
     authorize: F,
 ) where
     F: Fn(String, String, Option<String>) -> Fut + Send + Sync,
-    Fut: Future<Output = bool> + Send,
+    Fut: Future<Output = Option<bool>> + Send,
 {
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let id = hub.connect(person, tx);
@@ -615,7 +625,7 @@ mod tests {
 
     async fn say(hub: &Hub, id: u64, frame: Value) {
         hub.receive(id, &frame.to_string(), |_, _, key| async move {
-            key.as_deref() == Some("n1")
+            Some(key.as_deref() == Some("n1"))
         })
         .await;
     }

@@ -218,6 +218,7 @@ pub mod limits {
     pub const PREFERENCES_BYTES: usize = 65_536;
     pub const SECRET_BYTES: usize = 16_384;
     pub const REALTIME_MESSAGE_BYTES: usize = 32_768;
+    pub const HTTP_BODY_BYTES: usize = 8_388_608;
     pub const CALL_TIMEOUT_MS: u64 = 30_000;
 
     /// The limits as `host.hello` gives them, in the contract's names.
@@ -247,6 +248,7 @@ pub mod limits {
             "preferences_bytes": PREFERENCES_BYTES,
             "secret_bytes": SECRET_BYTES,
             "realtime_message_bytes": REALTIME_MESSAGE_BYTES,
+            "http_body_bytes": HTTP_BODY_BYTES,
         })
     }
 }
@@ -326,6 +328,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("step.put", Some(ResourceKind::Job)),
     ("realtime.publish", Some(ResourceKind::Realtime)),
     ("email.send", None),
+    ("http.fetch", None),
     ("bridge.call", Some(ResourceKind::Bridge)),
     ("people.get", None),
     ("people.search", None),
@@ -359,6 +362,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
 /// The ops guarded by a Trust permission instead of a declared resource, with that permission.
 pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("email.send", "email.send"),
+    ("http.fetch", "network.fetch"),
     ("people.get", "directory.members.read"),
     ("people.search", "directory.members.read"),
     ("teams.list", "directory.teams.read"),

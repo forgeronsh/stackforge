@@ -9,6 +9,7 @@ mod check;
 mod clock;
 mod database;
 mod files;
+mod http;
 mod instance;
 pub mod integrity;
 mod mail;
@@ -32,6 +33,7 @@ pub use audit::{
 pub use clock::Clock;
 pub use database::{Migration, MigrationError};
 pub use files::{FILE_URL_PATH, FileGrant, FileLimits, FileUrls};
+pub use http::{Outside, OutsideReply, OutsideRequest};
 pub use instance::{InstanceKey, KeyError, verify_signature};
 pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
 pub use people::{Directory, DirectoryReader, People, Person, PersonKind};
@@ -193,6 +195,9 @@ pub struct Setup {
     pub people: People,
     pub integrity: Integrity,
     pub clock: Clock,
+    /// The hosts `network.fetch` names (`targets` of the manifest), approved at install: what
+    /// `http.fetch` reaches.
+    pub network: Vec<String>,
 }
 
 /// Where the host keeps its state.
@@ -257,6 +262,8 @@ pub struct Host {
     bridges: Option<(BTreeMap<String, Consumed>, Arc<dyn Bridges>)>,
     /// Who hands the app's realtime messages to the pages (M03); `None`: nobody is connected.
     realtime: Option<Arc<dyn Realtime>>,
+    /// Who makes the app's calls outside (`http.fetch`); `None`: nothing is reachable.
+    outside: Option<Arc<dyn Outside>>,
 }
 
 /// An operation of another app the manifest consumes (`bridges.consumes`).
@@ -463,6 +470,7 @@ impl Host {
             admin: None,
             bridges: None,
             realtime: None,
+            outside: None,
         };
         Ok((host, events))
     }
@@ -573,6 +581,11 @@ impl Host {
     /// Hands the app's realtime messages to `realtime` (the front's sockets).
     pub fn serve_realtime(&mut self, realtime: Arc<dyn Realtime>) {
         self.realtime = Some(realtime);
+    }
+
+    /// Lets this app call the hosts its manifest names (`network.fetch`) through `outside`.
+    pub fn serve_outside(&mut self, outside: Arc<dyn Outside>) {
+        self.outside = Some(outside);
     }
 
     /// Calls `listener` for each later event (audit entries).
@@ -853,16 +866,19 @@ impl Host {
             return self.deny(call, actor, None, error);
         }
         if self.integrity() == Integrity::Modified {
-            let message = if call.op == "email.send" {
-                "This installation was modified: sending is paused."
-            } else {
-                "This installation was modified: sensitive data is paused."
+            let message = match call.op.as_str() {
+                "email.send" => "This installation was modified: sending is paused.",
+                "http.fetch" => "This installation was modified: calling outside is paused.",
+                _ => "This installation was modified: sensitive data is paused.",
             };
             let error = HostError::new(ErrorKind::IntegrityDegraded, message);
             return self.deny(call, actor, None, error);
         }
         if host::is_admin_op(&call.op) {
             return self.admin_op(call, actor, permission);
+        }
+        if call.op == "http.fetch" {
+            return self.fetch(call, actor, permission);
         }
         self.record(call, "allow", None, actor, None, Some(permission));
         let with_teams = self
@@ -883,13 +899,17 @@ impl Host {
     /// operation as the resource.
     fn bridge_op(&self, call: &check::Call, actor: &Actor) -> OpResult {
         const PERMISSION: &str = "bridges.consume";
+        // The audit names the permission of every refusal; the reply, only when it is what lacks.
         let deny = |error: HostError| {
-            let error = if error.permission.is_none() {
-                error.with_permission(PERMISSION)
-            } else {
-                error
-            };
-            self.deny(call, actor, None, error)
+            self.record(
+                call,
+                "deny",
+                Some(error.kind.as_str()),
+                actor,
+                None,
+                Some(error.permission.as_deref().unwrap_or(PERMISSION)),
+            );
+            Err(error)
         };
         let name = call.resource.clone().unwrap_or_default();
         let found = self
@@ -906,10 +926,13 @@ impl Host {
             );
         };
         if !self.setup.grants.iter().any(|g| g == PERMISSION) {
-            return deny(HostError::new(
-                ErrorKind::PermissionDenied,
-                format!("The permission `{PERMISSION}` is not granted to this app."),
-            ));
+            return deny(
+                HostError::new(
+                    ErrorKind::PermissionDenied,
+                    format!("The permission `{PERMISSION}` is not granted to this app."),
+                )
+                .with_permission(PERMISSION),
+            );
         }
         if self.integrity() == Integrity::Modified {
             return deny(HostError::new(
@@ -984,6 +1007,37 @@ impl Host {
                 other
             }
         }
+    }
+
+    /// A call outside the Organization: an address among the declared hosts, then the call
+    /// itself. Audited either way with the host name as the resource, never the path nor the
+    /// query.
+    fn fetch(&self, call: &check::Call, actor: &Actor, permission: &str) -> OpResult {
+        let url = call
+            .args
+            .get("url")
+            .and_then(Value::as_str)
+            .and_then(http::call_address)
+            .ok_or_else(|| internal("an address was not checked"))?;
+        let audited = check::Call {
+            resource: url.host_str().map(str::to_owned),
+            ..call.clone()
+        };
+        let development = self.integrity() == Integrity::Development;
+        if let Some(why) = http::refused_address(&url, &self.setup.network, development) {
+            let error =
+                HostError::new(ErrorKind::PermissionDenied, why).with_permission(permission);
+            return self.deny(&audited, actor, None, error);
+        }
+        let request = http::request(url, &call.args)?;
+        self.record(&audited, "allow", None, actor, None, Some(permission));
+        let outside = self.outside.as_ref().ok_or_else(|| {
+            HostError::new(
+                ErrorKind::Unavailable,
+                "This host does not call outside addresses.",
+            )
+        })?;
+        outside.call(&request).map(http::reply)
     }
 
     fn send_mail(&self, call: &check::Call, actor: &Actor) -> OpResult {

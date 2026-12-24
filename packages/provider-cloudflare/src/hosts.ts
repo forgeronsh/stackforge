@@ -25,6 +25,7 @@ import {
   Failure,
   Host,
   HostState,
+  outsideFetch,
   type Actor,
   type Assurance,
   type BridgeAnswer,
@@ -34,6 +35,7 @@ import {
   type HostDeps,
   type HostSetup,
   type ListedPerson,
+  type Outside,
   withLegacyFiles,
 } from "@stackforge/host-core";
 
@@ -56,6 +58,7 @@ import { dumpTables, loadTables, type TableDump } from "./dump.ts";
 import { appOrigin } from "./address.ts";
 import { FILE_URL_PATH, signFileUrl } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
+import { MailQueue, isMailQueueTable, type AppMailer } from "./mail-queue.ts";
 import { durableSql } from "./sql.ts";
 
 /** The bindings the platform worker gives its hosts. */
@@ -134,6 +137,8 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
       agreements: header.agreements,
       grants: header.grants,
       integrity: header.integrity,
+      network: header.network,
+      bridges: header.bridges,
     },
     migrations: Object.fromEntries(
       header.resources
@@ -157,9 +162,15 @@ export interface AppData {
   files?: BackedUpFile[];
 }
 
-/** The host's tables a backup keeps: the audit is never rewound, tickets are short-lived. */
+/**
+ * The host's tables a backup keeps: the audit is never rewound, tickets are short-lived, and a
+ * mail that waits to leave would leave again after a restore.
+ */
 const backedUp = (table: string) =>
-  table !== "sf_audit" && table !== "sf_ticket" && table !== "sf_rt_joined";
+  table !== "sf_audit" &&
+  table !== "sf_ticket" &&
+  table !== "sf_rt_joined" &&
+  !isMailQueueTable(table);
 
 type Outcome<T> = { ok: true; result: T } | { ok: false; error: HostError };
 
@@ -331,6 +342,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     teams: Record<string, { name: string }>;
   } | null = null;
   #directoryAt = 0;
+  #mails: MailQueue;
   /**
    * The session and assurance of each person's last ticket, as verified here: a bridge call
    * hands them on to the provider's ticket (the call happens during that ticket's request).
@@ -341,6 +353,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     super(ctx, env);
     for (const statement of [CONFIG, TICKETS, AUDIT, MAIL, JOINED_TABLE])
       ctx.storage.sql.exec(statement);
+    this.#mails = new MailQueue(ctx.storage.sql);
     // A page's keep-alive is answered without waking the host.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
   }
@@ -453,7 +466,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
         body: JSON.stringify({ channel: where.ch, key: where.key ?? null }),
       }),
     );
-    return allowed(await response.json().catch(() => null));
+    // An app that broke did not refuse: the page is told to try again.
+    if (response.status >= 500) throw new Error(`authorize answered ${response.status}`);
+    return allowed(await response.json());
   }
 
   /**
@@ -595,7 +610,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     // A late call finds an app that was never configured, not an error.
-    for (const statement of [CONFIG, TICKETS, AUDIT, MAIL]) this.ctx.storage.sql.exec(statement);
+    for (const statement of [CONFIG, TICKETS, AUDIT, MAIL, JOINED_TABLE])
+      this.ctx.storage.sql.exec(statement);
+    this.#mails = new MailQueue(this.ctx.storage.sql);
     this.#host = null;
     this.#state = null;
     this.#config = null;
@@ -623,6 +640,52 @@ export class AppHostObject extends DurableObject<HostBindings> {
    */
   protected runIn(_target: BridgeTarget, _request: Request): Promise<Response> | null {
     return null;
+  }
+
+  /**
+   * Who sends this app's mails. The platform worker's subclass says (Email Service); without it,
+   * mails are kept in the host as on a developer's machine (`captured`).
+   */
+  protected mailer(_where: { org: string; app: string }): AppMailer | null {
+    return null;
+  }
+
+  /**
+   * How the app's calls outside leave (`http.fetch`): from this host, never from the app's own
+   * code, which has no network. The tests answer with a recording instead.
+   */
+  protected outside(): Outside {
+    return outsideFetch((url, init) => fetch(url, { ...init, cache: "no-store" }));
+  }
+
+  /** Who runs the app's bridge calls: its Organization's other apps, when it has one. */
+  protected bridges(): HostDeps["bridge"] {
+    const org = this.#config === null ? null : this.#orgOf(this.#config);
+    return org === null ? undefined : (call) => this.#bridge(org, call);
+  }
+
+  /** The mailer of this app, when it is installed in an Organization of a platform that sends. */
+  #mailer(): AppMailer | null {
+    const [org, app] = this.#config?.name?.split("/") ?? [];
+    return org === undefined || app === undefined || org === "" || app === ""
+      ? null
+      : this.mailer({ org, app });
+  }
+
+  /** Sends the mails that are due; a mail given up is logged without its addresses. */
+  async #sendMails(): Promise<void> {
+    const mailer = this.#open() ? this.#mailer() : null;
+    if (mailer === null || this.#config?.now !== undefined) return;
+    await this.#mails.sendDue(mailer, (mail) =>
+      console.error(
+        JSON.stringify({
+          source: "platform",
+          event: "app.mail_failed",
+          host: this.#config?.name,
+          ...mail,
+        }),
+      ),
+    );
   }
 
   /**
@@ -666,6 +729,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
   /** Hands the app what is due by the host's clock, then sets the alarm for what comes next. */
   async wake(): Promise<{ timers: number; crons: number }> {
     const handed = { timers: 0, crons: 0 };
+    await this.#sendMails();
     const state = this.#open() ? this.#state : null;
     const config = this.#config;
     const code = this.appCode();
@@ -734,14 +798,16 @@ export class AppHostObject extends DurableObject<HostBindings> {
   }
 
   /**
-   * The alarm at the earliest timer or cron. None with a fixed clock (the tests drive it), nor
-   * while nothing could take the work: it would ring again at once.
+   * The alarm at the earliest timer, cron or mail. None with a fixed clock (the tests drive it),
+   * nor while nothing could take the work: it would ring again at once.
    */
   async #arm(): Promise<void> {
     if (!this.#open() || this.#config?.now !== undefined) return;
-    if (this.#config?.name === undefined || this.appCode() === null) return;
-    const next = this.#state?.nextWake() ?? null;
-    const at = next === null ? null : Date.parse(next);
+    if (this.#config?.name === undefined) return;
+    const next = this.appCode() === null ? null : (this.#state?.nextWake() ?? null);
+    const mail = this.#mailer() === null ? null : this.#mails.nextDue();
+    const times = [...(next === null ? [] : [Date.parse(next)]), ...(mail === null ? [] : [mail])];
+    const at = times.length === 0 ? null : Math.min(...times);
     const current = await this.ctx.storage.getAlarm();
     if (at === null) {
       if (current !== null) await this.ctx.storage.deleteAlarm();
@@ -875,16 +941,27 @@ export class AppHostObject extends DurableObject<HostBindings> {
       };
     }
     await this.#refreshDirectory();
-    let reply = await host.call(input);
-    // Someone just joined: the directory read a moment ago does not list them yet.
-    if (!reply.ok && reply.error.kind === "person_unknown" && Date.now() - this.#directoryAt > 0) {
-      await this.#refreshDirectory(true);
-      reply = await host.call(input);
-    }
-    // A timer set or cancelled moves the alarm.
+    if (await this.#justJoined(input)) await this.#refreshDirectory(true);
+    const reply = await host.call(input);
+    // A timer set or cancelled moves the alarm, and a mail to send sets it.
     const op = typeof input === "object" && input !== null ? (input as { op?: unknown }).op : null;
-    if (op === "schedule.at" || op === "schedule.cancel") await this.#arm();
+    if (op === "schedule.at" || op === "schedule.cancel" || op === "email.send") await this.#arm();
     return reply;
+  }
+
+  /**
+   * Whether the person of the call is not (or no longer active) in the directory read a moment
+   * ago: they may have just joined. Looked at before the call, so that a refusal is audited once.
+   */
+  async #justJoined(input: unknown): Promise<boolean> {
+    const config = this.#config;
+    const ticket = (input as { ctx?: { ticket?: unknown } } | null)?.ctx?.ticket;
+    if (config === null || this.#directory === null || Date.now() <= this.#directoryAt)
+      return false;
+    if (typeof ticket !== "string" || !ticket.startsWith("sft1.")) return false;
+    const actor = await this.#signedActor(ticket, config.setup.app.id);
+    if (actor?.kind !== "user" || actor.id === null) return false;
+    return this.#directory.people[actor.id]?.disabled ?? true;
   }
 
   /** Writes a change the runtime made for this app (a person's own secret) to its audit log. */
@@ -937,6 +1014,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
       Array.from(sql.exec("SELECT seq, hash FROM sf_audit ORDER BY seq DESC LIMIT 1").raw())[0];
     this.#state = new HostState(durableSql(this.ctx.storage), { now, nextId });
     const bucket = this.env.SF_BLOB_BUCKET;
+    const mailer = config.now === undefined ? this.#mailer() : null;
+    const bridge = this.bridges();
+    const { SF_DOMAIN: ownDomain } = this.env;
     this.#host = new Host(config.setup, {
       state: this.#state,
       ...this.#fileUrls(config),
@@ -1000,19 +1080,18 @@ export class AppHostObject extends DurableObject<HostBindings> {
               if (!reply.ok) throw new Failure(hostError(reply.kind, reply.message));
               return reply.value;
             },
-            bridge: (call: BridgeCall) => {
-              const org = this.#orgOf(config);
-              if (org === null)
-                throw new Failure(hostError("unavailable", "No Organization here."));
-              return this.#bridge(org, call);
-            },
           }),
+      ...(bridge === undefined ? {} : { bridge }),
+      outside: this.outside(),
+      ...(ownDomain === undefined ? {} : { ownDomain }),
       // The app's message to the pages that joined the channel.
       realtime: (channel, key, event, data) => this.#hub().publish(channel, key, event, data),
-      // Until the mail provider is wired (P2-18), the cloud host keeps mail as development does.
-      sender: (appId, fromName) => ({ email: `${appId}@apps.localhost`, name: fromName ?? appId }),
-      mailStatus: "captured",
+      // On a platform that sends mail, it waits in the queue for the alarm; else it is kept here.
+      sender: (appId, fromName) =>
+        mailer?.sender(fromName) ?? { email: `${appId}@apps.localhost`, name: fromName ?? appId },
+      mailStatus: mailer === null ? "captured" : "queued",
       mail: (message) => {
+        if (mailer !== null) return this.#mails.add(message);
         sql.exec(
           "INSERT INTO sf_outbox (id, message) VALUES (?, ?)",
           message.message_id,

@@ -113,6 +113,7 @@ pub(crate) fn open_host(
     if let Some((consumes, bridges)) = extras.bridges {
         host.serve_bridges(consumes, bridges);
     }
+    host.serve_outside(Arc::new(crate::outside::Network::new()));
     if let Some(hub) = extras.realtime {
         host.serve_realtime(Arc::new(HubSink(hub)));
     }

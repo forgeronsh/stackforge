@@ -190,6 +190,14 @@ function realtimeOf(value: unknown): Record<string, RealtimeChannelRule> {
   return channels;
 }
 
+/** The hosts a release's `network.fetch` names: what its calls outside may reach. */
+export function networkTargets(permissions: Readonly<Record<string, unknown>>): string[] {
+  const asked = permissions["network.fetch"] as { targets?: unknown } | undefined;
+  return Array.isArray(asked?.targets)
+    ? asked.targets.filter((t): t is string => typeof t === "string")
+    : [];
+}
+
 /**
  * The access a new version asks for beyond the live one: each new or widened permission whose
  * level is not `standard`, and the bridges it consumes when they change: what it publishes for

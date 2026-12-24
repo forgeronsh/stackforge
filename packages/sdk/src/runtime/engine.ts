@@ -26,6 +26,7 @@ import type { OperationDefinition } from "../operations.ts";
 import { decode, toJson } from "./codec.ts";
 import { Writes, kyselyFor, tableRepo } from "./database.ts";
 import { HostSession, MAIN, fromBase64, toBase64, type HostTransport } from "./host.ts";
+import { hostFetch } from "./http.ts";
 import { Registry, type Source } from "./registry.ts";
 
 /*
@@ -106,7 +107,6 @@ export interface EngineOptions {
   grants?: readonly string[];
   /** Names of the context replaced by a test (`{ pricing: fakePricing }`). */
   overrides?: () => Readonly<Record<string, unknown>>;
-  fetch?: typeof fetch;
 }
 
 interface Scope {
@@ -610,31 +610,9 @@ export class Engine {
       }),
       http: () => {
         this.#require("network.fetch", "http.fetch", scope.caller);
-        const targets = registry.app.permissions?.["network.fetch"]?.targets ?? [];
+        // The host checks the address against the declared hosts, makes the call and audits it.
         return {
-          fetch: (url: string | URL, init?: RequestInit) => {
-            const host = new URL(url).hostname;
-            const allowed = targets.some((t) =>
-              t.startsWith("*.") ? host.endsWith(t.slice(1)) : host === t,
-            );
-            if (!allowed) {
-              sinks.trust({
-                at: at(),
-                op: "http.fetch",
-                decision: "deny",
-                reason: "permission_denied",
-                permission: "network.fetch",
-                actor: { kind: person.kind, id: person.id },
-                request_id: scope.caller.requestId,
-              });
-              throw new StackforgeError(
-                "FORBIDDEN",
-                `\`${host}\` is not among the hosts of network.fetch.`,
-                { permission: "network.fetch" },
-              );
-            }
-            return (this.#options.fetch ?? fetch)(url, init);
-          },
+          fetch: (url: string | URL, init?: RequestInit) => hostFetch(scope.session, url, init),
         };
       },
       kv: () => ({

@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { HostReply } from "./envelope.ts";
 import { ResourceKind } from "./ops.ts";
-import { SecretName, Timestamp } from "./values.ts";
+import { ResourceName, SecretName, Timestamp } from "./values.ts";
 
 /*
  * A recording is a JSON Lines file of fixtures/host-api/: one header line that sets up the
@@ -10,6 +10,30 @@ import { SecretName, Timestamp } from "./values.ts";
  * then one line per exchange. Any host, the Rust one or the in-memory fake, must replay it and
  * give the same replies: that is the conformance test of host-api/1.
  */
+
+/** What an address answers: a fixed answer, the call itself (`echo`), or a failure to reach it. */
+const OutsideAnswer = z.strictObject({
+  status: z.int().min(100).max(599).default(200),
+  headers: z.array(z.strictObject({ name: z.string(), value: z.string() })).default([]),
+  body: z.string().default(""),
+  /** The body is what was received, as canonical JSON: `{ body, headers, method, url }`. */
+  echo: z.boolean().default(false),
+  fails: z.enum(["unavailable", "timeout"]).optional(),
+});
+export type OutsideAnswer = z.infer<typeof OutsideAnswer>;
+
+/**
+ * An operation another app publishes (`bridges.provides`), and its stand-in: it answers
+ * `output`, its own refusal `error`, or with neither `{ input, person }`, what it received.
+ */
+const ProvidedStandIn = z.strictObject({
+  version: z.string(),
+  hash: z.string(),
+  action: z.string(),
+  output: z.json().optional(),
+  error: z.strictObject({ code: z.string(), message: z.string() }).optional(),
+});
+export type ProvidedStandIn = z.infer<typeof ProvidedStandIn>;
 
 export const RecordingHeader = z.strictObject({
   recording: z.literal("host-api/1"),
@@ -67,6 +91,27 @@ export const RecordingHeader = z.strictObject({
   /** The teams of the directory, by id. */
   teams: z.record(z.string(), z.strictObject({ name: z.string() })).default({}),
   integrity: z.enum(["official", "community", "modified", "development"]).default("development"),
+  /** The hosts `network.fetch` names (`targets` of the manifest): what http.fetch may reach. */
+  network: z.array(z.string()).default([]),
+  /**
+   * The world outside, as http.fetch finds it: what each address answers. Any other address is
+   * unreachable. A replay never touches the network.
+   */
+  outside: z.record(z.string(), OutsideAnswer).default({}),
+  /** The operations of other apps it consumes (`bridges.consumes` of the manifest), by name. */
+  bridges: z
+    .record(
+      ResourceName,
+      z.strictObject({
+        app: z.string(),
+        operation: z.string(),
+        major: z.int().min(0),
+        hash: z.string(),
+      }),
+    )
+    .default({}),
+  /** The other apps of the Organization, by id, and the operations they publish. */
+  providers: z.record(z.string(), z.record(z.string(), ProvidedStandIn)).default({}),
 });
 export type RecordingHeader = z.infer<typeof RecordingHeader>;
 

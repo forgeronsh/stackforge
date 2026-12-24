@@ -86,8 +86,15 @@ fn shown(value: Option<&Value>) -> String {
     value.map_or_else(|| "undefined".to_owned(), Value::to_string)
 }
 
+/// `<x*1000>`: a thousand times `x`, as in `match.ts`.
+fn repeated(text: &str) -> Option<String> {
+    let (what, times) = text.strip_prefix('<')?.strip_suffix('>')?.split_once('*')?;
+    (what.chars().count() == 1).then_some(what.repeat(times.parse().ok()?))
+}
+
 fn substitute(value: &Value, saved: &Map<String, Value>) -> Value {
     match value {
+        Value::String(s) if repeated(s).is_some() => Value::String(repeated(s).unwrap()),
         Value::String(s) if s.starts_with('$') && saved.contains_key(&s[1..]) => {
             saved[&s[1..]].clone()
         }

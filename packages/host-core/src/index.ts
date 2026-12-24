@@ -41,6 +41,14 @@ export {
   type OutgoingMail,
   type Resource,
 } from "./host.ts";
+export {
+  outsideFetch,
+  type HttpHeader,
+  type Outside,
+  type OutsideReply,
+  type OutsideRequest,
+} from "./http.ts";
+export { recordedBridge, recordedOutside } from "./recorded.ts";
 export { Cron, CronError } from "./cron.ts";
 export {
   isMarketplaceOp,

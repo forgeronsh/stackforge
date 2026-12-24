@@ -21,6 +21,7 @@ import {
   InstallError,
   Installer,
   emptyInstallState,
+  networkTargets,
   parseRelease,
   sealedBuildRule,
   type HistoryEntry,
@@ -2068,6 +2069,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
             ),
             agreements: [],
             grants: Object.keys(release.permissions),
+            // What an admin approved: a version that names more hosts waits for an approval.
+            network: networkTargets(release.permissions),
             integrity: "official",
             ...(release.files === undefined ? {} : { files: release.files }),
             ...bridgesOf(release),

@@ -1,0 +1,1404 @@
+{
+  "suite": "realtime/1",
+  "title": "Realtime between the pages of an app: joins, presence, messages, refusals",
+  "channels": {
+    "issues": {
+      "access": "read",
+      "presence": false
+    },
+    "issue": {
+      "access": "read",
+      "presence": true,
+      "send": "write"
+    },
+    "secret": {
+      "access": "admin",
+      "presence": false
+    },
+    "note": {
+      "access": "read",
+      "presence": false,
+      "authorize": "notes.canJoin"
+    }
+  },
+  "authorize": {
+    "n1": true,
+    "n2": false,
+    "broken": "fails"
+  },
+  "guarantees": [
+    {
+      "id": "RT-01",
+      "title": "The app's message reaches whoever joined the channel, and only them",
+      "peers": {
+        "ada": {
+          "name": "Ada",
+          "levels": ["read"]
+        },
+        "bob": {
+          "name": "bob",
+          "levels": ["read", "write"]
+        }
+      },
+      "steps": [
+        {
+          "from": "ada",
+          "frame": {
+            "t": "join",
+            "ch": "issues"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "joined",
+                "ch": "issues"
+              }
+            ]
+          }
+        },
+        {
+          "publish": {
+            "ch": "issues",
+            "event": "changed",
+            "data": {
+              "key": "OPS-1"
+            }
+          },
+          "delivered": 1,
+          "expect": {
+            "ada": [
+              {
+                "t": "message",
+                "ch": "issues",
+                "event": "changed",
+                "data": {
+                  "key": "OPS-1"
+                },
+                "from": null
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "leave",
+            "ch": "issues"
+          },
+          "expect": {}
+        },
+        {
+          "publish": {
+            "ch": "issues",
+            "event": "changed",
+            "data": null
+          },
+          "delivered": 0,
+          "expect": {}
+        }
+      ]
+    },
+    {
+      "id": "RT-02",
+      "title": "The instances of a channel are apart",
+      "peers": {
+        "ada": {
+          "name": "Ada",
+          "levels": ["read"]
+        },
+        "bob": {
+          "name": "bob",
+          "levels": ["read", "write"]
+        }
+      },
+      "steps": [
+        {
+          "from": "ada",
+          "frame": {
+            "t": "join",
+            "ch": "issue",
+            "key": "OPS-1"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "joined",
+                "ch": "issue",
+                "key": "OPS-1",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {}
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "publish": {
+            "ch": "issue",
+            "key": "OPS-2",
+            "event": "moved",
+            "data": null
+          },
+          "delivered": 0,
+          "expect": {}
+        },
+        {
+          "publish": {
+            "ch": "issue",
+            "event": "moved",
+            "data": null
+          },
+          "delivered": 0,
+          "expect": {}
+        },
+        {
+          "publish": {
+            "ch": "issue",
+            "key": "OPS-1",
+            "event": "moved",
+            "data": null
+          },
+          "delivered": 1,
+          "expect": {
+            "ada": [
+              {
+                "t": "message",
+                "ch": "issue",
+                "key": "OPS-1",
+                "event": "moved",
+                "data": null,
+                "from": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "RT-03",
+      "title": "Who is present is told to everyone, sorted by name in any case",
+      "peers": {
+        "bob": {
+          "name": "bob",
+          "levels": ["read", "write"]
+        },
+        "ada": {
+          "name": "Ada",
+          "levels": ["read"]
+        }
+      },
+      "steps": [
+        {
+          "from": "bob",
+          "frame": {
+            "t": "join",
+            "ch": "issue",
+            "key": "OPS-1"
+          },
+          "expect": {
+            "bob": [
+              {
+                "t": "joined",
+                "ch": "issue",
+                "key": "OPS-1",
+                "members": [
+                  {
+                    "id": "bob",
+                    "name": "bob",
+                    "state": {}
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "join",
+            "ch": "issue",
+            "key": "OPS-1",
+            "presence": {
+              "typing": true
+            }
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "joined",
+                "ch": "issue",
+                "key": "OPS-1",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {
+                      "typing": true
+                    }
+                  },
+                  {
+                    "id": "bob",
+                    "name": "bob",
+                    "state": {}
+                  }
+                ]
+              }
+            ],
+            "bob": [
+              {
+                "t": "presence",
+                "ch": "issue",
+                "key": "OPS-1",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {
+                      "typing": true
+                    }
+                  },
+                  {
+                    "id": "bob",
+                    "name": "bob",
+                    "state": {}
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "from": "bob",
+          "frame": {
+            "t": "presence",
+            "ch": "issue",
+            "key": "OPS-1",
+            "state": {
+              "at": 1
+            }
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "presence",
+                "ch": "issue",
+                "key": "OPS-1",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {
+                      "typing": true
+                    }
+                  },
+                  {
+                    "id": "bob",
+                    "name": "bob",
+                    "state": {
+                      "at": 1
+                    }
+                  }
+                ]
+              }
+            ],
+            "bob": [
+              {
+                "t": "presence",
+                "ch": "issue",
+                "key": "OPS-1",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {
+                      "typing": true
+                    }
+                  },
+                  {
+                    "id": "bob",
+                    "name": "bob",
+                    "state": {
+                      "at": 1
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "leave",
+            "ch": "issue",
+            "key": "OPS-1"
+          },
+          "expect": {
+            "bob": [
+              {
+                "t": "presence",
+                "ch": "issue",
+                "key": "OPS-1",
+                "members": [
+                  {
+                    "id": "bob",
+                    "name": "bob",
+                    "state": {
+                      "at": 1
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "RT-04",
+      "title": "A closed connection leaves the channels it was present on",
+      "peers": {
+        "ada": {
+          "name": "Ada",
+          "levels": ["read"]
+        },
+        "bob": {
+          "name": "bob",
+          "levels": ["read", "write"]
+        }
+      },
+      "steps": [
+        {
+          "from": "ada",
+          "frame": {
+            "t": "join",
+            "ch": "issue"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "joined",
+                "ch": "issue",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {}
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "from": "bob",
+          "frame": {
+            "t": "join",
+            "ch": "issue"
+          },
+          "expect": {
+            "bob": [
+              {
+                "t": "joined",
+                "ch": "issue",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {}
+                  },
+                  {
+                    "id": "bob",
+                    "name": "bob",
+                    "state": {}
+                  }
+                ]
+              }
+            ],
+            "ada": [
+              {
+                "t": "presence",
+                "ch": "issue",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {}
+                  },
+                  {
+                    "id": "bob",
+                    "name": "bob",
+                    "state": {}
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "close": "bob",
+          "expect": {
+            "ada": [
+              {
+                "t": "presence",
+                "ch": "issue",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {}
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "RT-05",
+      "title": "A page's message goes to the others, signed by the host",
+      "peers": {
+        "ada": {
+          "name": "Ada",
+          "levels": ["read"]
+        },
+        "bob": {
+          "name": "bob",
+          "levels": ["read", "write"]
+        }
+      },
+      "steps": [
+        {
+          "from": "ada",
+          "frame": {
+            "t": "join",
+            "ch": "issue",
+            "key": "OPS-1"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "joined",
+                "ch": "issue",
+                "key": "OPS-1",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {}
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "from": "bob",
+          "frame": {
+            "t": "join",
+            "ch": "issue",
+            "key": "OPS-1"
+          },
+          "expect": {
+            "bob": [
+              {
+                "t": "joined",
+                "ch": "issue",
+                "key": "OPS-1",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {}
+                  },
+                  {
+                    "id": "bob",
+                    "name": "bob",
+                    "state": {}
+                  }
+                ]
+              }
+            ],
+            "ada": [
+              {
+                "t": "presence",
+                "ch": "issue",
+                "key": "OPS-1",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {}
+                  },
+                  {
+                    "id": "bob",
+                    "name": "bob",
+                    "state": {}
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "from": "bob",
+          "frame": {
+            "t": "send",
+            "ch": "issue",
+            "key": "OPS-1",
+            "event": "typing"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "message",
+                "ch": "issue",
+                "key": "OPS-1",
+                "event": "typing",
+                "data": null,
+                "from": {
+                  "id": "bob",
+                  "name": "bob"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "RT-06",
+      "title": "Sending needs the channel joined, then the level that may send",
+      "peers": {
+        "ada": {
+          "name": "Ada",
+          "levels": ["read"]
+        },
+        "bob": {
+          "name": "bob",
+          "levels": ["read", "write"]
+        }
+      },
+      "steps": [
+        {
+          "from": "bob",
+          "frame": {
+            "t": "send",
+            "ch": "issue",
+            "key": "OPS-1",
+            "event": "typing"
+          },
+          "expect": {
+            "bob": [
+              {
+                "t": "error",
+                "ch": "issue",
+                "key": "OPS-1",
+                "code": "not_joined"
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "send",
+            "ch": "issue",
+            "key": "OPS-1",
+            "event": "typing"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "ch": "issue",
+                "key": "OPS-1",
+                "code": "not_joined"
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "join",
+            "ch": "issue",
+            "key": "OPS-1"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "joined",
+                "ch": "issue",
+                "key": "OPS-1",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {}
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "send",
+            "ch": "issue",
+            "key": "OPS-1",
+            "event": "typing"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "ch": "issue",
+                "key": "OPS-1",
+                "code": "forbidden"
+              }
+            ]
+          }
+        },
+        {
+          "from": "bob",
+          "frame": {
+            "t": "join",
+            "ch": "issues"
+          },
+          "expect": {
+            "bob": [
+              {
+                "t": "joined",
+                "ch": "issues"
+              }
+            ]
+          }
+        },
+        {
+          "from": "bob",
+          "frame": {
+            "t": "send",
+            "ch": "issues",
+            "event": "typing"
+          },
+          "expect": {
+            "bob": [
+              {
+                "t": "error",
+                "ch": "issues",
+                "code": "forbidden"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "RT-07",
+      "title": "A presence state needs the channel joined, then a channel with presence",
+      "peers": {
+        "ada": {
+          "name": "Ada",
+          "levels": ["read"]
+        }
+      },
+      "steps": [
+        {
+          "from": "ada",
+          "frame": {
+            "t": "presence",
+            "ch": "issues",
+            "state": {}
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "ch": "issues",
+                "code": "not_joined"
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "presence",
+            "ch": "issue",
+            "state": "<x*1023>"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "ch": "issue",
+                "code": "not_joined"
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "join",
+            "ch": "issues",
+            "presence": {
+              "typing": true
+            }
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "joined",
+                "ch": "issues"
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "presence",
+            "ch": "issues",
+            "state": {}
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "ch": "issues",
+                "code": "forbidden"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "RT-08",
+      "title": "Joining needs a declared channel and its level",
+      "peers": {
+        "ada": {
+          "name": "Ada",
+          "levels": ["read"]
+        }
+      },
+      "steps": [
+        {
+          "from": "ada",
+          "frame": {
+            "t": "join",
+            "ch": "nope"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "ch": "nope",
+                "code": "not_declared"
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "join",
+            "ch": "secret",
+            "key": "a"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "ch": "secret",
+                "key": "a",
+                "code": "forbidden"
+              }
+            ]
+          }
+        },
+        {
+          "publish": {
+            "ch": "secret",
+            "key": "a",
+            "event": "changed",
+            "data": null
+          },
+          "delivered": 0,
+          "expect": {}
+        }
+      ]
+    },
+    {
+      "id": "RT-09",
+      "title": "The app decides for one instance; an app that breaks is not a refusal",
+      "peers": {
+        "ada": {
+          "name": "Ada",
+          "levels": ["read"]
+        }
+      },
+      "steps": [
+        {
+          "from": "ada",
+          "frame": {
+            "t": "join",
+            "ch": "note",
+            "key": "n1"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "joined",
+                "ch": "note",
+                "key": "n1"
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "join",
+            "ch": "note",
+            "key": "n2"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "ch": "note",
+                "key": "n2",
+                "code": "forbidden"
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "join",
+            "ch": "note",
+            "key": "broken"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "ch": "note",
+                "key": "broken",
+                "code": "unavailable"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "RT-10",
+      "title": "A frame that is not realtime/1 is malformed",
+      "peers": {
+        "ada": {
+          "name": "Ada",
+          "levels": ["read"]
+        }
+      },
+      "steps": [
+        {
+          "from": "ada",
+          "text": "hello",
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "code": "malformed"
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "text": "[]",
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "code": "malformed"
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "nope"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "code": "malformed"
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "join"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "code": "malformed"
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "join",
+            "ch": "Issues"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "code": "malformed"
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "join",
+            "ch": "issue",
+            "key": "a b"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "code": "malformed"
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "join",
+            "ch": "issue",
+            "key": null
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "code": "malformed"
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "join",
+            "ch": "issue",
+            "extra": 1
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "code": "malformed"
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "send",
+            "ch": "issue",
+            "event": "A"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "code": "malformed"
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "presence",
+            "ch": "issue"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "code": "malformed"
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "ping",
+            "x": 1
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "error",
+                "code": "malformed"
+              }
+            ]
+          }
+        },
+        {
+          "from": "ada",
+          "frame": {
+            "t": "ping"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "pong"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "RT-11",
+      "title": "A state, a message and a frame have their limits",
+      "peers": {
+        "bob": {
+          "name": "bob",
+          "levels": ["read", "write"]
+        }
+      },
+      "steps": [
+        {
+          "from": "bob",
+          "frame": {
+            "t": "join",
+            "ch": "issue",
+            "presence": "<x*1023>"
+          },
+          "expect": {
+            "bob": [
+              {
+                "t": "error",
+                "ch": "issue",
+                "code": "too_large"
+              }
+            ]
+          }
+        },
+        {
+          "from": "bob",
+          "frame": {
+            "t": "join",
+            "ch": "issue"
+          },
+          "expect": {
+            "bob": [
+              {
+                "t": "joined",
+                "ch": "issue",
+                "members": [
+                  {
+                    "id": "bob",
+                    "name": "bob",
+                    "state": {}
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "from": "bob",
+          "frame": {
+            "t": "presence",
+            "ch": "issue",
+            "state": "<x*1023>"
+          },
+          "expect": {
+            "bob": [
+              {
+                "t": "error",
+                "ch": "issue",
+                "code": "too_large"
+              }
+            ]
+          }
+        },
+        {
+          "from": "bob",
+          "frame": {
+            "t": "send",
+            "ch": "issue",
+            "event": "e",
+            "data": "<x*32767>"
+          },
+          "expect": {
+            "bob": [
+              {
+                "t": "error",
+                "ch": "issue",
+                "code": "too_large"
+              }
+            ]
+          }
+        },
+        {
+          "from": "bob",
+          "frame": {
+            "t": "send",
+            "ch": "issue",
+            "event": "e",
+            "data": "<x*41000>"
+          },
+          "expect": {
+            "bob": [
+              {
+                "t": "error",
+                "code": "too_large"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "RT-12",
+      "title": "Two tabs of a person count as one presence, until the last one closes",
+      "peers": {
+        "ada": {
+          "name": "Ada",
+          "levels": ["read"]
+        },
+        "bob": {
+          "name": "bob",
+          "levels": ["read", "write"]
+        },
+        "bob#2": {
+          "name": "bob",
+          "levels": ["read", "write"]
+        }
+      },
+      "steps": [
+        {
+          "from": "ada",
+          "frame": {
+            "t": "join",
+            "ch": "issue"
+          },
+          "expect": {
+            "ada": [
+              {
+                "t": "joined",
+                "ch": "issue",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {}
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "from": "bob",
+          "frame": {
+            "t": "join",
+            "ch": "issue"
+          },
+          "expect": {
+            "bob": [
+              {
+                "t": "joined",
+                "ch": "issue",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {}
+                  },
+                  {
+                    "id": "bob",
+                    "name": "bob",
+                    "state": {}
+                  }
+                ]
+              }
+            ],
+            "ada": [
+              {
+                "t": "presence",
+                "ch": "issue",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {}
+                  },
+                  {
+                    "id": "bob",
+                    "name": "bob",
+                    "state": {}
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "from": "bob#2",
+          "frame": {
+            "t": "join",
+            "ch": "issue"
+          },
+          "expect": {
+            "bob#2": [
+              {
+                "t": "joined",
+                "ch": "issue",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {}
+                  },
+                  {
+                    "id": "bob",
+                    "name": "bob",
+                    "state": {}
+                  }
+                ]
+              }
+            ],
+            "ada": [
+              {
+                "t": "presence",
+                "ch": "issue",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {}
+                  },
+                  {
+                    "id": "bob",
+                    "name": "bob",
+                    "state": {}
+                  }
+                ]
+              }
+            ],
+            "bob": [
+              {
+                "t": "presence",
+                "ch": "issue",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {}
+                  },
+                  {
+                    "id": "bob",
+                    "name": "bob",
+                    "state": {}
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "close": "bob#2",
+          "expect": {
+            "ada": [
+              {
+                "t": "presence",
+                "ch": "issue",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {}
+                  },
+                  {
+                    "id": "bob",
+                    "name": "bob",
+                    "state": {}
+                  }
+                ]
+              }
+            ],
+            "bob": [
+              {
+                "t": "presence",
+                "ch": "issue",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {}
+                  },
+                  {
+                    "id": "bob",
+                    "name": "bob",
+                    "state": {}
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "close": "bob",
+          "expect": {
+            "ada": [
+              {
+                "t": "presence",
+                "ch": "issue",
+                "members": [
+                  {
+                    "id": "ada",
+                    "name": "Ada",
+                    "state": {}
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

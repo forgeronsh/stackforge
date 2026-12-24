@@ -1,0 +1,1013 @@
+{
+  "suite": "host-api/1",
+  "group": "http",
+  "title": "Calls outside: the declared hosts only, https, no redirect followed, audit without path or query",
+  "header": {
+    "now": "2026-12-24T09:00:00Z",
+    "app": {
+      "id": "moreau.crm",
+      "version": "1.4.0"
+    },
+    "resources": [],
+    "grants": ["network.fetch"],
+    "network": [
+      "api.exemple.fr",
+      "*.files.exemple.fr",
+      "localhost",
+      "10.0.0.8",
+      "printer.local",
+      "intranet"
+    ],
+    "outside": {
+      "https://api.exemple.fr/v1/rates?day=1": {
+        "headers": [
+          {
+            "name": "content-type",
+            "value": "application/json"
+          }
+        ],
+        "body": "{\"eur\":1}"
+      },
+      "https://api.exemple.fr/echo": {
+        "echo": true
+      },
+      "https://api.exemple.fr/moved": {
+        "status": 302,
+        "headers": [
+          {
+            "name": "location",
+            "value": "https://elsewhere.exemple.org/"
+          }
+        ]
+      },
+      "https://api.exemple.fr/broken": {
+        "status": 500,
+        "body": "oops"
+      },
+      "https://api.exemple.fr/slow": {
+        "fails": "timeout"
+      },
+      "https://eu.files.exemple.fr/a": {
+        "body": "a"
+      },
+      "https://files.exemple.fr/a": {
+        "body": "a"
+      },
+      "http://localhost:8080/": {
+        "body": "mine"
+      }
+    },
+    "people": {
+      "usr_marie": {
+        "email": "marie@moreau.fr",
+        "name": "Marie Moreau"
+      }
+    },
+    "tickets": {
+      "tkt_marie": {
+        "kind": "user",
+        "id": "usr_marie"
+      },
+      "tkt_gone": {
+        "kind": "user",
+        "id": "usr_gone"
+      },
+      "tkt_sync": {
+        "kind": "job",
+        "id": "sync"
+      }
+    },
+    "integrity": "official"
+  },
+  "guarantees": [
+    {
+      "id": "HA-HTTP-01",
+      "title": "A declared host answers, and the call is audited for its actor",
+      "steps": [
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.exemple.fr/v1/rates?day=1"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200,
+              "headers": [
+                {
+                  "name": "content-type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "eyJldXIiOjF9"
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-HTTP-02",
+      "title": "The method, the headers and the body go out as given, without the headers of the connection",
+      "steps": [
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.exemple.fr/echo#part",
+              "method": "POST",
+              "body": "cGluZw==",
+              "headers": [
+                {
+                  "name": "Authorization",
+                  "value": "Bearer k1"
+                },
+                {
+                  "name": "Host",
+                  "value": "evil.exemple.org"
+                },
+                {
+                  "name": "Connection",
+                  "value": "close"
+                },
+                {
+                  "name": "Proxy-Authorization",
+                  "value": "x"
+                },
+                {
+                  "name": "Content-Type",
+                  "value": "text/plain"
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200,
+              "body": "eyJib2R5IjoiY0dsdVp3PT0iLCJoZWFkZXJzIjpbeyJuYW1lIjoiYXV0aG9yaXphdGlvbiIsInZhbHVlIjoiQmVhcmVyIGsxIn0seyJuYW1lIjoiY29udGVudC10eXBlIiwidmFsdWUiOiJ0ZXh0L3BsYWluIn1dLCJtZXRob2QiOiJQT1NUIiwidXJsIjoiaHR0cHM6Ly9hcGkuZXhlbXBsZS5mci9lY2hvIn0="
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-HTTP-03",
+      "title": "Without network.fetch nothing leaves",
+      "header": {
+        "grants": []
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.exemple.fr/echo"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "network.fetch",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-HTTP-04",
+      "title": "A host the manifest does not name is refused",
+      "steps": [
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://evil.exemple.org/"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "network.fetch",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.exemple.fr.evil.org/"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "network.fetch",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://xapi.exemple.fr/"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "network.fetch",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-HTTP-05",
+      "title": "A wildcard covers the names under it, not the name itself",
+      "steps": [
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://eu.files.exemple.fr/a"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://files.exemple.fr/a"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "network.fetch",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-HTTP-06",
+      "title": "https on its usual port only",
+      "steps": [
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "http://api.exemple.fr/echo"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "network.fetch",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.exemple.fr:8443/echo"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "network.fetch",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://API.exemple.fr:443/broken"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 500,
+              "body": "b29wcw=="
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-HTTP-07",
+      "title": "An IP address or a name of a private network is refused, even declared",
+      "steps": [
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://10.0.0.8/"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "network.fetch",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://0x0a.0.0.8/"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "network.fetch",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://printer.local/"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "network.fetch",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://intranet/"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "network.fetch",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://[::1]/"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "network.fetch",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-HTTP-08",
+      "title": "Only a development host reaches a declared localhost",
+      "steps": [
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "http://localhost:8080/"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "network.fetch",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://localhost/"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "network.fetch",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-HTTP-09",
+      "title": "On a development host a declared localhost answers over http, on any port",
+      "header": {
+        "integrity": "development"
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "http://localhost:8080/"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200,
+              "body": "bWluZQ=="
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-HTTP-10",
+      "title": "A redirect comes back as it is, never followed",
+      "steps": [
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.exemple.fr/moved"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 302,
+              "headers": [
+                {
+                  "name": "location",
+                  "value": "https://elsewhere.exemple.org/"
+                }
+              ],
+              "body": ""
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-HTTP-11",
+      "title": "An address that does not answer is unavailable, a slow one a timeout",
+      "steps": [
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.exemple.fr/nowhere"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "unavailable",
+              "code": "SF4015",
+              "retryable": true
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.exemple.fr/slow"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "timeout",
+              "code": "SF4014",
+              "retryable": true
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-HTTP-12",
+      "title": "The audit holds the host name, never the path nor the query",
+      "steps": [
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.exemple.fr/v1/rates?day=1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200
+            }
+          },
+          "audit_excludes": "rates",
+          "audit_chain": true
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://evil.exemple.org/marie@moreau.fr"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "network.fetch",
+              "retryable": false
+            }
+          },
+          "audit_excludes": "marie@moreau.fr",
+          "audit_chain": true
+        }
+      ]
+    },
+    {
+      "id": "HA-HTTP-13",
+      "title": "A malformed call goes nowhere and is not audited",
+      "steps": [
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "not an address"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "ftp://api.exemple.fr/"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://marie:secret@api.exemple.fr/"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.exemple.fr/echo",
+              "method": "CONNECT"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.exemple.fr/echo",
+              "body": "eA=="
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.exemple.fr/echo",
+              "headers": [
+                {
+                  "name": "x",
+                  "value": "a\r\nhost: b"
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.exemple.fr/echo",
+              "headers": [
+                {
+                  "name": "a b",
+                  "value": "c"
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.exemple.fr/echo",
+              "follow": true
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-HTTP-14",
+      "title": "A modified installation calls nobody",
+      "header": {
+        "integrity": "modified"
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://api.exemple.fr/echo"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "integrity_degraded",
+              "code": "SF4016"
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "deny",
+              "reason": "integrity_degraded",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
