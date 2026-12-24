@@ -1,0 +1,99 @@
+/* Tasks in the Forgeron look: the names of things in the pixel face, airy lists, and the phone's
+   layout. Type and layout only; everything else is the kit's. */
+.fg-ws-crumbs b,
+.fg-ws-crumbs a {
+  font: 700 16px/24px var(--px);
+}
+.fg-tk-title {
+  font: 700 20px/26px var(--px);
+  letter-spacing: 0;
+  text-wrap: balance;
+}
+.fg-tk-h3,
+.fg-ws-cards b {
+  font: 700 15px/22px var(--px);
+}
+.fg-irow {
+  height: 44px;
+}
+.fg-grp-h {
+  height: 36px;
+}
+
+/* A long name in the properties is cut at the edge of its column. */
+.fg-tk-side dd {
+  min-width: 0;
+  overflow: hidden;
+}
+.fg-tk-side .fg-pbtn {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* On a phone a row takes two lines, so the title is read whole. */
+@media (max-width: 760px) {
+  .fg-irow {
+    grid-template-columns: 14px 14px auto minmax(0, 1fr);
+    grid-template-areas:
+      "priority status title title"
+      ". . key meta";
+    height: auto;
+    row-gap: 4px;
+    padding: 10px 12px;
+  }
+  .fg-irow > :nth-child(1) {
+    display: none;
+  }
+  .fg-irow > :nth-child(2) {
+    grid-area: priority;
+  }
+  .fg-irow > .fg-irow-id {
+    grid-area: key;
+  }
+  .fg-irow > :nth-child(4) {
+    grid-area: status;
+  }
+  .fg-irow > .fg-irow-t {
+    grid-area: title;
+    white-space: normal;
+  }
+  .fg-irow > .fg-irow-meta {
+    grid-area: meta;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  /* A board shows one column and the start of the next, and slides sideways. */
+  .fg-kb {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: 78%;
+    overflow-x: auto;
+  }
+  /* The new issue field has its own line, the team and the layout the next one. */
+  .fg-tb.fg-tb-sub {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 8px 10px;
+  }
+  .fg-tb-sub > form {
+    flex-basis: 100%;
+  }
+  .fg-tb-sub > .fg-tb-end {
+    justify-content: space-between;
+    width: 100%;
+  }
+  /* An issue is one column: its words, then its properties. */
+  .fg-tk {
+    display: block;
+    overflow: auto;
+  }
+  .fg-tk-body {
+    overflow: visible;
+    padding: 20px 16px;
+  }
+  .fg-tk-side {
+    overflow: visible;
+    padding: 16px 16px 32px;
+    border-top: 1px solid var(--line);
+  }
+}
