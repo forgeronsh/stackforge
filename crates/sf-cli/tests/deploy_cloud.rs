@@ -315,6 +315,7 @@ fn deploys_an_app_then_rolls_it_back() {
     assert_eq!(end(&events)["code"], "SF7009");
 
     verifies(&cloud, home.path(), dir);
+    tries_a_development_version(&mut cloud, home.path(), dir);
 
     // The same app on the profile: refused before joining the Developer Program, then built
     // and sealed by Forgeron Cloud, private on the profile. The Marketplace comes after it is
@@ -433,4 +434,47 @@ fn verifies(cloud: &Cloud, home: &Path, dir: &Path) {
     let (code, seen) = verify(&["lea.greeter@0.2.0"]);
     assert_eq!((code, &seen["code"]), (1, &json!("SF6011")), "{seen}");
     std::fs::write(&root, fresh.to_string()).unwrap();
+}
+
+/// `stackforge deploy --dev`: built here, sealed by the developer alone, where the owner allows it.
+fn tries_a_development_version(cloud: &mut Cloud, home: &Path, dir: &Path) {
+    let deploy = ["deploy", "--dev"];
+    let (code, events) = stackforge(cloud, home, dir, &deploy);
+    assert_eq!((code, &end(&events)["code"]), (1, &json!("SF7009")));
+
+    let (code, events) = stackforge(cloud, home, dir, &["org", "developer-mode", "on"]);
+    assert_eq!(code, 0, "{events:?}");
+    let (code, events) = stackforge(cloud, home, dir, &deploy);
+    assert_eq!(code, 0, "{events:?}");
+    let first = end(&events)["deploy"].clone();
+    assert_eq!(first["distribution"], "development");
+    let version = first["version"].as_str().unwrap().to_owned();
+    assert!(version.starts_with("0.2.0-dev."), "{version}");
+    assert!(
+        !phases(&events).contains(&"dependencies:ok".to_owned()),
+        "{events:?}"
+    );
+
+    let target = format!("lea.greeter@{version}");
+    let (code, events) = stackforge(cloud, home, dir, &["verify", &target]);
+    assert_eq!(code, 0, "{events:?}");
+    let seen = end(&events);
+    assert_eq!(seen["distribution"], "development");
+    assert_eq!(seen["publisher"], "lea");
+    assert_eq!(seen["signer"]["via"], "workstation");
+    assert_eq!(seen["sealedBy"], json!([]));
+    let digest = seen["digest"].as_str().unwrap().to_owned();
+
+    // Tried again without touching package.json: a newer version each time.
+    let (code, events) = stackforge(cloud, home, dir, &deploy);
+    assert_eq!(code, 0, "{events:?}");
+    assert_ne!(end(&events)["deploy"]["version"], json!(version));
+
+    // Revoked by Forgeron: `verify` reads the signed list.
+    assert_eq!(cloud.ask(&format!("revoke {digest}"))["ok"], true);
+    let (code, events) = stackforge(cloud, home, dir, &["verify", &target]);
+    assert_eq!((code, &end(&events)["code"]), (1, &json!("SF6005")));
+    let (code, events) = stackforge(cloud, home, dir, &["verify", "lea.greeter@0.2.0"]);
+    assert_eq!(code, 0, "{events:?}");
+    assert_eq!(end(&events)["notChecked"], json!(["record", "clearances"]));
 }

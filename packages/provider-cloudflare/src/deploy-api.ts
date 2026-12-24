@@ -345,11 +345,29 @@ export async function deployApi(
         return apiError(413, "SF7011", "The source is larger than a deploy allows (200 MB).");
       if (problems.length > 0)
         return apiError(400, "SF7001", `The deploy request is malformed: ${problems.join(", ")}.`);
-      if (deployRequest.from.kind !== "source")
-        return apiError(400, "SF7001", "Only a deploy from source is taken for now.");
+      const { from } = deployRequest;
+      if (from.kind === "bundle") {
+        if (from.distribution !== "development")
+          return apiError(
+            400,
+            "SF7001",
+            "A bundle built on a workstation goes up as a development version: send the source.",
+          );
+        if (from.bundle.size > BLOB_BYTES)
+          return apiError(413, "SF7011", "The bundle is larger than Forgeron Cloud takes.");
+        if (!(await door.orgHost(org).developerMode()).enabled)
+          return apiError(
+            409,
+            "SF7009",
+            `${org} takes no development version: its owner turns developer mode on first.`,
+          );
+      }
       const store = door.blobs();
       if (store === null) return apiError(503, "SF7009", "Forgeron Cloud keeps no files.");
-      const digests = [...new Set(deployRequest.from.files.map((f) => f.digest))];
+      const digests =
+        from.kind === "source"
+          ? [...new Set(from.files.map((f) => f.digest))]
+          : [from.bundle.digest];
       const missing: string[] = [];
       for (const digest of digests) if (!(await store.has(blobKey(digest)))) missing.push(digest);
       const id = `dep_${ulid(Date.now(), crypto.getRandomValues(new Uint8Array(10)))}`;
