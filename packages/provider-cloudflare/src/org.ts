@@ -62,6 +62,7 @@ import { backedUpRefs } from "./files.ts";
 import { keepCode } from "./code.ts";
 import { openSecret, sealSecret, vaultKey } from "./vault.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
+import { domainsOf } from "./hosts.ts";
 import type { AppData, AppHostObject, BridgeRoute, HostBindings, RestorePoint } from "./hosts.ts";
 import type { ListedPerson, MarketplaceApp, OutgoingNotification } from "@stackforge/host-core";
 import {
@@ -518,6 +519,17 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   #init(): void {
     const { ctx } = this;
     for (const statement of SCHEMA) ctx.storage.sql.exec(statement);
+    // A passkey opens the address it was made at alone. Those kept from before that address was
+    // noted were made under the first domain the Organizations had.
+    if (!this.#rows("PRAGMA table_info(sf_passkey)").some((column) => column[1] === "rp")) {
+      ctx.storage.sql.exec("ALTER TABLE sf_passkey ADD COLUMN rp TEXT");
+      const domains = domainsOf(this.env);
+      if (domains !== null)
+        ctx.storage.sql.exec(
+          "UPDATE sf_passkey SET rp = ?",
+          `${this.#handle()}.${domains.formerDomains?.[0] ?? domains.domain}`,
+        );
+    }
     for (const team of BUILT_IN_TEAMS) {
       ctx.storage.sql.exec(
         "INSERT OR IGNORE INTO team (id, name, built_in) VALUES (?, ?, 1)",
@@ -2753,14 +2765,22 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
 
   // --- signing in (C10): a code by mail, a passkey ---
 
-  /** The person of a session token, for the sign-in's own pages; `null` when it does not hold. */
+  /**
+   * The person of a session token, for the sign-in's own pages, and how many passkeys they have
+   * for this address (`rpId`); `null` when the token does not hold.
+   */
   whoIs(
     orgToken: string,
+    rpId: string,
   ): { person: string; name: string; email: string; passkeys: number } | null {
     const org = this.#orgSession("token_sha256", sha256(orgToken));
     if (typeof org === "string") return null;
     const row = this.#rows("SELECT name, email FROM person WHERE id = ?", org.person)[0];
-    const passkeys = this.#rows("SELECT COUNT(*) FROM sf_passkey WHERE person = ?", org.person)[0];
+    const passkeys = this.#rows(
+      "SELECT COUNT(*) FROM sf_passkey WHERE person = ? AND (rp IS NULL OR rp = ?)",
+      org.person,
+      rpId,
+    )[0];
     return {
       person: org.person,
       name: String(row?.[0] ?? ""),
@@ -2909,13 +2929,15 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     if (this.#rows("SELECT 1 FROM sf_passkey WHERE id = ?", id).length > 0)
       return { ok: false, reason: "malformed" };
     this.ctx.storage.sql.exec(
-      `INSERT INTO sf_passkey (id, person, alg, jwk, counter, created) VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO sf_passkey (id, person, alg, jwk, counter, created, rp)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
       id,
       org.person,
       alg,
       JSON.stringify(jwk),
       counter,
       nowSeconds(),
+      at.rpId,
     );
     return { ok: true };
   }

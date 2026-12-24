@@ -62,6 +62,8 @@ import {
 const ACCOUNT_COOKIE = "__Host-sf_account";
 
 export interface AccountDoor {
+  /** The domain Organizations live under, which may be another than the console's. */
+  domain: string;
   accounts(): DurableObjectStub<AccountsObject>;
   /** The control plane, where Organizations are created: absent, `/v1/organizations/*` is 404. */
   control?(): DurableObjectStub<ControlObject>;
@@ -132,7 +134,7 @@ async function organizationsApi(
       });
       if (!created.ok) return answer(created);
       const { handle } = created.organization;
-      const domain = url.hostname.slice(`${CONSOLE}.`.length);
+      const { domain } = door;
       const link = `${orgOrigin(handle, domain)}/invite?token=${created.invitation.token}`;
       await door.mail?.(handle, {
         to: created.invitation.email,
@@ -262,7 +264,7 @@ export async function accountService(
       return json(403, "SF6035", "A service key only uploads a bundle and counter-signs it.");
     }
     if (DEPLOY_PATHS.some((p) => path.startsWith(p)) && door.deploys && control !== undefined)
-      return deployApi(request, url, accounts, control, door.deploys);
+      return deployApi(request, url, accounts, control, door.deploys, door.domain);
     if (
       (path === "/v1/developer" ||
         path === "/v1/submissions" ||
@@ -295,7 +297,7 @@ export async function accountService(
     if (path.startsWith("/v1/operator/") && control !== undefined)
       return operatorApi(request, url, control, door.operatorToken, {
         accounts,
-        domain: url.hostname.slice(`${CONSOLE}.`.length),
+        domain: door.domain,
         ...(door.orgHost === undefined ? {} : { orgHost: door.orgHost }),
         ...(door.mail === undefined ? {} : { mail: door.mail }),
       });
@@ -333,7 +335,7 @@ export async function accountService(
   const token = cookie(request, ACCOUNT_COOKIE);
   const who = token === undefined ? null : await accounts.whoIs(token);
   const party = { origin: url.origin, rpId: url.hostname };
-  const domain = url.hostname.slice(`${CONSOLE}.`.length);
+  const { domain } = door;
   const control = door.control?.();
   // Its forms go on to an Organization's address: a new one's invitation, "Join as admin".
   const page = (rendered: Parameters<typeof html>[0], n: string) =>
