@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import type { TableDefinition } from "../data.ts";
+import type { One, TableDefinition } from "../data.ts";
 import { shapeOf, storageOf, unwrap } from "./codec.ts";
 
 /*
@@ -18,7 +18,10 @@ export function tableSql(definition: TableDefinition): string[] {
       `The row of table \`${definition.name}\` must be an object with an \`id\`.`,
     );
   }
-  const columns = Object.entries(shape).map(([field, schema]) => column(field, schema));
+  const links = Object.values(definition.relations).filter((r) => r.kind === "one");
+  const columns = Object.entries(shape).map(
+    ([field, schema]) => column(field, schema) + reference(links.find((l) => l.by === field)),
+  );
   for (const extra of ["createdAt", "updatedAt", "createdBy"]) {
     if (!(extra in shape))
       columns.push(`${quote(extra)} TEXT${extra === "createdBy" ? "" : " NOT NULL"}`);
@@ -30,10 +33,24 @@ export function tableSql(definition: TableDefinition): string[] {
       `CREATE ${unique ? "UNIQUE " : ""}INDEX ${quote(name)} ON ${quote(definition.name)} (${fields.map(quote).join(", ")})`,
     );
   };
+  // Without an index on the link, each deletion on the other side reads this whole table.
+  const led = new Set([...definition.indexes, ...definition.unique].map((fields) => fields[0]));
+  for (const by of new Set(links.map((l) => l.by))) if (!led.has(by)) index([by], false);
   for (const fields of definition.indexes) index(fields, false);
   for (const fields of definition.unique) index(fields, true);
   return statements;
 }
+
+const ON_DELETE = { restrict: "", cascade: " ON DELETE CASCADE", setNull: " ON DELETE SET NULL" };
+
+/**
+ * The key of a `one`. It is checked at each statement: a key checked at the end of a transaction
+ * (DEFERRABLE) restarts the whole database on Cloudflare instead of giving an error. `restrict`
+ * is what SQLite does without a word; RESTRICT itself would refuse a parent and its children
+ * deleted by one statement.
+ */
+const reference = (link?: One) =>
+  link === undefined ? "" : ` REFERENCES ${quote(link.to)} ("id")${ON_DELETE[link.onDelete]}`;
 
 function column(field: string, schema: z.ZodType): string {
   const storage = storageOf(schema);

@@ -17,6 +17,7 @@ import type {
 } from "../declarations.ts";
 import { definitionOf, definitionsIn, type Branded, type DefinitionKind } from "../definition.ts";
 import type { OperationDefinition } from "../operations.ts";
+import { checkRelations } from "./columns.ts";
 
 const BUILT_IN_LEVELS = ["read", "write", "delete", "admin"] as const;
 
@@ -69,6 +70,7 @@ export class Registry {
     if (app === undefined)
       throw new TypeError("No app() definition: give the default export of app.ts.");
     this.app = app;
+    checkRelations(this.tables);
   }
 
   #mapFor(kind: DefinitionKind): Map<string, unknown> | undefined {
