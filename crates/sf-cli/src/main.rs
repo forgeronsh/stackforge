@@ -15,6 +15,7 @@ mod failure;
 mod host;
 mod hostfile;
 mod identity;
+mod jobs;
 mod org;
 mod pipeline;
 mod project;
@@ -25,6 +26,7 @@ mod secrets;
 mod serve;
 mod submit;
 mod template;
+mod watch;
 
 use std::process::ExitCode;
 
@@ -47,6 +49,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Create(args) => create::run(&term, &args, cli.yes),
         Command::Dev(args) => dev::run(&term, &args, cli.verbose),
+        Command::Jobs(args) => jobs::run(&term, &args),
         Command::Build(args) => build::run(&term, &args),
         Command::Serve(args) => serve::run(&term, &args),
         Command::Host(args) => host::run(&term, &args),

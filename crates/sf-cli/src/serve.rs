@@ -6,17 +6,21 @@
 //! start. Mail does not leave the computer yet: each mail is written to `outbox/` and shown in
 //! the terminal, sign-in codes and invitation links included. The data stays in the state
 //! folder from one start to the next. Ctrl+C stops everything.
+//!
+//! With `--watch`, a changed app is built again and the server starts over on the new version, on
+//! the same port and the same data (members stay signed in). When the build or the start fails,
+//! the versions that worked keep serving.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use sf_core::exit::Exit;
 use sf_diagnostics::Finding;
-use sf_serve::serve::{AppConfig, ServeConfig, ServeEvent, quick_policy, serve};
+use sf_serve::serve::{AppConfig, ServeConfig, ServeEvent, ServeHandle, quick_policy, serve};
 use sf_serve::sign_in::SignInConfig;
 use sf_term::Term;
 use sf_worker::Mode;
@@ -27,6 +31,7 @@ use crate::codes;
 use crate::failure::Failure;
 use crate::pipeline::{self, Worker};
 use crate::project::Project;
+use crate::watch::{self, Look, Watch};
 
 /// An app's process stops after this long without a request; the next one starts it again.
 const IDLE_STOP: Duration = Duration::from_secs(15 * 60);
@@ -65,10 +70,17 @@ pub fn run(term: &Term, args: &ServeArgs) -> Result<Exit, Failure> {
     );
     let bun = crate::runtime::bun()?;
 
+    // Before the first build: an edit made meanwhile is not missed.
+    let files = if args.watch {
+        Some(Watch::new(projects.iter().map(|p| p.root.as_path()))?)
+    } else {
+        None
+    };
     let mut apps = Vec::new();
     for project in &projects {
         let step = term.step(project.short_name(), "building");
-        match build(term, project, &bun, &state_dir) {
+        let out = bundle_dir(&state_dir, project);
+        match build(term, project, &bun, &out) {
             Ok(Some((summary, dir))) => {
                 term.ok(step, &summary);
                 apps.push(AppConfig {
@@ -90,7 +102,6 @@ pub fn run(term: &Term, args: &ServeArgs) -> Result<Exit, Failure> {
     }
 
     let step = term.step("Starting", "front door, sign-in, apps");
-    let printer = Printer::new(term);
     let config = ServeConfig {
         server: None,
         apps,
@@ -112,7 +123,7 @@ pub fn run(term: &Term, args: &ServeArgs) -> Result<Exit, Failure> {
             ..SignInConfig::default()
         }),
     };
-    let server = match serve(config, move |event| printer.event(event)) {
+    let server = match start(term, &config) {
         Ok(server) => server,
         Err(error) => {
             term.fail(step, "the server did not start");
@@ -164,10 +175,25 @@ pub fn run(term: &Term, args: &ServeArgs) -> Result<Exit, Failure> {
     let flag = Arc::clone(&stop);
     ctrlc::set_handler(move || flag.store(true, Ordering::Relaxed))
         .map_err(|e| Failure::bug(format!("cannot catch Ctrl+C: {e}")))?;
-    while !stop.load(Ordering::Relaxed) {
-        std::thread::sleep(Duration::from_millis(200));
+    let running = Running {
+        config: ServeConfig {
+            // The port the first start took, when any would do.
+            listen: ([127, 0, 0, 1], port.parse().unwrap_or(args.port)).into(),
+            ..config
+        },
+        server: Some(server),
+    };
+    let server = if let Some(files) = &files {
+        watch_apps(term, running, &projects, files, &stop)
+    } else {
+        while !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        running.server
+    };
+    if let Some(server) = server {
+        server.shutdown();
     }
-    server.shutdown();
     term.line("");
     term.line(&format!(
         "  {}",
@@ -177,13 +203,137 @@ pub fn run(term: &Term, args: &ServeArgs) -> Result<Exit, Failure> {
     Ok(term.end(Exit::Done, json!({})))
 }
 
-/// Analyze, load and bundle one app into the state folder: its summary and bundle folder, or
+fn start(term: &Term, config: &ServeConfig) -> Result<ServeHandle, sf_serve::serve::ServeError> {
+    let printer = Printer::new(term);
+    serve(config.clone(), move |event| printer.event(event))
+}
+
+/// Where an app's first bundle is written.
+fn bundle_dir(state_dir: &Path, project: &Project) -> PathBuf {
+    state_dir.join("bundles").join(project.short_name())
+}
+
+/// Where a rebuild is written: beside the bundle that serves, never over it, so that it can go
+/// back to serving when the new one does not start.
+fn beside(serving: &Path, first: PathBuf) -> PathBuf {
+    if serving == first {
+        first.with_added_extension("next")
+    } else {
+        first
+    }
+}
+
+/// The server and what it was started with.
+struct Running {
+    config: ServeConfig,
+    /// `None` when neither the new versions nor the ones before them start any more.
+    server: Option<ServeHandle>,
+}
+
+/// Rebuilds the apps whose files change, until Ctrl+C; the server to stop then.
+fn watch_apps(
+    term: &Term,
+    mut running: Running,
+    projects: &[Project],
+    files: &Watch,
+    stop: &AtomicBool,
+) -> Option<ServeHandle> {
+    let p = term.paint();
+    while !stop.load(Ordering::Relaxed) {
+        let paths = match files.look(Duration::from_millis(200)) {
+            Look::Changed(paths) => paths,
+            Look::Quiet => continue,
+            Look::Over => break,
+        };
+        let started = Instant::now();
+        let mut next = running.config.clone();
+        let mut built = Vec::new();
+        for (project, app) in projects.iter().zip(&mut next.apps) {
+            let changed: Vec<String> = paths
+                .iter()
+                .filter_map(|path| watch::relevant(&project.root, path))
+                // The members of the Organization are its people here, not people.json.
+                .filter(|path| path != watch::PEOPLE_FILE)
+                .collect();
+            if changed.is_empty() {
+                continue;
+            }
+            let name = project.short_name();
+            for path in &changed {
+                term.log(
+                    &format!("{} {} {}", p.cyan("↻"), p.cyan(name), p.dim(path)),
+                    json!({ "kind": "changed", "app": name, "path": path }),
+                );
+            }
+            app.secrets = crate::dev::secrets(&project.root);
+            if changed.iter().all(|path| watch::is_setting(path)) {
+                built.push(name.to_owned());
+                continue;
+            }
+            let out = beside(&app.bundle_dir, bundle_dir(&next.state_dir, project));
+            match build(term, project, &next.js_runtime, &out) {
+                Ok(Some((_, dir))) => {
+                    app.bundle_dir = dir;
+                    built.push(name.to_owned());
+                }
+                // Its errors are on screen; the version that serves stays.
+                Ok(None) => {}
+                Err(failure) => {
+                    term.diagnostic(&failure.finding, failure.source.as_deref());
+                }
+            }
+        }
+        if built.is_empty() {
+            continue;
+        }
+        if let Some(server) = running.server.take() {
+            server.shutdown();
+        }
+        match start(term, &next) {
+            Ok(server) => {
+                running.server = Some(server);
+                running.config = next;
+                term.log(
+                    &format!(
+                        "{} {} {}",
+                        p.green("✓"),
+                        built.join(", "),
+                        p.dim(&format!(
+                            "reloaded in {}",
+                            sf_core::time::human(started.elapsed())
+                        ))
+                    ),
+                    json!({ "kind": "reloaded", "apps": built, "ms": started.elapsed().as_millis() as u64 }),
+                );
+            }
+            Err(error) => {
+                running.server = start(term, &running.config).ok();
+                term.log(
+                    &format!(
+                        "{} {} {error}{}",
+                        p.red("✗"),
+                        p.red(codes::RUNTIME_FAILED),
+                        if running.server.is_some() {
+                            "; the versions before keep running"
+                        } else {
+                            "; nothing runs until the next change"
+                        }
+                    ),
+                    json!({ "kind": "error", "code": codes::RUNTIME_FAILED, "message": error.to_string(), "running": running.server.is_some() }),
+                );
+            }
+        }
+    }
+    running.server
+}
+
+/// Analyze, load and bundle one app into the folder `out`: its summary and bundle folder, or
 /// `None` once its errors are shown.
 fn build(
     term: &Term,
     project: &Project,
     bun: &Path,
-    state_dir: &Path,
+    out: &Path,
 ) -> Result<Option<(String, PathBuf)>, Failure> {
     let analysis = pipeline::analyze(&project.root)?;
     if analysis.has_errors() {
@@ -197,8 +347,7 @@ fn build(
         worker.shutdown();
         return Ok(None);
     }
-    let out = state_dir.join("bundles").join(project.short_name());
-    let bundled = worker.bundle(&out, true, true, &mut |_| {})?;
+    let bundled = worker.bundle(out, true, true, &mut |_| {})?;
     worker.shutdown();
     Ok(Some((
         format!(
@@ -300,6 +449,39 @@ impl Printer {
                 DevEvent::Warning { message } => self.term.log(
                     &format!("{} {} {message}", p.yellow("▲"), p.cyan(&app)),
                     json!({ "kind": "warning", "app": app, "message": message }),
+                ),
+                DevEvent::Mail {
+                    to, subject, path, ..
+                } => {
+                    let file = path.map(|f| f.display().to_string());
+                    self.term.log(
+                        &format!(
+                            "{} {} mail to {} {}{}",
+                            p.green("✉"),
+                            p.cyan(&app),
+                            to.join(", "),
+                            p.bold(&format!("\"{subject}\"")),
+                            file.as_deref()
+                                .map(|f| format!("\n  {}", p.dim(f)))
+                                .unwrap_or_default()
+                        ),
+                        json!({ "kind": "mail", "app": app, "to": to, "subject": subject, "path": file }),
+                    );
+                }
+                DevEvent::Fired {
+                    source,
+                    name,
+                    run_id,
+                    error: Some(error),
+                    ..
+                } => self.term.log(
+                    &format!(
+                        "{} {} {source} {name} {}\n  {error}",
+                        p.red("✗"),
+                        p.cyan(&app),
+                        p.dim(&run_id)
+                    ),
+                    json!({ "kind": "fired", "app": app, "source": source, "name": name, "run_id": run_id, "ok": false, "error": error }),
                 ),
                 DevEvent::Served {
                     method,

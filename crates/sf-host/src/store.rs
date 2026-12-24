@@ -7,7 +7,7 @@ use std::path::Path;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use md5::{Digest as _, Md5};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::{Map, Value, json};
 use sf_core::host::{ErrorKind, HostError, OpResult, limits};
 
@@ -90,7 +90,17 @@ impl Store {
         format!("{prefix}_{value:04}")
     }
 
+    /// Adds an event to the chain. In one transaction: while `stackforge dev` reloads, two hosts
+    /// are open on the store for a moment, and each event must follow the last one written.
     pub fn append_audit(&self, entry: &Entry<'_>) -> Result<AuditEvent, rusqlite::Error> {
+        // Rolled back when dropped before its commit.
+        let transaction = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let appended = self.append_audit_locked(entry)?;
+        transaction.commit()?;
+        Ok(appended)
+    }
+
+    fn append_audit_locked(&self, entry: &Entry<'_>) -> Result<AuditEvent, rusqlite::Error> {
         let last: Option<(i64, String)> = self
             .conn
             .query_row(

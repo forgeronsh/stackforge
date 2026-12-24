@@ -1,6 +1,7 @@
 //! The Local Runtime end to end: a real app (`tests/app`, plain JavaScript against host-api/1)
 //! on Bun, behind the front door, with its database, kv, blob, queue, timer, durable steps,
-//! secret and the Trust refusals, then a reload that keeps the data. It needs Bun on the PATH
+//! secret and the Trust refusals, then a reload that keeps the data; then what the developer meets
+//! on the way: a version that does not start, an app that crashes, a job run by hand. It needs Bun on the PATH
 //! (`scripts/setup` installs it), or STACKFORGE_TEST_JS naming another runtime.
 
 #![cfg(test)]
@@ -9,12 +10,14 @@
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use sf_serve::{DevConfig, DevEvent};
+use sf_serve::dev::default_state_dir;
+use sf_serve::dev_control::{AskError, ask};
+use sf_serve::{DevConfig, DevError, DevEvent, DevHandle};
 
 fn request(url: &str, method: &str, path: &str, body: Option<&Value>) -> (u16, String) {
     let address = url.trim_start_matches("http://");
@@ -102,6 +105,7 @@ fn runs_an_app_end_to_end() {
             .map_or_else(|| "bun".into(), PathBuf::from),
         secrets: BTreeMap::from([("NOTES_KEY".to_owned(), "local-value".to_owned())]),
         as_person: None,
+        reset: false,
     };
     let handle = match sf_serve::start(config, move |event| seen.lock().unwrap().push(event)) {
         Ok(handle) => handle,
@@ -188,7 +192,11 @@ fn runs_an_app_end_to_end() {
     assert_eq!(get_json(&url, "/notes"), json!([[1, "first"]]));
 
     // Without the app's token, the host answers before reading the body.
-    let socket = root.join(".stackforge/dev/run/host.sock");
+    let socket = std::fs::read_dir(root.join(".stackforge/dev/run"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.to_string_lossy().contains("/host-"))
+        .unwrap();
     let mut stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
     write!(
         stream,
@@ -207,4 +215,241 @@ fn runs_an_app_end_to_end() {
 
 fn request_fails(url: &str) -> bool {
     TcpStream::connect(url.trim_start_matches("http://")).is_err()
+}
+
+/// A copy of `tests/app` that runs in the Local Runtime, and what it told.
+struct Dev {
+    root: PathBuf,
+    bundle: PathBuf,
+    events: Arc<Mutex<Vec<DevEvent>>>,
+    handle: Option<DevHandle>,
+}
+
+impl Dev {
+    fn config(root: &Path) -> DevConfig {
+        DevConfig {
+            project_root: root.to_path_buf(),
+            bundle_dir: root.join("bundle"),
+            state_dir: None,
+            port: 0,
+            js_runtime: std::env::var_os("STACKFORGE_TEST_JS")
+                .map_or_else(|| "bun".into(), PathBuf::from),
+            secrets: BTreeMap::new(),
+            as_person: None,
+            reset: false,
+        }
+    }
+
+    fn start(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("sf-dev-{name}-{}", std::process::id()));
+        let _fresh = std::fs::remove_dir_all(&root).is_ok();
+        let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        copy_dir(&crate_dir.join("tests/app"), &root.join("bundle"));
+        let _pinned = std::fs::copy(
+            crate_dir.join("../../.prototools"),
+            root.join(".prototools"),
+        )
+        .is_ok();
+        let mut dev = Self {
+            bundle: root.join("bundle"),
+            events: Arc::default(),
+            handle: None,
+            root,
+        };
+        dev.open(Self::config(&dev.root)).unwrap();
+        dev
+    }
+
+    fn open(&mut self, config: DevConfig) -> Result<(), DevError> {
+        let seen = Arc::clone(&self.events);
+        self.handle = Some(sf_serve::start(config, move |event| {
+            seen.lock().unwrap().push(event);
+        })?);
+        Ok(())
+    }
+
+    fn handle(&self) -> &DevHandle {
+        self.handle.as_ref().unwrap()
+    }
+
+    fn url(&self) -> String {
+        self.handle().url().to_owned()
+    }
+
+    fn saw(&self, wanted: impl Fn(&DevEvent) -> bool) -> bool {
+        self.events.lock().unwrap().iter().any(wanted)
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        std::fs::write(self.bundle.join(file), text).unwrap();
+    }
+
+    fn ask(&self, path: &str, body: &Value) -> Result<Value, AskError> {
+        ask(&default_state_dir(&self.root), path, body)
+    }
+}
+
+impl Drop for Dev {
+    fn drop(&mut self) {
+        drop(self.handle.take());
+        let _removed = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn a_version_that_does_not_start_leaves_the_last_good_one() {
+    let mut dev = Dev::start("versions");
+    let url = dev.url();
+    let (status, _) = request(&url, "POST", "/notes", Some(&json!({ "text": "kept" })));
+    assert_eq!(status, 200);
+
+    // A migration that fails, then code that throws as it loads.
+    dev.write(
+        "migrations/20261218000000_bad.sql",
+        "ALTER TABLE nowhere ADD x;",
+    );
+    let error = dev.handle().reload(None).unwrap_err();
+    assert!(matches!(error, DevError::Host(_)), "{error}");
+    assert_eq!(get_json(&url, "/notes"), json!([[1, "kept"]]));
+    std::fs::remove_file(dev.bundle.join("migrations/20261218000000_bad.sql")).unwrap();
+    let good = std::fs::read_to_string(dev.bundle.join("worker/index.js")).unwrap();
+    dev.write("worker/index.js", "throw new Error('no such luck');");
+    let error = dev.handle().reload(None).unwrap_err();
+    assert!(matches!(error, DevError::App(_)), "{error}");
+    assert_eq!(get_json(&url, "/notes"), json!([[1, "kept"]]));
+
+    // A good version replaces it, and the request in progress is answered by the one it began on.
+    dev.write(
+        "worker/index.js",
+        &good.replace("return json(\"slow\")", "return json(\"new\")"),
+    );
+    let slow = std::thread::spawn({
+        let url = url.clone();
+        move || get_json(&url, "/slow")
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    dev.handle().reload(None).unwrap();
+    assert_eq!(get_json(&url, "/slow"), json!("new"));
+    assert_eq!(slow.join().unwrap(), json!("slow"));
+    // The new version takes the jobs over.
+    let set = get_json(&url, "/later");
+    eventually("the timer after the reload", || {
+        get_json(&url, "/kv/fired:soon") == set["result"]["id"]
+    });
+
+    // A second runtime on the same project is refused; a reset starts from nothing.
+    let second = sf_serve::start(Dev::config(&dev.root), |_| {});
+    assert!(matches!(second, Err(DevError::AlreadyRunning(_))));
+    assert_eq!(get_json(&url, "/notes"), json!([[1, "kept"]]));
+    drop(dev.handle.take());
+    dev.open(DevConfig {
+        reset: true,
+        ..Dev::config(&dev.root)
+    })
+    .unwrap();
+    assert_eq!(get_json(&dev.url(), "/notes"), json!([]));
+}
+
+#[test]
+fn an_app_that_crashes_or_hangs_starts_again() {
+    let dev = Dev::start("crash");
+    let url = dev.url();
+    assert_eq!(get_json(&url, "/crash"), json!("soon"));
+    eventually("the crash", || {
+        dev.saw(
+            |e| matches!(e, DevEvent::AppExited { status } if status.contains("exit status: 1")),
+        )
+    });
+    assert!(dev.saw(
+        |e| matches!(e, DevEvent::AppLog { line, .. } if line.contains("crashed on purpose"))
+    ));
+    assert_eq!(get_json(&url, "/kv/none"), Value::Null);
+
+    // A loop that never ends: killed, and the next request finds a new process.
+    let stuck = std::thread::spawn({
+        let url = url.clone();
+        move || {
+            TcpStream::connect(url.trim_start_matches("http://")).and_then(|mut s| {
+                write!(
+                    s,
+                    "GET /block HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+                )?;
+                s.read_to_string(&mut String::new())
+            })
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(40);
+    while !dev.saw(|e| matches!(e, DevEvent::AppExited { status } if status.contains("blocked"))) {
+        assert!(Instant::now() < deadline, "the blocked app was not killed");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let _answered = stuck.join().unwrap();
+    assert_eq!(get_json(&url, "/kv/none"), Value::Null);
+}
+
+#[test]
+fn the_apps_code_opens_no_connection_of_its_own() {
+    let dev = Dev::start("closed");
+    let refused = get_json(&dev.url(), "/closed");
+    let fetch = refused["fetch"].as_str().unwrap();
+    assert!(fetch.contains("fetch to example.com") && fetch.contains("ctx.http.fetch"));
+    assert!(!fetch.contains("key"), "{fetch}");
+    assert!(refused["socket"].as_str().unwrap().contains("WebSocket"));
+    assert_eq!(refused["env"], serde_json::json!([]));
+    assert_eq!(refused["inline"], "inline");
+}
+
+#[test]
+fn jobs_run_by_hand_and_say_why_they_fail() {
+    let dev = Dev::start("jobs");
+    let url = dev.url();
+    let manifest = std::fs::read_to_string(dev.bundle.join("manifest.json")).unwrap();
+    let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
+    manifest["jobs"] = json!({ "digest": { "cron": "0 3 * * *", "timezone": "Europe/Paris" } });
+    dev.write("manifest.json", &manifest.to_string());
+    dev.handle().reload(None).unwrap();
+
+    // The secret has no value here: told once, not at each reload.
+    dev.handle().reload(None).unwrap();
+    let told = |e: &&DevEvent| matches!(e, DevEvent::Warning { message } if message.contains("NOTES_KEY=...` to .env.local"));
+    assert_eq!(dev.events.lock().unwrap().iter().filter(told).count(), 1);
+    assert_eq!(get_json(&url, "/secret"), json!("unavailable"));
+    let secrets = BTreeMap::from([("NOTES_KEY".to_owned(), "four".to_owned())]);
+    dev.handle().set_secrets(secrets);
+    dev.handle().reload(None).unwrap();
+    assert_eq!(get_json(&url, "/secret"), json!(4));
+
+    // The cron that fires at night runs now, with a run id of its own.
+    eventually("the cron's next time", || {
+        dev.ask("/jobs", &json!({})).unwrap()["crons"][0]["next_at"].is_string()
+    });
+    let ran = dev.ask("/jobs/run", &json!({ "name": "digest" })).unwrap();
+    assert_eq!(ran["ok"], true, "{ran}");
+    assert_eq!(get_json(&url, "/kv/fired:digest"), ran["run_id"]);
+
+    // A timer set for tomorrow is made due, and its failure says why.
+    let set = get_json(&url, "/later?in=86400000&fail");
+    assert_eq!(set["ok"], true, "{set}");
+    let listed = dev.ask("/jobs", &json!({})).unwrap();
+    assert_eq!(
+        listed["schedules"][0]["timers"][0]["id"],
+        set["result"]["id"]
+    );
+    let ran = dev
+        .ask("/jobs/run", &json!({ "name": "reminders" }))
+        .unwrap();
+    assert_eq!(ran["timers"], 1);
+    eventually("the timer's failure", || {
+        dev.saw(|e| {
+            matches!(e, DevEvent::Fired { source: "timer", error: Some(error), .. }
+            if error == "CONFLICT: Not now. (attempt 1 of 5: it will be tried again)")
+        })
+    });
+
+    let unknown = dev
+        .ask("/jobs/run", &json!({ "name": "nothing" }))
+        .unwrap_err();
+    assert!(matches!(unknown, AskError::Refused(_)), "{unknown}");
+    let nobody = ask(Path::new("/nowhere"), "/jobs", &json!({})).unwrap_err();
+    assert!(matches!(nobody, AskError::NotRunning), "{nobody}");
 }
