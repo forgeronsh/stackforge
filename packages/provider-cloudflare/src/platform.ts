@@ -25,6 +25,7 @@ import {
   type BridgeTarget,
   type CapabilityProps,
   type HostBindings,
+  domainsOf,
 } from "./hosts.ts";
 import { emailServiceMailer, type AppMailer } from "./mail-queue.ts";
 import type { PlatformMail } from "./http.ts";
@@ -38,7 +39,7 @@ export { DatabaseObject, HostCapability } from "./hosts.ts";
 
 export interface PlatformBindings
   extends HostBindings, ControlBindings, AccountBindings, CodeBindings {
-  /** The domain Organizations live under: `<app>-<org>.<domain>`, `console.<domain>`. */
+  /** The domain Organizations live under: `<app>-<org>.<domain>`. */
   SF_DOMAIN: string;
   SF_ORG_HOST: DurableObjectNamespace<OrgHostObject>;
   SF_ACCOUNTS: DurableObjectNamespace<AccountsObject>;
@@ -238,7 +239,7 @@ export function platformDoor(
   codeStore: BackupStore | null = bucket(env.SF_CODE_BUCKET),
 ): Door {
   return {
-    domain: env.SF_DOMAIN,
+    ...(domainsOf(env) ?? { domain: env.SF_DOMAIN }),
     orgHost: (org) => euStub(env.SF_ORG_HOST, org),
     accounts: () => env.SF_ACCOUNTS.get(env.SF_ACCOUNTS.idFromName("accounts")),
     control: () => env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control")),

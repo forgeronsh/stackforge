@@ -14,6 +14,9 @@
 // Deploys (C7, `stackforge deploy`) answer on console.; they build in the Builds service
 // (forgeron-builds, wrangler.builds.jsonc, SF_BUILD) and are sealed by the Seal Worker
 // (forgeron-seal, SF_SEAL): deploy those two first.
+// SF_DOMAIN is the Organizations' domain. SF_CONSOLE_DOMAIN (absent: the same) is the console's, to
+// keep the apps' pages off its site; SF_FORMER_DOMAINS, those the Organizations left, whose pages
+// lead to the same ones under SF_DOMAIN. Each domain needs its zone, `*` record and route.
 // SF_APP_MAIL_DOMAIN (absent: the apps' mails stay in their hosts, none is sent): the domain the
 // apps write from, once it is onboarded to Email Service. Use one of its own, `apps.forgeron.sh`,
 // so that a bad app never harms the reputation of the sign-in codes; add it to both `vars`.

@@ -93,9 +93,6 @@ async function verifyEd25519(rawKey: Uint8Array, message: Uint8Array, signature:
   }
 }
 
-/** The domain of the console's address (`console.<domain>`), the apps' too. */
-const domainOf = (url: URL) => url.hostname.slice(url.hostname.indexOf(".") + 1);
-
 /**
  * Reads a call of the CLI and checks the device's signature over it: the body and who signed
  * it, or the refusal to send back.
@@ -187,6 +184,8 @@ export async function deployApi(
   accounts: DurableObjectStub<AccountsObject>,
   control: DurableObjectStub<ControlObject>,
   door: DeployDoor,
+  /** The domain of the apps' addresses. */
+  domain: string,
 ): Promise<Response> {
   const call = await signedCall(request, url, accounts);
   if (call instanceof Response) return call;
@@ -234,7 +233,6 @@ export async function deployApi(
         "SF7002",
         `${app} belongs to ${owner}, neither to ${org} nor to you (@${signed.handle}).`,
       );
-    const domain = domainOf(url);
     if (parts.length === 5 && parts[4] === "deploys" && request.method === "POST") {
       const parsed = DeployRequestSchema.safeParse(body());
       if (!parsed.success)

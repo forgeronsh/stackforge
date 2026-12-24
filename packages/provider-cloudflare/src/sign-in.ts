@@ -8,7 +8,7 @@
  * app's page, which runs code the Organization did not write, can never use one.
  */
 import { FORGERON_ICON, ORG_ICON_PATH } from "./icon.ts";
-import { CONSOLE, NAME, appOrigin } from "./address.ts";
+import { NAME, appOrigin, consoleOrigin, type Domains } from "./address.ts";
 import type { AccountsObject } from "./accounts.ts";
 import {
   NO_STORE,
@@ -36,9 +36,7 @@ import {
 } from "./sign-in-page.tsx";
 
 /** What the sign-in needs of the front door. */
-export interface SignInDoor {
-  /** The domain under which every Organization has its addresses (`forgeron.example`). */
-  domain: string;
+export interface SignInDoor extends Domains {
   orgHost(org: string): DurableObjectStub<OrgHostObject>;
   /** Sends a mail of the platform (a sign-in code) for an Organization. */
   mail(org: string, message: PlatformMail): Promise<void>;
@@ -142,7 +140,9 @@ export async function signIn(
       },
       n,
       headers,
-      `https://*.${door.domain}`,
+      door.consoleDomain === undefined
+        ? `https://*.${door.domain}`
+        : `https://*.${door.domain} ${consoleOrigin(door)}`,
     );
   const party = { origin: url.origin, rpId: url.hostname };
   const token = cookie(request, ORG_COOKIE);
@@ -164,7 +164,7 @@ export async function signIn(
           await crypto.subtle.digest("SHA-256", new TextEncoder().encode(flow.verifier)),
         ),
       );
-      const authorize = new URL(`https://${CONSOLE}.${door.domain}/authorize`);
+      const authorize = new URL(`${consoleOrigin(door)}/authorize`);
       authorize.searchParams.set("org", org);
       authorize.searchParams.set("state", flow.state);
       authorize.searchParams.set("challenge", challenge);
@@ -209,7 +209,7 @@ export async function signIn(
     }
     if (path !== "/") return json(404, "NOT_FOUND", "Nothing here.");
     const go = continueOf(url.searchParams.get("app"), url.searchParams.get("return"));
-    const who = token === undefined ? null : await host.whoIs(token);
+    const who = token === undefined ? null : await host.whoIs(token, party.rpId);
     if (who === null) return page(signInPage(org, go, nonce, undefined, await forgeron()), nonce);
     if (go.app === null && go.return.startsWith("/authorize?"))
       return redirect(go.return, NO_STORE);
@@ -217,7 +217,7 @@ export async function signIn(
       // Signed in, nowhere asked for: the Organization's hub, where it has one.
       if ((await host.appAt("hub")) !== null)
         return redirect(`${appOrigin("hub", org, door.domain)}/`, NO_STORE);
-      return page(signedInPage(who, nonce, `https://${CONSOLE}.${door.domain}/orgs/${org}`), nonce);
+      return page(signedInPage(who, nonce, `${consoleOrigin(door)}/orgs/${org}`), nonce);
     }
     // The handshake's first half: the Organization session gives a code for one app.
     const installed = await host.appAt(go.app);
@@ -270,7 +270,7 @@ export async function signIn(
       if (!opened.ok)
         return page(codePage(email, go, nonce, "This code is wrong or too old."), nonce);
       const set = { "set-cookie": orgCookie(opened.token, opened.expires) };
-      const who = await host.whoIs(opened.token);
+      const who = await host.whoIs(opened.token, party.rpId);
       // Signed in by mail without a passkey: one is offered before going on.
       if (who !== null && who.passkeys === 0)
         return page(offerPasskeyPage(who.name, go, nonce), nonce, set);

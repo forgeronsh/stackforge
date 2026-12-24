@@ -2,9 +2,12 @@
  * The addresses of Forgeron Cloud: always one label under the domain, so that the domain's own
  * certificate (the apex and its first level) covers every one of them.
  *
- * - `console.<domain>`: the developer accounts and the CLI's calls.
  * - `<org>.<domain>`: an Organization's sign-in, where its session lives.
- * - `<app>-<org>.<domain>`: an app of an Organization, `crm-edicia.forgeron.sh`.
+ * - `<app>-<org>.<domain>`: an app of an Organization, `crm-edicia.forgeron.run`.
+ * - `console.<console domain>`: the developer accounts and the CLI's calls. Its domain can be
+ *   another one, so that no page of an Organization's app is on the same site as the console.
+ *
+ * An address under a former domain only leads to the same one under the current domain.
  *
  * The hyphen separates the app from the Organization, so neither name has one.
  */
@@ -15,17 +18,54 @@ export const CONSOLE = "console";
 /** A name an Organization or an app may take: a letter, then letters and digits. */
 export const NAME = /^[a-z][a-z0-9]{0,38}$/;
 
+/** The domains Forgeron Cloud answers under. */
+export interface Domains {
+  /** The Organizations and their apps. */
+  domain: string;
+  /** The console; absent, the Organizations' domain. */
+  consoleDomain?: string;
+  /** Where the Organizations were before. */
+  formerDomains?: readonly string[];
+}
+
+export const consoleDomainOf = (domains: Domains) => domains.consoleDomain ?? domains.domain;
+
+/** The address of the console, `https://console.forgeron.sh`. */
+export const consoleOrigin = (domains: Domains) => `https://${CONSOLE}.${consoleDomainOf(domains)}`;
+
 export type Address =
   | { kind: "console" }
+  /** The Organizations' domain itself, which has no page of its own beside the console's. */
+  | { kind: "apex" }
+  /** An Organization's address of before: `hostname` is the one that replaces it. */
+  | { kind: "moved"; org: string; hostname: string }
   | { kind: "org"; org: string }
   | { kind: "app"; app: string; org: string };
 
-/** Reads a host name under `domain`; `null` for any other address. */
-export function addressOf(hostname: string, domain: string): Address | null {
+/** Reads a host name under the platform's domains; `null` for any other address. */
+export function addressOf(hostname: string, domains: Domains): Address | null {
+  const { domain } = domains;
+  const consoleDomain = consoleDomainOf(domains);
+  if (hostname === `${CONSOLE}.${consoleDomain}`) return { kind: "console" };
+  if (hostname === domain && consoleDomain !== domain) return { kind: "apex" };
+  const here = under(hostname, domain);
+  if (here !== null) return here;
+  for (const former of domains.formerDomains ?? []) {
+    const there = former === domain ? null : under(hostname, former);
+    if (there === null) continue;
+    const label = hostname.slice(0, -former.length - 1);
+    return { kind: "moved", org: there.org, hostname: `${label}.${domain}` };
+  }
+  return null;
+}
+
+/** The Organization or the app a host name under `domain` is of. */
+function under(hostname: string, domain: string): Extract<Address, { kind: "org" | "app" }> | null {
   const suffix = `.${domain}`;
   if (!hostname.endsWith(suffix)) return null;
   const label = hostname.slice(0, -suffix.length);
-  if (label === CONSOLE) return { kind: "console" };
+  // Never an Organization's, under any domain: nothing there may pass for the console.
+  if (label === CONSOLE) return null;
   const dash = label.indexOf("-");
   if (dash === -1) return NAME.test(label) ? { kind: "org", org: label } : null;
   const app = label.slice(0, dash);
