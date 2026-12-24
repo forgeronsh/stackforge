@@ -114,6 +114,13 @@ export interface TableOptions<
    * trash each night. Raw SQL (`db`) still sees the rows in the trash: filter on `deletedAt`.
    */
   trash?: T;
+  /**
+   * Keeps what each write changes, before and after, with who made it and in which action:
+   * `true`, or `{ except: ["draft"], days: 730 }`. It is kept a year without `days`. The database
+   * writes it down itself, so raw SQL (`db`) and cascades are in it too. Read it with `history`,
+   * and put a row back with `revert`.
+   */
+  history?: true | { except?: (keyof z.output<S> & string)[]; days?: number };
 }
 
 export type TableDefinition<
@@ -127,6 +134,7 @@ export type TableDefinition<
   readonly unique: readonly (readonly string[])[];
   readonly relations: Readonly<Rel>;
   readonly trash: T;
+  readonly history: { readonly except: readonly string[]; readonly days: number } | undefined;
   /**
    * The schema of a filter on these fields, for the input of a query: a page, Claude or a saved
    * view then sends what `where` takes. `input: z.object({ filter: deals.filter(["stage"]) })`.
@@ -155,8 +163,13 @@ export function table<S extends RowSchema, Rel extends Relations = {}, T extends
 ): TableDefinition<S, Rel, T> {
   const { row, ...literal } = options;
   const { indexes = [], unique = [], relations = {} as Rel, trash } = options;
+  const kept = options.history === true ? {} : options.history;
+  const history =
+    kept === undefined ? undefined : { except: kept.except ?? [], days: kept.days ?? 365 };
   if (trash !== undefined && !(Number.isInteger(trash.days) && trash.days >= 1))
     throw new TypeError(`The trash of \`${name}\` keeps rows a whole number of days, 1 or more.`);
+  if (history !== undefined && !(Number.isInteger(history.days) && history.days >= 1))
+    throw new TypeError(`The history of \`${name}\` is kept a whole number of days, 1 or more.`);
   const schemas = {
     filter: (fields: readonly string[]) => filterSchema(name, row, fields) as never,
     pageOf: (loaded?: Record<string, z.ZodType>) =>
@@ -173,7 +186,7 @@ export function table<S extends RowSchema, Rel extends Relations = {}, T extends
       unique,
       relations,
       trash: trash as T,
-
+      history,
       ...schemas,
     }),
     {

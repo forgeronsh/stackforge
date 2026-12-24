@@ -75,6 +75,24 @@
                       "type": "string"
                     }
                   },
+                  "history": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "except": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
                   "scope": {
                     "type": "string",
                     "enum": [
