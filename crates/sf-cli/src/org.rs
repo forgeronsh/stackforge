@@ -9,7 +9,9 @@ use sf_diagnostics::Finding;
 use sf_identity::IdentityError;
 use sf_term::Term;
 
-use crate::cli::{OnOff, OrgCreateArgs, OrgDeveloperModeArgs, OrgDevelopersCommand};
+use crate::cli::{
+    OnOff, OrgCreateArgs, OrgDeveloperModeArgs, OrgDevelopersCommand, OrgIsolationArgs,
+};
 use crate::codes;
 use crate::deploy::{Cloud, answer};
 use crate::failure::Failure;
@@ -136,12 +138,12 @@ pub fn developers(term: &Term, command: &OrgDevelopersCommand) -> Result<Exit, F
             ))
         }
         OrgDevelopersCommand::Add(args) => {
-            let org = cloud.organization(args.org.org.as_deref())?;
+            let org = cloud.organization(args.developer.org.org.as_deref())?;
             term.header("org developers add", &org, json!({ "organization": org }));
-            let step = term.step("Vouch", &format!("for @{}", bare(&args.handle)));
+            let step = term.step("Vouch", &format!("for @{}", bare(&args.developer.handle)));
             let made = cloud.post_ok(
                 &format!("/v1/orgs/{org}/developers"),
-                &json!({ "handle": bare(&args.handle) }),
+                &json!({ "handle": bare(&args.developer.handle), "publishes": args.publish }),
             );
             let made = match made {
                 Ok(value) => value,
@@ -150,7 +152,14 @@ pub fn developers(term: &Term, command: &OrgDevelopersCommand) -> Result<Exit, F
                     return Err(error);
                 }
             };
-            term.ok(step, "what they seal for the Organization installs in it");
+            term.ok(
+                step,
+                if args.publish {
+                    "what they seal for the Organization installs in it, and they publish in its name"
+                } else {
+                    "what they seal for the Organization installs in it"
+                },
+            );
             Ok(term.end(
                 Exit::Done,
                 json!({ "organization": org, "developer": made }),
@@ -203,5 +212,41 @@ pub fn developer_mode(term: &Term, args: &OrgDeveloperModeArgs) -> Result<Exit, 
     Ok(term.end(
         Exit::Done,
         json!({ "organization": org, "developerMode": mode }),
+    ))
+}
+
+/// `stackforge org isolation [on|off] [--allow <permission>]...`.
+pub fn isolation(term: &Term, args: &OrgIsolationArgs) -> Result<Exit, Failure> {
+    let cloud = Cloud::new()?;
+    let org = cloud.organization(args.org.org.as_deref())?;
+    let path = format!("/v1/orgs/{org}/isolation");
+    let mode = match args.set {
+        Some(set) => cloud.post_ok(
+            &path,
+            &json!({ "on": set == OnOff::On, "allow": args.allow }),
+        )?,
+        None => cloud.get(&path)?,
+    };
+    term.header("org isolation", &org, json!({ "organization": org }));
+    if mode.get("on").and_then(Value::as_bool) == Some(true) {
+        term.line("  On: only versions Forgeron built install here.");
+        let allow: Vec<&str> = mode
+            .get("allow")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        term.line(&if allow.is_empty() {
+            "  No exceptional permission is open.".to_owned()
+        } else {
+            format!("  Exceptional permissions still open: {}", allow.join(", "))
+        });
+    } else {
+        term.line("  Off.");
+    }
+    Ok(term.end(
+        Exit::Done,
+        json!({ "organization": org, "isolation": mode }),
     ))
 }

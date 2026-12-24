@@ -7,6 +7,7 @@
  * Builds are not here: the builder runs in a container, with its Seal Worker and the public log of
  * seals, deployed apart.
  */
+import type { TrustEnvelope } from "@stackforge/contracts/trust";
 import { euStub } from "./jurisdiction.ts";
 import { AccountsObject, type AccountBindings } from "./accounts.ts";
 import { r2BackupStore, type BackupStore } from "./backup.ts";
@@ -27,6 +28,7 @@ import {
   type HostBindings,
 } from "./hosts.ts";
 import type { PlatformMail } from "./http.ts";
+import type { InstallPlace } from "./grants.ts";
 import { OrgHostObject as BaseOrgHost, type RevokedVersion } from "./org.ts";
 
 export { AccountsObject } from "./accounts.ts";
@@ -185,6 +187,11 @@ export class OrgHostObject extends BaseOrgHost {
   protected override async latestRevocations(): Promise<unknown> {
     const env = this.env as PlatformBindings;
     return env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control")).revocations();
+  }
+
+  protected override async grantsFor(place: InstallPlace): Promise<TrustEnvelope[]> {
+    const env = this.env as PlatformBindings;
+    return env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control")).grantsFor(place);
   }
 
   protected override codeStore(): BackupStore | null {

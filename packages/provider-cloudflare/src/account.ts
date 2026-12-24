@@ -264,7 +264,8 @@ export async function accountService(
         } catch {
           parsed = undefined;
         }
-        return sealBundleCall(request, () => parsed, who, control, "service-key");
+        const others = await accounts.publishesFor(who.account);
+        return sealBundleCall(request, () => parsed, { ...who, others }, control, "service-key");
       }
       return json(403, "SF6035", "A service key only uploads a bundle and has it sealed.");
     }
@@ -276,6 +277,7 @@ export async function accountService(
         path.startsWith("/v1/submissions/") ||
         path === "/v1/marketplace" ||
         path === "/v1/partner" ||
+        path === "/v1/clearances" ||
         SEAL_PATHS.includes(path) ||
         path === "/v1/service-keys" ||
         path.startsWith("/v1/service-keys/") ||

@@ -10,11 +10,13 @@
 import { euStub } from "./jurisdiction.ts";
 import { appCookie, cookieIn } from "./http.ts";
 import { DurableObject } from "cloudflare:workers";
+import type { InstallPlace } from "./grants.ts";
 import type { AuditEvent } from "@stackforge/contracts/host-api";
 import {
   revokedSet,
   type Revocation,
   type Revocations,
+  type TrustEnvelope,
   type TrustRoot,
 } from "@stackforge/contracts/trust";
 import {
@@ -2405,9 +2407,34 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       await keepCode(store, map);
       await keepAssets(store, map);
     }
+    const granted = await this.#granted(app);
+    const given = { ...update, clearances: [...(update.clearances ?? []), ...granted] };
     return this.#installing(app, (installer, now) =>
-      installer.receive(map, update, this.#policy(), now),
+      installer.receive(map, given, this.#policy(), now),
     );
+  }
+
+  /** What Forgeron granted in advance; when it cannot be read, the install goes on without. */
+  async #granted(app: string): Promise<TrustEnvelope[]> {
+    if (!this.configured()) return [];
+    try {
+      return await this.grantsFor({
+        app,
+        organization: this.#handle(),
+        instance: this.instance(),
+      });
+    } catch (error) {
+      console.error(JSON.stringify({ grants: "not read", app, error: String(error) }));
+      return [];
+    }
+  }
+
+  /**
+   * The Clearances and the Partner approval Forgeron signed that may matter to an install here:
+   * the server checks each. The platform worker overrides it; here there is none.
+   */
+  protected async grantsFor(_place: InstallPlace): Promise<TrustEnvelope[]> {
+    return [];
   }
 
   /**

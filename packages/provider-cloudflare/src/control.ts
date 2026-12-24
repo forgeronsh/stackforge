@@ -45,7 +45,18 @@ import {
   type SourceFile,
   type Submission,
   type Visibility,
+  isOrganizationPublisher,
+  answersFor,
+  organizationPublisher,
 } from "./developer.ts";
+import {
+  GrantStore,
+  type AdvanceClearance,
+  type GrantRefusal,
+  type InstallPlace,
+  type KeptClearance,
+  type NewClearance,
+} from "./grants.ts";
 import { gzipTar } from "./tar.ts";
 
 /** The codes a refused seal of a bundle built elsewhere answers with. */
@@ -390,6 +401,8 @@ export class ControlObject extends DurableObject<ControlBindings> {
   override async alarm(): Promise<void> {
     await this.#refreshRevocations();
     await this.#spreadRevocations();
+    // The approvals of Partners about to end are signed again.
+    for (const { app } of this.#developers().listings()) await this.#approveListed(app);
   }
 
   /**
@@ -650,10 +663,57 @@ export class ControlObject extends DurableObject<ControlBindings> {
     const publisher = publisherName(name);
     if (publisher === null)
       return { ok: false, message: "Give the name the Marketplace shows, 80 characters at most." };
+    // One handle, one publisher: its page and its badge name nobody else.
+    const named = this.#developers().publisherNamed(handle);
+    if (named !== null && answersFor(named) !== answersFor(account))
+      return { ok: false, message: `Another publisher goes by ${handle} already.` };
     return {
       ok: true,
       developer: this.#developers().join(account, handle, publisher, new Date().toISOString()),
     };
+  }
+
+  /** An Organization joins the Developer Program, as its owner asks: it publishes in its own name. */
+  joinAsOrganization(
+    handle: string,
+    owner: string,
+    name: string,
+  ): { ok: true; developer: Developer } | { ok: false; message: string } {
+    const found = this.owned(handle);
+    if (found === null || found.owner !== owner)
+      return { ok: false, message: `Only the owner of ${handle} does this.` };
+    const publisher = organizationPublisher(found);
+    const joined = this.joinDeveloperProgram(publisher, handle, name);
+    if (joined.ok) this.#developers().adopt(publisher, handle, owner);
+    return joined;
+  }
+
+  /** The place of an Organization in the Developer Program, `null` before it joins. */
+  organizationDeveloper(
+    handle: string,
+  ): { developer: Developer; partner: PartnerRequest | null } | null {
+    const found = this.owned(handle);
+    if (found === null) return null;
+    const publisher = organizationPublisher(found);
+    const developer = this.#developers().developer(publisher);
+    return developer === null
+      ? null
+      : { developer, partner: this.#developers().partner(publisher) };
+  }
+
+  /**
+   * Whom an account publishes for: itself, the Organizations it owns, and those of `others` that
+   * let it publish (their owner said so, and still owns them) once they joined the program.
+   */
+  #publishers(account: string, others: readonly Owned[] = []): string[] {
+    const store = this.#developers();
+    const lent = others.filter((o) => this.owned(o.handle)?.owner === o.owner);
+    const mine = this.organizations(account).map(({ handle, owner }) => ({ handle, owner }));
+    const organizations = new Set([...mine, ...lent].map(organizationPublisher));
+    return [
+      account,
+      ...[...organizations].filter((publisher) => store.developer(publisher) !== null),
+    ];
   }
 
   /**
@@ -670,9 +730,18 @@ export class ControlObject extends DurableObject<ControlBindings> {
     /** The developer's seal over the call that listed the files, and the call's body. */
     seal: DeveloperSeal;
     body: Uint8Array<ArrayBuffer>;
+    /** The Organizations that let the account publish in their name. */
+    others?: Owned[];
   }): Promise<{ ok: true; submission: Submission } | { ok: false; code: string; message: string }> {
     const store = this.#developers();
-    const developer = store.developer(input.account);
+    const owner = this.owned(input.app.split(".")[0] ?? "");
+    const organization = owner === null ? null : organizationPublisher(owner);
+    // An Organization in the program publishes its own apps; else its owner does, as before.
+    const account =
+      organization !== null && this.#publishers(input.account, input.others).includes(organization)
+        ? organization
+        : input.account;
+    const developer = store.developer(account);
     if (developer === null)
       return {
         ok: false,
@@ -681,7 +750,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
           "Join the Developer Program first: `stackforge developer join --name <publisher>`.",
       };
     const orgs = this.organizations(input.account).map((o) => o.handle);
-    if (!maySubmit(input.app, input.handle, orgs))
+    if (!maySubmit(input.app, input.handle, account === organization ? [developer.handle] : orgs))
       return {
         ok: false,
         code: "SF6022",
@@ -689,7 +758,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
       };
     // An identifier belongs to the account that published it first, whoever has the handle now.
     const profile = store.profileApp(input.app);
-    if (profile !== null && profile.account !== input.account)
+    if (profile !== null && profile.account !== account)
       return {
         ok: false,
         code: "SF6022",
@@ -714,7 +783,8 @@ export class ControlObject extends DurableObject<ControlBindings> {
     const now = new Date().toISOString();
     const submission: Submission = {
       id: `sub_${ulid(Date.now(), crypto.getRandomValues(new Uint8Array(10)))}`,
-      account: input.account,
+      account,
+      sender: input.account,
       target: "profile",
       seal: input.seal,
       publisher: developer.handle,
@@ -742,13 +812,14 @@ export class ControlObject extends DurableObject<ControlBindings> {
   async startSubmission(
     account: string,
     id: string,
+    others?: Owned[],
   ): Promise<
     | { ok: true; submission: Submission }
     | { ok: false; code: string; message: string; missing?: string[] }
   > {
     const store = this.#developers();
     const found = store.get(id);
-    if (found === null || found.account !== account)
+    if (found === null || !this.#publishers(account, others).includes(found.account))
       return { ok: false, code: "SF7001", message: "There is no such submission." };
     if (found.state !== "uploading") return { ok: true, submission: found };
     const blobs = this.sourceBlobs();
@@ -775,7 +846,10 @@ export class ControlObject extends DurableObject<ControlBindings> {
     const request = {
       app: found.app,
       owner: {
-        kind: orgs.includes(owner) ? ("organization" as const) : ("person" as const),
+        kind:
+          isOrganizationPublisher(found.account) || orgs.includes(owner)
+            ? ("organization" as const)
+            : ("person" as const),
         handle: owner,
       },
       requestedBy: `@${found.publisher}`,
@@ -911,9 +985,10 @@ export class ControlObject extends DurableObject<ControlBindings> {
     account: string,
     id: string,
     entry: SignatureEntry,
+    others?: Owned[],
   ): Promise<{ ok: true; submission: Submission } | { ok: false; code: string; message: string }> {
     const store = this.#developers();
-    const submission = await this.submission(account, id);
+    const submission = await this.submission(account, id, others);
     if (submission === null)
       return { ok: false, code: "SF7001", message: "There is no such submission." };
     const { sealing, version, build } = submission;
@@ -955,15 +1030,22 @@ export class ControlObject extends DurableObject<ControlBindings> {
   }
 
   /** One submission of `account` (any, for a reviewer: `account` null), moved on. */
-  async submission(account: string | null, id: string): Promise<Submission | null> {
+  async submission(
+    account: string | null,
+    id: string,
+    others?: Owned[],
+  ): Promise<Submission | null> {
     const found = this.#developers().get(id);
-    if (found === null || (account !== null && found.account !== account)) return null;
+    if (found === null) return null;
+    if (account !== null && !this.#publishers(account, others).includes(found.account)) return null;
     return this.#advance(found);
   }
 
   /** The account's submissions, newest first, each moved on. */
-  async submissionsOf(account: string): Promise<Submission[]> {
-    const list = this.#developers().ofAccount(account);
+  async submissionsOf(account: string, others?: Owned[]): Promise<Submission[]> {
+    const list = this.#publishers(account, others)
+      .flatMap((publisher) => this.#developers().ofAccount(publisher))
+      .sort((a, b) => (a.created < b.created ? 1 : -1));
     return Promise.all(list.map((s) => this.#advance(s)));
   }
 
@@ -984,12 +1066,12 @@ export class ControlObject extends DurableObject<ControlBindings> {
    * A reviewer's decision on a submission in review: T-200 publishes it in the Marketplace,
    * T-4xx asks for a new version, T-5xx refuses it. Any decision but T-200 needs its reason.
    */
-  decideSubmission(
+  async decideSubmission(
     id: string,
     code: string,
     reason: string,
     by: string,
-  ): { ok: true; submission: Submission } | { ok: false; message: string } {
+  ): Promise<{ ok: true; submission: Submission } | { ok: false; message: string }> {
     const store = this.#developers();
     const found = store.get(id);
     if (found === null) return { ok: false, message: "There is no such submission." };
@@ -1023,6 +1105,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
       { state: decision.outcome, decision: { code, label: decision.label, reason: why, by, at } },
       at,
     );
+    if (decision.outcome === "published") await this.#approveListed(found.app);
     return { ok: true, submission: submission ?? found };
   }
 
@@ -1030,10 +1113,11 @@ export class ControlObject extends DurableObject<ControlBindings> {
   withdrawSubmission(
     account: string,
     id: string,
+    others?: Owned[],
   ): { ok: true; submission: Submission } | { ok: false; message: string } {
     const store = this.#developers();
     const found = store.get(id);
-    if (found === null || found.account !== account)
+    if (found === null || !this.#publishers(account, others).includes(found.account))
       return { ok: false, message: "There is no such submission." };
     if (!["uploading", "building", "waiting-seal", "in-review"].includes(found.state))
       return { ok: false, message: `This submission is ${found.state}: it cannot be withdrawn.` };
@@ -1059,16 +1143,18 @@ export class ControlObject extends DurableObject<ControlBindings> {
    * The developer asks for a place in the Marketplace for the latest release of `app`: listed
    * at once when it asks for nothing the listed version did not, else waiting for a reviewer.
    */
-  requestMarketplace(
+  async requestMarketplace(
     account: string,
     app: string,
     note: string,
-  ):
+    others?: Owned[],
+  ): Promise<
     | { ok: true; submission: Submission; listed: boolean }
-    | { ok: false; code: string; message: string } {
+    | { ok: false; code: string; message: string }
+  > {
     const store = this.#developers();
     const entry = store.profileApp(app);
-    if (entry === null || entry.account !== account)
+    if (entry === null || !this.#publishers(account, others).includes(entry.account))
       return { ok: false, code: "SF6026", message: `${app} is not an app of your profile.` };
     if (entry.visibility === "private" || entry.visibility === "shared")
       return {
@@ -1096,7 +1182,8 @@ export class ControlObject extends DurableObject<ControlBindings> {
     const at = new Date().toISOString();
     const submission: Submission = {
       id: `sub_${ulid(Date.now(), crypto.getRandomValues(new Uint8Array(10)))}`,
-      account,
+      account: entry.account,
+      sender: account,
       target: "marketplace",
       seal: release.seal,
       publisher: release.publisher,
@@ -1136,6 +1223,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
       },
       at,
     );
+    await this.#approveListed(app);
     return { ok: true, submission: decided ?? submission, listed: true };
   }
 
@@ -1157,10 +1245,11 @@ export class ControlObject extends DurableObject<ControlBindings> {
     account: string,
     app: string,
     visibility: Visibility,
+    others?: Owned[],
   ): { ok: true; app: ProfileApp } | { ok: false; code: string; message: string } {
     const store = this.#developers();
     const entry = store.profileApp(app);
-    if (entry === null || entry.account !== account)
+    if (entry === null || !this.#publishers(account, others).includes(entry.account))
       return { ok: false, code: "SF6026", message: `${app} is not an app of your profile.` };
     if (!VISIBILITIES.includes(visibility) || visibility === "marketplace")
       return {
@@ -1195,10 +1284,11 @@ export class ControlObject extends DurableObject<ControlBindings> {
   rotateShare(
     account: string,
     app: string,
+    others?: Owned[],
   ): { ok: true; app: ProfileApp } | { ok: false; code: string; message: string } {
     const store = this.#developers();
     const entry = store.profileApp(app);
-    if (entry === null || entry.account !== account)
+    if (entry === null || !this.#publishers(account, others).includes(entry.account))
       return { ok: false, code: "SF6026", message: `${app} is not an app of your profile.` };
     if (entry.share === null)
       return { ok: false, code: "SF6028", message: `${app} is private: it has no link.` };
@@ -1210,20 +1300,29 @@ export class ControlObject extends DurableObject<ControlBindings> {
   }
 
   /** The apps on an account's profile, each with its releases. */
-  profileOf(account: string): {
+  profileOf(
+    account: string,
+    others?: Owned[],
+  ): {
     developer: Developer | null;
     apps: (ProfileApp & { releases: Release[] })[];
   } {
     const store = this.#developers();
     return {
       developer: store.developer(account),
-      apps: store.profileApps(account).map((a) => ({ ...a, releases: store.releases(a.app) })),
+      apps: this.#publishers(account, others)
+        .flatMap((publisher) => store.profileApps(publisher))
+        .map((a) => ({ ...a, releases: store.releases(a.app) })),
     };
   }
 
   /** One app of a profile as its developer sees it, or `null`. */
-  profileApp(account: string, app: string): (ProfileApp & { releases: Release[] }) | null {
-    return this.profileOf(account).apps.find((a) => a.app === app) ?? null;
+  profileApp(
+    account: string,
+    app: string,
+    others?: Owned[],
+  ): (ProfileApp & { releases: Release[] }) | null {
+    return this.profileOf(account, others).apps.find((a) => a.app === app) ?? null;
   }
 
   /** What anyone may see of a developer: their public and Marketplace apps. */
@@ -1233,11 +1332,9 @@ export class ControlObject extends DurableObject<ControlBindings> {
     apps: { app: string; version: string; visibility: Visibility; about: About }[];
   } | null {
     const store = this.#developers();
-    const row = this.ctx.storage.sql
-      .exec("SELECT account FROM developer WHERE handle = ?", handle)
-      .toArray()[0];
-    if (row === undefined) return null;
-    const developer = store.developer(String(row.account));
+    const publisher = store.publisherNamed(handle);
+    if (publisher === null) return null;
+    const developer = store.developer(publisher);
     if (developer === null) return null;
     const apps = store
       .profileApps(developer.account)
@@ -1325,12 +1422,12 @@ export class ControlObject extends DurableObject<ControlBindings> {
   }
 
   /** A reviewer's answer to a request: a Partner badge, or the reason it is not given. */
-  decidePartner(
+  async decidePartner(
     account: string,
     partner: boolean,
     reason: string,
     by: string,
-  ): { ok: true } | { ok: false; message: string } {
+  ): Promise<{ ok: true; approved: string[] } | { ok: false; message: string }> {
     const store = this.#developers();
     if (store.partner(account)?.state !== "asking")
       return { ok: false, message: "This developer has no request waiting." };
@@ -1343,7 +1440,137 @@ export class ControlObject extends DurableObject<ControlBindings> {
       by,
       new Date().toISOString(),
     );
-    return { ok: true };
+    const approved: string[] = [];
+    if (partner)
+      for (const { app } of store.profileApps(account))
+        if (await this.#approveListed(app)) approved.push(app);
+    return { ok: true, approved };
+  }
+
+  /** Forgeron takes the badge back: the approvals of its apps end, and go on the revocation list. */
+  async endPartner(
+    account: string,
+    reason: string,
+    by: string,
+  ): Promise<{ ok: true; ended: string[]; revoked: boolean } | { ok: false; message: string }> {
+    if (reason.trim() === "") return { ok: false, message: "Say why: the developer reads it." };
+    const now = new Date().toISOString();
+    if (!this.#developers().endPartner(account, reason.trim().slice(0, 2000), by, now))
+      return { ok: false, message: "This developer is not a Partner." };
+    return { ok: true, ...(await this.#endApprovals(account, "policy")) };
+  }
+
+  async #endApprovals(
+    publisher: string,
+    reason: NewRevocation["reason"],
+  ): Promise<{ ended: string[]; revoked: boolean }> {
+    const ended = this.#grants().endApprovals(publisher, new Date().toISOString());
+    let revoked = true;
+    for (const subject of ended)
+      revoked =
+        (await this.#revokeQuietly({ kind: "partner-approval", subject, reason })) && revoked;
+    return { ended, revoked };
+  }
+
+  /** Revokes `entry`; `false`, and why in the logs, when the Seal Worker cannot. */
+  async #revokeQuietly(entry: NewRevocation): Promise<boolean> {
+    try {
+      const done = await this.revoke(entry);
+      if (!done.ok) console.error(JSON.stringify({ revoke: entry.subject, reason: done.reason }));
+      return done.ok;
+    } catch (error) {
+      console.error(JSON.stringify({ revoke: entry.subject, error: String(error) }));
+      return false;
+    }
+  }
+
+  // --- what Forgeron grants in advance (C9) ---
+
+  #grantStore: GrantStore | undefined;
+
+  #grants(): GrantStore {
+    this.#grantStore ??= new GrantStore(this.ctx.storage.sql);
+    return this.#grantStore;
+  }
+
+  /**
+   * The badge of an app of a Partner, once a reviewer read it: an approval for the permissions of
+   * its version in the Marketplace, for a year. The one held is kept while it still covers them
+   * and has a month left. Whether the app has one now; without a review key, it has none yet.
+   */
+  async #approveListed(app: string): Promise<boolean> {
+    const store = this.#developers();
+    const listing = store.listing(app);
+    const entry = store.profileApp(app);
+    if (listing === null || entry === null) return false;
+    if (store.partner(entry.account)?.state !== "partner") return false;
+    const permissionCeiling = listing.about.permissions.map((p) => p.permission);
+    const inAMonth = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    const held = this.#grants().approvalOf(app, inAMonth)?.document;
+    if (held && permissionCeiling.every((p) => held.permissionCeiling.includes(p))) return true;
+    // The account that answers for it: an Organization's is its owner's.
+    const account = answersFor(entry.account);
+    try {
+      const signed = await this.env.SF_SEAL?.approvePartner({
+        app,
+        publisher: { account, handle: listing.publisher },
+        permissionCeiling,
+        submission: listing.submission,
+      });
+      if (signed?.ok) {
+        this.#grants().keepApproval(signed, entry.account);
+        return true;
+      }
+      console.error(JSON.stringify({ partner: app, reason: signed?.reason ?? "no Seal Worker" }));
+    } catch (error) {
+      // A Seal Worker from before grants has no such method.
+      console.error(JSON.stringify({ partner: app, error: String(error) }));
+    }
+    return false;
+  }
+
+  /** Grants exceptional permissions in advance: the Seal Worker signs, every install gets it. */
+  async grantClearance(
+    input: NewClearance,
+    note: string,
+    by: string,
+  ): Promise<{ ok: true; clearance: AdvanceClearance } | { ok: false; reason: GrantRefusal }> {
+    const seal = this.env.SF_SEAL;
+    if (seal === undefined) return { ok: false, reason: "not_configured" };
+    const signed = await seal.clear(input);
+    if (!signed.ok) return signed;
+    this.#grants().keepClearance(signed, note.slice(0, 2000), by);
+    return { ok: true, clearance: signed.document };
+  }
+
+  /** Every Clearance granted, newest first. */
+  clearances(): KeptClearance[] {
+    return this.#grants().clearances();
+  }
+
+  /** The Clearances `account` may use: those that name it, its Organizations or their apps. */
+  clearancesOf(account: string, handle: string): KeptClearance[] {
+    const organizations = this.organizations(account).map((o) => o.handle);
+    return this.#grants().ofPublisher(
+      { account, organizations, handles: [handle, ...organizations] },
+      new Date().toISOString(),
+    );
+  }
+
+  /**
+   * Takes a Clearance back: no install gets it any more, and it goes on the revocation list for
+   * the servers that hold a copy (`revoked`). Versions already installed keep running.
+   */
+  async withdrawClearance(id: string): Promise<{ ok: boolean; revoked: boolean }> {
+    if (!this.#grants().withdrawClearance(id, new Date().toISOString()))
+      return { ok: false, revoked: false };
+    const entry = { kind: "clearance", subject: id, reason: "right-withdrawn" } as const;
+    return { ok: true, revoked: await this.#revokeQuietly(entry) };
+  }
+
+  /** What Forgeron granted that may matter to an install, for the Organization to check. */
+  grantsFor(place: InstallPlace): TrustEnvelope[] {
+    return this.#grants().forInstall(place, new Date().toISOString());
   }
 
   /**
@@ -1363,19 +1590,29 @@ export class ControlObject extends DurableObject<ControlBindings> {
     bundle: string;
     via: "workstation" | "ci" | "service-key";
     analysis: { analyzer: string; errors: number; warnings: number; bundle: string };
+    /** The Organizations that let the account publish in their name. */
+    others?: Owned[];
   }): Promise<
     | { ok: true; digest: string; version: string; signature: unknown; logIndex: number | null }
     | { ok: false; code: string; message: string }
   > {
     const store = this.#developers();
-    if (store.developer(input.account) === null)
+    const joined = this.#publishers(input.account, input.others).filter(
+      (publisher) => store.developer(publisher) !== null,
+    );
+    if (joined.length === 0)
       return {
         ok: false,
         code: "SF6021",
         message:
           "Join the Developer Program first: `stackforge developer join --name <publisher>`.",
       };
-    const orgs = this.organizations(input.account).map((o) => o.handle);
+    const orgs = [
+      ...this.organizations(input.account).map((o) => o.handle),
+      ...joined.flatMap((publisher) =>
+        isOrganizationPublisher(publisher) ? [store.developer(publisher)?.handle ?? ""] : [],
+      ),
+    ];
     if (!maySubmit(input.app, input.handle, orgs))
       return {
         ok: false,
@@ -1402,6 +1639,11 @@ export class ControlObject extends DurableObject<ControlBindings> {
       owner: { kind: orgs.includes(owner) ? "organization" : "person", handle: owner },
       signer: { identity: `@${input.handle}`, via: input.via },
       analysis: input.analysis,
+      cleared: this.#grants().openTo(
+        input.app,
+        { account: input.account, organizations: orgs },
+        new Date().toISOString(),
+      ),
     });
     if (!done.ok)
       return {
@@ -1531,7 +1773,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
     if (entry === null) return { ok: false, message: `${app} is not on a developer's profile.` };
     const org = this.#find(handle);
     if (org === null) return { ok: false, message: `${handle} is not an Organization.` };
-    const mine = org.owner === entry.account;
+    const mine = org.owner === answersFor(entry.account);
     const allowed =
       mine ||
       entry.visibility === "public" ||
@@ -1890,6 +2132,9 @@ export class ControlObject extends DurableObject<ControlBindings> {
     this.ctx.storage.sql.exec("UPDATE organization SET deleting = 1 WHERE handle = ?", handle);
     await this.#org(handle).destroy();
     this.#forget(handle);
+    const publisher = organizationPublisher({ handle, owner });
+    this.#developers().retire(publisher, new Date().toISOString());
+    await this.#endApprovals(publisher, "account-closed");
     return { ok: true };
   }
 }
