@@ -48,15 +48,15 @@ export const redirect = (location: string, headers: HeadersInit = {}, status = 3
 export function ownCookies(response: Response): Response {
   const set = response.headers.getSetCookie();
   if (set.length === 0) return response;
-  const headers = new Headers(response.headers);
-  headers.delete("set-cookie");
+  const own = new Response(response.body, response);
+  own.headers.delete("set-cookie");
   for (const line of set) {
     if (line.trimStart().toLowerCase().startsWith("__host-sf_")) continue;
     const [pair = "", ...attributes] = line.split(";");
     const kept = attributes.filter((a) => !/^\s*domain\s*(?:=|$)/i.test(a));
-    headers.append("set-cookie", [pair, ...kept].join(";"));
+    own.headers.append("set-cookie", [pair, ...kept].join(";"));
   }
-  return new Response(response.body, { status: response.status, headers });
+  return own;
 }
 
 /** A POST of the platform comes from a page of the same address, never from another site. */
