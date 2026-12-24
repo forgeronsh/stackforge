@@ -26,8 +26,22 @@ export const invalid = (message: string) => new StackforgeError("INVALID_INPUT",
 /** Of the columns a row schema does not name, those that hold a moment. */
 const DATES = new Set(["createdAt", "updatedAt", "deletedAt"]);
 
+/** The definitions of the custom fields, read already; refuses an id that the table has not. */
+interface Customs {
+  field(table: string, id: string): { readonly id: string; readonly type: string };
+}
+
+/** What a filter or a sort says of a field: a column, or a custom field. */
+export interface Fields {
+  sql(name: string): string;
+  value(name: string, value: unknown): SqlValue;
+  nullable(name: string): boolean;
+  list(name: string): boolean;
+  json(name: string): boolean;
+}
+
 /** The columns of a table, and how a value of each is stored. */
-export class Columns {
+export class Columns implements Fields {
   readonly shape: Record<string, z.ZodType>;
   readonly #known: Set<string>;
 
@@ -37,6 +51,7 @@ export class Columns {
     readonly tables: Tables,
     readonly alias: string = table.name,
     readonly depth: number = 0,
+    readonly customs?: Customs,
   ) {
     this.shape = shapeOf(table.row) ?? {};
     this.#known = new Set([...Object.keys(this.shape), ...addedColumns(table)]);
@@ -77,6 +92,29 @@ export class Columns {
     return sqlParam(encode(value, this.shape[name]));
   }
 
+  /** The custom fields of the table, by id: their definitions are read already. */
+  custom(): Fields {
+    const { customs, table } = this;
+    if (customs === undefined) throw new TypeError("The custom fields were not read.");
+    const typeOfField = (id: string) => customs.field(table.name, id).type;
+    return {
+      // Written as in the index of a `fast` field, or SQLite would not use it.
+      sql: (id) => `${this.sql("custom")} ->> '$.${customs.field(table.name, id).id}'`,
+      value(id, value) {
+        const type = typeOfField(id);
+        if (type === "date" && value instanceof Date) return value.toISOString().slice(0, 10);
+        const wanted = type === "number" || type === "boolean" ? type : "string";
+        const given = Array.isArray(value) ? "list" : typeof value;
+        if (value !== null && given !== (type === "choices" && given === "list" ? "list" : wanted))
+          throw invalid(`The custom field \`${id}\` is compared with a ${wanted}.`);
+        return sqlParam(encode(value));
+      },
+      nullable: () => true,
+      list: (id) => typeOfField(id) === "choices",
+      json: (id) => typeOfField(id) === "choices",
+    };
+  }
+
   /** Whether the field holds a list. */
   list(name: string): boolean {
     return this.#type(name) === "array";
@@ -104,7 +142,7 @@ export function joined(
 ): { from: string; on: string; target: Columns } {
   const depth = columns.depth + 1;
   const table = tableNamed(columns.tables, relation.to);
-  const target = new Columns(table, columns.tables, `_${depth}`, depth);
+  const target = new Columns(table, columns.tables, `_${depth}`, depth, columns.customs);
   const from = `${quote(table.name)} AS ${quote(target.alias)}`;
   const all = (...conditions: string[]) => [...conditions, ...target.live()].join(" AND ");
   switch (relation.kind) {

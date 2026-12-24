@@ -9,6 +9,7 @@ mod check;
 mod clock;
 mod database;
 mod disk;
+mod fields;
 mod file_access;
 mod files;
 mod history;

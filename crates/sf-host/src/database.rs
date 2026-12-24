@@ -17,6 +17,7 @@ use sf_core::host::{ErrorKind, HostError, OpResult, limits};
 use sha2::{Digest, Sha256};
 
 use crate::clock::{Clock, Started};
+use crate::fields::{self, FIELD_TABLES};
 use crate::history::{self, HISTORY_TABLES, HistoryRules};
 use crate::quotas;
 use crate::search::{self, Search, Words};
@@ -32,7 +33,8 @@ const HOST_TABLES: [&str; 4] = ["_sf_run", "_sf_step", "_sf_wait", "_sf_signal"]
 const SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
 /// What every database holds besides the app's own tables, made before its migrations: the last
-/// number of each sequence (`sequences.next`), before the history. The same as host-core's.
+/// number of each sequence (`sequences.next`), before the custom
+/// fields and the history. The same as host-core's.
 const SHARED_TABLES: &str =
     "CREATE TABLE IF NOT EXISTS _sf_sequence (name TEXT NOT NULL, per TEXT NOT NULL,
   n INTEGER NOT NULL, PRIMARY KEY (name, per)) WITHOUT ROWID";
@@ -112,7 +114,7 @@ impl Database {
         conn.execute_batch(&format!(
             "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;
              CREATE TABLE IF NOT EXISTS {MIGRATIONS_TABLE} (name TEXT PRIMARY KEY, digest TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')));
-             {SHARED_TABLES}; {HISTORY_TABLES}"
+             {SHARED_TABLES}; {FIELD_TABLES}; {HISTORY_TABLES}"
         ))
         .and_then(|()| history::forget(&conn))
         .map_err(open_error)?;
@@ -158,7 +160,9 @@ impl Database {
             })?;
             applied.push(migration.name.clone());
         }
-        history::keep(&conn, history).map_err(open_error)?;
+        history::keep(&conn, history)
+            .and_then(|()| fields::keep(&conn))
+            .map_err(open_error)?;
         if read_only {
             conn.execute_batch("PRAGMA query_only = ON")
                 .map_err(open_error)?;
@@ -445,6 +449,12 @@ impl Database {
             if let Some(statement) = statements.get(index) {
                 results.push(self.run(statement, index, clock, started)?);
             }
+        }
+        if fields::touched_by(statements) {
+            self.internal.store(true, Ordering::SeqCst);
+            let kept = fields::keep(&self.conn);
+            self.internal.store(false, Ordering::SeqCst);
+            kept.map_err(|e| sql_failure(&e, statements.len()))?;
         }
         Ok(results)
     }
@@ -1065,6 +1075,37 @@ mod tests {
         .0;
         query(&mut db, "UPDATE t SET title = title || ' à tous'").unwrap();
         assert_eq!(find(&mut db, "title"), one);
+    }
+
+    #[test]
+    fn a_custom_field_to_filter_fast_has_its_index() {
+        let migrations = vec![Migration {
+            name: "0001".into(),
+            sql: "CREATE TABLE co (id TEXT PRIMARY KEY, custom TEXT NOT NULL DEFAULT '{}', createdAt TEXT)"
+                .into(),
+        }];
+        let mut db = Database::open(None, "main", &migrations, &HistoryRules::new(), false)
+            .unwrap()
+            .0;
+        let define = |id: &str| {
+            format!(
+                "INSERT INTO _sf_field (id, \"table\", label, type, fast, position, createdAt) \
+                 VALUES ('{id}', 'co', 'Staff', 'number', 1, 1, '')"
+            )
+        };
+        let clock = Clock::Fixed("2026-12-24T09:00:00Z".into());
+        let write = |db: &mut Database, sql: &str| {
+            let args = json!({ "statements": [{ "sql": sql }] });
+            db.batch(&args, &clock, clock.started(), None).unwrap();
+        };
+        write(&mut db, &define("cf_abcd0123"));
+        write(&mut db, &define("cf_''); --"));
+        let plan =
+            "EXPLAIN QUERY PLAN SELECT * FROM co WHERE \"co\".\"custom\" ->> '$.cf_abcd0123' = 3";
+        let used = |db: &mut Database| query(db, plan).unwrap()["rows"].to_string();
+        assert!(used(&mut db).contains("USING INDEX _sf_field_cf_abcd0123"));
+        write(&mut db, "UPDATE _sf_field SET removedAt = '2026-12-24'");
+        assert!(!used(&mut db).contains("_sf_field"));
     }
 
     #[test]
