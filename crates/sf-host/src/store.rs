@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS preference (person TEXT PRIMARY KEY, value TEXT NOT N
 CREATE TABLE IF NOT EXISTS ai_answer (key TEXT PRIMARY KEY, digest TEXT NOT NULL, result TEXT NOT NULL, until INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS rate (key TEXT NOT NULL, until INTEGER NOT NULL, calls INTEGER NOT NULL, PRIMARY KEY (key, until));
 CREATE INDEX IF NOT EXISTS rate_until ON rate (until);
+CREATE TABLE IF NOT EXISTS quota (name TEXT PRIMARY KEY, max INTEGER NOT NULL);
 ";
 
 pub struct Store {
@@ -62,6 +63,22 @@ pub(crate) fn store_error(error: &rusqlite::Error) -> HostError {
     )
 }
 
+/// Whether calls were counted ([`Store::rate_take`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rate {
+    /// `remaining`: calls left before the next refusal.
+    Taken { remaining: i64 },
+    /// `retry_after`: seconds before they would be allowed.
+    Full { retry_after: i64 },
+}
+
+/// The host's time in milliseconds.
+fn millis(now: &str) -> Result<i64, HostError> {
+    now.parse::<jiff::Timestamp>()
+        .map(jiff::Timestamp::as_millisecond)
+        .map_err(|_| HostError::new(ErrorKind::Internal, "The host clock is not readable."))
+}
+
 pub(crate) fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(Value::as_str)
 }
@@ -86,13 +103,6 @@ fn limit(args: &Value) -> usize {
         .and_then(Value::as_u64)
         .and_then(|l| usize::try_from(l).ok())
         .unwrap_or(1000)
-}
-
-/// The host's clock in ms.
-fn millis(now: &str) -> Result<i64, HostError> {
-    now.parse::<jiff::Timestamp>()
-        .map(jiff::Timestamp::as_millisecond)
-        .map_err(|_| HostError::new(ErrorKind::Internal, "The host clock is not readable."))
 }
 
 impl Store {
@@ -252,50 +262,134 @@ impl Store {
         result.map(drop).map_err(|e| store_error(&e))
     }
 
-    /// `rate.take`: counts one call of a key, unless `max` calls already count in the window.
+    /// `rate.take`: counts one call of the app's key, unless `max` calls already count in the
+    /// window.
+    pub fn take_rate(&self, args: &Value, now: &str) -> OpResult {
+        let int = |key: &str| args.get(key).and_then(Value::as_i64).unwrap_or(1);
+        // Under a name of its own: the app never counts on the host's counters.
+        let key = format!("app:{}", text(args, "key").unwrap_or_default());
+        Ok(
+            match self.rate_take(&key, int("max"), 1, int("window_seconds"), now)? {
+                Rate::Taken { remaining } => {
+                    json!({ "allowed": true, "remaining": remaining, "retry_after": 0 })
+                }
+                Rate::Full { retry_after } => {
+                    json!({ "allowed": false, "remaining": 0, "retry_after": retry_after })
+                }
+            },
+        )
+    }
+
+    /// Counts `n` calls of `key`, unless more than `max` would then count in the window.
     ///
     /// Calls are counted by slots of 1/60 of the window, and a slot counts until all its calls
     /// have left the window: never more than `max` in any window (as `takeRate` of host-core).
-    pub fn take_rate(&self, args: &Value, now: &str) -> OpResult {
-        const SLOTS: i64 = 60;
-        let int = |key: &str| args.get(key).and_then(Value::as_i64).unwrap_or(1);
-        let (key, max) = (text(args, "key").unwrap_or_default(), int("max"));
-        let window = int("window_seconds").saturating_mul(1000);
-        let now = millis(now)?;
-        let slots = self.rate_slots(key, now).map_err(|e| store_error(&e))?;
+    pub fn rate_take(
+        &self,
+        key: &str,
+        max: i64,
+        n: i64,
+        window_seconds: i64,
+        now: &str,
+    ) -> Result<Rate, HostError> {
+        let slots = self.rate_slots(key, now)?;
         let mut used: i64 = slots.iter().map(|(_, calls)| calls).sum();
-        if used >= max {
-            // Allowed again once enough of the oldest calls have left the window.
-            let mut free_at = now;
-            for (until, calls) in slots {
-                free_at = until;
-                used -= calls;
-                if used < max {
-                    break;
-                }
-            }
-            let wait = (free_at - now + 999) / 1000;
-            return Ok(json!({ "allowed": false, "remaining": 0, "retry_after": wait }));
+        if used + n <= max {
+            self.rate_spend(key, n, window_seconds, now)?;
+            return Ok(Rate::Taken {
+                remaining: max - used - n,
+            });
         }
+        // Allowed again once enough of the oldest calls have left the window.
+        let free = slots.iter().find_map(|(until, calls)| {
+            used -= calls;
+            (used + n <= max).then_some(*until)
+        });
+        let retry_after = match free {
+            Some(until) => (until - millis(now)? + 999) / 1000,
+            None => window_seconds,
+        };
+        Ok(Rate::Full { retry_after })
+    }
+
+    /// The calls of `key` that still count.
+    pub fn rate_used(&self, key: &str, now: &str) -> Result<i64, HostError> {
+        Ok(self.rate_slots(key, now)?.iter().map(|(_, n)| n).sum())
+    }
+
+    /// Counts `n` calls of `key`, whatever its limit.
+    pub fn rate_spend(
+        &self,
+        key: &str,
+        n: i64,
+        window_seconds: i64,
+        now: &str,
+    ) -> Result<(), HostError> {
+        const SLOTS: i64 = 60;
+        let window = window_seconds.saturating_mul(1000);
         let slot = (window + SLOTS - 1) / SLOTS;
         self.conn
             .execute(
-                "INSERT INTO rate (key, until, calls) VALUES (?1, ?2, 1)
-                 ON CONFLICT (key, until) DO UPDATE SET calls = calls + 1",
-                params![key, (now / slot + 1) * slot + window],
+                "INSERT INTO rate (key, until, calls) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (key, until) DO UPDATE SET calls = calls + excluded.calls",
+                params![key, (millis(now)? / slot + 1) * slot + window, n],
             )
             .map_err(|e| store_error(&e))?;
-        Ok(json!({ "allowed": true, "remaining": max - used - 1, "retry_after": 0 }))
+        Ok(())
     }
 
     /// The slots of a key that still count at `now`, oldest first; the others are forgotten.
-    fn rate_slots(&self, key: &str, now: i64) -> Result<Vec<(i64, i64)>, rusqlite::Error> {
+    fn rate_slots(&self, key: &str, now: &str) -> Result<Vec<(i64, i64)>, HostError> {
+        let now = millis(now)?;
+        let read = || {
+            self.conn
+                .execute("DELETE FROM rate WHERE until <= ?1", params![now])?;
+            self.conn
+                .prepare_cached("SELECT until, calls FROM rate WHERE key = ?1 ORDER BY until")?
+                .query_map(params![key], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<Vec<_>, rusqlite::Error>>()
+        };
+        read().map_err(|e| store_error(&e))
+    }
+
+    /// The limit set for a quota of the app; `None` without one.
+    pub fn quota(&self, name: &str) -> Result<Option<i64>, HostError> {
         self.conn
-            .execute("DELETE FROM rate WHERE until <= ?1", params![now])?;
+            .prepare_cached("SELECT max FROM quota WHERE name = ?1")
+            .and_then(|mut found| found.query_row(params![name], |row| row.get(0)).optional())
+            .map_err(|e| store_error(&e))
+    }
+
+    pub fn set_quota(&self, name: &str, max: Option<i64>) -> Result<(), HostError> {
+        match max {
+            Some(max) => self.conn.execute(
+                "INSERT OR REPLACE INTO quota (name, max) VALUES (?1, ?2)",
+                params![name, max],
+            ),
+            None => self
+                .conn
+                .execute("DELETE FROM quota WHERE name = ?1", params![name]),
+        }
+        .and_then(|_| {
+            // Near the new limit, the admins are told again.
+            self.conn.execute(
+                "DELETE FROM rate WHERE key = ?1",
+                params![format!("host:nearly:{name}")],
+            )
+        })
+        .map_err(|e| store_error(&e))?;
+        Ok(())
+    }
+
+    /// The bytes of the files kept here.
+    pub fn blob_bytes(&self) -> Result<i64, HostError> {
         self.conn
-            .prepare("SELECT until, calls FROM rate WHERE key = ?1 ORDER BY until")?
-            .query_map(params![key], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect()
+            .query_row(
+                "SELECT coalesce(sum(coalesce(size, length(body))), 0) FROM blob",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|e| store_error(&e))
     }
 
     /// The answer kept for a key of `ai.generate`: the digest of its call, and its result.

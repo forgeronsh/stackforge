@@ -43,6 +43,7 @@ export class AppHostObject extends BaseAppHost {
       ms,
       ms,
     );
+    this.ctx.storage.sql.exec("UPDATE sf_rate SET until = until - ?", ms);
     await this.wake();
   }
 

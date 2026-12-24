@@ -5,8 +5,8 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use sf_core::host::Actor;
-use sf_front::{Ending, Handed, OnEnding, Runs};
+use sf_core::host::{Actor, ErrorKind};
+use sf_front::{Ending, Handed, Limited, OnEnding, Runs};
 use sf_host::{AppError, Host, RunEnd, RunStart, Telemetry};
 
 /// A run going on.
@@ -57,6 +57,20 @@ impl HostRuns {
 }
 
 impl Runs for HostRuns {
+    fn admit(&self, person: Option<&str>) -> Result<(), Limited> {
+        let Some(host) = (self.host)() else {
+            return Ok(());
+        };
+        match tokio::task::block_in_place(|| host.take_request(person)) {
+            Err(error) if error.kind == ErrorKind::RateLimited => Err(Limited {
+                retry_after: error.retry_after.unwrap_or(1),
+                message: error.message,
+            }),
+            // A count that cannot be read keeps nobody out.
+            _ => Ok(()),
+        }
+    }
+
     fn begin(&self, handed: &Handed<'_>) -> Option<OnEnding> {
         let host = (self.host)()?;
         let person = match handed.actor {

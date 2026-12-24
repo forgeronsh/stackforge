@@ -8,7 +8,12 @@ import {
   type Driver,
   type QueryResult,
 } from "kysely";
-import { limits, type OpResult, type SqlValue } from "@stackforge/contracts/host-api";
+import {
+  limits,
+  type HostError,
+  type OpResult,
+  type SqlValue,
+} from "@stackforge/contracts/host-api";
 
 import { StackforgeError } from "../errors.ts";
 import { MAIN, fromHostError, sqlParam, sqlValue, type HostSession } from "./host.ts";
@@ -72,12 +77,16 @@ export class Writes {
   async read(sql: string, params: SqlValue[]): Promise<Rows> {
     const track = this.mode === "batch";
     const after = this.pending.length;
-    const result = await this.#session.call<Rows>("database.query", MAIN, {
+    const pending = [...this.pending];
+    const reply = await this.#session.reply("database.query", MAIN, {
       sql,
       params,
       ...(track ? { track } : {}),
-      ...(after > 0 ? { pending: [...this.pending] } : {}),
+      ...(after > 0 ? { pending } : {}),
     });
+    if (!reply.ok)
+      throw brokenLink(reply.error, pending) ?? fromHostError("database.query", reply.error);
+    const result = reply.result as Rows;
     if (track && result.read !== undefined) {
       const { revision, digest } = result.read;
       this.#revision ??= revision;
@@ -108,6 +117,8 @@ export class Writes {
     });
     if (reply.ok) return;
     if (reply.error.kind === "precondition_failed") throw new WriteConflict(reply.error);
+    const link = brokenLink(reply.error, statements);
+    if (link !== undefined) throw link;
     throw fromHostError("database.batch", reply.error);
   }
 
@@ -116,6 +127,29 @@ export class Writes {
     this.#reads.clear();
     this.#revision = undefined;
   }
+}
+
+/** A write that a foreign key refused, said from the side that failed. */
+function brokenLink(error: HostError, statements: Statement[]): StackforgeError | undefined {
+  if (!error.message.includes("FOREIGN KEY constraint failed")) return undefined;
+  const index = Number(/^Statement (\d+)/.exec(error.message)?.[1]);
+  const [, verb, table] =
+    /^(INSERT INTO|UPDATE|DELETE FROM) "([^"]+)"/.exec(statements[index]?.sql ?? "") ?? [];
+  if (verb === undefined) return undefined;
+  const details = { diagnostic: error.code, data: { table } };
+  return verb === "DELETE FROM"
+    ? new StackforgeError(
+        "CONFLICT",
+        `Other rows still point at this row of \`${table}\`: delete them first, or give their relation an \`onDelete\`.`,
+        details,
+        error,
+      )
+    : new StackforgeError(
+        "INVALID_INPUT",
+        `A row of \`${table}\` points at a row that does not exist.`,
+        details,
+        error,
+      );
 }
 
 type Rows = OpResult<"database.query">;

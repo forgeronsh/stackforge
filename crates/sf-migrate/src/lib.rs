@@ -509,6 +509,17 @@ fn judge(
         }
     }
 
+    for (table, sql) in &after.sql {
+        if deferred_key(sql) && !before.sql.get(table).is_some_and(|s| deferred_key(s)) {
+            push(
+                codes::DEFERRED_KEY,
+                format!("checks a foreign key of {table} only when the transaction ends"),
+                "leave DEFERRABLE INITIALLY DEFERRED out: on Forgeron Cloud a wrong key found that late restarts the database instead of giving an error; write the row pointed at first",
+                false,
+            );
+        }
+    }
+
     // Unique indexes on the previous version's tables refuse rows it may write.
     for (index, (table, unique)) in &after.indexes {
         if *unique && !before.indexes.contains_key(index) && start.tables.contains_key(table) {
@@ -610,6 +621,45 @@ fn judge(
             Event::Delete(_) | Event::Alter(_) => {}
         }
     }
+}
+
+/// Whether a CREATE TABLE says `INITIALLY DEFERRED`: SQLite tells it nowhere else.
+fn deferred_key(sql: &str) -> bool {
+    let mut previous = String::new();
+    let mut rest = sql;
+    while let Some(first) = rest.chars().next() {
+        let length = match first {
+            '\'' | '"' | '`' => closed(rest, first),
+            '[' => closed(rest, ']'),
+            '-' if rest.starts_with("--") => rest.find('\n'),
+            '/' if rest.starts_with("/*") => rest.find("*/").map(|at| at + 2),
+            c if c.is_alphanumeric() || c == '_' => {
+                rest.find(|c: char| !c.is_alphanumeric() && c != '_')
+            }
+            c if c.is_whitespace() => {
+                rest = rest.trim_start();
+                continue;
+            }
+            c => Some(c.len_utf8()),
+        }
+        .unwrap_or(rest.len());
+        let (token, after) = rest.split_at_checked(length).unwrap_or((rest, ""));
+        rest = after;
+        if token.starts_with("--") || token.starts_with("/*") {
+            continue;
+        }
+        if previous == "INITIALLY" && token.eq_ignore_ascii_case("DEFERRED") {
+            return true;
+        }
+        previous = token.to_ascii_uppercase();
+    }
+    false
+}
+
+/// The length of a quoted text, its quotes included.
+fn closed(text: &str, quote: char) -> Option<usize> {
+    let inside = text.get(1..)?;
+    inside.find(quote).map(|at| at + 2)
 }
 
 /// A file marked destructive: what breaks the previous version becomes one warning that lists it,

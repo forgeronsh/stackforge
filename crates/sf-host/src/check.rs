@@ -322,6 +322,11 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
                 && (1..=2000).contains(&len(args, "messages"))
                 && messages.is_some_and(|all| all.iter().all(said)))
         }
+        "admin.quotas.get" => typed::<ops::HostOpsAdminQuotasGetArgs>(args),
+        "admin.quotas.set" => {
+            typed::<ops::HostOpsAdminQuotasSetArgs>(args)?;
+            ok(within(int(args, "limit"), 0, i64::MAX))
+        }
         "telemetry.write" => {
             typed::<ops::HostOpsTelemetryWriteArgs>(args)?;
             let spans = args.get("spans").and_then(Value::as_array);

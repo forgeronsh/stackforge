@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AiSettingsPatch } from "./ai.ts";
 import { HostReply } from "./envelope.ts";
 import { ResourceKind } from "./ops.ts";
+import { QuotaName } from "./quotas.ts";
 import { ResourceName, SecretName, Timestamp } from "./values.ts";
 
 /*
@@ -131,6 +132,8 @@ export const RecordingHeader = z.strictObject({
     .default({}),
   /** The other apps of the Organization, by id, and the operations they publish. */
   providers: z.record(z.string(), z.record(z.string(), ProvidedStandIn)).default({}),
+  /** What the app may use (`admin.quotas.*`): a quota not named has no limit. */
+  quotas: z.partialRecord(QuotaName, z.int().nonnegative()).default({}),
 });
 export type RecordingHeader = z.infer<typeof RecordingHeader>;
 

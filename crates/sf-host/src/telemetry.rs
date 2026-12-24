@@ -457,6 +457,21 @@ impl Telemetry {
         }
     }
 
+    /// The requests that came in the last minute: of the person who made the most, and in all.
+    ///
+    /// # Errors
+    /// When the store cannot be read.
+    pub fn last_minute(&self) -> Result<(i64, i64), rusqlite::Error> {
+        let inner = self.lock();
+        inner.conn.query_row(
+            "SELECT coalesce(max(CASE WHEN person IS NOT NULL THEN n END), 0), coalesce(sum(n), 0)
+             FROM (SELECT person, count(*) AS n FROM run
+                   WHERE at > ?1 AND kind IN ('request', 'api', 'mcp', 'bridge') GROUP BY person)",
+            [inner.now() - MINUTE],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+    }
+
     fn on(conn: Connection, clock: Clock, version: &str) -> Result<Self, rusqlite::Error> {
         conn.execute_batch(SCHEMA)?;
         Ok(Self {

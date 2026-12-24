@@ -45,7 +45,7 @@ import {
   RollbackRequestSchema,
   deployRequestProblems,
 } from "@stackforge/contracts/deploy";
-import { MetricsFilter, RunFilter } from "@stackforge/contracts/host-api";
+import { MetricsFilter, RunFilter, operations } from "@stackforge/contracts/host-api";
 import { isExceptional } from "@stackforge/contracts/manifest";
 import { preAuthEncoding } from "@stackforge/contracts/trust";
 import { fromBase64, ulid } from "@stackforge/host-core";
@@ -482,6 +482,26 @@ export async function deployApi(
       return found === null
         ? apiError(404, "SF7001", `There is no app ${app} in ${label}.`)
         : ok(found);
+    }
+    // What an app may use: read by the same people, set by the owner alone.
+    if (parts.length === 5 && parts[4] === "quotas") {
+      const owns = organization.owner === signed.account;
+      if (!owns && (request.method !== "GET" || app.split(".")[0] !== signed.handle))
+        return apiError(
+          403,
+          "SF7002",
+          request.method === "GET"
+            ? `Only the owner of ${org} reads the quotas of ${app}: it is not one of your apps.`
+            : `Only the owner of ${org} sets the quotas of its apps.`,
+        );
+      if (request.method !== "GET" && request.method !== "POST")
+        return apiError(405, "SF7001", "GET, or POST {name, limit}.");
+      const set = operations["admin.quotas.set"].args.omit({ app: true }).safeParse(body());
+      if (request.method === "POST" && !set.success)
+        return apiError(400, "SF7001", `The quota is malformed: ${set.error.message}`);
+      const found = await host.appQuotas(app, request.method === "POST" ? set.data : undefined);
+      if (found === null) return apiError(404, "SF7001", `There is no app ${app} in ${label}.`);
+      return "message" in found ? apiError(409, "SF7001", found.message) : ok(found);
     }
     const [owner] = app.split(".");
     if (owner !== org && owner !== signed.handle)

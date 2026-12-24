@@ -77,7 +77,9 @@
             "admin.errors.list",
             "admin.ai.get",
             "admin.ai.set",
-            "admin.ai.usage"
+            "admin.ai.usage",
+            "admin.quotas.get",
+            "admin.quotas.set"
           ]
         },
         "resource": {

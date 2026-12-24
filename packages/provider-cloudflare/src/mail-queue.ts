@@ -4,9 +4,7 @@
  * a provider that is down is tried again for a day, and what was sent keeps no content here.
  * A mail may leave twice if the host stops between the provider's answer and its own note.
  */
-import { hostError } from "@stackforge/contracts/host-api";
 import {
-  Failure,
   fromBase64,
   fromUtf8,
   toBase64,
@@ -21,9 +19,6 @@ export interface AppMailer {
   sender(fromName: string | undefined): Mailbox;
   send(mail: OutgoingMail): Promise<void>;
 }
-
-/** Recipients an app writes to in 24 hours, at most: one app must not use up the platform's. */
-const DAILY_RECIPIENTS = 500;
 
 /** How long after each failed try the next one comes, in minutes: about a day in all. */
 const RETRY_MINUTES = [1, 5, 15, 60, 180, 360, 720];
@@ -77,26 +72,10 @@ export class MailQueue {
     return Array.from(this.#sql.exec(query, ...bindings).raw());
   }
 
-  /** Keeps a mail to send now. Throws `rate_limited` past the app's daily recipients. */
+  /** Keeps a mail to send now: the host already counted its recipients (`mail_recipients`). */
   add(mail: OutgoingMail): void {
     const now = Date.now();
     const recipients = mail.to.length + mail.cc.length + mail.bcc.length;
-    const day = "FROM sf_mail_queue WHERE created > ?";
-    const used = Number(
-      this.#rows(`SELECT coalesce(sum(recipients), 0) ${day}`, now - DAY_MS)[0]?.[0],
-    );
-    if (used + recipients > DAILY_RECIPIENTS) {
-      const oldest = Number(
-        this.#rows(`SELECT coalesce(min(created), ?) ${day}`, now, now - DAY_MS)[0]?.[0],
-      );
-      throw new Failure(
-        hostError(
-          "rate_limited",
-          `An app writes to at most ${DAILY_RECIPIENTS} recipients in 24 hours.`,
-          { retry_after: Math.max(1, Math.ceil((oldest + DAY_MS - now) / 1000)) },
-        ),
-      );
-    }
     const bytes = utf8(
       JSON.stringify({
         ...mail,

@@ -400,6 +400,8 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("admin.ai.get", None),
     ("admin.ai.set", None),
     ("admin.ai.usage", None),
+    ("admin.quotas.get", None),
+    ("admin.quotas.set", None),
     ("telemetry.write", None),
 ];
 
@@ -443,6 +445,8 @@ pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("admin.ai.get", "system.usage.manage"),
     ("admin.ai.set", "system.usage.manage"),
     ("admin.ai.usage", "system.usage.manage"),
+    ("admin.quotas.get", "system.logs.read"),
+    ("admin.quotas.set", "system.apps.manage"),
 ];
 
 /// Whether an op belongs to the Administration (P2-14): the server answers it, as the admin of

@@ -110,6 +110,9 @@ pub fn host_for(header: &Value) -> Host {
     let mut host = Host::open(setup, &Storage::Memory, Arc::new(tickets), Some(jobs))
         .unwrap()
         .0;
+    for (name, limit) in header["quotas"].as_object().into_iter().flatten() {
+        host.set_quota(name, limit.as_i64()).unwrap();
+    }
     host.serve_outside(Arc::new(RecordedOutside(header["outside"].clone())));
     if !header["ai"].is_null() {
         host.serve_ai(recorded_ai(&header["ai"], header["now"].as_str().unwrap()));

@@ -52,6 +52,10 @@ pub struct HostOps {
     pub admin_members_set_disabled: HostOpsAdminMembersSetDisabled,
     #[serde(rename = "admin.metrics.get")]
     pub admin_metrics_get: HostOpsAdminMetricsGet,
+    #[serde(rename = "admin.quotas.get")]
+    pub admin_quotas_get: HostOpsAdminQuotasGet,
+    #[serde(rename = "admin.quotas.set")]
+    pub admin_quotas_set: HostOpsAdminQuotasSet,
     #[serde(rename = "admin.secrets.delete")]
     pub admin_secrets_delete: HostOpsAdminSecretsDelete,
     #[serde(rename = "admin.secrets.list")]
@@ -7384,6 +7388,466 @@ pub struct HostOpsAdminMetricsGetResultTotal {
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub p95: ::std::option::Option<f64>,
     pub runs: i64,
+}
+#[doc = "`HostOpsAdminQuotasGet`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminQuotasGet {
+    pub args: HostOpsAdminQuotasGetArgs,
+    pub result: HostOpsAdminQuotasGetResult,
+}
+#[doc = "`HostOpsAdminQuotasGetArgs`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminQuotasGetArgs {
+    pub app: HostOpsAdminQuotasGetArgsApp,
+}
+#[doc = "`HostOpsAdminQuotasGetArgsApp`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminQuotasGetArgsApp(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminQuotasGetArgsApp {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminQuotasGetArgsApp> for ::std::string::String {
+    fn from(value: HostOpsAdminQuotasGetArgsApp) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminQuotasGetArgsApp {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 63usize {
+            return Err("longer than 63 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminQuotasGetArgsApp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminQuotasGetArgsApp {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminQuotasGetArgsApp {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminQuotasGetArgsApp {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminQuotasGetResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminQuotasGetResult {
+    pub quotas: ::std::vec::Vec<HostOpsAdminQuotasGetResultQuotasItem>,
+}
+#[doc = "`HostOpsAdminQuotasGetResultQuotasItem`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminQuotasGetResultQuotasItem {
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub ceiling: ::std::option::Option<i64>,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub limit: ::std::option::Option<i64>,
+    pub name: HostOpsAdminQuotasGetResultQuotasItemName,
+    pub used: i64,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub window_seconds: ::std::option::Option<::std::num::NonZeroU64>,
+}
+#[doc = "`HostOpsAdminQuotasGetResultQuotasItemName`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsAdminQuotasGetResultQuotasItemName {
+    #[serde(rename = "requests_per_person")]
+    RequestsPerPerson,
+    #[serde(rename = "requests")]
+    Requests,
+    #[serde(rename = "http_calls")]
+    HttpCalls,
+    #[serde(rename = "mail_recipients")]
+    MailRecipients,
+    #[serde(rename = "jobs")]
+    Jobs,
+    #[serde(rename = "database_bytes")]
+    DatabaseBytes,
+    #[serde(rename = "file_bytes")]
+    FileBytes,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminQuotasGetResultQuotasItemName {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminQuotasGetResultQuotasItemName {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminQuotasGetResultQuotasItemName {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::RequestsPerPerson => f.write_str("requests_per_person"),
+            Self::Requests => f.write_str("requests"),
+            Self::HttpCalls => f.write_str("http_calls"),
+            Self::MailRecipients => f.write_str("mail_recipients"),
+            Self::Jobs => f.write_str("jobs"),
+            Self::DatabaseBytes => f.write_str("database_bytes"),
+            Self::FileBytes => f.write_str("file_bytes"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminQuotasGetResultQuotasItemName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "requests_per_person" => Ok(Self::RequestsPerPerson),
+            "requests" => Ok(Self::Requests),
+            "http_calls" => Ok(Self::HttpCalls),
+            "mail_recipients" => Ok(Self::MailRecipients),
+            "jobs" => Ok(Self::Jobs),
+            "database_bytes" => Ok(Self::DatabaseBytes),
+            "file_bytes" => Ok(Self::FileBytes),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`HostOpsAdminQuotasSet`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminQuotasSet {
+    pub args: HostOpsAdminQuotasSetArgs,
+    pub result: HostOpsAdminQuotasSetResult,
+}
+#[doc = "`HostOpsAdminQuotasSetArgs`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminQuotasSetArgs {
+    pub app: HostOpsAdminQuotasSetArgsApp,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub limit: ::std::option::Option<i64>,
+    pub name: HostOpsAdminQuotasSetArgsName,
+}
+#[doc = "`HostOpsAdminQuotasSetArgsApp`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminQuotasSetArgsApp(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminQuotasSetArgsApp {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminQuotasSetArgsApp> for ::std::string::String {
+    fn from(value: HostOpsAdminQuotasSetArgsApp) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminQuotasSetArgsApp {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 63usize {
+            return Err("longer than 63 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminQuotasSetArgsApp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminQuotasSetArgsApp {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminQuotasSetArgsApp {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminQuotasSetArgsApp {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminQuotasSetArgsName`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsAdminQuotasSetArgsName {
+    #[serde(rename = "requests_per_person")]
+    RequestsPerPerson,
+    #[serde(rename = "requests")]
+    Requests,
+    #[serde(rename = "http_calls")]
+    HttpCalls,
+    #[serde(rename = "mail_recipients")]
+    MailRecipients,
+    #[serde(rename = "jobs")]
+    Jobs,
+    #[serde(rename = "database_bytes")]
+    DatabaseBytes,
+    #[serde(rename = "file_bytes")]
+    FileBytes,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminQuotasSetArgsName {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminQuotasSetArgsName {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminQuotasSetArgsName {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::RequestsPerPerson => f.write_str("requests_per_person"),
+            Self::Requests => f.write_str("requests"),
+            Self::HttpCalls => f.write_str("http_calls"),
+            Self::MailRecipients => f.write_str("mail_recipients"),
+            Self::Jobs => f.write_str("jobs"),
+            Self::DatabaseBytes => f.write_str("database_bytes"),
+            Self::FileBytes => f.write_str("file_bytes"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminQuotasSetArgsName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "requests_per_person" => Ok(Self::RequestsPerPerson),
+            "requests" => Ok(Self::Requests),
+            "http_calls" => Ok(Self::HttpCalls),
+            "mail_recipients" => Ok(Self::MailRecipients),
+            "jobs" => Ok(Self::Jobs),
+            "database_bytes" => Ok(Self::DatabaseBytes),
+            "file_bytes" => Ok(Self::FileBytes),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`HostOpsAdminQuotasSetResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminQuotasSetResult {
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub ceiling: ::std::option::Option<i64>,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub limit: ::std::option::Option<i64>,
+    pub name: HostOpsAdminQuotasSetResultName,
+    pub used: i64,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub window_seconds: ::std::option::Option<::std::num::NonZeroU64>,
+}
+#[doc = "`HostOpsAdminQuotasSetResultName`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsAdminQuotasSetResultName {
+    #[serde(rename = "requests_per_person")]
+    RequestsPerPerson,
+    #[serde(rename = "requests")]
+    Requests,
+    #[serde(rename = "http_calls")]
+    HttpCalls,
+    #[serde(rename = "mail_recipients")]
+    MailRecipients,
+    #[serde(rename = "jobs")]
+    Jobs,
+    #[serde(rename = "database_bytes")]
+    DatabaseBytes,
+    #[serde(rename = "file_bytes")]
+    FileBytes,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminQuotasSetResultName {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminQuotasSetResultName {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminQuotasSetResultName {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::RequestsPerPerson => f.write_str("requests_per_person"),
+            Self::Requests => f.write_str("requests"),
+            Self::HttpCalls => f.write_str("http_calls"),
+            Self::MailRecipients => f.write_str("mail_recipients"),
+            Self::Jobs => f.write_str("jobs"),
+            Self::DatabaseBytes => f.write_str("database_bytes"),
+            Self::FileBytes => f.write_str("file_bytes"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminQuotasSetResultName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "requests_per_person" => Ok(Self::RequestsPerPerson),
+            "requests" => Ok(Self::Requests),
+            "http_calls" => Ok(Self::HttpCalls),
+            "mail_recipients" => Ok(Self::MailRecipients),
+            "jobs" => Ok(Self::Jobs),
+            "database_bytes" => Ok(Self::DatabaseBytes),
+            "file_bytes" => Ok(Self::FileBytes),
+            _ => Err("invalid value".into()),
+        }
+    }
 }
 #[doc = "`HostOpsAdminSecretsDelete`"]
 #[derive(

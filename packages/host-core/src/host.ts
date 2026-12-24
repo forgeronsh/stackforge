@@ -30,6 +30,7 @@ import { checkFile, fileOp } from "./file-ops.ts";
 import type { FileLimits, FileStore } from "./files.ts";
 import { stateFiles } from "./state-files.ts";
 import { outgoingHeaders, refusedAddress, type Outside } from "./http.ts";
+import type { Quotas } from "./quotas.ts";
 import type { HostState } from "./state.ts";
 import type { Telemetry } from "./telemetry.ts";
 import { Uploads, type NewUpload, type UploadState } from "./uploads.ts";
@@ -151,6 +152,8 @@ export interface FileUrlGrant {
 
 export interface HostDeps {
   state: HostState;
+  /** What the app may use here, and what it used. */
+  quotas: Quotas;
   /** Where the runs, their logs and the counters are kept. */
   telemetry: Telemetry;
   /**
@@ -283,10 +286,13 @@ export class Host {
     this.#setup = setup;
     this.#deps = deps;
     this.files = deps.files ?? stateFiles(deps.state);
-    this.uploads = new Uploads(deps.state.uploads, this.files, setup.files, {
-      now: () => deps.now(),
-      nextId: (prefix) => deps.state.nextId(prefix),
-    });
+    this.uploads = new Uploads(
+      deps.state.uploads,
+      this.files,
+      setup.files,
+      { now: () => deps.now(), nextId: (prefix) => deps.state.nextId(prefix) },
+      (bytes, written) => deps.quotas.files(bytes, () => this.fileBytes(), written),
+    );
   }
 
   get setup(): HostSetup {
@@ -370,7 +376,10 @@ export class Host {
     // A limit the app declares on itself: nothing to allow, only to count.
     if (call.op === "rate.take") {
       const args = operations["rate.take"].args.parse(call.args);
-      return this.#guard(() => this.#deps.state.takeRate(args));
+      return this.#guard(() =>
+        // Under a name of its own: the app never counts on the host's counters.
+        this.#deps.state.takeRate({ ...args, key: `app:${args.key}` }),
+      );
     }
 
     // The person's own ops: no permission, not audited, but a person's ticket.
@@ -544,6 +553,9 @@ export class Host {
           hostError("permission_denied", "The data domain is granted for reading only."),
         );
       if (contentType !== undefined) checkFile(this.#setup.files, 0, contentType);
+      // Its size is known once it is sent: a full app gets no address.
+      await this.#deps.quotas.files(1, () => this.fileBytes(), false);
+      this.#deps.quotas.filesChanged(true);
     } else {
       const found = await this.files.head(resource.name, key);
       if (found === null)
@@ -758,6 +770,8 @@ export class Host {
         "too_large",
         `A call outside sends at most ${limits.http_body_bytes} bytes of body.`,
       );
+    const room = await this.#guard(() => this.#deps.quotas.take("http_calls"));
+    if (!room.ok) return room;
     this.#record(audited, "allow", null, actor, undefined, permission);
     if (outside === undefined)
       return fail("unavailable", "This host does not call outside addresses.");
@@ -855,10 +869,13 @@ export class Host {
         return state.kv(op, name, a);
       case "blob.url":
         return this.#fileUrl(resource, a);
+      case "blob.put":
+        return this.#putFile(resource, a);
+      case "blob.delete":
+        this.#deps.quotas.filesChanged();
+        return fileOp(this.files, this.#setup.files, op, name, a);
       case "blob.head":
       case "blob.get":
-      case "blob.put":
-      case "blob.delete":
       case "blob.list":
         return fileOp(this.files, this.#setup.files, op, name, a);
       case "blob.upload":
@@ -899,6 +916,31 @@ export class Host {
       default:
         throw new Failure(hostError("unknown_op", `The op ${op} is not served by this host.`));
     }
+  }
+
+  async #putFile(resource: Resource, a: Record<string, unknown>): Promise<unknown> {
+    const { length } = fromBase64(a.body as string);
+    // What the app declared first: it says more than a limit of the host.
+    checkFile(this.#setup.files, length, a.content_type as string | undefined);
+    await this.#deps.quotas.files(length, () => this.fileBytes());
+    return fileOp(this.files, this.#setup.files, "blob.put", resource.name, a);
+  }
+
+  /** The bytes of every file the app keeps, added up one by one. */
+  async fileBytes(): Promise<number> {
+    const { files, state } = this.#deps;
+    if (files === undefined) return state.blobBytes();
+    let bytes = 0;
+    for (const { kind, name } of this.#setup.resources) {
+      if (kind !== "blob") continue;
+      let cursor: string | null = null;
+      do {
+        const page = await files.list(name, { prefix: "", cursor, limit: 1000 });
+        for (const file of page.objects) bytes += file.size;
+        cursor = page.cursor;
+      } while (cursor !== null);
+    }
+    return bytes;
   }
 
   #directory(): DirectorySource {
@@ -1051,6 +1093,7 @@ export class Host {
         hostError("too_large", `A mail holds at most ${limits.email_bytes} bytes.`),
       );
     }
+    this.#deps.quotas.take("mail_recipients", to.length + cc.length + bcc.length);
     const id = this.#deps.nextId("eml");
     this.#deps.mail({
       message_id: id,

@@ -1,0 +1,178 @@
+import type { SqlValue } from "@stackforge/contracts/host-api";
+import type { z } from "zod";
+
+import { FRAMEWORK_COLUMNS, type One, type Relation, type TableDefinition } from "../data.ts";
+import { StackforgeError } from "../errors.ts";
+import { encode, shapeOf, storageOf, typeOf, unwrap } from "./codec.ts";
+import { sqlParam } from "./host.ts";
+
+/*
+ * What the SQL of a read is made of: the columns of a table, and the way from a row to the rows
+ * its relations give.
+ */
+
+export interface Sql {
+  sql: string;
+  params: SqlValue[];
+}
+
+/** The tables of the app, by name. */
+export type Tables = ReadonlyMap<string, TableDefinition>;
+
+export const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
+
+export const invalid = (message: string) => new StackforgeError("INVALID_INPUT", message);
+
+/** The columns of a table, and how a value of each is stored. */
+export class Columns {
+  readonly shape: Record<string, z.ZodType>;
+  readonly #known: Set<string>;
+
+  /** `alias` is the table's name in the SQL, `depth` how many relations led here. */
+  constructor(
+    readonly table: TableDefinition,
+    readonly tables: Tables,
+    readonly alias: string = table.name,
+    readonly depth: number = 0,
+  ) {
+    this.shape = shapeOf(table.row) ?? {};
+    this.#known = new Set([...Object.keys(this.shape), ...FRAMEWORK_COLUMNS]);
+  }
+
+  sql(name: string): string {
+    if (!this.#known.has(name)) {
+      const near = [...this.#known, ...Object.keys(this.table.relations)].join("`, `");
+      throw invalid(`Table \`${this.table.name}\` has no field \`${name}\`: it has \`${near}\`.`);
+    }
+    return `${quote(this.alias)}.${quote(name)}`;
+  }
+
+  relation(name: string): Relation | undefined {
+    const { relations } = this.table;
+    return Object.hasOwn(relations, name) ? relations[name] : undefined;
+  }
+
+  nullable(name: string): boolean {
+    const schema = this.shape[name];
+    return schema === undefined ? name === "createdBy" : unwrap(schema).nullable;
+  }
+
+  value(name: string, value: unknown): SqlValue {
+    // A date of a page or of Claude comes as text, a day alone included.
+    if (typeof value === "string" && this.#type(name) === "date") {
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) throw invalid(`\`${value}\` is not a date (\`${name}\`).`);
+      return date.toISOString();
+    }
+    return sqlParam(encode(value, this.shape[name]));
+  }
+
+  /** Whether the field holds a list. */
+  list(name: string): boolean {
+    return this.#type(name) === "array";
+  }
+
+  #type(name: string): string {
+    const schema = this.shape[name];
+    if (schema === undefined) return name === "createdBy" ? "string" : "date";
+    return typeOf(schema);
+  }
+
+  json(name: string): boolean {
+    const schema = this.shape[name];
+    return schema !== undefined && storageOf(schema) === "JSON";
+  }
+}
+
+/** The rows a relation gives, for the row its reader is on: `FROM <from> WHERE <on>`. */
+export function joined(
+  columns: Columns,
+  relation: Relation,
+): { from: string; on: string; target: Columns } {
+  const depth = columns.depth + 1;
+  const table = tableNamed(columns.tables, relation.to);
+  const target = new Columns(table, columns.tables, `_${depth}`, depth);
+  const from = `${quote(table.name)} AS ${quote(target.alias)}`;
+  switch (relation.kind) {
+    case "one":
+      return { from, on: `${target.sql("id")} = ${columns.sql(relation.by)}`, target };
+    case "many":
+      return { from, on: `${target.sql(relation.by)} = ${columns.sql("id")}`, target };
+    case "through": {
+      const { link, here, there } = links(columns.tables, columns.table, relation);
+      const middle = new Columns(link, columns.tables, `_l${depth}`, depth);
+      return {
+        from: `${quote(link.name)} AS ${quote(middle.alias)} JOIN ${from} ON ${target.sql("id")} = ${middle.sql(there.by)}`,
+        on: `${middle.sql(here.by)} = ${columns.sql("id")}`,
+        target,
+      };
+    }
+  }
+}
+
+function tableNamed(tables: Tables, name: string): TableDefinition {
+  const table = tables.get(name);
+  if (table === undefined) throw new TypeError(`No table is named \`${name}\`.`);
+  return table;
+}
+
+/** The two keys of a table of links. */
+function links(
+  tables: Tables,
+  table: TableDefinition,
+  relation: Extract<Relation, { kind: "through" }>,
+): { link: TableDefinition; here: One; there: One } {
+  const link = tableNamed(tables, relation.through);
+  const key = (to: string, named: string | undefined, option: string): One => {
+    const found = Object.entries(link.relations).flatMap(([name, r]) =>
+      r.kind === "one" && r.to === to && (named === undefined || name === named) ? [r] : [],
+    );
+    if (found.length === 1) return found[0]!;
+    throw new TypeError(
+      found.length === 0
+        ? `\`${link.name}\` has no relation ${named === undefined ? "" : `\`${named}\` `}\`one("${to}", ...)\`.`
+        : `\`${link.name}\` has several relations to \`${to}\`: name the right one with \`${option}\`.`,
+    );
+  };
+  return {
+    link,
+    here: key(table.name, relation.from, "from"),
+    there: key(relation.to, relation.target, "target"),
+  };
+}
+
+/** Refuses relations that lead nowhere, when the app starts: in its tests, then at its build. */
+export function checkRelations(tables: Tables): void {
+  for (const table of tables.values()) {
+    const shape = shapeOf(table.row) ?? {};
+    for (const [name, relation] of Object.entries(table.relations)) {
+      const wrong = (why: string) =>
+        new TypeError(`The relation \`${name}\` of table \`${table.name}\`: ${why}`);
+      if (name in shape || FRAMEWORK_COLUMNS.includes(name as never))
+        throw wrong("a field already has this name.");
+      const target = tables.get(relation.to);
+      if (target === undefined) throw wrong(`no table is named \`${relation.to}\`.`);
+      if (relation.kind === "one") {
+        const field = shape[relation.by];
+        if (field === undefined) throw wrong(`the row has no field \`${relation.by}\`.`);
+        if (relation.onDelete === "setNull" && !unwrap(field).nullable)
+          throw wrong(`onDelete "setNull" needs \`${relation.by}\` to be nullable.`);
+      } else if (relation.kind === "many") {
+        const back = Object.values(target.relations).some(
+          (r) => r.kind === "one" && r.to === table.name && r.by === relation.by,
+        );
+        if (!back) {
+          throw wrong(
+            `\`${target.name}\` needs the other side, \`one("${table.name}", { by: "${relation.by}" })\`.`,
+          );
+        }
+      } else {
+        try {
+          links(tables, table, relation);
+        } catch (error) {
+          throw wrong((error as Error).message);
+        }
+      }
+    }
+  }
+}

@@ -307,6 +307,10 @@ pub enum HostCallOp {
     AdminAiSet,
     #[serde(rename = "admin.ai.usage")]
     AdminAiUsage,
+    #[serde(rename = "admin.quotas.get")]
+    AdminQuotasGet,
+    #[serde(rename = "admin.quotas.set")]
+    AdminQuotasSet,
 }
 impl ::std::convert::TryFrom<&str> for HostCallOp {
     type Error = self::error::ConversionError;
@@ -395,6 +399,8 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AdminAiGet => f.write_str("admin.ai.get"),
             Self::AdminAiSet => f.write_str("admin.ai.set"),
             Self::AdminAiUsage => f.write_str("admin.ai.usage"),
+            Self::AdminQuotasGet => f.write_str("admin.quotas.get"),
+            Self::AdminQuotasSet => f.write_str("admin.quotas.set"),
         }
     }
 }
@@ -472,6 +478,8 @@ impl ::std::str::FromStr for HostCallOp {
             "admin.ai.get" => Ok(Self::AdminAiGet),
             "admin.ai.set" => Ok(Self::AdminAiSet),
             "admin.ai.usage" => Ok(Self::AdminAiUsage),
+            "admin.quotas.get" => Ok(Self::AdminQuotasGet),
+            "admin.quotas.set" => Ok(Self::AdminQuotasSet),
             _ => Err("invalid value".into()),
         }
     }

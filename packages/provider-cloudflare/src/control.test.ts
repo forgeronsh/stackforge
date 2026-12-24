@@ -415,7 +415,7 @@ describe("creating and deleting an Organization", () => {
     });
     expect(unknown.status).toBe(404);
   });
-  it("releases a base app: reconcile leaves it out, the Essentials ticked at creation get it", async () => {
+  it("releases a base app: installed where ticked, then updated there and only there", async () => {
     const operator = async (path: string, body: unknown) => {
       const reply = await at(`${ACCOUNT}/v1/operator/${path}`, {
         method: "POST",
@@ -455,5 +455,34 @@ describe("creating and deleting an Organization", () => {
     expect(listed.body.apps).toEqual(
       expect.arrayContaining([expect.objectContaining({ app: "forgeron.tasks" })]),
     );
+
+    const release = async (version: string, permissions: Record<string, unknown> = {}) => {
+      const next = toBase64(await notesBundle(version, "forgeron.tasks", permissions));
+      const build = (await operator("system-apps/release", { app: "forgeron.tasks", source: next }))
+        .body.build;
+      for (let i = 0; i < 100; i += 1) {
+        const status = await operator("system-apps/status", { build });
+        const { state } = status.body.release as { state: string };
+        if (state !== "building") return state;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return "building";
+    };
+    const tasksIn = async (handle: string) => {
+      const reply = (await operator("reconcile", { handle })).body.organizations as {
+        apps: { app: string; outcome: string }[];
+      }[];
+      return reply[0]?.apps.find((a) => a.app === "forgeron.tasks")?.outcome;
+    };
+    // A new version reaches the Organization that has the app, by the release itself.
+    expect(await release("0.3.0")).toBe("released");
+    expect(await tasksIn("apres")).toBe("already-live");
+    expect(await tasksIn("avant")).toBeUndefined();
+    // One that asks for more access waits for an admin.
+    expect(
+      await release("0.4.0", { "email.send": { level: "sensitive", why: "Sends reminders." } }),
+    ).toBe("released");
+    expect(await tasksIn("apres")).toBe("waiting-approval");
+    expect(await tasksIn("avant")).toBeUndefined();
   });
 });
