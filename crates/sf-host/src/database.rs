@@ -17,6 +17,7 @@ use sf_core::host::{ErrorKind, HostError, OpResult, limits};
 use sha2::{Digest, Sha256};
 
 use crate::clock::{Clock, Started};
+use crate::history::{self, HISTORY_TABLES, HistoryRules};
 use crate::quotas;
 use crate::work::{self, Work};
 
@@ -28,6 +29,12 @@ const HOST_TABLES: [&str; 2] = ["_sf_run", "_sf_step"];
 
 /// The largest integer JSON carries exactly: beyond it a value is tagged `$bigint`.
 const SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+
+/// What every database holds besides the app's own tables, made before its migrations: the last
+/// number of each sequence (`sequences.next`), before the history. The same as host-core's.
+const SHARED_TABLES: &str =
+    "CREATE TABLE IF NOT EXISTS _sf_sequence (name TEXT NOT NULL, per TEXT NOT NULL,
+  n INTEGER NOT NULL, PRIMARY KEY (name, per)) WITHOUT ROWID";
 
 /// A migration of the bundle (`migrations/<timestamp>_<name>.sql`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +93,7 @@ impl Database {
         path: Option<&Path>,
         name: &str,
         migrations: &[Migration],
+        history: &HistoryRules,
         read_only: bool,
     ) -> Result<(Self, Vec<String>), MigrationError> {
         let open_error = |source| MigrationError::Open {
@@ -99,8 +107,10 @@ impl Database {
         .map_err(open_error)?;
         conn.execute_batch(&format!(
             "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;
-             CREATE TABLE IF NOT EXISTS {MIGRATIONS_TABLE} (name TEXT PRIMARY KEY, digest TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')))"
+             CREATE TABLE IF NOT EXISTS {MIGRATIONS_TABLE} (name TEXT PRIMARY KEY, digest TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')));
+             {SHARED_TABLES}; {HISTORY_TABLES}"
         ))
+        .and_then(|()| history::forget(&conn))
         .map_err(open_error)?;
         let mut applied = Vec::new();
         for migration in migrations {
@@ -142,6 +152,7 @@ impl Database {
             })?;
             applied.push(migration.name.clone());
         }
+        history::keep(&conn, history).map_err(open_error)?;
         if read_only {
             conn.execute_batch("PRAGMA query_only = ON")
                 .map_err(open_error)?;
@@ -631,7 +642,7 @@ mod tests {
             name: "0001_init".into(),
             sql: "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT UNIQUE)".into(),
         }];
-        Database::open(None, "main", &migrations, read_only)
+        Database::open(None, "main", &migrations, &HistoryRules::new(), read_only)
             .unwrap()
             .0
     }
@@ -810,14 +821,13 @@ mod tests {
             sql: "CREATE TABLE parent (id TEXT PRIMARY KEY, email TEXT, deletedAt TEXT);
                   CREATE UNIQUE INDEX live ON parent (email) WHERE deletedAt IS NULL;
                   CREATE TABLE child (id TEXT PRIMARY KEY, parentId TEXT REFERENCES parent (id) ON DELETE CASCADE);
-                  CREATE TABLE late (id TEXT, parentId TEXT REFERENCES parent (id) DEFERRABLE INITIALLY DEFERRED);
-                  CREATE TABLE _sf_history (row TEXT, changes TEXT);
-                  CREATE TRIGGER _sf_child AFTER DELETE ON child BEGIN
-                    INSERT INTO _sf_history VALUES (OLD.id, (SELECT json_group_object(value ->> 0, value -> 1) FROM json_each(json_array(json_array('parentId', OLD.parentId)))));
-                  END"
+                  CREATE TABLE late (id TEXT, parentId TEXT REFERENCES parent (id) DEFERRABLE INITIALLY DEFERRED)"
                 .into(),
         }];
-        let mut db = Database::open(None, "main", &migrations, false).unwrap().0;
+        let history = HistoryRules::from([("child".to_owned(), Vec::new())]);
+        let mut db = Database::open(None, "main", &migrations, &history, false)
+            .unwrap()
+            .0;
         let run = |db: &mut Database, sql: &str| query(db, sql).map(|r| r["rows"].clone());
         let kind = |r: Result<Value, HostError>| r.unwrap_err().kind;
         run(&mut db, "INSERT INTO parent VALUES ('p1', 'a', NULL)").unwrap();
@@ -830,8 +840,11 @@ mod tests {
         run(&mut db, "INSERT INTO parent VALUES ('p2', 'a', NULL)").unwrap();
         run(&mut db, "DELETE FROM parent WHERE id = 'p1'").unwrap();
         assert_eq!(
-            run(&mut db, "SELECT row, changes FROM _sf_history").unwrap(),
-            json!([["c1", "{\"parentId\":\"p1\"}"]])
+            run(&mut db, "SELECT kind, row, changes FROM _sf_history").unwrap(),
+            json!([
+                ["insert", "c1", "{}"],
+                ["delete", "c1", "{\"parentId\":[\"p1\",null]}"]
+            ])
         );
         // A key checked at the end refuses the batch and leaves no transaction open.
         let late = json!({ "statements": [{ "sql": "INSERT INTO late VALUES ('l', 'nobody')" }] });
@@ -851,16 +864,18 @@ mod tests {
             name: "0001".into(),
             sql: "CREATE TABLE a (x)".into(),
         }];
-        let (_, applied) = Database::open(Some(&path), "main", &first, false).unwrap();
+        let (_, applied) =
+            Database::open(Some(&path), "main", &first, &HistoryRules::new(), false).unwrap();
         assert_eq!(applied, vec!["0001".to_owned()]);
-        let (_, again) = Database::open(Some(&path), "main", &first, false).unwrap();
+        let (_, again) =
+            Database::open(Some(&path), "main", &first, &HistoryRules::new(), false).unwrap();
         assert!(again.is_empty());
         let changed = vec![Migration {
             name: "0001".into(),
             sql: "CREATE TABLE b (x)".into(),
         }];
         assert!(matches!(
-            Database::open(Some(&path), "main", &changed, false),
+            Database::open(Some(&path), "main", &changed, &HistoryRules::new(), false),
             Err(MigrationError::Changed { .. })
         ));
         std::fs::remove_dir_all(&dir).unwrap();

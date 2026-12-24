@@ -93,7 +93,7 @@ export interface CronJob {
   timezone: string;
 }
 
-/** Each night, the SDK deletes for good what stayed long enough in a table's trash. */
+/** Each night, the SDK deletes what stayed long enough in the trash or the history of a table. */
 export const NIGHTLY_CRON: CronJob = { name: "_sf.nightly", cron: "17 3 * * *", timezone: "UTC" };
 
 /** A cron firing that is due: its run id is `<name>@<scheduledAt>`. */

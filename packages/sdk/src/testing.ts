@@ -46,6 +46,7 @@ import {
 } from "@stackforge/host-core";
 import { hostError } from "@stackforge/contracts/host-api";
 import { HostSession, MAIN, type HostTransport } from "./runtime/host.ts";
+import { opening } from "./runtime/history.ts";
 import { tableSql } from "./runtime/migrations.ts";
 import { Registry, type Source } from "./runtime/registry.ts";
 import { TestClock, type Span } from "./testing/clock.ts";
@@ -173,7 +174,10 @@ export interface TestApp {
     values?: Partial<Row>,
   ): Promise<Row>;
   rows(table: string | TableDefinition): Promise<Record<string, unknown>[]>;
-  /** What the host does each night, now: it empties the trash. `clock.advance` does it too. */
+  /**
+   * What the host does each night, now: it empties the trash and forgets the old history.
+   * `clock.advance` does it too.
+   */
   nightly(): Promise<void>;
   runJob(job: JobDefinition, run?: { runId?: string }): Promise<void>;
   runSchedule<I extends z.ZodType>(
@@ -356,6 +360,11 @@ export function testApp(options: TestAppOptions): TestApp {
           kind: "database",
           name: MAIN,
           migrations: [...registry.tables.values()].flatMap((t) => tableSql(t)),
+          history: Object.fromEntries(
+            [...registry.tables.values()]
+              .filter((t) => t.history !== undefined)
+              .map((t) => [t.name, { except: [...t.history!.except] }]),
+          ),
         },
         { kind: "kv", name: MAIN },
         { kind: "blob", name: MAIN },
@@ -476,8 +485,10 @@ export function testApp(options: TestAppOptions): TestApp {
         cron,
         timezone,
       })),
-      // As at install: the host empties the trash of the tables that have one.
-      ...([...registry.tables.values()].some((t) => t.trash !== undefined) ? [NIGHTLY_CRON] : []),
+      // As at install: the host empties the trash and forgets the old history.
+      ...([...registry.tables.values()].some((t) => (t.trash ?? t.history) !== undefined)
+        ? [NIGHTLY_CRON]
+        : []),
     ],
     runs: () => host.runs,
     advance: (leased) =>
@@ -611,11 +622,9 @@ export function testApp(options: TestAppOptions): TestApp {
       seed: async (table, values = {}) => {
         const definition = tableOf(table as string | TableDefinition);
         const session = new HostSession(transport, SEED);
-        const writes = new Writes(session, "batch");
-        const repo = tableRepo(definition, registry.tables, writes, () => ({
-          now: now().toISOString(),
-          by: person.id,
-        }));
+        const stamp = () => ({ now: now().toISOString(), by: person.id, action: "seed" });
+        const writes = new Writes(session, "batch", opening(registry.tables, stamp));
+        const repo = tableRepo(definition, registry.tables, writes, stamp);
         const links: Record<string, unknown> = {};
         for (const link of Object.values(definition.relations)) {
           if (link.kind !== "one" || link.by in values) continue;

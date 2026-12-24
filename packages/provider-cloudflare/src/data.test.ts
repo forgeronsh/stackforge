@@ -18,7 +18,17 @@ export const deals = table("deals", {
   row: z.object({ id: z.string(), companyId: z.string(), number: z.int(), hot: z.boolean() }),
   unique: [["companyId", "number"]],
   relations: { company: one("companies", { by: "companyId" }) },
+  history: true,
 });
+export const change = action(
+  { name: "deals.change", description: "Changes a deal.", access: "write", input: z.object({ hot: z.boolean(), to: z.int().optional() }), output: z.any() },
+  async ({ hot, to }, { deals }) => {
+    const { id } = (await deals.list({ where: { number: 1 } }))[0];
+    if (to === undefined) await deals.patch(id, { hot });
+    else await deals.revert(id, { to });
+    return deals.history(id);
+  },
+);
 
 export const add = action(
   { name: "deals.addCompany", description: "Adds a company.", access: "write", input: z.object({ id: z.string() }) },
@@ -31,6 +41,14 @@ export const open = action(
     await companies.patch(companyId, { last: last + 1 });
     await deals.insert({ id: ids.next("d"), companyId, number: last + 1, hot: last % 2 === 0 });
     return (await deals.get((await deals.list({ where: { companyId, number: last + 1 } }))[0].id, { with: { company: true } })).company.last;
+  },
+);
+export const number = action(
+  { name: "deals.number", description: "The next number.", access: "write", input: z.object({ fail: z.boolean() }), output: z.int() },
+  async ({ fail }, { sequences }) => {
+    const n = await sequences.next("invoice", { per: 2027 });
+    if (fail) throw new Error("no");
+    return n;
   },
 );
 export const lose = action(
@@ -89,7 +107,7 @@ const open = (now: string) =>
       now,
       app: { id: "local.crm", version: "0.1.0" },
       resources: [
-        { kind: "database", name: "main", migrations: [MIGRATION] },
+        { kind: "database", name: "main", migrations: [MIGRATION], history: { deals: {} } },
         { kind: "job", name: "_sf.nightly" },
       ],
       crons: [{ name: "_sf.nightly", cron: "17 3 * * *", timezone: "UTC" }],
@@ -151,6 +169,35 @@ describe("the tables of an app in workerd", () => {
       message: expect.stringContaining("does not exist"),
     });
   });
+
+  it("keeps the history, also through a backup put back", async () => {
+    const appHost = async (method: string, ...args: unknown[]) => {
+      const body = JSON.stringify({ method, args });
+      const reply = await worker.fetch("/__test/app-host", { method: "POST", body });
+      expect(reply.status).toBe(200);
+      return ((await reply.json()) as { result: unknown }).result;
+    };
+    const created = (await run("deals.change", { hot: false })).body;
+    expect(created).toMatchObject([
+      { kind: "update", action: "deals.change", changes: { hot: [true, false] } },
+      { kind: "insert", action: "deals.open", changes: {} },
+    ]);
+    const saved = await appHost("exportData");
+    await run("deals.change", { hot: true });
+    await appHost("importData", saved);
+    await open("2027-01-10T06:00:00Z");
+    const back = (await run("deals.change", { hot: false, to: created[1].id })).body;
+    expect(back).toHaveLength(3);
+    expect(back[0].changes).toEqual({ hot: [false, true] });
+  });
+
+  it("numbers without a hole", async () => {
+    const answers = await Promise.all(
+      Array.from({ length: 30 }, (_, i) => run("deals.number", { fail: i % 3 === 0 })),
+    );
+    const given = answers.filter((a) => a.status === 200).map((a) => a.body);
+    expect(given.sort((a, b) => a - b)).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
+  }, 30_000);
 
   it("empties the trash at night, once the days are over", async () => {
     const trash = async () => (await run("deals.trash", {})).body;
