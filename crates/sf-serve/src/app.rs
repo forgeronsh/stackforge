@@ -109,7 +109,10 @@ pub(crate) fn open_host(
                     "SF6014 The audit log chain is broken at event {seq}: the store was changed outside the host."
                 ),
             }),
-            HostEvent::Audit(_) | HostEvent::Mail(_) | HostEvent::Notification(_) => {}
+            HostEvent::Audit(_)
+            | HostEvent::Mail(_)
+            | HostEvent::Notification(_)
+            | HostEvent::NearQuota { .. } => {}
         }
     }
     if let Some(at) = expires_at {
@@ -154,6 +157,13 @@ pub(crate) fn open_host(
             person: n.person.clone(),
             title: n.title.clone(),
             link: n.link.clone(),
+        }),
+        HostEvent::NearQuota { name, used, limit } => audit_sink(DevEvent::Warning {
+            message: format!(
+                "The app is close to its limit: {} so far, and it may use {}.",
+                sf_host::quota_text(name, used),
+                sf_host::quota_text(name, limit)
+            ),
         }),
         HostEvent::Migrated { .. } | HostEvent::AuditChainBroken { .. } => {}
     });
@@ -309,17 +319,22 @@ pub(crate) async fn jobs_loop(
     crons: Vec<CronJob>,
     upstream: Arc<dyn Upstream>,
     tickets: Arc<SignedTickets>,
-    telemetry: Arc<Telemetry>,
+    host: Arc<Host>,
     sink: Sink,
 ) {
     let clock = Clock::System;
+    let telemetry = Arc::clone(host.telemetry());
     let mut cron_error_told = false;
     loop {
         tokio::time::sleep(Duration::from_millis(250)).await;
         // An app that went quiet has no next run to write its last counters.
         tokio::task::block_in_place(|| telemetry.flush());
         let now = clock.now();
-        match tokio::task::block_in_place(|| jobs.lease_messages(&now, 100)) {
+        match tokio::task::block_in_place(|| {
+            let leased = jobs.lease_messages(&now, host.jobs_left(100))?;
+            host.jobs_handed(leased.iter().map(|(_, messages)| messages.len()).sum());
+            Ok::<_, sf_jobs::JobsError>(leased)
+        }) {
             Ok(batches) if !batches.is_empty() => {
                 // A message left leased comes back once its lease is over.
                 if let Some(lease) = wake(&upstream, &sink).await {
@@ -343,7 +358,11 @@ pub(crate) async fn jobs_loop(
                 message: error.to_string(),
             }),
         }
-        match tokio::task::block_in_place(|| jobs.due_timers(&now)) {
+        match tokio::task::block_in_place(|| {
+            let due = jobs.due_timers(&now, host.jobs_left(usize::MAX))?;
+            host.jobs_handed(due.len());
+            Ok::<_, sf_jobs::JobsError>(due)
+        }) {
             Ok(timers) if !timers.is_empty() => {
                 let Some(lease) = wake(&upstream, &sink).await else {
                     continue;
@@ -381,7 +400,15 @@ pub(crate) async fn jobs_loop(
                 message: error.to_string(),
             }),
         }
-        match tokio::task::block_in_place(|| jobs.due_crons(&now, &crons)) {
+        match tokio::task::block_in_place(|| {
+            // Over its quota of jobs, a cron stays due: it fires once there is room again.
+            if host.jobs_left(1) == 0 {
+                return Ok(Vec::new());
+            }
+            let due = jobs.due_crons(&now, &crons)?;
+            host.jobs_handed(due.len());
+            Ok::<_, sf_jobs::JobsError>(due)
+        }) {
             Ok(fires) if !fires.is_empty() => {
                 let Some(lease) = wake(&upstream, &sink).await else {
                     continue;

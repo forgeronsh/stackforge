@@ -10,6 +10,8 @@ import {
   hostError,
   type AuditEvent,
   type ErrorGroup,
+  type QuotaName,
+  type QuotaView,
   type MetricsFilter,
   type MetricsView,
   type RunDetail,
@@ -42,6 +44,7 @@ import {
   type BridgeAnswer,
   type BridgeCall,
   type CronJob,
+  type DatabaseRoom,
   type DatabaseAccess,
   type FileInfo,
   type OutgoingNotification,
@@ -49,10 +52,13 @@ import {
   type HostSetup,
   type ListedPerson,
   type Outside,
+  QUOTA_TABLE,
+  Quotas,
   type SentPart,
   type UploadState,
   TELEMETRY_TABLES,
   Telemetry,
+  type QuotaLimits,
   runOfPath,
   type RunEnd,
   type RunStart,
@@ -88,6 +94,7 @@ import { BackupParts, type BackupStore, type SavedTables } from "./backup.ts";
 import { appOrigin, consoleDomainOf, defaultAddress, type Domains } from "./address.ts";
 import { FILE_URL_PATH, signFileUrl, type UploadAnswer } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
+import { CLOUD_QUOTAS, UNLIMITED_APPS } from "./quotas.ts";
 import { MailQueue, isMailQueueTable, type AppMailer } from "./mail-queue.ts";
 import { durableSql } from "./sql.ts";
 
@@ -134,6 +141,8 @@ interface DirectoryHost extends DurableObject {
   secretValue(app: string, name: string, person: string | null): Promise<string | undefined>;
   /** Leaves a notification of the app in a person's inbox; returns its id. */
   notify(app: string, notification: OutgoingNotification): Promise<string>;
+  /** Tells the admins that an app has used most of a quota. */
+  quotaNearlyUsed(app: string, name: QuotaName, used: number, limit: number): Promise<void>;
   /** Where a bridge call of the app `from` goes (Bridges v1). */
   bridgeTarget(
     from: string,
@@ -182,6 +191,8 @@ export interface AppHostConfig {
   teams?: Record<string, { name: string }>;
   /** The realtime channels of the manifest (`resources.realtime`), by name. */
   realtime?: Record<string, RealtimeChannelRule>;
+  /** The most the app may use; absent, what the platform allows every app. */
+  quotas?: QuotaLimits;
 }
 
 /** An App Host config from a recording header: the form the conformance suite speaks. */
@@ -208,6 +219,7 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
     personSecrets: header.person_secrets,
     people: header.people,
     teams: header.teams,
+    quotas: header.quotas,
   };
 }
 
@@ -223,12 +235,13 @@ export interface AppData {
 /**
  * The host's tables a backup keeps: the audit is never rewound, tickets and the counts of rate
  * limits are short-lived, a mail that waits to leave would leave again after a restore, and a file
- * half sent is not a file. Logs and counters say what happened here: a restore changes neither.
+ * half sent is not a file. Logs, counters and quotas say what happens here: a restore changes none.
  */
 const backedUp = (table: string) =>
   table !== "sf_audit" &&
   table !== "sf_ticket" &&
   table !== "sf_rate" &&
+  table !== QUOTA_TABLE &&
   table !== "sf_rt_joined" &&
   !(TELEMETRY_TABLES as readonly string[]).includes(table) &&
   !isMailQueueTable(table) &&
@@ -479,15 +492,21 @@ export class DatabaseObject extends DurableObject {
     kind: "query" | "batch",
     payload: unknown,
     readOnly: boolean,
-  ): Promise<Outcome<unknown>> {
+    room: Pick<DatabaseRoom, "max" | "limit"> | null = null,
+  ): Promise<Outcome<unknown> & { size: number }> {
     if (kind === "batch" || !READS.test(String((payload as { sql?: unknown }).sql)))
       await this.#writable();
-    const db = new AppDatabase(durableSql(this.ctx.storage), readOnly, this.#revisions);
+    const db = new AppDatabase(
+      durableSql(this.ctx.storage),
+      readOnly,
+      this.#revisions,
+      room === null ? null : { ...room, size: () => this.size() },
+    );
     try {
       const result = kind === "query" ? db.query(payload as never) : db.batch(payload as never);
-      return { ok: true, result };
+      return { ok: true, result, size: this.size() };
     } catch (error) {
-      if (error instanceof Failure) return { ok: false, error: error.error };
+      if (error instanceof Failure) return { ok: false, error: error.error, size: this.size() };
       throw error;
     }
   }
@@ -555,6 +574,9 @@ const appStopped = (error: unknown): NonNullable<RunEnd["error"]> => ({
 export class AppHostObject extends DurableObject<HostBindings> {
   #host: Host | null = null;
   #state: HostState | null = null;
+  #quotas: Quotas | null = null;
+  /** The bytes of each database, as it last said. */
+  readonly #databaseSizes = new Map<string, number>();
   /** The runs of the app: their log, their counters, kept when the app is configured again. */
   readonly #telemetry: Telemetry;
   #config: AppHostConfig | null = null;
@@ -910,6 +932,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
     for (const name of Object.keys(data.databases)) await this.#database(name).importEnd();
     this.#host = null;
     this.#state = null;
+    this.#quotas = null;
+    this.#databaseSizes.clear();
     this.#config = null;
     await this.#arm();
   }
@@ -949,6 +973,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
     this.#mails = new MailQueue(this.ctx.storage.sql);
     this.#host = null;
     this.#state = null;
+    this.#quotas = null;
+    this.#databaseSizes.clear();
     this.#config = null;
   }
 
@@ -1066,12 +1092,14 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const handed = { messages: 0, timers: 0, crons: 0 };
     await this.#sendMails();
     const state = this.#open() ? this.#state : null;
+    const quotas = this.#quotas;
     const config = this.#config;
     const code = this.appCode();
-    if (config?.name !== undefined && state && code) {
+    if (config?.name !== undefined && state && quotas && code) {
       // To the millisecond: a timer set for 10:00:00.250 is due when the alarm rings then.
       const now = config.now ?? new Date().toISOString();
-      const { batches, dropped } = state.leaseMessages(now, MESSAGES);
+      // Past its quota of jobs, the rest waits where it is: nothing is lost.
+      const { batches, dropped } = state.leaseMessages(now, Math.min(MESSAGES, quotas.jobsLeft()));
       for (const message of dropped)
         console.error(
           JSON.stringify({
@@ -1081,11 +1109,14 @@ export class AppHostObject extends DurableObject<HostBindings> {
             ...message,
           }),
         );
+      for (const messages of batches.values()) quotas.jobsHanded(messages.length);
       for (const [queue, messages] of batches) {
         await this.#deliver(config.name, code, state, queue, messages);
         handed.messages += messages.length;
       }
-      for (const timer of state.dueTimers(now)) {
+      const timers = state.dueTimers(now, quotas.jobsLeft());
+      quotas.jobsHanded(timers.length);
+      for (const timer of timers) {
         const fired = await this.#fire(config.name, code, {
           type: "schedule.fire",
           schedule: timer.schedule,
@@ -1099,7 +1130,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
         if (fired) state.timerDone(timer.id);
         handed.timers += 1;
       }
-      for (const cron of state.dueCrons(now, config.crons ?? [])) {
+      const crons = quotas.jobsLeft() > 0 ? state.dueCrons(now, config.crons ?? []) : [];
+      quotas.jobsHanded(crons.length);
+      for (const cron of crons) {
         await this.#fire(config.name, code, {
           type: "schedule.fire",
           schedule: cron.name,
@@ -1231,7 +1264,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (this.#config?.name === undefined) return;
     const next = this.appCode() === null ? null : (this.#state?.nextWake() ?? null);
     const mail = this.#mailer() === null ? null : this.#mails.nextDue();
-    const times = [...(next === null ? [] : [Date.parse(next)]), ...(mail === null ? [] : [mail])];
+    const times = [
+      // An app over its quota of jobs is not rung before it may have more.
+      ...(next === null ? [] : [Math.max(Date.parse(next), this.#quotas?.jobsAgain() ?? 0)]),
+      ...(mail === null ? [] : [mail]),
+    ];
     const at = times.length === 0 ? null : Math.min(...times);
     const current = await this.ctx.storage.getAlarm();
     if (at === null) {
@@ -1245,9 +1282,17 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /**
    * The ticket of one request (C9, `sft1`): signed with this host's key, it says who asks and
-   * lives a few minutes. Nothing is written: the host checks the MAC on each call.
+   * lives a few minutes. Nothing is written: the host checks the MAC on each call. A request over
+   * what the app may serve in a minute gets none, but why, and leaves no run.
    */
-  issueRequestTicket(actor: TicketActor, requestId: string, run?: RunStart): Promise<string> {
+  async issueRequestTicket(
+    actor: TicketActor,
+    requestId: string,
+    run?: RunStart,
+  ): Promise<string | { refused: HostError }> {
+    const refused =
+      this.#open() && actor.kind === "user" ? this.#quotas?.request(actor.person) : undefined;
+    if (refused) return { refused };
     if (run !== undefined) this.#telemetry.open(run);
     return this.#issue(actor, requestId, REQUEST_TICKET_SECONDS);
   }
@@ -1273,6 +1318,51 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   errors(): ErrorGroup[] {
     return this.#telemetry.errors();
+  }
+
+  /** What the app may use here, and what it used (`admin.quotas.get`). */
+  async quotas(): Promise<QuotaView[]> {
+    const host = this.#open();
+    if (host === null || this.#quotas === null) return [];
+    let databases = 0;
+    for (const name of this.#databaseNames()) databases += await this.#database(name).size();
+    return this.#quotas.view(databases, () => host.fileBytes());
+  }
+
+  /** Sets one quota of the app (`admin.quotas.set`); null goes back to the platform's. */
+  async setQuota(
+    name: QuotaName,
+    limit: number | null,
+  ): Promise<{ ok: true; quota: QuotaView } | { ok: false; message: string }> {
+    this.#open();
+    if (this.#quotas === null)
+      return { ok: false, message: "No app is installed on this host yet." };
+    try {
+      this.#quotas.set(name, limit);
+    } catch (error) {
+      if (Failure.is(error)) return { ok: false, message: error.error.message };
+      throw error;
+    }
+    // Jobs that waited may go now, or must wait.
+    await this.#arm();
+    return { ok: true, quota: (await this.quotas()).find((q) => q.name === name)! };
+  }
+
+  /** What the database `name` may take: the app's quota, less its other databases. */
+  async #roomOf(name: string): Promise<Pick<DatabaseRoom, "max" | "limit"> | null> {
+    const limit = this.#quotas?.limit("database_bytes") ?? null;
+    if (limit === null) return null;
+    let max = limit;
+    for (const other of this.#databaseNames()) {
+      if (other === name) continue;
+      let size = this.#databaseSizes.get(other);
+      if (size === undefined) {
+        size = await this.#database(other).size();
+        this.#databaseSizes.set(other, size);
+      }
+      max -= size;
+    }
+    return { max, limit };
   }
 
   async #issue(actor: TicketActor, requestId: string, ttl: number): Promise<string> {
@@ -1503,7 +1593,10 @@ export class AppHostObject extends DurableObject<HostBindings> {
         kind,
         payload,
         readOnly.has(name),
-      )) as Outcome<unknown>;
+        await this.#roomOf(name),
+      )) as Outcome<unknown> & { size: number };
+      this.#databaseSizes.set(name, outcome.size);
+      this.#quotas?.databaseSize([...this.#databaseSizes.values()].reduce((a, b) => a + b, 0));
       if (!outcome.ok) throw new Failure(outcome.error);
       return outcome.result;
     };
@@ -1513,13 +1606,34 @@ export class AppHostObject extends DurableObject<HostBindings> {
     };
     const last = () =>
       Array.from(sql.exec("SELECT seq, hash FROM sf_audit ORDER BY seq DESC LIMIT 1").raw())[0];
-    this.#state = new HostState(durableSql(this.ctx.storage), { now, nextId });
+    const driver = durableSql(this.ctx.storage);
+    this.#state = new HostState(driver, { now, nextId });
+    this.#quotas = new Quotas({
+      sql: driver,
+      state: this.#state,
+      now: () => (config.now === undefined ? Date.now() : Date.parse(config.now)),
+      ceilings: config.quotas ?? CLOUD_QUOTAS,
+      exempt: UNLIMITED_APPS.includes(config.setup.app.id),
+      nearly: (name, used, limit) => {
+        const org = this.#orgOf(config);
+        const ns = this.env.SF_ORG_HOST;
+        if (org === null || ns === undefined) return;
+        this.ctx.waitUntil(
+          euStub(ns, org)
+            .quotaNearlyUsed(config.setup.app.id, name, used, limit)
+            .catch((error: unknown) =>
+              console.error(JSON.stringify({ event: "quota.notify", error: String(error) })),
+            ),
+        );
+      },
+    });
     const bucket = this.env.SF_BLOB_BUCKET;
     const mailer = config.now === undefined ? this.#mailer() : null;
     const bridge = this.bridges();
     const domains = domainsOf(this.env);
     this.#host = new Host(config.setup, {
       state: this.#state,
+      quotas: this.#quotas,
       telemetry: this.#telemetry,
       ...this.#fileUrls(config),
       ...(bucket === undefined

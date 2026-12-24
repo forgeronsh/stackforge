@@ -72,7 +72,9 @@
             "admin.logs.search",
             "admin.logs.run",
             "admin.metrics.get",
-            "admin.errors.list"
+            "admin.errors.list",
+            "admin.quotas.get",
+            "admin.quotas.set"
           ]
         },
         "resource": {

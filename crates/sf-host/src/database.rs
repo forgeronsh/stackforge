@@ -17,6 +17,7 @@ use sf_core::host::{ErrorKind, HostError, OpResult, limits};
 use sha2::{Digest, Sha256};
 
 use crate::clock::{Clock, Started};
+use crate::quotas;
 
 /// The table where the host notes the migrations it applied. The app cannot read or write it.
 const MIGRATIONS_TABLE: &str = "_stackforge_migrations";
@@ -51,6 +52,14 @@ pub enum MigrationError {
     Changed { database: String, name: String },
     #[error("the system has no randomness to give: {0}")]
     Random(#[from] getrandom::Error),
+}
+
+/// What a database may still take (the quota `database_bytes`), in bytes.
+#[derive(Debug, Clone, Copy)]
+pub struct Room {
+    pub max: i64,
+    /// The app's limit for all its databases, for the message.
+    pub limit: i64,
 }
 
 pub struct Database {
@@ -149,11 +158,58 @@ impl Database {
         ))
     }
 
-    pub fn query(&mut self, args: &Value, clock: &Clock, started: Started) -> OpResult {
+    /// The bytes the database holds, free pages left out.
+    pub fn size(&self) -> Result<i64, HostError> {
+        self.internal.store(true, Ordering::SeqCst);
+        let bytes = size(&self.conn);
+        self.internal.store(false, Ordering::SeqCst);
+        bytes.map_err(|e| HostError::new(ErrorKind::Internal, format!("No size: {e}")))
+    }
+
+    /// Runs `work` (a query or a batch) in a transaction that is undone when it makes the
+    /// database grow past `room`: what reads or frees room passes on a full one.
+    fn within(&mut self, room: Option<Room>, work: impl FnOnce(&mut Self) -> OpResult) -> OpResult {
+        let before = match room {
+            Some(_) => self.size()?,
+            None => 0,
+        };
+        self.internal_sql("BEGIN")?;
+        let done = work(self).and_then(|result| {
+            if let Some(room) = room {
+                let after = self.size()?;
+                if after > before && after > room.max {
+                    return Err(quotas::full("database_bytes", room.limit));
+                }
+            }
+            Ok(result)
+        });
+        // A constraint checked only by the commit leaves the transaction open.
+        let done = done.and_then(|result| self.internal_sql("COMMIT").map(|_| result));
+        if done.is_err() {
+            self.internal_sql("ROLLBACK")?;
+        }
+        done
+    }
+
+    pub fn query(
+        &mut self,
+        args: &Value,
+        clock: &Clock,
+        started: Started,
+        room: Option<Room>,
+    ) -> OpResult {
+        // What these writes take is undone with them.
         let pending = args.get("pending").and_then(Value::as_array);
         if let Some(pending) = pending.filter(|writes| !writes.is_empty()) {
             return self.query_after(args, pending, clock, started);
         }
+        match room {
+            Some(_) => self.within(room, |db| db.query_alone(args, clock, started)),
+            None => self.query_alone(args, clock, started),
+        }
+    }
+
+    fn query_alone(&mut self, args: &Value, clock: &Clock, started: Started) -> OpResult {
         let mut result = self.run(args, 0, clock, started)?;
         if args.get("track").and_then(Value::as_bool) == Some(true) {
             mark(&mut result, &self.revision()?);
@@ -230,22 +286,16 @@ impl Database {
         }
     }
 
-    pub fn batch(&mut self, args: &Value, clock: &Clock, started: Started) -> OpResult {
-        self.internal_sql("BEGIN")?;
-        match self.write(args, clock, started) {
-            Ok(results) => {
-                if let Err(error) = self.internal_sql("COMMIT") {
-                    // A constraint checked only now leaves the transaction open.
-                    self.internal_sql("ROLLBACK")?;
-                    return Err(error);
-                }
-                Ok(json!({ "results": results }))
-            }
-            Err(error) => {
-                self.internal_sql("ROLLBACK")?;
-                Err(error)
-            }
-        }
+    pub fn batch(
+        &mut self,
+        args: &Value,
+        clock: &Clock,
+        started: Started,
+        room: Option<Room>,
+    ) -> OpResult {
+        self.within(room, |db| {
+            Ok(json!({ "results": db.write(args, clock, started)? }))
+        })
     }
 
     /// The statements of a batch, inside its transaction. A read it was decided on runs again
@@ -365,6 +415,16 @@ fn changed() -> HostError {
     HostError::new(
         ErrorKind::PreconditionFailed,
         "The data this batch was decided on changed meanwhile.",
+    )
+}
+
+/// The bytes a database holds, free pages left out.
+pub(crate) fn size(conn: &Connection) -> Result<i64, rusqlite::Error> {
+    conn.query_row(
+        "SELECT (page_count - freelist_count) * page_size
+         FROM pragma_page_count, pragma_freelist_count, pragma_page_size",
+        [],
+        |row| row.get(0),
     )
 }
 
@@ -525,6 +585,7 @@ mod tests {
             &json!({ "sql": sql }),
             &Clock::Fixed("2026-12-17T09:00:00Z".into()),
             Clock::Fixed(String::new()).started(),
+            None,
         )
     }
 
@@ -591,7 +652,7 @@ mod tests {
         let late = json!({ "statements": [{ "sql": "INSERT INTO late VALUES ('l', 'nobody')" }] });
         let clock = Clock::Fixed("2026-12-17T09:00:00Z".into());
         for _ in 0..2 {
-            let error = db.batch(&late, &clock, clock.started()).unwrap_err();
+            let error = db.batch(&late, &clock, clock.started(), None).unwrap_err();
             assert_eq!(error.kind, ErrorKind::ConstraintFailed);
         }
     }

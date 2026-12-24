@@ -201,6 +201,10 @@ impl sf_host::Admin for AdminFor {
             "admin.logs.search" | "admin.logs.run" | "admin.metrics.get" | "admin.errors.list" => {
                 telemetry_read(admin, op, text("app"), args)
             }
+            "admin.quotas.get" => {
+                Ok(json!({ "quotas": sf_host::read_quotas(&data_of(admin, text("app"))?)? }))
+            }
+            "admin.quotas.set" => quota_set(admin, args),
             "admin.secrets.list" => secrets_list(admin, text("app")),
             "admin.secrets.set" | "admin.secrets.delete" => {
                 secret_change(admin, op, text("app"), text("name"), args, by)
@@ -312,10 +316,33 @@ fn secret_change(
     Ok(json!({ "updated_at": updated_at }))
 }
 
+/// The folder where the host of an app keeps its data.
+fn data_of(admin: &OrgAdmin, label: &str) -> Result<std::path::PathBuf, HostError> {
+    let app = admin.app(label)?;
+    Ok(admin.state_dir.join("apps").join(&app.label).join("data"))
+}
+
+/// Limits an app of this server; its host follows at once, as it reads the limit at each use.
+fn quota_set(admin: &OrgAdmin, args: &Value) -> OpResult {
+    let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+    let (label, name) = (text("app"), text("name"));
+    let manifest = admin.manifest(&admin.app(label)?);
+    let id = manifest.get("id").and_then(Value::as_str);
+    if id.is_some_and(sf_host::is_unlimited) {
+        return Err(refused("This app administers the others: it has no limit."));
+    }
+    let data = data_of(admin, label)?;
+    sf_host::set_quota(&data, name, args.get("limit").and_then(Value::as_i64))?;
+    let quotas = sf_host::read_quotas(&data)?;
+    let set = quotas
+        .into_iter()
+        .find(|q| q.get("name") == args.get("name"));
+    Ok(set.unwrap_or(Value::Null))
+}
+
 /// What an app did, read from the folder of its host: it answers for an app that sleeps too.
 fn telemetry_read(admin: &OrgAdmin, op: &str, label: &str, args: &Value) -> OpResult {
-    let app = admin.app(label)?;
-    let data = admin.state_dir.join("apps").join(&app.label).join("data");
+    let data = data_of(admin, label)?;
     sf_host::Telemetry::read_folder(&data)
         .and_then(|telemetry| telemetry.answer(op, args))
         .map_err(|e| HostError::new(ErrorKind::Internal, format!("The log failed: {e}")))

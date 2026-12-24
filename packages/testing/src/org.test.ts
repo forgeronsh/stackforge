@@ -10,7 +10,12 @@ const header: ConstructorParameters<typeof HostFake>[0] = {
   now: "2027-01-01T09:00:00Z",
   app: { id: "forgeron.admin", version: "1.0.0" },
   resources: [],
-  grants: ["system.members.manage", "system.roles.manage", "system.apps.manage"],
+  grants: [
+    "system.members.manage",
+    "system.roles.manage",
+    "system.apps.manage",
+    "system.logs.read",
+  ],
   people: {
     camille: { email: "camille@moreau.fr", name: "Camille", kind: "member", teams: ["admin"] },
     jules: { email: "jules@moreau.fr", name: "Jules", kind: "member", teams: [] },
@@ -18,7 +23,9 @@ const header: ConstructorParameters<typeof HostFake>[0] = {
 };
 
 function setup() {
+  const notes = new HostFake({ ...header, app: { id: "local.notes", version: "1.0.0" } });
   const org = new OrgFake({
+    quotas: { notes: notes.quotas },
     people: {
       camille: { email: "camille@moreau.fr", name: "Camille", teams: ["admin"] },
       jules: { email: "jules@moreau.fr", name: "Jules" },
@@ -51,6 +58,19 @@ function setup() {
 }
 
 describe("an Organization in memory", () => {
+  it("lets an admin limit an app, and nobody else", async () => {
+    const { call } = setup();
+    const limit = { app: "notes", name: "http_calls", limit: 3 };
+    expect(await call("admin.quotas.set", limit, "jules")).toMatchObject({
+      ok: false,
+      error: { kind: "permission_denied" },
+    });
+    expect(await call("admin.quotas.set", limit)).toMatchObject({ ok: true, result: { limit: 3 } });
+    const read = await call("admin.quotas.get", { app: "notes" });
+    expect(read).toMatchObject({ ok: true });
+    expect(JSON.stringify(read)).toContain('"name":"http_calls","limit":3');
+  });
+
   it("lets an admin invite, make a team and give it a role in Notes", async () => {
     const { org, call } = setup();
     expect(await call("admin.members.invite", { email: "Lea@Moreau.fr", teams: [] })).toMatchObject(

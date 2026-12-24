@@ -629,7 +629,7 @@ impl Runtime {
                 )),
             },
         )?;
-        let telemetry = Arc::clone(opened.host.telemetry());
+        let host = Arc::clone(&opened.host);
         let env = app::app_env(&host_socket, opened.token, &app_socket, true);
         let launch = Launch {
             runtime: self.config.js_runtime.clone(),
@@ -662,7 +662,7 @@ impl Runtime {
         self.realtime.set_channels(bundle.realtime.clone());
         set(&self.files_host, Some(Arc::clone(&opened.host)));
         self.controlled.set(
-            Arc::clone(&telemetry),
+            Arc::clone(host.telemetry()),
             Arc::clone(&opened.jobs),
             bundle.crons.clone(),
             bundle
@@ -685,7 +685,7 @@ impl Runtime {
             bundle.crons,
             Arc::clone(&self.live) as Arc<dyn Upstream>,
             Arc::clone(&self.tickets),
-            telemetry,
+            host,
             Arc::clone(&self.sink),
         );
         self.session = Some(Session {

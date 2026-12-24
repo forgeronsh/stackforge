@@ -305,6 +305,23 @@ fn the_watchdog_kills_a_blocked_app() {
 }
 
 #[test]
+fn a_limit_set_on_an_app_answers_429_and_spares_the_others() {
+    let (root, apps) = server_root("quotas", &["notes", "tasks"]);
+    let (handle, _events) = start(&root, apps, None);
+    let url = handle.url().to_owned();
+    get_json(&url, "notes.acme.test", "/pid");
+    let data = root.join("state/apps/notes/data");
+    sf_host::set_quota(&data, "requests", Some(2)).unwrap();
+    get_json(&url, "notes.acme.test", "/pid");
+    let (status, body) = request(&url, "notes.acme.test", "GET", "/pid", None);
+    assert_eq!(status, 429, "{body}");
+    assert!(body.contains("RATE_LIMITED"), "{body}");
+    get_json(&url, "tasks.acme.test", "/pid");
+    handle.shutdown();
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn refuses_a_bad_configuration() {
     let (root, mut apps) = server_root("config", &["notes"]);
     apps.push(apps[0].clone());

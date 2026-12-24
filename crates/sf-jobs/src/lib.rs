@@ -283,23 +283,26 @@ impl Jobs {
     ///
     /// # Errors
     /// When the store fails.
-    pub fn due_timers(&self, now: &str) -> Result<Vec<Timer>, JobsError> {
+    pub fn due_timers(&self, now: &str, limit: usize) -> Result<Vec<Timer>, JobsError> {
         let conn = self.conn();
         conn.execute("DELETE FROM timers WHERE attempts >= ?1", [MAX_ATTEMPTS])?;
         let mut statement = conn.prepare(
-            "SELECT schedule, id, run_at, payload, attempts FROM timers WHERE run_at <= ?1 ORDER BY run_at, id",
+            "SELECT schedule, id, run_at, payload, attempts FROM timers WHERE run_at <= ?1 ORDER BY run_at, id LIMIT ?2",
         )?;
         let timers = statement
-            .query_map([now], |row| {
-                let payload: String = row.get(3)?;
-                Ok(Timer {
-                    schedule: row.get(0)?,
-                    id: row.get(1)?,
-                    run_at: row.get(2)?,
-                    payload: serde_json::from_str(&payload).unwrap_or(Value::Null),
-                    attempts: row.get(4)?,
-                })
-            })?
+            .query_map(
+                params![now, i64::try_from(limit).unwrap_or(i64::MAX)],
+                |row| {
+                    let payload: String = row.get(3)?;
+                    Ok(Timer {
+                        schedule: row.get(0)?,
+                        id: row.get(1)?,
+                        run_at: row.get(2)?,
+                        payload: serde_json::from_str(&payload).unwrap_or(Value::Null),
+                        attempts: row.get(4)?,
+                    })
+                },
+            )?
             .collect::<Result<Vec<_>, _>>()?;
         drop(statement);
         for timer in &timers {
@@ -628,11 +631,15 @@ mod tests {
             &ids,
         )
         .unwrap();
-        assert!(jobs.due_timers(NOW).unwrap().is_empty());
-        let due = jobs.due_timers("2026-12-17T09:01:00Z").unwrap();
+        assert!(jobs.due_timers(NOW, 9).unwrap().is_empty());
+        let due = jobs.due_timers("2026-12-17T09:01:00Z", 9).unwrap();
         assert_eq!(due[0].payload, json!({"t":1}));
         jobs.timer_done(&due[0].id).unwrap();
-        assert!(jobs.due_timers("2026-12-17T10:00:00Z").unwrap().is_empty());
+        assert!(
+            jobs.due_timers("2026-12-17T10:00:00Z", 9)
+                .unwrap()
+                .is_empty()
+        );
 
         let crons = [CronJob {
             name: "digest".into(),
@@ -685,8 +692,8 @@ mod tests {
             .unwrap();
         assert_eq!(jobs.waiting().unwrap()[0].run_at, "2027-01-01T00:00:00Z");
         assert_eq!(jobs.hurry("other", NOW).unwrap(), 0);
-        assert!(jobs.due_timers(NOW).unwrap().is_empty());
+        assert!(jobs.due_timers(NOW, 9).unwrap().is_empty());
         assert_eq!(jobs.hurry("reminders", NOW).unwrap(), 1);
-        assert_eq!(jobs.due_timers(NOW).unwrap().len(), 1);
+        assert_eq!(jobs.due_timers(NOW, 9).unwrap().len(), 1);
     }
 }

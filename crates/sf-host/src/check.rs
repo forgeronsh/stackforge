@@ -306,6 +306,11 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         "admin.logs.run" => typed::<ops::HostOpsAdminLogsRunArgs>(args),
         "admin.metrics.get" => typed::<ops::HostOpsAdminMetricsGetArgs>(args),
         "admin.errors.list" => typed::<ops::HostOpsAdminErrorsListArgs>(args),
+        "admin.quotas.get" => typed::<ops::HostOpsAdminQuotasGetArgs>(args),
+        "admin.quotas.set" => {
+            typed::<ops::HostOpsAdminQuotasSetArgs>(args)?;
+            ok(within(int(args, "limit"), 0, i64::MAX))
+        }
         "telemetry.write" => {
             typed::<ops::HostOpsTelemetryWriteArgs>(args)?;
             let spans = args.get("spans").and_then(Value::as_array);

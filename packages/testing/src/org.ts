@@ -24,6 +24,8 @@ import {
   type Telemetry,
 } from "@stackforge/host-core";
 
+import type { AppQuotas } from "./host/fake.ts";
+
 export interface OrgPerson {
   email: string;
   name?: string;
@@ -65,6 +67,8 @@ export interface OrgFakeOptions {
   audit?: () => AuditEvent[];
   /** What each app's host kept of its runs (`HostFake.telemetry`), by address label. */
   telemetry?: Record<string, Telemetry>;
+  /** What each app may use (`HostFake.quotas`), by address label. */
+  quotas?: Record<string, AppQuotas>;
   now?: () => string;
   /** The Forgeron apps the Marketplace offers; installing one puts it in `apps`. */
   marketplace?: MarketplaceApp[];
@@ -127,6 +131,7 @@ export class OrgFake {
   readonly marketplaceRequests: MarketplaceRequest[] = [];
   readonly #audit: () => AuditEvent[];
   readonly #telemetry: Record<string, Telemetry>;
+  readonly #quotas: Record<string, AppQuotas>;
   readonly #now: () => string;
 
   constructor(options: OrgFakeOptions = {}) {
@@ -151,6 +156,7 @@ export class OrgFake {
     this.marketplaceApps = options.marketplace ?? [];
     this.#audit = options.audit ?? (() => []);
     this.#telemetry = options.telemetry ?? {};
+    this.#quotas = options.quotas ?? {};
     this.#now = options.now ?? (() => new Date().toISOString());
   }
 
@@ -369,10 +375,23 @@ export class OrgFake {
         return this.#telemetryOf(args.app).metrics(MetricsFilter.parse(without(args, "app")));
       case "admin.errors.list":
         return { errors: this.#telemetryOf(args.app).errors() };
+      case "admin.quotas.get":
+        return this.#quotasOf(args.app)
+          .read()
+          .then((quotas) => ({ quotas }));
+      case "admin.quotas.set": {
+        const quotas = this.#quotasOf(args.app);
+        quotas.set(args.name, args.limit);
+        return quotas.read().then((all) => all.find((q) => q.name === args.name));
+      }
       default:
         return refuse("unknown_op", `No Administration op \`${op}\`.`);
     }
   };
+
+  #quotasOf(app: string): AppQuotas {
+    return this.#quotas[app] ?? refuse("precondition_failed", `No app ${app} here.`);
+  }
 
   #telemetryOf(app: string): Telemetry {
     return this.#telemetry[app] ?? refuse("precondition_failed", `No app ${app} here.`);

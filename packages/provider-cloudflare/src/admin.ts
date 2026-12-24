@@ -16,6 +16,8 @@ import {
   type MetricsView,
   type RunDetail,
   type RunPage,
+  type QuotaName,
+  type QuotaView,
 } from "@stackforge/contracts/host-api";
 import {
   AppAccess,
@@ -120,6 +122,8 @@ export interface AdminOrg {
   auditOfApps(): Promise<AuditEvent[]>;
   /** What an app logged and how it runs, read in its App Host. */
   telemetryOf(app: string): AppTelemetry;
+  /** What an app may use, read and set in its App Host. */
+  quotasOf(app: string): AppQuotas;
   /** The Marketplace of the Organization: Forgeron's apps, who asked, the install. */
   marketplace(): MarketplaceStore;
   /** Whether `person` is an active person of the Organization (anyone may ask for an app). */
@@ -138,6 +142,16 @@ export interface AppTelemetry {
   logOf(run: string): Promise<RunDetail | null>;
   metrics(filter: MetricsFilter): Promise<MetricsView>;
   errors(): Promise<ErrorGroup[]>;
+}
+
+/** The App Host's own answers on the quotas of its app. */
+export interface AppQuotas {
+  quotas(): Promise<QuotaView[]>;
+  /** Refused with a message: over the platform's ceiling, or an app that is never limited. */
+  setQuota(
+    name: QuotaName,
+    limit: number | null,
+  ): Promise<{ ok: true; quota: QuotaView } | { ok: false; message: string }>;
 }
 
 /** The ops that read what an app did, for Administration and for the CLI. */
@@ -550,6 +564,15 @@ async function run(
       const row = find(org, args.app);
       if (row === null) return refuse(`No app ${args.app} here.`);
       return ok(await telemetryOp(org.telemetryOf(row.app), op, args));
+    }
+    case "admin.quotas.get":
+    case "admin.quotas.set": {
+      const row = find(org, args.app);
+      if (row === null) return refuse(`No app ${args.app} here.`);
+      const host = org.quotasOf(row.app);
+      if (op === "admin.quotas.get") return ok({ quotas: await host.quotas() });
+      const set = await host.setQuota(args.name, args.limit);
+      return set.ok ? ok(set.quota) : refuse(set.message);
     }
     default:
       return { ok: false, kind: "unknown_op", message: "Not an Administration op." };

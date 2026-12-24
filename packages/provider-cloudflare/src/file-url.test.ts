@@ -134,6 +134,7 @@ describe("the address of an upload in parts", () => {
       r2FileStore(made.bucket, "host1"),
       { maxBytes: 100 * MIB, types: ["video/*"] },
       clock,
+      async () => undefined,
     );
     const answer = async <T>(work: () => T | Promise<T>): Promise<UploadAnswer<T>> => {
       try {

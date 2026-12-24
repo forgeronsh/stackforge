@@ -13,6 +13,7 @@ import {
 import { byteLength, fromBase64, toBase64 } from "./bytes.ts";
 import { fingerprint } from "./digest.ts";
 import { SqlFailure, scalar, type SqlCell, type SqlDriver, type SqlParam } from "./driver.ts";
+import { quotaRefusal } from "./quota-text.ts";
 
 export type QueryResult = OpResult<"database.query">;
 export type Statement = { sql: string; params: SqlValue[] };
@@ -58,6 +59,15 @@ export class Failure extends Error {
 
 const FAILURE = Symbol.for("stackforge.host-failure");
 
+/** What a database may still take (`database_bytes`), in bytes. */
+export interface DatabaseRoom {
+  /** What it takes now, free pages left out. */
+  size(): number;
+  max: number;
+  /** The app's limit for all its databases, for the message. */
+  limit: number;
+}
+
 /**
  * What the revisions of a database are made of, kept as long as its connection. `epoch` names the
  * time it has been open: SQLite counts the changes of one connection only, so a count means
@@ -80,11 +90,18 @@ export class AppDatabase {
   readonly #driver: SqlDriver;
   readonly #readOnly: boolean;
   readonly #revisions: Revisions;
+  readonly #room: DatabaseRoom | null;
 
-  constructor(driver: SqlDriver, readOnly = false, revisions: Revisions = newRevisions()) {
+  constructor(
+    driver: SqlDriver,
+    readOnly = false,
+    revisions: Revisions = newRevisions(),
+    room: DatabaseRoom | null = null,
+  ) {
     this.#driver = driver;
     this.#readOnly = readOnly;
     this.#revisions = revisions;
+    this.#room = room;
   }
 
   /** Applies a bundle's migrations, in order, in one transaction. */
@@ -166,15 +183,23 @@ export class AppDatabase {
   /**
    * One transaction around the work. For data granted for reading only, any row written rolls
    * everything back: a Durable Object cannot set `query_only`, so the count of changes decides.
+   * So does work that makes a full database grow; what frees room passes.
    */
   #guarded<T>(work: () => T): T {
     const before = this.#readOnly ? this.#changes() : 0;
+    const room = this.#room;
+    const size = room?.size() ?? 0;
     return this.#driver.transaction(() => {
       const result = work();
       if (this.#readOnly && this.#changes() > before) {
         throw new Failure(
           hostError("permission_denied", "This statement writes to data granted for reading only."),
         );
+      }
+      if (room !== null) {
+        const after = room.size();
+        if (after > size && after > room.max)
+          throw new Failure(quotaRefusal("database_bytes", room.limit));
       }
       return result;
     });

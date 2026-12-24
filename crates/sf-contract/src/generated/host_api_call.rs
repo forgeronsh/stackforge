@@ -297,6 +297,10 @@ pub enum HostCallOp {
     AdminMetricsGet,
     #[serde(rename = "admin.errors.list")]
     AdminErrorsList,
+    #[serde(rename = "admin.quotas.get")]
+    AdminQuotasGet,
+    #[serde(rename = "admin.quotas.set")]
+    AdminQuotasSet,
 }
 impl ::std::convert::TryFrom<&str> for HostCallOp {
     type Error = self::error::ConversionError;
@@ -380,6 +384,8 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AdminLogsRun => f.write_str("admin.logs.run"),
             Self::AdminMetricsGet => f.write_str("admin.metrics.get"),
             Self::AdminErrorsList => f.write_str("admin.errors.list"),
+            Self::AdminQuotasGet => f.write_str("admin.quotas.get"),
+            Self::AdminQuotasSet => f.write_str("admin.quotas.set"),
         }
     }
 }
@@ -452,6 +458,8 @@ impl ::std::str::FromStr for HostCallOp {
             "admin.logs.run" => Ok(Self::AdminLogsRun),
             "admin.metrics.get" => Ok(Self::AdminMetricsGet),
             "admin.errors.list" => Ok(Self::AdminErrorsList),
+            "admin.quotas.get" => Ok(Self::AdminQuotasGet),
+            "admin.quotas.set" => Ok(Self::AdminQuotasSet),
             _ => Err("invalid value".into()),
         }
     }
