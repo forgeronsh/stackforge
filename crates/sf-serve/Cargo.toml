@@ -15,6 +15,10 @@ chrono.workspace = true
 getrandom.workspace = true
 serde.workspace = true
 http-body-util.workspace = true
+hyper = { workspace = true, features = ["http2", "server"] }
+hyper-util = { workspace = true, features = ["http2", "server-auto", "server-graceful", "service"] }
+instant-acme.workspace = true
+lettre.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
 rustls.workspace = true
@@ -31,11 +35,14 @@ sf-supervisor.workspace = true
 thiserror.workspace = true
 sha2.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
 ureq.workspace = true
+x509-parser.workspace = true
 
 [dev-dependencies]
 sf-bundle.workspace = true
 ed25519-dalek.workspace = true
+rcgen.workspace = true
 
 [lints]
 workspace = true

@@ -191,6 +191,7 @@ fn an_admin_runs_members_teams_roles_and_the_audit_in_administration() {
         .collect();
     let server = serve(
         ServeConfig {
+            server: None,
             apps,
             state_dir: root.join("state"),
             listen: "127.0.0.1:0".parse().unwrap(),

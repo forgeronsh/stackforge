@@ -123,6 +123,7 @@ fn start(
     let events: Events = Arc::default();
     let seen = Arc::clone(&events);
     let config = ServeConfig {
+        server: None,
         apps,
         state_dir: root.join("state"),
         listen: "127.0.0.1:0".parse().unwrap(),
@@ -300,6 +301,7 @@ fn refuses_a_bad_configuration() {
     let (root, mut apps) = server_root("config", &["notes"]);
     apps.push(apps[0].clone());
     let config = ServeConfig {
+        server: None,
         apps,
         state_dir: root.join("state"),
         listen: "127.0.0.1:0".parse().unwrap(),

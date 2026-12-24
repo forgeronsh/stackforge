@@ -1386,15 +1386,6 @@ fn query_encode(text: &str) -> String {
 
 // Client metadata documents.
 
-/// rustls with ring, as the CLI's client (sf-identity): see the reason there.
-#[expect(
-    deprecated,
-    reason = "ring has no post-quantum key exchange yet; aws-lc-rs is refused by the dependency review"
-)]
-fn crypto() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
-}
-
 /// Whether an address of the network is one the server must not be sent to by a document's
 /// URL: this machine, a private network, a link-local one.
 fn private(ip: std::net::IpAddr) -> bool {
@@ -1444,7 +1435,7 @@ fn read_document(url: &str) -> Result<Value, String> {
         .collect();
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
-        .unversioned_rustls_crypto_provider(crypto())
+        .unversioned_rustls_crypto_provider(crate::door::crypto())
         .root_certs(ureq::tls::RootCerts::Specific(Arc::new(roots)))
         .build();
     let agent = ureq::Agent::config_builder()
