@@ -32,7 +32,10 @@ interface ButtonBase {
     | "danger"
     | "link"
     | keyof typeof VARIANT_ALIASES;
-  /** `sm` 24px, `md` 28px (the app's density, also `default`), `lg` 34px, `icon` a 28px square (Trame's sizes). */
+  /**
+   * `sm` 24px, for a bar or a row of a list: one pixel of edge, its shortcut as plain text. `md` 32px (also
+   * `default`), for a form, a dialog, a page. `lg` 38px. `icon` a 32px square.
+   */
   size?: "sm" | "md" | "lg" | "icon" | "default";
   /** The square marker of the lab language before the label ("■ Get started"). */
   marker?: boolean;

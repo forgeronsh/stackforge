@@ -440,11 +440,7 @@ export async function accountService(
       const org = url.searchParams.get("org") ?? "";
       const state = url.searchParams.get("state") ?? "";
       const challenge = url.searchParams.get("challenge") ?? "";
-      const name = NAME.test(org)
-        ? control === undefined
-          ? null
-          : await control.nameOf(org)
-        : null;
+      const name = control === undefined ? null : await control.nameOf(org);
       if (name === null || !STATE.test(state) || !CHALLENGE.test(challenge))
         return json(400, "BAD_REQUEST", "This sign-in request is not valid.");
       if (who === null || token === undefined)

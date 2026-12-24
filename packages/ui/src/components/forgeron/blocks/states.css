@@ -5,7 +5,7 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
-  font: 13px/1.45 var(--ui);
+  font: 14px/1.45 var(--ui);
 }
 .fg-states > .fg-bempty {
   height: auto;

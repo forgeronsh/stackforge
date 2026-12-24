@@ -40,10 +40,10 @@
   padding: var(--space-6);
   background: var(--surface);
   border: 0;
-  border-radius: var(--r3);
+  border-radius: var(--r-window);
   box-shadow: var(--elev-overlay);
   color: var(--ink);
-  font: 400 13px/20px var(--ui);
+  font: 400 14px/20px var(--ui);
   animation: var(--motion-enter);
 }
 .fg-dialog[data-ending-style] {
@@ -54,8 +54,8 @@
 }
 .fg-dialog-title {
   margin: 0;
-  font: 600 17px/24px var(--font-sans);
-  letter-spacing: -0.01em;
+  letter-spacing: 0;
+  font: 700 20px/28px var(--px);
 }
 .fg-dialog-desc {
   margin: var(--space-1) 0 0;
@@ -113,8 +113,8 @@
   right: var(--space-4);
   display: inline-grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border: var(--border-width) solid transparent;
   border-radius: var(--radius-2);
   background: transparent;
@@ -133,7 +133,7 @@
 /* CopyBlock: Trame's code block. A sunken well, a quiet head, the copy button a ghost key. */
 .fg-copy {
   overflow: hidden;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--ctl);
   border-radius: var(--r2);
   background: var(--fill-1);
   box-shadow: var(--sink);
@@ -147,19 +147,19 @@
   padding: 0 5px 0 12px;
   border-bottom: 1px solid var(--line);
   color: var(--ink-3);
-  font: 12px var(--mono);
+  font: 13px var(--mono);
 }
 .fg-copy-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 24px;
+  height: 26px;
   padding: 0 8px;
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
   color: var(--ink-2);
-  font: 500 12px/1 var(--ui);
+  font: 500 13px/1 var(--ui);
   cursor: pointer;
   transition:
     background-color var(--t1),
@@ -168,14 +168,13 @@
     border-color var(--t1);
 }
 .fg-copy-btn:hover {
-  border-color: var(--line-2);
-  background: var(--surface);
-  box-shadow: var(--key);
+  border-color: transparent;
+  background: var(--fill-2);
+  box-shadow: none;
   color: var(--ink);
 }
 .fg-copy-btn:active {
   box-shadow: var(--elev-press);
-  transform: translateY(1px);
 }
 .fg-copy-btn:focus-visible {
   outline: 2px solid var(--focus);
@@ -189,7 +188,7 @@
 .fg-copy-text {
   display: block;
   color: var(--ink);
-  font: 12px/1.65 var(--mono);
+  font: 13px/1.65 var(--mono);
   white-space: pre;
 }
 .fg-copy-prefix {
@@ -200,37 +199,40 @@
 /* Tabs */
 .fg-tablist {
   display: flex;
-  gap: var(--space-1);
+  gap: 2px;
+  padding: 2px 2px 8px;
   border-bottom: 1px solid var(--line);
   overflow-x: auto;
 }
 .fg-tab {
   display: inline-flex;
+  position: relative;
   align-items: center;
   gap: 6px;
-  height: 34px;
+  height: var(--h-compact);
   padding: 0 10px;
-  margin-bottom: -1px;
+  border: 0;
+  border-radius: var(--r2);
   background: transparent;
   color: var(--ink-muted);
-  border: 0;
-  border-bottom: 2px solid transparent;
-  font: 500 13px/20px var(--font-sans);
-  cursor: pointer;
+  font: 500 14px/20px var(--font-sans);
   white-space: nowrap;
+  cursor: pointer;
   transition:
     color var(--motion-fast),
-    border-color var(--motion-slow) var(--motion-ease);
+    background-color var(--motion-fast);
 }
 .fg-tab:hover {
+  background: var(--fill-1);
   color: var(--ink);
 }
 .fg-tab[aria-selected="true"] {
+  background: var(--sel);
   color: var(--ink);
-  border-bottom-color: var(--ink);
+  font-weight: 600;
 }
 .fg-tabpanel {
-  padding-top: var(--space-6);
+  padding-top: 16px;
 }
 
 /* Menu */
@@ -258,8 +260,8 @@
 }
 .fg-menu-trigger:hover,
 .fg-menu-trigger[aria-expanded="true"] {
-  background: var(--surface);
-  box-shadow: var(--shadow-key-flat);
+  background: var(--fill-2);
+  box-shadow: none;
 }
 .fg-menu-list {
   min-width: max(200px, var(--anchor-width, 0px));
@@ -270,7 +272,7 @@
   padding: var(--space-2) var(--space-3);
   overflow: hidden;
   color: var(--ink-muted);
-  font-size: 13px;
+  font-size: 14px;
   text-overflow: ellipsis;
 }
 

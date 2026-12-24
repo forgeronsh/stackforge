@@ -8,7 +8,7 @@
   align-items: flex-start;
   justify-content: center;
   text-align: left;
-  font: 13px/1.45 var(--ui);
+  font: 14px/1.45 var(--ui);
   color: var(--ink);
 }
 /* A floating panel drawn in place: the float relief of menus and popovers. */
@@ -19,7 +19,8 @@
   overflow: hidden;
   --nest-r: var(--r3);
   --nest-pad: 4px;
-  --r-in: max(var(--r-min, 2px), calc(var(--nest-r) - var(--nest-pad)));
+  --r-in: max(var(--r-min, 4px), calc(var(--nest-r) - var(--nest-pad)));
+  font-size: 14px;
 }
 .fg-share {
   width: 380px;
@@ -37,7 +38,7 @@
 .fg-share-l {
   padding: 8px 0 4px;
   color: var(--ink-3);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .fg-person {
   display: grid;
@@ -52,7 +53,7 @@
 .fg-person small {
   grid-column: 2;
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 13px;
 }
 .fg-person > .fg-btn {
   grid-row: 1 / span 2;
@@ -101,7 +102,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 28px;
+  height: 32px;
   padding: 0 8px;
   border: 1px solid transparent;
   border-radius: var(--r-in);
@@ -110,13 +111,14 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+  padding-inline: 10px;
 }
 .fg-fmenu-i:hover,
 .fg-fmenu-i:focus-visible,
 .fg-fmenu-i.fg-on {
-  background: var(--fill-1);
-  border-color: var(--line-2);
-  box-shadow: var(--elev-key);
+  background: var(--fill-2);
+  border-color: transparent;
+  box-shadow: none;
   outline: 0;
 }
 .fg-fmenu-i > :last-child:not(:first-child) {

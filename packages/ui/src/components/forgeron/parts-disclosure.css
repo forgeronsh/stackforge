@@ -15,7 +15,7 @@
 /* Collapsible, composed */
 .fg-collapsible-content {
   color: var(--ink-muted);
-  font: 400 13px/20px var(--font-sans);
+  font: 400 14px/20px var(--font-sans);
 }
 
 /* Breadcrumb, composed */
@@ -25,6 +25,9 @@
 }
 .fg-crumbs li.fg-crumb-sep {
   padding: 0;
+}
+.fg-crumbs {
+  font-size: 14px;
 }
 
 /* Pagination: Trame's pager. Flat page numbers, the current one an ink key. */
@@ -36,7 +39,7 @@
 .fg-pagination-content {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -46,11 +49,11 @@
   grid-auto-flow: column;
   place-items: center;
   gap: 6px;
-  min-width: 26px;
-  height: 26px;
-  padding: 0 6px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--r2);
   background: none;
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
@@ -61,28 +64,29 @@
     color var(--t1),
     box-shadow var(--t1),
     border-color var(--t1);
+  font-size: 14px;
 }
 .fg-page:hover:not(.fg-page-on) {
-  background: var(--surface);
-  box-shadow: var(--key-flat);
+  background: var(--fill-2);
+  box-shadow: none;
   color: var(--ink);
 }
 .fg-page:active:not(.fg-page-on) {
   background: var(--fill-2);
-  box-shadow: inset 0 0 0 1px var(--line-2);
+  box-shadow: var(--elev-press);
 }
 .fg-page-on {
-  border-color: var(--ink-rim);
-  background: var(--ink-face);
-  box-shadow: var(--key-ink);
-  color: var(--inv);
+  border-color: var(--rim);
+  background: var(--sel);
+  color: var(--ink);
+  font-weight: 600;
 }
 .fg-pagination-ellipsis {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 26px;
+  min-width: 24px;
+  height: 32px;
   color: var(--ink-2);
 }
 

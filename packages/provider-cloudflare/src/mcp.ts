@@ -42,7 +42,7 @@ import {
 } from "@stackforge/codemode";
 import { sha256, type Assurance } from "@stackforge/host-core";
 
-import { orgOrigin } from "./address.ts";
+import { orgOrigin, type Place } from "./address.ts";
 import type { AssetReader } from "./assets.ts";
 import { dispatch } from "./dispatch.ts";
 import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
@@ -150,9 +150,9 @@ export async function mcpService(
   request: Request,
   url: URL,
   door: McpDoor,
-  org: string,
+  place: Place,
 ): Promise<Response> {
-  const site = new McpSite(door, org);
+  const site = new McpSite(door, place);
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const path = url.pathname;
   if (path === MCP_PATH) {
@@ -190,13 +190,13 @@ class McpSite {
 
   constructor(
     readonly door: McpDoor,
-    readonly org: string,
+    readonly place: Place,
   ) {
-    this.#origin = orgOrigin(org, door.domain);
+    this.#origin = orgOrigin(place.address, door.domain);
   }
 
   get host() {
-    return this.door.orgHost(this.org);
+    return this.door.orgHost(this.place.storage);
   }
 
   get issuer(): string {
@@ -208,7 +208,7 @@ class McpSite {
   }
 
   async #name(): Promise<string> {
-    return (await this.door.nameOf?.(this.org)) ?? this.org;
+    return (await this.door.nameOf?.(this.place.address)) ?? this.place.address;
   }
 
   // What the address publishes.
@@ -662,7 +662,7 @@ class McpSite {
       caller.assurance,
     );
     if (person === null) throw new Error("no access");
-    const hostName = `${this.org}/${app.app}`;
+    const hostName = `${this.place.storage}/${app.app}`;
     const headers = new Headers({
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
@@ -695,7 +695,7 @@ class McpSite {
       host: this.door.appHost(hostName),
       hostName,
       capability: this.door.capability,
-      code: await this.door.code(this.org, app.app, app.digest),
+      code: await this.door.code(this.place.storage, app.app, app.digest),
       person,
       later: (work) => this.door.later(work),
     });

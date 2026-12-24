@@ -46,26 +46,26 @@
 }
 
 /* Button: Trame's .btn, as written in packages/trame/src/kit.css (base, v2 relief, v4 ink keys). Every
-   variant is a key: 1px of edge under it, 1px of light on top; pressed, it goes down 1px. The ghost
-   rises into a key under the pointer. One change: the edge of an ink key is --ink-edge, a darker grey in
-   the dark theme so the white button shows its underside. */
+   variant is a key on a 2px edge of its border's colour; pressed or held (aria-pressed), it goes down onto
+   its edge. The ghost takes a fill under the pointer. Disabled, a key is flat and grey, still readable.
+   The border and the edge of an ink key are grey in the dark theme, so the white button shows its underside. */
 .fg-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--line-2);
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--rim);
   border-radius: var(--r2);
-  background: var(--surface);
+  background: var(--key-bg);
   color: var(--ink);
   font-family: var(--ui);
   font-weight: 500;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1;
   white-space: nowrap;
-  box-shadow: var(--raise);
+  box-shadow: var(--elev-key);
   text-decoration: none;
   cursor: pointer;
   transition:
@@ -76,29 +76,28 @@
     box-shadow var(--steps-press);
 }
 .fg-btn:hover {
-  background: var(--fill-1);
+  background: var(--key-hover);
 }
 .fg-btn:active,
 .fg-btn[aria-pressed="true"] {
   background: var(--fill-2);
-  transform: translateY(1px);
   box-shadow: var(--elev-press);
 }
 .fg-btn-primary,
 .fg-btn-ink {
-  border-color: var(--ink-rim);
-  background: var(--ink-face);
-  color: var(--inv);
-  box-shadow: var(--key-ink);
+  border-color: var(--action-rim);
+  background: var(--action);
+  color: var(--action-ink);
+  box-shadow: var(--elev-key-ink);
 }
 .fg-btn-primary:hover,
 .fg-btn-ink:hover {
-  background: color-mix(in srgb, var(--ink-face) 86%, var(--bg));
+  background: color-mix(in srgb, var(--action) 90%, #000);
 }
 .fg-btn-primary:active,
 .fg-btn-ink:active {
-  background: color-mix(in srgb, var(--ink-face) 74%, var(--bg));
-  box-shadow: none;
+  background: color-mix(in srgb, var(--action) 84%, #000);
+  box-shadow: inset 0 1.5px 0 rgba(0, 0, 0, 0.22);
 }
 .fg-btn-ghost {
   border-color: transparent;
@@ -108,21 +107,26 @@
 }
 .fg-btn-ghost:hover,
 .fg-btn-ghost[aria-expanded="true"] {
-  border-color: var(--line-2);
-  background: var(--surface);
-  box-shadow: var(--key);
+  border-color: transparent;
+  background: var(--fill-2);
+  box-shadow: none;
   color: var(--ink);
+}
+.fg-btn-ghost[aria-expanded="true"] {
+  box-shadow: var(--elev-press);
 }
 .fg-btn-ghost:active {
   background: var(--fill-2);
-  box-shadow: none;
+  box-shadow: var(--elev-press);
 }
 .fg-btn-danger {
-  color: var(--bad);
+  border-color: color-mix(in srgb, var(--delete) 90%, #000);
+  background: var(--delete);
+  color: #ffffff;
+  box-shadow: var(--elev-key-ink);
 }
 .fg-btn-danger:hover {
-  border-color: var(--bad);
-  background: var(--bad-wash);
+  background: color-mix(in srgb, var(--delete) 90%, #000);
 }
 .fg-btn-link {
   height: auto;
@@ -143,29 +147,58 @@
   transform: none;
 }
 .fg-btn-sm {
-  height: 24px;
+  height: var(--h-compact);
   padding: 0 8px;
-  font-size: 12px;
-  border-radius: 4px;
+  font-size: 13.5px;
+  border-radius: var(--r2);
+  box-shadow: var(--elev-key-sm);
+  gap: 5px;
 }
 .fg-btn-lg {
-  height: 34px;
-  padding: 0 14px;
+  height: 38px;
+  padding: 0 16px;
+  font-size: 15px;
 }
 .fg-btn-icon {
-  width: 28px;
+  width: 32px;
   padding: 0;
 }
 .fg-btn-sm.fg-btn-icon {
-  width: 24px;
+  width: var(--h-compact);
+  padding: 0;
+}
+.fg-btn-sm:active,
+.fg-btn-sm[aria-pressed="true"] {
+  box-shadow: var(--elev-press);
 }
 .fg-btn-lg.fg-btn-icon {
-  width: 34px;
+  width: 38px;
 }
 .fg-btn:disabled,
 .fg-btn[aria-disabled="true"] {
-  opacity: 0.45;
+  opacity: 1;
   pointer-events: none;
+  border-color: var(--line-2);
+  background: var(--fill-1);
+  box-shadow: none;
+  color: var(--ink-3);
+  transform: none;
+}
+.fg-btn-ghost:disabled,
+.fg-btn-ghost[aria-disabled="true"],
+.fg-btn-link:disabled,
+.fg-btn-link[aria-disabled="true"],
+.fg-btn.fg-iconbtn:disabled:not(.fg-iconbtn-boxed) {
+  border-color: transparent;
+  background: transparent;
+}
+.fg-btn-link.fg-btn-sm {
+  height: auto;
+  padding: 0;
+  box-shadow: none;
+}
+.fg-btn-ghost.fg-btn-sm {
+  box-shadow: none;
 }
 .fg-btn > .fg-pxl {
   margin: 0 1px;
@@ -175,16 +208,28 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
+  min-width: 20px;
+  height: 20px;
   margin-right: -4px;
   padding: 0 4px;
   border: 1px solid var(--line-2);
-  border-bottom-width: 2px;
-  border-radius: 4px;
+  border-bottom-width: 1px;
+  border-radius: var(--r1);
   background: var(--surface);
   color: var(--ink-2);
-  font: 500 10.5px/1 var(--mono);
+  box-shadow: var(--elev-part);
+  font: 500 12px/1 var(--ui);
+}
+.fg-btn-sm .fg-btn-kbd {
+  min-width: 0;
+  height: auto;
+  margin-right: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--ink-3);
+  font: 500 12px/1 var(--ui);
 }
 .fg-btn-primary .fg-btn-kbd,
 .fg-btn-ink .fg-btn-kbd {
@@ -199,7 +244,7 @@
   display: inline-flex;
   gap: 6px;
   color: var(--ink);
-  font: 500 13px/20px var(--font-sans);
+  font: 500 14px/20px var(--font-sans);
   text-decoration: underline;
   text-decoration-color: var(--line-strong);
   text-underline-offset: 3px;
@@ -214,11 +259,11 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 20px;
+  height: var(--h-mark);
   padding: 0 6px;
   border-radius: var(--radius-1);
   background: var(--fill-2);
-  box-shadow: 0 1px 0 color-mix(in srgb, var(--ink-dim) 30%, transparent);
+  box-shadow: none;
   color: var(--ink-muted);
   font: 500 12px/1 var(--font-sans);
   white-space: nowrap;
@@ -233,15 +278,15 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 22px;
-  padding: 0 7px;
+  height: 24px;
+  padding: 0 8px;
   max-width: 100%;
   border: 1px solid var(--line-2);
   border-radius: var(--r2);
   background: var(--surface);
-  box-shadow: var(--key);
+  box-shadow: var(--elev-part);
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: 13px;
   white-space: nowrap;
 }
 .fg-chip:has(> .fg-avatar:first-child) {
@@ -255,8 +300,10 @@
   font-size: 9px;
 }
 .fg-chip-active {
-  border-color: var(--ink);
-  box-shadow: 0 0 0 1px var(--ink);
+  border-color: var(--rim);
+  background: var(--sel);
+  box-shadow: var(--elev-press);
+  font-weight: 600;
 }
 
 /* EnvTag: the channel of a version, on Trame's bordered badge. */
@@ -264,12 +311,12 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 22px;
-  padding: 0 8px;
+  height: var(--h-mark);
+  padding: 0 7px;
   border: var(--border-width) solid var(--line-strong);
   border-radius: var(--radius-2);
   background: var(--surface);
-  box-shadow: var(--shadow-key);
+  box-shadow: var(--elev-part);
   color: var(--ink-muted);
   font: 400 12px/1 var(--font-sans);
   white-space: nowrap;
@@ -277,8 +324,8 @@
 /* The channel of a version is told by shape, not by tint. */
 .fg-env-production {
   background: var(--ink-face);
-  border-color: var(--ink-face);
-  box-shadow: var(--shadow-key-ink);
+  border-color: var(--ink-rim);
+  box-shadow: var(--elev-part-ink);
   color: var(--inv);
 }
 .fg-env-preview {
@@ -287,9 +334,7 @@
 }
 .fg-env-channel {
   border-color: var(--ink);
-  box-shadow:
-    inset 0 0 0 1px var(--ink),
-    0 1px 0 var(--ink-edge);
+  box-shadow: none;
   color: var(--ink);
 }
 .fg-env-preview .fg-env-mark,
@@ -311,14 +356,14 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 36px;
+  height: 38px;
   padding: 0 5px 0 12px;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--ctl);
   border-radius: var(--r2);
   background: var(--surface);
   box-shadow: var(--elev-field);
   color: var(--ink);
-  font: 12.5px var(--mono);
+  font: 13px var(--mono);
 }
 .fg-cmd-inline {
   color: var(--ink);
@@ -334,13 +379,13 @@
   align-items: center;
   gap: 6px;
   margin-left: auto;
-  height: 24px;
-  padding: 0 8px;
+  height: 26px;
+  padding: 0 9px;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: 5px;
   background: transparent;
   color: var(--ink-2);
-  font: 500 12px/1 var(--ui);
+  font: 500 13px/1 var(--ui);
   cursor: pointer;
   transition:
     background-color var(--t1),
@@ -349,14 +394,13 @@
     border-color var(--t1);
 }
 .fg-cmd-copy:hover {
-  border-color: var(--line-2);
-  background: var(--surface);
-  box-shadow: var(--key);
+  border-color: transparent;
+  background: var(--fill-2);
+  box-shadow: none;
   color: var(--ink);
 }
 .fg-cmd-copy:active {
   box-shadow: var(--elev-press);
-  transform: translateY(1px);
 }
 
 /* Icon */
@@ -374,12 +418,18 @@
 .fg-logo {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
   color: var(--ink);
 }
 .fg-logo-mark,
 .fg-logo-word {
   display: block;
+}
+/* The anvil is orange; the name takes the ink. `mono` draws both in one colour, for brand grounds. */
+.fg-logo-mark {
+  color: var(--brand);
+}
+.fg-logo-mono .fg-logo-mark {
+  color: inherit;
 }
 .fg-logo svg {
   display: block;
@@ -513,23 +563,24 @@
   flex: none;
   place-items: center;
   width: auto;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 3px;
+  min-width: var(--h-mark);
+  height: var(--h-mark);
+  padding: 0 1px;
   overflow: hidden;
   border: 1px solid var(--line-2);
-  border-radius: var(--r2);
+  border-radius: 4px;
   background: var(--surface);
-  box-shadow: var(--key);
+  box-shadow: var(--elev-part);
   color: var(--c, var(--ink-2));
-  font: 500 11.5px/1 var(--ui);
+  font: 500 10px/1 var(--ui);
   letter-spacing: 0.01em;
 }
 .fg-avatar[data-size="sm"] {
-  padding: 0 2px;
+  padding: 0;
   border-radius: var(--r1);
   font-size: 9px;
   letter-spacing: 0;
+  box-shadow: var(--elev-part);
 }
 .fg-avatar[data-size="lg"] {
   padding: 0 6px;
@@ -545,11 +596,11 @@
 .fg-avatar-ink {
   border-color: var(--ink-rim);
   background: var(--ink-face);
-  box-shadow: var(--elev-key-ink);
+  box-shadow: var(--elev-part-ink);
   color: var(--inv);
 }
 .fg-avatar-empty {
-  width: 22px;
+  width: var(--h-mark);
   border: 1px dashed var(--line-2);
   background: none;
   box-shadow: none;
@@ -594,7 +645,7 @@
 .fg-stat-hint {
   margin: 0;
   color: var(--ink-muted);
-  font: 400 13px/20px var(--font-sans);
+  font: 400 14px/20px var(--font-sans);
 }
 
 /* Kbd: one keycap per key, its edge drawn by a thicker bottom border. */
@@ -607,16 +658,32 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
+  min-width: 20px;
+  height: 20px;
   padding: 0 4px;
-  border: var(--border-width) solid var(--line-strong);
+  border: 1px solid var(--line-2);
   border-radius: 4px;
-  border-bottom-width: 2px;
+  border-bottom-width: 1px;
   background: var(--surface);
-  box-shadow: inset 0 1px 0 var(--hi);
+  box-shadow: var(--elev-part);
   color: var(--ink-muted);
-  font: 500 10.5px/1 var(--font-mono);
+  font: 500 12px/1 var(--ui);
+}
+.fg-btn-primary .fg-kbd,
+.fg-btn-ink .fg-kbd {
+  border-color: rgba(255, 255, 255, 0.3);
+  box-shadow: none;
+  background: none;
+  color: inherit;
+}
+.fg-btn-primary.fg-btn-sm,
+.fg-btn-ink.fg-btn-sm {
+  box-shadow: var(--elev-key-ink-sm);
+}
+.fg-btn-primary.fg-btn-sm .fg-btn-kbd,
+.fg-btn-ink.fg-btn-sm .fg-btn-kbd {
+  color: inherit;
+  opacity: 0.6;
 }
 
 /* Progress: a sunken track filled in ink from the left; unknown end, a block runs along it in steps. */
@@ -643,7 +710,7 @@
   position: relative;
   height: 6px;
   overflow: hidden;
-  border-radius: 1px;
+  border-radius: 2px;
   background-color: var(--fill-2);
   background-image: conic-gradient(
     var(--line-2) 25%,
@@ -652,7 +719,7 @@
     transparent 0
   );
   background-size: 2px 2px;
-  box-shadow: var(--sink);
+  box-shadow: inset 0 0 0 1px var(--line-2);
 }
 .fg-progress-fill {
   display: block;
@@ -707,13 +774,13 @@
   background: var(--bg);
 }
 
-/* Icon button: Trame's .btn--ghost.btn--icon: flat, a key under the pointer; boxed, a key at rest. */
+/* Icon button: flat, a fill under the pointer, pushed in while its menu is open; boxed, a key at rest. */
 .fg-btn.fg-iconbtn {
   display: inline-grid;
   flex: none;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--r2);
@@ -725,32 +792,46 @@
 .fg-btn.fg-iconbtn:hover,
 .fg-btn.fg-iconbtn[data-popup-open],
 .fg-btn.fg-iconbtn[aria-expanded="true"] {
-  border-color: var(--line-2);
-  background: var(--surface);
-  box-shadow: var(--key);
+  border-color: transparent;
+  background: var(--fill-2);
+  box-shadow: none;
   color: var(--ink);
+}
+.fg-btn.fg-iconbtn[data-popup-open],
+.fg-btn.fg-iconbtn[aria-expanded="true"] {
+  box-shadow: var(--elev-press);
 }
 .fg-btn.fg-iconbtn:active {
   background: var(--fill-2);
-  box-shadow: none;
+  box-shadow: var(--elev-press);
 }
 .fg-btn.fg-iconbtn-boxed {
-  border-color: var(--line-2);
+  border-color: var(--rim);
   background: var(--surface);
-  box-shadow: var(--raise);
+  box-shadow: var(--elev-key);
   color: var(--ink);
 }
 .fg-btn.fg-iconbtn-boxed:hover {
   background: var(--fill-1);
+  border-color: var(--rim);
+  box-shadow: var(--elev-key);
+}
+.fg-btn.fg-iconbtn-boxed[data-popup-open],
+.fg-btn.fg-iconbtn-boxed[aria-expanded="true"],
+.fg-btn.fg-iconbtn-boxed:active {
+  border-color: var(--rim);
+  background: var(--fill-2);
+  box-shadow: var(--elev-press);
 }
 .fg-btn.fg-iconbtn-sm {
-  width: 24px;
-  height: 24px;
-  border-radius: 4px;
+  width: var(--h-compact);
+  height: var(--h-compact);
+  border-radius: 5px;
 }
 .fg-btn.fg-iconbtn:disabled {
-  opacity: 0.45;
+  opacity: 1;
   pointer-events: none;
+  color: var(--ink-3);
 }
 
 /* App tile, swatch, avatar group */
@@ -795,7 +876,7 @@
 .fg-avatars > * {
   margin-left: -2px;
   box-shadow:
-    0 1px 0 var(--edge),
+    0 1px 0 var(--line-2),
     0 0 0 2px var(--bg);
 }
 .fg-avatars-more {
@@ -809,14 +890,15 @@
   border-radius: var(--r2);
   background: var(--fill-1);
   color: var(--ink-2);
-  font: 500 11.5px/1 var(--ui);
+  font: 500 12px/1 var(--ui);
 }
 
 /* Search box: an InputGroup (parts-input-group.css) one line high, the query bare inside. */
 .fg-input-group.fg-search {
   flex-wrap: nowrap;
-  height: 30px;
+  height: 32px;
   padding: 0 var(--space-2) 0 var(--space-3);
+  padding-inline: 10px 6px;
 }
 .fg-search-input {
   flex: 1;
@@ -864,7 +946,7 @@
   white-space: nowrap;
 }
 a.fg-crumb {
-  height: 24px;
+  height: 26px;
   margin: 0 -6px;
   padding: 0 6px;
   border-radius: var(--r2);
@@ -874,17 +956,17 @@ a.fg-crumb {
     box-shadow var(--t1);
 }
 a.fg-crumb:hover {
-  background: var(--surface);
-  box-shadow: var(--key-flat);
+  background: var(--fill-2);
+  box-shadow: none;
   color: var(--ink);
 }
 a.fg-crumb:active {
   background: var(--fill-2);
-  box-shadow: inset 0 0 0 1px var(--line-2);
+  box-shadow: var(--elev-press);
 }
 .fg-crumb[aria-current="page"] {
   color: var(--ink);
-  font-weight: 500;
+  font-weight: 600;
 }
 .fg-crumb-text {
   overflow: hidden;
@@ -925,7 +1007,7 @@ a.fg-crumb:active {
 }
 .fg-progress-seg.fg-progress-on {
   background: var(--c, var(--ink));
-  box-shadow: 0 1px 0 var(--edge-ink);
+  box-shadow: none;
 }
 .fg-progress-success .fg-progress-on {
   --c: var(--ok);
@@ -947,7 +1029,7 @@ a.fg-crumb:active {
   background: var(--surface);
   box-shadow: var(--shadow-pop);
   color: var(--ink);
-  font: 400 13px/18px var(--font-sans);
+  font: 400 14px/18px var(--font-sans);
   outline: none;
   transform-origin: var(--transform-origin, top left);
   animation: var(--motion-enter);
@@ -974,7 +1056,7 @@ a.fg-crumb:active {
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 28px;
+  height: 32px;
   padding: 0 8px;
   border: var(--border-width) solid transparent;
   border-radius: var(--r-in, 4px);
@@ -984,24 +1066,26 @@ a.fg-crumb:active {
   text-align: left;
   cursor: pointer;
   outline: none;
+  padding-inline: 10px;
 }
 .fg-pop-row:hover,
 .fg-pop-row[data-highlighted],
 .fg-pop-row:focus-visible {
-  background: var(--fill-1);
-  box-shadow: var(--shadow-key-flat);
+  background: var(--fill-2);
+  box-shadow: none;
   color: var(--ink);
 }
 .fg-pop-row:active {
-  box-shadow: inset 0 0 0 1px var(--line-2);
+  box-shadow: var(--elev-press);
   background: var(--fill-2);
 }
 .fg-pop-row[data-selected] {
   color: var(--ink);
+  font-weight: 600;
 }
 .fg-pop-row[data-disabled] {
   cursor: not-allowed;
-  background: transparent;
+  background: none;
   box-shadow: none;
   color: var(--ink-dim);
 }
@@ -1014,7 +1098,7 @@ a.fg-crumb:active {
 }
 .fg-pop-hint {
   color: var(--ink-dim);
-  font: 400 11.5px/1 var(--font-mono);
+  font: 400 13px/1 var(--ui);
 }
 .fg-pop-chev {
   display: inline-grid;
@@ -1030,9 +1114,9 @@ a.fg-crumb:active {
   margin-left: auto;
 }
 .fg-pop-heading {
-  padding: 6px 8px 4px;
+  padding: 8px 10px 4px;
   color: var(--ink-dim);
-  font: 400 11.5px/16px var(--font-sans);
+  font: 400 13px/18px var(--ui);
 }
 .fg-pop-sep {
   height: var(--border-width);
@@ -1060,12 +1144,12 @@ a.fg-crumb:active {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 8px;
-  border-radius: 4px;
+  padding: 6px 10px;
+  border-radius: 5px;
   background: var(--ink);
-  box-shadow: var(--key-ink);
+  box-shadow: none;
   color: var(--inv);
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
   pointer-events: none;
 }
@@ -1111,7 +1195,7 @@ a.fg-crumb:active {
   background: transparent;
   box-shadow: none;
   color: inherit;
-  font: 500 10.5px/1 var(--mono);
+  font: 500 12px/1 var(--mono);
 }
 
 /* Glyphs of a record's properties: one hue per meaning. */
@@ -1181,6 +1265,9 @@ a.fg-crumb:active {
 }
 .fg-pop-row[data-selected] .fg-check-box {
   border-color: var(--ink-muted);
+}
+.fg-pop-row.fg-pop-inset {
+  padding-left: 30px;
 }
 
 /* Marketing atoms ------------------------------------------------------------------------------
@@ -1374,12 +1461,12 @@ section:has(+ .fg-band) > :last-child > li:last-child {
 .fg-stepper {
   display: inline-flex;
   align-items: stretch;
-  height: 28px;
+  height: 32px;
 }
 .fg-stepper > * {
   position: relative;
   margin-left: -1px;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--rim);
   border-radius: 0;
   background: var(--surface);
 }
@@ -1393,7 +1480,7 @@ section:has(+ .fg-band) > :last-child > li:last-child {
 .fg-stepper button {
   display: grid;
   place-items: center;
-  width: 28px;
+  width: 32px;
   padding: 0;
   box-shadow: var(--elev-key);
   color: var(--ink-2);
@@ -1411,9 +1498,8 @@ section:has(+ .fg-band) > :last-child > li:last-child {
 }
 .fg-stepper button:active {
   z-index: 1;
-  background: var(--fill-1);
+  background: var(--fill-2);
   box-shadow: var(--elev-press);
-  transform: translateY(1px);
 }
 .fg-stepper button:focus-visible {
   z-index: 2;
@@ -1424,7 +1510,7 @@ section:has(+ .fg-band) > :last-child > li:last-child {
   flex: 1;
   width: 52px;
   min-width: 0;
-  box-shadow: var(--elev-field);
+  box-shadow: var(--elev-key);
   color: var(--ink);
   font: inherit;
   font-variant-numeric: tabular-nums;
@@ -1545,19 +1631,19 @@ section:has(+ .fg-band) > :last-child > li:last-child {
 .fg-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px;
+  gap: 4px;
 }
 .fg-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 28px;
-  padding: 0 9px;
+  padding: 0 10px;
   border: 1px solid transparent;
-  border-radius: var(--radius-2);
+  border-radius: var(--r2);
   background: none;
   color: var(--ink-muted);
-  font: 500 13px/1 var(--font-sans);
+  font: 500 14px/1 var(--font-sans);
   cursor: pointer;
   transition:
     background-color var(--motion-fast) var(--motion-ease),
@@ -1566,18 +1652,17 @@ section:has(+ .fg-band) > :last-child > li:last-child {
     transform var(--motion-fast) var(--motion-ease);
 }
 .fg-pill:hover:not(:disabled) {
-  background: var(--surface);
+  background: var(--fill-2);
   color: var(--ink);
-  box-shadow: var(--shadow-key-flat);
+  box-shadow: none;
 }
 .fg-pill.fg-on {
-  border-color: var(--line-strong);
-  background: var(--surface);
+  background: var(--sel);
   color: var(--ink);
-  box-shadow: var(--shadow-key);
+  font-weight: 500;
 }
 .fg-pill:active:not(:disabled) {
-  transform: translateY(1px);
+  background: var(--sel);
 }
 .fg-pill:focus-visible {
   outline: 2px solid var(--focus);
@@ -1586,6 +1671,9 @@ section:has(+ .fg-band) > :last-child > li:last-child {
 .fg-pill:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+.fg-pill.fg-on:hover:not(:disabled) {
+  background: var(--sel);
 }
 
 /* ProgressRing: Trame's `.ring` in pixels, a square frame of two-pixel cells lit clockwise. */
@@ -1622,7 +1710,7 @@ section:has(+ .fg-band) > :last-child > li:last-child {
   margin: 0;
   padding: 0;
   list-style: none;
-  font: 500 13px/1 var(--font-sans);
+  font: 500 14px/1 var(--font-sans);
 }
 .fg-stepsbar > li {
   display: flex;
@@ -1651,41 +1739,43 @@ section:has(+ .fg-band) > :last-child > li:last-child {
   display: grid;
   flex: none;
   place-items: center;
-  width: 20px;
-  height: 20px;
-  border: 1px solid var(--line-strong);
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--rim);
   border-radius: var(--radius-1);
   background: var(--surface);
-  font: 500 11px/1 var(--font-mono);
   box-shadow: var(--shadow-key);
   transition:
     background-color var(--motion-base) var(--motion-ease),
     border-color var(--motion-base) var(--motion-ease),
     color var(--motion-base) var(--motion-ease);
+  font: 500 13px/1 var(--ui);
 }
 .fg-stepsbar > li.fg-on {
   color: var(--ink);
+  font-weight: 600;
 }
 .fg-stepsbar > li.fg-on > span {
-  border-color: var(--ink-face);
+  border-color: var(--ink-rim);
   background: var(--ink-face);
   color: var(--inv);
-  box-shadow: var(--shadow-key-ink);
+  box-shadow: var(--elev-part-ink);
 }
 .fg-stepsbar > li.fg-done {
   color: var(--ink-muted);
 }
 .fg-stepsbar > li.fg-done > span {
-  border-color: var(--ink);
+  border-color: var(--rim);
   color: transparent;
-  box-shadow: 0 1px 0 var(--ink-edge);
+  box-shadow: var(--elev-press);
+  background: var(--fill-2);
 }
 /* The pixel tick of Trame: five 2px squares. */
 .fg-stepsbar > li.fg-done > span::after {
   content: "";
   position: absolute;
-  top: 8px;
-  left: 5px;
+  top: 10px;
+  left: 7px;
   width: 2px;
   height: 2px;
   background: var(--ink);
@@ -1744,7 +1834,7 @@ section:has(+ .fg-band) > :last-child > li:last-child {
 }
 .fg-pxbar > i.fg-pxbar-on {
   background: var(--c, var(--ink));
-  box-shadow: 0 1px 0 var(--edge-ink);
+  box-shadow: none;
 }
 .fg-pxbar-success {
   --c: var(--ok);
@@ -1773,7 +1863,7 @@ section:has(+ .fg-band) > :last-child > li:last-child {
   justify-content: center;
   min-width: 12px;
   color: var(--ink-muted);
-  font: 500 12px/1 var(--font-mono);
+  font: 500 13px/1 var(--font-mono);
 }
 .fg-money-amount {
   font-variant-numeric: tabular-nums;

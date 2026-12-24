@@ -15,7 +15,7 @@ import type { Revocations, TrustEnvelope, TrustRoot } from "@stackforge/contract
 import { fromBase64, toBase64, ulid } from "@stackforge/host-core";
 import { identityAuthority, type AccountBindings } from "./accounts.ts";
 import type { Owned } from "./attestations.ts";
-import { NAME } from "./address.ts";
+import { NAME, mainPlace, readPlace, type Place } from "./address.ts";
 import { r2BackupStore, type BackupStore } from "./backup.ts";
 import type { BuildObject } from "./builds.ts";
 import type { StoredIcon } from "./icon.ts";
@@ -186,6 +186,8 @@ export const RESERVED_HANDLES = new Set([
   "support",
   "ui",
   "www",
+  // `xn--` starts an encoded international name: no instance of it could have an address.
+  "xn",
 ]);
 
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}$/;
@@ -245,6 +247,11 @@ export class ControlObject extends DurableObject<ControlBindings> {
         // the column is there already
       }
     }
+    // The instances an Organization opened beside its main one, which has no row: it is the
+    // Organization's own. `storage` is what its objects, keys and backups are named by.
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS instance (address TEXT PRIMARY KEY,
+      organization TEXT NOT NULL, name TEXT NOT NULL, storage TEXT NOT NULL UNIQUE,
+      created INTEGER NOT NULL, deleting INTEGER NOT NULL DEFAULT 0)`);
     // Forgeron's revocation list as last read from the Seal Worker, and which one each
     // Organization holds.
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS revocation_list (one INTEGER PRIMARY KEY
@@ -1773,7 +1780,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
     const store = this.#developers();
     const entry = store.profileApp(app);
     if (entry === null) return { ok: false, message: `${app} is not on a developer's profile.` };
-    const org = this.#find(handle);
+    const org = this.#find(readPlace(handle)?.organization ?? "");
     if (org === null) return { ok: false, message: `${handle} is not an Organization.` };
     const mine = org.owner === answersFor(entry.account);
     const allowed =
@@ -1890,12 +1897,16 @@ export class ControlObject extends DurableObject<ControlBindings> {
     return done;
   }
 
-  /** Every Organization that answers. */
+  /** The address of every instance that answers, main ones included. */
   #handles(): string[] {
     return this.ctx.storage.sql
-      .exec("SELECT handle FROM organization WHERE deleting = 0 ORDER BY handle")
+      .exec(
+        `SELECT handle AS address FROM organization WHERE deleting = 0
+         UNION SELECT i.address FROM instance i JOIN organization o ON o.handle = i.organization
+         WHERE i.deleting = 0 AND o.deleting = 0 ORDER BY address`,
+      )
       .toArray()
-      .map((r) => String(r.handle));
+      .map((r) => String(r.address));
   }
 
   /**
@@ -1949,8 +1960,34 @@ export class ControlObject extends DurableObject<ControlBindings> {
     return found === null ? null : { name: found.name, owner: found.owner };
   }
 
-  #org(handle: string, region?: Region): DurableObjectStub<OrgHostObject> {
-    return regionStub(this.env.SF_ORG_HOST, handle, region ?? this.#regionOf(handle));
+  /** The Org Host of the instance at `address`; an Organization's name is its main one's. */
+  #org(address: string, region?: Region): DurableObjectStub<OrgHostObject> {
+    const { organization, storage } = this.#placeOf(address);
+    return regionStub(this.env.SF_ORG_HOST, storage, region ?? this.#regionOf(organization));
+  }
+
+  #placeOf(address: string): Place {
+    const read = readPlace(address);
+    if (read === null || read.instance === null) return mainPlace(address);
+    const row = this.ctx.storage.sql
+      .exec("SELECT storage FROM instance WHERE address = ?", address)
+      .toArray()[0];
+    if (row === undefined) throw new Error(`There is no instance at ${address}.`);
+    return { organization: read.organization, address, storage: String(row.storage) };
+  }
+
+  /**
+   * What the instance at `address` goes by, while it answers; `null` for none. The front door
+   * asks before anything else.
+   */
+  place(address: string): Place | null {
+    const read = readPlace(address);
+    if (read === null || !this.exists(read.organization)) return null;
+    if (read.instance === null) return mainPlace(address);
+    const open = this.ctx.storage.sql
+      .exec("SELECT 1 FROM instance WHERE address = ? AND deleting = 0", address)
+      .toArray();
+    return open.length === 0 ? null : this.#placeOf(address);
   }
 
   /** The region of the Organization at `handle`; Europe while it is not listed. */
@@ -1983,7 +2020,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
       : null;
   }
 
-  /** Whether an Organization answers at `handle`: the front door asks before anything else. */
+  /** Whether an Organization answers at `handle`. */
   exists(handle: string): boolean {
     const row = Array.from(
       this.ctx.storage.sql.exec("SELECT deleting FROM organization WHERE handle = ?", handle).raw(),
@@ -1991,9 +2028,15 @@ export class ControlObject extends DurableObject<ControlBindings> {
     return row !== undefined && Number(row[0]) === 0;
   }
 
-  /** The name of the Organization at `handle`, while it answers; `null` otherwise. */
-  nameOf(handle: string): string | null {
-    return this.exists(handle) ? (this.#find(handle)?.name ?? null) : null;
+  /** The name shown at `address`, while it answers: the Organization's, and its instance's. */
+  nameOf(address: string): string | null {
+    const place = this.place(address);
+    const name = place === null ? null : (this.#find(place.organization)?.name ?? null);
+    if (name === null || place?.address === place?.organization) return name;
+    const row = this.ctx.storage.sql
+      .exec("SELECT name FROM instance WHERE address = ?", address)
+      .one();
+    return `${name} (${String(row.name)})`;
   }
 
   /** The icon of the Organization at `handle`, while it answers; `null`: none set. */

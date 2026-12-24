@@ -20,7 +20,7 @@
 .fg-doc-ico {
   width: 36px;
   height: 36px;
-  border: 1px solid var(--ink);
+  border: 1px solid var(--rim);
   border-radius: var(--r2);
   box-shadow: var(--elev-key);
   background-color: var(--surface);
@@ -95,5 +95,7 @@
   align-items: center;
   gap: 3px;
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 13px;
+  min-width: 0;
+  white-space: nowrap;
 }

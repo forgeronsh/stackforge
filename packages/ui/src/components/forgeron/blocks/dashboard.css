@@ -9,12 +9,20 @@
   width: 100%;
   margin: 0 auto;
   text-align: left;
-  font: 13px/1.45 var(--ui);
+  font: 14px/1.45 var(--ui);
   color: var(--ink);
+}
+
+.fg-dash > .fg-b-row {
+  flex-wrap: wrap;
+}
+
+.fg-dash .fg-b-row {
+  flex-wrap: wrap;
 }
 .fg-kpis {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   gap: 10px;
 }
 .fg-kpi {
@@ -24,9 +32,9 @@
   gap: 8px;
 }
 .fg-kpi-v {
-  font: 600 26px/1 var(--ui);
-  letter-spacing: -0.02em;
+  letter-spacing: 0;
   font-variant-numeric: tabular-nums;
+  font: 700 30px/36px var(--px);
 }
 .fg-chart-card {
   padding: 16px;
@@ -45,7 +53,7 @@
   justify-content: space-between;
   height: 176px;
   margin: -6px 0;
-  font: 10.5px var(--mono);
+  font: 12px var(--mono);
   color: var(--ink-3);
   text-align: right;
 }
@@ -86,7 +94,7 @@
   display: flex;
   gap: 6%;
   padding: 6px 3% 0;
-  font: 10.5px var(--mono);
+  font: 12px var(--mono);
   color: var(--ink-3);
 }
 .fg-chart-x span {
@@ -96,7 +104,7 @@
 .fg-legend {
   display: flex;
   gap: 14px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-2);
 }
 .fg-legend i {

@@ -13,7 +13,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font: 13px/1.45 var(--ui);
+  font: 14px/1.45 var(--ui);
   -webkit-font-smoothing: antialiased;
   font-feature-settings: "ss01", "cv11";
 }

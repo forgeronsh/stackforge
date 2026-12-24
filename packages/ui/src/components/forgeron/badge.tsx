@@ -15,10 +15,11 @@ export interface BadgeProps extends Omit<ComponentProps<"span">, "children"> {
    */
   tone?: BadgeTone;
   /**
-   * `tag` (default): Trame's tinted tag, to classify. `outline`: Trame's bordered badge on the
-   * surface, the label of a ticket; its hue goes to the dot only.
+   * `tag` (default): Trame's tinted tag, to classify. `outline`: a thin line on the
+   * surface, the label of a ticket; its hue goes to the dot only. `plain`: no line at all, for a list
+   * where the words of each row come first. The three are 20px tall.
    */
-  variant?: "tag" | "outline";
+  variant?: "tag" | "outline" | "plain";
   /** A square dot before the text, in the tone's colour. */
   dot?: boolean;
   /** A pixel icon before the text. */
@@ -61,7 +62,7 @@ export function Badge({
   ...rest
 }: BadgeProps) {
   const child = asChild && isValidElement(children);
-  const outline = variant === "outline";
+  const outline = variant !== "tag";
   return useRender({
     defaultTagName: "span",
     render: child ? children : undefined,
@@ -70,6 +71,7 @@ export function Badge({
       ...rest,
       className: cx(
         outline ? "fg-badge-outline" : "fg-badge",
+        variant === "plain" && "fg-badge-plain",
         !outline && tone === "strong" && "fg-badge-ink",
         BADGE_HUE[tone],
         mono && "fg-badge-mono",

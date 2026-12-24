@@ -9,7 +9,7 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  font: 13px/1.45 var(--font-sans);
+  font: 14px/1.45 var(--font-sans);
   color: var(--ink);
 }
 .fg-tl-item {
@@ -50,7 +50,7 @@
   border-radius: var(--radius-1);
   background: var(--surface);
   color: var(--ink-dim);
-  box-shadow: var(--shadow-key);
+  box-shadow: var(--elev-part);
   transition:
     background-color var(--steps-fill),
     border-color var(--steps-fill),
@@ -58,10 +58,10 @@
 }
 [data-state="done"] > .fg-tl-node,
 [data-state="done"] > .fg-tl-head > .fg-tl-node {
-  border-color: var(--ink);
+  border-color: var(--ink-rim);
   background: var(--ink);
   color: var(--inv);
-  box-shadow: var(--shadow-key-ink);
+  box-shadow: var(--elev-part-ink);
 }
 [data-state="declined"] > .fg-tl-node,
 [data-state="declined"] > .fg-tl-head > .fg-tl-node {
@@ -132,9 +132,9 @@
   background: var(--fill-1);
 }
 .fg-tl-lane[data-state="current"] {
-  border-color: var(--line-strong);
+  border-color: var(--rim);
   background: var(--surface);
-  box-shadow: var(--shadow-key);
+  box-shadow: var(--elev-key);
 }
 .fg-tl-lane .fg-tl-node {
   width: 16px;
@@ -185,7 +185,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-2);
   background: var(--fill-1);
-  font: 12px/20px var(--font-mono);
+  font: 13px/20px var(--font-mono);
   color: var(--ink);
 }
 .fg-log-line {
@@ -250,7 +250,7 @@
 .fg-outline {
   position: relative;
   display: inline-block;
-  font: 13px/1.35 var(--font-sans);
+  font: 14px/1.35 var(--font-sans);
 }
 .fg-outline-dashes {
   display: flex;
@@ -286,7 +286,7 @@
   min-width: 200px;
   max-width: 280px;
   padding: 4px;
-  border: 1px solid var(--line-strong);
+  border: 0;
   border-radius: var(--radius-3);
   background: var(--surface);
   box-shadow: var(--shadow-pop);
@@ -298,11 +298,12 @@
 .fg-outline-list > a {
   display: flex;
   align-items: center;
-  min-height: 28px;
+  min-height: 32px;
   padding: 4px 8px;
   border-radius: 4px;
   color: var(--ink-dim);
   text-decoration: none;
+  font-size: 14px;
 }
 .fg-outline-list > a[data-level="2"] {
   padding-left: 20px;

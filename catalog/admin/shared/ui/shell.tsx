@@ -118,7 +118,6 @@ export function Shell(props: { title: ReactNode; tools?: ReactNode; children: Re
           apps={launcher?.apps ?? []}
           current={launcher?.current ?? "admin"}
           hub={launcher?.hub}
-          system={["admin"]}
         />
       }
       nav={(admin ? PLACES : MEMBER_PLACES).map((section) => ({
