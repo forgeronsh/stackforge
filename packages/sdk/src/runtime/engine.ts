@@ -25,7 +25,7 @@ import { definitionOf, type Branded } from "../definition.ts";
 import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from "../errors.ts";
 import type { OperationDefinition } from "../operations.ts";
 import { decode, toJson } from "./codec.ts";
-import { Writes, kyselyFor, tableRepo } from "./database.ts";
+import { WriteConflict, Writes, kyselyFor, tableRepo } from "./database.ts";
 import { HostSession, MAIN, fromBase64, toBase64, type HostTransport } from "./host.ts";
 import { hostFetch } from "./http.ts";
 import { Registry, type Source } from "./registry.ts";
@@ -122,10 +122,23 @@ interface Scope {
   /** Events this code may emit; undefined: any event the app declares. */
   emits?: readonly string[];
   syncWork: Promise<unknown>[];
+  /** What to tell once the writes are saved: a run that saved nothing emitted nothing. */
+  onCommit: (() => void)[];
   afterCommit: (() => Promise<void>)[];
   /** Business events (`ctx.audit.record`): kept once the writes are. */
   records: BusinessRecord[];
 }
+
+/** How many times code runs when others keep changing what it read, the first time included. */
+const MAX_RUNS = 10;
+/** The longest wait before running again. */
+const MAX_WAIT_MS = 200;
+
+/** A random wait that grows with each run, so that callers in conflict spread out. */
+const pause = (run: number) =>
+  new Promise<void>((done) => {
+    setTimeout(done, Math.random() * Math.min(5 * 2 ** (run - 1), MAX_WAIT_MS));
+  });
 
 const randomId = (prefix: string) => {
   const bytes = crypto.getRandomValues(new Uint8Array(10));
@@ -181,13 +194,16 @@ export class Engine {
         })),
       });
     }
-    const scope = this.#scope(
-      caller,
-      definition.effect === "write" ? "batch" : "forbid",
-      options.emits ?? [],
+    const { result, scope } = await this.#transact(
+      name,
+      () =>
+        this.#scope(
+          caller,
+          definition.effect === "write" ? "batch" : "forbid",
+          options.emits ?? [],
+        ),
+      async (own) => definition.run(parsed.data as never, this.context(own)),
     );
-    const result = await definition.run(parsed.data as never, this.context(scope));
-    await this.#commit(scope);
     const output = options.output;
     const value = output === undefined ? result : output.parse(decode(result, output));
     await this.#after(scope);
@@ -242,9 +258,11 @@ export class Engine {
     if (definition === undefined)
       throw new StackforgeError("NOT_FOUND", `No job named \`${name}\`.`);
     this.#require("jobs.background", `job.${name}`, caller);
-    const scope = this.#scope(caller, "batch");
-    await definition.run(this.#jobRun(scope, name, run), this.context(scope));
-    await this.#commit(scope);
+    const { scope } = await this.#transact(
+      name,
+      () => this.#scope(caller, "batch"),
+      async (own) => definition.run(this.#jobRun(own, name, run), this.context(own)),
+    );
     await this.#after(scope);
   }
 
@@ -260,10 +278,15 @@ export class Engine {
       throw new StackforgeError("NOT_FOUND", `No schedule named \`${name}\`.`);
     this.#require("jobs.background", `schedule.${name}`, caller);
     const parsed = definition.options.input.parse(input);
-    const scope = this.#scope(caller, "batch");
-    const ctx = this.context(scope, { run: this.#jobRun(scope, name, run) });
-    await definition.run(parsed as never, ctx as never);
-    await this.#commit(scope);
+    const { scope } = await this.#transact(
+      name,
+      () => this.#scope(caller, "batch"),
+      async (own) =>
+        definition.run(
+          parsed as never,
+          this.context(own, { run: this.#jobRun(own, name, run) }) as never,
+        ),
+    );
     await this.#after(scope);
   }
 
@@ -279,15 +302,50 @@ export class Engine {
       writes: new Writes(session, mode),
       ...(emits === undefined ? {} : { emits }),
       syncWork: [],
+      onCommit: [],
       afterCommit: [],
       records: [],
     };
+  }
+
+  /**
+   * Runs `code` and saves its writes. When another caller changed what it read in the meantime,
+   * nothing was saved and it runs again from the start, on the new rows and in a new scope. Code
+   * that already did something outside the database that a second run would do twice (a POST, a
+   * bridge call) is not run again: the caller gets the CONFLICT and decides.
+   */
+  async #transact<T>(
+    name: string,
+    open: () => Scope,
+    code: (scope: Scope) => Promise<T>,
+  ): Promise<{ result: T; scope: Scope }> {
+    for (let run = 1; ; run += 1) {
+      const scope = open();
+      try {
+        const result = await code(scope);
+        await this.#commit(scope);
+        return { result, scope };
+      } catch (error) {
+        const effects = [...scope.session.effects];
+        if (!(error instanceof WriteConflict) || effects.length > 0 || run === MAX_RUNS) {
+          if (error instanceof WriteConflict)
+            this.#log(scope, "warn", `\`${name}\` gave up on a write conflict.`, {
+              runs: run,
+              ...(effects.length === 0 ? {} : { alreadyDone: effects }),
+            });
+          throw error;
+        }
+        this.#log(scope, "debug", `\`${name}\` runs again: what it read changed.`, { run });
+        await pause(run);
+      }
+    }
   }
 
   async #commit(scope: Scope): Promise<void> {
     // A sync handler may emit in turn: wait until no new work appears.
     while (scope.syncWork.length > 0) await Promise.all(scope.syncWork.splice(0));
     await scope.writes.flush();
+    for (const tell of scope.onCommit.splice(0)) tell();
     for (const record of scope.records.splice(0)) await this.#keep(scope, record);
   }
 
@@ -331,9 +389,22 @@ export class Engine {
         } else if (this.#steps.has(key)) {
           return this.#steps.get(key) as T;
         }
-        await scope.writes.flush();
+        // What the job did between its steps goes out now, and no step remembers it: a second
+        // run would do it again.
+        const between =
+          scope.syncWork.length +
+            scope.writes.pending.length +
+            scope.onCommit.length +
+            scope.records.length +
+            scope.afterCommit.length >
+          0;
+        await this.#commit(scope);
+        if (between) scope.session.effects.add("work outside steps");
+        const before = new Set(scope.session.effects);
         const value = await body();
-        await scope.writes.flush();
+        // A saved step never runs again, even when the job does: all it started is saved with it.
+        await this.#commit(scope);
+        scope.writes.forgetReads();
         const stored = value === undefined ? null : toJson(value);
         if (hostKeeps)
           await scope.session.call("step.put", owner, {
@@ -342,6 +413,9 @@ export class Engine {
             value: stored,
           });
         else this.#steps.set(key, stored);
+        await this.#after(scope);
+        for (const op of scope.session.effects)
+          if (!before.has(op)) scope.session.effects.delete(op);
         return value;
       },
     };
@@ -483,7 +557,7 @@ export class Engine {
           throw new StackforgeError("FORBIDDEN", `Not allowed by the policy \`${rule}\`.`);
         }
       },
-      db: () => kyselyFor(scope.session, scope.writes),
+      db: () => kyselyFor(scope.writes),
       events: () => ({
         emit: (name: string, payload: unknown) => this.#emit(scope, name, payload),
       }),
@@ -730,7 +804,7 @@ export class Engine {
       const service = registry.services.get(name);
       if (Object.hasOwn(builtins, name)) value = builtins[name]!();
       else if (table !== undefined) {
-        value = tableRepo(table, scope.session, scope.writes, () => ({ now: at(), by: person.id }));
+        value = tableRepo(table, scope.writes, () => ({ now: at(), by: person.id }));
       } else if (service !== undefined) value = service.create(ctx);
       else {
         throw new StackforgeError(
@@ -755,7 +829,8 @@ export class Engine {
     }
     const declared = this.registry.events.get(name);
     const value = declared === undefined ? payload : declared.payload.parse(payload);
-    this.#options.sinks.emitted({ name, payload: value, at: this.now().toISOString() });
+    const event = { name, payload: value, at: this.now().toISOString() };
+    scope.onCommit.push(() => this.#options.sinks.emitted(event));
     for (const handler of this.registry.handlers.values()) {
       if (handler.options.event !== name || handler.options.from !== undefined) continue;
       if (handler.options.mode === "sync") {
@@ -785,10 +860,12 @@ export class Engine {
   }
 
   async #handle(handler: HandlerDefinition, payload: unknown, caller: Caller): Promise<void> {
-    const own = this.#scope(caller, "batch");
-    await handler.run(payload, this.context(own));
-    await this.#commit(own);
-    await this.#after(own);
+    const { scope } = await this.#transact(
+      handler.name,
+      () => this.#scope(caller, "batch"),
+      async (own) => handler.run(payload, this.context(own)),
+    );
+    await this.#after(scope);
   }
 
   /**
@@ -822,7 +899,7 @@ export class Engine {
     const value = message.payload.parse(payload);
     for (const channel of message.channels) {
       const permission = CHANNEL_PERMISSIONS[channel];
-      if (permission !== null && !this.granted(permission)) {
+      if (!this.granted(permission)) {
         this.#options.sinks.trust({
           at: this.now().toISOString(),
           op: `message.${channel}`,
@@ -843,20 +920,27 @@ export class Engine {
           to: [{ person: to }],
           subject,
           ...mailBody(body),
-          tag: message.name
-            .toLowerCase()
-            .replace(/[^a-z0-9_.-]/g, "-")
-            .slice(0, 64),
+          tag: tagOf(message.name),
         });
         continue;
       }
-      this.#options.sinks.deliver({
+      if (channel === "in-app") {
+        this.#notifyInApp(scope, {
+          person: to,
+          ...(render(value) as { title: string; body?: string; link?: string }),
+          tag: tagOf(message.name),
+        });
+        continue;
+      }
+      // sms and chat have no host op yet.
+      const delivery = {
         channel,
         to,
         message: message.name,
         content: render(value),
         at: this.now().toISOString(),
-      });
+      };
+      scope.onCommit.push(() => this.#options.sinks.deliver(delivery));
     }
   }
 
@@ -903,6 +987,31 @@ export class Engine {
     });
   }
 
+  /** Checks a notification now, and leaves it in the person's inbox once the writes are saved. */
+  #notifyInApp(scope: Scope, args: Record<string, unknown>): void {
+    if (scope.writes.mode === "forbid") {
+      throw new StackforgeError("INTERNAL", "A query cannot notify: do it from an action.");
+    }
+    const parsed = operations["notification.send"].args.safeParse(args);
+    if (!parsed.success) {
+      throw new StackforgeError("INVALID_INPUT", "Invalid notification.", {
+        issues: parsed.error.issues.map((i) => ({
+          path: i.path.filter((p): p is string | number => typeof p !== "symbol"),
+          message: i.message,
+        })),
+      });
+    }
+    scope.afterCommit.push(async () => {
+      try {
+        await scope.session.call("notification.send", null, parsed.data);
+      } catch (error) {
+        this.#log(scope, "error", "A notification could not be delivered.", {
+          error: describe(error),
+        });
+      }
+    });
+  }
+
   /**
    * Checks a mail now, so that a wrong one fails in the code that wrote it, and sends it once
    * the scope's writes are saved: a failed action or job sends nothing.
@@ -929,6 +1038,13 @@ export class Engine {
     });
   }
 }
+
+/** A message's name as the short label a host keeps with what it sends. */
+const tagOf = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]/g, "-")
+    .slice(0, 64);
 
 type MailArgs = Record<string, unknown>;
 

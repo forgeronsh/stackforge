@@ -26,7 +26,7 @@ use http_body_util::BodyExt;
 use serde_json::json;
 use sf_core::access::{AppAccess, Method as ProofMethod, SessionPolicy};
 use sf_core::host::Actor;
-use sf_front::{Admission, BoxFuture, Gate, SESSION_COOKIE, Site, cookie};
+use sf_front::{Admission, BoxFuture, Gate, SESSION_COOKIE, Site, cookie, from_own_pages};
 use sf_host::{CapturedMail, Directory, Mailbox, Person, PersonKind};
 use sf_members::{MemberError, Members};
 
@@ -141,6 +141,9 @@ pub struct Org {
     on_mail: Box<dyn Fn(SentMail) + Send + Sync>,
 }
 
+/// The members' database, in the state folder.
+pub(crate) const MEMBERS_FILE: &str = "members.sqlite";
+
 /// Seconds since the epoch.
 pub(crate) fn now() -> i64 {
     SystemTime::now()
@@ -161,7 +164,7 @@ impl Org {
         apps: BTreeMap<String, AppInfo>,
         on_mail: impl Fn(SentMail) + Send + Sync + 'static,
     ) -> Result<Self, SignInError> {
-        let members = Members::file(&state_dir.join("members.sqlite"), config.policy)?;
+        let members = Members::file(&state_dir.join(MEMBERS_FILE), config.policy)?;
         for (name, info) in &apps {
             members.install_app(name, &info.access)?;
         }
@@ -195,6 +198,14 @@ impl Org {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(name.to_owned(), info);
         Ok(())
+    }
+
+    /// The app of an address was removed: it leaves the launcher.
+    pub(crate) fn forget_app(&self, name: &str) {
+        self.apps
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(name);
     }
 
     /// The server's Vault.
@@ -606,6 +617,10 @@ impl Site for SignInSite {
 impl SignInSite {
     async fn serve(&self, request: Request) -> Response<Body> {
         let org = &self.0;
+        // The forms of this site are its own pages': no other page signs a browser in or out.
+        if !from_own_pages(&request) {
+            return page(StatusCode::FORBIDDEN, "Not from this address", "");
+        }
         let method = request.method().clone();
         let path = request.uri().path().to_owned();
         let query = parse_form(request.uri().query().unwrap_or(""));

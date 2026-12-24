@@ -77,6 +77,11 @@ export const CODES = {
   SF0017: { title: "This system cannot confine the build", severity: "error", fixes: [] },
   SF0018: { title: "The project has no lockfile to deploy", severity: "error", fixes: [] },
   SF0019: { title: "No Organization to deploy to", severity: "error", fixes: [] },
+  SF0020: {
+    title: "The running `stackforge dev` cannot be asked, or refused",
+    severity: "error",
+    fixes: [],
+  },
   SF1001: {
     title: "An action that writes has no test",
     severity: "error",

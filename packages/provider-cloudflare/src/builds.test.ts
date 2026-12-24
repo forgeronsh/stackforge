@@ -12,7 +12,7 @@ import { verifySeals } from "@stackforge/host-core/install";
 
 import { root } from "../test/bundle.ts";
 import { trustRoot } from "../test/sealed.ts";
-import { writeZip, type ZipEntry } from "../test/zip.ts";
+import { writeZip, type ZipEntry } from "./zip.ts";
 import { startWorkerd, type Workerd } from "./testing.ts";
 import { checkpointBody, leafHash, treeRoot, verifyInclusion } from "./tlog.ts";
 

@@ -37,6 +37,8 @@ pub const NO_SANDBOX: &str = "SF0017";
 pub const NO_LOCKFILE: &str = "SF0018";
 /// No Organization to deploy to, or several and none named.
 pub const NO_ORGANIZATION: &str = "SF0019";
+/// `stackforge dev` does not run on the project, or refused what was asked.
+pub const NO_DEV: &str = "SF0020";
 /// A file listed for the deploy was never uploaded (C7): the CLI uploads it and starts again.
 pub const NOT_UPLOADED: &str = "SF7003";
 /// A destructive migration needs the developer's confirmation (C7).
@@ -53,6 +55,10 @@ pub const BUNDLE_MISMATCH: &str = "SF2003";
 pub const ONLY_STATIC: &str = "SF3002";
 /// A definition found when the app ran is not readable in the code (D4 comparison).
 pub const ONLY_RUNTIME: &str = "SF3003";
+/// The bundle has no seal this server trusts (C9).
+pub const NO_TRUSTED_SEAL: &str = "SF6002";
+/// The trust root is older than the one already known, or expired (C9).
+pub const OLD_TRUST_ROOT: &str = "SF6011";
 /// An audit export does not verify: its chain, head or signature (C9, Integrity).
 pub const AUDIT_BROKEN: &str = "SF6014";
 /// The build worker stopped or could not start.
@@ -114,6 +120,11 @@ pub const TITLES: &[(&str, &str)] = &[
     (
         WORKER_STOPPED,
         "The build worker stopped or could not start",
+    ),
+    (NO_TRUSTED_SEAL, "The bundle has no seal this server trusts"),
+    (
+        OLD_TRUST_ROOT,
+        "The trust root is older than the one already known",
     ),
     (AUDIT_BROKEN, "The audit log chain is broken"),
     (NO_LOCKFILE, "The project has no lockfile to deploy"),

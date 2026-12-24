@@ -6,12 +6,16 @@
 pub mod acme;
 mod admin;
 mod app;
+mod archive;
 mod authority;
+pub mod backup;
 mod bridges;
 mod codemode;
 pub mod dev;
+pub mod dev_control;
 pub mod door;
 mod files;
+mod floor;
 pub mod host_http;
 pub mod hub;
 pub mod install;

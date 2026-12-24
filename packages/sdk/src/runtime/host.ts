@@ -38,8 +38,27 @@ const KINDS: Partial<Record<HostError["kind"], ErrorCode>> = {
   integrity_degraded: "UNAVAILABLE",
 };
 
+/** `UNIQUE constraint failed: labels.teamId, labels.name`, as every SQLite says it. */
+const UNIQUE = /UNIQUE constraint failed: ((?:[^\s.,:]+\.[^\s,:]+(?:, )?)+)/;
+
+/** A row refused because another holds the same values: which table, which fields. */
+function duplicate(error: HostError): StackforgeError | undefined {
+  const columns = UNIQUE.exec(error.message)?.[1]?.split(", ");
+  if (error.kind !== "constraint_failed" || columns === undefined) return undefined;
+  const table = columns[0]!.slice(0, columns[0]!.indexOf("."));
+  const fields = columns.map((c) => c.slice(c.indexOf(".") + 1));
+  return new StackforgeError(
+    "CONFLICT",
+    `Another row of \`${table}\` already has this ${fields.map((f) => `\`${f}\``).join(" and ")}.`,
+    { diagnostic: error.code, data: { table, fields } },
+    error,
+  );
+}
+
 /** A refusal of the host, as the code of the app sees it. */
-function fromHostError(op: string, error: HostError): StackforgeError {
+export function fromHostError(op: string, error: HostError): StackforgeError {
+  const repeated = duplicate(error);
+  if (repeated !== undefined) return repeated;
   return new StackforgeError(
     KINDS[error.kind] ?? "INTERNAL",
     error.message,
@@ -52,10 +71,26 @@ function fromHostError(op: string, error: HostError): StackforgeError {
   );
 }
 
+/** The methods of `http.fetch` that change nothing there. */
+const READING = new Set(["GET", "HEAD"]);
+
+/**
+ * Whether running a call again leaves things as one run would: a read, a write under a key (the
+ * last one wins), a timer with a key (it moves). The others add something each time.
+ */
+function repeatable(op: string, args: unknown): boolean {
+  if (op === "schedule.at") return (args as { key?: string }).key !== undefined;
+  if (op === "http.fetch") return READING.has((args as { method?: string }).method ?? "GET");
+  if (op.startsWith("admin.")) return /\.(list|get|search|versions)$/.test(op);
+  return !["queue.send", "queue.send_batch", "bridge.call"].includes(op);
+}
+
 /** The calls of one request, job or delivery: they carry its request id and ticket. */
 export class HostSession {
   readonly #transport: HostTransport;
   readonly #ctx: { request_id: string; ticket?: string };
+  /** What reached outside the database and would happen twice if the code ran again. */
+  readonly effects = new Set<string>();
 
   constructor(transport: HostTransport, requestId: string, ticket?: string) {
     this.#transport = transport;
@@ -65,6 +100,7 @@ export class HostSession {
 
   /** The raw reply, for the callers that handle a refusal themselves. */
   reply(op: string, resource: string | null, args: unknown): Promise<HostReply> {
+    if (!repeatable(op, args)) this.effects.add(op);
     return this.#transport.call({ op, resource, args, ctx: this.#ctx });
   }
 

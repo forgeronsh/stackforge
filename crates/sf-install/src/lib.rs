@@ -18,7 +18,7 @@
 //! The installer does not run the app: the server hands it a [`Runtime`] that stops the app
 //! and opens its data on a given version (applying that version's migrations).
 
-mod certificate;
+pub mod certificate;
 mod data;
 mod installer;
 mod release;

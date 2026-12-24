@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS app_session (token_sha256 TEXT PRIMARY KEY, org_sessi
 CREATE TABLE IF NOT EXISTS handshake_code (code_sha256 TEXT PRIMARY KEY, org_session TEXT NOT NULL REFERENCES org_session(id) ON DELETE CASCADE, app TEXT NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sign_in_code (email TEXT PRIMARY KEY, code_sha256 TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sign_in_rate (email TEXT PRIMARY KEY, window_start INTEGER NOT NULL, sent INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS notification (id INTEGER PRIMARY KEY AUTOINCREMENT, person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, app TEXT NOT NULL, tag TEXT, title TEXT NOT NULL, body TEXT, link TEXT, created INTEGER NOT NULL, read INTEGER);
+CREATE INDEX IF NOT EXISTS notification_person ON notification (person, id);
 CREATE TABLE IF NOT EXISTS oauth_client (id TEXT PRIMARY KEY, name TEXT NOT NULL, redirect_uris TEXT NOT NULL, kind TEXT NOT NULL, created INTEGER NOT NULL, fetched INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS oauth_grant (id TEXT PRIMARY KEY, client TEXT NOT NULL, person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, resource TEXT NOT NULL, scope TEXT NOT NULL, method TEXT NOT NULL, authenticated_at INTEGER NOT NULL, created INTEGER NOT NULL, used INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS oauth_code (code_sha256 TEXT PRIMARY KEY, client TEXT NOT NULL, person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, redirect_uri TEXT NOT NULL, challenge TEXT NOT NULL, resource TEXT NOT NULL, scope TEXT NOT NULL, method TEXT NOT NULL, authenticated_at INTEGER NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, grant_id TEXT);
@@ -917,6 +919,25 @@ impl Members {
         self.conn.execute(
             "UPDATE org_session SET revoked = 1 WHERE person = ?1",
             params![person],
+        )?;
+        Ok(())
+    }
+
+    /// Ends every session, every code and every connection of an MCP client: after a restore,
+    /// those ended since the backup would live again.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn end_every_session(&self) -> Result<(), MemberError> {
+        self.conn.execute_batch(
+            "BEGIN;
+             DELETE FROM app_session;
+             DELETE FROM handshake_code;
+             DELETE FROM sign_in_code;
+             DELETE FROM oauth_token;
+             DELETE FROM oauth_code;
+             UPDATE org_session SET revoked = 1;
+             COMMIT;",
         )?;
         Ok(())
     }
