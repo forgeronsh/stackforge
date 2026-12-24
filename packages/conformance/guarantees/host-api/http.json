@@ -16,7 +16,8 @@
       "localhost",
       "10.0.0.8",
       "printer.local",
-      "intranet"
+      "intranet",
+      "printer.local."
     ],
     "outside": {
       "https://api.example.com/v1/rates?day=1": {
@@ -447,7 +448,7 @@
     },
     {
       "id": "HA-HTTP-07",
-      "title": "An IP address or a name of a private network is refused, even declared",
+      "title": "An IP address or a name of a private network is refused, even declared, with a final dot or not",
       "steps": [
         {
           "call": {
@@ -509,6 +510,33 @@
             "resource": null,
             "args": {
               "url": "https://printer.local/"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "network.fetch",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "http.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "http.fetch",
+            "resource": null,
+            "args": {
+              "url": "https://printer.local./"
             }
           },
           "expect": {

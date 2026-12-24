@@ -305,6 +305,14 @@ describe("backups of an Organization", () => {
       reason: "damaged_backup",
     });
     expect(await facts()).toEqual(now);
+
+    // Deleted while a backup is under way: that backup leaves nothing behind.
+    await worker.fetch("/__test/bucket?slow=400");
+    const late = org("backup");
+    await new Promise((resolve) => setTimeout(resolve, 200));
     await org("destroy");
+    await late;
+    for (const kept of ["/", ".parts/", ".meta/", ".files-refs/"])
+      expect(await bucketKeys(`globex${kept}`)).toEqual([]);
   }, 30_000);
 });

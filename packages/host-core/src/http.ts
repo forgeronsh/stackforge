@@ -54,6 +54,8 @@ export function refusedAddress(
     return "An app calls https addresses only, on their usual port.";
   if (host.startsWith("[") || /^[\d.]+$/.test(host))
     return "An app calls a host by its name, never by its IP address.";
+  // `printer.local.` is `printer.local` for a resolver, not for the checks below.
+  if (host.endsWith(".")) return "An app calls a host by its name, without a final dot.";
   if (!host.includes(".") || PRIVATE_SUFFIXES.some((suffix) => host.endsWith(suffix)))
     return `\`${host}\` is a name of a private network.`;
   const own = (options.ownDomains ?? []).map((d) => d.toLowerCase()).filter((d) => d !== "");
