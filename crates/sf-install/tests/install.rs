@@ -48,6 +48,7 @@ fn policy(developer_mode: bool) -> Policy {
     Policy {
         root: serde_json::from_value(root).unwrap(),
         revoked: BTreeSet::new(),
+        stolen_since: std::collections::BTreeMap::new(),
         organization: ORG.into(),
         developer_mode,
         only_trusted: false,

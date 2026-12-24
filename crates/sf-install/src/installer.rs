@@ -79,6 +79,9 @@ pub struct Release {
     pub partner: Option<PartnerGrant>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
+    /// When Forgeron built or dated it, from its own seal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub built_at: Option<String>,
     pub migrations: Vec<MigrationRef>,
     pub permissions: BTreeMap<String, Value>,
     #[serde(default, skip_serializing_if = "Value::is_null")]
@@ -385,6 +388,7 @@ impl Installer {
             publisher: verified.publisher,
             partner: verified.partner,
             expires_at: verified.expires_at,
+            built_at: verified.built_at,
             migrations: parsed.migrations.clone(),
             permissions,
             bridges: parsed

@@ -6,11 +6,14 @@
  * - A list counts when an authority of the root with the `revocation` role signed it, and only
  *   its `sequence` says it is newer: an older one never comes back, so nothing is un-revoked by
  *   replaying it.
- * - A version that stands on something revoked no longer installs, waits or comes back. The live
+ * - A version that stands on something revoked no longer installs, waits or comes back, unless
+ *   that is a stolen key and Forgeron's seal, or the day this server took the version, proves it
+ *   older than the theft. The live
  *   one is flagged with the reason and keeps serving: C9 never takes an app away from its people.
  */
 import {
   RevocationsSchema,
+  revokedUnder,
   TRUST_PAYLOAD_TYPES,
   TrustEnvelopeSchema,
   verifyTrustEnvelope,
@@ -79,11 +82,11 @@ export function revocationOf(
 
 /** Why a version the server holds may not go live now (approved, or gone back to); or `null`. */
 export function staleRefusal(
-  release: SealedRelease,
-  policy: Pick<SealPolicy, "revoked" | "developerMode">,
+  release: SealedRelease & { receivedAt?: string },
+  policy: Pick<SealPolicy, "revoked" | "stolenSince" | "developerMode">,
   now: string,
 ): InstallRefusal | null {
-  const gone = reliesOf(release).find((r) => policy.revoked.has(r));
+  const gone = revokedUnder(reliesOf(release), policy, release);
   if (gone !== undefined) return revokedRefusal(gone);
   const { distribution, expiresAt } = release;
   if ((distribution === "development" || distribution === "unverified") && !policy.developerMode)

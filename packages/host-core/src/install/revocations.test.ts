@@ -5,7 +5,12 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { TrustRootSchema, revokedSet, type Revocations } from "@stackforge/contracts/trust";
+import {
+  TrustRootSchema,
+  revokedSet,
+  stolenSince,
+  type Revocations,
+} from "@stackforge/contracts/trust";
 import { describe, expect, it } from "vitest";
 
 import type { Release } from "./installer.ts";
@@ -34,7 +39,8 @@ function shownBy(list: Revocations, c: Case) {
   const revoked = revokedSet(list);
   const by = revocationOf(c.release, list.entries);
   const shown = shownLevel(c.release, revoked, c.now);
-  const stale = staleRefusal(c.release, { revoked, developerMode: c.developerMode }, c.now);
+  const policy = { revoked, stolenSince: stolenSince(list), developerMode: c.developerMode };
+  const stale = staleRefusal(c.release, policy, c.now);
   return {
     sequence: list.sequence,
     revokedBy: by === null ? null : `${by.kind}:${by.subject}`,

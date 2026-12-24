@@ -565,4 +565,35 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect((await org("isolation")).result).toEqual({ on: false, allow: [] });
     expect((await org("instance")).result).toBe(instance);
   });
+
+  it("moves the date of a theft earlier, never later", async () => {
+    const stolen = async (compromisedAt?: string) => {
+      const answer = await at(`${ACCOUNT}/v1/operator/revocations/add`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${OPERATOR}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "device",
+          subject: "dev_01JF0000000000000000000ZED",
+          reason: "key-compromise",
+          ...(compromisedAt === undefined ? {} : { compromisedAt }),
+        }),
+      });
+      expect(await answer.json()).toMatchObject({ ok: true });
+      const list = (await (await at(`${ACCOUNT}/v1/revocations`)).json()) as { payload: string };
+      const { sequence, entries } = JSON.parse(Buffer.from(list.payload, "base64").toString()) as {
+        sequence: number;
+        entries: { subject: string; compromisedAt?: string }[];
+      };
+      const entry = entries.find((e) => e.subject === "dev_01JF0000000000000000000ZED");
+      return { sequence, since: entry?.compromisedAt };
+    };
+    const first = await stolen("2026-12-10T00:00:00Z");
+    expect(first.since).toBe("2026-12-10T00:00:00Z");
+    expect(await stolen("2026-12-12T00:00:00Z")).toEqual(first);
+    expect(await stolen()).toEqual(first);
+    expect(await stolen("2026-12-08T00:00:00Z")).toEqual({
+      sequence: first.sequence + 1,
+      since: "2026-12-08T00:00:00Z",
+    });
+  });
 });

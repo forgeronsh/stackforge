@@ -5,7 +5,9 @@
 //! - A list counts when an authority of the root with the `revocation` role signed it, and only
 //!   its `sequence` says it is newer: an older one never comes back, so nothing is un-revoked by
 //!   replaying it.
-//! - A version that stands on something revoked no longer installs, waits or comes back. The live
+//! - A version that stands on something revoked no longer installs, waits or comes back, unless
+//!   that is a stolen key and Forgeron's seal, or the day this server took the version, proves it
+//!   older than the theft. The live
 //!   one is flagged with the reason and keeps serving: C9 never takes an app away from its
 //!   people.
 
@@ -17,7 +19,7 @@ use sf_contract::revocations::{Revocation, RevocationKind, Revocations};
 use sf_contract::trust_envelope::{TrustEnvelope, TrustEnvelopePayloadType};
 use sf_contract::trust_root::TrustRoot;
 
-use crate::seal::{self, Distribution, Policy, TrustLevel, revoked_refusal};
+use crate::seal::{self, Distribution, Policy, TrustLevel, revoked_refusal, revoked_under};
 use crate::{Refusal, Release};
 
 /// The list `envelope` holds, when it may take the place of the one of sequence `held` (0: none
@@ -101,10 +103,14 @@ pub fn revocation_of<'a>(release: &Release, entries: &'a [Revocation]) -> Option
 /// SF6005 when something it stands on was revoked, SF7009 or SF6002 when it needs the developer
 /// mode, SF6009 when it expired.
 pub fn still_good(release: &Release, policy: &Policy, now: DateTime<Utc>) -> Result<(), Refusal> {
-    if let Some(gone) = relies_of(release)
-        .iter()
-        .find(|r| policy.revoked.contains(*r))
-    {
+    let date = |at: &str| {
+        DateTime::parse_from_rfc3339(at)
+            .ok()
+            .map(|at| at.with_timezone(&Utc))
+    };
+    let relies = relies_of(release);
+    let built_at = release.built_at.as_deref().and_then(date);
+    if let Some(gone) = revoked_under(&relies, policy, built_at, date(&release.received_at)) {
         return Err(revoked_refusal(gone));
     }
     let development = release.distribution == Distribution::Development;

@@ -61,7 +61,11 @@ export class RevocationsObject extends DurableObject<RevocationBindings> {
     return id === undefined || key === undefined ? null : localSigner(id, key);
   }
 
-  /** Revokes `entry` and gives the new list; the same thing twice is revoked once. */
+  /**
+   * Revokes `entry` and gives the new list. The same thing again changes one fact only: a key
+   * turns out to have been stolen earlier than was thought. The date of a theft never moves
+   * later, and a key revoked with no date never gets one: what was refused stays refused.
+   */
   async add(
     entry: NewRevocation,
   ): Promise<({ ok: true } & SignedRevocations) | { ok: false; reason: RevocationRefusal }> {
@@ -85,7 +89,18 @@ export class RevocationsObject extends DurableObject<RevocationBindings> {
         revokedAt,
         compromisedAt ?? null,
       ).rowsWritten;
-      return { ok: true as const, ...(await this.#list(signer, added > 0)) };
+      const earlier =
+        added === 0 &&
+        compromisedAt !== undefined &&
+        this.ctx.storage.sql.exec(
+          `UPDATE revocation SET compromised_at = ? WHERE kind = ? AND subject = ?
+            AND unixepoch(compromised_at) > unixepoch(?)`,
+          compromisedAt,
+          kind,
+          subject,
+          compromisedAt,
+        ).rowsWritten > 0;
+      return { ok: true as const, ...(await this.#list(signer, added > 0 || earlier)) };
     });
   }
 

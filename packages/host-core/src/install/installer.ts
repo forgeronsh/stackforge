@@ -334,6 +334,7 @@ export class Installer {
       ...(sealed.publisher === null ? {} : { publisher: sealed.publisher }),
       ...(sealed.partner === null ? {} : { partner: sealed.partner }),
       expiresAt: sealed.expiresAt,
+      ...(sealed.builtAt === undefined ? {} : { builtAt: sealed.builtAt }),
       migrations: p.migrations,
       permissions: p.permissions,
       bridges: p.bridges,

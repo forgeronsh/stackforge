@@ -369,6 +369,7 @@ struct Case {
     clearances: Vec<Value>,
     root: Value,
     revoked: Vec<String>,
+    stolen_since: Vec<(String, &'static str)>,
     developer_mode: bool,
     only_trusted: bool,
     official_builds_only: bool,
@@ -386,6 +387,7 @@ impl Case {
             clearances: vec![],
             root: root(vec![]),
             revoked: vec![],
+            stolen_since: vec![],
             developer_mode: false,
             only_trusted: false,
             official_builds_only: false,
@@ -1092,10 +1094,41 @@ fn alone_cases() -> Vec<Case> {
             ..s
         })
     };
+    // The device, or Forgeron's own key, was stolen at a date; Forgeron's seal says 11:00.
+    let stolen = |name, key: String, at, seals: &[Seal<'_>]| Case {
+        revoked: vec![key.clone()],
+        stolen_since: vec![(key, at)],
+        ..case(name, seals)
+    };
+    let device = || format!("device:{DEVICE}");
     let built = || built_and_sealed(app, ORG);
     let usage = "system.usage.manage";
     let to_app = |permission| granted(json!({ "apps": [app] }), permission);
     vec![
+        stolen(
+            "dated-by-forgeron-before-the-theft",
+            device(),
+            "2026-12-17T11:30:00Z",
+            &dated("internal"),
+        ),
+        stolen(
+            "dated-by-forgeron-after-the-theft",
+            device(),
+            "2026-12-17T10:30:00Z",
+            &dated("internal"),
+        ),
+        stolen(
+            "no-date-from-forgeron-and-a-theft",
+            device(),
+            "2026-12-17T11:30:00Z",
+            &built(),
+        ),
+        stolen(
+            "dated-with-a-stolen-forgeron-key",
+            "authority:forgeron-release-test".into(),
+            "2026-12-17T11:30:00Z",
+            &dated("internal"),
+        ),
         case(
             "a-developer-alone-for-any-organization",
             &[Seal {
@@ -1402,6 +1435,12 @@ fn run(case: &Value) -> Value {
             .iter()
             .map(|v| v.as_str().unwrap().to_owned())
             .collect::<BTreeSet<_>>(),
+        stolen_since: case["policy"]["stolenSince"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(key, at)| (key.clone(), at.as_str().unwrap().parse().unwrap()))
+            .collect(),
         organization: case["policy"]["organization"].as_str().unwrap().into(),
         developer_mode: case["policy"]["developerMode"].as_bool().unwrap(),
         only_trusted: case["policy"]["onlyTrusted"].as_bool().unwrap_or(false),
@@ -1478,6 +1517,14 @@ fn both_runtimes_check_seals_alike() {
             });
             if let Some(instance) = c.instance {
                 case["policy"]["instance"] = json!(instance);
+            }
+            if !c.stolen_since.is_empty() {
+                case["policy"]["stolenSince"] = c
+                    .stolen_since
+                    .into_iter()
+                    .map(|(key, at)| (key, json!(at)))
+                    .collect::<serde_json::Map<_, _>>()
+                    .into();
             }
             if let Some(open) = c.isolation {
                 case["policy"]["isolation"] = json!(open);

@@ -19,7 +19,7 @@
 //! an organization's own key in its own root (self-hosting), and a bundle a service key sent
 //! (Forgeron knows the key's owner).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -35,6 +35,7 @@ use sf_contract::release_statement::{
     ReleasePredicate, ReleasePredicateDistribution, ReleasePredicateOwnerKind,
     ReleasePredicateSignerVia, ReleaseStatement,
 };
+use sf_contract::revocations::{RevocationKind, RevocationReason};
 use sf_contract::signature::{
     SignatureEntryRole, SignatureEntryVerificationMaterial, SignatureEnvelope,
 };
@@ -51,6 +52,8 @@ pub struct Policy {
     pub root: TrustRoot,
     /// Revoked things as `<kind>:<subject>` (`bundle:sha256:…`, `authority:moreau-root`).
     pub revoked: BTreeSet<String>,
+    /// Since when a stolen key was in other hands: a version proven older is still good.
+    pub stolen_since: BTreeMap<String, DateTime<Utc>>,
     /// The organization this server belongs to (its handle).
     pub organization: String,
     /// Which of its instances this server is (`inst_…`), when it knows.
@@ -75,6 +78,40 @@ impl Policy {
             .iter()
             .map(crate::revocations::key_of)
             .collect()
+    }
+
+    /// Since when each stolen key of the list may have been in other hands, as
+    /// [`Policy::stolen_since`] keeps it. Only what was revoked for a theft, and for nothing
+    /// else, whose date Forgeron gave: anything else is revoked whatever the date.
+    #[must_use]
+    pub fn stolen_from(
+        list: &sf_contract::revocations::Revocations,
+    ) -> BTreeMap<String, DateTime<Utc>> {
+        let mut since: BTreeMap<String, DateTime<Utc>> = BTreeMap::new();
+        let mut always = BTreeSet::new();
+        for entry in &list.entries {
+            let key = crate::revocations::key_of(entry);
+            let stolen = entry.reason == RevocationReason::KeyCompromise
+                && matches!(
+                    entry.kind,
+                    RevocationKind::Device
+                        | RevocationKind::IdentityCertificate
+                        | RevocationKind::Authority
+                );
+            match entry.compromised_at {
+                Some(at) if stolen => {
+                    since
+                        .entry(key)
+                        .and_modify(|known| *known = at.min(*known))
+                        .or_insert(at);
+                }
+                _ => {
+                    always.insert(key);
+                }
+            }
+        }
+        since.retain(|key, _| !always.contains(key));
+        since
     }
 }
 
@@ -162,6 +199,8 @@ pub struct Verified {
     pub partner: Option<PartnerGrant>,
     /// RFC 3339, for a development release.
     pub expires_at: Option<String>,
+    /// When Forgeron built or dated it, from its own seal (RFC 3339).
+    pub built_at: Option<String>,
 }
 
 /// What the bundle asks of the server: its id, version and permissions, from manifest.json.
@@ -360,6 +399,32 @@ fn certificate_seal<'a>(
             handle: handle.to_string(),
             device: device.id.to_string(),
         }),
+    })
+}
+
+/// What takes down a version that stands on `relies`, if anything: the first thing revoked,
+/// unless it is a stolen key and the version is proven older than the theft, by Forgeron's seal
+/// (`built_at`) or by the day this server took it (`received_at`). Forgeron's date says nothing
+/// about one of the root's own keys: it may be the stolen one.
+#[must_use]
+pub fn revoked_under<'a>(
+    relies: &'a [String],
+    policy: &Policy,
+    built_at: Option<DateTime<Utc>>,
+    received_at: Option<DateTime<Utc>>,
+) -> Option<&'a String> {
+    relies.iter().find(|key| {
+        if !policy.revoked.contains(*key) {
+            return false;
+        }
+        let built_at = built_at.filter(|_| !key.starts_with("authority:"));
+        let older = |since: &DateTime<Utc>| {
+            [built_at, received_at]
+                .into_iter()
+                .flatten()
+                .any(|at| at < *since)
+        };
+        !policy.stolen_since.get(*key).is_some_and(older)
     })
 }
 
@@ -645,7 +710,7 @@ pub fn verify(
                 )),
             );
         }
-        if let Some(gone) = seal.relies.iter().find(|r| policy.revoked.contains(*r)) {
+        if let Some(gone) = revoked_under(&seal.relies, policy, built_at, None) {
             return Err(revoked_refusal(gone));
         }
         if let Some(authority) = seal.authority
@@ -846,6 +911,7 @@ pub fn verify(
         relies: relies.into_iter().collect(),
         partner,
         expires_at: expires_at.map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+        built_at: built_at.map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
     })
 }
 
@@ -1039,6 +1105,7 @@ fn unverified(
         relies: vec![format!("bundle:{digest}")],
         partner: None,
         expires_at: None,
+        built_at: None,
     })
 }
 

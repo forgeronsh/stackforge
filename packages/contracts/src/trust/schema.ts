@@ -406,7 +406,8 @@ export const RevocationSchema = z
     revokedAt: TimeSchema,
     /**
      * For a stolen key or device: since when it may have been in other hands, when that is known.
-     * Never after `revokedAt`. Told to people; no check reads it yet.
+     * Never after `revokedAt`. A version proven older than that still installs and comes back
+     * ({@link stolenSince}); without it, none is.
      */
     compromisedAt: TimeSchema.optional(),
   })
