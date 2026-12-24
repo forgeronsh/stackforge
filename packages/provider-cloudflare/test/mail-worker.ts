@@ -84,7 +84,7 @@ export default {
       case "/backup": {
         const kept = await host.exportData();
         await host.importData(kept as never);
-        return Response.json(JSON.stringify(kept).includes("sf_mail_"));
+        return Response.json(JSON.stringify(kept).includes("sf_mail_queue"));
       }
       default:
         return new Response("not found", { status: 404 });
