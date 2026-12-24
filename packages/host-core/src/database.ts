@@ -2,17 +2,13 @@
  * A database resource of host-api/1 on a SQLite driver: the statements an app may run, the values
  * it may bind, the replies and the refusals, the same on every host written in TypeScript.
  */
-import {
-  hostError,
-  limits,
-  type HostError,
-  type OpResult,
-  type SqlValue,
-} from "@stackforge/contracts/host-api";
+import { hostError, limits, type OpResult, type SqlValue } from "@stackforge/contracts/host-api";
 
 import { byteLength, fromBase64, toBase64 } from "./bytes.ts";
 import { fingerprint } from "./digest.ts";
 import { SqlFailure, scalar, type SqlCell, type SqlDriver, type SqlParam } from "./driver.ts";
+import { Failure } from "./failure.ts";
+import { WorkStore, type Work } from "./work.ts";
 
 export type QueryResult = OpResult<"database.query">;
 export type Statement = { sql: string; params: SqlValue[] };
@@ -21,37 +17,19 @@ export type Batch = {
   statements: Statement[];
   /** The reads the statements were decided on (`database.batch`, `reads`). */
   reads?: { revision: string; queries: (Statement & { digest: string })[] } | undefined;
+  /** The runs that start, move on or end with the statements. */
+  work?: Work | undefined;
 };
 
 /** Statements an app may not run: the schema changes only through the bundle's migrations. */
 const forbidden =
   /^\s*(create|alter|drop|attach|detach|pragma|vacuum|reindex|begin|commit|rollback|savepoint|release)\b/i;
 
+/** The host's own tables beside the app's: its migrations, its runs. */
+const hidden = /\b_sf_/i;
+
 /** Only an insert has a row id of its own; SQLite would repeat the previous one otherwise. */
 const inserts = /^\s*(insert|replace)\b/i;
-
-/** A refusal of the host, thrown inside host-core and turned into a reply at the edge. */
-export class Failure extends Error {
-  readonly error: HostError;
-  constructor(error: HostError) {
-    super(error.message);
-    this.error = error;
-    Object.defineProperty(this, FAILURE, { value: true });
-  }
-
-  /**
-   * Whether `error` is a Failure, also one made by another copy of this package (an app's tests
-   * may load host-core twice: through the SDK and through the testing package).
-   */
-  static is(error: unknown): error is Failure {
-    return (
-      error instanceof Failure ||
-      (typeof error === "object" && error !== null && FAILURE in error && "error" in error)
-    );
-  }
-}
-
-const FAILURE = Symbol.for("stackforge.host-failure");
 
 /**
  * One database resource. `readOnly`: the data domain is granted for reading only. `epoch` names
@@ -62,6 +40,7 @@ export class AppDatabase {
   readonly #driver: SqlDriver;
   readonly #readOnly: boolean;
   readonly #epoch: string;
+  #runs: WorkStore | undefined;
 
   constructor(driver: SqlDriver, readOnly = false, epoch: string = crypto.randomUUID()) {
     this.#driver = driver;
@@ -85,11 +64,24 @@ export class AppDatabase {
     });
   }
 
-  batch({ statements, reads }: Batch): { results: QueryResult[] } {
+  batch({ statements, reads, work }: Batch, now: number): { results: QueryResult[] } {
+    // Before the transaction: it may create its tables.
+    const runs = work === undefined ? undefined : this.#work();
     return this.#guarded(() => {
       if (reads !== undefined) this.#check(reads);
-      return { results: statements.map((statement, index) => this.#run(statement, index)) };
+      const results = statements.map((statement, index) => this.#run(statement, index));
+      if (work !== undefined) runs?.apply(work, now);
+      return { results };
     });
+  }
+
+  /** The run of a name by its id, or the last one of its key. */
+  run(by: Parameters<WorkStore["find"]>[0]): ReturnType<WorkStore["find"]> {
+    return this.#work().find(by);
+  }
+
+  #work(): WorkStore {
+    return (this.#runs ??= new WorkStore(this.#driver));
   }
 
   #changes(): number {
@@ -139,6 +131,11 @@ export class AppDatabase {
           "forbidden_statement",
           `Statement ${index} changes the schema or the transaction; use a migration or a batch.`,
         ),
+      );
+    }
+    if (hidden.test(statement.sql)) {
+      throw new Failure(
+        hostError("forbidden_statement", `Statement ${index} names a table of the host.`),
       );
     }
     if (byteLength(statement.sql) > limits.sql_bytes) {

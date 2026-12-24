@@ -17,9 +17,13 @@ use sf_core::host::{ErrorKind, HostError, OpResult, limits};
 use sha2::{Digest, Sha256};
 
 use crate::clock::{Clock, Started};
+use crate::work::{self, Work};
 
 /// The table where the host notes the migrations it applied. The app cannot read or write it.
 const MIGRATIONS_TABLE: &str = "_stackforge_migrations";
+
+/// How the names of the host's other tables start (the runs). The app cannot reach them either.
+const HOST_TABLES: &str = "_sf_";
 
 /// The largest integer JSON carries exactly: beyond it a value is tagged `$bigint`.
 const SAFE_INTEGER: i64 = 9_007_199_254_740_991;
@@ -60,6 +64,8 @@ pub struct Database {
     /// The time this database has been open. `SQLite` counts the changes of one connection only,
     /// so a count means nothing after a restart: a revision of another epoch never matches.
     epoch: String,
+    /// The tables of the runs are there.
+    has_runs: bool,
 }
 
 impl Database {
@@ -140,6 +146,7 @@ impl Database {
                 conn,
                 internal,
                 epoch,
+                has_runs: false,
             },
             applied,
         ))
@@ -200,7 +207,11 @@ impl Database {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        self.internal_sql("BEGIN")?;
+        let work = args.get("work");
+        if work.is_some() {
+            self.keep_runs()?;
+        }
+        self.internal_sql("BEGIN IMMEDIATE")?;
         if let Some(reads) = args.get("reads")
             && let Err(error) = self.check_reads(reads, clock, started)
         {
@@ -217,15 +228,49 @@ impl Database {
                 }
             }
         }
+        if let Some(work) = work
+            && let Err(error) = self.internally(|| Work(&self.conn).apply(work, now_of(clock)))
+        {
+            self.internal_sql("ROLLBACK")?;
+            return Err(error);
+        }
         self.internal_sql("COMMIT")?;
         Ok(json!({ "results": results }))
     }
 
-    fn internal_sql(&self, sql: &str) -> Result<(), HostError> {
+    /// Reads or moves the runs of the app, in a transaction of its own; `now` in milliseconds.
+    pub fn runs<T>(
+        &mut self,
+        clock: &Clock,
+        act: impl FnOnce(&Work<'_>, i64) -> Result<T, HostError>,
+    ) -> Result<T, HostError> {
+        self.keep_runs()?;
+        self.internal_sql("BEGIN IMMEDIATE")?;
+        let done = self.internally(|| act(&Work(&self.conn), now_of(clock)));
+        self.internal_sql(if done.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
+        done
+    }
+
+    /// Creates the tables of the runs the first time they are needed.
+    fn keep_runs(&mut self) -> Result<(), HostError> {
+        if !self.has_runs {
+            self.internal_sql(work::SCHEMA)?;
+            self.has_runs = true;
+        }
+        Ok(())
+    }
+
+    /// Runs statements of the host itself, which the authorizer lets through.
+    fn internally<T>(&self, act: impl FnOnce() -> T) -> T {
         self.internal.store(true, Ordering::SeqCst);
-        let result = self.conn.execute_batch(sql);
+        let result = act();
         self.internal.store(false, Ordering::SeqCst);
-        result.map_err(|e| HostError::new(ErrorKind::Internal, format!("{sql} failed: {e}")))
+        result
+    }
+
+    fn internal_sql(&self, sql: &str) -> Result<(), HostError> {
+        self.internally(|| self.conn.execute_batch(sql))
+            .map_err(|e| HostError::new(ErrorKind::Internal, format!("{sql} failed: {e}")))
     }
 
     fn run(&self, statement: &Value, index: usize, clock: &Clock, started: Started) -> OpResult {
@@ -288,6 +333,10 @@ impl Database {
     }
 }
 
+fn now_of(clock: &Clock) -> i64 {
+    work::millis(&clock.now()).unwrap_or_default()
+}
+
 /// The rows of a read as one mark: compared only with a mark made here.
 fn digest_of(result: &Value) -> String {
     let rows = json!([result.get("columns"), result.get("rows")]).to_string();
@@ -299,7 +348,12 @@ fn authorize(ctx: &AuthContext<'_>, internal: &AtomicBool) -> Authorization {
     if internal.load(Ordering::SeqCst) {
         return Authorization::Allow;
     }
-    let touches_host_table = |table: &str| table.eq_ignore_ascii_case(MIGRATIONS_TABLE);
+    let touches_host_table = |table: &str| {
+        table.eq_ignore_ascii_case(MIGRATIONS_TABLE)
+            || table
+                .get(..HOST_TABLES.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(HOST_TABLES))
+    };
     match ctx.action {
         AuthAction::Read { table_name, .. }
         | AuthAction::Insert { table_name }
@@ -474,6 +528,129 @@ mod tests {
         let err = query(&mut db, "INSERT INTO t (v) VALUES ('a')").unwrap_err();
         assert_eq!(err.kind, ErrorKind::PermissionDenied);
         assert!(query(&mut db, "SELECT * FROM t").is_ok());
+    }
+
+    fn at(second: u32) -> Clock {
+        Clock::Fixed(format!(
+            "2026-12-17T09:{:02}:{:02}Z",
+            second / 60,
+            second % 60
+        ))
+    }
+
+    fn batch(db: &mut Database, args: &Value) -> OpResult {
+        db.batch(args, &at(0), Clock::Fixed(String::new()).started())
+    }
+
+    fn event(id: &str) -> Value {
+        json!({ "id": id, "kind": "event", "name": "greet", "input": { "n": 1 } })
+    }
+
+    #[test]
+    fn a_step_is_saved_with_its_rows_or_not_at_all() {
+        let mut db = db(false);
+        batch(
+            &mut db,
+            &json!({ "statements": [], "work": { "start": [event("evt_1")] } }),
+        )
+        .unwrap();
+        let run = db
+            .runs(&at(0), |w, now| w.lease(now, None))
+            .unwrap()
+            .remove(0);
+        let step = |value: &str| {
+            json!({
+                "statements": [{ "sql": "INSERT INTO t (v) VALUES (?)", "params": [value] }],
+                "work": { "run": { "id": run.id, "attempt": run.attempt }, "step": { "name": "one", "value": value } },
+            })
+        };
+        batch(&mut db, &step("a")).unwrap();
+        // The same step twice, then a step of an attempt that lost the run.
+        let twice = batch(&mut db, &step("b")).unwrap_err();
+        assert_eq!(twice.kind, ErrorKind::ConstraintFailed);
+        db.runs(&at(1), |w, now| w.reclaim(now)).unwrap();
+        let again = db
+            .runs(&at(1), |w, now| w.lease(now, None))
+            .unwrap()
+            .remove(0);
+        assert!(again.attempt > run.attempt);
+        assert_eq!(again.steps, [("one".to_owned(), json!("a"))]);
+        let late = batch(&mut db, &step("c")).unwrap_err();
+        assert_eq!(late.kind, ErrorKind::Unavailable);
+        let rows = query(&mut db, "SELECT v FROM t").unwrap();
+        assert_eq!(rows["rows"], json!([["a"]]));
+
+        // Its last writes end it, whatever the runtime says next.
+        let end = json!({ "statements": [], "work": { "run": { "id": again.id, "attempt": again.attempt }, "end": true } });
+        batch(&mut db, &end).unwrap();
+        let wake = db.runs(&at(2), |w, now| {
+            w.finish(&again.attempt(), Some("late"), now)
+        });
+        assert_eq!(wake.unwrap(), None);
+        let found = db.runs(&at(2), |w, _| {
+            w.find(&json!({ "name": "greet", "id": "evt_1" }))
+        });
+        assert_eq!(found.unwrap()["run"]["state"], "done");
+    }
+
+    #[test]
+    fn a_run_that_fails_is_tried_again_then_given_up() {
+        let mut db = db(false);
+        let cron = json!({ "id": "digest@now", "kind": "cron", "name": "digest", "input": null });
+        for (run, tries) in [(event("evt_1"), 9), (cron, 4)] {
+            db.runs(&at(0), |w, now| w.start(&run, now)).unwrap();
+            let mut waits = Vec::new();
+            loop {
+                let leased = db
+                    .runs(&at(0), |w, now| w.lease(now, run["id"].as_str()))
+                    .unwrap();
+                let attempt = leased[0].attempt();
+                let wake = db.runs(&at(0), |w, now| {
+                    Ok(w.finish(&attempt, Some("no"), now)?
+                        .map(|at| (at - now) / 1000))
+                });
+                match wake.unwrap() {
+                    Some(seconds) => waits.push(seconds),
+                    None => break,
+                }
+            }
+            assert_eq!(waits.len() + 1, tries);
+            assert_eq!(waits[..3], [10, 30, 120]);
+        }
+    }
+
+    #[test]
+    fn hands_over_ten_runs_at_most() {
+        let mut db = db(false);
+        let runs: Vec<Value> = (0..12).map(|n| event(&format!("evt_{n}"))).collect();
+        batch(
+            &mut db,
+            &json!({ "statements": [], "work": { "start": runs } }),
+        )
+        .unwrap();
+        let first = db.runs(&at(0), |w, now| w.lease(now, None)).unwrap();
+        assert_eq!(first.len(), crate::PARALLEL_RUNS);
+        assert!(
+            db.runs(&at(0), |w, now| w.lease(now, None))
+                .unwrap()
+                .is_empty()
+        );
+        db.runs(&at(0), |w, now| w.finish(&first[0].attempt(), None, now))
+            .unwrap();
+        // One that could not be handed over keeps its tries, and gives its place too.
+        db.runs(&at(0), |w, now| {
+            w.release(&first[1].attempt(), now + 60_000)
+        })
+        .unwrap();
+        let next = db.runs(&at(0), |w, now| w.lease(now, None)).unwrap();
+        assert_eq!(
+            next.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["evt_10", "evt_11"]
+        );
+        let back = db
+            .runs(&at(61), |w, now| w.lease(now, Some("evt_1")))
+            .unwrap();
+        assert_eq!(back[0].tries, 1);
     }
 
     #[test]

@@ -23,9 +23,10 @@ export {
   type FileStore,
   type SentPart,
 } from "./files.ts";
+export { Failure } from "./failure.ts";
 export { stateFiles, withLegacyFiles } from "./state-files.ts";
 export { isUploadTable, partBytesFor, PartsLost, Uploads, type UploadState } from "./uploads.ts";
-export { AppDatabase, Failure, type QueryResult, type Statement } from "./database.ts";
+export { AppDatabase, type QueryResult, type Statement } from "./database.ts";
 export { md5Hex, sha256 } from "./digest.ts";
 export {
   SqlFailure,
@@ -37,6 +38,7 @@ export {
 } from "./driver.ts";
 export {
   Host,
+  WORK_DATABASE,
   localDatabases,
   type Actor,
   type AuditLog,
@@ -145,3 +147,12 @@ export {
   type RunStart,
   type TelemetryOptions,
 } from "./telemetry.ts";
+export {
+  PARALLEL_RUNS,
+  WorkStore,
+  type Attempt,
+  type DueRun,
+  type LeasedRun,
+  type RunOutcome,
+  type Work,
+} from "./work.ts";

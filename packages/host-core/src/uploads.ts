@@ -6,7 +6,7 @@
  */
 import { hostError, limits } from "@stackforge/contracts/host-api";
 
-import { Failure } from "./database.ts";
+import { Failure } from "./failure.ts";
 import type { SqlCell, SqlDriver } from "./driver.ts";
 import { checkFile } from "./file-ops.ts";
 import type { FileInfo, FileLimits, FileStore, SentPart } from "./files.ts";

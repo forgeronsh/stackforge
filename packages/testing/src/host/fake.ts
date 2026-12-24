@@ -129,7 +129,7 @@ export class HostFake {
         state: new HostState(store, { now, nextId }),
         telemetry: this.telemetry,
         ...(options.fileUrl === undefined ? {} : { fileUrl: options.fileUrl }),
-        databases: localDatabases(databases),
+        databases: localDatabases(databases, () => h.now),
         audit: {
           lastHash: () => audit.at(-1)?.hash ?? null,
           nextSeq: () => audit.length,

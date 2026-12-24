@@ -1,0 +1,871 @@
+{
+  "suite": "host-api/1",
+  "group": "work",
+  "title": "Runs saved with a batch: starts, keys, cancels, refusals",
+  "header": {
+    "now": "2026-12-17T09:00:00Z",
+    "app": {
+      "id": "moreau.tasks",
+      "version": "1.4.0"
+    },
+    "resources": [
+      {
+        "kind": "database",
+        "name": "main",
+        "migrations": ["CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL UNIQUE)"]
+      },
+      {
+        "kind": "database",
+        "name": "second"
+      },
+      {
+        "kind": "queue",
+        "name": "main"
+      },
+      {
+        "kind": "schedule",
+        "name": "reminders"
+      }
+    ]
+  },
+  "guarantees": [
+    {
+      "id": "HA-WORK-01",
+      "title": "A batch saves its rows and the runs it starts together",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO tasks (title) VALUES (?)",
+                  "params": ["a"]
+                }
+              ],
+              "work": {
+                "start": [
+                  {
+                    "id": "tmr_1",
+                    "kind": "timer",
+                    "name": "reminders",
+                    "at": "2026-12-18T09:00:00Z",
+                    "input": {
+                      "n": 1
+                    }
+                  },
+                  {
+                    "id": "evt_1",
+                    "kind": "event",
+                    "name": "greet",
+                    "input": null
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": "<any>"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.run",
+            "resource": "main",
+            "args": {
+              "name": "reminders",
+              "id": "tmr_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "run": {
+                "id": "tmr_1",
+                "state": "ready",
+                "at": "2026-12-18T09:00:00Z",
+                "attempts": 0
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.run",
+            "resource": "main",
+            "args": {
+              "name": "greet",
+              "id": "evt_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "run": {
+                "id": "evt_1",
+                "state": "ready",
+                "at": "2026-12-17T09:00:00Z",
+                "attempts": 0
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT title FROM tasks"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [["a"]]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-02",
+      "title": "A batch that fails starts nothing",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO tasks (title) VALUES (?)",
+                  "params": ["a"]
+                },
+                {
+                  "sql": "INSERT INTO tasks (title) VALUES (?)",
+                  "params": ["a"]
+                }
+              ],
+              "work": {
+                "start": [
+                  {
+                    "id": "tmr_1",
+                    "kind": "timer",
+                    "name": "reminders",
+                    "at": "2026-12-18T09:00:00Z",
+                    "input": {
+                      "n": 1
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "constraint_failed"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.run",
+            "resource": "main",
+            "args": {
+              "name": "reminders",
+              "id": "tmr_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "run": null
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT title FROM tasks"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-03",
+      "title": "Work that is refused keeps no row",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO tasks (title) VALUES (?)",
+                  "params": ["a"]
+                }
+              ],
+              "work": {
+                "run": {
+                  "id": "evt_9",
+                  "attempt": 1
+                },
+                "step": {
+                  "name": "s",
+                  "value": 1
+                }
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "unavailable"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT title FROM tasks"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-04",
+      "title": "A second run with the same key is ignored",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "start": [
+                  {
+                    "id": "tmr_1",
+                    "kind": "timer",
+                    "name": "reminders",
+                    "at": "2026-12-18T09:00:00Z",
+                    "input": {
+                      "n": 1
+                    },
+                    "key": "k"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "start": [
+                  {
+                    "id": "tmr_2",
+                    "kind": "timer",
+                    "name": "reminders",
+                    "at": "2026-12-19T09:00:00Z",
+                    "input": {
+                      "n": 1
+                    },
+                    "key": "k"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.run",
+            "resource": "main",
+            "args": {
+              "name": "reminders",
+              "key": "k"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "run": {
+                "id": "tmr_1",
+                "state": "ready",
+                "at": "2026-12-18T09:00:00Z",
+                "attempts": 0
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.run",
+            "resource": "main",
+            "args": {
+              "name": "reminders",
+              "id": "tmr_2"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "run": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-05",
+      "title": "With replace, it takes the place of the one that waits",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "start": [
+                  {
+                    "id": "tmr_1",
+                    "kind": "timer",
+                    "name": "reminders",
+                    "at": "2026-12-18T09:00:00Z",
+                    "input": {
+                      "n": 1
+                    },
+                    "key": "k"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "start": [
+                  {
+                    "id": "tmr_2",
+                    "kind": "timer",
+                    "name": "reminders",
+                    "at": "2026-12-19T09:00:00Z",
+                    "input": {
+                      "n": 1
+                    },
+                    "key": "k",
+                    "replace": true
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.run",
+            "resource": "main",
+            "args": {
+              "name": "reminders",
+              "key": "k"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "run": {
+                "id": "tmr_2",
+                "state": "ready",
+                "at": "2026-12-19T09:00:00Z",
+                "attempts": 0
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.run",
+            "resource": "main",
+            "args": {
+              "name": "reminders",
+              "id": "tmr_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "run": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-06",
+      "title": "A timer is cancelled by its id or its key, in its own schedule",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "start": [
+                  {
+                    "id": "tmr_1",
+                    "kind": "timer",
+                    "name": "reminders",
+                    "at": "2026-12-18T09:00:00Z",
+                    "input": {
+                      "n": 1
+                    }
+                  },
+                  {
+                    "id": "tmr_2",
+                    "kind": "timer",
+                    "name": "reminders",
+                    "at": "2026-12-18T09:00:00Z",
+                    "input": {
+                      "n": 1
+                    },
+                    "key": "k"
+                  },
+                  {
+                    "id": "tmr_3",
+                    "kind": "timer",
+                    "name": "reminders",
+                    "at": "2026-12-18T09:00:00Z",
+                    "input": {
+                      "n": 1
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "cancel": [
+                  {
+                    "name": "other",
+                    "id": "tmr_3"
+                  },
+                  {
+                    "name": "reminders",
+                    "id": "tmr_1"
+                  },
+                  {
+                    "name": "reminders",
+                    "key": "k"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.run",
+            "resource": "main",
+            "args": {
+              "name": "reminders",
+              "id": "tmr_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "run": null
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.run",
+            "resource": "main",
+            "args": {
+              "name": "reminders",
+              "key": "k"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "run": null
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.run",
+            "resource": "main",
+            "args": {
+              "name": "reminders",
+              "id": "tmr_3"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "run": {
+                "id": "tmr_3",
+                "state": "ready",
+                "at": "2026-12-18T09:00:00Z",
+                "attempts": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-07",
+      "title": "A step, or an end, without its run is malformed_call",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "end": true
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "step": {
+                  "name": "s",
+                  "value": 1
+                }
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-08",
+      "title": "A batch with neither statement nor work is malformed_call",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": []
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-09",
+      "title": "A timer needs its schedule in the manifest",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "start": [
+                  {
+                    "id": "tmr_1",
+                    "kind": "timer",
+                    "name": "other",
+                    "at": "2026-12-18T09:00:00Z",
+                    "input": {
+                      "n": 1
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "resource_not_declared",
+              "permission": "schedule:other"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-10",
+      "title": "Work goes with the database main only",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "second",
+            "args": {
+              "statements": [],
+              "work": {
+                "start": [
+                  {
+                    "id": "tmr_1",
+                    "kind": "timer",
+                    "name": "reminders",
+                    "at": "2026-12-18T09:00:00Z",
+                    "input": {
+                      "n": 1
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-11",
+      "title": "The app cannot reach the tables of its runs",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "start": [
+                  {
+                    "id": "tmr_1",
+                    "kind": "timer",
+                    "name": "reminders",
+                    "at": "2026-12-18T09:00:00Z",
+                    "input": {
+                      "n": 1
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT id FROM _sf_run"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "forbidden_statement"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "DELETE FROM _sf_run"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "forbidden_statement"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.run",
+            "resource": "main",
+            "args": {
+              "name": "reminders",
+              "id": "tmr_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "run": {
+                "id": "tmr_1",
+                "state": "ready",
+                "at": "2026-12-18T09:00:00Z",
+                "attempts": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-12",
+      "title": "An input over 128 KiB is too_large, and keeps no row",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO tasks (title) VALUES (?)",
+                  "params": ["a"]
+                }
+              ],
+              "work": {
+                "start": [
+                  {
+                    "id": "evt_1",
+                    "kind": "event",
+                    "name": "greet",
+                    "input": "<x*131072>"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "too_large"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT title FROM tasks"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": []
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -26,6 +26,8 @@ export const limits = {
   batch_statements: 100,
   /** Reads a batch asks the host to check again (`database.batch`, `reads`). */
   batch_reads: 1000,
+  /** Runs a batch may start, and cancel, with its writes (`database.batch`, `work`). */
+  batch_runs: 1000,
   /** Workers KV: keys of 512 bytes. Values stay under 1 MiB so every target can hold them. */
   kv_key_bytes: 512,
   kv_value_bytes: 1_048_576,
@@ -291,8 +293,62 @@ const PermissionChange = z.strictObject({
 /** admin.audit.search: events per page. Not in `limits`: only Administration calls it. */
 const AUDIT_SEARCH_LIMIT = 500;
 
+/** The person a run is for, as the app wrote it when it started the run. */
+export const RunPerson = z.strictObject({
+  kind: z.enum(["user", "job", "none"]),
+  id: z.string(),
+  levels: z.array(z.string()),
+  name: z.string().nullable(),
+  teams: z.array(z.string()),
+});
+
 const RunId = z.string().min(1).max(256);
 const StepName = z.string().min(1).max(128);
+
+/**
+ * A run: a piece of work the host keeps until the app did it, and tries again when it fails. The
+ * handler of an event, a timer of a schedule; the host starts those of the crons itself.
+ */
+const RunStart = z.strictObject({
+  /** Chosen by the app, which knows it before the batch goes out. */
+  id: RunId,
+  kind: z.enum(["event", "timer"]),
+  /** The handler or the schedule it runs. */
+  name: z.string().min(1).max(128),
+  /** One run per key and name: a second start is ignored, or takes the place of one that waits. */
+  key: RunId.optional(),
+  replace: z.boolean().optional(),
+  /** Not before; default: at once. */
+  at: Timestamp.optional(),
+  input: z.json(),
+  /** Who the work is for, given back to the app with it. */
+  person: RunPerson.optional(),
+});
+
+/**
+ * What is saved in the same transaction as the statements of a batch: all of it, or nothing. A
+ * crash can then neither lose an event nor run a finished step again.
+ */
+const Work = z.strictObject({
+  /** The attempt of a run these writes come from; refused once another attempt took over. */
+  run: z.strictObject({ id: RunId, attempt: z.int().positive() }).optional(),
+  /** The step of that run they finish, with its result. */
+  step: z.strictObject({ name: StepName, value: z.json() }).optional(),
+  /** These are the last writes of that run: it is done. */
+  end: z.boolean().optional(),
+  /** Timers that no longer have to run. */
+  cancel: z
+    .array(
+      z.strictObject({
+        name: z.string().min(1).max(128),
+        id: RunId.optional(),
+        key: RunId.optional(),
+      }),
+    )
+    .max(limits.batch_runs)
+    .optional(),
+  start: z.array(RunStart).max(limits.batch_runs).optional(),
+});
 
 /** The methods an app may use: CONNECT and TRACE open or show a connection, never a call. */
 const HttpMethod = z.enum(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
@@ -338,25 +394,52 @@ export const operations = {
   "database.batch": {
     kind: "database",
     /** Every statement in one transaction: all apply or none (D1 batch). */
-    args: z.strictObject({
-      statements: z.array(Statement).min(1).max(limits.batch_statements),
-      /**
-       * What the writes were decided on. When the database moved past `revision`, the host runs
-       * each query again inside the transaction, before the statements, and refuses the batch
-       * with `precondition_failed` unless every one still gives the rows of its `digest`: two
-       * callers that read the same row cannot both write over it. No query listed: any write
-       * since `revision` refuses the batch.
-       */
-      reads: z
-        .strictObject({
-          revision: ReadMark.shape.revision,
-          queries: z
-            .array(Statement.extend({ digest: ReadMark.shape.digest }))
-            .max(limits.batch_reads),
-        })
-        .optional(),
-    }),
+    args: z
+      .strictObject({
+        /** At least one, unless there is `work`. */
+        statements: z.array(Statement).max(limits.batch_statements),
+        /**
+         * What the writes were decided on. When the database moved past `revision`, the host runs
+         * each query again inside the transaction, before the statements, and refuses the batch
+         * with `precondition_failed` unless every one still gives the rows of its `digest`: two
+         * callers that read the same row cannot both write over it. No query listed: any write
+         * since `revision` refuses the batch.
+         */
+        reads: z
+          .strictObject({
+            revision: ReadMark.shape.revision,
+            queries: z
+              .array(Statement.extend({ digest: ReadMark.shape.digest }))
+              .max(limits.batch_reads),
+          })
+          .optional(),
+        /** Runs started, moved or ended with these writes: only on the database `main`. */
+        work: Work.optional(),
+      })
+      .refine((a) => a.statements.length > 0 || a.work !== undefined, {
+        message: "give a statement, or work",
+        path: ["statements"],
+      }),
     result: z.strictObject({ results: z.array(QueryResult) }),
+  },
+  /** The run of a name by its id, or the last one of its key; `null` once the host forgot it. */
+  "database.run": {
+    kind: "database",
+    args: z.union([
+      z.strictObject({ name: z.string().min(1).max(128), id: RunId }),
+      z.strictObject({ name: z.string().min(1).max(128), key: RunId }),
+    ]),
+    result: z.strictObject({
+      run: z
+        .strictObject({
+          id: z.string(),
+          state: z.enum(["ready", "running", "done", "failed"]),
+          /** When it runs next, while it is `ready`. */
+          at: Timestamp.nullable(),
+          attempts: z.int().nonnegative(),
+        })
+        .nullable(),
+    }),
   },
   "kv.get": {
     kind: "kv",

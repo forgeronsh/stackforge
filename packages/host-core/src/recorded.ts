@@ -12,7 +12,7 @@ import { resolveBridge } from "@stackforge/contracts/manifest";
 
 import { toBase64, utf8 } from "./bytes.ts";
 import { canonicalJson } from "./canonical.ts";
-import { Failure } from "./database.ts";
+import { Failure } from "./failure.ts";
 import type { BridgeAnswer, BridgeCall } from "./host.ts";
 import type { Outside } from "./http.ts";
 

@@ -23,6 +23,17 @@ pub enum HostCallback {
         #[serde(deserialize_with = "::std::option::Option::deserialize")]
         timer_id: ::std::option::Option<::std::string::String>,
     },
+    #[serde(rename = "run.advance")]
+    RunAdvance {
+        run: HostCallbackRun,
+        steps: ::std::vec::Vec<HostCallbackStepsItem>,
+        #[serde(
+            default,
+            deserialize_with = "::json_serde::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        ticket: ::std::option::Option<::std::string::String>,
+    },
 }
 #[doc = "`HostCallbackMessagesItem`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
@@ -32,6 +43,20 @@ pub struct HostCallbackMessagesItem {
     pub body: Schema0,
     pub enqueued_at: ::chrono::DateTime<::chrono::offset::Utc>,
     pub id: ::std::string::String,
+}
+#[doc = "`HostCallbackRun`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostCallbackRun {
+    pub attempt: ::std::num::NonZeroU64,
+    pub id: HostCallbackRunId,
+    pub input: Schema2,
+    pub kind: HostCallbackRunKind,
+    pub name: ::std::string::String,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub person: ::std::option::Option<HostCallbackRunPerson>,
+    pub scheduled_at: ::chrono::DateTime<::chrono::offset::Utc>,
+    pub tries: ::std::num::NonZeroU64,
 }
 #[doc = "`HostCallbackRunId`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -90,6 +115,137 @@ impl<'de> ::serde::Deserialize<'de> for HostCallbackRunId {
             })
     }
 }
+#[doc = "`HostCallbackRunKind`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostCallbackRunKind {
+    #[serde(rename = "event")]
+    Event,
+    #[serde(rename = "timer")]
+    Timer,
+    #[serde(rename = "cron")]
+    Cron,
+}
+impl ::std::convert::TryFrom<&str> for HostCallbackRunKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostCallbackRunKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostCallbackRunKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Event => f.write_str("event"),
+            Self::Timer => f.write_str("timer"),
+            Self::Cron => f.write_str("cron"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostCallbackRunKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "event" => Ok(Self::Event),
+            "timer" => Ok(Self::Timer),
+            "cron" => Ok(Self::Cron),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`HostCallbackRunPerson`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostCallbackRunPerson {
+    pub id: ::std::string::String,
+    pub kind: HostCallbackRunPersonKind,
+    pub levels: ::std::vec::Vec<::std::string::String>,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub name: ::std::option::Option<::std::string::String>,
+    pub teams: ::std::vec::Vec<::std::string::String>,
+}
+#[doc = "`HostCallbackRunPersonKind`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostCallbackRunPersonKind {
+    #[serde(rename = "user")]
+    User,
+    #[serde(rename = "job")]
+    Job,
+    #[serde(rename = "none")]
+    None,
+}
+impl ::std::convert::TryFrom<&str> for HostCallbackRunPersonKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostCallbackRunPersonKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostCallbackRunPersonKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::User => f.write_str("user"),
+            Self::Job => f.write_str("job"),
+            Self::None => f.write_str("none"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostCallbackRunPersonKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "user" => Ok(Self::User),
+            "job" => Ok(Self::Job),
+            "none" => Ok(Self::None),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
 #[doc = "`HostCallbackSource`"]
 #[derive(
     :: serde :: Deserialize,
@@ -140,6 +296,13 @@ impl ::std::str::FromStr for HostCallbackSource {
             _ => Err("invalid value".into()),
         }
     }
+}
+#[doc = "`HostCallbackStepsItem`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostCallbackStepsItem {
+    pub name: ::std::string::String,
+    pub value: Schema3,
 }
 #[doc = "`Schema0`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
@@ -200,6 +363,68 @@ impl ::std::convert::From<::std::vec::Vec<Schema1>> for Schema1 {
 }
 impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Schema1>> for Schema1 {
     fn from(value: ::std::collections::HashMap<::std::string::String, Schema1>) -> Self {
+        Self::Object(value)
+    }
+}
+#[doc = "`Schema2`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum Schema2 {
+    String(::std::string::String),
+    Number(f64),
+    Boolean(bool),
+    Null,
+    Array(::std::vec::Vec<Schema2>),
+    Object(::std::collections::HashMap<::std::string::String, Schema2>),
+}
+impl ::std::convert::From<f64> for Schema2 {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<bool> for Schema2 {
+    fn from(value: bool) -> Self {
+        Self::Boolean(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<Schema2>> for Schema2 {
+    fn from(value: ::std::vec::Vec<Schema2>) -> Self {
+        Self::Array(value)
+    }
+}
+impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Schema2>> for Schema2 {
+    fn from(value: ::std::collections::HashMap<::std::string::String, Schema2>) -> Self {
+        Self::Object(value)
+    }
+}
+#[doc = "`Schema3`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum Schema3 {
+    String(::std::string::String),
+    Number(f64),
+    Boolean(bool),
+    Null,
+    Array(::std::vec::Vec<Schema3>),
+    Object(::std::collections::HashMap<::std::string::String, Schema3>),
+}
+impl ::std::convert::From<f64> for Schema3 {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<bool> for Schema3 {
+    fn from(value: bool) -> Self {
+        Self::Boolean(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<Schema3>> for Schema3 {
+    fn from(value: ::std::vec::Vec<Schema3>) -> Self {
+        Self::Array(value)
+    }
+}
+impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Schema3>> for Schema3 {
+    fn from(value: ::std::collections::HashMap<::std::string::String, Schema3>) -> Self {
         Self::Object(value)
     }
 }
