@@ -47,6 +47,7 @@ use crate::floor::{Floor, Known};
 use crate::install::{self, Ground, InstallConfig, LiveApp};
 use crate::manifest::AppBundle;
 use crate::mcp::{MCP_LABEL, McpApp, McpSite};
+use crate::revoke::Revoker;
 use crate::server::{Gauges, ServerConfig, ServerEvent, StateLock, Traffic};
 use crate::sign_in::{AppGate, AppInfo, Org, SIGN_IN_LABEL, SentMail, SignInConfig, SignInSite};
 use crate::smtp::MailQueue;
@@ -778,7 +779,23 @@ impl Server {
                     if let Some(admin) = &admin {
                         admin.set_trust(Arc::clone(&trust));
                     }
-                    install::serve_admin(&socket, floor, install, trust, Arc::clone(&gauges))
+                    let told = Arc::clone(&sink);
+                    let revoker = Arc::new(Revoker::new(
+                        Arc::clone(&trust),
+                        Arc::clone(&floor),
+                        org.clone(),
+                        production.revocations.clone(),
+                        move |event| told(ServeEvent::Server(ServerEvent::Revocations(event))),
+                    ));
+                    beside.push(tokio::spawn(Arc::clone(&revoker).run()));
+                    install::serve_admin(
+                        &socket,
+                        floor,
+                        install,
+                        trust,
+                        revoker,
+                        Arc::clone(&gauges),
+                    )
                 });
             match served {
                 Ok(task) => beside.push(task),

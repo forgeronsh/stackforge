@@ -147,6 +147,14 @@ pub enum HostCommand {
     Backup,
     /// Put a backup in place of a stopped server's state, or make the server again elsewhere
     Restore(HostRestoreArgs),
+    /// Bring Forgeron's signed revocation list to a server that cannot read it itself
+    Revocations(HostRevocationsArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct HostRevocationsArgs {
+    /// The list, as https://console.forgeron.sh/v1/revocations gives it
+    pub list: PathBuf,
 }
 
 #[derive(Debug, Args)]
