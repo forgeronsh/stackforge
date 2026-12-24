@@ -54,17 +54,20 @@ import type { AccountsObject } from "./accounts.ts";
 import type { TelemetryOp } from "./admin.ts";
 import type { Owned } from "./attestations.ts";
 import type { ControlObject } from "./control.ts";
-import { appOrigin } from "./address.ts";
+import { appOrigin, orgOrigin, readPlace, type Place } from "./address.ts";
 import { organizationPublisher } from "./developer.ts";
 import { blobKey, type BlobStore, type DeployObject, type DeployOrgHost } from "./deploys.ts";
-import { NO_STORE } from "./http.ts";
+import { NO_STORE, type PlatformMail } from "./http.ts";
 import { writeZip } from "./zip.ts";
 
 /** What the deploy API reaches. */
 export interface DeployDoor {
   deploy(id: string): DurableObjectStub<DeployObject>;
   blobs(): BlobStore | null;
-  orgHost(org: string): DeployOrgHost;
+  /** By an instance's name in storage (`Place`). */
+  orgHost(storage: string): DeployOrgHost;
+  /** Sends a mail of the platform for an instance (its first admin's invitation). */
+  mail?(address: string, message: PlatformMail): Promise<void>;
 }
 
 /** The headers of a call signed by the device (as `SIGNED_CALL` in account.ts). */
@@ -265,26 +268,19 @@ export async function endCountersign(
 }
 
 /**
- * The sealed bundle of a version the Organization keeps, live or waiting, as a .sfb: from the
- * deploy that brought it, found by the digest the Org Host installed. `null` when it keeps no
- * such version, or got it otherwise (the Marketplace).
+ * The deploy that brought a version an instance keeps, live or waiting, and its sealed files:
+ * found by the digest the Org Host installed. `null` when it keeps no such version, or got it
+ * otherwise (the Marketplace).
  */
-async function sealedArchive(door: DeployDoor, org: string, app: string, version: string) {
-  const host = door.orgHost(org);
-  const state = await host.installState(app);
-  const releases = [state?.current, state?.pending?.release, ...(state?.kept ?? [])];
-  const digest = releases.find((r) => r?.version === version)?.digest;
+async function sealedFiles(door: DeployDoor, place: Place, app: string, digest?: string) {
   if (digest === undefined) return null;
-  for (const { id } of (await host.deploys(100)).filter((d) => d.app === app)) {
+  for (const { id } of (await door.orgHost(place.storage).deploys(100)).filter(
+    (d) => d.app === app,
+  )) {
     const deploy = door.deploy(id);
     if ((await deploy.view()).bundle?.digest !== digest) continue;
     const files = await deploy.sealed();
-    if (files === null) continue;
-    return writeZip(
-      Object.entries(files)
-        .sort(([a], [b]) => (a < b ? -1 : 1))
-        .map(([path, bytes]) => ({ path, bytes })),
-    );
+    if (files !== null) return { id, files };
   }
   return null;
 }
@@ -316,6 +312,13 @@ export async function deployApi(
     return found !== null && (await accounts.vouchedFor(found, signed.account)) ? found : null;
   };
   const parts = url.pathname.split("/").slice(2);
+  // `{org}` in a path is the address of an instance: the Organization's handle for its main one.
+  const label = parts[0] === "orgs" ? (parts[1] ?? "") : "";
+  const org = readPlace(label)?.organization ?? label;
+  /** The instance the path names; `null` when the Organization has none there. */
+  const placed = () => control.place(label);
+  const noInstance = () => apiError(404, "SF7001", `${org} has no instance at ${label}.`);
+  const newId = () => `dep_${ulid(Date.now(), crypto.getRandomValues(new Uint8Array(10)))}`;
 
   // PUT /v1/blobs/{digest}
   if (parts[0] === "blobs" && parts.length === 2) {
@@ -330,15 +333,58 @@ export async function deployApi(
     return ok({ digest, size: raw.length });
   }
 
+  // /v1/orgs/{org}/instances[/{name}]
+  if (parts[0] === "orgs" && parts[2] === "instances" && label === org) {
+    const organization = await memberOf(org);
+    if (organization === null)
+      return apiError(403, "SF7002", `${org} is not an Organization of your account.`);
+    if (parts.length === 3 && request.method === "GET") {
+      const instances = (await control.instances(org)).map((i) => ({
+        ...i,
+        url: `${orgOrigin(i.address, domain)}/`,
+      }));
+      return ok({ organization: org, instances });
+    }
+    if (organization.owner !== signed.account)
+      return apiError(403, "SF7002", `Only the owner of ${org} opens and deletes its instances.`);
+    if (parts.length === 3 && request.method === "POST") {
+      const given = (body() ?? {}) as Record<string, unknown>;
+      const said = (v: unknown) => (typeof v === "string" ? v : "");
+      const created = await control.createInstance({
+        organization: org,
+        name: said(given.name),
+        title: said(given.title),
+        adminEmail: said(given.adminEmail),
+      });
+      if (!created.ok) return apiError(400, "SF7001", created.message);
+      const { instance, invitation } = created;
+      const home = orgOrigin(instance.address, domain);
+      await door.mail?.(instance.address, {
+        to: invitation.email,
+        subject: `You are invited to ${instance.title}`,
+        text: `${identity} opened ${instance.title}, an instance of ${org} on Forgeron Cloud, and invited you as its admin.\n\nJoin within 7 days: ${home}/invite?token=${invitation.token}\n`,
+      });
+      return ok({ ...instance, url: `${home}/`, invited: invitation.email }, 201);
+    }
+    if (parts.length === 4 && request.method === "DELETE") {
+      const name = parts[3] ?? "";
+      if (!(await control.removeInstance(`${org}--${name}`)))
+        return apiError(404, "SF7001", `${org} has no instance ${name} to delete.`);
+      return ok({ organization: org, deleted: name });
+    }
+    return apiError(405, "SF7001", "GET, POST {name, title, adminEmail}, or DELETE …/{name}.");
+  }
+
   // /v1/orgs/{org}/developers[/{handle}], and what else only its owner sets
   if (parts[0] === "orgs" && OWNER_ONLY.includes(parts[2] ?? "")) {
-    const org = parts[1] ?? "";
     const organization = await control.owned(org);
     if (organization === null || organization.owner !== signed.account)
       return apiError(403, "SF7002", `Only the owner of ${org} does this.`);
     const given = (body() ?? {}) as Record<string, unknown>;
     if (parts[2] === "developer-mode" && parts.length === 3) {
-      const host = door.orgHost(org);
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
       if (request.method === "GET") return ok(await host.developerMode());
       if (request.method !== "POST" || typeof given.enabled !== "boolean")
         return apiError(400, "SF7001", "GET, or POST {enabled: true or false}.");
@@ -346,7 +392,9 @@ export async function deployApi(
       return ok(await host.developerMode());
     }
     if (parts[2] === "isolation" && parts.length === 3) {
-      const host = door.orgHost(org);
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
       if (request.method === "GET") return ok(await host.isolation());
       const allow = given.allow ?? [];
       if (request.method !== "POST" || typeof given.on !== "boolean" || !Array.isArray(allow))
@@ -408,7 +456,6 @@ export async function deployApi(
 
   // /v1/orgs/{org}/apps/{app}[/deploys|/rollbacks]
   if (parts[0] === "orgs" && parts[2] === "apps" && parts.length >= 4) {
-    const org = parts[1] ?? "";
     const app = parts[3] ?? "";
     const organization = await memberOf(org);
     if (organization === null)
@@ -417,6 +464,9 @@ export async function deployApi(
         "SF7002",
         `You cannot deploy to ${org}: it is not an Organization of your account, and it does not count you among its developers.`,
       );
+    const place = await placed();
+    if (place === null) return noInstance();
+    const host = door.orgHost(place.storage);
     // What runs in the Organization is its owner's to read, whoever made the app: a log can hold
     // what its people wrote. A developer it vouches for reads their own apps.
     const read = request.method === "GET" ? telemetryRead(parts.slice(4), url) : null;
@@ -428,9 +478,9 @@ export async function deployApi(
           `Only the owner of ${org} reads the logs of ${app}: it is not one of your apps.`,
         );
       if (!read.ok) return apiError(400, "SF7001", read.message);
-      const found = await door.orgHost(org).readTelemetry(app, read.op, read.args);
+      const found = await host.readTelemetry(app, read.op, read.args);
       return found === null
-        ? apiError(404, "SF7001", `There is no app ${app} in ${org}.`)
+        ? apiError(404, "SF7001", `There is no app ${app} in ${label}.`)
         : ok(found);
     }
     const [owner] = app.split(".");
@@ -462,11 +512,11 @@ export async function deployApi(
           );
         if (from.bundle.size > BLOB_BYTES)
           return apiError(413, "SF7011", "The bundle is larger than Forgeron Cloud takes.");
-        if (!(await door.orgHost(org).developerMode()).enabled)
+        if (!(await host.developerMode()).enabled)
           return apiError(
             409,
             "SF7009",
-            `${org} takes no development version: its owner turns developer mode on first.`,
+            `${label} takes no development version: its owner turns developer mode on first.`,
           );
       }
       const store = door.blobs();
@@ -477,17 +527,18 @@ export async function deployApi(
           : [from.bundle.digest];
       const missing: string[] = [];
       for (const digest of digests) if (!(await store.has(blobKey(digest)))) missing.push(digest);
-      const id = `dep_${ulid(Date.now(), crypto.getRandomValues(new Uint8Array(10)))}`;
+      const id = newId();
       const deploy = await door.deploy(id).create({
         id,
         account: signed.account,
         identity,
         request: deployRequest,
+        place,
         domain,
         url: `${url.origin}/v1/deploys/${id}`,
         missing,
       });
-      await door.orgHost(org).recordDeploy(id, app);
+      await host.recordDeploy(id, app);
       return ok(deploy, 201);
     }
     if (parts.length === 5 && parts[4] === "rollbacks" && request.method === "POST") {
@@ -498,44 +549,80 @@ export async function deployApi(
           "SF7001",
           `The rollback request is malformed: ${parsed.error.message}`,
         );
-      const result = await door
-        .orgHost(org)
-        .rollbackInstall(
-          app,
-          parsed.data.to,
-          parsed.data.restore === "before-migration" ? "before-migration" : "code-only",
-        );
-      const id = `dep_${ulid(Date.now(), crypto.getRandomValues(new Uint8Array(10)))}`;
+      const result = await host.rollbackInstall(
+        app,
+        parsed.data.to,
+        parsed.data.restore === "before-migration" ? "before-migration" : "code-only",
+      );
+      const id = newId();
       const deploy = await door.deploy(id).rolledBack({
         id,
         account: signed.account,
         identity,
-        organization: org,
+        place,
         app,
         to: parsed.data.to,
         url: `${url.origin}/v1/deploys/${id}`,
         domain,
         result,
       });
-      await door.orgHost(org).recordDeploy(id, app);
+      await host.recordDeploy(id, app);
       return ok(deploy, result.ok ? 201 : 409);
+    }
+    // The version live in another instance of the Organization, as it is sealed there.
+    if (parts.length === 5 && parts[4] === "promotions" && request.method === "POST") {
+      const { from } = (body() ?? {}) as { from?: unknown };
+      const source = typeof from === "string" ? await control.place(from) : null;
+      if (source === null || source.organization !== org || source.address === place.address)
+        return apiError(400, "SF7001", `POST {from: the address of another instance of ${org}}.`);
+      const live = (await door.orgHost(source.storage).installState(app))?.current;
+      const found = await sealedFiles(door, source, app, live?.digest);
+      if (found === null)
+        return apiError(
+          404,
+          "SF7001",
+          live
+            ? `${app} ${live.version} was not deployed to ${source.address}: install it from where it came.`
+            : `${app} is not live in ${source.address}.`,
+        );
+      await control.prepareTrust(place.address);
+      const id = newId();
+      const deploy = await door.deploy(id).promoted({
+        id,
+        account: signed.account,
+        identity,
+        place,
+        app,
+        source: found.id,
+        url: `${url.origin}/v1/deploys/${id}`,
+        domain,
+      });
+      await host.recordDeploy(id, app);
+      return ok(deploy, 201);
     }
     if (parts.length === 7 && parts[4] === "versions" && parts[6] === "bundle") {
       if (request.method !== "GET") return apiError(405, "SF7001", "GET a bundle.");
       const version = decodeURIComponent(parts[5] ?? "");
-      const archive = await sealedArchive(door, org, app, version);
-      if (archive === null)
+      const state = await host.installState(app);
+      const kept = [state?.current, state?.pending?.release, ...(state?.kept ?? [])];
+      const digest = kept.find((r) => r?.version === version)?.digest;
+      const found = await sealedFiles(door, place, app, digest);
+      if (found === null)
         return apiError(
           404,
           "SF7001",
-          `${org} keeps no ${app} ${version} that was deployed to it.`,
+          `${label} keeps no ${app} ${version} that was deployed to it.`,
         );
+      const archive = await writeZip(
+        Object.entries(found.files)
+          .sort(([a], [b]) => (a < b ? -1 : 1))
+          .map(([path, bytes]) => ({ path, bytes })),
+      );
       return new Response(archive, {
         headers: { ...NO_STORE, "content-type": "application/octet-stream" },
       });
     }
     if (parts.length === 4 && request.method === "GET") {
-      const host = door.orgHost(org);
       const state = await host.installState(app);
       const history = await host.installHistory(app);
       const slug = app.slice(app.indexOf(".") + 1);
@@ -544,7 +631,7 @@ export async function deployApi(
       return ok({
         organization: org,
         app,
-        address: `${appOrigin(slug, org, domain)}/`,
+        address: `${appOrigin(slug, place.address, domain)}/`,
         live: release(state?.current ?? null),
         waiting: state?.pending ? release(state.pending.release) : null,
         kept: (state?.kept ?? []).map((r) => release(r)),
@@ -592,7 +679,7 @@ export async function deployApi(
         );
       const entry = await publisherEntry(body(), device, accounts, [target]);
       if (entry instanceof Response) return entry;
-      await control.prepareTrust(organization);
+      await control.prepareTrust((await deploy.place()).address);
       const sealed = await deploy.seal(entry);
       if (!sealed.ok) return apiError(409, sealed.code, sealed.message);
       return ok(sealed.deploy);

@@ -214,7 +214,8 @@ fn bare(handle: &str) -> &str {
 /// `stackforge org developer-mode [on|off]`.
 pub fn developer_mode(term: &Term, args: &OrgDeveloperModeArgs) -> Result<Exit, Failure> {
     let cloud = Cloud::new()?;
-    let org = cloud.organization(args.org.org.as_deref())?;
+    let org =
+        crate::instance::target(&cloud, args.org.org.as_deref(), &args.instance, None)?.address;
     let path = format!("/v1/orgs/{org}/developer-mode");
     let mode = match args.set {
         Some(set) => cloud.post_ok(&path, &json!({ "enabled": set == OnOff::On }))?,
@@ -236,7 +237,8 @@ pub fn developer_mode(term: &Term, args: &OrgDeveloperModeArgs) -> Result<Exit, 
 /// `stackforge org isolation [on|off] [--allow <permission>]...`.
 pub fn isolation(term: &Term, args: &OrgIsolationArgs) -> Result<Exit, Failure> {
     let cloud = Cloud::new()?;
-    let org = cloud.organization(args.org.org.as_deref())?;
+    let org =
+        crate::instance::target(&cloud, args.org.org.as_deref(), &args.instance, None)?.address;
     let path = format!("/v1/orgs/{org}/isolation");
     let mode = match args.set {
         Some(set) => cloud.post_ok(

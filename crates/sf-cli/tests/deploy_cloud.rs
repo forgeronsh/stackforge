@@ -96,6 +96,7 @@ fn stackforge(cloud: &Cloud, home: &Path, dir: &Path, args: &[&str]) -> (i32, Ve
         .env("STACKFORGE_ACCOUNT_URL", &cloud.url)
         .env("STACKFORGE_HOME", home)
         .env_remove("STACKFORGE_ORG")
+        .env_remove("STACKFORGE_INSTANCE")
         .output()
         .unwrap();
     let events: Vec<Value> = String::from_utf8_lossy(&output.stdout)
@@ -197,6 +198,48 @@ fn restores_a_backup(cloud: &Cloud, home: &Path, dir: &Path) {
     let backups = &end(&events)["backups"];
     assert_eq!(backups[0]["key"], before);
     assert_eq!(backups[1]["key"], key.as_str());
+}
+
+/// A second instance: with two, a command asks which one; 0.2.0 goes from one to the other as it
+/// is sealed, and deleting the instance leaves the main one alone. 0.1.0 is live again after.
+fn uses_another_instance(cloud: &Cloud, home: &Path, dir: &Path) {
+    let run = |args: &[&str]| {
+        let (code, events) = stackforge(cloud, home, dir, args);
+        (code, end(&events).clone())
+    };
+    let admin = ["--name", "Agence de Lyon", "--admin", "lyon@moreau.test"];
+    let (code, made) = run(&[&["instance", "create", "lyon"][..], &admin].concat());
+    assert_eq!(code, 0, "{made}");
+    assert_eq!(made["instance"]["address"], "moreau--lyon");
+    let (_, listed) = run(&["instance", "list"]);
+    assert_eq!(listed["instances"][0]["name"], "main");
+    assert_eq!(listed["instances"][1]["name"], "lyon");
+
+    let (code, asked) = run(&["status"]);
+    assert_eq!((code, &asked["code"]), (1, &json!("SF0019")));
+    let (_, main) = run(&["status", "--instance", "main"]);
+    assert_eq!(main["status"]["live"]["version"], "0.1.0");
+    assert_eq!(run(&["instance", "use", "paris"]).0, 1);
+    assert_eq!(run(&["instance", "use", "lyon"]).0, 0);
+    let (_, lyon) = run(&["status"]);
+    assert_eq!(lyon["status"]["live"], Value::Null);
+
+    // The project is at 0.2.0: built once more for Lyon, then promoted without a build.
+    let (code, deployed) = run(&["deploy"]);
+    assert_eq!(code, 0, "{deployed}");
+    let greeter = "https://greeter-moreau--lyon.forgeron.test/";
+    assert_eq!(deployed["address"], greeter);
+    let (code, promoted) = run(&["promote", "lea.greeter", "--from", "lyon", "--to", "main"]);
+    assert_eq!(code, 0, "{promoted}");
+    assert_eq!(promoted["deploy"]["bundle"], deployed["deploy"]["bundle"]);
+    let (_, main) = run(&["status", "--instance", "main"]);
+    assert_eq!(main["status"]["live"]["version"], "0.2.0");
+
+    assert_eq!(run(&["instance", "delete", "lyon"]).0, 1);
+    let (code, _) = run(&["instance", "delete", "lyon", "--confirm", "lyon"]);
+    assert_eq!(code, 0);
+    assert_eq!(run(&["instance", "use", "main"]).0, 0);
+    assert_eq!(run(&["rollback", "0.1.0"]).0, 0);
 }
 
 /// The log of the app in the cloud, by the same commands as on this computer.
@@ -328,6 +371,8 @@ fn deploys_an_app_then_rolls_it_back() {
     assert_eq!(end(&events)["status"]["live"]["version"], "0.1.0");
 
     restores_a_backup(&cloud, home.path(), dir);
+
+    uses_another_instance(&cloud, home.path(), dir);
 
     // A version the Organization does not keep: refused, with the server's code.
     let (code, events) = stackforge(&cloud, home.path(), dir, &["rollback", "0.0.1"]);

@@ -22,7 +22,7 @@ import type { BuildObject } from "./builds.ts";
 import { addSeal } from "./seal.ts";
 import type SealService from "./seal-worker.ts";
 import type { InstallResult, OrgHostObject } from "./org.ts";
-import { appOrigin } from "./address.ts";
+import { appOrigin, mainPlace, type Place } from "./address.ts";
 import { gzipTar } from "./tar.ts";
 import { readZip } from "./zip.ts";
 
@@ -81,6 +81,7 @@ export interface DeployBindings {
   SF_BLOB_BUCKET?: R2Bucket;
   SF_BUILD?: DurableObjectNamespace<BuildObject>;
   SF_ORG_HOST?: DurableObjectNamespace<OrgHostObject>;
+  SF_DEPLOY?: DurableObjectNamespace<DeployObject>;
   /** The Seal Worker (`forgeron-seal`, `seal-worker.ts`), the only holder of the key. */
   SF_SEAL?: Service<SealService>;
 }
@@ -113,6 +114,8 @@ export interface NewDeploy {
   account: string;
   identity: string;
   request: DeployRequest;
+  /** The instance it goes to. */
+  place: Place;
   /** The domain Forgeron Cloud serves Organizations under. */
   domain: string;
   /** The deploy's page. */
@@ -126,12 +129,25 @@ export interface RolledBack {
   id: string;
   account: string;
   identity: string;
-  organization: string;
+  place: Place;
   app: string;
   to: string;
   url: string;
   domain: string;
   result: InstallResult;
+}
+
+/** A version live in one instance, to install as it is, sealed, in another. */
+export interface Promoted {
+  id: string;
+  account: string;
+  identity: string;
+  place: Place;
+  app: string;
+  /** The deploy that brought it, which keeps its files. */
+  source: string;
+  url: string;
+  domain: string;
 }
 
 type Row = Record<string, unknown>;
@@ -147,6 +163,14 @@ export class DeployObject extends DurableObject<DeployBindings> {
       updated_at TEXT NOT NULL, missing TEXT NOT NULL, steps TEXT NOT NULL, needs TEXT,
       bundle TEXT, version TEXT, error TEXT, build_seq INTEGER NOT NULL DEFAULT 0,
       publisher TEXT, confirmed TEXT NOT NULL DEFAULT '[]')`);
+    // Where it goes (`Place`), absent from the deploys made before instances: the main one. And
+    // the deploy a promoted version comes from.
+    for (const column of ["place", "source"])
+      try {
+        ctx.storage.sql.exec(`ALTER TABLE deploy ADD COLUMN ${column} TEXT`);
+      } catch {
+        // the column is there already
+      }
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS deploy_event (seq INTEGER PRIMARY KEY,
       body TEXT NOT NULL)`);
   }
@@ -170,6 +194,15 @@ export class DeployObject extends DurableObject<DeployBindings> {
     const ns = this.env.SF_ORG_HOST;
     if (ns === undefined) throw new Error("No Org Host is bound (SF_ORG_HOST).");
     return euStub(ns, org) as unknown as DeployOrgHost;
+  }
+
+  /** The instance this deploy goes to. */
+  place(): Place {
+    const row = this.#row();
+    if (row === null) throw new Error("There is no such deploy.");
+    return row.place === null
+      ? mainPlace(String(row.organization))
+      : (JSON.parse(String(row.place)) as Place);
   }
 
   /**
@@ -277,6 +310,7 @@ export class DeployObject extends DurableObject<DeployBindings> {
       JSON.stringify(input.missing),
       JSON.stringify(steps),
     );
+    this.#set({ place: JSON.stringify(input.place) });
     this.#emit({ type: "state", state: "uploading" });
     this.#step("upload", "running");
     return this.view();
@@ -297,7 +331,7 @@ export class DeployObject extends DurableObject<DeployBindings> {
       input.id,
       input.account,
       input.identity,
-      input.organization,
+      input.place.organization,
       input.app,
       input.domain,
       input.url,
@@ -306,6 +340,7 @@ export class DeployObject extends DurableObject<DeployBindings> {
       JSON.stringify(steps),
       input.to,
     );
+    this.#set({ place: JSON.stringify(input.place) });
     this.#emit({ type: "state", state: "queued" });
     const result = input.result;
     if (!result.ok) {
@@ -319,6 +354,50 @@ export class DeployObject extends DurableObject<DeployBindings> {
     if (result.version !== undefined) this.#set({ version: result.version });
     this.#state("live");
     return this.view();
+  }
+
+  /**
+   * Installs in one instance the version another deploy brought to another: its files as they
+   * are, both seals in them. The Org Host checks them as for any deploy.
+   */
+  async promoted(input: Promoted): Promise<Deploy> {
+    if (this.#row() !== null) return this.view();
+    const source = await this.source(input.source).view();
+    const now = rfc3339(Date.now());
+    const steps: Step[] = (["check", "migrate", "install"] as const).map((name) => ({
+      name,
+      state: "pending",
+    }));
+    this.ctx.storage.sql.exec(
+      `INSERT INTO deploy (one, id, account, identity, organization, app, kind, distribution, state,
+        domain, url, created_at, updated_at, missing, steps, bundle, version, place, source)
+       VALUES (1, ?, ?, ?, ?, ?, 'deploy', ?, 'queued', ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?)`,
+      input.id,
+      input.account,
+      input.identity,
+      input.place.organization,
+      input.app,
+      source.distribution,
+      input.domain,
+      input.url,
+      now,
+      now,
+      JSON.stringify(steps),
+      JSON.stringify(source.bundle ?? null),
+      source.version ?? null,
+      JSON.stringify(input.place),
+      input.source,
+    );
+    this.#emit({ type: "state", state: "queued" });
+    await this.#install();
+    return this.view();
+  }
+
+  /** Another deploy, by its id. */
+  protected source(id: string): Remote<Pick<DeployObject, "view" | "sealed">> {
+    const ns = this.env.SF_DEPLOY;
+    if (ns === undefined) throw new Error("No deploys are bound (SF_DEPLOY).");
+    return ns.get(ns.idFromName(id)) as unknown as Remote<Pick<DeployObject, "view" | "sealed">>;
   }
 
   /** Who may read and move this deploy: the account that made it. */
@@ -622,7 +701,9 @@ export class DeployObject extends DurableObject<DeployBindings> {
   /** The files of the sealed bundle, both seals in its signature.json; `null` before them. */
   async sealed(): Promise<Record<string, Uint8Array<ArrayBuffer>> | null> {
     const row = this.#row();
-    if (row === null || row.publisher === null) return null;
+    if (row === null) return null;
+    if (row.source !== null) return this.source(String(row.source)).sealed();
+    if (row.publisher === null) return null;
     const files = await this.#bundleFiles(row);
     if (files === null) return null;
     return addSeal(files, JSON.parse(String(row.publisher)) as SignatureEntry);
@@ -654,7 +735,7 @@ export class DeployObject extends DurableObject<DeployBindings> {
       return;
     }
     const confirmed = JSON.parse(String(row.confirmed)) as string[];
-    const result = await this.orgHost(String(row.organization)).install(files, {
+    const result = await this.orgHost(this.place().storage).install(files, {
       confirmed,
       publisher: String(row.account),
     });
@@ -688,7 +769,7 @@ export class DeployObject extends DurableObject<DeployBindings> {
     this.#step("check", "done");
     if (result.version !== undefined) this.#set({ version: result.version });
     if (result.outcome === "waiting-approval") {
-      const org = String(row.organization);
+      const org = this.place().address;
       this.#state("waiting-approval", {
         approval: {
           added: result.added ?? [],
@@ -723,7 +804,7 @@ export class DeployObject extends DurableObject<DeployBindings> {
     const row = this.#row();
     if (row === null || row.bundle === null) return;
     const digest = (JSON.parse(String(row.bundle)) as { digest: string }).digest;
-    const state = await this.orgHost(String(row.organization)).installState(String(row.app));
+    const state = await this.orgHost(this.place().storage).installState(String(row.app));
     if (state?.current?.digest === digest) this.#live([]);
     else if (state?.pending?.release.digest !== digest)
       this.#fail(

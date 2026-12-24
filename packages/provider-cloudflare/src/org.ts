@@ -2566,6 +2566,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return {
       ok: true,
       host: `${this.#place().storage}/${consumed.app}`,
+      address: this.#place().address,
       digest: String(row?.[1]),
       action: target.action,
       person: resolved,

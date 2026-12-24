@@ -3,7 +3,7 @@
  * host-core on its own SQLite, and a Database object per database resource, so that the SQL of
  * an app never reaches the host's tables. The platform worker exports these classes.
  */
-import { actorHeader, type PersonAbout } from "./actor.ts";
+import { instanceHeader, actorHeader, type PersonAbout } from "./actor.ts";
 import { euStub } from "./jurisdiction.ts";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import {
@@ -680,6 +680,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
           "content-type": "application/json",
           "x-stackforge-request-id": requestId,
           "x-stackforge-actor": actorHeader({ ...person, ...(await this.#about(person.id)) }),
+          ...instanceHeader(config.address ?? ""),
         },
         body: JSON.stringify({ channel: where.ch, key: where.key ?? null }),
       }),
@@ -1199,6 +1200,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
           headers: {
             "content-type": "application/json",
             "x-stackforge-request-id": requestId,
+            ...instanceHeader(this.#config?.address ?? ""),
           },
           body: JSON.stringify(body),
           // One job that never ends must not keep the others waiting.
@@ -1590,6 +1592,8 @@ export class HostCapability extends WorkerEntrypoint<HostBindings, CapabilityPro
 /** Where a bridge call goes: the provider's host (`<org>/<app>`), code and action, and the person. */
 export interface BridgeTarget {
   host: string;
+  /** The address label of the instance both apps are in. */
+  address: string;
   digest: string;
   action: string;
   person: {

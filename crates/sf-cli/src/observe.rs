@@ -12,7 +12,7 @@ use sf_diagnostics::Finding;
 use sf_host::Telemetry;
 use sf_term::{Paint, Term, pad};
 
-use crate::cli::{ErrorsArgs, LogsArgs, MetricsArgs, WhereArgs};
+use crate::cli::{ErrorsArgs, InstanceArg, LogsArgs, MetricsArgs, WhereArgs};
 use crate::codes;
 use crate::deploy::Cloud;
 use crate::failure::Failure;
@@ -43,14 +43,24 @@ impl Source {
                 json!({ "app": app, "where": place }),
             );
         };
-        if at.cloud || at.org.is_some() {
+        if at.cloud || at.org.is_some() || at.instance.is_some() {
             let app = match &at.app {
                 Some(app) => app.clone(),
                 None => project()?.id,
             };
             label(&app)?;
             let cloud = Cloud::new()?;
-            let org = cloud.organization(at.org.as_deref())?;
+            let root = project().ok().map(|p| p.root);
+            // The variable alone does not turn `stackforge logs` away from this computer.
+            let instance = InstanceArg {
+                instance: at
+                    .instance
+                    .clone()
+                    .or_else(|| std::env::var("STACKFORGE_INSTANCE").ok()),
+            };
+            let org =
+                crate::instance::target(&cloud, at.org.as_deref(), &instance, root.as_deref())?
+                    .address;
             header(&app, &format!("in {org}"));
             return Ok(Self::Cloud {
                 cloud: Box::new(cloud),

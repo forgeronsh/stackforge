@@ -15,7 +15,15 @@ import type { Revocations, TrustEnvelope, TrustRoot } from "@stackforge/contract
 import { fromBase64, toBase64, ulid } from "@stackforge/host-core";
 import { identityAuthority, type AccountBindings } from "./accounts.ts";
 import type { Owned } from "./attestations.ts";
-import { NAME, mainPlace, readPlace, type Place } from "./address.ts";
+import {
+  LABEL_MAX,
+  MAIN_INSTANCE,
+  NAME,
+  instanceOf,
+  mainPlace,
+  readPlace,
+  type Place,
+} from "./address.ts";
 import { r2BackupStore, type BackupStore } from "./backup.ts";
 import type { BuildObject } from "./builds.ts";
 import type { StoredIcon } from "./icon.ts";
@@ -219,6 +227,19 @@ export interface Created {
   organization: Organization;
   invitation: { email: string; token: string; expires: number };
 }
+
+/** One instance of an Organization, as its developers see it. */
+export interface InstanceView {
+  /** `main`, or the part of its address after the two hyphens: `lyon`. */
+  name: string;
+  /** Its name as people read it. */
+  title: string;
+  /** Its label in addresses: `moreau`, or `moreau--lyon`. */
+  address: string;
+}
+
+/** The longest address of a system app, which every instance gets: `admin-<instance>`. */
+const ADMIN_PREFIX = "admin-".length;
 
 export class ControlObject extends DurableObject<ControlBindings> {
   constructor(ctx: DurableObjectState, env: ControlBindings) {
@@ -2150,31 +2171,141 @@ export class ControlObject extends DurableObject<ControlBindings> {
     });
     // Its system apps come with it; an Organization made without them still works, and the
     // next `reconcile` installs them.
-    if (created.ok) {
-      const handle = created.organization.handle;
-      await this.reconcileOrganization(handle).catch((error: unknown) =>
-        console.error(JSON.stringify({ reconcile: handle, error: String(error) })),
-      );
-      // The base apps ticked at creation: the ones released only, the others wait in the Marketplace.
-      const wanted = input.apps ?? [...ESSENTIALS];
-      const released = new Set(this.marketplace().map((a) => a.app_id));
-      for (const app of wanted.filter((a) => released.has(a)))
-        await this.installBaseApp(handle, app).catch((error: unknown) =>
-          console.error(JSON.stringify({ install: app, handle, error: String(error) })),
-        );
-    }
+    if (created.ok) await this.#firstApps(handle, input.apps ?? [...ESSENTIALS]);
     return created;
+  }
+
+  /** The apps a new instance starts with: the system ones, and those `wanted` that are released. */
+  async #firstApps(address: string, wanted: string[]): Promise<void> {
+    await this.reconcileOrganization(address).catch((error: unknown) =>
+      console.error(JSON.stringify({ reconcile: address, error: String(error) })),
+    );
+    // The base apps not released yet wait in the Marketplace.
+    const released = new Set(this.marketplace().map((a) => a.app_id));
+    for (const app of wanted.filter((a) => released.has(a)))
+      await this.installBaseApp(address, app).catch((error: unknown) =>
+        console.error(JSON.stringify({ install: app, handle: address, error: String(error) })),
+      );
+  }
+
+  /** The instances of an Organization that answer, its main one first. */
+  instances(organization: string): InstanceView[] {
+    const found = this.exists(organization) ? this.#find(organization) : null;
+    if (found === null) return [];
+    const others = this.ctx.storage.sql
+      .exec(
+        "SELECT address, name FROM instance WHERE organization = ? AND deleting = 0 ORDER BY address",
+        organization,
+      )
+      .toArray()
+      .map(({ address, name }) => ({
+        name: instanceOf(String(address)),
+        title: String(name),
+        address: String(address),
+      }));
+    return [{ name: MAIN_INSTANCE, title: found.name, address: organization }, ...others];
+  }
+
+  /**
+   * Opens another instance of an Organization, which shares nothing with the main one: its
+   * storage and keys go by its own id. `adminEmail` is invited into its admin team.
+   */
+  async createInstance(input: {
+    organization: string;
+    name: string;
+    title: string;
+    adminEmail: string;
+  }): Promise<
+    | { ok: true; instance: InstanceView; invitation: Created["invitation"] }
+    | { ok: false; message: string }
+  > {
+    const { organization } = input;
+    const name = input.name.trim().toLowerCase();
+    const title = input.title.trim();
+    const address = `${organization}--${name}`;
+    if (!this.exists(organization))
+      return { ok: false, message: `There is no Organization ${organization}.` };
+    if (readPlace(address) === null)
+      return { ok: false, message: "An instance's name is 1 to 20 lower-case letters and digits." };
+    if (name === MAIN_INSTANCE)
+      return { ok: false, message: `\`${MAIN_INSTANCE}\` is the Organization's first instance.` };
+    if (address.length + ADMIN_PREFIX > LABEL_MAX)
+      return {
+        ok: false,
+        message: `\`${address}\` leaves no room for the names of apps in its addresses: choose a shorter name.`,
+      };
+    if (title === "" || title.length > 100)
+      return { ok: false, message: "The title is empty or over 100 characters." };
+    if (!EMAIL.test(input.adminEmail.trim()))
+      return { ok: false, message: "The admin's address is not an email address." };
+    const created = await this.ctx.blockConcurrencyWhile(async () => {
+      const taken = this.ctx.storage.sql
+        .exec("SELECT deleting FROM instance WHERE address = ?", address)
+        .toArray()[0];
+      if (taken !== undefined)
+        return {
+          ok: false,
+          message:
+            Number(taken.deleting) === 1
+              ? `${organization} is still erasing its instance ${name}: delete it again.`
+              : `${organization} has an instance ${name} already.`,
+        } as const;
+      const now = Date.now();
+      const storage = `inst_${ulid(now, crypto.getRandomValues(new Uint8Array(10)))}`;
+      const host = regionStub(this.env.SF_ORG_HOST, storage, this.#regionOf(organization));
+      await host.configureOrganization({
+        handle: organization,
+        address,
+        storage,
+        instance: storage,
+        root: await this.trustRoot(),
+      });
+      const invited = await host.invite(input.adminEmail, ["admin"], null);
+      this.ctx.storage.sql.exec(
+        "INSERT INTO instance (address, organization, name, storage, created) VALUES (?, ?, ?, ?, ?)",
+        address,
+        organization,
+        title,
+        storage,
+        Math.floor(now / 1000),
+      );
+      return {
+        ok: true,
+        instance: { name, title, address },
+        invitation: { email: invited.email, token: invited.token, expires: invited.expires },
+      } as const;
+    });
+    if (created.ok) await this.#firstApps(address, [...ESSENTIALS]);
+    return created;
+  }
+
+  /** Erases one instance beside the main one: its apps, data and backups, and nothing else. */
+  async removeInstance(address: string): Promise<boolean> {
+    if (readPlace(address)?.instance == null) return false;
+    const { sql } = this.ctx.storage;
+    if (sql.exec("SELECT 1 FROM instance WHERE address = ?", address).toArray().length === 0)
+      return false;
+    // As an Organization: it stops answering first, and its row stays until all is erased.
+    sql.exec("UPDATE instance SET deleting = 1 WHERE address = ?", address);
+    await this.#org(address).destroy();
+    sql.exec("DELETE FROM instance WHERE address = ?", address);
+    sql.exec("DELETE FROM revocation_sent WHERE handle = ?", address);
+    return true;
   }
 
   /**
    * Deletes an Organization its owner names: it stops answering first, then everything it holds
-   * is erased (apps, data, backups). The handle is free again afterwards.
+   * is erased (apps, data, backups), in every instance. The handle is free again afterwards.
    */
   async remove(handle: string, owner: string): Promise<{ ok: boolean }> {
     const found = this.#find(handle);
     if (found === null || found.owner !== owner) return { ok: false };
     // It stops answering now; if the erasing fails, the row stays, marked, for another try.
     this.ctx.storage.sql.exec("UPDATE organization SET deleting = 1 WHERE handle = ?", handle);
+    const others = this.ctx.storage.sql
+      .exec("SELECT address FROM instance WHERE organization = ?", handle)
+      .toArray();
+    for (const { address } of others) await this.removeInstance(String(address));
     await this.#org(handle).destroy();
     this.#forget(handle);
     const publisher = organizationPublisher({ handle, owner });

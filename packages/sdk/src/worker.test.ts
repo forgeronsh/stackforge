@@ -131,6 +131,33 @@ describe("createWorker serves the app over HTTP", () => {
     expect(anonymous.status).toBe(403);
   });
 
+  it("tells the app which instance of the Organization it runs in", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const { query, z } = await import("./index.ts");
+    const where = query(
+      {
+        name: "deals.where",
+        description: "Where the app runs.",
+        access: "read",
+        input: z.object({}),
+      },
+      (_input, { instance }) => instance,
+    );
+    const worker = createWorker({
+      definitions: [crmModule, where],
+      connect: () => ({ call: async () => ({ ok: true, result: null }) }),
+    });
+    const asked = async (headers = {}) =>
+      (await (
+        await worker.fetch(new Request("http://app/api/deals.where", { headers }), { dev: true })
+      ).json()) as { result: unknown };
+    expect((await asked()).result).toEqual({ name: "main", main: true });
+    expect((await asked({ "x-stackforge-instance": "lyon" })).result).toEqual({
+      name: "lyon",
+      main: false,
+    });
+  });
+
   it("passes the ticket and request id to the host", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     const { worker } = serve();
