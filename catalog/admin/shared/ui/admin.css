@@ -1,0 +1,129 @@
+/* Administration in the Forgeron look: parts that are read are flat, separated by lines, under
+   pixel headings; only what is pressed keeps a box. Layout only, everything else is the kit's. */
+.adm .fg-ws-body {
+  padding-top: 32px;
+  gap: 24px;
+}
+.adm .fg-b-h2 {
+  font: 700 24px/32px var(--px);
+}
+.adm .fg-ws-head {
+  margin-bottom: 8px;
+}
+
+/* A titled part of a page: its heading on a line, its rows under it. */
+.adm-sec {
+  display: flex;
+  flex-direction: column;
+}
+.adm-sec-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line-2);
+}
+.adm-sec-h h3 {
+  margin: 0;
+  font: 700 15px/22px var(--px);
+}
+.adm-sec-h > :last-child:not(h3) {
+  margin-left: auto;
+}
+.adm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+.adm-sec > :last-child {
+  border-bottom: 0;
+}
+.adm a.adm-row:hover {
+  background: var(--fill-2);
+  box-shadow: none;
+}
+.adm a.adm-row:focus-visible {
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.adm-note {
+  margin: 12px 0 0;
+}
+.adm-label {
+  width: 140px;
+}
+
+/* A list on its own, without a heading. */
+.adm-list {
+  border-top: 1px solid var(--line-2);
+  border-bottom: 1px solid var(--line-2);
+}
+.adm-list > :last-child {
+  border-bottom: 0;
+}
+
+/* The figures: no box, the number in the pixel face. */
+.adm-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 20px 24px;
+  margin-bottom: 8px;
+}
+.adm .adm-stats .fg-stat {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.adm .adm-stats .fg-stat-label {
+  font: 400 13px/20px var(--ui);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-2);
+}
+.adm .adm-stats .fg-stat-value {
+  font: 700 28px/36px var(--px);
+}
+
+/* Tables, cards and empty states read flat. A card you can press keeps its box. */
+.adm .fg-table-wrap {
+  border: 0;
+  border-bottom: 1px solid var(--line-2);
+  border-radius: 0;
+  box-shadow: none;
+  overflow-x: auto;
+}
+.adm .fg-table th {
+  background: none;
+}
+.adm .fg-slab.fg-bempty {
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.adm .adm-flat {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  padding: 0;
+}
+.adm .adm-flat [data-slot="card-header"],
+.adm .adm-flat [data-slot="card-content"] {
+  padding-inline: 0;
+}
+
+@media (max-width: 760px) {
+  .adm .fg-ws-body {
+    padding: 20px 16px 80px;
+  }
+  .adm-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

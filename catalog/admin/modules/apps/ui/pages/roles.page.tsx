@@ -1,7 +1,6 @@
 // Roles and permissions: the roles of the Organization, then the roles each app declares in its
 // code and who has each one; Compare puts every team against every app. A role is changed on
 // the app's page (Access) or the team's.
-import { AppMark } from "@stackforge/ui/blocks/workspace";
 import { Badge } from "@stackforge/ui/badge";
 import { Segmented } from "@stackforge/ui/controls";
 import { Table } from "@stackforge/ui/table";
@@ -11,7 +10,7 @@ import { useState } from "react";
 
 import type { listTeams } from "../../../people/index.ts";
 import { grantOf, subjectLabel, type AppView, type Grant } from "../../../../shared/ui/roles.ts";
-import { Empty, Head, Loading, Shell } from "../../../../shared/ui/shell.tsx";
+import { AppIcon, Empty, Head, Loading, Section, Shell } from "../../../../shared/ui/shell.tsx";
 import type { listApps } from "../../queries/list-apps.query.ts";
 
 /** A grant, in words, with the app's labels. */
@@ -33,9 +32,9 @@ function AppRoles(props: { app: AppView; teams: Map<string, string> }) {
   const { app, teams } = props;
   const every = app.access.filter((line) => line.grant.kind === "all").map((l) => l.subject);
   return (
-    <div className="fg-slab fg-ws-card">
-      <Link to={`/apps/${app.id}`} className="fg-ws-row-link">
-        <AppMark app={{ name: app.name }} size={24} system={app.app_id === "forgeron.admin"} />
+    <section className="adm-sec">
+      <Link to={`/apps/${app.id}`} className="fg-ws-row-link adm-row">
+        <AppIcon id={app.id} name={app.name} size={28} />
         <b>{app.name}</b>
         <span className="fg-faint fg-mono">{app.app_id}</span>
         <span className="fg-sp fg-faint">
@@ -80,7 +79,7 @@ function AppRoles(props: { app: AppView; teams: Map<string, string> }) {
         ]}
         rowKey={(row: Row) => row.id}
       />
-    </div>
+    </section>
   );
 }
 
@@ -97,7 +96,7 @@ function Compare(props: { apps: AppView[]; teams: Array<{ id: string; name: stri
     ...props.teams.map((t) => ({ subject: `team:${t.id}`, name: t.name })),
   ];
   return (
-    <div className="fg-slab fg-ws-card" style={{ overflowX: "auto" }}>
+    <div className="fg-table-wrap">
       <table className="fg-table">
         <thead>
           <tr>
@@ -166,21 +165,20 @@ function Roles() {
       />
       {view === "roles" ? (
         <>
-          <div className="fg-slab fg-ws-card">
-            <b>Organization</b>
-            <span className="fg-b-row">
+          <Section title="Organization">
+            <div className="adm-row">
               <Badge tone="info">Admin</Badge>
-              <span className="fg-muted">
+              <span className="fg-ws-row-t fg-muted">
                 The admin team: every level of every app, and Administration.
               </span>
-            </span>
-            <span className="fg-b-row">
+            </div>
+            <div className="adm-row">
               <Badge>Member</Badge>
-              <span className="fg-muted">
+              <span className="fg-ws-row-t fg-muted">
                 Everyone else: what Everyone gets in each app, then what their teams get.
               </span>
-            </span>
-          </div>
+            </div>
+          </Section>
           {apps.data && list.length === 0 ? (
             <Empty
               scene="tray"
