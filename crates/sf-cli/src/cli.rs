@@ -79,8 +79,13 @@ pub enum Command {
     /// Your Organizations on Forgeron Cloud
     #[command(subcommand)]
     Org(OrgCommand),
+    /// The instances of an Organization: open one beside the main one, list them, pick one
+    #[command(subcommand)]
+    Instance(InstanceCommand),
     /// Send the app to its Organization: built and sealed by Forgeron Cloud, sealed by you
     Deploy(DeployArgs),
+    /// Install in one instance the version live in another: the same seals, no rebuild
+    Promote(PromoteArgs),
     /// Go back to a version the Organization keeps, without a rebuild
     Rollback(RollbackArgs),
     /// The version live in the Organization, the one waiting, those kept
@@ -112,7 +117,7 @@ pub struct WhereArgs {
 
     /// The state folder of that server (default: .stackforge/serve; `stackforge host` keeps
     /// its own in /var/lib/stackforge)
-    #[arg(long, value_name = "DIR", conflicts_with_all = ["cloud", "org"])]
+    #[arg(long, value_name = "DIR", conflicts_with_all = ["cloud", "org", "instance"])]
     pub state: Option<PathBuf>,
 
     /// Read the app of your Organization on Forgeron Cloud
@@ -122,6 +127,11 @@ pub struct WhereArgs {
     /// The Organization on Forgeron Cloud (default: your account's only one)
     #[arg(long, value_name = "HANDLE")]
     pub org: Option<String>,
+
+    /// The instance of that Organization (default: STACKFORGE_INSTANCE, then the one
+    /// `stackforge instance use` picked, or the only one)
+    #[arg(long, value_name = "NAME")]
+    pub instance: Option<String>,
 
     /// The project folder, if not the current one
     #[arg(long, short = 'C')]
@@ -420,6 +430,83 @@ pub enum OrgCommand {
     Restore(OrgRestoreArgs),
 }
 
+/// Which instance of the Organization a command is about.
+#[derive(Debug, Args)]
+pub struct InstanceArg {
+    /// The Organization's instance, `main` for its first one (default: the one
+    /// `stackforge instance use` picked, or the only one)
+    #[arg(long, env = "STACKFORGE_INSTANCE", value_name = "NAME")]
+    pub instance: Option<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum InstanceCommand {
+    /// Open an instance beside the main one: its own members, apps, data and backups
+    Create(InstanceCreateArgs),
+    /// The instances of an Organization and their addresses
+    List(OrgArgs),
+    /// Pick the instance this project's commands are about; without a name, list them
+    Use(InstanceUseArgs),
+    /// Erase an instance: its apps, its data and its backups
+    Delete(InstanceDeleteArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct InstanceCreateArgs {
+    /// Its name in its addresses, `<app>-<org>--<name>`: 1 to 20 letters and digits
+    pub name: String,
+    #[command(flatten)]
+    pub org: OrgArgs,
+    /// Its name, as people read it (default: the one of its addresses)
+    #[arg(long = "name", value_name = "TITLE")]
+    pub title: Option<String>,
+    /// The address of its first admin, who gets the invitation
+    #[arg(long)]
+    pub admin: String,
+}
+
+#[derive(Debug, Args)]
+pub struct InstanceUseArgs {
+    /// `main`, or the name of another instance
+    pub name: Option<String>,
+    #[command(flatten)]
+    pub org: OrgArgs,
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct InstanceDeleteArgs {
+    /// The instance's name
+    pub name: String,
+    #[command(flatten)]
+    pub org: OrgArgs,
+    /// The name again: nothing of the instance comes back, not even from a backup
+    #[arg(long, value_name = "NAME")]
+    pub confirm: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct PromoteArgs {
+    /// The app's identifier (default: the project of the current folder)
+    pub app: Option<String>,
+    /// The instance where the version is live
+    #[arg(long, value_name = "INSTANCE")]
+    pub from: String,
+    /// The instance that gets it
+    #[arg(long, value_name = "INSTANCE")]
+    pub to: String,
+    #[command(flatten)]
+    pub org: OrgArgs,
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
+    /// A destructive migration you accept, by its file name (once per migration)
+    #[arg(long, value_name = "MIGRATION")]
+    pub confirm_migrations: Vec<String>,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum OrgDevelopersCommand {
     /// Who the Organization counts among its developers
@@ -464,6 +551,8 @@ pub struct OrgIsolationArgs {
     pub allow: Vec<String>,
     #[command(flatten)]
     pub org: OrgArgs,
+    #[command(flatten)]
+    pub instance: InstanceArg,
 }
 
 #[derive(Debug, Args)]
@@ -473,6 +562,8 @@ pub struct OrgDeveloperModeArgs {
     pub set: Option<OnOff>,
     #[command(flatten)]
     pub org: OrgArgs,
+    #[command(flatten)]
+    pub instance: InstanceArg,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -483,13 +574,13 @@ pub enum OnOff {
 
 #[derive(Debug, Args)]
 pub struct OrgHandleArgs {
-    /// The Organization's handle
+    /// The Organization's handle, or the address of one of its instances (`moreau--lyon`)
     pub handle: String,
 }
 
 #[derive(Debug, Args)]
 pub struct OrgRestoreArgs {
-    /// The Organization's handle
+    /// The Organization's handle, or the address of one of its instances (`moreau--lyon`)
     pub handle: String,
     /// The backup to go back to (`stackforge org backups <handle>`)
     pub backup: String,
@@ -619,6 +710,9 @@ pub struct DeployArgs {
     #[arg(long, env = "STACKFORGE_ORG")]
     pub org: Option<String>,
 
+    #[command(flatten)]
+    pub instance: InstanceArg,
+
     /// The project folder, if not the current one
     #[arg(long, short = 'C')]
     pub dir: Option<PathBuf>,
@@ -651,6 +745,9 @@ pub struct RollbackArgs {
     #[arg(long, env = "STACKFORGE_ORG")]
     pub org: Option<String>,
 
+    #[command(flatten)]
+    pub instance: InstanceArg,
+
     /// The project folder, if not the current one
     #[arg(long, short = 'C')]
     pub dir: Option<PathBuf>,
@@ -666,6 +763,9 @@ pub struct StatusArgs {
     #[arg(long, env = "STACKFORGE_ORG")]
     pub org: Option<String>,
 
+    #[command(flatten)]
+    pub instance: InstanceArg,
+
     /// The project folder, if not the current one
     #[arg(long, short = 'C')]
     pub dir: Option<PathBuf>,
@@ -680,6 +780,9 @@ pub struct VerifyArgs {
     /// The Organization: the one that keeps the version, and the one it must be sealed for
     #[arg(long, env = "STACKFORGE_ORG")]
     pub org: Option<String>,
+
+    #[command(flatten)]
+    pub instance: InstanceArg,
 
     /// The trust root to check the seals against, as a file (default: Forgeron Cloud's)
     #[arg(long, value_name = "FILE")]

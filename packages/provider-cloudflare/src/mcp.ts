@@ -694,6 +694,7 @@ class McpSite {
       }),
       host: this.door.appHost(hostName),
       hostName,
+      address: this.place.address,
       capability: this.door.capability,
       code: await this.door.code(this.place.storage, app.app, app.digest),
       person,

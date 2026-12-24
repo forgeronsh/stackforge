@@ -5,7 +5,7 @@
  */
 import { runOfPath, type RunEnd, type RunStart } from "@stackforge/host-core";
 
-import { actorHeader } from "./actor.ts";
+import { actorHeader, instanceHeader } from "./actor.ts";
 import type { AppCode, AppHostObject, BridgeTarget, CapabilityProps } from "./hosts.ts";
 import { euStub } from "./jurisdiction.ts";
 import type { ResolvedPerson } from "./org.ts";
@@ -15,6 +15,8 @@ export interface Dispatch {
   /** The App Host of the installed app, and its name (`<org>/<app>`). */
   host: DurableObjectStub<AppHostObject>;
   hostName: string;
+  /** The address label of the instance it is installed in (`Place`). */
+  address: string;
   /** Makes the capability for these props (`ctx.exports.HostCapability`). */
   capability(props: CapabilityProps): unknown;
   /** The app's code; read while the ticket is signed, since the two are independent. */
@@ -28,7 +30,12 @@ export interface Dispatch {
 }
 
 /** Headers only the platform may set: whatever a client sends under these names is dropped. */
-const PLATFORM_HEADERS = ["x-stackforge-actor", "x-stackforge-request-id", "x-stackforge-ticket"];
+const PLATFORM_HEADERS = [
+  "x-stackforge-actor",
+  "x-stackforge-instance",
+  "x-stackforge-request-id",
+  "x-stackforge-ticket",
+];
 
 export async function dispatch(d: Dispatch): Promise<Response> {
   const requestId = crypto.randomUUID();
@@ -77,6 +84,7 @@ export async function dispatch(d: Dispatch): Promise<Response> {
   for (const name of PLATFORM_HEADERS) headers.delete(name);
   headers.set("x-stackforge-request-id", requestId);
   headers.set("x-stackforge-actor", actorHeader(p));
+  for (const [name, value] of Object.entries(instanceHeader(d.address))) headers.set(name, value);
   const host = d.capability({ host: d.hostName, ticket });
   const started = Date.now();
   let response: Response;
@@ -136,6 +144,7 @@ export function bridgeDispatch(
     request,
     host: euStub(env.SF_APP_HOST, target.host),
     hostName: target.host,
+    address: target.address,
     capability: (props) => exports.HostCapability({ props }),
     code,
     person: target.person,

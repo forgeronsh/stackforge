@@ -149,6 +149,9 @@ export function createWorker(options: WorkerOptions) {
     const url = new URL(request.url);
     const dev = env.dev === true;
     const requestId = recorder.requestId;
+    // Set by the platform only, for an instance beside the Organization's main one.
+    const instance = request.headers.get("x-stackforge-instance");
+    const where = instance === null ? {} : { instance };
     try {
       const app = engineFor(env, capability);
       const callerOf = (from: Request): Caller => {
@@ -157,6 +160,7 @@ export function createWorker(options: WorkerOptions) {
           person: actorOf(from, app.registry.levels, dev),
           requestId,
           recorder,
+          ...where,
           ...(ticket === null || capability !== undefined ? {} : { ticket }),
           ...(capability === undefined ? {} : { transport: capability }),
         };
@@ -230,6 +234,7 @@ export function createWorker(options: WorkerOptions) {
           person: { kind: "job", id: fire.schedule, levels: [] },
           requestId,
           recorder,
+          ...where,
           ...(capability === undefined ? { ticket: fire.ticket } : { transport: capability }),
         };
         const run = {
@@ -256,6 +261,7 @@ export function createWorker(options: WorkerOptions) {
             person: { kind: "job", id: `queue:${delivery.queue}`, levels: [] },
             requestId: `${requestId}:${id}`,
             recorder: log,
+            ...where,
             ...(capability === undefined ? { ticket: delivery.ticket } : { transport: capability }),
           };
           try {

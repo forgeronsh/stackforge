@@ -60,6 +60,8 @@ export interface Caller {
     timeZone?: string | null;
   };
   requestId: string;
+  /** The Organization's instance, by name; absent, the main one. */
+  instance?: string;
   ticket?: string;
   /**
    * The host of this request only. On Forgeron Cloud the platform hands the app a capability per
@@ -634,6 +636,10 @@ export class Engine {
             },
           }),
         }),
+      instance: () => {
+        const name = scope.caller.instance ?? "main";
+        return Object.freeze({ name, main: name === "main" });
+      },
       requestId: () => scope.caller.requestId,
       authorize: () => (rule: string, subject?: unknown) => {
         const dot = rule.lastIndexOf(".");
