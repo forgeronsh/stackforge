@@ -21,6 +21,7 @@ fn setup(grants: &[&str]) -> Setup {
         people: People::Local,
         integrity: Integrity::Development,
         clock: Clock::System,
+        network: Vec::new(),
     }
 }
 

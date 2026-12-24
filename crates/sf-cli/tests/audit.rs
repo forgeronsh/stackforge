@@ -57,6 +57,7 @@ fn exports_the_dev_log_and_verifies_it_offline() {
         people: People::Local,
         integrity: Integrity::Development,
         clock: Clock::System,
+        network: Vec::new(),
     };
     let data = root.join(".stackforge/dev/data");
     let (host, _) = Host::open(

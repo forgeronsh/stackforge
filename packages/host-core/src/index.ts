@@ -42,6 +42,14 @@ export {
   type OutgoingNotification,
   type Resource,
 } from "./host.ts";
+export {
+  outsideFetch,
+  type HttpHeader,
+  type Outside,
+  type OutsideReply,
+  type OutsideRequest,
+} from "./http.ts";
+export { recordedBridge, recordedOutside } from "./recorded.ts";
 export { Cron, CronError } from "./cron.ts";
 export {
   isMarketplaceOp,
@@ -54,9 +62,11 @@ export {
 } from "./marketplace.ts";
 export {
   HostState,
+  LEASE_SECONDS,
   MAX_TIMER_ATTEMPTS,
   type CronFire,
   type CronJob,
+  type DueMessage,
   type DueTimer,
   type StateClock,
 } from "./state.ts";

@@ -25,7 +25,7 @@ import {
   type LogEntry,
   type TrustRecord,
 } from "./runtime/engine.ts";
-import { AppAccess, Failure, subjectsOf, type Grants } from "@stackforge/host-core";
+import { AppAccess, Failure, outsideFetch, subjectsOf, type Grants } from "@stackforge/host-core";
 import { hostError } from "@stackforge/contracts/host-api";
 import { HostSession, MAIN, type HostTransport } from "./runtime/host.ts";
 import { tableSql } from "./runtime/migrations.ts";
@@ -72,6 +72,11 @@ export interface TestAppOptions {
     string,
     Record<string, (input: any, person: string) => unknown | Promise<unknown>>
   >;
+  /**
+   * The world outside: what answers `ctx.http.fetch`, once the host let the address through.
+   * Absent, every address is UNAVAILABLE: a test never reaches the network by itself.
+   */
+  fetch?: (url: string, init: RequestInit) => Response | Promise<Response>;
 }
 
 export interface TestDirectoryPerson {
@@ -244,6 +249,7 @@ export function testApp(options: TestAppOptions): TestApp {
       grants,
       people: options.people ?? {},
       teams: options.teams ?? {},
+      network: registry.app.permissions?.["network.fetch"]?.targets ?? [],
     },
     {
       person: (id) => ({
@@ -251,6 +257,9 @@ export function testApp(options: TestAppOptions): TestApp {
         name: id,
       }),
       ...(options.org === undefined ? {} : { admin: options.org.admin }),
+      ...(options.fetch === undefined
+        ? {}
+        : { outside: outsideFetch(async (url, init) => options.fetch!(url, init)) }),
       bridges: Object.fromEntries(
         [...registry.consumes.values()].map((c) => {
           const o = definitionOf(c)!.options;

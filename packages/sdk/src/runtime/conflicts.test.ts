@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { action, app, event, job, table, tableSql } from "../index.ts";
-import { testApp } from "../testing.ts";
+import { testApp, type TestApp } from "../testing.ts";
 
 const Counter = z.object({
   id: z.string(),
@@ -90,7 +90,12 @@ const night = job(
   },
 );
 
-const mount = () => testApp({ app: shop, definitions: [counters, added, add, open, pay, night] });
+const mount = (fetch?: (url: string, init: RequestInit) => Promise<Response>): TestApp =>
+  testApp({
+    app: shop,
+    definitions: [counters, added, add, open, pay, night],
+    ...(fetch === undefined ? {} : { fetch }),
+  });
 const totals = async (on: ReturnType<typeof mount>) =>
   (await on.rows(counters)).map((r) => r["total"]);
 
@@ -143,24 +148,18 @@ describe("two actions on the same row", () => {
 describe("an action that already acted outside the database", () => {
   /** Another caller writes while the action waits for the payment. */
   const paying = async (method: string) => {
-    const on = mount();
-    await on.seed(counters, { id: "a", total: 0 });
     let calls = 0;
-    const fetched = globalThis.fetch;
-    globalThis.fetch = (async () => {
+    const on = mount(async () => {
       calls += 1;
       if (calls === 1) await on.run(add, { id: "a" });
       return new Response("ok");
-    }) as unknown as typeof fetch;
-    try {
-      const outcome = await on.run(pay, { id: "a", method }).then(
-        () => "saved",
-        (error: { code: string }) => error.code,
-      );
-      return { outcome, calls, totals: await totals(on) };
-    } finally {
-      globalThis.fetch = fetched;
-    }
+    });
+    await on.seed(counters, { id: "a", total: 0 });
+    const outcome = await on.run(pay, { id: "a", method }).then(
+      () => "saved",
+      (error: { code: string }) => error.code,
+    );
+    return { outcome, calls, totals: await totals(on) };
   };
 
   it("is refused with CONFLICT rather than pay twice, and the other write stays", async () => {
@@ -179,6 +178,23 @@ it("a job runs again from the step in conflict, and keeps the events of the othe
   await Promise.all([on.runJob(night), on.run(add, { id: "a" }), on.run(add, { id: "b" })]);
   expect(await totals(on)).toEqual([2, 2]);
   expect(on.events.emitted("counter.added")).toHaveLength(4);
+});
+
+it("a job that saved something outside its steps does not save it twice", async () => {
+  const late = job(
+    { name: "late", cron: "0 0 * * *", timezone: "UTC" },
+    async ({ step }, { counters: rows, ids }) => {
+      await rows.insert({ id: ids.next("c"), team: "x", name: "", total: 9, closedAt: null });
+      await step("nothing", () => null);
+      const row = await rows.get("a");
+      await on.run(add, { id: "a" });
+      await rows.update({ ...row, total: 5 });
+    },
+  );
+  const on: TestApp = testApp({ app: shop, definitions: [counters, added, add, late] });
+  await on.seed(counters, { id: "a", team: "ops", total: 0 });
+  await expect(on.runJob(late)).rejects.toMatchObject({ code: "CONFLICT" });
+  expect((await totals(on)).sort()).toEqual([1, 9]);
 });
 
 describe("unique", () => {

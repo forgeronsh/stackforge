@@ -71,12 +71,16 @@ export function fromHostError(op: string, error: HostError): StackforgeError {
   );
 }
 
+/** The methods of `http.fetch` that change nothing there. */
+const READING = new Set(["GET", "HEAD"]);
+
 /**
  * Whether running a call again leaves things as one run would: a read, a write under a key (the
  * last one wins), a timer with a key (it moves). The others add something each time.
  */
 function repeatable(op: string, args: unknown): boolean {
   if (op === "schedule.at") return (args as { key?: string }).key !== undefined;
+  if (op === "http.fetch") return READING.has((args as { method?: string }).method ?? "GET");
   if (op.startsWith("admin.")) return /\.(list|get|search|versions)$/.test(op);
   return !["queue.send", "queue.send_batch", "bridge.call"].includes(op);
 }

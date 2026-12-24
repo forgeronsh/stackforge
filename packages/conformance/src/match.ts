@@ -27,8 +27,13 @@ export function mismatches(
     : [`${path || "/"}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`];
 }
 
-/** Replaces each `$name` string by its saved value, deeply. */
+/** `<x*1000>`: a thousand times `x`, to meet a limit without a file of its size. */
+const REPEATED = /^<(.)\*(\d+)>$/;
+
+/** Replaces each `$name` string by its saved value and each `<x*n>` by n times x, deeply. */
 export function substitute(value: unknown, saved: Readonly<Record<string, unknown>>): unknown {
+  const repeated = typeof value === "string" ? REPEATED.exec(value) : null;
+  if (repeated !== null) return (repeated[1] ?? "").repeat(Number(repeated[2]));
   if (typeof value === "string" && value.startsWith("$") && value.slice(1) in saved)
     return saved[value.slice(1)];
   if (Array.isArray(value)) return value.map((item) => substitute(item, saved));

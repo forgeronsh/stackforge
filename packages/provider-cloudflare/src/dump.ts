@@ -58,7 +58,7 @@ const references = (sql: string, name: string) =>
  * The tables, each before the tables it references: SQLite empties a table it drops, and
  * emptying a table whose parent is already gone fails.
  */
-function dropOrder(schema: TableDump["schema"]): string[] {
+export function dropOrder(schema: TableDump["schema"]): string[] {
   let left = schema.filter((o) => o.type === "table");
   const order: string[] = [];
   while (left.length > 0) {
@@ -89,13 +89,103 @@ export function dumpTables(
   return { schema, rows };
 }
 
+/** Where a reading of tables in slices stopped: in which table, and after which row. */
+export interface SliceMark {
+  table: number;
+  after: string | null;
+}
+
+/**
+ * About how many characters of values a slice holds. A slice crosses from one Durable Object to
+ * another in one call (32 MiB at most) and is sealed in memory: it stays far below both.
+ */
+const SLICE_CHARS = 4_000_000;
+
+const weight = (value: unknown): number =>
+  typeof value === "string"
+    ? value.length + 8
+    : value instanceof ArrayBuffer
+      ? (value.byteLength * 4) / 3 + 16
+      : 8;
+
+/**
+ * The rows of `tables` from `from`, up to about `max` characters; `next` is where the rest
+ * starts, `null` at the end. The tables must not change between two slices of one dump.
+ */
+export function sliceTables(
+  storage: Storage,
+  tables: TableDump["schema"],
+  from: SliceMark = { table: 0, after: null },
+  max: number = SLICE_CHARS,
+): { rows: TableDump["rows"]; next: SliceMark | null } {
+  const rows: TableDump["rows"] = {};
+  let size = 0;
+  for (let i = from.table; i < tables.length; i += 1) {
+    const { name, sql } = tables[i] as TableDump["schema"][number];
+    let after = i === from.table ? from.after : null;
+    // Rows are walked by rowid; a table without one, or that hides it, is walked by position.
+    const byRowid = !/WITHOUT\s+ROWID/i.test(sql) && !/\b_rowid_\b/i.test(sql);
+    const cursor = byRowid
+      ? after === null
+        ? storage.sql.exec(`SELECT CAST(_rowid_ AS TEXT), * FROM "${name}" ORDER BY _rowid_`)
+        : storage.sql.exec(
+            `SELECT CAST(_rowid_ AS TEXT), * FROM "${name}" WHERE _rowid_ > CAST(? AS INTEGER)
+               ORDER BY _rowid_`,
+            after,
+          )
+      : storage.sql.exec(`SELECT NULL, * FROM "${name}" LIMIT -1 OFFSET ?`, Number(after ?? 0));
+    const values: unknown[][] = [];
+    rows[name] = { columns: cursor.columnNames.slice(1), values };
+    for (const [rowid, ...row] of cursor.raw()) {
+      values.push(row.map(encode));
+      after = byRowid ? String(rowid) : String(Number(after ?? 0) + 1);
+      size += row.reduce<number>((total, value) => total + weight(value), 0);
+      if (size >= max) return { rows, next: { table: i, after } };
+    }
+  }
+  return { rows, next: null };
+}
+
+/** The tables `only` keeps, their schema apart and their rows in slices, read in one go. */
+export function dumpSlices(
+  storage: Storage,
+  only: (table: string) => boolean,
+): { schema: TableDump["schema"]; slices: TableDump["rows"][] } {
+  const schema = objects(storage, only);
+  const tables = schema.filter((o) => o.type === "table");
+  const slices: TableDump["rows"][] = [];
+  let mark: SliceMark | null = { table: 0, after: null };
+  while (mark !== null) {
+    const slice: ReturnType<typeof sliceTables> = sliceTables(storage, tables, mark);
+    slices.push(slice.rows);
+    mark = slice.next;
+  }
+  return { schema, slices };
+}
+
+/** Puts rows into the tables they name, `into` telling a table's name here. */
+export function insertRows(
+  storage: Storage,
+  rows: TableDump["rows"],
+  into: (table: string) => string | null = (table) => table,
+): void {
+  for (const [table, { columns, values }] of Object.entries(rows)) {
+    const target = into(table);
+    if (target === null || columns.length === 0) continue;
+    const names = columns.map((c) => `"${c}"`).join(", ");
+    const marks = columns.map(() => "?").join(", ");
+    for (const row of values)
+      storage.sql.exec(`INSERT INTO "${target}" (${names}) VALUES (${marks})`, ...row.map(decode));
+  }
+}
+
 /**
  * Replaces the tables `only` keeps by the dump's, in one transaction: all or nothing. A table
  * `only` keeps that the dump has not is dropped; one it does not keep is left as it is.
  */
 export function loadTables(
   storage: Storage,
-  dump: TableDump,
+  dump: { schema: TableDump["schema"]; slices: TableDump["rows"][] },
   only: (table: string) => boolean = everything,
 ): void {
   const sql = storage.sql;
@@ -104,12 +194,7 @@ export function loadTables(
     sql.exec("PRAGMA defer_foreign_keys = ON");
     for (const name of dropOrder(objects(storage, only))) sql.exec(`DROP TABLE "${name}"`);
     for (const o of dump.schema) if (only(o.table)) sql.exec(o.sql);
-    for (const [table, { columns, values }] of Object.entries(dump.rows)) {
-      if (!only(table) || columns.length === 0) continue;
-      const names = columns.map((c) => `"${c}"`).join(", ");
-      const marks = columns.map(() => "?").join(", ");
-      for (const row of values)
-        sql.exec(`INSERT INTO "${table}" (${names}) VALUES (${marks})`, ...row.map(decode));
-    }
+    for (const rows of dump.slices)
+      insertRows(storage, rows, (table) => (only(table) ? table : null));
   });
 }

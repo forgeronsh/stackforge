@@ -3,6 +3,7 @@
  * host-core on its own SQLite, and a Database object per database resource, so that the SQL of
  * an app never reaches the host's tables. The platform worker exports these classes.
  */
+import { actorHeader, type PersonAbout } from "./actor.ts";
 import { euStub } from "./jurisdiction.ts";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import {
@@ -25,6 +26,8 @@ import {
   Failure,
   Host,
   HostState,
+  type DueMessage,
+  outsideFetch,
   type Actor,
   type Assurance,
   type BridgeAnswer,
@@ -35,6 +38,7 @@ import {
   type HostDeps,
   type HostSetup,
   type ListedPerson,
+  type Outside,
   withLegacyFiles,
 } from "@stackforge/host-core";
 
@@ -53,10 +57,21 @@ import {
   socketPeers,
   type SocketPeer,
 } from "./realtime.ts";
-import { dumpTables, loadTables, type TableDump } from "./dump.ts";
+import {
+  dropOrder,
+  dumpSlices,
+  dumpTables,
+  insertRows,
+  loadTables,
+  sliceTables,
+  type SliceMark,
+  type TableDump,
+} from "./dump.ts";
+import { BackupParts, type BackupStore, type SavedTables } from "./backup.ts";
 import { appOrigin } from "./address.ts";
 import { FILE_URL_PATH, signFileUrl } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
+import { MailQueue, isMailQueueTable, type AppMailer } from "./mail-queue.ts";
 import { durableSql } from "./sql.ts";
 
 /** The bindings the platform worker gives its hosts. */
@@ -137,6 +152,8 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
       agreements: header.agreements,
       grants: header.grants,
       integrity: header.integrity,
+      network: header.network,
+      bridges: header.bridges,
     },
     migrations: Object.fromEntries(
       header.resources
@@ -154,15 +171,36 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
 
 /** What a backup keeps of one app (see {@link AppHostObject.exportData}). */
 export interface AppData {
-  host: TableDump;
-  databases: Record<string, TableDump>;
+  /** Rows in the backup itself (backups before the pieces, and the tests), or beside it. */
+  host: TableDump | SavedTables;
+  databases: Record<string, TableDump | SavedTables>;
   /** The files kept in the object store: listed here, their bytes are in the backup bucket. */
   files?: BackedUpFile[];
 }
 
-/** The host's tables a backup keeps: the audit is never rewound, tickets are short-lived. */
+/**
+ * The host's tables a backup keeps: the audit is never rewound, tickets are short-lived, and a
+ * mail that waits to leave would leave again after a restore.
+ */
 const backedUp = (table: string) =>
-  table !== "sf_audit" && table !== "sf_ticket" && table !== "sf_rt_joined";
+  table !== "sf_audit" &&
+  table !== "sf_ticket" &&
+  table !== "sf_rt_joined" &&
+  !isMailQueueTable(table);
+
+/** Of which backup an export or a restore is part. */
+export interface BackupOf {
+  org: string;
+  app: string;
+  /** Where the pieces of this backup go; without it, the rows are in the answer. */
+  parts?: string;
+}
+
+/** How long the database waits for the next slice of a backup before it takes writes again. */
+const EXPORT_LEASE = 20_000;
+/** Where a restore prepares the tables of a database, before they replace the others. */
+const PREPARED = 0;
+const READS = /^\s*(select|explain)\b/i;
 
 type Outcome<T> = { ok: true; result: T } | { ok: false; error: HostError };
 
@@ -180,7 +218,8 @@ export class DatabaseObject extends DurableObject {
   }
 
   /** Applies the migrations not applied yet, all or none; returns how many ran. */
-  migrate(migrations: string[]): number {
+  async migrate(migrations: string[]): Promise<number> {
+    await this.#writable();
     const driver = durableSql(this.ctx.storage);
     // Applied once: a migration already in place is never run again.
     driver.exec("CREATE TABLE IF NOT EXISTS _sf_migration (n INTEGER PRIMARY KEY)");
@@ -218,15 +257,82 @@ export class DatabaseObject extends DurableObject {
     this.ctx.abort();
   }
 
-  /** Every table of the app, with its rows: what a backup keeps. */
+  /** Every table of the app, with its rows: what a backup keeps of a small database. */
   exportTables(): TableDump {
     return dumpTables(this.ctx.storage);
   }
 
-  /** Puts back the tables of a backup, in place of every table there is now. */
-  importTables(dump: TableDump): void {
-    this.#epoch = crypto.randomUUID();
-    loadTables(this.ctx.storage, dump);
+  /** A backup reads the tables in slices: writes wait until it ends, so all are of one moment. */
+  #export: { id: string; until: number; done: Promise<void>; end: () => void } | null = null;
+
+  async #writable(): Promise<void> {
+    while (this.#export !== null) {
+      const { until, done } = this.#export;
+      const left = until - Date.now();
+      // A backup that stopped half-way (its host restarted) does not hold the writes for ever.
+      if (left <= 0) this.#export = null;
+      else await Promise.race([done, new Promise((resolve) => setTimeout(resolve, left))]);
+    }
+  }
+
+  /** Starts an export: the schema, and the `id` its slices are asked with. */
+  async exportStart(): Promise<{ id: string; schema: TableDump["schema"] }> {
+    await this.#writable();
+    let end = () => {};
+    const done = new Promise<void>((resolve) => (end = resolve));
+    const id = crypto.randomUUID();
+    this.#export = { id, until: Date.now() + EXPORT_LEASE, done, end };
+    return { id, schema: this.#tables().map((t) => ({ ...t, table: t.name })) };
+  }
+
+  /** The next slice of the export `id`; throws when it waited too long, as writes went on. */
+  exportSlice(id: string, from: SliceMark): ReturnType<typeof sliceTables> {
+    if (this.#export?.id !== id || this.#export.until <= Date.now())
+      throw new Error("The export of the database expired.");
+    this.#export.until = Date.now() + EXPORT_LEASE;
+    const tables = this.#tables().map((t) => ({ ...t, table: t.name }));
+    return sliceTables(
+      this.ctx.storage,
+      tables.filter((t) => t.type === "table"),
+      from,
+    );
+  }
+
+  exportEnd(id: string): void {
+    if (this.#export?.id !== id) return;
+    this.#export.end();
+    this.#export = null;
+  }
+
+  /** Starts a restore beside the live tables, which do not change until {@link importEnd}. */
+  importStart(schema: TableDump["schema"]): void {
+    this.ctx.storage.transactionSync(() => {
+      this.#drop(PREPARED);
+      this.#remember(PREPARED, schema);
+    });
+  }
+
+  importSlice(rows: TableDump["rows"]): void {
+    const sql = this.ctx.storage.sql;
+    this.ctx.storage.transactionSync(() => {
+      for (const [table, { columns }] of Object.entries(rows))
+        if (columns.length > 0)
+          sql.exec(
+            `CREATE TABLE IF NOT EXISTS "_sf_rp${PREPARED}_${table}" (${columns
+              .map((c) => `"${c}"`)
+              .join(", ")})`,
+          );
+      insertRows(this.ctx.storage, rows, (table) => `_sf_rp${PREPARED}_${table}`);
+    });
+  }
+
+  /** The prepared tables take the place of every table there is now, in one transaction. */
+  async importEnd(): Promise<void> {
+    await this.#writable();
+    this.ctx.storage.transactionSync(() => {
+      this.#putBack(PREPARED);
+      this.#drop(PREPARED);
+    });
   }
 
   /** Erases the database for good: the Organization is deleted. */
@@ -247,34 +353,24 @@ export class DatabaseObject extends DurableObject {
     );
   }
 
-  #copy(): number {
+  /** Keeps what a set of tables is made of; their rows go in tables of their own. */
+  #remember(id: number, schema: { type: string; name: string; sql: string }[]): void {
     const sql = this.ctx.storage.sql;
-    sql.exec(
-      "CREATE TABLE IF NOT EXISTS _sf_rp (id INTEGER NOT NULL, type TEXT NOT NULL, name TEXT NOT NULL, sql TEXT NOT NULL)",
-    );
-    const id = Number(
-      Array.from(sql.exec("SELECT coalesce(max(id), 0) + 1 FROM _sf_rp").raw())[0]?.[0],
-    );
-    this.ctx.storage.transactionSync(() => {
-      for (const t of this.#tables()) {
-        sql.exec(
-          "INSERT INTO _sf_rp (id, type, name, sql) VALUES (?, ?, ?, ?)",
-          id,
-          t.type,
-          t.name,
-          t.sql,
-        );
-        if (t.type === "table")
-          sql.exec(`CREATE TABLE "_sf_rp${id}_${t.name}" AS SELECT * FROM "${t.name}"`);
-      }
-    });
-    return id;
+    sql.exec(RESTORE_POINTS);
+    for (const t of schema)
+      sql.exec(
+        "INSERT INTO _sf_rp (id, type, name, sql) VALUES (?, ?, ?, ?)",
+        id,
+        t.type,
+        t.name,
+        t.sql,
+      );
   }
 
-  #putBack(id: number): void {
-    this.#epoch = crypto.randomUUID();
+  #saved(id: number): { type: string; name: string; sql: string }[] {
     const sql = this.ctx.storage.sql;
-    const saved = Array.from(
+    sql.exec(RESTORE_POINTS);
+    return Array.from(
       sql
         .exec(
           "SELECT type, name, sql FROM _sf_rp WHERE id = ? ORDER BY type = 'table' DESC, name",
@@ -283,19 +379,63 @@ export class DatabaseObject extends DurableObject {
         .raw(),
       ([type, name, text]) => ({ type: String(type), name: String(name), sql: String(text) }),
     );
+  }
+
+  #drop(id: number): void {
+    const sql = this.ctx.storage.sql;
+    for (const t of this.#saved(id))
+      if (t.type === "table") sql.exec(`DROP TABLE IF EXISTS "_sf_rp${id}_${t.name}"`);
+    sql.exec("DELETE FROM _sf_rp WHERE id = ?", id);
+  }
+
+  #copy(): number {
+    const sql = this.ctx.storage.sql;
+    sql.exec(RESTORE_POINTS);
+    const id = Number(
+      Array.from(sql.exec("SELECT coalesce(max(id), 0) + 1 FROM _sf_rp").raw())[0]?.[0],
+    );
     this.ctx.storage.transactionSync(() => {
-      for (const t of this.#tables()) if (t.type === "table") sql.exec(`DROP TABLE "${t.name}"`);
+      const tables = this.#tables();
+      this.#remember(id, tables);
+      for (const t of tables)
+        if (t.type === "table")
+          sql.exec(`CREATE TABLE "_sf_rp${id}_${t.name}" AS SELECT * FROM "${t.name}"`);
+    });
+    return id;
+  }
+
+  #putBack(id: number): void {
+    // The counter of changes starts again on other rows: what was read before is no longer known.
+    this.#epoch = crypto.randomUUID();
+    const sql = this.ctx.storage.sql;
+    const saved = this.#saved(id);
+    const copied = new Set(
+      Array.from(sql.exec("SELECT name FROM sqlite_master WHERE type = 'table'").raw(), ([name]) =>
+        String(name),
+      ),
+    );
+    this.ctx.storage.transactionSync(() => {
+      // Tables come back in any order: references are checked when the transaction ends.
+      sql.exec("PRAGMA defer_foreign_keys = ON");
+      for (const name of dropOrder(this.#tables().map((t) => ({ ...t, table: t.name }))))
+        sql.exec(`DROP TABLE "${name}"`);
       for (const t of this.#tables())
         sql.exec(`DROP ${t.type.toUpperCase()} IF EXISTS "${t.name}"`);
       for (const t of saved) {
         sql.exec(t.sql);
-        if (t.type === "table")
+        if (t.type === "table" && copied.has(`_sf_rp${id}_${t.name}`))
           sql.exec(`INSERT INTO "${t.name}" SELECT * FROM "_sf_rp${id}_${t.name}"`);
       }
     });
   }
 
-  run(kind: "query" | "batch", payload: unknown, readOnly: boolean): Outcome<unknown> {
+  async run(
+    kind: "query" | "batch",
+    payload: unknown,
+    readOnly: boolean,
+  ): Promise<Outcome<unknown>> {
+    if (kind === "batch" || !READS.test(String((payload as { sql?: unknown }).sql)))
+      await this.#writable();
     const db = new AppDatabase(durableSql(this.ctx.storage), readOnly, this.#epoch);
     try {
       const result = kind === "query" ? db.query(payload as never) : db.batch(payload as never);
@@ -307,6 +447,9 @@ export class DatabaseObject extends DurableObject {
   }
 }
 
+const RESTORE_POINTS = `CREATE TABLE IF NOT EXISTS _sf_rp (id INTEGER NOT NULL, type TEXT NOT NULL,
+  name TEXT NOT NULL, sql TEXT NOT NULL)`;
+
 const CONFIG = "CREATE TABLE IF NOT EXISTS sf_config (k TEXT PRIMARY KEY, v TEXT NOT NULL)";
 /** The fixed tickets of a recording; the tickets of requests and jobs are signed, not kept. */
 const TICKETS = `CREATE TABLE IF NOT EXISTS sf_ticket (ticket TEXT PRIMARY KEY, kind TEXT NOT NULL,
@@ -317,8 +460,36 @@ const MAIL = `CREATE TABLE IF NOT EXISTS sf_outbox (id TEXT PRIMARY KEY, message
 
 /** Where a timer or a cron is handed to the app (contract C4). */
 const SCHEDULE_CALLBACK = "https://app.internal/__stackforge/host/schedule";
+const QUEUE_CALLBACK = "https://app.internal/__stackforge/host/queue";
+/** Messages handed to the app in one wake: the alarm rings again at once for the rest. */
+const MESSAGES = 20;
+/** The calls after which the alarm may have to ring sooner. */
+const MOVES_ALARM = new Set([
+  "queue.send",
+  "queue.send_batch",
+  "schedule.at",
+  "schedule.cancel",
+  "email.send",
+]);
+
+/** The people a mail or a notification is for, by id; the call is not checked yet. */
+function recipientsOf(input: unknown): string[] {
+  const { op, args } = (input ?? {}) as { op?: unknown; args?: Record<string, unknown> };
+  if (op === "notification.send")
+    return typeof args?.["person"] === "string" ? [args["person"]] : [];
+  if (op !== "email.send") return [];
+  return ["to", "cc", "bcc"].flatMap((field) => {
+    const list = args?.[field];
+    return (Array.isArray(list) ? list : []).flatMap((to: { person?: unknown } | null) =>
+      typeof to?.person === "string" ? [to.person] : [],
+    );
+  });
+}
+
 /** How long the ticket of one job run lasts, at most. */
 const JOB_TICKET_SECONDS = 300;
+/** How long the app has to answer one of its jobs: as long as the job's ticket lives. */
+const CALLBACK_MS = JOB_TICKET_SECONDS * 1000;
 /** How long the ticket of one request lasts: the request is over long before. */
 const REQUEST_TICKET_SECONDS = 300;
 
@@ -340,6 +511,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     teams: Record<string, { name: string }>;
   } | null = null;
   #directoryAt = 0;
+  #mails: MailQueue;
   /**
    * The session and assurance of each person's last ticket, as verified here: a bridge call
    * hands them on to the provider's ticket (the call happens during that ticket's request).
@@ -350,6 +522,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     super(ctx, env);
     for (const statement of [CONFIG, TICKETS, AUDIT, MAIL, JOINED_TABLE])
       ctx.storage.sql.exec(statement);
+    this.#mails = new MailQueue(ctx.storage.sql);
     // A page's keep-alive is answered without waking the host.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
   }
@@ -453,16 +626,29 @@ export class AppHostObject extends DurableObject<HostBindings> {
         headers: {
           "content-type": "application/json",
           "x-stackforge-request-id": requestId,
-          "x-stackforge-actor": JSON.stringify({
-            kind: "user",
-            id: person.id,
-            levels: person.levels,
-          }),
+          "x-stackforge-actor": actorHeader({ ...person, ...(await this.#about(person.id)) }),
         },
         body: JSON.stringify({ channel: where.ch, key: where.key ?? null }),
       }),
     );
-    return allowed(await response.json().catch(() => null));
+    // An app that broke did not refuse: the page is told to try again.
+    if (response.status >= 500) throw new Error(`authorize answered ${response.status}`);
+    return allowed(await response.json());
+  }
+
+  /** What the directory says of a person, for the header of a call the host makes for them. */
+  async #about(id: string): Promise<{ about?: PersonAbout }> {
+    await this.#refreshDirectory();
+    const p = this.#directory?.people[id];
+    if (p === undefined) return {};
+    return {
+      about: {
+        name: p.name ?? id,
+        teams: p.teams,
+        locale: p.locale ?? null,
+        timeZone: p.time_zone ?? null,
+      },
+    };
   }
 
   /**
@@ -515,13 +701,28 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /**
    * What a backup keeps of this app: its databases and the host's state (keys, files, queues,
-   * timers, preferences), but not the audit, which a restore never rewinds, nor tickets.
+   * timers, preferences), but not the audit, which a restore never rewinds, nor tickets. The
+   * rows are sealed here in pieces of a few megabytes and kept beside the backup, whatever the
+   * size of the app: neither one call nor the memory of an object would hold them all.
    */
-  async exportData(where?: { org: string; app: string }): Promise<AppData> {
-    const databases: Record<string, TableDump> = {};
+  async exportData(where?: BackupOf): Promise<AppData> {
+    const databases: AppData["databases"] = {};
+    const parts = this.#backupParts(where);
+    const base = `${where?.parts ?? ""}${where?.app ?? ""}`;
     for (const name of this.#databaseNames())
-      databases[name] = await this.#database(name).exportTables();
-    const data: AppData = { host: dumpTables(this.ctx.storage, backedUp), databases };
+      databases[name] =
+        parts === null
+          ? await this.#database(name).exportTables()
+          : await this.#exportDatabase(name, parts, `${base}/${name}`);
+    let host: AppData["host"];
+    if (parts === null) host = dumpTables(this.ctx.storage, backedUp);
+    else {
+      const { schema, slices } = dumpSlices(this.ctx.storage, backedUp);
+      host = { schema, parts: [] };
+      for (const [i, rows] of slices.entries())
+        host.parts.push(await parts.save(`${base}.host/${i}`, rows));
+    }
+    const data: AppData = { host, databases };
     const buckets = this.#fileBuckets();
     if (where !== undefined && buckets !== null)
       data.files = await backUpFiles(
@@ -532,6 +733,50 @@ export class AppHostObject extends DurableObject<HostBindings> {
         where.app,
       );
     return data;
+  }
+
+  /** Where the pieces of backups are kept; the platform says. */
+  protected backupStore(): BackupStore | null {
+    return null;
+  }
+
+  #backupParts(where: BackupOf | undefined): BackupParts | null {
+    const store = this.backupStore();
+    const secret = this.env.SF_BACKUP_KEY;
+    return where?.parts === undefined || store === null || secret === undefined
+      ? null
+      : new BackupParts(store, secret, where.org);
+  }
+
+  async #exportDatabase(name: string, parts: BackupParts, at: string): Promise<SavedTables> {
+    const database = this.#database(name);
+    const { id, schema } = await database.exportStart();
+    try {
+      const saved: SavedTables = { schema, parts: [] };
+      let mark: SliceMark | null = { table: 0, after: null };
+      while (mark !== null) {
+        const slice = (await database.exportSlice(id, mark)) as ReturnType<typeof sliceTables>;
+        saved.parts.push(await parts.save(`${at}/${saved.parts.length}`, slice.rows));
+        mark = slice.next;
+      }
+      return saved;
+    } finally {
+      await database.exportEnd(id);
+    }
+  }
+
+  /** The rows of saved tables, a slice at a time. */
+  async *#rowsOf(
+    saved: TableDump | SavedTables,
+    where: BackupOf | undefined,
+  ): AsyncGenerator<TableDump["rows"]> {
+    if ("rows" in saved) {
+      yield saved.rows;
+      return;
+    }
+    const parts = this.#backupParts(where);
+    if (parts === null) throw new Error("Backups are not set up on this platform.");
+    for (const part of saved.parts) yield await parts.open(part);
   }
 
   /** What this app takes, in bytes: its databases, its own host, and the files it keeps. */
@@ -565,15 +810,43 @@ export class AppHostObject extends DurableObject<HostBindings> {
   }
 
   /** Puts back what {@link exportData} gave: the version it ran is the Org Host's to set. */
-  async importData(data: AppData, where?: { org: string; app: string }): Promise<void> {
+  async importData(data: AppData, where?: BackupOf): Promise<void> {
+    await this.prepareImport(data, where);
+    await this.finishImport(data, where);
+  }
+
+  /**
+   * The long part of a restore: every piece is read, checked and put beside the live tables.
+   * When one is missing or damaged it throws, and the app is as it was.
+   */
+  async prepareImport(data: AppData, where?: BackupOf): Promise<void> {
+    for await (const _ of this.#rowsOf(data.host, where));
+    for (const [name, saved] of Object.entries(data.databases)) {
+      const database = this.#database(name);
+      await database.importStart(saved.schema);
+      for await (const rows of this.#rowsOf(saved, where)) await database.importSlice(rows);
+    }
+  }
+
+  /** The short part: what {@link prepareImport} prepared takes the place of the live data. */
+  async finishImport(data: AppData, where?: BackupOf): Promise<void> {
+    const slices: TableDump["rows"][] = [];
+    for await (const rows of this.#rowsOf(data.host, where)) slices.push(rows);
     // A database made after the backup goes: the version put back does not know it.
     for (const name of this.#databaseNames())
       if (!(name in data.databases)) await this.#database(name).destroy();
-    loadTables(this.ctx.storage, data.host, backedUp);
-    for (const [name, dump] of Object.entries(data.databases))
-      await this.#database(name).importTables(dump);
+    loadTables(this.ctx.storage, { schema: data.host.schema, slices }, backedUp);
+    for (const name of Object.keys(data.databases)) await this.#database(name).importEnd();
+    this.#host = null;
+    this.#state = null;
+    this.#config = null;
+    await this.#arm();
+  }
+
+  /** Puts the app's files back, after its data: it can take long, and the app already runs. */
+  async importFiles(data: AppData, where: BackupOf): Promise<void> {
     const buckets = this.#fileBuckets();
-    if (where !== undefined && buckets !== null && data.files !== undefined) {
+    if (buckets !== null && data.files !== undefined) {
       const missing = await restoreFiles(
         buckets.files,
         this.ctx.id.toString(),
@@ -584,10 +857,6 @@ export class AppHostObject extends DurableObject<HostBindings> {
       );
       if (missing > 0) console.error("restore: files missing from the backup bucket", missing);
     }
-    this.#host = null;
-    this.#state = null;
-    this.#config = null;
-    await this.#arm();
   }
 
   /** Erases the app's host and databases for good: the Organization is deleted. */
@@ -604,7 +873,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     // A late call finds an app that was never configured, not an error.
-    for (const statement of [CONFIG, TICKETS, AUDIT, MAIL]) this.ctx.storage.sql.exec(statement);
+    for (const statement of [CONFIG, TICKETS, AUDIT, MAIL, JOINED_TABLE])
+      this.ctx.storage.sql.exec(statement);
+    this.#mails = new MailQueue(this.ctx.storage.sql);
     this.#host = null;
     this.#state = null;
     this.#config = null;
@@ -632,6 +903,52 @@ export class AppHostObject extends DurableObject<HostBindings> {
    */
   protected runIn(_target: BridgeTarget, _request: Request): Promise<Response> | null {
     return null;
+  }
+
+  /**
+   * Who sends this app's mails. The platform worker's subclass says (Email Service); without it,
+   * mails are kept in the host as on a developer's machine (`captured`).
+   */
+  protected mailer(_where: { org: string; app: string }): AppMailer | null {
+    return null;
+  }
+
+  /**
+   * How the app's calls outside leave (`http.fetch`): from this host, never from the app's own
+   * code, which has no network. The tests answer with a recording instead.
+   */
+  protected outside(): Outside {
+    return outsideFetch((url, init) => fetch(url, { ...init, cache: "no-store" }));
+  }
+
+  /** Who runs the app's bridge calls: its Organization's other apps, when it has one. */
+  protected bridges(): HostDeps["bridge"] {
+    const org = this.#config === null ? null : this.#orgOf(this.#config);
+    return org === null ? undefined : (call) => this.#bridge(org, call);
+  }
+
+  /** The mailer of this app, when it is installed in an Organization of a platform that sends. */
+  #mailer(): AppMailer | null {
+    const [org, app] = this.#config?.name?.split("/") ?? [];
+    return org === undefined || app === undefined || org === "" || app === ""
+      ? null
+      : this.mailer({ org, app });
+  }
+
+  /** Sends the mails that are due; a mail given up is logged without its addresses. */
+  async #sendMails(): Promise<void> {
+    const mailer = this.#open() ? this.#mailer() : null;
+    if (mailer === null || this.#config?.now !== undefined) return;
+    await this.#mails.sendDue(mailer, (mail) =>
+      console.error(
+        JSON.stringify({
+          source: "platform",
+          event: "app.mail_failed",
+          host: this.#config?.name,
+          ...mail,
+        }),
+      ),
+    );
   }
 
   /**
@@ -673,14 +990,29 @@ export class AppHostObject extends DurableObject<HostBindings> {
   }
 
   /** Hands the app what is due by the host's clock, then sets the alarm for what comes next. */
-  async wake(): Promise<{ timers: number; crons: number }> {
-    const handed = { timers: 0, crons: 0 };
+  async wake(): Promise<{ messages: number; timers: number; crons: number }> {
+    const handed = { messages: 0, timers: 0, crons: 0 };
+    await this.#sendMails();
     const state = this.#open() ? this.#state : null;
     const config = this.#config;
     const code = this.appCode();
     if (config?.name !== undefined && state && code) {
       // To the millisecond: a timer set for 10:00:00.250 is due when the alarm rings then.
       const now = config.now ?? new Date().toISOString();
+      const { batches, dropped } = state.leaseMessages(now, MESSAGES);
+      for (const message of dropped)
+        console.error(
+          JSON.stringify({
+            source: "platform",
+            event: "queue.message_dropped",
+            host: config.name,
+            ...message,
+          }),
+        );
+      for (const [queue, messages] of batches) {
+        await this.#deliver(config.name, code, state, queue, messages);
+        handed.messages += messages.length;
+      }
       for (const timer of state.dueTimers(now)) {
         const fired = await this.#fire(config.name, code, {
           type: "schedule.fire",
@@ -712,13 +1044,49 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return handed;
   }
 
+  /**
+   * Hands the messages of a queue to the app. One it neither acknowledges nor asks again comes
+   * back when its lease ends, as when the app did not answer.
+   */
+  async #deliver(
+    host: string,
+    code: AppCode,
+    state: HostState,
+    queue: string,
+    messages: DueMessage[],
+  ): Promise<void> {
+    const reply = (await this.#callBack(host, code, QUEUE_CALLBACK, {
+      actor: { kind: "job", name: `queue:${queue}`, run: messages[0]!.id },
+      body: { type: "queue.deliver", queue, messages },
+    })) as { ack?: unknown; retry?: unknown } | null;
+    const ours = new Set(messages.map((m) => m.id));
+    for (const id of Array.isArray(reply?.ack) ? (reply.ack as unknown[]) : [])
+      if (typeof id === "string" && ours.has(id)) state.messageDone(id);
+    const now = this.#config?.now ?? new Date().toISOString();
+    for (const entry of Array.isArray(reply?.retry) ? (reply.retry as unknown[]) : []) {
+      const { id, delay_seconds: delay } = (entry ?? {}) as Record<string, unknown>;
+      if (typeof id === "string" && ours.has(id))
+        state.messageRetry(id, now, typeof delay === "number" ? delay : 0);
+    }
+  }
+
   async #fire(host: string, code: AppCode, body: Record<string, unknown>): Promise<boolean> {
+    const reply = await this.#callBack(host, code, SCHEDULE_CALLBACK, {
+      actor: { kind: "job", name: String(body.schedule), run: String(body.run_id) },
+      body,
+    });
+    return (reply as { ok?: unknown } | null)?.ok === true;
+  }
+
+  /** Calls the app back for its own work, with a ticket of the job; null unless it answers 200. */
+  async #callBack(
+    host: string,
+    code: AppCode,
+    url: string,
+    { actor, body }: { actor: TicketActor; body: Record<string, unknown> },
+  ): Promise<unknown> {
     try {
-      const ticket = await this.#issue(
-        { kind: "job", name: String(body.schedule), run: String(body.run_id) },
-        crypto.randomUUID(),
-        JOB_TICKET_SECONDS,
-      );
+      const ticket = await this.#issue(actor, crypto.randomUUID(), JOB_TICKET_SECONDS);
       const exports = (
         this.ctx as unknown as {
           exports: { HostCapability(o: { props: CapabilityProps }): unknown };
@@ -726,31 +1094,34 @@ export class AppHostObject extends DurableObject<HostBindings> {
       ).exports;
       const capability = exports.HostCapability({ props: { host, ticket } });
       const response = await code.entrypoint({ host: capability }).fetch(
-        new Request(SCHEDULE_CALLBACK, {
+        new Request(url, {
           method: "POST",
           headers: {
             "content-type": "application/json",
             "x-stackforge-request-id": crypto.randomUUID(),
           },
           body: JSON.stringify(body),
+          // One job that never ends must not keep the others waiting.
+          signal: AbortSignal.timeout(CALLBACK_MS),
         }),
       );
-      const reply = (await response.json().catch(() => null)) as { ok?: unknown } | null;
-      return response.status === 200 && reply?.ok === true;
+      return response.status === 200 ? await response.json() : null;
     } catch {
-      return false;
+      return null;
     }
   }
 
   /**
-   * The alarm at the earliest timer or cron. None with a fixed clock (the tests drive it), nor
-   * while nothing could take the work: it would ring again at once.
+   * The alarm at the earliest message, timer, cron or mail. None with a fixed clock (the tests drive it),
+   * nor while nothing could take the work: it would ring again at once.
    */
   async #arm(): Promise<void> {
     if (!this.#open() || this.#config?.now !== undefined) return;
-    if (this.#config?.name === undefined || this.appCode() === null) return;
-    const next = this.#state?.nextWake() ?? null;
-    const at = next === null ? null : Date.parse(next);
+    if (this.#config?.name === undefined) return;
+    const next = this.appCode() === null ? null : (this.#state?.nextWake() ?? null);
+    const mail = this.#mailer() === null ? null : this.#mails.nextDue();
+    const times = [...(next === null ? [] : [Date.parse(next)]), ...(mail === null ? [] : [mail])];
+    const at = times.length === 0 ? null : Math.min(...times);
     const current = await this.ctx.storage.getAlarm();
     if (at === null) {
       if (current !== null) await this.ctx.storage.deleteAlarm();
@@ -884,21 +1255,30 @@ export class AppHostObject extends DurableObject<HostBindings> {
       };
     }
     await this.#refreshDirectory();
-    let reply = await host.call(input);
-    // Someone just joined: the directory read a moment ago does not list them yet.
+    if (await this.#justJoined(input)) await this.#refreshDirectory(true);
+    const reply = await host.call(input);
+    // A message, a timer or a mail moves the alarm.
     const op = typeof input === "object" && input !== null ? (input as { op?: unknown }).op : null;
-    const unlisted =
-      !reply.ok &&
-      (reply.error.kind === "person_unknown" ||
-        (reply.error.kind === "precondition_failed" &&
-          (op === "notification.send" || op === "email.send")));
-    if (unlisted && Date.now() - this.#directoryAt > 0) {
-      await this.#refreshDirectory(true);
-      reply = await host.call(input);
-    }
-    // A timer set or cancelled moves the alarm.
-    if (op === "schedule.at" || op === "schedule.cancel") await this.#arm();
+    if (typeof op === "string" && MOVES_ALARM.has(op)) await this.#arm();
     return reply;
+  }
+
+  /**
+   * Whether the person of the call, or one it writes to, is not (or no longer active) in the
+   * directory read a moment ago: they may have just joined. Looked at before the call, so that a
+   * refusal is audited once.
+   */
+  async #justJoined(input: unknown): Promise<boolean> {
+    const config = this.#config;
+    const ticket = (input as { ctx?: { ticket?: unknown } } | null)?.ctx?.ticket;
+    if (config === null || this.#directory === null || Date.now() <= this.#directoryAt)
+      return false;
+    const people = this.#directory.people;
+    if (recipientsOf(input).some((id) => people[id]?.disabled ?? true)) return true;
+    if (typeof ticket !== "string" || !ticket.startsWith("sft1.")) return false;
+    const actor = await this.#signedActor(ticket, config.setup.app.id);
+    if (actor?.kind !== "user" || actor.id === null) return false;
+    return people[actor.id]?.disabled ?? true;
   }
 
   /** Writes a change the runtime made for this app (a person's own secret) to its audit log. */
@@ -951,6 +1331,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
       Array.from(sql.exec("SELECT seq, hash FROM sf_audit ORDER BY seq DESC LIMIT 1").raw())[0];
     this.#state = new HostState(durableSql(this.ctx.storage), { now, nextId });
     const bucket = this.env.SF_BLOB_BUCKET;
+    const mailer = config.now === undefined ? this.#mailer() : null;
+    const bridge = this.bridges();
+    const { SF_DOMAIN: ownDomain } = this.env;
     this.#host = new Host(config.setup, {
       state: this.#state,
       ...this.#fileUrls(config),
@@ -1021,19 +1404,18 @@ export class AppHostObject extends DurableObject<HostBindings> {
                 throw new Failure(hostError("unavailable", "No Organization here."));
               return euStub(ns, org).notify(config.setup.app.id, notification);
             },
-            bridge: (call: BridgeCall) => {
-              const org = this.#orgOf(config);
-              if (org === null)
-                throw new Failure(hostError("unavailable", "No Organization here."));
-              return this.#bridge(org, call);
-            },
           }),
+      ...(bridge === undefined ? {} : { bridge }),
+      outside: this.outside(),
+      ...(ownDomain === undefined ? {} : { ownDomain }),
       // The app's message to the pages that joined the channel.
       realtime: (channel, key, event, data) => this.#hub().publish(channel, key, event, data),
-      // Until the mail provider is wired (P2-18), the cloud host keeps mail as development does.
-      sender: (appId, fromName) => ({ email: `${appId}@apps.localhost`, name: fromName ?? appId }),
-      mailStatus: "captured",
+      // On a platform that sends mail, it waits in the queue for the alarm; else it is kept here.
+      sender: (appId, fromName) =>
+        mailer?.sender(fromName) ?? { email: `${appId}@apps.localhost`, name: fromName ?? appId },
+      mailStatus: mailer === null ? "captured" : "queued",
       mail: (message) => {
+        if (mailer !== null) return this.#mails.add(message);
         sql.exec(
           "INSERT INTO sf_outbox (id, message) VALUES (?, ?)",
           message.message_id,

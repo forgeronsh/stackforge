@@ -14,6 +14,9 @@
 // Deploys (C7, `stackforge deploy`) answer on console.; they build in the Builds service
 // (forgeron-builds, wrangler.builds.jsonc, SF_BUILD) and are sealed by the Seal Worker
 // (forgeron-seal, SF_SEAL): deploy those two first.
+// SF_APP_MAIL_DOMAIN (absent: the apps' mails stay in their hosts, none is sent): the domain the
+// apps write from, once it is onboarded to Email Service. Use one of its own, `apps.forgeron.sh`,
+// so that a bad app never harms the reputation of the sign-in codes; add it to both `vars`.
 // SF_AUTHORITIES: Forgeron's public keys made after SF_TRUST_ROOT (the build seal's release-ca,
 // the review key of system Clearances): new Organizations start with them, and
 // `/v1/operator/reconcile` adds them to the older ones. SF_OPERATOR_TOKEN (a secret) opens

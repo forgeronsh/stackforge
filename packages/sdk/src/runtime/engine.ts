@@ -1,7 +1,7 @@
 import { parseScreen, type Screen } from "@stackforge/blocks";
 import { limits, operations, permissionOps } from "@stackforge/contracts/host-api";
 
-import type { z } from "zod";
+import { z } from "zod";
 
 import type { Context, DirectoryPerson, JobRun, Mail, MailAddress, Person } from "../context.ts";
 
@@ -17,6 +17,7 @@ interface WirePerson {
 }
 import {
   CHANNEL_PERMISSIONS,
+  type HandlerDefinition,
   type MessageDefinition,
   type ScheduleDefinition,
 } from "../declarations.ts";
@@ -26,6 +27,7 @@ import type { OperationDefinition } from "../operations.ts";
 import { decode, toJson } from "./codec.ts";
 import { WriteConflict, Writes, kyselyFor, tableRepo } from "./database.ts";
 import { HostSession, MAIN, fromBase64, toBase64, type HostTransport } from "./host.ts";
+import { hostFetch } from "./http.ts";
 import { Registry, type Source } from "./registry.ts";
 
 /*
@@ -104,9 +106,13 @@ export interface EngineOptions {
   newId?: (prefix: string) => string;
   /** Permissions in force; default: every permission app.ts asks for. */
   grants?: readonly string[];
+  /**
+   * Where a handler of mode `queue` runs: from the app's queue on the host, which tries it again
+   * when it fails (the worker), or right after the action, in the same call (the tests).
+   */
+  queued?: "host" | "inline";
   /** Names of the context replaced by a test (`{ pricing: fakePricing }`). */
   overrides?: () => Readonly<Record<string, unknown>>;
-  fetch?: typeof fetch;
 }
 
 interface Scope {
@@ -118,9 +124,9 @@ interface Scope {
   syncWork: Promise<unknown>[];
   /** What to tell once the writes are saved: a run that saved nothing emitted nothing. */
   onCommit: (() => void)[];
-  /** The business events recorded so far: told once saved, or when the code fails for good. */
-  records: BusinessRecord[];
   afterCommit: (() => Promise<void>)[];
+  /** Business events (`ctx.audit.record`): kept once the writes are. */
+  records: BusinessRecord[];
 }
 
 /** How many times code runs when others keep changing what it read, the first time included. */
@@ -297,8 +303,8 @@ export class Engine {
       ...(emits === undefined ? {} : { emits }),
       syncWork: [],
       onCommit: [],
-      records: [],
       afterCommit: [],
+      records: [],
     };
   }
 
@@ -322,7 +328,6 @@ export class Engine {
       } catch (error) {
         const effects = [...scope.session.effects];
         if (!(error instanceof WriteConflict) || effects.length > 0 || run === MAX_RUNS) {
-          this.#tellRecords(scope);
           if (error instanceof WriteConflict)
             this.#log(scope, "warn", `\`${name}\` gave up on a write conflict.`, {
               runs: run,
@@ -341,11 +346,21 @@ export class Engine {
     while (scope.syncWork.length > 0) await Promise.all(scope.syncWork.splice(0));
     await scope.writes.flush();
     for (const tell of scope.onCommit.splice(0)) tell();
-    this.#tellRecords(scope);
+    for (const record of scope.records.splice(0)) await this.#keep(scope, record);
   }
 
-  #tellRecords(scope: Scope): void {
-    for (const record of scope.records.splice(0)) this.#options.sinks.business(record);
+  /** Writes a business event in the host's audit log, which knows who acts and for which request. */
+  async #keep(scope: Scope, record: BusinessRecord): Promise<void> {
+    this.#options.sinks.business(record);
+    const reply = await scope.session.reply("audit.record", null, {
+      event: record.event,
+      details: JSON.stringify(record.details),
+    });
+    // The writes are done: the action succeeded, and the loss of its event is told in the logs.
+    if (!reply.ok)
+      this.#log(scope, "error", `The audit event \`${record.event}\` was not kept.`, {
+        error: reply.error.message,
+      });
   }
 
   async #after(scope: Scope): Promise<void> {
@@ -374,7 +389,17 @@ export class Engine {
         } else if (this.#steps.has(key)) {
           return this.#steps.get(key) as T;
         }
+        // What the job did between its steps goes out now, and no step remembers it: a second
+        // run would do it again.
+        const between =
+          scope.syncWork.length +
+            scope.writes.pending.length +
+            scope.onCommit.length +
+            scope.records.length +
+            scope.afterCommit.length >
+          0;
         await this.#commit(scope);
+        if (between) scope.session.effects.add("work outside steps");
         const before = new Set(scope.session.effects);
         const value = await body();
         // A saved step never runs again, even when the job does: all it started is saved with it.
@@ -388,9 +413,9 @@ export class Engine {
             value: stored,
           });
         else this.#steps.set(key, stored);
+        await this.#after(scope);
         for (const op of scope.session.effects)
           if (!before.has(op)) scope.session.effects.delete(op);
-        await this.#after(scope);
         return value;
       },
     };
@@ -479,7 +504,6 @@ export class Engine {
     const cache = new Map<string, unknown>();
     const registry = this.registry;
     const person = scope.caller.person;
-    const sinks = this.#options.sinks;
     const at = () => this.now().toISOString();
     const builtins: Record<string, () => unknown> = {
       clock: () => ({
@@ -683,33 +707,9 @@ export class Engine {
       }),
       http: () => {
         this.#require("network.fetch", "http.fetch", scope.caller);
-        const targets = registry.app.permissions?.["network.fetch"]?.targets ?? [];
+        // The host checks the address against the declared hosts, makes the call and audits it.
         return {
-          fetch: (url: string | URL, init?: RequestInit) => {
-            const host = new URL(url).hostname;
-            const allowed = targets.some((t) =>
-              t.startsWith("*.") ? host.endsWith(t.slice(1)) : host === t,
-            );
-            if (!allowed) {
-              sinks.trust({
-                at: at(),
-                op: "http.fetch",
-                decision: "deny",
-                reason: "permission_denied",
-                permission: "network.fetch",
-                actor: { kind: person.kind, id: person.id },
-                request_id: scope.caller.requestId,
-              });
-              throw new StackforgeError(
-                "FORBIDDEN",
-                `\`${host}\` is not among the hosts of network.fetch.`,
-                { permission: "network.fetch" },
-              );
-            }
-            const method = (init?.method ?? "GET").toUpperCase();
-            if (method !== "GET" && method !== "HEAD") scope.session.effects.add("http.fetch");
-            return (this.#options.fetch ?? fetch)(url, init);
-          },
+          fetch: (url: string | URL, init?: RequestInit) => hostFetch(scope.session, url, init),
         };
       },
       kv: () => ({
@@ -833,15 +833,50 @@ export class Engine {
         );
       } else {
         scope.afterCommit.push(async () => {
-          const { scope: own } = await this.#transact(
-            handler.options.name,
-            () => this.#scope(scope.caller, "batch"),
-            async (inner) => handler.run(value, this.context(inner)),
-          );
-          await this.#after(own);
+          if (this.#options.queued === "host") {
+            const { kind, id, levels, name: called, teams } = scope.caller.person;
+            const queued = await scope.session.reply("queue.send", MAIN, {
+              body: {
+                handler: handler.name,
+                payload: toJson(value) ?? null,
+                person: { kind, id, levels, name: called ?? null, teams: teams ?? [] },
+              },
+            });
+            if (queued.ok) return;
+            // A host from before the implied queue does not know it: the handler runs here.
+            if (queued.error.kind !== "resource_not_declared")
+              throw new StackforgeError("UNAVAILABLE", queued.error.message);
+          }
+          await this.#handle(handler, value, scope.caller);
         });
       }
     }
+  }
+
+  async #handle(handler: HandlerDefinition, payload: unknown, caller: Caller): Promise<void> {
+    const { scope } = await this.#transact(
+      handler.name,
+      () => this.#scope(caller, "batch"),
+      async (own) => handler.run(payload, this.context(own)),
+    );
+    await this.#after(scope);
+  }
+
+  /**
+   * Runs the handler a queue message names, as the host delivers it. The context's `person` is
+   * who emitted the event; the host's calls are the job's own. A handler can run more than once
+   * for one event, when it fails or its answer is lost.
+   */
+  async runQueued(body: unknown, caller: Caller): Promise<void> {
+    const message = QUEUED.safeParse(body);
+    if (!message.success) throw new StackforgeError("INVALID_INPUT", "Not a queued handler.");
+    const { handler: name, payload, person } = message.data;
+    const handler = this.registry.handlers.get(name);
+    if (handler === undefined) throw new StackforgeError("NOT_FOUND", `No handler \`${name}\`.`);
+    const event = this.registry.events.get(handler.options.event);
+    const value =
+      event === undefined ? payload : event.payload.parse(decode(payload, event.payload));
+    await this.#handle(handler, value, { ...caller, person });
   }
 
   async #notify(
@@ -1006,6 +1041,19 @@ const tagOf = (name: string) =>
     .slice(0, 64);
 
 type MailArgs = Record<string, unknown>;
+
+/** What a handler of mode `queue` leaves in the app's queue. */
+const QUEUED = z.object({
+  handler: z.string(),
+  payload: z.unknown(),
+  person: z.object({
+    kind: z.enum(["user", "job", "none"]),
+    id: z.string(),
+    levels: z.array(z.string()),
+    name: z.string().nullable(),
+    teams: z.array(z.string()),
+  }),
+});
 
 /** realtime.publish's own checks, run in the code that publishes. */
 const PUBLISH_ARGS = operations["realtime.publish"].args;

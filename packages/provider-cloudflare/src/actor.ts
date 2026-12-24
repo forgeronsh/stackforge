@@ -1,0 +1,30 @@
+/** Who a request is for, as an app reads it. */
+/** What the directory says of a person. */
+export interface PersonAbout {
+  name: string;
+  teams: string[];
+  locale: string | null;
+  timeZone: string | null;
+}
+
+/**
+ * The `x-stackforge-actor` of a person, as the self-hosted server writes it: who `ctx.person` is.
+ * A header holds ASCII only, so a name keeps its accents as JSON escapes.
+ */
+export function actorHeader(p: {
+  id: string;
+  levels: string[];
+  assurance: unknown;
+  about?: PersonAbout;
+}): string {
+  return JSON.stringify({
+    kind: "user",
+    id: p.id,
+    name: p.about?.name ?? p.id,
+    teams: p.about?.teams ?? [],
+    locale: p.about?.locale ?? null,
+    time_zone: p.about?.timeZone ?? null,
+    levels: p.levels,
+    assurance: p.assurance,
+  }).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}

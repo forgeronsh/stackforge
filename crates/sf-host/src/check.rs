@@ -214,6 +214,13 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             ok(args.get("text").is_some() || args.get("html").is_some())
         }
         "notification.send" => typed::<ops::HostOpsNotificationSendArgs>(args),
+        "http.fetch" => {
+            typed::<ops::HostOpsHttpFetchArgs>(args)?;
+            let text = |key: &str| args.get(key).and_then(Value::as_str);
+            ok(text("url").is_some_and(|url| crate::http::call_address(url).is_some()))?;
+            ok(len(args, "headers") <= 100)?;
+            ok(text("body").is_none() || !matches!(text("method"), None | Some("GET" | "HEAD")))
+        }
         "people.get" => {
             typed::<ops::HostOpsPeopleGetArgs>(args)?;
             ok((1..=limits::PEOPLE_IDS).contains(&len(args, "ids")))
@@ -249,8 +256,12 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         "admin.marketplace.install" => typed::<ops::HostOpsAdminMarketplaceInstallArgs>(args),
         "admin.marketplace.request" => typed::<ops::HostOpsAdminMarketplaceRequestArgs>(args),
         "admin.marketplace.dismiss" => typed::<ops::HostOpsAdminMarketplaceDismissArgs>(args),
+        "admin.secrets.list" => typed::<ops::HostOpsAdminSecretsListArgs>(args),
+        "admin.secrets.set" => typed::<ops::HostOpsAdminSecretsSetArgs>(args),
+        "admin.secrets.delete" => typed::<ops::HostOpsAdminSecretsDeleteArgs>(args),
         "admin.audit.search" => typed::<ops::HostOpsAdminAuditSearchArgs>(args),
         "person.preferences.get" => typed::<ops::HostOpsPersonPreferencesGetArgs>(args),
+        "audit.record" => typed::<ops::HostOpsAuditRecordArgs>(args),
         "person.preferences.put" => {
             typed::<ops::HostOpsPersonPreferencesPutArgs>(args)?;
             ok(args.get("value").is_some())
@@ -335,6 +346,22 @@ mod tests {
             Some(ErrorKind::MalformedCall)
         );
         assert!(parse(&json!({"op":"email.send","resource":null,"args":{"to":[{"person":"usr_1"}],"subject":"s","html":"<p>t</p>"}})).is_ok());
+    }
+
+    /// Each op of the contract has its arguments read: one left out would be refused whatever it
+    /// says (`admin.secrets.*` once was).
+    #[test]
+    fn knows_the_arguments_of_every_op() {
+        let source = include_str!("check.rs");
+        for (op, _) in host::OPS {
+            assert!(source.contains(&format!("\"{op}\" =>")), "{op}");
+        }
+        assert!(
+            parse(&json!({"op":"admin.secrets.list","resource":null,"args":{"app":"notes"}}))
+                .is_ok()
+        );
+        assert!(parse(&json!({"op":"admin.secrets.set","resource":null,"args":{"app":"notes","name":"API_KEY","value":"v"}})).is_ok());
+        assert!(parse(&json!({"op":"admin.secrets.delete","resource":null,"args":{"app":"notes","name":"API_KEY"}})).is_ok());
     }
 
     #[test]

@@ -49,6 +49,8 @@ export const limits = {
   secret_bytes: 16_384,
   /** A realtime message's data, as JSON: a notice, not a document (Pusher allows 10 KB, Ably 64). */
   realtime_message_bytes: 32_768,
+  /** http.fetch: the body sent, and the body received, each. */
+  http_body_bytes: 8_388_608,
 } as const;
 
 const Statement = z.strictObject({
@@ -222,6 +224,16 @@ const AUDIT_SEARCH_LIMIT = 500;
 
 const RunId = z.string().min(1).max(256);
 const StepName = z.string().min(1).max(128);
+
+/** The methods an app may use: CONNECT and TRACE open or show a connection, never a call. */
+const HttpMethod = z.enum(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
+
+/** An http or https address, without a user name or a password in it (they go in a header). */
+function isCallAddress(text: string): boolean {
+  if (!URL.canParse(text)) return false;
+  const url = new URL(text);
+  return /^https?:$/.test(url.protocol) && url.username === "" && url.password === "";
+}
 
 /** One entry per op: the resource kind it acts on, its arguments, its result. */
 export const operations = {
@@ -532,6 +544,51 @@ export const operations = {
     }),
   },
   /**
+   * Calls an address outside the Organization. No resource: the op is guarded by the Trust
+   * permission `network.fetch`, whose `targets` name the hosts the app may reach
+   * (`api.stripe.com`, `*.stripe.com`) and which an admin approved at install. https on its
+   * usual port only, never an IP address nor a name of a private network; a development host
+   * also reaches a declared `localhost`, over http and on any port. The host never follows a
+   * redirect: it returns it, and each hop is a call of its own, checked again. Every call is
+   * audited with the host name alone: the path and the query may hold personal data.
+   */
+  "http.fetch": {
+    kind: "http",
+    args: z
+      .strictObject({
+        url: z
+          .string()
+          .min(1)
+          .max(8192)
+          .refine(isCallAddress, { message: "an http(s) address, without credentials" }),
+        method: HttpMethod.default("GET"),
+        /** In order; the ones the connection sets (host, content-length...) are left out. */
+        headers: z
+          .array(
+            z.strictObject({
+              name: z.string().regex(/^[A-Za-z0-9!#$%&'*+.^_|~-]{1,128}$/),
+              value: z
+                .string()
+                .max(16_384)
+                .regex(/^[\t -~]*$/),
+            }),
+          )
+          .max(100)
+          .default([]),
+        body: Base64.optional(),
+      })
+      .refine((a) => a.body === undefined || (a.method !== "GET" && a.method !== "HEAD"), {
+        message: "a GET or a HEAD sends no body",
+      }),
+    result: z.strictObject({
+      status: z.int().min(100).max(599),
+      /** Names in lower case; a name may come back (`set-cookie`). */
+      headers: z.array(z.strictObject({ name: z.string(), value: z.string() })),
+      /** Decoded: a compressed answer comes back as its text. At most http_body_bytes. */
+      body: Base64,
+    }),
+  },
+  /**
    * The directory of the Organization (P2-13, C10), read under the Trust permission
    * `directory.members.read`. Ids the directory does not know come back in `missing`.
    */
@@ -594,6 +651,20 @@ export const operations = {
     kind: "person",
     /** Replaces the whole value; `null` forgets it. At most preferences_bytes as JSON. */
     args: z.strictObject({ value: z.json() }),
+    result: z.strictObject({}),
+  },
+  /**
+   * A business event of the app worth keeping (who approved a discount), written in the audit log
+   * with the Trust decisions: the host adds the time, the person of the ticket and the request,
+   * and the chain keeps it from being rewritten. No resource, no permission: the event's name is
+   * the audit event's `resource`. `details` is JSON text, kept as it is.
+   */
+  "audit.record": {
+    kind: "audit",
+    args: z.strictObject({
+      event: z.string().min(1).max(100),
+      details: z.string().max(8192).optional(),
+    }),
     result: z.strictObject({}),
   },
   /*
@@ -858,6 +929,7 @@ export const operations = {
 export const permissionOps = {
   "email.send": "email.send",
   "notification.send": "notifications.in-app",
+  "http.fetch": "network.fetch",
   "people.get": "directory.members.read",
   "people.search": "directory.members.read",
   "teams.list": "directory.teams.read",
@@ -895,7 +967,10 @@ export type OpResult<O extends OpName> = z.infer<(typeof operations)[O]["result"
 
 /** The resource field of a call: a declared name, a secret name for `secret.get`, null for an op without resource. */
 export const resourceSchemaFor = (op: OpName) =>
-  op === "host.hello" || op in permissionOps || (personOps as readonly string[]).includes(op)
+  op === "host.hello" ||
+  op === "audit.record" ||
+  op in permissionOps ||
+  (personOps as readonly string[]).includes(op)
     ? z.null()
     : op === "secret.get"
       ? SecretName
