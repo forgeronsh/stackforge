@@ -88,6 +88,10 @@ export class AppHostObject extends BaseAppHost {
     return (this.env as PlatformBindings).SF_BACKUP_BUCKET;
   }
 
+  protected override backupStore(): BackupStore | null {
+    return bucket((this.env as PlatformBindings).SF_BACKUP_BUCKET);
+  }
+
   protected override appCode(): AppCode | null {
     const digest = this.codeDigest();
     return digest === null ? null : appCode(this.env as PlatformBindings, this.codeStore(), digest);

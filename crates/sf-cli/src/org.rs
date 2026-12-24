@@ -52,6 +52,10 @@ fn refused(error: IdentityError) -> Failure {
             "There is no such backup of this Organization, or it no longer opens.",
             "`stackforge org backups <handle>` lists them",
         ),
+        "damaged_backup" => (
+            "A piece of this backup is missing or damaged, so nothing was restored.",
+            "`stackforge org backups <handle>` lists the others",
+        ),
         "backup_failed" => (
             "The Organization could not be backed up as it is now, so nothing was restored.",
             "try again, or add --without-backup to restore without a way back",
