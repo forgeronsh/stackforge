@@ -19,7 +19,7 @@ test("scope, started, done in points, success, the burn-up, then capacity", asyn
   await app.runJob(snapshotCycles);
   await app.run(bulkUpdateIssues, { issues: ["OPS-1"], family: "completed" });
   await app.run(bulkUpdateIssues, { issues: ["OPS-2"], family: "started" });
-  app.clock.advance(86_400_000);
+  app.clock.jump("1 day");
   await app.runJob(snapshotCycles);
   const now = await app.run(cycleProgress, { cycleId: first!.id });
   expect(now).toMatchObject({ unit: "points", scope: 9, started: 3, completed: 5, capacity: null });

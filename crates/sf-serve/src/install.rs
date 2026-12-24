@@ -271,6 +271,7 @@ impl LiveApp {
                     Arc::clone(&self.bridges) as Arc<dyn sf_host::Bridges>,
                 )),
                 mailer: crate::serve::mailer(self.mail.as_ref(), &self.name),
+                faults: None,
             },
         )
         .map_err(|e| e.to_string())?;

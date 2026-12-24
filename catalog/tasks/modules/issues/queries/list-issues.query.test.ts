@@ -84,7 +84,7 @@ test("advanced filters: groups of which one is met, every label, the current cyc
   await app.run(bulkUpdateIssues, { issues: ["OPS-3"], family: "started" });
   expect(await keys({ cycleIds: ["current"] })).toEqual(["OPS-3"]);
 
-  app.clock.advance(20 * 86_400_000);
+  app.clock.jump("20 days");
   await app.run(updateIssue, { issue: "OPS-2", title: "Order more boxes" });
   expect(await keys({ staleDays: 14 })).toEqual(["OPS-1", "OPS-3"]);
 });

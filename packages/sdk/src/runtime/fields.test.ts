@@ -213,10 +213,10 @@ describe("custom fields", () => {
     await go(({ field_companies: c }) => c.fields.restore(id));
     expect(await fields()).toHaveLength(1);
     await go(({ field_companies: c }) => c.fields.remove(id));
-    t.clock.advance(29 * 86_400_000);
+    t.clock.jump("29 days");
     await t.nightly();
     expect((await t.rows(companies))[0]).toMatchObject({ custom: { [id]: "North" } });
-    t.clock.advance(2 * 86_400_000);
+    t.clock.jump("2 days");
     await t.nightly();
     expect((await t.rows(companies))[0]).toMatchObject({ custom: {} });
     expect(await fields(true)).toEqual([]);

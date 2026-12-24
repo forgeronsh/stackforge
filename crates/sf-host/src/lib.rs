@@ -9,6 +9,7 @@ mod check;
 mod clock;
 mod database;
 mod disk;
+mod faults;
 mod fields;
 mod file_access;
 mod files;
@@ -42,6 +43,7 @@ pub use audit::{
 pub use clock::Clock;
 pub use database::{Migration, MigrationError};
 pub use disk::{Incoming, IncomingPart, StoredFile};
+pub use faults::{Fault, Faults, UnknownCall};
 pub use files::{FILE_URL_PATH, FileGrant, FileLimits, FileUrls};
 pub use history::HistoryRules;
 pub use http::{Outside, OutsideReply, OutsideRequest};
@@ -312,6 +314,8 @@ pub struct Host {
     inbox: Option<Arc<dyn Inbox>>,
     /// Who makes the app's calls outside (`http.fetch`); `None`: nothing is reachable.
     outside: Option<Arc<dyn Outside>>,
+    /// The failures a developer asked for (`stackforge simulate fail`); `None` but in dev.
+    faults: Option<Arc<Faults>>,
 }
 
 /// An operation of another app the manifest consumes (`bridges.consumes`).
@@ -555,6 +559,7 @@ impl Host {
             realtime: None,
             inbox: None,
             outside: None,
+            faults: None,
         };
         Ok((host, events))
     }
@@ -771,6 +776,19 @@ impl Host {
         self.outside = Some(outside);
     }
 
+    /// Makes the app's calls fail as `faults` asks: for the runtime of `stackforge dev` only.
+    pub fn serve_faults(&mut self, faults: Arc<Faults>) {
+        self.faults = Some(faults);
+    }
+
+    /// The work of a call that passed every check, unless a developer asked it to fail.
+    fn simulated(&self, call: &check::Call, work: impl FnOnce() -> OpResult) -> OpResult {
+        match &self.faults {
+            Some(faults) => faults.around(&call.op, call.resource.as_deref(), work),
+            None => work(),
+        }
+    }
+
     /// Calls `listener` for each later event (audit entries).
     pub fn on_event(&mut self, listener: impl Fn(HostEvent) + Send + Sync + 'static) {
         self.listener = Some(Box::new(listener));
@@ -936,7 +954,9 @@ impl Host {
                 return self.business_event(&call, &actor);
             }
             if call.op == "rate.take" {
-                return lock(&self.store).take_rate(&call.args, &self.setup.clock.now());
+                return self.simulated(&call, || {
+                    lock(&self.store).take_rate(&call.args, &self.setup.clock.now())
+                });
             }
             if host::is_person_op(&call.op) {
                 return self.person_op(&call, &actor);
@@ -1022,11 +1042,13 @@ impl Host {
         if sensitive {
             self.record(&call, "allow", None, &actor, Some(resource), None);
         }
-        let result = if resource.kind == ResourceKind::Secret {
-            self.secret(resource, person.as_deref())
-        } else {
-            self.execute(&call, resource, started, streamed)
-        };
+        let result = self.simulated(&call, || {
+            if resource.kind == ResourceKind::Secret {
+                self.secret(resource, person.as_deref())
+            } else {
+                self.execute(&call, resource, started, streamed)
+            }
+        });
         match result {
             Err(error) if error.kind == ErrorKind::PermissionDenied => {
                 self.deny(&call, &actor, Some(resource), error)
@@ -1095,13 +1117,15 @@ impl Host {
     /// but a person's ticket.
     fn person_op(&self, call: &check::Call, actor: &Actor) -> OpResult {
         let person = self.setup.people.person_of(actor)?;
-        let store = lock(&self.store);
-        if call.op == "person.preferences.put" {
-            let value = people::preferences_value(&call.args)?;
-            store.set_preferences(&person, value.as_deref())?;
-            return Ok(json!({}));
-        }
-        people::preferences_reply(store.preferences(&person)?.as_deref())
+        self.simulated(call, || {
+            let store = lock(&self.store);
+            if call.op == "person.preferences.put" {
+                let value = people::preferences_value(&call.args)?;
+                store.set_preferences(&person, value.as_deref())?;
+                return Ok(json!({}));
+            }
+            people::preferences_reply(store.preferences(&person)?.as_deref())
+        })
     }
 
     /// An op guarded by a Trust permission instead of a resource (`email.send`, the directory):
@@ -1138,13 +1162,13 @@ impl Host {
             .grants
             .iter()
             .any(|g| g == "directory.teams.read");
-        match call.op.as_str() {
+        self.simulated(call, || match call.op.as_str() {
             "people.get" => Ok(people::get(&self.setup.people, &call.args, with_teams)),
             "people.search" => Ok(people::search(&self.setup.people, &call.args, with_teams)),
             "teams.list" => Ok(people::teams(&self.setup.people)),
             "notification.send" => self.notify(&call.args),
             _ => self.send_mail(call, actor),
-        }
+        })
     }
 
     /// A bridge call: a consumed operation, the permission `bridges.consume`, an unmodified
@@ -1220,7 +1244,7 @@ impl Host {
             person: &person,
             request_id: call.request_id.as_deref(),
         };
-        match bridges.call(&request) {
+        match self.simulated(call, || bridges.call(&request)) {
             Ok(answer) => {
                 self.record(call, "allow", None, actor, None, Some(PERMISSION));
                 Ok(answer)
@@ -1251,7 +1275,7 @@ impl Host {
             );
             return self.deny(&audited, actor, None, error);
         };
-        match admin.call(&call.op, &call.args, &person) {
+        match self.simulated(call, || admin.call(&call.op, &call.args, &person)) {
             Err(error) if error.kind == ErrorKind::PermissionDenied => {
                 self.deny(&audited, actor, None, error)
             }
@@ -1310,13 +1334,15 @@ impl Host {
         let request = http::request(url, &call.args)?;
         self.take("http_calls", 1)?;
         self.record(&audited, "allow", None, actor, None, Some(permission));
-        let outside = self.outside.as_ref().ok_or_else(|| {
-            HostError::new(
-                ErrorKind::Unavailable,
-                "This host does not call outside addresses.",
-            )
-        })?;
-        outside.call(&request).map(http::reply)
+        self.simulated(&audited, || {
+            let outside = self.outside.as_ref().ok_or_else(|| {
+                HostError::new(
+                    ErrorKind::Unavailable,
+                    "This host does not call outside addresses.",
+                )
+            })?;
+            outside.call(&request).map(http::reply)
+        })
     }
 
     fn send_mail(&self, call: &check::Call, actor: &Actor) -> OpResult {

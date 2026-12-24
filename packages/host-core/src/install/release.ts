@@ -13,7 +13,7 @@ import {
 import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
 
 import type { HistoryRules } from "../history.ts";
-import type { CronJob } from "../state.ts";
+import { NIGHTLY_CRON, type CronJob } from "../state.ts";
 import type { InstallRefusal } from "./seal.ts";
 
 /** The comment that marks a migration as destructive on purpose (sf-migrate). */
@@ -198,9 +198,6 @@ export function historyRules(manifest: Record<string, unknown>): HistoryRules {
     }),
   );
 }
-
-/** Each night, the SDK deletes what stayed long enough in the trash or the history of a table. */
-const NIGHTLY_CRON: CronJob = { name: "_sf.nightly", cron: "17 3 * * *", timezone: "UTC" };
 
 /** The channels of `resources.realtime`, as the host checks a join against them. */
 function realtimeOf(value: unknown): Record<string, RealtimeChannelRule> {

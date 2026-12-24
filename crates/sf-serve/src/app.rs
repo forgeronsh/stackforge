@@ -62,6 +62,8 @@ pub(crate) struct Extras {
     pub bridges: Option<HostBridges>,
     /// Who sends the app's mails; `None`: they are kept as files.
     pub mailer: Option<Arc<dyn sf_host::Mailer>>,
+    /// The failures a developer asks for; `None` but in `stackforge dev`.
+    pub faults: Option<Arc<sf_host::Faults>>,
 }
 
 /// An app's host, open and served.
@@ -127,6 +129,9 @@ pub(crate) fn open_host(
     }
     if let Some((consumes, bridges)) = extras.bridges {
         host.serve_bridges(consumes, bridges);
+    }
+    if let Some(faults) = extras.faults {
+        host.serve_faults(faults);
     }
     if let Some(inbox) = extras.inbox {
         host.serve_inbox(inbox);

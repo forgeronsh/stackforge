@@ -7,7 +7,7 @@ import { listInbox } from "./list-inbox.query.ts";
 test("each person sees their own inbox, newest first", async () => {
   const { app } = await withIssues();
   await app.run(updateIssue, { issue: "OPS-1", assigneeId: "p_bob" });
-  app.clock.advance(1000);
+  await app.clock.advance(1000);
   await app.run(updateIssue, { issue: "OPS-2", assigneeId: "p_bob" });
   await app.run(updateIssue, { issue: "OPS-3", assigneeId: "p_cy" });
   const bob = await app.as({ profile: "viewer", id: "p_bob" }).run(listInbox, {});

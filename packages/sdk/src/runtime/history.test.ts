@@ -53,7 +53,7 @@ async function open() {
     write: run(write),
     history: (options?: object) => run(look)((ctx) => ctx.deals.history("d", options)),
     get: () => run(look)((ctx) => ctx.deals.find("d")),
-    later: (days: number) => t.clock.advance(days * 86_400_000),
+    later: (days: number) => t.clock.jump(`${days} days`),
   };
 }
 

@@ -1162,6 +1162,7 @@ fn boot_app(
                 Arc::clone(bridges) as Arc<dyn sf_host::Bridges>,
             )),
             mailer: mailer(mail, &spec.name),
+            faults: None,
         },
     )?;
     integrity.adopt(&opened.host);

@@ -76,7 +76,7 @@ async function open() {
         .join(" "),
     ) as Promise<string>;
   const later = async (days: number) => {
-    t.clock.advance(days * 86_400_000);
+    t.clock.jump(`${days} days`);
     await t.nightly();
   };
   return { t, read, write, ids, later };
