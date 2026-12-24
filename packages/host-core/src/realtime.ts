@@ -75,6 +75,8 @@ export function realtimeDataFits(data: unknown): boolean {
   return byteLength(JSON.stringify(data ?? null)) <= realtimeLimits.message_bytes;
 }
 
+const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 export class RealtimeHub {
   readonly #channels: Record<string, RealtimeChannelRule>;
   readonly #peers: RealtimePeers;
@@ -203,10 +205,10 @@ export class RealtimeHub {
         state: joined.state ?? {},
       });
     }
-    return [...byPerson.values()].sort((a, b) =>
-      (a.name ?? a.id) === (b.name ?? b.id)
-        ? a.id.localeCompare(b.id)
-        : (a.name ?? a.id).localeCompare(b.name ?? b.id),
+    // Any case, then by id: the same order on every host, whatever its locale.
+    const nameOf = (m: PresenceMember) => (m.name ?? m.id).toLowerCase();
+    return [...byPerson.values()].sort(
+      (a, b) => compare(nameOf(a), nameOf(b)) || compare(a.id, b.id),
     );
   }
 

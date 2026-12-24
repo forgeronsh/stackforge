@@ -132,6 +132,7 @@ export async function deployCloud(
       SF_REVOCATION_KEY: REVOCATION_KEY,
       SF_REVIEW_ID: "forgeron-review-test",
       SF_REVIEW_KEY: REVIEW_KEY,
+      SF_BACKUP_KEY: Buffer.alloc(32, 7).toString("base64"),
       ...more,
     },
     loaders: ["LOADER"],

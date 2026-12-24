@@ -27,6 +27,7 @@ fn setup(integrity: Integrity) -> Setup {
         people: People::Local,
         integrity,
         clock: Clock::Fixed("2026-12-17T09:00:00Z".into()),
+        network: Vec::new(),
     }
 }
 

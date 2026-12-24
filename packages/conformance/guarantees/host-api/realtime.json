@@ -1,0 +1,343 @@
+{
+  "suite": "host-api/1",
+  "group": "realtime",
+  "title": "Realtime: messages on the declared channels",
+  "header": {
+    "now": "2026-12-24T09:00:00Z",
+    "app": {
+      "id": "moreau.crm",
+      "version": "1.4.0"
+    },
+    "resources": [
+      {
+        "kind": "realtime",
+        "name": "issues"
+      }
+    ],
+    "people": {
+      "usr_marie": {
+        "email": "marie@moreau.fr",
+        "name": "Marie Moreau"
+      }
+    },
+    "tickets": {
+      "tkt_marie": {
+        "kind": "user",
+        "id": "usr_marie"
+      },
+      "tkt_gone": {
+        "kind": "user",
+        "id": "usr_gone"
+      },
+      "tkt_sync": {
+        "kind": "job",
+        "id": "sync"
+      }
+    }
+  },
+  "guarantees": [
+    {
+      "id": "HA-REALTIME-01",
+      "title": "A message on a declared channel passes even when nobody listens, and is not audited",
+      "steps": [
+        {
+          "call": {
+            "op": "realtime.publish",
+            "resource": "issues",
+            "args": {
+              "event": "changed",
+              "data": {
+                "key": "OPS-1"
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "delivered": 0
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "realtime.publish",
+            "resource": "issues",
+            "args": {
+              "event": "changed"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "delivered": 0
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-REALTIME-02",
+      "title": "One instance of a channel is named by its key",
+      "steps": [
+        {
+          "call": {
+            "op": "realtime.publish",
+            "resource": "issues",
+            "args": {
+              "event": "moved",
+              "key": "OPS-1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "delivered": 0
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "realtime.publish",
+            "resource": "issues",
+            "args": {
+              "event": "moved",
+              "key": "a:b.c_d-e"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "delivered": 0
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-REALTIME-03",
+      "title": "A channel the manifest does not declare is refused",
+      "steps": [
+        {
+          "call": {
+            "op": "realtime.publish",
+            "resource": "other",
+            "args": {
+              "event": "changed"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "resource_not_declared",
+              "code": "SF4004",
+              "permission": "realtime:other"
+            }
+          },
+          "audit": [
+            {
+              "op": "realtime.publish",
+              "decision": "deny",
+              "reason": "resource_not_declared",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-REALTIME-04",
+      "title": "A malformed event or key is refused",
+      "steps": [
+        {
+          "call": {
+            "op": "realtime.publish",
+            "resource": "issues",
+            "args": {}
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "realtime.publish",
+            "resource": "issues",
+            "args": {
+              "event": "Changed"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "realtime.publish",
+            "resource": "issues",
+            "args": {
+              "event": "a b"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "realtime.publish",
+            "resource": "issues",
+            "args": {
+              "event": "changed",
+              "key": ""
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "realtime.publish",
+            "resource": "issues",
+            "args": {
+              "event": "changed",
+              "key": "-a"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "realtime.publish",
+            "resource": "issues",
+            "args": {
+              "event": "changed",
+              "key": "a b"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "realtime.publish",
+            "resource": "issues",
+            "args": {
+              "event": "changed",
+              "to": "usr_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-REALTIME-05",
+      "title": "A message holds at most realtime_message_bytes of JSON",
+      "steps": [
+        {
+          "call": {
+            "op": "realtime.publish",
+            "resource": "issues",
+            "args": {
+              "event": "changed",
+              "data": "<x*32766>"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "delivered": 0
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "realtime.publish",
+            "resource": "issues",
+            "args": {
+              "event": "changed",
+              "data": "<x*32767>"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "too_large",
+              "code": "SF4008"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "realtime.publish",
+            "resource": "issues",
+            "args": {
+              "event": "changed",
+              "data": "<é*16384>"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "too_large",
+              "code": "SF4008"
+            }
+          },
+          "audit": []
+        }
+      ]
+    }
+  ]
+}

@@ -65,6 +65,10 @@ export default {
       return json({ ok: true });
     }
     if (url.pathname === "/pid") return json(process.pid);
+    if (url.pathname === "/slow") {
+      await new Promise((done) => setTimeout(done, 1000));
+      return new Response("slow");
+    }
     if (url.pathname === "/block") {
       // A stuck event loop, for the server's watchdog.
       for (;;);

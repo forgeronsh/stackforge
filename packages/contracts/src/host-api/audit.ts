@@ -6,8 +6,9 @@ import { Timestamp } from "./values.ts";
  * What the host writes to the audit log, without the app asking: every Trust refusal
  * (undeclared resource, missing permission or agreement, bad ticket, degraded integrity), every
  * secret read and every call on a resource tied to a data domain. Ordinary failures (a SQL
- * error, a missing blob) go to the logs, not here. Never a value, a row or a parameter. Events
- * are chained by hash, so history cannot be rewritten unseen.
+ * error, a missing blob) go to the logs, not here. Never a value, a row or a parameter. The app
+ * adds its own business events (`audit.record`), told apart by their `op`. Events are chained by
+ * hash, so history cannot be rewritten unseen.
  */
 export const AuditEvent = z.strictObject({
   seq: z.int().nonnegative(),
@@ -24,6 +25,8 @@ export const AuditEvent = z.strictObject({
   request_id: z.string().nullable(),
   data_domain: z.string().nullable(),
   permission: z.string().nullable(),
+  /** For `audit.record` alone: what the app says of its event, as JSON text. */
+  details: z.string().optional(),
   /** `sha256:<hex>` of the previous event's canonical form (JCS), and of this one. */
   prev_hash: z.string().nullable(),
   hash: z.string(),

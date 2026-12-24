@@ -27,6 +27,7 @@ import {
   type CapabilityProps,
   type HostBindings,
 } from "./hosts.ts";
+import { emailServiceMailer, type AppMailer } from "./mail-queue.ts";
 import type { PlatformMail } from "./http.ts";
 import type { InstallPlace } from "./grants.ts";
 import { OrgHostObject as BaseOrgHost, type RevokedVersion } from "./org.ts";
@@ -65,6 +66,12 @@ export interface PlatformBindings
   /** The address the platform's mail comes from, on a domain onboarded to send mail. */
   SF_MAIL_FROM?: string;
   /**
+   * The domain the apps' mails come from (`<app>-<org>@<domain>`), onboarded to send mail apart
+   * from SF_MAIL_FROM's, so that an app never costs the sign-in codes their reputation. Absent,
+   * nothing an app sends leaves: its host keeps the mails (`captured`).
+   */
+  SF_APP_MAIL_DOMAIN?: string;
+  /**
    * `1` on a test deployment without SF_EMAIL: the platform's mail goes to the Worker's logs
    * instead, sign-in codes included, as `stackforge serve` prints them in its terminal.
    */
@@ -87,9 +94,20 @@ export class AppHostObject extends BaseAppHost {
     return (this.env as PlatformBindings).SF_BACKUP_BUCKET;
   }
 
+  protected override backupStore(): BackupStore | null {
+    return bucket((this.env as PlatformBindings).SF_BACKUP_BUCKET);
+  }
+
   protected override appCode(): AppCode | null {
     const digest = this.codeDigest();
     return digest === null ? null : appCode(this.env as PlatformBindings, this.codeStore(), digest);
+  }
+
+  protected override mailer({ org, app }: { org: string; app: string }): AppMailer | null {
+    const { SF_EMAIL: email, SF_APP_MAIL_DOMAIN: domain } = this.env as PlatformBindings;
+    return email === undefined || domain === undefined
+      ? null
+      : emailServiceMailer(email, domain, org, app);
   }
 
   protected override runIn(target: BridgeTarget, request: Request): Promise<Response> {

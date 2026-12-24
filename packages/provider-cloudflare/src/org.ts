@@ -7,6 +7,7 @@
  * alike. Proving who a person is (passkey, mail code, company sign-in) is the sign-in's work
  * (C10): this object only starts the session once it is proven.
  */
+import type { PersonAbout } from "./actor.ts";
 import { euStub } from "./jurisdiction.ts";
 import { appCookie, cookieIn } from "./http.ts";
 import { DurableObject } from "cloudflare:workers";
@@ -29,6 +30,7 @@ import {
   Installer,
   acceptRevocations,
   emptyInstallState,
+  networkTargets,
   parseRelease,
   revocationOf,
   sealedBuildRule,
@@ -47,6 +49,7 @@ import {
   BACKUP_DAYS,
   backupKey,
   backupMetaKey,
+  backupPartsPrefix,
   nextBackupAt,
   openBackup,
   sealBackup,
@@ -214,6 +217,8 @@ export interface ResolvedPerson {
   /** The levels the person holds in this app, sorted (`ctx.person.levels`). */
   levels: string[];
   assurance: Assurance;
+  /** What the directory says of them, for `ctx.person`. */
+  about?: PersonAbout;
 }
 
 export type Refusal = SessionRefusal | "unknown_session" | "app_not_installed";
@@ -425,6 +430,17 @@ interface OrganizationBackup {
   directory: TableDump;
   apps: Record<string, AppData>;
 }
+
+/** The sealed bytes of an app's pieces. */
+const partBytes = (data: AppData): number =>
+  [data.host, ...Object.values(data.databases)]
+    .flatMap((saved) => ("parts" in saved ? saved.parts : []))
+    .reduce((total, part) => total + part.bytes, 0);
+
+/** What a restore answers: how many apps came back, and the backup taken just before it. */
+export type Restored =
+  | { ok: true; apps: number; before: string | null }
+  | { ok: false; reason: "unknown_backup" | "backup_failed" | "damaged_backup" };
 
 /** Where the list of saved bytes a backup needs is kept (outside `<org>/`, which lists backups). */
 const refsKey = (org: string, backup: string) =>
@@ -1467,9 +1483,21 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         session: org.id,
         levels: found.access.levelsOf(subjectsOf(this.#teams(org.person)), found.grants),
         assurance: org.s.assurance,
+        about: this.#about(org.person),
       },
     };
   }
+
+  #about(person: string): PersonAbout {
+    const row = this.person(person);
+    return {
+      name: row?.name ?? person,
+      teams: row?.teams ?? [],
+      locale: row?.locale ?? null,
+      timeZone: row?.timeZone ?? null,
+    };
+  }
+
   // --- the MCP address (oauth.ts): sign-in, clients, grants ---
 
   #oauthStore?: OAuthStore;
@@ -1617,7 +1645,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     if (!found) return null;
     const levels = found.access.levelsOf(subjectsOf(this.#teams(person)), found.grants);
     if (levels.length === 0) return null;
-    return { kind: "user", id: person, session, levels, assurance };
+    return { kind: "user", id: person, session, levels, assurance, about: this.#about(person) };
   }
 
   // --- installing versions (C7): the same rules as sf-install ---
@@ -1898,50 +1926,73 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
    * Takes a backup now: the directory, then each app's data, sealed under this Organization's
    * key. Backups older than 30 days are deleted. Returns the new backup's key.
    */
-  async backup(): Promise<{ key: string; apps: number }> {
+  backup(): Promise<{ key: string; apps: number }> {
+    return this.#alone(() => this.#backup());
+  }
+
+  #turn: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Backups, restores and installs, one at a time. The Organization goes on answering meanwhile:
+   * a big backup lasts longer than the 30 seconds `blockConcurrencyWhile` allows.
+   */
+  #alone<T>(work: () => Promise<T>): Promise<T> {
+    const turn = this.#turn.then(work, work);
+    this.#turn = turn.catch(() => undefined);
+    return turn;
+  }
+
+  async #backup(): Promise<{ key: string; apps: number }> {
     const { store, secret, org } = this.#backups();
-    return this.ctx.blockConcurrencyWhile(async () => {
-      const now = Date.now();
-      const apps: Record<string, AppData> = {};
-      for (const app of this.#rows("SELECT app FROM sf_install").map(([a]) => String(a)))
-        apps[app] = await this.#appHost(org, app).exportData({ org, app });
-      const backup: OrganizationBackup = {
-        format: "stackforge-backup/1",
-        org,
-        at: new Date(now).toISOString(),
-        directory: dumpTables(this.ctx.storage, backedUp),
-        apps,
-      };
-      const key = backupKey(org, now);
-      const sealed = await sealBackup(secret, org, backup);
-      await store.put(key, sealed);
-      // Which saved bytes this backup needs, to keep them while it lives (see keepFiles).
-      const refs = Object.entries(apps).flatMap(([app, data]) =>
-        backedUpRefs(app, data.files ?? []),
-      );
-      await store.put(refsKey(org, key), new TextEncoder().encode(JSON.stringify(refs)));
-      const sealedFiles = Object.values(apps).flatMap((data) => data.files ?? []);
-      const meta: BackupMeta = {
-        at: new Date(now).toISOString(),
-        bytes: sealed.length,
-        apps: Object.keys(apps),
-        files: sealedFiles.length,
-        filesBytes: sealedFiles.reduce((total, f) => total + f.size, 0),
-      };
-      await store.put(backupMetaKey(org, key), new TextEncoder().encode(JSON.stringify(meta)));
-      const old = (await store.list(`${org}/`)).filter(
-        (k) => k !== key && now - takenAt(k) > BACKUP_DAYS * 86_400_000,
-      );
-      if (old.length > 0) {
-        await store.delete([
-          ...old,
-          ...old.map((k) => refsKey(org, k)),
-          ...old.map((k) => backupMetaKey(org, k)),
-        ]);
-      }
-      await this.#dropUnusedFiles(store, org);
-      return { key, apps: Object.keys(apps).length };
-    });
+    const now = Date.now();
+    const key = backupKey(org, now);
+    const parts = backupPartsPrefix(org, key);
+    const apps: Record<string, AppData> = {};
+    for (const app of this.#rows("SELECT app FROM sf_install").map(([a]) => String(a)))
+      apps[app] = await this.#appHost(org, app).exportData({ org, app, parts });
+    const backup: OrganizationBackup = {
+      format: "stackforge-backup/1",
+      org,
+      at: new Date(now).toISOString(),
+      directory: dumpTables(this.ctx.storage, backedUp),
+      apps,
+    };
+    const sealed = await sealBackup(secret, org, backup);
+    await store.put(key, sealed);
+    // Which saved bytes this backup needs, to keep them while it lives (see keepFiles).
+    const refs = Object.entries(apps).flatMap(([app, data]) => backedUpRefs(app, data.files ?? []));
+    await store.put(refsKey(org, key), new TextEncoder().encode(JSON.stringify(refs)));
+    const sealedFiles = Object.values(apps).flatMap((data) => data.files ?? []);
+    const meta: BackupMeta = {
+      at: new Date(now).toISOString(),
+      bytes: sealed.length + Object.values(apps).reduce((all, data) => all + partBytes(data), 0),
+      apps: Object.keys(apps),
+      files: sealedFiles.length,
+      filesBytes: sealedFiles.reduce((total, f) => total + f.size, 0),
+    };
+    await store.put(backupMetaKey(org, key), new TextEncoder().encode(JSON.stringify(meta)));
+    const old = (await store.list(`${org}/`)).filter(
+      (k) => k !== key && now - takenAt(k) > BACKUP_DAYS * 86_400_000,
+    );
+    if (old.length > 0) {
+      await store.delete([
+        ...old,
+        ...old.map((k) => refsKey(org, k)),
+        ...old.map((k) => backupMetaKey(org, k)),
+      ]);
+    }
+    await this.#dropUnusedFiles(store, org);
+    await this.#dropUnusedParts(store, org);
+    return { key, apps: Object.keys(apps).length };
+  }
+
+  /** Deletes the pieces of backups that are gone, or that stopped before they were whole. */
+  async #dropUnusedParts(store: BackupStore, org: string): Promise<void> {
+    const kept = (await store.list(`${org}/`)).map((key) => backupPartsPrefix(org, key));
+    const unused = (await store.list(`${org}.parts/`)).filter(
+      (part) => !kept.some((prefix) => part.startsWith(prefix)),
+    );
+    if (unused.length > 0) await store.delete(unused);
   }
 
   /** Deletes the saved bytes of files that no backup left holds. */
@@ -1963,13 +2014,36 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return store.list(`${org}/`);
   }
 
+  /** The backups kept, newest first, with what each holds; none where nothing takes them. */
+  async backups(): Promise<HostingFacts["backups"]> {
+    if (this.backupStore() === null || !this.configured()) return [];
+    const { store, org } = this.#backups();
+    const backups: HostingFacts["backups"] = [];
+    for (const key of (await store.list(`${org}/`)).reverse()) {
+      const bytes = await store.get(backupMetaKey(org, key));
+      let meta: BackupMeta | null = null;
+      try {
+        meta = bytes === null ? null : (JSON.parse(new TextDecoder().decode(bytes)) as BackupMeta);
+      } catch {
+        meta = null;
+      }
+      backups.push({
+        key,
+        at: meta === null ? takenAt(key) : Date.parse(meta.at),
+        bytes: meta?.bytes ?? null,
+        apps: meta?.apps ?? null,
+        files: meta?.files ?? null,
+      });
+    }
+    return backups;
+  }
+
   /**
    * What the console's Hosting page reads: the size of this server and of each app, the backups
    * with what each holds, and the latest install history. Sizes are what the storage reports;
    * nothing here is a measure of requests or compute, which nothing counts yet.
    */
   async hosting(): Promise<HostingFacts> {
-    const store = this.backupStore();
     const org = this.#rows("SELECT v FROM sf_org_config WHERE k = 'organization'")[0]
       ? this.#organization().handle
       : null;
@@ -1990,30 +2064,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         };
       }),
     );
-    const backups: HostingFacts["backups"] = [];
-    if (store !== null && org !== null) {
-      for (const key of (await store.list(`${org}/`)).reverse()) {
-        const bytes = await store.get(backupMetaKey(org, key));
-        let meta: BackupMeta | null = null;
-        try {
-          meta =
-            bytes === null ? null : (JSON.parse(new TextDecoder().decode(bytes)) as BackupMeta);
-        } catch {
-          meta = null;
-        }
-        backups.push({
-          key,
-          at: meta === null ? takenAt(key) : Date.parse(meta.at),
-          bytes: meta?.bytes ?? null,
-          apps: meta?.apps ?? null,
-          files: meta?.files ?? null,
-        });
-      }
-    }
     return {
       server: this.ctx.storage.sql.databaseSize,
       apps,
-      backups,
+      backups: await this.backups(),
       history: this.#history60(),
     };
   }
@@ -2114,25 +2168,90 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
    * Puts the Organization back as a backup holds it: its people, teams, grants, apps and each
    * app's data and version. Every session ends (people sign in again); the audit and the
    * install history are kept as they are. An app installed since the backup is erased.
+   *
+   * The Organization as it is now is backed up first (`before`, to come back from a restore of
+   * the wrong day). When that fails nothing is touched: `withoutBackup` goes on without it, for
+   * an Organization too broken to be backed up.
+   *
+   * The data is read, checked and prepared beside the live one first, and only then takes its
+   * place: a backup with a missing piece (`damaged_backup`) changes nothing.
    */
-  async restoreBackup(
-    key: string,
-  ): Promise<{ ok: true; apps: number } | { ok: false; reason: "unknown_backup" }> {
+  restoreBackup(key: string, options: { withoutBackup?: boolean } = {}): Promise<Restored> {
+    return this.#alone(() => this.#restoreBackup(key, options));
+  }
+
+  async #restoreBackup(key: string, options: { withoutBackup?: boolean }): Promise<Restored> {
     const { store, secret, org } = this.#backups();
     // Another Organization's backup is not found here, whatever its key.
     const bytes = key.startsWith(`${org}/`) ? await store.get(key) : null;
     const backup = bytes === null ? null : await this.#unseal(secret, org, bytes);
     if (backup === null) return { ok: false, reason: "unknown_backup" };
-    return this.ctx.blockConcurrencyWhile(async () => {
+    let before: string | null = null;
+    if (options.withoutBackup !== true)
+      try {
+        before = (await this.#backup()).key;
+      } catch (error) {
+        console.error("backup failed", error instanceof Error ? error.message : error);
+        return { ok: false, reason: "backup_failed" };
+      }
+    const parts = backupPartsPrefix(org, key);
+    const apps = Object.entries(backup.apps);
+    try {
+      for (const [app, data] of apps)
+        await this.#appHost(org, app).prepareImport(data, { org, app, parts });
+    } catch (error) {
+      console.error("restore failed", error instanceof Error ? error.message : error);
+      return { ok: false, reason: "damaged_backup" };
+    }
+    await this.ctx.blockConcurrencyWhile(async () => {
       for (const app of this.#hostedApps())
         if (!(app in backup.apps)) await this.#appHost(org, app).destroy();
-      for (const [app, data] of Object.entries(backup.apps))
-        await this.#appHost(org, app).importData(data, { org, app });
-      loadTables(this.ctx.storage, backup.directory, restored);
+      for (const [app, data] of apps)
+        await this.#appHost(org, app).finishImport(data, { org, app, parts });
+      const settings = this.#organization();
+      const live = this.#liveDigests();
+      const { schema, rows } = backup.directory;
+      loadTables(this.ctx.storage, { schema, slices: [rows] }, restored);
+      // A backup from before a table existed took it away.
+      this.#init();
+      // Its id, what it trusts and its safeguards (isolation mode, ...) stay as they are now: an
+      // older backup neither lowers them nor makes it another instance.
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO sf_org_config (k, v) VALUES ('organization', ?)",
+        JSON.stringify(settings),
+      );
+      this.#flagRestored(live);
       for (const table of ["app_session", "handshake_code", "org_session", "sf_challenge"])
         this.ctx.storage.sql.exec(`DELETE FROM ${table}`);
-      return { ok: true, apps: Object.keys(backup.apps).length };
     });
+    for (const [app, data] of apps)
+      await this.#appHost(org, app).importFiles(data, { org, app, parts });
+    await this.#tellRevoked();
+    return { ok: true, apps: apps.length, before };
+  }
+
+  /** The digest of the version in service, by app. */
+  #liveDigests(): Map<string, string | undefined> {
+    return new Map(
+      this.#rows("SELECT app, state FROM sf_install").map(([app, state]) => [
+        String(app),
+        (JSON.parse(String(state)) as InstallState).current?.digest,
+      ]),
+    );
+  }
+
+  /**
+   * A revoked version that a restore put back in service is told like any other; one that was
+   * live just `before` was told already.
+   */
+  #flagRestored(before: Map<string, string | undefined>): void {
+    const entries = this.revocations()?.entries ?? [];
+    for (const [app, text] of this.#rows("SELECT app, state FROM sf_install")) {
+      const live = (JSON.parse(String(text)) as InstallState).current;
+      if (live === null || before.get(String(app)) === live.digest) continue;
+      const entry = revocationOf(live, entries);
+      if (entry !== null) this.reactToRevocation(String(app), live, entry, rfc3339(Date.now()));
+    }
   }
 
   async #unseal(
@@ -2169,6 +2288,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
             ...(await store.list(`${org}/`)),
             ...(await store.list(`${org}.files-refs/`)),
             ...(await store.list(`${org}.meta/`)),
+            ...(await store.list(`${org}.parts/`)),
             ...(await store.list(`${org}.files/`)),
           ];
           if (keys.length > 0) await store.delete(keys);
@@ -2206,6 +2326,13 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
    * written together, and only when the step ends (a refusal changes nothing but the history).
    */
   async #installing(
+    app: string,
+    step: (installer: Installer, now: string) => Promise<Outcome | void>,
+  ): Promise<InstallResult> {
+    return this.#alone(() => this.#installingAlone(app, step));
+  }
+
+  #installingAlone(
     app: string,
     step: (installer: Installer, now: string) => Promise<Outcome | void>,
   ): Promise<InstallResult> {
@@ -2305,6 +2432,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
             ),
             agreements: [],
             grants: Object.keys(release.permissions),
+            // What an admin approved: a version that names more hosts waits for an approval.
+            network: networkTargets(release.permissions),
             integrity: "official",
             ...(release.files === undefined ? {} : { files: release.files }),
             ...bridgesOf(release),

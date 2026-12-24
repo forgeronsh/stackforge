@@ -4,6 +4,8 @@ import {
   Host,
   HostState,
   localDatabases,
+  recordedBridge,
+  recordedOutside,
   type Actor,
   type FileLimits,
   type HostDeps,
@@ -70,6 +72,8 @@ export class HostFake {
       bridge?: HostDeps["bridge"];
       /** Signs the addresses of `blob.url`; absent, the fake hands out none. */
       fileUrl?: HostDeps["fileUrl"];
+      /** Answers the calls outside (`http.fetch`); absent, what the header's `outside` says. */
+      outside?: HostDeps["outside"];
     } = {},
   ) {
     const h = RecordingHeader.parse(header);
@@ -96,7 +100,8 @@ export class HostFake {
         grants: h.grants,
         integrity: h.integrity,
         ...(options.files === undefined ? {} : { files: options.files }),
-        ...(options.bridges === undefined ? {} : { bridges: options.bridges }),
+        network: h.network,
+        bridges: options.bridges ?? h.bridges,
       },
       {
         state: new HostState(memorySqlite(), { now: () => h.now, nextId }),
@@ -117,7 +122,8 @@ export class HostFake {
         sender: (appId, fromName) => ({ email: devSender(appId), name: fromName ?? appId }),
         mailStatus: "captured",
         ...(options.admin === undefined ? {} : { admin: options.admin }),
-        ...(options.bridge === undefined ? {} : { bridge: options.bridge }),
+        bridge: options.bridge ?? recordedBridge(h.providers),
+        outside: options.outside ?? recordedOutside(h.outside),
         realtime: (channel, key, event, data) => {
           this.published.push({ channel, key: key ?? null, event, data });
           return 0;

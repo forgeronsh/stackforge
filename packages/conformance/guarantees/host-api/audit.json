@@ -1,0 +1,230 @@
+{
+  "suite": "host-api/1",
+  "group": "audit",
+  "title": "Business events: what the app asks to keep in the audit log",
+  "header": {
+    "now": "2026-12-17T09:00:00Z",
+    "app": {
+      "id": "moreau.tasks",
+      "version": "1.4.0"
+    },
+    "tickets": {
+      "tkt_marie": {
+        "kind": "user",
+        "id": "usr_marie"
+      }
+    },
+    "resources": []
+  },
+  "guarantees": [
+    {
+      "id": "HA-AUDIT-01",
+      "title": "A business event is kept with its person and its details, and chained",
+      "steps": [
+        {
+          "call": {
+            "op": "audit.record",
+            "resource": null,
+            "args": {
+              "event": "note.deleted",
+              "details": "{\"noteId\":\"note_1\",\"amount\":12.5,\"title\":\"Été\"}"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          },
+          "audit": [
+            {
+              "op": "audit.record",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie",
+              "resource": "note.deleted",
+              "details": "{\"noteId\":\"note_1\",\"amount\":12.5,\"title\":\"Été\"}"
+            }
+          ],
+          "audit_chain": true
+        },
+        {
+          "call": {
+            "op": "audit.record",
+            "resource": null,
+            "args": {
+              "event": "note.restored"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          },
+          "audit": [
+            {
+              "op": "audit.record",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie",
+              "resource": "note.restored"
+            }
+          ],
+          "audit_chain": true
+        }
+      ]
+    },
+    {
+      "id": "HA-AUDIT-02",
+      "title": "The person is the ticket's: without one the event names nobody, and a bad ticket is refused",
+      "steps": [
+        {
+          "call": {
+            "op": "audit.record",
+            "resource": null,
+            "args": {
+              "event": "import.done"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          },
+          "audit": [
+            {
+              "op": "audit.record",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null,
+              "resource": "import.done"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "audit.record",
+            "resource": null,
+            "args": {
+              "event": "import.done"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_forged"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "ticket_invalid"
+            }
+          },
+          "audit": [
+            {
+              "op": "audit.record",
+              "decision": "deny",
+              "reason": "ticket_invalid",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-AUDIT-03",
+      "title": "An event without a name, too long, or with a field of its own is malformed",
+      "steps": [
+        {
+          "call": {
+            "op": "audit.record",
+            "resource": null,
+            "args": {
+              "event": ""
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "audit.record",
+            "resource": null,
+            "args": {
+              "event": "x",
+              "details": "<x*8193>"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "audit.record",
+            "resource": null,
+            "args": {
+              "event": "x",
+              "actor": "usr_paul"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "audit.record",
+            "resource": "main",
+            "args": {
+              "event": "x"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          },
+          "audit": []
+        }
+      ]
+    }
+  ]
+}

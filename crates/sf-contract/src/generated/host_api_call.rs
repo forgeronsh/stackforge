@@ -211,6 +211,8 @@ pub enum HostCallOp {
     RealtimePublish,
     #[serde(rename = "email.send")]
     EmailSend,
+    #[serde(rename = "http.fetch")]
+    HttpFetch,
     #[serde(rename = "people.get")]
     PeopleGet,
     #[serde(rename = "people.search")]
@@ -223,6 +225,8 @@ pub enum HostCallOp {
     PersonPreferencesGet,
     #[serde(rename = "person.preferences.put")]
     PersonPreferencesPut,
+    #[serde(rename = "audit.record")]
+    AuditRecord,
     #[serde(rename = "admin.members.list")]
     AdminMembersList,
     #[serde(rename = "admin.members.invite")]
@@ -309,12 +313,14 @@ impl ::std::fmt::Display for HostCallOp {
             Self::StepPut => f.write_str("step.put"),
             Self::RealtimePublish => f.write_str("realtime.publish"),
             Self::EmailSend => f.write_str("email.send"),
+            Self::HttpFetch => f.write_str("http.fetch"),
             Self::PeopleGet => f.write_str("people.get"),
             Self::PeopleSearch => f.write_str("people.search"),
             Self::BridgeCall => f.write_str("bridge.call"),
             Self::TeamsList => f.write_str("teams.list"),
             Self::PersonPreferencesGet => f.write_str("person.preferences.get"),
             Self::PersonPreferencesPut => f.write_str("person.preferences.put"),
+            Self::AuditRecord => f.write_str("audit.record"),
             Self::AdminMembersList => f.write_str("admin.members.list"),
             Self::AdminMembersInvite => f.write_str("admin.members.invite"),
             Self::AdminMembersSetDisabled => f.write_str("admin.members.set_disabled"),
@@ -367,12 +373,14 @@ impl ::std::str::FromStr for HostCallOp {
             "step.put" => Ok(Self::StepPut),
             "realtime.publish" => Ok(Self::RealtimePublish),
             "email.send" => Ok(Self::EmailSend),
+            "http.fetch" => Ok(Self::HttpFetch),
             "people.get" => Ok(Self::PeopleGet),
             "people.search" => Ok(Self::PeopleSearch),
             "bridge.call" => Ok(Self::BridgeCall),
             "teams.list" => Ok(Self::TeamsList),
             "person.preferences.get" => Ok(Self::PersonPreferencesGet),
             "person.preferences.put" => Ok(Self::PersonPreferencesPut),
+            "audit.record" => Ok(Self::AuditRecord),
             "admin.members.list" => Ok(Self::AdminMembersList),
             "admin.members.invite" => Ok(Self::AdminMembersInvite),
             "admin.members.set_disabled" => Ok(Self::AdminMembersSetDisabled),

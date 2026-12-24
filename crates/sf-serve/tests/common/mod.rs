@@ -3,11 +3,15 @@
 
 use std::sync::Arc;
 
-use serde_json::Value;
-use sf_core::host::{Actor, ResourceKind};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+
+use serde_json::{Value, json};
+use sf_core::host::{Actor, ErrorKind, HostError, OpResult, ResourceKind};
 use sf_host::{
-    Clock, Directory, FixedSecrets, Host, Integrity, Mailbox, Migration, People, Person,
-    PersonKind, Resource, Setup, Storage, TicketBook, Vault,
+    BridgeRequest, Bridges, Clock, Consumed, Directory, FixedSecrets, Host, Integrity, Mailbox,
+    Migration, Outside, OutsideReply, OutsideRequest, People, Person, PersonKind, Resource, Setup,
+    Storage, TicketBook, Vault,
 };
 use sf_jobs::Jobs;
 
@@ -93,11 +97,87 @@ pub fn host_for(header: &Value) -> Host {
         people: People::Listed(directory(header)),
         integrity: Integrity::parse(header["integrity"].as_str().unwrap_or("development")).unwrap(),
         clock: Clock::Fixed(header["now"].as_str().unwrap().to_owned()),
+        network: header["network"]
+            .as_array()
+            .map(|n| n.iter().map(|t| t.as_str().unwrap().to_owned()).collect())
+            .unwrap_or_default(),
     };
     let jobs = Arc::new(Jobs::memory().unwrap());
-    Host::open(setup, &Storage::Memory, Arc::new(tickets), Some(jobs))
+    let mut host = Host::open(setup, &Storage::Memory, Arc::new(tickets), Some(jobs))
         .unwrap()
-        .0
+        .0;
+    host.serve_outside(Arc::new(RecordedOutside(header["outside"].clone())));
+    host.serve_bridges(
+        Consumed::from_manifest(&json!({ "bridges": { "consumes": header["bridges"] } })),
+        Arc::new(RecordedApps(header["providers"].clone())),
+    );
+    host
+}
+
+/// The world outside of a recording: each address answers what the header says, any other is
+/// unreachable (`recordedOutside` of host-core).
+struct RecordedOutside(Value);
+
+impl Outside for RecordedOutside {
+    fn call(&self, request: &OutsideRequest) -> Result<OutsideReply, HostError> {
+        let fails = |kind| Err(HostError::new(kind, "The address did not answer."));
+        let headers = |list: &Value| -> Vec<(String, String)> {
+            list.as_array()
+                .into_iter()
+                .flatten()
+                .map(|h| {
+                    let text = |key: &str| h[key].as_str().unwrap().to_owned();
+                    (text("name"), text("value"))
+                })
+                .collect()
+        };
+        let Some(answer) = self.0.get(&request.url) else {
+            return fails(ErrorKind::Unavailable);
+        };
+        match answer["fails"].as_str() {
+            Some("timeout") => return fails(ErrorKind::Timeout),
+            Some(_) => return fails(ErrorKind::Unavailable),
+            None => {}
+        }
+        let body = if answer["echo"] == json!(true) {
+            json!({
+                "body": STANDARD.encode(request.body.as_deref().unwrap_or_default()),
+                "headers": request.headers.iter()
+                    .map(|(name, value)| json!({ "name": name, "value": value }))
+                    .collect::<Vec<_>>(),
+                "method": request.method,
+                "url": request.url,
+            })
+            .to_string()
+        } else {
+            answer["body"].as_str().unwrap_or_default().to_owned()
+        };
+        Ok(OutsideReply {
+            status: u16::try_from(answer["status"].as_u64().unwrap_or(200)).unwrap(),
+            headers: headers(&answer["headers"]),
+            body: body.into_bytes(),
+        })
+    }
+}
+
+/// The other apps of a recording: found and checked as on a server, then their stand-in answers
+/// (`recordedBridge` of host-core).
+struct RecordedApps(Value);
+
+impl Bridges for RecordedApps {
+    fn call(&self, request: &BridgeRequest<'_>) -> OpResult {
+        let provides = self.0.get(&request.consumed.app);
+        request.consumed.resolve(provides)?;
+        let stand_in = &provides.unwrap()[&request.consumed.operation];
+        if let Some(error) = stand_in.get("error") {
+            return Ok(json!({ "error": error }));
+        }
+        Ok(
+            json!({ "output": stand_in.get("output").cloned().unwrap_or_else(
+            || json!({ "input": request.input, "person": request.person })
+        ) }),
+        )
+    }
 }
 
 /// The directory of a header: its people and teams.

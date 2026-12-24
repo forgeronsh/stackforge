@@ -173,6 +173,36 @@ fn phases(events: &[Value]) -> Vec<String> {
         .collect()
 }
 
+/// `org backup` with 1.0.0 live, a change (1.1.0 again), then `org restore`.
+fn restores_a_backup(cloud: &Cloud, home: &Path, dir: &Path) {
+    let live = || {
+        let (_, events) = stackforge(cloud, home, dir, &["status"]);
+        end(&events)["status"]["live"]["version"].clone()
+    };
+    let (code, events) = stackforge(cloud, home, dir, &["org", "backup", "moreau"]);
+    assert_eq!(code, 0);
+    let key = end(&events)["backup"].as_str().unwrap().to_owned();
+    let (code, _) = stackforge(cloud, home, dir, &["rollback", "1.1.0"]);
+    assert_eq!(code, 0);
+    assert_eq!(live(), "1.1.0");
+
+    // Without the handle said twice, nothing leaves this computer.
+    let (code, events) = stackforge(cloud, home, dir, &["org", "restore", "moreau", &key]);
+    assert_eq!(code, 1, "{events:?}");
+    assert_eq!(live(), "1.1.0");
+
+    let restore = ["org", "restore", "moreau", &key, "--confirm", "moreau"];
+    let (code, events) = stackforge(cloud, home, dir, &restore);
+    assert_eq!(code, 0);
+    assert_eq!(end(&events)["apps"], 1);
+    assert_eq!(live(), "1.0.0");
+    let before = end(&events)["before"].clone();
+    let (_, events) = stackforge(cloud, home, dir, &["org", "backups", "moreau"]);
+    let backups = &end(&events)["backups"];
+    assert_eq!(backups[0]["key"], before);
+    assert_eq!(backups[1]["key"], key.as_str());
+}
+
 #[test]
 fn deploys_an_app_then_rolls_it_back() {
     let mut cloud = Cloud::start();
@@ -253,6 +283,8 @@ fn deploys_an_app_then_rolls_it_back() {
     assert_eq!(end(&events)["deploy"]["kind"], "rollback");
     let (_, events) = stackforge(&cloud, home.path(), dir, &["status"]);
     assert_eq!(end(&events)["status"]["live"]["version"], "1.0.0");
+
+    restores_a_backup(&cloud, home.path(), dir);
 
     // A version the Organization does not keep: refused, with the server's code.
     let (code, events) = stackforge(&cloud, home.path(), dir, &["rollback", "0.1.0"]);

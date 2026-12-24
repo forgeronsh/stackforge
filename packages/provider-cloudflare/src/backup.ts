@@ -5,6 +5,8 @@
  * backup opened under another Organization's key, or changed by one byte, does not open.
  */
 
+import type { TableDump } from "./dump.ts";
+
 /** Where sealed backups are kept: an R2 bucket on Cloudflare (see {@link r2BackupStore}). */
 export interface BackupStore {
   put(key: string, bytes: Uint8Array<ArrayBuffer>): Promise<void>;
@@ -90,6 +92,57 @@ export async function openBackup(
   );
   const json = await through(new Uint8Array(plain), new DecompressionStream("gzip"));
   return JSON.parse(new TextDecoder().decode(json));
+}
+
+/** A sealed piece of a backup, kept beside it: a big database takes many. */
+export interface BackupPart {
+  key: string;
+  /** SHA-256 of the sealed bytes: a piece is never taken for another. */
+  sha256: string;
+  bytes: number;
+}
+
+/** The tables of one database in a backup: their schema, and where their rows are. */
+export interface SavedTables {
+  schema: TableDump["schema"];
+  parts: BackupPart[];
+}
+
+/** Where the pieces of the backup `key` are kept (outside `<org>/`, which lists backups). */
+export const backupPartsPrefix = (org: string, key: string) =>
+  `${org}.parts/${key.slice(org.length + 1).replace(/\.sfb$/, "")}/`;
+
+const digest = async (bytes: Uint8Array<ArrayBuffer>) =>
+  toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+
+const toHex = (bytes: Uint8Array) =>
+  Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+
+/** Seals and keeps the pieces of a backup, and opens them again, for one Organization. */
+export class BackupParts {
+  readonly #store: BackupStore;
+  readonly #secret: string;
+  readonly #org: string;
+
+  constructor(store: BackupStore, secret: string, org: string) {
+    this.#store = store;
+    this.#secret = secret;
+    this.#org = org;
+  }
+
+  async save(key: string, rows: TableDump["rows"]): Promise<BackupPart> {
+    const sealed = await sealBackup(this.#secret, this.#org, rows);
+    await this.#store.put(key, sealed);
+    return { key, sha256: await digest(sealed), bytes: sealed.length };
+  }
+
+  /** The rows of a piece; throws when it is gone or is not the one that was kept. */
+  async open(part: BackupPart): Promise<TableDump["rows"]> {
+    const sealed = await this.#store.get(part.key);
+    if (sealed === null || (await digest(sealed)) !== part.sha256)
+      throw new Error(`The piece ${part.key} of the backup is missing or changed.`);
+    return (await openBackup(this.#secret, this.#org, sealed)) as TableDump["rows"];
+  }
 }
 
 /** Backups run each night between 01:00 and 04:00 UTC, at a minute fixed by the handle. */

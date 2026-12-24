@@ -1,11 +1,12 @@
 /**
  * The operator's calls of Forgeron Cloud, `console.<domain>/v1/operator/*`: releasing a system
  * app (hub, Administration), bringing every Organization up to date, the review of the
- * Developer Program's submissions (`submissions/list`, `submissions/decide`), and taking back
+ * Developer Program's submissions (`submissions/list`, `submissions/decide`), taking back
  * a bundle, a device or a key everywhere (`revocations/add`, `revocations/list`), granting
  * exceptional permissions in advance (`clearances/issue`, `clearances/list`,
  * `clearances/withdraw`) and the Partner badge (`partners/list`, `partners/decide`,
- * `partners/end`). They carry the
+ * `partners/end`), and the backups of an Organization (`organizations/backups`, `backup`,
+ * `restore`). They carry the
  * platform's operator token (`SF_OPERATOR_TOKEN`, a secret, `Authorization: Bearer`), never a
  * cookie; without the secret set, they answer 404. What they can do is bounded: a system app is
  * still built by the Builds service and sealed by the Seal Worker, like any app.
@@ -17,6 +18,7 @@ import type { AccountsObject } from "./accounts.ts";
 import type { NewClearance } from "./grants.ts";
 import { orgOrigin } from "./address.ts";
 import { NO_STORE, json, type PlatformMail } from "./http.ts";
+import type { OrgHostObject } from "./org.ts";
 
 /** Compares two strings in a time that does not depend on where they differ. */
 async function same(a: string, b: string): Promise<boolean> {
@@ -33,6 +35,41 @@ const fromBase64 = (text: string): Uint8Array<ArrayBuffer> =>
 
 type ClearedPublisher = NonNullable<NewClearance["publishers"]>[number];
 
+/**
+ * The backups of an Organization, for its owner (`/v1/organizations/*`) and the operator: `backups`
+ * lists them, `backup` takes one, `restore` puts the Organization back as one holds it. A restore
+ * ends every session and undoes what was written since, so the call says the handle twice.
+ */
+export async function backupCall(
+  org: DurableObjectStub<OrgHostObject>,
+  handle: string,
+  action: string,
+  body: Record<string, unknown>,
+  by: string,
+): Promise<{ ok: boolean; [field: string]: unknown }> {
+  if (action === "backups") return { ok: true, backups: await org.backups() };
+  if (action === "backup") {
+    const { key, apps } = await org.backup();
+    return { ok: true, key, apps };
+  }
+  if (body.confirm !== handle) return { ok: false, reason: "not_confirmed" };
+  const key = typeof body.backup === "string" ? body.backup : "";
+  const restored = {
+    ...(await org.restoreBackup(key, { withoutBackup: body.withoutBackup === true })),
+  };
+  console.log(
+    JSON.stringify({
+      source: "platform",
+      event: "organization.restore",
+      handle,
+      by,
+      key,
+      ...restored,
+    }),
+  );
+  return restored;
+}
+
 export async function operatorApi(
   request: Request,
   url: URL,
@@ -41,6 +78,7 @@ export async function operatorApi(
   more: {
     accounts: DurableObjectStub<AccountsObject>;
     domain: string;
+    orgHost?: (org: string) => DurableObjectStub<OrgHostObject>;
     mail?: (org: string, message: PlatformMail) => Promise<void>;
   },
 ): Promise<Response> {
@@ -182,6 +220,17 @@ export async function operatorApi(
             : [],
         ),
       );
+    case "/v1/operator/organizations/backups":
+    case "/v1/operator/organizations/backup":
+    case "/v1/operator/organizations/restore": {
+      const handle = typeof body.handle === "string" ? body.handle : "";
+      if (more.orgHost === undefined || (await control.describe(handle)) === null)
+        return json(404, "NOT_FOUND", "No such Organization.");
+      const [action] = url.pathname.split("/").slice(-1);
+      return reply(
+        await backupCall(more.orgHost(handle), handle, action ?? "", body, "forgeron-operator"),
+      );
+    }
     case "/v1/operator/organizations/recreate": {
       // Deletes an Organization and makes it again with the same name, owner and handle, its
       // first admin invited at the owner's address: for an Organization whose Org Host moved

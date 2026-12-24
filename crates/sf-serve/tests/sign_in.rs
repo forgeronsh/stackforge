@@ -215,6 +215,7 @@ fn members_sign_in_once_for_every_app_and_sign_out_of_all() {
         })
         .collect();
     let config = ServeConfig {
+        server: None,
         apps,
         state_dir: root.join("state"),
         listen: "127.0.0.1:0".parse().unwrap(),
@@ -513,6 +514,7 @@ fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
         })
         .collect();
     let config = ServeConfig {
+        server: None,
         apps,
         state_dir: root.join("state"),
         listen: "127.0.0.1:0".parse().unwrap(),

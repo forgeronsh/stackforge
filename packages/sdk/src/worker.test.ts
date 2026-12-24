@@ -133,7 +133,7 @@ describe("createWorker serves the app over HTTP", () => {
     expect(await fired.json()).toEqual({ ok: true });
   });
 
-  it("acknowledges queue deliveries and answers health", async () => {
+  it("asks again for a queue message it cannot handle, and answers health", async () => {
     const { worker } = serve();
     const queue = await worker.fetch(
       post("/__stackforge/host/queue", {
@@ -144,7 +144,7 @@ describe("createWorker serves the app over HTTP", () => {
       }),
       {},
     );
-    expect(await queue.json()).toEqual({ ack: ["m1"], retry: [] });
+    expect(await queue.json()).toEqual({ ack: [], retry: [{ id: "m1", delay_seconds: 10 }] });
     const health = await worker.fetch(new Request("http://app/__stackforge/health"), {});
     expect(await health.json()).toEqual({ ok: true, app: "moreau.crm" });
   });

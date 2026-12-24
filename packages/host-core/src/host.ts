@@ -20,12 +20,13 @@ import type { ConsumedBridge } from "@stackforge/contracts/manifest";
 import type { Json } from "@stackforge/contracts/realtime";
 import type { z } from "zod";
 
-import { byteLength, fromBase64 } from "./bytes.ts";
+import { byteLength, fromBase64, toBase64 } from "./bytes.ts";
 import { canonicalJson } from "./canonical.ts";
 import { Failure, type AppDatabase } from "./database.ts";
 import { sha256 } from "./digest.ts";
 import { checkFile, fileOp } from "./file-ops.ts";
 import type { FileLimits, FileStore } from "./files.ts";
+import { outgoingHeaders, refusedAddress, type Outside } from "./http.ts";
 import type { HostState } from "./state.ts";
 
 export type Resource = RecordingHeader["resources"][number];
@@ -84,6 +85,8 @@ export interface HostSetup {
   files?: FileLimits;
   /** The manifest's `bridges.consumes`: the operations of other apps it may call. */
   bridges?: Record<string, ConsumedBridge>;
+  /** The hosts `network.fetch` names (`targets`), approved at install: what `http.fetch` reaches. */
+  network?: string[];
 }
 
 /** One call of another app's operation, once the host passed its Trust checks. */
@@ -157,7 +160,7 @@ export interface HostDeps {
   sender(appId: string, fromName: string | undefined): Mailbox;
   /** Whether this host sends mail on (`queued`) or keeps it (`captured`, development). */
   mailStatus: "queued" | "captured";
-  /** Takes a mail the host accepted. */
+  /** Takes a mail the host accepted; throws a `Failure` to refuse it (`rate_limited`). */
   mail(message: OutgoingMail): void;
   /**
    * The server side of the Administration ops (`admin.*`, P2-14), as the person `by`: it checks
@@ -176,6 +179,10 @@ export interface HostDeps {
    * connections it reached. Absent: nobody is connected to this host.
    */
   realtime?(channel: string, key: string | undefined, event: string, data: Json): number;
+  /** Makes an app's call outside (`http.fetch`), once checked. Absent: nothing is reachable. */
+  outside?: Outside;
+  /** The platform's own domain, which no app reaches through `http.fetch`. */
+  ownDomain?: string;
 }
 
 /** A database executor on one database of this host, sync on SQLite in memory. */
@@ -253,6 +260,13 @@ export class Host {
     }
     if (call.op === "host.hello") return ok(this.#hello());
 
+    // The app's own events: nothing to allow, only to keep.
+    if (call.op === "audit.record") {
+      const { event, details } = operations["audit.record"].args.parse(call.args);
+      this.#record({ ...call, resource: event }, "allow", null, actor, undefined, null, details);
+      return ok({});
+    }
+
     // The person's own ops: no permission, not audited, but a person's ticket.
     if ((personOps as readonly string[]).includes(call.op)) {
       const id = actor.kind === "user" ? actor.id : null;
@@ -279,13 +293,19 @@ export class Host {
         );
       }
       if (this.#setup.integrity === "modified") {
-        const what = call.op === "email.send" ? "sending" : "sensitive data";
+        const what =
+          call.op === "email.send"
+            ? "sending"
+            : call.op === "http.fetch"
+              ? "calling outside"
+              : "sensitive data";
         return deny(
           fail("integrity_degraded", `This installation was modified: ${what} is paused.`),
           actor,
         );
       }
       if (call.op.startsWith("admin.")) return this.#admin(call, actor, permission);
+      if (call.op === "http.fetch") return this.#fetch(call, actor, permission);
       this.#record(call, "allow", null, actor, undefined, permission);
       const withTeams = this.#setup.grants.includes("directory.teams.read");
       if (call.op === "people.get") return this.#guard(() => this.#get(call.args, withTeams));
@@ -552,6 +572,44 @@ export class Host {
     return reply;
   }
 
+  /**
+   * A call outside the Organization: an address among the declared hosts, then the call itself.
+   * Audited either way with the host name as the resource, never the path nor the query.
+   */
+  async #fetch(call: Call, actor: Actor, permission: string): Promise<HostReply> {
+    const args = operations["http.fetch"].args.parse(call.args);
+    const url = new URL(args.url);
+    const audited: Call = { ...call, resource: url.hostname };
+    const { outside, ownDomain } = this.#deps;
+    const refused = refusedAddress(url, this.#setup.network ?? [], {
+      development: this.#setup.integrity === "development",
+      ...(ownDomain === undefined ? {} : { ownDomain }),
+    });
+    if (refused !== null) {
+      this.#record(audited, "deny", "permission_denied", actor, undefined, permission);
+      return fail("permission_denied", refused, { permission });
+    }
+    const body = args.body === undefined ? null : fromBase64(args.body);
+    if (body !== null && body.length > limits.http_body_bytes)
+      return fail(
+        "too_large",
+        `A call outside sends at most ${limits.http_body_bytes} bytes of body.`,
+      );
+    this.#record(audited, "allow", null, actor, undefined, permission);
+    if (outside === undefined)
+      return fail("unavailable", "This host does not call outside addresses.");
+    return this.#guard(async () => {
+      url.hash = "";
+      const reply = await outside({
+        url: url.href,
+        method: args.method,
+        headers: outgoingHeaders(args.headers),
+        body,
+      });
+      return { status: reply.status, headers: reply.headers, body: toBase64(reply.body) };
+    });
+  }
+
   #hello() {
     const integrity = this.#setup.integrity;
     return {
@@ -774,7 +832,6 @@ export class Host {
       );
     }
     const id = this.#deps.nextId("eml");
-    if (a.idempotency_key !== undefined) state.rememberMailKey(a.idempotency_key, id);
     this.#deps.mail({
       message_id: id,
       at: this.#deps.now(),
@@ -791,6 +848,8 @@ export class Host {
       request_id: call.ctx?.request_id ?? null,
       actor,
     });
+    // Once taken: a mail the host refused (its daily limit) can be sent again under its key.
+    if (a.idempotency_key !== undefined) state.rememberMailKey(a.idempotency_key, id);
     return { message_id: id, deduplicated: false, status };
   }
 
@@ -809,6 +868,7 @@ export class Host {
     actor: Actor,
     resource: Resource | undefined,
     permission: string | null,
+    details?: string,
   ) {
     const { audit } = this.#deps;
     const body = {
@@ -824,6 +884,7 @@ export class Host {
       request_id: call.ctx?.request_id ?? null,
       data_domain: resource?.data_domain ?? null,
       permission,
+      ...(details === undefined ? {} : { details }),
       prev_hash: audit.lastHash(),
     };
     audit.append({ ...body, hash: sha256(canonicalJson(body)) });

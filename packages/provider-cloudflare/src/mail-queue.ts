@@ -1,0 +1,251 @@
+/**
+ * The mails an app sent, until the provider takes them (`email.send` answers `queued` first).
+ * The App Host keeps them in its own SQLite and its alarm sends them: a mail survives a restart,
+ * a provider that is down is tried again for a day, and what was sent keeps no content here.
+ * A mail may leave twice if the host stops between the provider's answer and its own note.
+ */
+import { hostError } from "@stackforge/contracts/host-api";
+import {
+  Failure,
+  fromBase64,
+  fromUtf8,
+  toBase64,
+  utf8,
+  type Mailbox,
+  type OutgoingMail,
+} from "@stackforge/host-core";
+
+/** Sends an app's mail; the platform says how, a host without one keeps the mails. */
+export interface AppMailer {
+  /** The address the app sends from, which no app can pass for the platform's. */
+  sender(fromName: string | undefined): Mailbox;
+  send(mail: OutgoingMail): Promise<void>;
+}
+
+/** Recipients an app writes to in 24 hours, at most: one app must not use up the platform's. */
+const DAILY_RECIPIENTS = 500;
+
+/** How long after each failed try the next one comes, in minutes: about a day in all. */
+const RETRY_MINUTES = [1, 5, 15, 60, 180, 360, 720];
+/** While a mail is being sent, nobody else takes it; a host that stopped there tries again after. */
+const LEASE_MS = 10 * 60_000;
+const DAY_MS = 86_400_000;
+/** How long the trace of a mail (its state, never its content) is kept. */
+const KEEP_MS = 30 * DAY_MS;
+/** Mails sent in one wake: the alarm rings again at once for the rest. */
+const BATCH = 10;
+/** A row of a Durable Object holds 2 MB. */
+const PART_BYTES = 1_000_000;
+
+const TABLES = [
+  `CREATE TABLE IF NOT EXISTS sf_mail_queue (id TEXT PRIMARY KEY, created INTEGER NOT NULL,
+    due INTEGER, attempts INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL,
+    recipients INTEGER NOT NULL, reason TEXT)`,
+  `CREATE TABLE IF NOT EXISTS sf_mail_part (id TEXT NOT NULL, n INTEGER NOT NULL,
+    data BLOB NOT NULL, PRIMARY KEY (id, n))`,
+];
+
+/** The tables of this queue: a backup leaves them out, or a restore would send its mails again. */
+export const isMailQueueTable = (table: string): boolean =>
+  table === "sf_mail_queue" || table === "sf_mail_part";
+
+/** What the provider's errors that never pass say of themselves (Email Service's codes). */
+const PERMANENT =
+  /^E_(VALIDATION|FIELD|SENDER|RECIPIENT|TOO_MANY_RECIPIENTS|CONTENT|HEADER|ATTACHMENT)/;
+
+/** Whether the same mail can pass later, and the provider's code for the logs. */
+function failureOf(error: unknown): { retry: boolean; reason: string } {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === "string") return { retry: !PERMANENT.test(code), reason: code };
+  // A message the binding refuses to read is a TypeError without code.
+  return error instanceof TypeError
+    ? { retry: false, reason: "TypeError" }
+    : { retry: true, reason: "unknown" };
+}
+
+type Sql = DurableObjectState["storage"]["sql"];
+
+export class MailQueue {
+  readonly #sql: Sql;
+
+  constructor(sql: Sql) {
+    this.#sql = sql;
+    for (const table of TABLES) sql.exec(table);
+  }
+
+  #rows(query: string, ...bindings: unknown[]): unknown[][] {
+    return Array.from(this.#sql.exec(query, ...bindings).raw());
+  }
+
+  /** Keeps a mail to send now. Throws `rate_limited` past the app's daily recipients. */
+  add(mail: OutgoingMail): void {
+    const now = Date.now();
+    const recipients = mail.to.length + mail.cc.length + mail.bcc.length;
+    const day = "FROM sf_mail_queue WHERE created > ?";
+    const used = Number(
+      this.#rows(`SELECT coalesce(sum(recipients), 0) ${day}`, now - DAY_MS)[0]?.[0],
+    );
+    if (used + recipients > DAILY_RECIPIENTS) {
+      const oldest = Number(
+        this.#rows(`SELECT coalesce(min(created), ?) ${day}`, now, now - DAY_MS)[0]?.[0],
+      );
+      throw new Failure(
+        hostError(
+          "rate_limited",
+          `An app writes to at most ${DAILY_RECIPIENTS} recipients in 24 hours.`,
+          { retry_after: Math.max(1, Math.ceil((oldest + DAY_MS - now) / 1000)) },
+        ),
+      );
+    }
+    const bytes = utf8(
+      JSON.stringify({
+        ...mail,
+        attachments: mail.attachments.map((f) => ({ ...f, content: toBase64(f.content) })),
+      }),
+    );
+    for (let n = 0; n * PART_BYTES < bytes.length; n += 1)
+      this.#sql.exec(
+        "INSERT INTO sf_mail_part (id, n, data) VALUES (?, ?, ?)",
+        mail.message_id,
+        n,
+        bytes.slice(n * PART_BYTES, (n + 1) * PART_BYTES),
+      );
+    this.#sql.exec(
+      `INSERT INTO sf_mail_queue (id, created, due, state, recipients) VALUES (?, ?, ?, 'queued', ?)`,
+      mail.message_id,
+      now,
+      now,
+      recipients,
+    );
+  }
+
+  /** When the next mail is due, in milliseconds; null when none waits. */
+  nextDue(): number | null {
+    const due = this.#rows("SELECT min(due) FROM sf_mail_queue WHERE state = 'queued'")[0]?.[0];
+    return typeof due === "number" ? due : null;
+  }
+
+  #read(id: string): OutgoingMail {
+    const parts = this.#rows("SELECT data FROM sf_mail_part WHERE id = ? ORDER BY n", id).map(
+      ([data]) => new Uint8Array(data as ArrayBuffer),
+    );
+    const bytes = new Uint8Array(parts.reduce((sum, p) => sum + p.length, 0));
+    let at = 0;
+    for (const part of parts) {
+      bytes.set(part, at);
+      at += part.length;
+    }
+    const mail = JSON.parse(fromUtf8(bytes)) as Omit<OutgoingMail, "attachments"> & {
+      attachments: (Omit<OutgoingMail["attachments"][number], "content"> & { content: string })[];
+    };
+    return {
+      ...mail,
+      attachments: mail.attachments.map((f) => ({ ...f, content: fromBase64(f.content) })),
+    };
+  }
+
+  #settle(id: string, state: "sent" | "failed", reason: string | null): void {
+    this.#sql.exec("DELETE FROM sf_mail_part WHERE id = ?", id);
+    this.#sql.exec(
+      "UPDATE sf_mail_queue SET state = ?, due = NULL, reason = ? WHERE id = ?",
+      state,
+      reason,
+      id,
+    );
+  }
+
+  /** Sends the mails that are due. `failed` hears of each one given up, never of its content. */
+  async sendDue(
+    mailer: AppMailer,
+    failed: (mail: { id: string; reason: string; attempts: number }) => void,
+  ): Promise<number> {
+    const now = Date.now();
+    this.#sql.exec(
+      "DELETE FROM sf_mail_queue WHERE state <> 'queued' AND created < ?",
+      now - KEEP_MS,
+    );
+    const due = this.#rows(
+      "SELECT id, attempts FROM sf_mail_queue WHERE state = 'queued' AND due <= ? ORDER BY due LIMIT ?",
+      now,
+      BATCH,
+    );
+    for (const row of due) {
+      const id = String(row[0]);
+      const attempts = Number(row[1]) + 1;
+      this.#sql.exec(
+        "UPDATE sf_mail_queue SET due = ?, attempts = ? WHERE id = ?",
+        Date.now() + LEASE_MS,
+        attempts,
+        id,
+      );
+      try {
+        await mailer.send(this.#read(id));
+        this.#settle(id, "sent", null);
+      } catch (error) {
+        const { retry, reason } = failureOf(error);
+        const minutes = RETRY_MINUTES[attempts - 1];
+        if (retry && minutes !== undefined) {
+          this.#sql.exec(
+            "UPDATE sf_mail_queue SET due = ?, reason = ? WHERE id = ?",
+            Date.now() + minutes * 60_000,
+            reason,
+            id,
+          );
+        } else {
+          this.#settle(id, "failed", reason);
+          failed({ id, reason, attempts });
+        }
+      }
+    }
+    return due.length;
+  }
+}
+
+/** One line of a header: what an app writes never starts another. */
+const line = (text: string) => text.replace(/[\r\n\0]+/g, " ");
+
+/**
+ * An app's mail through Cloudflare's Email Service. The address is `<app>-<org>@<domain>` and
+ * the name shown ends with the Organization's: a mail of an app never looks like Forgeron's own.
+ */
+export function emailServiceMailer(
+  email: SendEmail,
+  domain: string,
+  org: string,
+  app: string,
+): AppMailer {
+  const local = `${app}-${org}`;
+  const address = ({ email: to, name }: Mailbox) =>
+    name === undefined ? to : { email: to, name: line(name) };
+  return {
+    sender: (fromName) => ({
+      // The part before the @ holds 64 characters; an Organization's handle alone always fits.
+      email: `${local.length <= 64 ? local : org}@${domain}`,
+      name: `${line(fromName ?? app)} (${org})`,
+    }),
+    send: async (mail) => {
+      await email.send({
+        from: { email: mail.from.email, name: mail.from.name ?? app },
+        to: mail.to.map(address),
+        ...(mail.cc.length === 0 ? {} : { cc: mail.cc.map(address) }),
+        ...(mail.bcc.length === 0 ? {} : { bcc: mail.bcc.map(address) }),
+        ...(mail.reply_to === null ? {} : { replyTo: address(mail.reply_to) }),
+        subject: line(mail.subject),
+        ...(mail.text === null ? {} : { text: mail.text }),
+        ...(mail.html === null ? {} : { html: mail.html }),
+        ...(mail.attachments.length === 0
+          ? {}
+          : {
+              attachments: mail.attachments.map((f) => ({
+                filename: line(f.filename),
+                type: f.content_type,
+                content: new Uint8Array(f.content),
+                ...(f.inline_id === null
+                  ? { disposition: "attachment" as const }
+                  : { disposition: "inline" as const, contentId: f.inline_id }),
+              })),
+            }),
+      });
+    },
+  };
+}
