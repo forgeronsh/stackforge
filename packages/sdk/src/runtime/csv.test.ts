@@ -82,4 +82,10 @@ describe("csv", () => {
       `'=1+1,-5,'-5,"a ""b""","x,y",,true,"a, b"\r\n`,
     );
   });
+
+  it("reads back what it writes, without the apostrophes it added", async () => {
+    const cells = ["+33 1 23 45 67 89", "=1+1", "'quoted'", "- a, b"];
+    const { rows } = await read(utf8(csvLine(["a", "b", "c", "d"]) + csvLine(cells)));
+    expect(rows[1]!.cells).toEqual(cells);
+  });
 });

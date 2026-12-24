@@ -18,6 +18,10 @@ const DELIMITERS = [";", ",", "\t", "|"];
 /** Characters of one row: beyond, a quote was never closed. */
 const LONGEST = 1_000_000;
 
+/** A text that a spreadsheet would run as a formula, and the same with its apostrophe. */
+const FORMULA = /^\s*[=+\-@\t\r]/;
+const GUARDED = /^'\s*[=+\-@\t\r]/;
+
 type Bytes = ReadableStream<Uint8Array>;
 
 async function* texts(
@@ -94,7 +98,9 @@ export async function* csvRows(bytes: Bytes, format: CsvFormat): AsyncIterable<C
   let length = 0;
   let afterReturn = false;
   const end = (): CsvRow | undefined => {
-    const row = { line: started, cells: [...cells, cell] };
+    // The apostrophe that `csvLine` puts before "+33..." is not part of the text.
+    const read = [...cells, cell].map((text) => (GUARDED.test(text) ? text.slice(1) : text));
+    const row = { line: started, cells: read };
     cells = [];
     cell = "";
     state = "start";
@@ -214,7 +220,7 @@ export function csvLine(cells: readonly unknown[], delimiter = ","): string {
       if (typeof value === "number" || typeof value === "bigint" || typeof value === "boolean")
         return String(value);
       const text = value instanceof Date ? value.toISOString() : textOf(value);
-      const safe = /^\s*[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+      const safe = FORMULA.test(text) ? `'${text}` : text;
       return /["\r\n]/.test(safe) || safe.includes(delimiter) || /^\s|\s$/.test(safe)
         ? `"${safe.replaceAll('"', '""')}"`
         : safe;
