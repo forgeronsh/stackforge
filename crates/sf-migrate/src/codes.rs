@@ -21,6 +21,8 @@ pub const DROPS_INDEX_OR_TRIGGER: &str = "SF1036";
 pub const TRIGGER_ON_EXISTING: &str = "SF1037";
 /// The file says it is destructive: the update waits for a confirmation (warning).
 pub const DECLARED_DESTRUCTIVE: &str = "SF1038";
+/// A foreign key checked at the end of the transaction (`DEFERRABLE INITIALLY DEFERRED`).
+pub const DEFERRED_KEY: &str = "SF1041";
 
 /// Every code, in order.
 pub const ALL: &[&str] = &[
@@ -34,6 +36,7 @@ pub const ALL: &[&str] = &[
     DROPS_INDEX_OR_TRIGGER,
     TRIGGER_ON_EXISTING,
     DECLARED_DESTRUCTIVE,
+    DEFERRED_KEY,
 ];
 
 /// The codes a person may accept by marking the file destructive.

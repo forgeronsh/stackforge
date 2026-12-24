@@ -6,19 +6,18 @@ import { FRAMEWORK_COLUMNS, type TableDefinition } from "../data.ts";
 import { StackforgeError } from "../errors.ts";
 import { decode, decodeRow, encode } from "./codec.ts";
 import { select, type Writes } from "./database.ts";
+import { Columns, quote, type Sql, type Tables } from "./columns.ts";
 import {
-  Columns,
   afterSql,
   condition,
   orderSql,
-  quote,
   readCursor,
   sortKeys,
   writeCursor,
   type SortKey,
-  type Sql,
 } from "./filter.ts";
 import { sqlParam } from "./host.ts";
+import { loads, type Loads } from "./load.ts";
 
 /** Rows a `list` without a limit may give: beyond, the code must say how it reads them all. */
 const LIST_CAP = 1000;
@@ -33,10 +32,11 @@ type Row = Record<string, unknown> & { id: string };
 /** A table of the app, as the context gives it. */
 export function tableRepo(
   definition: TableDefinition,
+  tables: Tables,
   writes: Writes,
   stamp: () => { now: string; by: string },
 ): TableRepo<any> {
-  const columns = new Columns(definition);
+  const columns = new Columns(definition, tables);
   const { shape } = columns;
   const { name } = definition;
   const t = quote(name);
@@ -50,6 +50,10 @@ export function tableRepo(
     for (const column of Object.keys(decoded))
       if (column.startsWith("_sort")) delete decoded[column];
     return row.parse(decoded);
+  };
+  const withRelated = (raw: Record<string, unknown>, related: Loads) => {
+    const rows = related.take(raw);
+    return { ...read(raw), ...rows };
   };
   const where = (filter: unknown): Sql => {
     if (filter === undefined) return { sql: "", params: [] };
@@ -120,41 +124,46 @@ export function tableRepo(
     const extra = keys
       .filter((k) => k.as !== undefined)
       .map((k) => `, ${k.sql} AS ${quote(k.as!)}`);
+    const related = loads(columns, options.with);
     const rows = await select(
       writes,
-      `SELECT ${t}.*${extra.join("")} FROM ${t}` +
+      `SELECT ${t}.*${extra.join("")}${related.sql} FROM ${t}` +
         (conditions.length === 0 ? "" : ` WHERE ${conditions.map((c) => c.sql).join(" AND ")}`) +
         `${orderSql(keys)} LIMIT ${limit + 1}`,
-      conditions.flatMap((c) => c.params),
+      [...related.params, ...conditions.flatMap((c) => c.params)],
     );
     const shown = rows.slice(0, limit);
     const last = shown.at(-1);
-    return {
-      rows: shown.map(read),
-      next:
-        rows.length > limit && last !== undefined
-          ? writeCursor(
-              keys,
-              keys.map((k) => sqlParam(last[k.as ?? k.name])),
-            )
-          : null,
-    };
+    const next =
+      rows.length > limit && last !== undefined
+        ? writeCursor(
+            keys,
+            keys.map((k) => sqlParam(last[k.as ?? k.name])),
+          )
+        : null;
+    return { rows: shown.map((raw) => withRelated(raw, related)), next };
   };
 
   return {
-    async get(id) {
-      const found = await this.find(id);
+    async get(id, options) {
+      const found = await this.find(id, options);
       if (found === null) {
         throw new StackforgeError("NOT_FOUND", `No row \`${id}\` in \`${name}\`.`);
       }
       return found;
     },
-    async find(id) {
-      const rows = await select(writes, `SELECT * FROM ${t} WHERE "id" = ? LIMIT 1`, [id]);
-      return rows[0] === undefined ? null : read(rows[0]);
+    async find(id, options) {
+      const related = loads(columns, options?.with);
+      const rows = await select(
+        writes,
+        `SELECT ${t}.*${related.sql} FROM ${t} WHERE ${columns.sql("id")} = ? LIMIT 1`,
+        [...related.params, id],
+      );
+      return rows[0] === undefined ? null : withRelated(rows[0], related);
     },
     async list(options: ListOptions<Row> = {}) {
       const w = where(options.where);
+      const related = loads(columns, options.with);
       const order = orderSql(sortKeys(columns, options.orderBy));
       const limit =
         options.limit === undefined
@@ -162,8 +171,8 @@ export function tableRepo(
           : count("limit", options.limit, 0, Number.MAX_SAFE_INTEGER);
       const rows = await select(
         writes,
-        `SELECT * FROM ${t}${w.sql}${order} LIMIT ${limit}`,
-        w.params,
+        `SELECT ${t}.*${related.sql} FROM ${t}${w.sql}${order} LIMIT ${limit}`,
+        [...related.params, ...w.params],
       );
       if (options.limit === undefined && rows.length > LIST_CAP) {
         throw new StackforgeError(
@@ -171,7 +180,7 @@ export function tableRepo(
           `\`${name}.list\` found more than ${LIST_CAP} rows: read them by \`page\`, go through them all with \`each\`, or give a \`limit\`.`,
         );
       }
-      return rows.map(read);
+      return rows.map((raw) => withRelated(raw, related));
     },
     page,
     async *each(options = {}) {

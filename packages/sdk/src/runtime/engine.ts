@@ -157,6 +157,9 @@ const pause = (run: number) =>
     setTimeout(done, Math.random() * Math.min(5 * 2 ** (run - 1), MAX_WAIT_MS));
   });
 
+/** The longest a run waits for its turn: one before it may be waiting for this very run. */
+const MAX_TURN_MS = 2000;
+
 const randomId = (prefix: string) => {
   const bytes = crypto.getRandomValues(new Uint8Array(10));
   return `${prefix}_${Array.from(bytes, (b) => (b % 36).toString(36)).join("")}`;
@@ -165,6 +168,8 @@ const randomId = (prefix: string) => {
 export class Engine {
   readonly registry: Registry;
   readonly #options: EngineOptions;
+  /** Ends when the last run that waits for its turn is done (`#turn`). */
+  #lastTurn: Promise<void> = Promise.resolve();
   readonly #grants: Set<string>;
   /** Steps of jobs, only for a host that does not answer step.get / step.put (P1-17). */
   readonly #steps = new Map<string, unknown>();
@@ -369,32 +374,58 @@ export class Engine {
    * nothing was saved and it runs again from the start, on the new rows and in a new scope. Code
    * that already did something outside the database that a second run would do twice (a POST, a
    * bridge call) is not run again: the caller gets the CONFLICT and decides.
+   *
+   * Callers in conflict take turns from their second run on: fifty at once on the same row all
+   * pass, where fifty runs side by side undo each other until they give up.
    */
   async #transact<T>(
     name: string,
     open: () => Scope,
     code: (scope: Scope) => Promise<T>,
   ): Promise<{ result: T; scope: Scope }> {
-    for (let run = 1; ; run += 1) {
-      const scope = open();
-      try {
-        const result = await code(scope);
-        await this.#commit(scope);
-        return { result, scope };
-      } catch (error) {
-        const effects = [...scope.session.effects];
-        if (!(error instanceof WriteConflict) || effects.length > 0 || run === MAX_RUNS) {
-          if (error instanceof WriteConflict)
-            this.#log(scope, "warn", `\`${name}\` gave up on a write conflict.`, {
-              runs: run,
-              ...(effects.length === 0 ? {} : { alreadyDone: effects }),
-            });
-          throw error;
+    let leave = () => {};
+    try {
+      for (let run = 1; ; run += 1) {
+        const scope = open();
+        try {
+          const result = await code(scope);
+          await this.#commit(scope);
+          return { result, scope };
+        } catch (error) {
+          const effects = [...scope.session.effects];
+          if (!(error instanceof WriteConflict) || effects.length > 0 || run === MAX_RUNS) {
+            if (error instanceof WriteConflict)
+              this.#log(scope, "warn", `\`${name}\` gave up on a write conflict.`, {
+                runs: run,
+                ...(effects.length === 0 ? {} : { alreadyDone: effects }),
+              });
+            throw error;
+          }
+          this.#log(scope, "debug", `\`${name}\` runs again: what it read changed.`, { run });
+          // Another copy of the app may be the other caller: then only time spreads them.
+          if (run === 1) leave = await this.#turn();
+          else await pause(run);
         }
-        this.#log(scope, "debug", `\`${name}\` runs again: what it read changed.`, { run });
-        await pause(run);
       }
+    } finally {
+      leave();
     }
+  }
+
+  /** Waits for the runs that asked before; gives what ends this turn. */
+  async #turn(): Promise<() => void> {
+    const before = this.#lastTurn;
+    let leave!: () => void;
+    this.#lastTurn = new Promise((done) => {
+      leave = done;
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<void>((done) => {
+      timer = setTimeout(done, MAX_TURN_MS);
+    });
+    await Promise.race([before, late]);
+    clearTimeout(timer);
+    return leave;
   }
 
   async #commit(scope: Scope): Promise<void> {
@@ -867,7 +898,10 @@ export class Engine {
       const own = name === "telemetry" && (table !== undefined || service !== undefined);
       if (Object.hasOwn(builtins, name) && !own) value = builtins[name]!();
       else if (table !== undefined) {
-        value = tableRepo(table, scope.writes, () => ({ now: at(), by: person.id }));
+        value = tableRepo(table, registry.tables, scope.writes, () => ({
+          now: at(),
+          by: person.id,
+        }));
       } else if (service !== undefined) value = service.create(ctx);
       else {
         throw new StackforgeError(
