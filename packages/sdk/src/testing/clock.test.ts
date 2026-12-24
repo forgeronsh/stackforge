@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { action, app, event, handler, job, schedule, table } from "../index.ts";
+import { action, app, event, handler, job, schedule, table, workflow } from "../index.ts";
 import { testApp } from "../testing.ts";
 
 const desk = app({
@@ -165,5 +165,47 @@ describe("app.crash", () => {
     await t.run(save, { text: "a" });
     expect(await t.rows(lines)).toHaveLength(1);
     expect(t.logs).toEqual([]);
+  });
+});
+
+describe("a workflow in a test", () => {
+  const follow = workflow(
+    { name: "follow", input: z.object({ to: z.string() }), waitsFor: ["notes.saved"] },
+    async ({ to }, { step }) => {
+      const mail = (subject: string) =>
+        step.run(subject, ({ email }) => email.send({ to, subject, text: "." }));
+      await mail("welcome");
+      await step.sleep("pause", "3d");
+      const answer = await step.waitFor("answer", { event: saved, within: "7d" });
+      await mail(answer === null ? "silence" : answer.text);
+    },
+  );
+  const begin = action(
+    { name: "notes.begin", description: "Follow.", access: "write", input: z.object({}) },
+    async (_, { workflows }) => {
+      await workflows.start(follow, { to: "ada@acme.test" });
+      return {};
+    },
+  );
+  const open = async () => {
+    const t = testApp({ app: desk, definitions: [lines, saved, copy, save, follow, begin] });
+    const subjects = () => t.outbox.email.map((m) => (m.content as { subject: string }).subject);
+    return { t, subjects };
+  };
+
+  it("sleeps and waits with the clock, and survives a stop", async () => {
+    const { t, subjects } = await open();
+    t.crash(follow, { afterStep: "welcome" });
+    await t.run(begin, {});
+    expect(subjects()).toEqual(["welcome"]);
+    await t.clock.advance("4 days");
+    await t.run(save, { text: "thanks" });
+    expect(subjects()).toEqual(["welcome", "thanks"]);
+
+    await t.run(begin, {});
+    await t.clock.advance("9 days");
+    expect(subjects()).toHaveLength(3);
+    await t.clock.advance("1 day");
+    expect(subjects().at(-1)).toBe("silence");
   });
 });

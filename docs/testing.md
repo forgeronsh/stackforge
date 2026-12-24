@@ -34,7 +34,7 @@ expect(t.outbox.email).toHaveLength(1);
 ```
 
 - `await t.clock.advance(span)` lets the time pass. The timers, the crons and the new tries that come
-  due run one after the other, each at its own time. A span is `"30s"`, `"90 minutes"`, `"3 days"`
+  due run one after the other, each at its own time. A workflow that sleeps or waits goes on. A span is `"30s"`, `"90 minutes"`, `"3 days"`
   or milliseconds.
 - `t.clock.set(date)` and `t.clock.jump(span)` go there at once. The crons in between do not fire.
 - After each `t.run`, the handlers of the events it emitted have run. One that fails is in `t.logs`,
@@ -44,7 +44,7 @@ expect(t.outbox.email).toHaveLength(1);
 ## A server that stops
 
 `t.crash(job, { afterStep: "charge" })` stops the app in the middle of the next run of a job, a
-schedule or a handler, right after that step. The host then runs it again from its saved steps, as it
+schedule, a handler or a workflow, right after that step. The host then runs it again from its saved steps, as it
 does when a server goes down. Without `afterStep`, it stops as it starts.
 
 ```ts

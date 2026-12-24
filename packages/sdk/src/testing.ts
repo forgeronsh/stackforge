@@ -199,7 +199,7 @@ export interface TestApp {
   /** Ends every failure `fail` started. */
   recover(): void;
   /**
-   * The app stops in the middle of the next run of a job, a schedule or a handler, as when its
+   * The app stops in the middle of the next run of a job, a schedule, a handler or a workflow, as when its
    * server does: after the step `afterStep`, or as soon as it starts. The host then runs it
    * again, from its saved steps.
    */
