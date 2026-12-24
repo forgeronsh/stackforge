@@ -56,3 +56,16 @@ t.recover(); // ends them all
 | `answerLost` | The host does the work, and the app does not get the answer            |
 
 The rows a test reads and writes itself (`t.rows`, `t.seed`) never fail.
+
+## The same failures in `stackforge dev`
+
+While `stackforge dev` runs, another terminal makes its calls fail. Nothing in the app changes, and
+a server of an Organization has no such command.
+
+```sh
+stackforge simulate fail email.send --times 2 --error rate_limited --retry-after 30
+stackforge simulate fail http.fetch --on api.pay.example --error timeout
+stackforge simulate fail "kv.*"
+stackforge simulate fail            # what fails now
+stackforge simulate fail --clear    # every call goes through again
+```

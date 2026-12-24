@@ -49,6 +49,9 @@ pub enum Command {
     /// The jobs of the app `stackforge dev` runs: when each fires next, or run one now
     #[command(args_conflicts_with_subcommands = true)]
     Jobs(JobsArgs),
+    /// Make things happen to the app `stackforge dev` runs: a call that fails
+    #[command(subcommand)]
+    Simulate(SimulateCommand),
     /// Build a .sfb bundle, not sealed
     Build(BuildArgs),
     /// Run an Organization on this computer: several apps, members who sign in
@@ -939,6 +942,58 @@ pub struct JobsRunArgs {
     /// The project folder, if not the current one
     #[arg(long, short = 'C')]
     pub dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SimulateCommand {
+    /// Make a call of the app fail as in production; without a call, list the failures in force
+    Fail(SimulateFailArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SimulateFailArgs {
+    /// The call, or a family of them: email.send, http.fetch, "kv.*"
+    pub call: Option<String>,
+
+    /// What the host answers
+    #[arg(long, default_value = "unavailable", value_parser = error_kinds(), requires = "call")]
+    pub error: String,
+
+    /// How many calls fail (without it: every one, until --clear)
+    #[arg(long, requires = "call", value_parser = clap::value_parser!(u64).range(1..))]
+    pub times: Option<u64>,
+
+    /// How many calls go through first
+    #[arg(long, requires = "call", default_value_t = 0)]
+    pub after: u64,
+
+    /// Only this queue, secret, channel, job, or host name of http.fetch
+    #[arg(long, value_name = "NAME", requires = "call")]
+    pub on: Option<String>,
+
+    /// The seconds the host says to wait
+    #[arg(long, value_name = "SECONDS", requires = "call")]
+    pub retry_after: Option<u64>,
+
+    /// The host does the work, and the app does not get its answer
+    #[arg(long, requires = "call")]
+    pub answer_lost: bool,
+
+    /// End every failure
+    #[arg(long, conflicts_with = "call")]
+    pub clear: bool,
+
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
+}
+
+fn error_kinds() -> clap::builder::PossibleValuesParser {
+    sf_core::host::ErrorKind::ALL
+        .iter()
+        .map(|kind| kind.as_str())
+        .collect::<Vec<_>>()
+        .into()
 }
 
 #[derive(Debug, Args)]

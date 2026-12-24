@@ -26,6 +26,7 @@ mod sandbox;
 mod seal;
 mod secrets;
 mod serve;
+mod simulate;
 mod submit;
 mod template;
 mod verify;
@@ -54,6 +55,7 @@ fn main() -> ExitCode {
         Command::Create(args) => create::run(&term, &args, cli.yes),
         Command::Dev(args) => dev::run(&term, &args, cli.verbose),
         Command::Jobs(args) => jobs::run(&term, &args),
+        Command::Simulate(command) => simulate::run(&term, &command),
         Command::Build(args) => build::run(&term, &args),
         Command::Serve(args) => serve::run(&term, &args),
         Command::Host(args) => host::run(&term, &args),

@@ -1,5 +1,5 @@
-//! What the developer asks a running `stackforge dev` for, from another terminal: its jobs, and to
-//! run one now instead of waiting for its time. It listens on a Unix socket of the state folder,
+//! What the developer asks a running `stackforge dev` for, from another terminal: its jobs, to
+//! run one now instead of waiting for its time, and to make calls of the app fail. It listens on a Unix socket of the state folder,
 //! so that only this user reaches it and no page of the browser does; [`ask`] is the client.
 
 use std::io;
@@ -11,8 +11,9 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
+use sf_core::host::ErrorKind;
 use sf_front::Upstream;
-use sf_host::{Clock, SignedTickets, Telemetry};
+use sf_host::{Clock, Fault, Faults, SignedTickets, Telemetry};
 use sf_jobs::{CronJob, Jobs};
 use tokio::net::UnixListener;
 use tokio::task::JoinHandle;
@@ -41,6 +42,8 @@ pub(crate) struct Control {
     upstream: Arc<dyn Upstream>,
     tickets: Arc<SignedTickets>,
     sink: Sink,
+    /// Kept from one version of the app to the next.
+    faults: Arc<Faults>,
 }
 
 impl Control {
@@ -54,7 +57,12 @@ impl Control {
             upstream,
             tickets,
             sink,
+            faults: Arc::default(),
         }
+    }
+
+    pub(crate) fn faults(&self) -> Arc<Faults> {
+        Arc::clone(&self.faults)
     }
 
     fn put(&self, value: Option<Current>) {
@@ -110,6 +118,9 @@ pub(crate) fn serve(path: &Path, control: Arc<Control>) -> io::Result<JoinHandle
     let router = Router::new()
         .route("/jobs", get(list).post(list))
         .route("/jobs/run", post(run))
+        .route("/faults", post(faults))
+        .route("/faults/add", post(add_fault))
+        .route("/faults/clear", post(clear_faults))
         .with_state(control);
     Ok(tokio::spawn(async move {
         let _ended = axum::serve(listener, router).await;
@@ -188,6 +199,61 @@ async fn run(
     })))
 }
 
+fn fault_json((fault, hits): &(Fault, u64)) -> Value {
+    json!({
+        "call": fault.op,
+        "error": fault.error.as_str(),
+        "times": fault.times,
+        "after": fault.after,
+        "on": fault.on,
+        "retry_after": fault.retry_after,
+        "answer_lost": fault.answer_lost,
+        "hits": hits,
+    })
+}
+
+async fn faults(State(control): State<Arc<Control>>) -> Json<Value> {
+    let list: Vec<Value> = control.faults.list().iter().map(fault_json).collect();
+    Json(json!({ "faults": list }))
+}
+
+/// Makes a call of the app fail, as `stackforge simulate fail` describes it.
+async fn add_fault(
+    State(control): State<Arc<Control>>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, Refusal> {
+    let text = |key: &str| body.get(key).and_then(Value::as_str);
+    let number = |key: &str| body.get(key).and_then(Value::as_u64);
+    let error = text("error").unwrap_or("unavailable");
+    let fault = Fault {
+        op: text("call").unwrap_or_default().to_owned(),
+        error: ErrorKind::parse(error).ok_or_else(|| {
+            refuse(
+                StatusCode::BAD_REQUEST,
+                format!("the host has no error `{error}`"),
+            )
+        })?,
+        times: number("times"),
+        after: number("after").unwrap_or_default(),
+        on: text("on").map(str::to_owned),
+        retry_after: number("retry_after"),
+        answer_lost: body
+            .get("answer_lost")
+            .and_then(Value::as_bool)
+            .unwrap_or_default(),
+    };
+    let added = fault_json(&(fault.clone(), 0));
+    control
+        .faults
+        .add(fault)
+        .map_err(|e| refuse(StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(added))
+}
+
+async fn clear_faults(State(control): State<Arc<Control>>) -> Json<Value> {
+    Json(json!({ "cleared": control.faults.clear() }))
+}
+
 /// Why the running `stackforge dev` did not answer.
 #[derive(Debug, thiserror::Error)]
 pub enum AskError {
@@ -199,7 +265,8 @@ pub enum AskError {
     Failed(String),
 }
 
-/// Asks the Local Runtime that runs on `state_dir`: `/jobs`, or `/jobs/run` with a `name`.
+/// Asks the Local Runtime that runs on `state_dir`: `/jobs`, `/jobs/run` with a `name`, or the
+/// failures (`/faults`, `/faults/add`, `/faults/clear`).
 ///
 /// # Errors
 /// When none runs, or it refuses.

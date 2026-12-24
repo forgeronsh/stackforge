@@ -619,6 +619,7 @@ impl Runtime {
             &self.sink,
             app::Extras {
                 mailer: None,
+                faults: Some(self.controlled.faults()),
                 admin: None,
                 inbox: None,
                 realtime: Some(Arc::clone(&self.realtime)),

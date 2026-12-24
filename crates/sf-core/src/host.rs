@@ -32,6 +32,34 @@ pub enum ErrorKind {
 }
 
 impl ErrorKind {
+    /// Every kind, in the order of the contract.
+    pub const ALL: &[Self] = &[
+        Self::MalformedCall,
+        Self::UnknownOp,
+        Self::Unauthenticated,
+        Self::ResourceNotDeclared,
+        Self::PermissionDenied,
+        Self::DataAgreementMissing,
+        Self::TicketInvalid,
+        Self::TooLarge,
+        Self::ForbiddenStatement,
+        Self::ConstraintFailed,
+        Self::SqlError,
+        Self::PreconditionFailed,
+        Self::RateLimited,
+        Self::Timeout,
+        Self::Unavailable,
+        Self::IntegrityDegraded,
+        Self::PersonUnknown,
+        Self::Internal,
+    ];
+
+    /// The kind the contract gives that name.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|kind| kind.as_str() == name)
+    }
+
     /// The name the contract gives the kind.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
