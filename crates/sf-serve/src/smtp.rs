@@ -241,8 +241,14 @@ impl MailQueue {
         let mut sent = mail.clone();
         // Who is in blind copy is told to the provider only.
         sent.bcc.clear();
-        // An app counts its mails from one: with its name, the id is the server's own.
-        let id = format!("{app}.{}", mail.message_id);
+        // An app counts its mails from one, and from one again when it is installed anew: its
+        // name and the time make the id the server's own.
+        let moment: String = mail
+            .at
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
+        let id = format!("{app}.{}.{moment}", mail.message_id);
         sent.message_id.clone_from(&id);
         let at = now();
         self.db().execute(
@@ -319,6 +325,13 @@ impl MailQueue {
                 events.push(MailEvent::Failed { id, app, error });
                 continue;
             }
+            // Told before it leaves: a disk that can no longer be written stops the mail, where
+            // it would else leave again at every turn.
+            let wait = RETRIES.get(attempts as usize).copied();
+            self.db().execute(
+                "UPDATE mail SET attempts = attempts + 1, next_at = ?2 WHERE id = ?1",
+                params![id, now.saturating_add(wait.unwrap_or(86_400))],
+            )?;
             // The lock is not held while the provider answers: apps keep queueing.
             match self.send(&recipients, &eml) {
                 Ok(()) => {
@@ -326,14 +339,13 @@ impl MailQueue {
                     events.push(MailEvent::Sent { id, app });
                 }
                 Err((error, for_good)) => {
-                    let wait = RETRIES.get(attempts as usize).copied();
                     match wait.filter(|_| !for_good) {
                         Some(wait) => {
                             // A mail that expires is tried until then, not once more after it.
                             let next = now.saturating_add(wait);
                             let next = expires.map_or(next, |e| next.min(e));
                             self.db().execute(
-                                "UPDATE mail SET attempts = attempts + 1, next_at = ?2, error = ?3 WHERE id = ?1",
+                                "UPDATE mail SET next_at = ?2, error = ?3 WHERE id = ?1",
                                 params![id, next, error],
                             )?;
                             events.push(MailEvent::Delayed {
@@ -387,7 +399,7 @@ impl MailQueue {
     ) -> Result<(), rusqlite::Error> {
         self.db()
             .execute(
-                "UPDATE mail SET state = ?2, error = ?3, eml = NULL, attempts = attempts + 1, done_at = ?4 WHERE id = ?1",
+                "UPDATE mail SET state = ?2, error = ?3, eml = NULL, done_at = ?4 WHERE id = ?1",
                 params![id, state, error, now],
             )
             .map(|_| ())
@@ -583,9 +595,28 @@ mod tests {
         let (to, message) = received.recv().unwrap();
         assert_eq!(to, ["<lea@acme.test>", "<hidden@acme.test>"]);
         assert!(!message.contains("hidden@acme.test"), "{message}");
-        assert!(message.contains("Message-ID: <notes.eml_0001@acme.test>"));
+        assert!(message.contains("Message-ID: <notes.eml_0001.20261224T090000Z@acme.test>"));
         assert_eq!(contents(&queue), 0);
         assert!(queue.send_due(now()).unwrap().is_empty());
+        // The app removed and installed again counts from one: its first mail is another one.
+        let mut anew = mail();
+        anew.at = "2026-12-25T09:00:00Z".into();
+        queue.push("notes", &anew, None).unwrap();
+        assert_eq!(queue.stats().unwrap().waiting, 1);
+        let _cleaned = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_mail_that_cannot_be_noted_does_not_leave() {
+        let (port, received) = provider(vec!["250 ok"]);
+        let (dir, queue) = queue("full", port);
+        queue.push("notes", &mail(), None).unwrap();
+        // As a full disk does: every write fails.
+        queue.db().execute_batch("PRAGMA query_only = ON").unwrap();
+        assert!(queue.send_due(now()).is_err());
+        assert!(received.try_recv().is_err());
+        queue.db().execute_batch("PRAGMA query_only = OFF").unwrap();
+        assert_eq!(queue.send_due(now()).unwrap().len(), 1);
         let _cleaned = std::fs::remove_dir_all(dir);
     }
 

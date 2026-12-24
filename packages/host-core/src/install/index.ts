@@ -16,6 +16,7 @@ export {
   DESTRUCTIVE_MARK,
   addedAccess,
   declaredDestructive,
+  networkTargets,
   parseRelease,
   type DeclaredResource,
   type Migration,

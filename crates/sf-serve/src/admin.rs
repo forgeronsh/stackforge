@@ -980,6 +980,7 @@ mod tests {
             grants: vec!["directory.members.read".into()],
             people: sf_host::People::Local,
             integrity: sf_host::Integrity::Development,
+            network: Vec::new(),
             clock: sf_host::Clock::System,
         };
         let (host, _) =

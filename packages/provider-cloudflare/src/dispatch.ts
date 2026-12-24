@@ -3,6 +3,7 @@
  * signs a ticket for the person (C9, `sft1`, a few minutes), the app gets host-api/1 as a
  * capability bound to that ticket, and the request goes in with the platform's headers only.
  */
+import { actorHeader } from "./actor.ts";
 import type { AppCode, AppHostObject, BridgeTarget, CapabilityProps } from "./hosts.ts";
 import { euStub } from "./jurisdiction.ts";
 import type { ResolvedPerson } from "./org.ts";
@@ -61,21 +62,36 @@ export async function dispatch(d: Dispatch): Promise<Response> {
   const headers = new Headers(d.request.headers);
   for (const name of PLATFORM_HEADERS) headers.delete(name);
   headers.set("x-stackforge-request-id", requestId);
-  headers.set("x-stackforge-actor", JSON.stringify({ kind: "user", id: p.id, levels: p.levels }));
+  headers.set("x-stackforge-actor", actorHeader(p));
   const host = d.capability({ host: d.hostName, ticket });
   const started = Date.now();
-  const response = await code.entrypoint({ host }).fetch(new Request(d.request, { headers }));
+  let response: Response;
+  let failure: string | undefined;
+  try {
+    response = await code.entrypoint({ host }).fetch(new Request(d.request, { headers }));
+  } catch (error) {
+    // The app's code did not load, ran out of memory or time, or threw past its own handler.
+    failure = error instanceof Error ? error.message : String(error);
+    response = Response.json(
+      {
+        ok: false,
+        error: { code: "APP_FAILED", message: "This app stopped on this request.", requestId },
+      },
+      { status: 502, headers: { "x-stackforge-request-id": requestId } },
+    );
+  }
   // Method, path and status only: a query string, a cookie or a body can hold personal data.
-  console.log(
+  console[failure === undefined ? "log" : "error"](
     JSON.stringify({
       source: "platform",
-      event: "app.request",
+      event: failure === undefined ? "app.request" : "app.failed",
       host: d.hostName,
       requestId,
       method: d.request.method,
       path: new URL(d.request.url).pathname,
       status: response.status,
       ms: Date.now() - started,
+      ...(failure === undefined ? {} : { error: failure }),
     }),
   );
   return response;

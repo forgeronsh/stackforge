@@ -39,6 +39,7 @@ use sf_members::{
 };
 
 use crate::codemode::{Bridge, CodeMode};
+use crate::outside::{Network, private};
 use crate::sign_in::{
     Org, SESSION_PATH, SIGN_IN_LABEL, encode, escape, now, page, parse_form, redirect, safe_return,
     session_cookie,
@@ -1386,106 +1387,35 @@ fn query_encode(text: &str) -> String {
 
 // Client metadata documents.
 
-/// Whether an address of the network is one the server must not be sent to by a document's
-/// URL: this machine, a private network, a link-local one.
-fn private(ip: std::net::IpAddr) -> bool {
-    match ip {
-        std::net::IpAddr::V4(v4) => {
-            v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_broadcast()
-                || v4.octets().first() == Some(&100)
-                    && (v4.octets().get(1).copied().unwrap_or(0) & 0xC0) == 64
-        }
-        std::net::IpAddr::V6(v6) => {
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || (v6.segments().first().copied().unwrap_or(0) & 0xfe00) == 0xfc00
-                || (v6.segments().first().copied().unwrap_or(0) & 0xffc0) == 0xfe80
-                || v6
-                    .to_ipv4_mapped()
-                    .is_some_and(|v4| private(std::net::IpAddr::V4(v4)))
-        }
-    }
-}
-
 /// Reads a client metadata document over HTTPS: a public address only, no redirect, at most
 /// 64 KiB, in 5 seconds.
 fn read_document(url: &str) -> Result<Value, String> {
-    use std::net::ToSocketAddrs as _;
+    use sf_host::Outside as _;
     let parsed = sf_members::address(url).ok_or("not an address")?;
     if parsed.scheme != "https" || parsed.rest.is_empty() || parsed.rest == "/" {
         return Err("not an https address with a path".to_owned());
     }
-    let port: u16 = parsed.port.and_then(|p| p.parse().ok()).unwrap_or(443);
     let host = parsed.host.trim_start_matches('[').trim_end_matches(']');
-    let addresses: Vec<_> = (host, port)
-        .to_socket_addrs()
-        .map_err(|e| format!("cannot resolve {host}: {e}"))?
-        .collect();
-    if addresses.is_empty() || addresses.iter().any(|a| private(a.ip())) {
+    if host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(private) {
         return Err(format!("{host} is not a public address"));
     }
-    let roots: Vec<_> = rustls_native_certs::load_native_certs()
-        .certs
-        .iter()
-        .map(|der| ureq::tls::Certificate::from_der(der.as_ref()).to_owned())
-        .collect();
-    let tls = ureq::tls::TlsConfig::builder()
-        .provider(ureq::tls::TlsProvider::Rustls)
-        .unversioned_rustls_crypto_provider(crate::door::crypto())
-        .root_certs(ureq::tls::RootCerts::Specific(Arc::new(roots)))
-        .build();
-    let agent = ureq::Agent::config_builder()
-        .tls_config(tls)
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(5)))
-        .user_agent(concat!("stackforge/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .new_agent();
-    let mut response = agent
-        .get(url)
-        .header("accept", "application/json")
-        .call()
-        .map_err(|e| e.to_string())?;
-    if response.status() != 200 {
-        return Err(format!("status {}", response.status()));
+    let reply = Network::within(Duration::from_secs(5), 64 * 1024)
+        .call(&sf_host::OutsideRequest {
+            url: url.to_owned(),
+            method: "GET".to_owned(),
+            headers: vec![("accept".to_owned(), "application/json".to_owned())],
+            body: None,
+        })
+        .map_err(|e| e.message)?;
+    if reply.status != 200 {
+        return Err(format!("status {}", reply.status));
     }
-    let text = response
-        .body_mut()
-        .with_config()
-        .limit(64 * 1024)
-        .read_to_string()
-        .map_err(|e| e.to_string())?;
-    serde_json::from_str(&text).map_err(|e| e.to_string())
+    serde_json::from_slice(&reply.body).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn private_addresses_are_refused() {
-        for ip in [
-            "127.0.0.1",
-            "10.1.2.3",
-            "192.168.0.1",
-            "169.254.169.254",
-            "100.64.0.1",
-            "::1",
-            "fd00::1",
-            "fe80::1",
-            "::ffff:10.0.0.1",
-        ] {
-            assert!(private(ip.parse().unwrap()), "{ip}");
-        }
-        for ip in ["1.1.1.1", "160.79.104.10", "2606:4700::1111"] {
-            assert!(!private(ip.parse().unwrap()), "{ip}");
-        }
-    }
 
     #[test]
     fn documents_are_read_from_public_https_addresses_only() {

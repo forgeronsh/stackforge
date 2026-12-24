@@ -1,0 +1,681 @@
+{
+  "suite": "host-api/1",
+  "group": "bridges",
+  "title": "Calls between apps: a consumed operation, a person, a contract that still matches",
+  "header": {
+    "now": "2026-12-24T09:00:00Z",
+    "app": {
+      "id": "moreau.crm",
+      "version": "1.4.0"
+    },
+    "resources": [],
+    "grants": ["bridges.consume"],
+    "bridges": {
+      "file-issue": {
+        "app": "forgeron.tasks",
+        "operation": "file-issue",
+        "major": 1,
+        "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "refused": {
+        "app": "forgeron.tasks",
+        "operation": "refused",
+        "major": 1,
+        "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "nothing": {
+        "app": "forgeron.tasks",
+        "operation": "nothing",
+        "major": 1,
+        "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "gone": {
+        "app": "forgeron.tasks",
+        "operation": "gone",
+        "major": 1,
+        "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "older": {
+        "app": "forgeron.tasks",
+        "operation": "file-issue",
+        "major": 2,
+        "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "changed": {
+        "app": "forgeron.tasks",
+        "operation": "file-issue",
+        "major": 1,
+        "hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "absent": {
+        "app": "moreau.stock",
+        "operation": "get",
+        "major": 1,
+        "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "providers": {
+      "forgeron.tasks": {
+        "file-issue": {
+          "version": "1.2.0",
+          "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "action": "issues.file"
+        },
+        "nothing": {
+          "version": "1.0.0",
+          "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "action": "issues.nothing",
+          "output": null
+        },
+        "refused": {
+          "version": "1.0.0",
+          "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "action": "issues.close",
+          "error": {
+            "code": "FORBIDDEN",
+            "message": "You cannot close it."
+          }
+        }
+      }
+    },
+    "people": {
+      "usr_marie": {
+        "email": "marie@moreau.fr",
+        "name": "Marie Moreau"
+      },
+      "usr_gone": {
+        "email": "gone@moreau.fr",
+        "disabled": true
+      }
+    },
+    "tickets": {
+      "tkt_marie": {
+        "kind": "user",
+        "id": "usr_marie"
+      },
+      "tkt_gone": {
+        "kind": "user",
+        "id": "usr_gone"
+      },
+      "tkt_sync": {
+        "kind": "job",
+        "id": "sync"
+      }
+    },
+    "integrity": "official"
+  },
+  "guarantees": [
+    {
+      "id": "HA-BRIDGE-01",
+      "title": "A consumed operation runs in the other app, as the person of the ticket",
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "file-issue",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "output": {
+                "input": {
+                  "title": "x"
+                },
+                "person": "usr_marie"
+              }
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-02",
+      "title": "An operation the manifest does not consume is refused",
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "other",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "resource_not_declared",
+              "code": "SF4004",
+              "permission": "bridge:other"
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "deny",
+              "reason": "resource_not_declared",
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-03",
+      "title": "Without bridges.consume no other app is reached",
+      "header": {
+        "grants": []
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "file-issue",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "bridges.consume"
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-04",
+      "title": "A person is needed: neither a job, nor nobody, nor a disabled person",
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "file-issue",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_sync"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "person_unknown",
+              "code": "SF4018"
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "deny",
+              "reason": "person_unknown",
+              "data_domain": null,
+              "actor_id": "sync"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "file-issue",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "person_unknown",
+              "code": "SF4018"
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "deny",
+              "reason": "person_unknown",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "file-issue",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_gone"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "person_unknown",
+              "code": "SF4018"
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "deny",
+              "reason": "person_unknown",
+              "data_domain": null,
+              "actor_id": "usr_gone"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-05",
+      "title": "A refusal of the other app comes back as its own, in a call that passed",
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "refused",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "error": {
+                "code": "FORBIDDEN",
+                "message": "You cannot close it."
+              }
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-06",
+      "title": "An operation without a result gives null",
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "nothing",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "output": null
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-07",
+      "title": "An app that is not installed is unavailable",
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "absent",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "unavailable",
+              "code": "SF4015",
+              "retryable": true
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "deny",
+              "reason": "unavailable",
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-08",
+      "title": "An operation gone, of another major version or with another contract does not run",
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "gone",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed",
+              "code": "SF4012",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "deny",
+              "reason": "precondition_failed",
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "older",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed",
+              "code": "SF4012",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "deny",
+              "reason": "precondition_failed",
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "changed",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed",
+              "code": "SF4012",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "deny",
+              "reason": "precondition_failed",
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-09",
+      "title": "The audit holds neither the input nor the answer",
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "file-issue",
+            "args": {
+              "input": {
+                "title": "Confidential"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "output": "<any>"
+            }
+          },
+          "audit_excludes": "Confidential",
+          "audit_chain": true
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-10",
+      "title": "A call without input is malformed",
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "file-issue",
+            "args": {},
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": null,
+            "args": {
+              "input": {}
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-11",
+      "title": "A modified installation reaches no other app",
+      "header": {
+        "integrity": "modified"
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "file-issue",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "integrity_degraded",
+              "code": "SF4016"
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "deny",
+              "reason": "integrity_degraded",
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-12",
+      "title": "An input of more than step_value_bytes is refused",
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "file-issue",
+            "args": {
+              "input": "<x*1048575>"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "too_large",
+              "code": "SF4008"
+            }
+          },
+          "audit": []
+        }
+      ]
+    }
+  ]
+}

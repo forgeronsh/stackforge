@@ -374,7 +374,7 @@ async fn open_realtime(
 }
 
 /// Asks the app's `authorize` action, as the person, whether they may join one instance of a
-/// channel: yes only on `true` or `{ allow: true }`.
+/// channel: yes only on `true` or `{ allow: true }`; `None` when the app could not answer.
 async fn authorize_join(
     front: &Front,
     actor: Actor,
@@ -382,27 +382,23 @@ async fn authorize_join(
     action: &str,
     channel: &str,
     key: Option<String>,
-) -> bool {
+) -> Option<bool> {
     let body = serde_json::json!({ "channel": channel, "key": key }).to_string();
-    let Ok(request) = Request::post(format!("/api/{action}"))
+    let request = Request::post(format!("/api/{action}"))
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body))
-    else {
-        return false;
-    };
+        .ok()?;
     let response = forward(front, request, actor, header, None).await;
-    let Ok(bytes) = response
-        .into_body()
-        .collect()
-        .await
-        .map(http_body_util::Collected::to_bytes)
-    else {
-        return false;
-    };
-    let reply: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
-    reply.get("ok") == Some(&serde_json::Value::Bool(true))
-        && (reply.get("result") == Some(&serde_json::Value::Bool(true))
-            || reply.pointer("/result/allow") == Some(&serde_json::Value::Bool(true)))
+    if response.status().is_server_error() {
+        return None;
+    }
+    let bytes = response.into_body().collect().await.ok()?.to_bytes();
+    let reply: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    Some(
+        reply.get("ok") == Some(&serde_json::Value::Bool(true))
+            && (reply.get("result") == Some(&serde_json::Value::Bool(true))
+                || reply.pointer("/result/allow") == Some(&serde_json::Value::Bool(true))),
+    )
 }
 
 fn status_page(status: StatusCode, text: &str) -> Response<Body> {

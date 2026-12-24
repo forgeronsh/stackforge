@@ -120,9 +120,18 @@ impl Client {
         at: &str,
         signature: &str,
     ) -> Result<Result<Value, String>, IdentityError> {
+        // A backup or a restore reads or writes everything an Organization holds.
+        let seconds = if path.ends_with("/backup") || path.ends_with("/restore") {
+            600
+        } else {
+            30
+        };
         let response = self
             .agent
             .post(format!("{}{path}", self.base))
+            .config()
+            .timeout_global(Some(Duration::from_secs(seconds)))
+            .build()
             .header("x-stackforge-device", device)
             .header("x-stackforge-at", at)
             .header("x-stackforge-signature", signature)

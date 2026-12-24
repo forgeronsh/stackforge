@@ -16,3 +16,11 @@ export {
   type Implementation,
   type Outcome,
 } from "./run.ts";
+export {
+  loadRealtimeSuite,
+  runRealtimeGuarantee,
+  type RealtimeGuarantee,
+  type RealtimePersonUnderTest,
+  type RealtimeSuite,
+  type RealtimeUnderTest,
+} from "./realtime.ts";

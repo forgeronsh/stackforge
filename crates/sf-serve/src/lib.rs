@@ -17,6 +17,7 @@ pub mod hub;
 pub mod install;
 pub mod manifest;
 pub mod mcp;
+mod outside;
 pub mod people;
 pub mod private;
 pub mod serve;
