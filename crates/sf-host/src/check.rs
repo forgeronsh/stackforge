@@ -137,6 +137,10 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         "host.hello" => typed::<ops::HostOpsHostHelloArgs>(args),
         "database.query" => {
             typed::<ops::HostOpsDatabaseQueryArgs>(args)?;
+            let pending = args.get("pending").and_then(Value::as_array);
+            let pending = pending.map(Vec::as_slice).unwrap_or_default();
+            ok(pending.len() <= limits::BATCH_STATEMENTS)?;
+            pending.iter().try_for_each(statement)?;
             statement(args)
         }
         "database.batch" => {
@@ -147,7 +151,14 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             let reads = args.pointer("/reads/queries").and_then(Value::as_array);
             let reads = reads.map(Vec::as_slice).unwrap_or_default();
             ok(reads.len() <= limits::BATCH_READS)?;
-            reads.iter().try_for_each(statement)
+            reads.iter().try_for_each(|read| {
+                let after = read
+                    .get("after")
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default();
+                ok(after <= limits::BATCH_STATEMENTS as u64)?;
+                statement(read)
+            })
         }
         "kv.get" => typed::<ops::HostOpsKvGetArgs>(args),
         "kv.put" => {

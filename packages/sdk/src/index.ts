@@ -17,6 +17,7 @@ export {
   type RealtimeChannel,
 } from "./app.ts";
 export type {
+  AggregateOptions,
   Audit,
   BaseContext,
   Bridges,
@@ -37,6 +38,7 @@ export type {
   JobRun,
   Kv,
   Realtime,
+  FieldFilter,
   ListOptions,
   AppTelemetry,
   Logger,
@@ -45,10 +47,14 @@ export type {
   MailAddress,
   MailAttachment,
   Notify,
+  OrderBy,
   Person,
+  RowPage,
+  RowPageOptions,
   Secrets,
   TableRepo,
   Timers,
+  Where,
 } from "./context.ts";
 export { FRAMEWORK_COLUMNS, table, type TableDefinition, type TableOptions } from "./data.ts";
 export {

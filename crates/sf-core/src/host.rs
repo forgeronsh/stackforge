@@ -198,7 +198,7 @@ pub fn reply_json(result: &OpResult) -> Value {
 pub mod limits {
     pub const SQL_PARAMS: usize = 100;
     pub const SQL_BYTES: usize = 100_000;
-    pub const BATCH_STATEMENTS: usize = 100;
+    pub const BATCH_STATEMENTS: usize = 1000;
     pub const BATCH_READS: usize = 1000;
     pub const KV_KEY_BYTES: usize = 512;
     pub const KV_VALUE_BYTES: usize = 1_048_576;

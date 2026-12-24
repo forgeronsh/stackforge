@@ -22,7 +22,7 @@ export const tidyIssues = job(
     description:
       "Close stale issues, archive old closed ones and empty the trash after 30 days, team by team.",
   },
-  async ({ step, scheduledAt }, { db, issues, comments, relations, history, tracker, logger }) => {
+  async ({ step, scheduledAt }, { issues, comments, relations, history, tracker, logger }) => {
     const now = scheduledAt.getTime();
     const teamIds: string[] = await step("teams", async () =>
       ((await tracker.teams().all()) as TeamRow[]).map((t) => t.id),
@@ -34,15 +34,16 @@ export const tidyIssues = job(
       before: number,
       archived: boolean | null,
     ) => {
-      let q = db
-        .selectFrom("issues")
-        .select("id")
-        .where("teamId", "=", teamId)
-        .where(column, "<=", new Date(before).toISOString());
-      if (families.length) q = q.where("family", "in", families);
-      if (archived !== null) q = q.where("archivedAt", archived ? "is not" : "is", null);
-      if (column !== "trashedAt") q = q.where("trashedAt", "is", null);
-      return ((await q.execute()) as { id: string }[]).map((r) => r.id);
+      const ids: string[] = [];
+      const where = {
+        teamId,
+        [column]: { lte: new Date(before) },
+        ...(families.length ? { family: { in: families } } : {}),
+        ...(archived === null ? {} : { archivedAt: archived ? { ne: null } : null }),
+        ...(column === "trashedAt" ? {} : { trashedAt: null }),
+      };
+      for await (const { id } of issues.each({ where })) ids.push(id);
+      return ids;
     };
     const totals = { closed: 0, archived: 0, purged: 0 };
     for (const teamId of teamIds) {
@@ -77,15 +78,9 @@ export const tidyIssues = job(
           counts.archived += 1;
         }
         for (const id of await idsWhere(teamId, [], "trashedAt", now - TRASH_DAYS * DAY_MS, null)) {
-          for (const table of [comments, history])
-            for (const row of (await table.list({ where: { issueId: id } })) as { id: string }[])
-              await table.delete(row.id);
-          for (const row of (await db
-            .selectFrom("relations")
-            .select("id")
-            .where((eb: any) => eb.or([eb("fromId", "=", id), eb("toId", "=", id)]))
-            .execute()) as { id: string }[])
-            await relations.delete(row.id);
+          await comments.deleteMany({ where: { issueId: id } });
+          await history.deleteMany({ where: { issueId: id } });
+          await relations.deleteMany({ where: { OR: [{ fromId: id }, { toId: id }] } });
           await issues.delete(id);
           counts.purged += 1;
         }

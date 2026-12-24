@@ -1,4 +1,4 @@
-// Turns a filter of issues (the conditions of issues.list and of saved views) into SQL.
+// Turns a filter of issues (the conditions of issues.list and of saved views) into what `issues.list` takes.
 import { service, type Context } from "@stackforge/sdk";
 
 import type { IssueConditionsValue } from "../../views/index.ts";
@@ -11,7 +11,7 @@ export const finder = service("finder", (ctx: Context) => {
   };
   return {
     /**
-     * The SQL condition of a filter: every condition met, and one of the `any` groups when
+     * The `where` of a filter: every condition met, and one of the `any` groups when
      * there are some. "me" is already resolved; "none" means no value; cycle "current" is the
      * running cycle of each team.
      */
@@ -27,55 +27,45 @@ export const finder = service("finder", (ctx: Context) => {
         }
       }
       const now = clock.now().getTime();
-      const anyOf = (eb: any, column: string, values: string[], extra: string[] = []) => {
-        const plain = values.filter((v) => v !== "none" && !extra.includes(v));
-        return eb.or([
-          ...(plain.length ? [eb(column, "in", plain)] : []),
-          ...(values.includes("none") ? [eb(column, "is", null)] : []),
-        ]);
-      };
-      // Ids are generated words ([a-z0-9_]), so the quoted id is enough inside a JSON array.
-      const holds = (eb: any, column: string, id: string) => eb(column, "like", `%"${id}"%`);
-      const conditions = (eb: any, c: IssueConditionsValue) => {
-        const all: unknown[] = [];
-        if (c.teamIds) all.push(eb("teamId", "in", c.teamIds));
-        if (c.families) all.push(eb("family", "in", c.families));
-        if (c.statusIds) all.push(eb("statusId", "in", c.statusIds));
-        if (c.assigneeIds) all.push(anyOf(eb, "assigneeId", c.assigneeIds));
-        if (c.creatorIds) all.push(eb("creatorId", "in", c.creatorIds));
-        if (c.subscriberId) all.push(holds(eb, "subscriberIds", c.subscriberId));
-        if (c.labelIds) all.push(eb.or(c.labelIds.map((id) => holds(eb, "labelIds", id))));
-        if (c.allLabelIds) all.push(eb.and(c.allLabelIds.map((id) => holds(eb, "labelIds", id))));
-        if (c.priorities) all.push(eb("priority", "in", c.priorities));
-        if (c.projectIds) all.push(anyOf(eb, "projectId", c.projectIds));
-        if (c.milestoneIds) all.push(anyOf(eb, "milestoneId", c.milestoneIds));
-        if (c.cycleIds) {
-          const ids = c.cycleIds.includes("current") ? [...c.cycleIds, ...current] : c.cycleIds;
-          all.push(anyOf(eb, "cycleId", ids, ["current"]));
-        }
-        if (c.parentId) all.push(eb("parentId", "=", c.parentId));
-        if (c.topLevel) all.push(eb("parentId", "is", null));
-        if (c.dueBefore) all.push(eb("dueDate", "<=", c.dueBefore));
-        if (c.dueAfter) all.push(eb("dueDate", ">=", c.dueAfter));
-        if (c.staleDays) {
-          const since = new Date(now - c.staleDays * 86_400_000).toISOString();
-          all.push(eb("updatedAt", "<=", since));
-        }
-        if (c.search) {
-          const words = c.search.toLowerCase();
-          const has = (column: string) =>
-            eb(eb.fn("instr", [eb.fn("lower", [eb.ref(column)]), eb.val(words)]), ">", 0);
-          all.push(eb.or([has("title"), has("description"), eb("key", "=", words.toUpperCase())]));
-        }
-        return eb.and(all);
-      };
-      return (eb: any) => {
-        const { any, ...top } = filter;
-        return eb.and([
-          conditions(eb, top),
-          ...(any ? [eb.or(any.map((g) => conditions(eb, g)))] : []),
-        ]);
-      };
+      const ids = (values: string[]) => ({ in: values.map((v) => (v === "none" ? null : v)) });
+      const conditions = (c: IssueConditionsValue) => ({
+        AND: [
+          ...(c.teamIds ? [{ teamId: { in: c.teamIds } }] : []),
+          ...(c.families ? [{ family: { in: c.families } }] : []),
+          ...(c.statusIds ? [{ statusId: { in: c.statusIds } }] : []),
+          ...(c.assigneeIds ? [{ assigneeId: ids(c.assigneeIds) }] : []),
+          ...(c.creatorIds ? [{ creatorId: { in: c.creatorIds } }] : []),
+          ...(c.subscriberId ? [{ subscriberIds: { has: c.subscriberId } }] : []),
+          ...(c.labelIds ? [{ labelIds: { hasAny: c.labelIds } }] : []),
+          ...(c.allLabelIds ? [{ labelIds: { hasAll: c.allLabelIds } }] : []),
+          ...(c.priorities ? [{ priority: { in: c.priorities } }] : []),
+          ...(c.projectIds ? [{ projectId: ids(c.projectIds) }] : []),
+          ...(c.milestoneIds ? [{ milestoneId: ids(c.milestoneIds) }] : []),
+          ...(c.cycleIds
+            ? [{ cycleId: ids(c.cycleIds.flatMap((id) => (id === "current" ? current : [id]))) }]
+            : []),
+          ...(c.parentId ? [{ parentId: c.parentId }] : []),
+          ...(c.topLevel ? [{ parentId: null }] : []),
+          ...(c.dueBefore ? [{ dueDate: { lte: c.dueBefore } }] : []),
+          ...(c.dueAfter ? [{ dueDate: { gte: c.dueAfter } }] : []),
+          ...(c.staleDays
+            ? [{ updatedAt: { lte: new Date(now - c.staleDays * 86_400_000) } }]
+            : []),
+          ...(c.search
+            ? [
+                {
+                  OR: [
+                    { title: { contains: c.search } },
+                    { description: { contains: c.search } },
+                    { key: c.search.toUpperCase() },
+                  ],
+                },
+              ]
+            : []),
+        ],
+      });
+      const { any, ...top } = filter;
+      return { AND: [conditions(top), ...(any ? [{ OR: any.map(conditions) }] : [])] };
     },
   };
 });

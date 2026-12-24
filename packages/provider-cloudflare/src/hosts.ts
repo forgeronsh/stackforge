@@ -27,6 +27,8 @@ import {
 } from "@stackforge/contracts/trust";
 import {
   AppDatabase,
+  newRevisions,
+  type Revisions,
   fromBase64,
   toBase64,
   Failure,
@@ -253,8 +255,8 @@ export type RestorePoint = { kind: "bookmark"; bookmark: string } | { kind: "cop
 
 /** One database resource of one app: nothing but the app's own tables. */
 export class DatabaseObject extends DurableObject {
-  /** The time this database has been open, for the revisions it hands out: new when its content is replaced. */
-  #epoch: string = crypto.randomUUID();
+  /** What its revisions are made of: new when its content is replaced. */
+  #revisions: Revisions = newRevisions();
 
   /** The bytes this database takes. */
   size(): number {
@@ -269,7 +271,7 @@ export class DatabaseObject extends DurableObject {
     driver.exec("CREATE TABLE IF NOT EXISTS _sf_migration (n INTEGER PRIMARY KEY)");
     const done = Number(driver.exec("SELECT count(*) FROM _sf_migration").rows[0]?.[0] ?? 0);
     const pending = migrations.slice(done);
-    if (pending.length > 0) this.#epoch = crypto.randomUUID();
+    if (pending.length > 0) this.#revisions = newRevisions();
     this.ctx.storage.transactionSync(() => {
       for (const [i, sql] of pending.entries()) {
         driver.exec(sql);
@@ -450,7 +452,7 @@ export class DatabaseObject extends DurableObject {
 
   #putBack(id: number): void {
     // The counter of changes starts again on other rows: what was read before is no longer known.
-    this.#epoch = crypto.randomUUID();
+    this.#revisions = newRevisions();
     const sql = this.ctx.storage.sql;
     const saved = this.#saved(id);
     const copied = new Set(
@@ -480,7 +482,7 @@ export class DatabaseObject extends DurableObject {
   ): Promise<Outcome<unknown>> {
     if (kind === "batch" || !READS.test(String((payload as { sql?: unknown }).sql)))
       await this.#writable();
-    const db = new AppDatabase(durableSql(this.ctx.storage), readOnly, this.#epoch);
+    const db = new AppDatabase(durableSql(this.ctx.storage), readOnly, this.#revisions);
     try {
       const result = kind === "query" ? db.query(payload as never) : db.batch(payload as never);
       return { ok: true, result };

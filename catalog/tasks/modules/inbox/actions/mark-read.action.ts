@@ -18,10 +18,9 @@ export const markRead = action(
     output: z.object({ changed: z.int() }),
   },
   async ({ ids, all, unread }, { notifications, person, clock }) => {
-    const mine: NotificationRow[] = await notifications.list({ where: { personId: person.id } });
-    const picked = mine.filter((n) => (all ? n.archivedAt === null : ids.includes(n.id)));
+    const picked = { personId: person.id, ...(all ? { archivedAt: null } : { id: { in: ids } }) };
     let changed = 0;
-    for (const n of picked) {
+    for await (const n of notifications.each({ where: picked }) as AsyncIterable<NotificationRow>) {
       const next = unread ? Notification.unread(n) : Notification.read(n, clock.now());
       if (next.readAt?.getTime() !== n.readAt?.getTime()) {
         await notifications.update(next);
