@@ -79,7 +79,7 @@ pub fn run(term: &Term, args: &ServeArgs) -> Result<Exit, Failure> {
     let mut apps = Vec::new();
     for project in &projects {
         let step = term.step(project.short_name(), "building");
-        let out = bundle_dir(&state_dir, project, 0);
+        let out = bundle_dir(&state_dir, project);
         match build(term, project, &bun, &out) {
             Ok(Some((summary, dir))) => {
                 term.ok(step, &summary);
@@ -207,15 +207,19 @@ fn start(term: &Term, config: &ServeConfig) -> Result<ServeHandle, sf_serve::ser
     serve(config.clone(), move |event| printer.event(event))
 }
 
-/// Where an app's bundle is written. A rebuild writes beside the one that serves, so that it can
-/// go back to serving when the new one does not start.
-fn bundle_dir(state_dir: &Path, project: &Project, build: usize) -> PathBuf {
-    let name = if build.is_multiple_of(2) {
-        project.short_name().to_owned()
+/// Where an app's first bundle is written.
+fn bundle_dir(state_dir: &Path, project: &Project) -> PathBuf {
+    state_dir.join("bundles").join(project.short_name())
+}
+
+/// Where a rebuild is written: beside the bundle that serves, never over it, so that it can go
+/// back to serving when the new one does not start.
+fn beside(serving: &Path, first: PathBuf) -> PathBuf {
+    if serving == first {
+        first.with_added_extension("next")
     } else {
-        format!("{}.next", project.short_name())
-    };
-    state_dir.join("bundles").join(name)
+        first
+    }
 }
 
 /// The server and what it was started with.
@@ -234,8 +238,6 @@ fn watch_apps(
     stop: &AtomicBool,
 ) -> Option<ServeHandle> {
     let p = term.paint();
-    // The builds alternate between two folders per app: which one serves.
-    let mut serving: BTreeMap<String, usize> = BTreeMap::new();
     while !stop.load(Ordering::Relaxed) {
         let paths = match files.look(Duration::from_millis(200)) {
             Look::Changed(paths) => paths,
@@ -267,12 +269,10 @@ fn watch_apps(
                 built.push(name.to_owned());
                 continue;
             }
-            let build_number = serving.get(name).copied().unwrap_or(0) + 1;
-            let out = bundle_dir(&next.state_dir, project, build_number);
+            let out = beside(&app.bundle_dir, bundle_dir(&next.state_dir, project));
             match build(term, project, &next.js_runtime, &out) {
                 Ok(Some((_, dir))) => {
                     app.bundle_dir = dir;
-                    serving.insert(name.to_owned(), build_number);
                     built.push(name.to_owned());
                 }
                 // Its errors are on screen; the version that serves stays.

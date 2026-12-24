@@ -70,8 +70,15 @@ fn an_edited_app_is_served_again() {
     let applied = project.join("migrations/20261217000000_greetings.sql");
     let mut sql = std::fs::read_to_string(&applied).unwrap();
     sql.push_str("\nCREATE TABLE extra (id TEXT PRIMARY KEY);\n");
-    std::fs::write(&applied, sql).unwrap();
+    std::fs::write(&applied, &sql).unwrap();
     let refused = server.wait("the refusal", soon, |e| {
+        e["kind"] == "error" || e["kind"] == "reloaded"
+    });
+    assert_eq!(refused["running"], true, "{refused}");
+    // Refused again: the version that serves was not built over by the first refusal.
+    sql.push_str("\nCREATE TABLE more (id TEXT PRIMARY KEY);\n");
+    std::fs::write(&applied, &sql).unwrap();
+    let refused = server.wait("the second refusal", soon, |e| {
         e["kind"] == "error" || e["kind"] == "reloaded"
     });
     assert_eq!(refused["running"], true, "{refused}");

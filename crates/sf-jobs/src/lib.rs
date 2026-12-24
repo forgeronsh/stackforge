@@ -348,8 +348,8 @@ impl Jobs {
     /// When the store fails.
     pub fn hurry(&self, schedule: &str, now: &str) -> Result<usize, JobsError> {
         Ok(self.conn().execute(
-            "UPDATE timers SET run_at = ?2 WHERE schedule = ?1 AND run_at > ?2",
-            params![schedule, now],
+            "UPDATE timers SET run_at = ?2 WHERE schedule = ?1 AND run_at > ?2 AND attempts < ?3",
+            params![schedule, now, MAX_ATTEMPTS],
         )?)
     }
 
