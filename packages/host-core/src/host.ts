@@ -112,7 +112,7 @@ export interface AuditLog {
 /** A database resource: the in-memory host runs it here, a cloud host in its own object. */
 export interface DatabaseAccess {
   query(name: string, args: unknown): unknown;
-  batch(name: string, statements: unknown[]): unknown;
+  batch(name: string, args: unknown): unknown;
 }
 
 /** What an address from `blob.url` lets its holder do, for the host to sign. */
@@ -187,7 +187,7 @@ export function localDatabases(databases: Map<string, AppDatabase>): DatabaseAcc
   };
   return {
     query: (name, args) => get(name).query(args as never),
-    batch: (name, statements) => get(name).batch(statements as never),
+    batch: (name, args) => get(name).batch(args as never),
   };
 }
 
@@ -581,7 +581,7 @@ export class Host {
       case "database.query":
         return databases.query(name, a);
       case "database.batch":
-        return databases.batch(name, a.statements as unknown[]);
+        return databases.batch(name, a);
       case "kv.get":
       case "kv.put":
       case "kv.delete":

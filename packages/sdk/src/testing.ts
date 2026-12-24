@@ -384,7 +384,7 @@ export function testApp(options: TestAppOptions): TestApp {
         const definition = tableOf(table as string | TableDefinition);
         const session = new HostSession(transport, "seed");
         const writes = new Writes(session, "batch");
-        const repo = tableRepo(definition, session, writes, () => ({
+        const repo = tableRepo(definition, writes, () => ({
           now: now.toISOString(),
           by: person.id,
         }));
@@ -398,7 +398,7 @@ export function testApp(options: TestAppOptions): TestApp {
       rows: async (table) => {
         const definition = tableOf(table);
         const session = new HostSession(transport, "rows");
-        return tableRepo(definition, session, new Writes(session, "forbid"), () => ({
+        return tableRepo(definition, new Writes(session, "forbid"), () => ({
           now: "",
           by: "",
         })).list();

@@ -1,0 +1,223 @@
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+
+import { action, app, event, job, table, tableSql } from "../index.ts";
+import { testApp } from "../testing.ts";
+
+const Counter = z.object({
+  id: z.string(),
+  team: z.string(),
+  name: z.string(),
+  total: z.int(),
+  closedAt: z.date().nullable(),
+});
+const counters = table("counters", {
+  description: "Counters.",
+  row: Counter,
+  indexes: [["team"]],
+  unique: [["team", "name"]],
+});
+
+const shop = app({
+  id: "test.shop",
+  name: "Shop",
+  description: "Two callers at once.",
+  permissions: {
+    "jobs.background": { why: "Counts at night." },
+    "network.fetch": { why: "Pays.", targets: ["pay.example"] },
+  },
+} as never);
+
+const added = event({ name: "counter.added", payload: z.object({ id: z.string() }) });
+
+const add = action(
+  {
+    name: "counters.add",
+    description: "Adds one.",
+    access: "write",
+    input: z.object({ id: z.string() }),
+    output: Counter,
+    emits: ["counter.added"],
+  },
+  async ({ id }, { counters: rows, events, audit }) => {
+    const row = await rows.get(id);
+    events.emit("counter.added", { id });
+    audit.record("added", { from: row.total });
+    return rows.update({ ...row, total: row.total + 1 });
+  },
+);
+
+const open = action(
+  {
+    name: "counters.open",
+    description: "Opens the next counter of a team, numbered after the others.",
+    access: "write",
+    input: z.object({ team: z.string() }),
+    output: Counter,
+  },
+  async ({ team }, { counters: rows, ids }) => {
+    const n = (await rows.count({ team })) + 1;
+    return rows.insert({ id: ids.next("c"), team, name: `n${n}`, total: 0, closedAt: null });
+  },
+);
+
+const pay = action(
+  {
+    name: "counters.pay",
+    description: "Pays, then counts.",
+    access: "write",
+    input: z.object({ id: z.string(), method: z.string() }),
+    output: Counter,
+  },
+  async ({ id, method }, { counters: rows, http }) => {
+    const row = await rows.get(id);
+    await http.fetch("https://pay.example/", { method });
+    return rows.update({ ...row, total: row.total + 1 });
+  },
+);
+
+const night = job(
+  { name: "night", cron: "0 0 * * *", timezone: "UTC" },
+  async ({ step }, { counters: rows, events }) => {
+    const all: { id: string }[] = await step("all", () => rows.list({ orderBy: ["id", "asc"] }));
+    for (const { id } of all) {
+      await step(`add-${id}`, async () => {
+        const row = await rows.get(id);
+        events.emit("counter.added", { id });
+        await rows.update({ ...row, total: row.total + 1 });
+      });
+    }
+  },
+);
+
+const mount = () => testApp({ app: shop, definitions: [counters, added, add, open, pay, night] });
+const totals = async (on: ReturnType<typeof mount>) =>
+  (await on.rows(counters)).map((r) => r["total"]);
+
+describe("two actions on the same row", () => {
+  it("both count: the second runs again on what the first wrote", async () => {
+    const on = mount();
+    await on.seed(counters, { id: "a", total: 0 });
+    const results = await Promise.all([on.run(add, { id: "a" }), on.run(add, { id: "a" })]);
+    expect(await totals(on)).toEqual([2]);
+    expect(results.map((r) => r.total).sort()).toEqual([1, 2]);
+  });
+
+  it("tell their events and records once each, not once per run", async () => {
+    const on = mount();
+    await on.seed(counters, { id: "a", total: 0 });
+    await Promise.all([on.run(add, { id: "a" }), on.run(add, { id: "a" })]);
+    expect(on.events.emitted("counter.added")).toHaveLength(2);
+    expect(on.records.map((r) => r.details["from"])).toEqual([0, 1]);
+  });
+
+  it("holds with twenty at once", async () => {
+    const on = mount();
+    await on.seed(counters, { id: "a", total: 0 });
+    await Promise.all(Array.from({ length: 20 }, () => on.run(add, { id: "a" })));
+    expect(await totals(on)).toEqual([20]);
+  });
+
+  it("sees a row that appeared in what was counted", async () => {
+    const on = mount();
+    await Promise.all(Array.from({ length: 5 }, () => on.run(open, { team: "ops" })));
+    expect((await on.rows(counters)).map((r) => r["name"]).sort()).toEqual([
+      "n1",
+      "n2",
+      "n3",
+      "n4",
+      "n5",
+    ]);
+  });
+
+  it("leaves actions on other rows alone", async () => {
+    const on = mount();
+    await on.seed(counters, { id: "a", name: "a", total: 0 });
+    await on.seed(counters, { id: "b", name: "b", total: 0 });
+    await Promise.all([on.run(add, { id: "a" }), on.run(add, { id: "b" })]);
+    expect(await totals(on)).toEqual([1, 1]);
+    expect(on.logs.filter((l) => l.message.includes("runs again"))).toEqual([]);
+  });
+});
+
+describe("an action that already acted outside the database", () => {
+  /** Another caller writes while the action waits for the payment. */
+  const paying = async (method: string) => {
+    const on = mount();
+    await on.seed(counters, { id: "a", total: 0 });
+    let calls = 0;
+    const fetched = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      if (calls === 1) await on.run(add, { id: "a" });
+      return new Response("ok");
+    }) as unknown as typeof fetch;
+    try {
+      const outcome = await on.run(pay, { id: "a", method }).then(
+        () => "saved",
+        (error: { code: string }) => error.code,
+      );
+      return { outcome, calls, totals: await totals(on) };
+    } finally {
+      globalThis.fetch = fetched;
+    }
+  };
+
+  it("is refused with CONFLICT rather than pay twice, and the other write stays", async () => {
+    expect(await paying("POST")).toEqual({ outcome: "CONFLICT", calls: 1, totals: [1] });
+  });
+
+  it("runs again when it only read", async () => {
+    expect(await paying("GET")).toEqual({ outcome: "saved", calls: 2, totals: [2] });
+  });
+});
+
+it("a job runs again from the step in conflict, and keeps the events of the others", async () => {
+  const on = mount();
+  await on.seed(counters, { id: "a", name: "a", total: 0 });
+  await on.seed(counters, { id: "b", name: "b", total: 0 });
+  await Promise.all([on.runJob(night), on.run(add, { id: "a" }), on.run(add, { id: "b" })]);
+  expect(await totals(on)).toEqual([2, 2]);
+  expect(on.events.emitted("counter.added")).toHaveLength(4);
+});
+
+describe("unique", () => {
+  it("is a unique index of the migration", () => {
+    expect(tableSql(counters).slice(1)).toEqual([
+      'CREATE INDEX "counters_team" ON "counters" ("team")',
+      'CREATE UNIQUE INDEX "counters_team_name_unique" ON "counters" ("team", "name")',
+    ]);
+  });
+
+  it("refuses the second row and names the fields", async () => {
+    const on = mount();
+    await on.seed(counters, { team: "ops", name: "x" });
+    await expect(on.seed(counters, { team: "ops", name: "x" })).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "Another row of `counters` already has this `team` and `name`.",
+      details: { data: { table: "counters", fields: ["team", "name"] } },
+    });
+    await on.seed(counters, { team: "sales", name: "x" });
+    expect(await on.rows(counters)).toHaveLength(2);
+  });
+});
+
+it("a null in a filter finds the rows without a value", async () => {
+  const listed = action(
+    {
+      name: "counters.open-ones",
+      description: "The open ones.",
+      access: "write",
+      input: z.object({}),
+      output: z.array(z.string()),
+    },
+    async (_input, { counters: rows }) => {
+      expect(await rows.count({ closedAt: null, team: "ops" })).toBe(1);
+      return (await rows.list({ where: { closedAt: null } })).map((r: { id: string }) => r.id);
+    },
+  );
+  const on = testApp({ app: shop, definitions: [counters, listed] });
+  await on.seed(counters, { id: "a", team: "ops", name: "a", closedAt: null });
+  await on.seed(counters, { id: "b", team: "ops", name: "b", closedAt: new Date() });
+  expect(await on.run(listed, {})).toEqual(["a"]);
+});

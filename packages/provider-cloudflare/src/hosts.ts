@@ -168,6 +168,9 @@ export type RestorePoint = { kind: "bookmark"; bookmark: string } | { kind: "cop
 
 /** One database resource of one app: nothing but the app's own tables. */
 export class DatabaseObject extends DurableObject {
+  /** The time this database has been open, for the revisions it hands out: new when its content is replaced. */
+  #epoch: string = crypto.randomUUID();
+
   /** The bytes this database takes. */
   size(): number {
     return this.ctx.storage.sql.databaseSize;
@@ -180,6 +183,7 @@ export class DatabaseObject extends DurableObject {
     driver.exec("CREATE TABLE IF NOT EXISTS _sf_migration (n INTEGER PRIMARY KEY)");
     const done = Number(driver.exec("SELECT count(*) FROM _sf_migration").rows[0]?.[0] ?? 0);
     const pending = migrations.slice(done);
+    if (pending.length > 0) this.#epoch = crypto.randomUUID();
     this.ctx.storage.transactionSync(() => {
       for (const [i, sql] of pending.entries()) {
         driver.exec(sql);
@@ -218,6 +222,7 @@ export class DatabaseObject extends DurableObject {
 
   /** Puts back the tables of a backup, in place of every table there is now. */
   importTables(dump: TableDump): void {
+    this.#epoch = crypto.randomUUID();
     loadTables(this.ctx.storage, dump);
   }
 
@@ -264,6 +269,7 @@ export class DatabaseObject extends DurableObject {
   }
 
   #putBack(id: number): void {
+    this.#epoch = crypto.randomUUID();
     const sql = this.ctx.storage.sql;
     const saved = Array.from(
       sql
@@ -287,7 +293,7 @@ export class DatabaseObject extends DurableObject {
   }
 
   run(kind: "query" | "batch", payload: unknown, readOnly: boolean): Outcome<unknown> {
-    const db = new AppDatabase(durableSql(this.ctx.storage), readOnly);
+    const db = new AppDatabase(durableSql(this.ctx.storage), readOnly, this.#epoch);
     try {
       const result = kind === "query" ? db.query(payload as never) : db.batch(payload as never);
       return { ok: true, result };
@@ -931,7 +937,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     };
     const databases: DatabaseAccess = {
       query: (name, args) => call(name, "query", args),
-      batch: (name, statements) => call(name, "batch", statements),
+      batch: (name, args) => call(name, "batch", args),
     };
     const last = () =>
       Array.from(sql.exec("SELECT seq, hash FROM sf_audit ORDER BY seq DESC LIMIT 1").raw())[0];

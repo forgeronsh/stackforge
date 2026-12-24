@@ -8,27 +8,48 @@ import {
   type Driver,
   type QueryResult,
 } from "kysely";
-import type { OpResult, SqlValue } from "@stackforge/contracts/host-api";
+import { limits, type OpResult, type SqlValue } from "@stackforge/contracts/host-api";
 import type { z } from "zod";
 
 import type { ListOptions, TableRepo } from "../context.ts";
 import { FRAMEWORK_COLUMNS, type TableDefinition } from "../data.ts";
 import { StackforgeError } from "../errors.ts";
 import { decodeRow, encode, shapeOf } from "./codec.ts";
-import { MAIN, sqlParam, sqlValue, type HostSession } from "./host.ts";
+import { MAIN, fromHostError, sqlParam, sqlValue, type HostSession } from "./host.ts";
 
 /*
  * The app's database, through host-api/1. Reads go out at once. Writes depend on who writes:
  * an action keeps them and sends one `database.batch` when it returns (all or nothing, as D1),
  * a query cannot write, a job step sends its own batch when the step ends.
+ *
+ * What an action read goes with its batch: the host refuses the batch when one of those reads
+ * would now give other rows, so two actions that read the same row cannot both write over it.
+ * The engine then runs the action again on the new rows (optimistic concurrency, as Convex and
+ * Firestore do; `WriteConflict`).
  */
 
 type Statement = { sql: string; params: SqlValue[] };
+type Read = Statement & { digest: string };
+
+/** The batch was decided on rows that changed meanwhile. The engine runs the code again. */
+export class WriteConflict extends StackforgeError {
+  constructor(cause?: unknown) {
+    super(
+      "CONFLICT",
+      "The data changed while this was running, and nothing was saved. Try again.",
+      {},
+      cause,
+    );
+  }
+}
 
 export class Writes {
   readonly mode: "batch" | "forbid";
   readonly pending: Statement[] = [];
   readonly #session: HostSession;
+  /** The reads since the last batch, one per statement and rows; `revision` is the first one's. */
+  readonly #reads = new Map<string, Read>();
+  #revision: string | undefined;
 
   constructor(session: HostSession, mode: "batch" | "forbid") {
     this.#session = session;
@@ -42,21 +63,52 @@ export class Writes {
     this.pending.push(statement);
   }
 
-  /** Sends what is pending as one batch. */
+  /** A read of the app; in a batch, kept to be checked when the batch goes out. */
+  async read(sql: string, params: SqlValue[]): Promise<Rows> {
+    const track = this.mode === "batch";
+    const result = await this.#session.call<Rows>("database.query", MAIN, {
+      sql,
+      params,
+      ...(track ? { track } : {}),
+    });
+    if (track && result.read !== undefined) {
+      const { revision, digest } = result.read;
+      this.#revision ??= revision;
+      this.#reads.set(JSON.stringify([sql, params, digest]), { sql, params, digest });
+    }
+    return result;
+  }
+
+  /** Sends what is pending as one batch, unless what was read since the last one changed. */
   async flush(): Promise<void> {
     if (this.pending.length === 0) return;
     const statements = this.pending.splice(0, this.pending.length);
-    await this.#session.call("database.batch", MAIN, { statements });
+    const revision = this.#revision;
+    const queries = [...this.#reads.values()];
+    this.forgetReads();
+    const reply = await this.#session.reply("database.batch", MAIN, {
+      statements,
+      ...(revision === undefined
+        ? {}
+        : // Too many to check one by one: any write since the first read is then a conflict.
+          { reads: { revision, queries: queries.length > limits.batch_reads ? [] : queries } }),
+    });
+    if (reply.ok) return;
+    if (reply.error.kind === "precondition_failed") throw new WriteConflict(reply.error);
+    throw fromHostError("database.batch", reply.error);
+  }
+
+  /** What was read so far decides nothing that comes next. */
+  forgetReads(): void {
+    this.#reads.clear();
+    this.#revision = undefined;
   }
 }
 
 type Rows = OpResult<"database.query">;
 
-async function select(session: HostSession, sql: string, params: unknown[]) {
-  const result = await session.call<Rows>("database.query", MAIN, {
-    sql,
-    params: params.map(sqlParam),
-  });
+async function select(writes: Writes, sql: string, params: unknown[]) {
+  const result = await writes.read(sql, params.map(sqlParam));
   return result.rows.map((row) =>
     Object.fromEntries(result.columns.map((column, i) => [column, sqlValue(row[i] ?? null)])),
   );
@@ -70,14 +122,11 @@ function isRead(query: CompiledQuery): boolean {
 }
 
 class HostConnection implements DatabaseConnection {
-  constructor(
-    readonly session: HostSession,
-    readonly writes: Writes,
-  ) {}
+  constructor(readonly writes: Writes) {}
 
   async executeQuery<R>(compiled: CompiledQuery): Promise<QueryResult<R>> {
     if (isRead(compiled)) {
-      return { rows: (await select(this.session, compiled.sql, [...compiled.parameters])) as R[] };
+      return { rows: (await select(this.writes, compiled.sql, [...compiled.parameters])) as R[] };
     }
     this.writes.add({ sql: compiled.sql, params: compiled.parameters.map(sqlParam) });
     return { rows: [] };
@@ -111,8 +160,8 @@ class HostDriver implements Driver {
 }
 
 /** Kysely for one call, on the host. */
-export function kyselyFor(session: HostSession, writes: Writes): Kysely<any> {
-  const connection = new HostConnection(session, writes);
+export function kyselyFor(writes: Writes): Kysely<any> {
+  const connection = new HostConnection(writes);
   return new Kysely<any>({
     dialect: {
       createAdapter: () => new SqliteAdapter(),
@@ -128,7 +177,6 @@ const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 /** A table of the app, as the context gives it. */
 export function tableRepo(
   definition: TableDefinition,
-  session: HostSession,
   writes: Writes,
   stamp: () => { now: string; by: string },
 ): TableRepo<any> {
@@ -158,8 +206,8 @@ export function tableRepo(
       sql:
         entries.length === 0
           ? ""
-          : ` WHERE ${entries.map(([k]) => `${column(k)} = ?`).join(" AND ")}`,
-      params: entries.map(([k, v]) => encode(v, shape[k])),
+          : ` WHERE ${entries.map(([k, v]) => `${column(k)} ${v === null ? "IS NULL" : "= ?"}`).join(" AND ")}`,
+      params: entries.filter(([, v]) => v !== null).map(([k, v]) => encode(v, shape[k])),
     };
   };
   const values = (input: Record<string, unknown>) => {
@@ -179,7 +227,7 @@ export function tableRepo(
       return found;
     },
     async find(id) {
-      const rows = await select(session, `SELECT * FROM ${t} WHERE "id" = ? LIMIT 1`, [id]);
+      const rows = await select(writes, `SELECT * FROM ${t} WHERE "id" = ? LIMIT 1`, [id]);
       return rows[0] === undefined ? null : read(rows[0]);
     },
     async list(options: ListOptions<Record<string, unknown>> = {}) {
@@ -189,12 +237,12 @@ export function tableRepo(
         : "";
       const limit =
         options.limit === undefined ? "" : ` LIMIT ${Math.max(0, Math.floor(options.limit))}`;
-      const rows = await select(session, `SELECT * FROM ${t}${w.sql}${order}${limit}`, w.params);
+      const rows = await select(writes, `SELECT * FROM ${t}${w.sql}${order}${limit}`, w.params);
       return rows.map(read);
     },
     async count(filter) {
       const w = where(filter);
-      const rows = await select(session, `SELECT COUNT(*) AS "n" FROM ${t}${w.sql}`, w.params);
+      const rows = await select(writes, `SELECT COUNT(*) AS "n" FROM ${t}${w.sql}`, w.params);
       return Number(rows[0]?.n ?? 0);
     },
     async insert(input) {

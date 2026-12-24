@@ -199,6 +199,7 @@ pub mod limits {
     pub const SQL_PARAMS: usize = 100;
     pub const SQL_BYTES: usize = 100_000;
     pub const BATCH_STATEMENTS: usize = 100;
+    pub const BATCH_READS: usize = 1000;
     pub const KV_KEY_BYTES: usize = 512;
     pub const KV_VALUE_BYTES: usize = 1_048_576;
     pub const KV_LIST_LIMIT: u64 = 1000;
@@ -227,6 +228,7 @@ pub mod limits {
             "sql_params": SQL_PARAMS,
             "sql_bytes": SQL_BYTES,
             "batch_statements": BATCH_STATEMENTS,
+            "batch_reads": BATCH_READS,
             "kv_key_bytes": KV_KEY_BYTES,
             "kv_value_bytes": KV_VALUE_BYTES,
             "kv_list_limit": KV_LIST_LIMIT,

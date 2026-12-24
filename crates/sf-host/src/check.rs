@@ -141,7 +141,11 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             typed::<ops::HostOpsDatabaseBatchArgs>(args)?;
             let statements = args.get("statements").and_then(Value::as_array).ok_or(())?;
             ok((1..=limits::BATCH_STATEMENTS).contains(&statements.len()))?;
-            statements.iter().try_for_each(statement)
+            statements.iter().try_for_each(statement)?;
+            let reads = args.pointer("/reads/queries").and_then(Value::as_array);
+            let reads = reads.map(Vec::as_slice).unwrap_or_default();
+            ok(reads.len() <= limits::BATCH_READS)?;
+            reads.iter().try_for_each(statement)
         }
         "kv.get" => typed::<ops::HostOpsKvGetArgs>(args),
         "kv.put" => {

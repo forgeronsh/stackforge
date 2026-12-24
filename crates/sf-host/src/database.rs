@@ -49,12 +49,17 @@ pub enum MigrationError {
         "database `{database}`: migration `{name}` changed after it was applied; write a new migration, or reset the local data"
     )]
     Changed { database: String, name: String },
+    #[error("the system has no randomness to give: {0}")]
+    Random(#[from] getrandom::Error),
 }
 
 pub struct Database {
     conn: Connection,
     /// Set while the host itself runs `BEGIN`, `COMMIT` or `ROLLBACK` for a batch.
     internal: Arc<AtomicBool>,
+    /// The time this database has been open. `SQLite` counts the changes of one connection only,
+    /// so a count means nothing after a restart: a revision of another epoch never matches.
+    epoch: String,
 }
 
 impl Database {
@@ -127,12 +132,71 @@ impl Database {
         let flag = Arc::clone(&internal);
         conn.authorizer(Some(move |ctx: AuthContext<'_>| authorize(&ctx, &flag)))
             .map_err(open_error)?;
-        Ok((Self { conn, internal }, applied))
+        let mut seed = [0_u8; 16];
+        getrandom::fill(&mut seed)?;
+        let epoch = crate::hex(&seed);
+        Ok((
+            Self {
+                conn,
+                internal,
+                epoch,
+            },
+            applied,
+        ))
     }
 
     pub fn query(&mut self, args: &Value, clock: &Clock, started: Started) -> OpResult {
-        let result = self.run(args, 0, clock, started)?;
+        let mut result = self.run(args, 0, clock, started)?;
+        if args.get("track").and_then(Value::as_bool) == Some(true) {
+            let read = json!({ "revision": self.revision()?, "digest": digest_of(&result) });
+            if let Some(object) = result.as_object_mut() {
+                object.insert("read".to_owned(), read);
+            }
+        }
         Ok(result)
+    }
+
+    /// The state of the database: the same revision means nothing was written in between.
+    fn revision(&self) -> Result<String, HostError> {
+        let changes: i64 = self
+            .conn
+            .query_row("SELECT total_changes()", [], |row| row.get(0))
+            .map_err(|e| sql_failure(&e, 0))?;
+        Ok(format!("{}:{changes}", self.epoch))
+    }
+
+    /// Refuses a batch decided on rows that are no longer the ones there: when the database moved
+    /// past the revision, every query must still give the rows of its digest.
+    fn check_reads(
+        &self,
+        reads: &Value,
+        clock: &Clock,
+        started: Started,
+    ) -> Result<(), HostError> {
+        if reads.get("revision").and_then(Value::as_str) == Some(self.revision()?.as_str()) {
+            return Ok(());
+        }
+        let queries = reads
+            .get("queries")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let mut holds = !queries.is_empty();
+        for (index, query) in queries.iter().enumerate() {
+            if !holds {
+                break;
+            }
+            let now = digest_of(&self.run(query, index, clock, started)?);
+            holds = query.get("digest").and_then(Value::as_str) == Some(now.as_str());
+        }
+        if holds {
+            Ok(())
+        } else {
+            Err(HostError::new(
+                ErrorKind::PreconditionFailed,
+                "The data this batch was decided on changed meanwhile.",
+            ))
+        }
     }
 
     pub fn batch(&mut self, args: &Value, clock: &Clock, started: Started) -> OpResult {
@@ -142,6 +206,12 @@ impl Database {
             .cloned()
             .unwrap_or_default();
         self.internal_sql("BEGIN")?;
+        if let Some(reads) = args.get("reads")
+            && let Err(error) = self.check_reads(reads, clock, started)
+        {
+            self.internal_sql("ROLLBACK")?;
+            return Err(error);
+        }
         let mut results = Vec::with_capacity(statements.len());
         for (index, statement) in statements.iter().enumerate() {
             match self.run(statement, index, clock, started) {
@@ -221,6 +291,12 @@ impl Database {
             "meta": { "changes": changes, "last_row_id": last_row_id, "rows_read": 0, "rows_written": changes, "duration_ms": clock.elapsed_ms(started) },
         }))
     }
+}
+
+/// The rows of a read as one mark: compared only with a mark made here.
+fn digest_of(result: &Value) -> String {
+    let rows = json!([result.get("columns"), result.get("rows")]).to_string();
+    format!("sha256:{}", crate::hex(&Sha256::digest(rows.as_bytes())))
 }
 
 /// The authorizer: what the app may not do even through a statement the prefix check missed.

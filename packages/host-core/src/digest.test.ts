@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import { fromBase64, toBase64, toBase64Url } from "./bytes.ts";
-import { md5Hex, sha256 } from "./digest.ts";
+import { fingerprint, md5Hex, sha256 } from "./digest.ts";
 
 describe("digests in plain JavaScript", () => {
   const samples = [
@@ -20,6 +20,14 @@ describe("digests in plain JavaScript", () => {
       );
       expect(md5Hex(bytes)).toBe(createHash("md5").update(bytes).digest("hex"));
     }
+  });
+
+  it("tells rows apart by their fingerprint, one character anywhere", () => {
+    const rows = Array.from({ length: 2000 }, (_, i) => JSON.stringify([["id"], [[`t${i}`, 0]]]));
+    expect(new Set(rows.map(fingerprint)).size).toBe(rows.length);
+    expect(fingerprint("ab")).not.toBe(fingerprint("ba"));
+    expect(fingerprint("a")).toBe(fingerprint("a"));
+    expect(fingerprint("")).toMatch(/^[0-9a-f]{32}$/);
   });
 
   it("encode base64 as Buffer does", () => {
