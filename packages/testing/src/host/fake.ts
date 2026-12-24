@@ -18,6 +18,7 @@ import {
 } from "@stackforge/host-core";
 import type { z } from "zod";
 
+import { Faults } from "./faults.ts";
 import { memorySqlite } from "./sqlite.ts";
 
 export type { Mailbox } from "@stackforge/host-core";
@@ -62,10 +63,14 @@ export class HostFake {
   readonly published: { channel: string; key: string | null; event: string; data: unknown }[] = [];
   /** What the host keeps of the runs: `telemetry.search(...)` reads what the app logged. */
   readonly telemetry: Telemetry;
+  /** The failures a test asks for: `host.faults.add("email.send", { times: 2 })`. */
+  readonly faults = new Faults();
   readonly #host: Host;
   readonly #files: FileLimits | undefined;
   /** Tickets issued by `ticket`, beside the header's. */
   readonly #tickets = new Map<string, Actor>();
+  /** The request ids the test itself calls the host with. */
+  readonly #own: ReadonlySet<string>;
 
   /**
    * `person` answers for the people the header does not list: testApp gives every person an
@@ -88,8 +93,11 @@ export class HostFake {
       fileUrl?: HostDeps["fileUrl"];
       /** Answers the calls outside (`http.fetch`); absent, what the header's `outside` says. */
       outside?: HostDeps["outside"];
+      /** The request ids of the test itself, whose calls no simulated failure touches. */
+      own?: readonly string[];
     } = {},
   ) {
+    this.#own = new Set(options.own);
     const h = RecordingHeader.parse(header);
     this.#files = options.files;
     const now = options.now ?? (() => h.now);
@@ -137,6 +145,11 @@ export class HostFake {
         },
         now,
         nextId,
+        // The test's own reads and writes are not the app's: nothing makes them fail.
+        around: (call, run) =>
+          call.request_id !== null && this.#own.has(call.request_id)
+            ? run()
+            : this.faults.around(call, run),
         actor: (ticket) => h.tickets[ticket] ?? this.#tickets.get(ticket),
         secret: (name, person) =>
           person === undefined ? h.secrets[name] : h.person_secrets[person]?.[name],

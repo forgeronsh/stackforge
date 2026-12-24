@@ -5,7 +5,15 @@
 // in the audit.
 import type { Screen } from "@stackforge/blocks";
 import type { AppSpan, AuditEvent } from "@stackforge/contracts/host-api";
-import { HostFake } from "@stackforge/testing";
+import {
+  HostFake,
+  World,
+  type Answer,
+  type FailingOp,
+  type Fault,
+  type FaultOptions,
+  type OutsideCall,
+} from "@stackforge/testing";
 import type { z } from "zod";
 
 import type { AppOptions } from "./app.ts";
@@ -29,7 +37,6 @@ import {
   AppAccess,
   Failure,
   fileLimits,
-  outsideFetch,
   subjectsOf,
   type FileUrlGrant,
   type Grants,
@@ -83,9 +90,13 @@ export interface TestAppOptions {
     Record<string, (input: any, person: string) => unknown | Promise<unknown>>
   >;
   /**
-   * The world outside: what answers `ctx.http.fetch`, once the host let the address through.
-   * Absent, every address is UNAVAILABLE: a test never reaches the network by itself.
+   * What each address answers to `ctx.http.fetch`, once the host let it through:
+   * `{ "POST api.pay.example/charges": [status(503), json({ id: "ch_1" })] }`. `*` stands for
+   * anything, a list answers one after the other, and the first address that fits decides. One
+   * that is not listed is UNAVAILABLE: a test never reaches the network by itself.
    */
+  http?: Record<string, Answer | readonly Answer[]>;
+  /** What answers the addresses `http` does not list. */
   fetch?: (url: string, init: RequestInit) => Response | Promise<Response>;
 }
 
@@ -144,6 +155,19 @@ export interface TestApp {
    * to `uploadFile` as `fetch` to send a file as the page does. An address expires with `clock`.
    */
   fetch(url: string, init?: RequestInit): Promise<Response>;
+  /**
+   * Makes a call of the host fail as it would in production, whatever part of the app makes it:
+   * `app.fail("email.send", { times: 2 })`, `app.fail("kv.*", { error: "timeout" })`. It lasts
+   * until its `times` are spent, `clear()` on what it returns, or `app.recover()`.
+   */
+  fail(op: FailingOp, options?: FaultOptions): Fault;
+  /** Ends every failure `fail` started. */
+  recover(): void;
+  /** The world outside: what the app asked it, oldest first, and what an address answers next. */
+  readonly http: {
+    readonly calls: readonly OutsideCall[];
+    reply(address: string, answer: Answer | readonly Answer[]): void;
+  };
   /** Replaces names of the context (a service, a table) for the next calls. */
   override(values: Record<string, unknown>): void;
   readonly events: {
@@ -212,6 +236,10 @@ export function testPerson(
   });
 }
 
+/** The request ids of what the test itself reads and writes. */
+const SEED = "seed";
+const ROWS = "rows";
+
 export function testApp(options: TestAppOptions): TestApp {
   let now = new Date(options.now ?? "2027-01-01T09:00:00Z");
   let counter = 0;
@@ -234,6 +262,7 @@ export function testApp(options: TestAppOptions): TestApp {
 
   const fileAccess = fileLimits({ resources: registry.app.resources });
   const addresses = new Map<string, FileUrlGrant>();
+  const world = new World(options.http, options.fetch);
   const host = new HostFake(
     {
       recording: "host-api/1",
@@ -288,9 +317,8 @@ export function testApp(options: TestAppOptions): TestApp {
         addresses.set(url, grant);
         return url;
       },
-      ...(options.fetch === undefined
-        ? {}
-        : { outside: outsideFetch(async (url, init) => options.fetch!(url, init)) }),
+      outside: world.outside,
+      own: [SEED, ROWS],
       bridges: Object.fromEntries(
         [...registry.consumes.values()].map((c) => {
           const o = definitionOf(c)!.options;
@@ -441,7 +469,7 @@ export function testApp(options: TestAppOptions): TestApp {
       },
       seed: async (table, values = {}) => {
         const definition = tableOf(table as string | TableDefinition);
-        const session = new HostSession(transport, "seed");
+        const session = new HostSession(transport, SEED);
         const writes = new Writes(session, "batch");
         const repo = tableRepo(definition, writes, () => ({
           now: now.toISOString(),
@@ -456,7 +484,7 @@ export function testApp(options: TestAppOptions): TestApp {
       },
       rows: async (table) => {
         const definition = tableOf(table);
-        const session = new HostSession(transport, "rows");
+        const session = new HostSession(transport, ROWS);
         return tableRepo(definition, new Writes(session, "forbid"), () => ({
           now: "",
           by: "",
@@ -501,6 +529,9 @@ export function testApp(options: TestAppOptions): TestApp {
         if (body !== null) headers.set("content-length", String(body.length));
         return host.file(new Request(url, { ...init, headers, body }), grant);
       },
+      fail: (op, how) => host.faults.add(op, how),
+      recover: () => host.faults.clear(),
+      http: { calls: world.calls, reply: (address, answer) => world.reply(address, answer) },
       override: (values) => {
         overrides = { ...overrides, ...values };
       },
@@ -568,4 +599,14 @@ function value(field: string, schema: z.ZodType, n: number, now: Date, personId:
   }
 }
 export type { Grant, Grants } from "@stackforge/host-core";
+export {
+  down,
+  json,
+  status,
+  type Answer,
+  type FailingOp,
+  type Fault,
+  type FaultOptions,
+  type OutsideCall,
+} from "@stackforge/testing";
 export { OrgFake, type OrgApp, type OrgFakeOptions } from "@stackforge/testing";

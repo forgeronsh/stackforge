@@ -42,6 +42,7 @@ export {
   type AuditLog,
   type BridgeAnswer,
   type BridgeCall,
+  type CheckedCall,
   type DatabaseAccess,
   type FileUrlGrant,
   type HostDeps,

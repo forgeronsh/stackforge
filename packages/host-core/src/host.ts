@@ -208,6 +208,19 @@ export interface HostDeps {
   outside?: Outside;
   /** The platform's own domains, which no app reaches through `http.fetch`. */
   ownDomains?: readonly string[];
+  /**
+   * Runs the work of a call that passed every check, or something in its place: how a test makes
+   * a call fail as it would in production. A host that serves people never sets it.
+   */
+  around?(call: CheckedCall, run: () => unknown): unknown;
+}
+
+/** A call that passed the checks of the host. */
+export interface CheckedCall {
+  op: OpName;
+  /** The resource it is about; for `http.fetch`, the host name it calls. */
+  target: string | null;
+  request_id: string | null;
 }
 
 /** A database executor on one database of this host, sync on SQLite in memory. */
@@ -361,7 +374,7 @@ export class Host {
     // A limit the app declares on itself: nothing to allow, only to count.
     if (call.op === "rate.take") {
       const args = operations["rate.take"].args.parse(call.args);
-      return this.#guard(() => this.#deps.state.takeRate(args));
+      return this.#guard(call, () => this.#deps.state.takeRate(args));
     }
 
     // The person's own ops: no permission, not audited, but a person's ticket.
@@ -373,7 +386,7 @@ export class Host {
           "This call needs the ticket of a person of the organization.",
         );
       }
-      return this.#guard(() => this.#preferences(call.op, id, call.args));
+      return this.#guard(call, () => this.#preferences(call.op, id, call.args));
     }
 
     // An op without resource is guarded by its Trust permission, and is a sensitive access.
@@ -405,11 +418,13 @@ export class Host {
       if (call.op === "http.fetch") return this.#fetch(call, actor, permission);
       this.#record(call, "allow", null, actor, undefined, permission);
       const withTeams = this.#setup.grants.includes("directory.teams.read");
-      if (call.op === "people.get") return this.#guard(() => this.#get(call.args, withTeams));
-      if (call.op === "people.search") return this.#guard(() => this.#search(call.args, withTeams));
-      if (call.op === "teams.list") return this.#guard(() => this.#teams());
-      if (call.op === "notification.send") return this.#guard(() => this.#notification(call.args));
-      return this.#guard(() =>
+      if (call.op === "people.get") return this.#guard(call, () => this.#get(call.args, withTeams));
+      if (call.op === "people.search")
+        return this.#guard(call, () => this.#search(call.args, withTeams));
+      if (call.op === "teams.list") return this.#guard(call, () => this.#teams());
+      if (call.op === "notification.send")
+        return this.#guard(call, () => this.#notification(call.args));
+      return this.#guard(call, () =>
         this.#email(call, actor, operations["email.send"].args.parse(call.args)),
       );
     }
@@ -489,7 +504,7 @@ export class Host {
     // A sensitive access is audited once it passes the Trust checks, whatever the op then returns.
     if (sensitive) this.#record(call, "allow", null, actor, resource, null);
     const args = operations[call.op].args.parse(call.args) as Record<string, unknown>;
-    const reply = await this.#guard(() =>
+    const reply = await this.#guard(call, () =>
       call.op === "secret.get"
         ? this.#secret(resource, person)
         : this.#execute(call.op, resource, args),
@@ -601,9 +616,13 @@ export class Host {
     return { ...state, url };
   }
 
-  async #guard(run: () => unknown): Promise<HostReply> {
+  async #guard(call: Call, run: () => unknown): Promise<HostReply> {
+    const { around } = this.#deps;
     try {
-      return ok(await run());
+      if (around === undefined) return ok(await run());
+      const { target } = seenOf(call.op, call.resource, call.args);
+      const checked = { op: call.op, target, request_id: call.ctx?.request_id ?? null };
+      return ok(await around(checked, run));
     } catch (error) {
       if (!Failure.is(error)) throw error;
       return { ok: false, error: error.error };
@@ -647,7 +666,7 @@ export class Host {
         ),
       );
     }
-    const reply = await this.#guard(() =>
+    const reply = await this.#guard(call, () =>
       admin(call.op, operations[call.op].args.parse(call.args), id),
     );
     if (!reply.ok && reply.error.kind === "permission_denied") return deny(reply);
@@ -706,7 +725,7 @@ export class Host {
     const bridge = this.#deps.bridge;
     if (bridge === undefined)
       return deny(fail("unavailable", "No other app is reachable from this server."));
-    const reply = await this.#guard(() =>
+    const reply = await this.#guard(call, () =>
       bridge({
         from: this.#setup.app.id,
         name,
@@ -745,9 +764,9 @@ export class Host {
         `A call outside sends at most ${limits.http_body_bytes} bytes of body.`,
       );
     this.#record(audited, "allow", null, actor, undefined, permission);
-    if (outside === undefined)
-      return fail("unavailable", "This host does not call outside addresses.");
-    return this.#guard(async () => {
+    return this.#guard(call, async () => {
+      if (outside === undefined)
+        throw new Failure(hostError("unavailable", "This host does not call outside addresses."));
       url.hash = "";
       const reply = await outside({
         url: url.href,
