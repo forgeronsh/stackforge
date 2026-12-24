@@ -45,6 +45,8 @@ pub enum StartError {
         runtime: String,
         source: std::io::Error,
     },
+    #[error("this version of the app is being replaced")]
+    Retired,
     #[error("the app exited before it was ready ({0})")]
     Exited(String),
     #[error("the app did not listen on {0} within {1:?}")]

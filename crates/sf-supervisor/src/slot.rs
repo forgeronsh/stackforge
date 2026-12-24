@@ -99,6 +99,8 @@ struct State {
     process: Option<AppProcess>,
     /// Bumped at each start, so that the watchdog never kills a process it did not probe.
     generation: u64,
+    /// Another version takes over, or the server ends: nothing starts here any more.
+    retired: bool,
 }
 
 type OnEvent = Arc<dyn Fn(SlotEvent) + Send + Sync>;
@@ -150,6 +152,7 @@ impl Slot {
             state: tokio::sync::Mutex::new(State {
                 process: None,
                 generation: 0,
+                retired: false,
             }),
             in_flight: AtomicUsize::new(0),
             last_used: Mutex::new(Instant::now()),
@@ -178,6 +181,9 @@ impl Slot {
     /// When the process cannot start or is not ready within `start_timeout`.
     pub async fn acquire(self: &Arc<Self>) -> Result<Lease, StartError> {
         let mut state = self.state.lock().await;
+        if state.retired {
+            return Err(StartError::Retired);
+        }
         self.reap_exited(&mut state);
         if state.process.is_none() {
             let process = self.start().await?;
@@ -264,6 +270,17 @@ impl Slot {
     pub async fn stop(&self, reason: StopReason) {
         let mut state = self.state.lock().await;
         self.stop_locked(&mut state, reason).await;
+    }
+
+    /// Stops the process for good: nothing new is taken, and what is in progress gets `within` to
+    /// end.
+    pub async fn retire(&self, within: Duration) {
+        self.state.lock().await.retired = true;
+        let until = Instant::now() + within;
+        while self.in_flight.load(Ordering::SeqCst) > 0 && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        self.stop(StopReason::Shutdown).await;
     }
 
     async fn stop_locked(&self, state: &mut State, reason: StopReason) {

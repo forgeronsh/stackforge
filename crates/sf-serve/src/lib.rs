@@ -12,6 +12,7 @@ mod codemode;
 pub mod dev;
 pub mod door;
 mod files;
+mod floor;
 pub mod host_http;
 pub mod hub;
 pub mod install;
