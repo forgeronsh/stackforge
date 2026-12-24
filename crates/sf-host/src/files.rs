@@ -27,8 +27,8 @@ impl FileLimits {
     ///
     /// # Errors
     /// `too_large` or `constraint_failed`.
-    pub fn check(&self, size: usize, content_type: Option<&str>) -> Result<(), HostError> {
-        if u64::try_from(size).unwrap_or(u64::MAX) > self.max_bytes {
+    pub fn check(&self, size: u64, content_type: Option<&str>) -> Result<(), HostError> {
+        if size > self.max_bytes {
             return Err(HostError::new(
                 ErrorKind::TooLarge,
                 format!(
@@ -73,9 +73,9 @@ impl FileLimits {
 }
 
 /// The bytes a base64 text decodes to, without decoding it.
-pub(crate) fn decoded_len(base64: &str) -> usize {
+pub(crate) fn decoded_len(base64: &str) -> u64 {
     let padding = base64.bytes().rev().take_while(|b| *b == b'=').count();
-    (base64.len() / 4 * 3).saturating_sub(padding)
+    (base64.len() / 4 * 3).saturating_sub(padding) as u64
 }
 
 fn parse_size(size: &str) -> Option<u64> {
@@ -140,18 +140,24 @@ mod tests {
     }
 }
 
-/// What an address from `blob.url` lets its holder do, until `exp` (epoch seconds).
+/// What an address from `blob.url` or `blob.upload` lets its holder do, until `exp` (epoch seconds).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FileGrant {
     /// The resource name and the key of the file.
     pub r: String,
     pub k: String,
-    /// `GET` or `PUT`.
+    /// `GET`, `PUT`, or `UPLOAD`: the parts of one upload.
     pub m: String,
     pub exp: i64,
     /// For a PUT: the media type the upload must declare.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub t: Option<String>,
+    /// For a GET: the name the file is saved under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n: Option<String>,
+    /// For an UPLOAD: its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub u: Option<String>,
 }
 
 /// The signer of the addresses `blob.url` hands out: `<origin>/_sf/files/<token>`. The Local
@@ -236,6 +242,8 @@ mod url_tests {
             m: "PUT".into(),
             exp,
             t: Some("application/pdf".into()),
+            n: None,
+            u: None,
         }
     }
 

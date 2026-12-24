@@ -8,6 +8,8 @@ mod audit;
 mod check;
 mod clock;
 mod database;
+mod disk;
+mod file_access;
 mod files;
 mod http;
 mod instance;
@@ -16,6 +18,7 @@ mod mail;
 mod people;
 mod store;
 mod tickets;
+mod uploads;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -32,6 +35,7 @@ pub use audit::{
 };
 pub use clock::Clock;
 pub use database::{Migration, MigrationError};
+pub use disk::{Incoming, IncomingPart, StoredFile};
 pub use files::{FILE_URL_PATH, FileGrant, FileLimits, FileUrls};
 pub use http::{Outside, OutsideReply, OutsideRequest};
 pub use instance::{InstanceKey, KeyError, verify_signature};
@@ -205,8 +209,8 @@ pub struct Setup {
 pub enum Storage {
     /// Nothing outlives the host: the recordings.
     Memory,
-    /// One folder: `host.sqlite` (kv, blob, ids, audit, mail), `db/<name>.sqlite` and
-    /// `mail/<id>.eml`.
+    /// One folder: `host.sqlite` (kv, ids, audit, mail, what each file is), `files/` (the bytes
+    /// of the files), `db/<name>.sqlite` and `mail/<id>.eml`.
     Folder(PathBuf),
 }
 
@@ -514,72 +518,6 @@ impl Host {
     /// Sends the app's mails through `mailer` instead of keeping them as files.
     pub fn serve_mail(&mut self, mailer: Arc<dyn Mailer>) {
         self.mailer = Some(mailer);
-    }
-
-    /// Lets this host hand out addresses for its files (`blob.url`); the front that serves them
-    /// checks them with [`Host::open_file_url`].
-    pub fn serve_file_urls(&mut self, urls: FileUrls) {
-        self.file_urls = Some(urls);
-    }
-
-    /// What the address `token` allows, when this host signed it and it has not expired.
-    #[must_use]
-    pub fn open_file_url(&self, token: &str) -> Option<FileGrant> {
-        let now = jiff::Timestamp::now().as_second();
-        self.file_urls.as_ref()?.open(token, now)
-    }
-
-    /// The file an address downloads: its description and its bytes.
-    ///
-    /// # Errors
-    /// When the store cannot be read.
-    pub fn read_file(&self, grant: &FileGrant) -> Result<Option<(Value, Vec<u8>)>, HostError> {
-        lock(&self.store).describe(&grant.r, &grant.k)
-    }
-
-    /// Keeps the file an address uploads, under the limits the app declared.
-    ///
-    /// # Errors
-    /// `too_large` or `constraint_failed` when the app refuses the file.
-    pub fn write_file(
-        &self,
-        grant: &FileGrant,
-        content_type: Option<&str>,
-        body: &[u8],
-    ) -> OpResult {
-        if let Some(wanted) = &grant.t
-            && content_type.map(|t| {
-                t.split(';')
-                    .next()
-                    .unwrap_or_default()
-                    .trim()
-                    .to_lowercase()
-            }) != Some(wanted.to_lowercase())
-        {
-            return Err(HostError::new(
-                ErrorKind::ConstraintFailed,
-                format!("This address takes {wanted} only."),
-            ));
-        }
-        let limits = self
-            .setup
-            .resources
-            .iter()
-            .find(|r| r.kind == ResourceKind::Blob && r.name == grant.r)
-            .and_then(|r| r.files.as_ref());
-        if let Some(limits) = limits {
-            limits.check(body.len(), content_type)?;
-        }
-        lock(&self.store).put_blob(
-            &grant.r,
-            &grant.k,
-            body,
-            content_type,
-            None,
-            None,
-            false,
-            &self.setup.clock.now(),
-        )
     }
 
     /// Lets this host answer the Administration ops through `admin`. Only an app granted the
@@ -1167,60 +1105,6 @@ impl Host {
         })
     }
 
-    /// `blob.url`: an address to GET a file that exists or to PUT one the app accepts.
-    fn blob_url(&self, resource: &Resource, args: &Value) -> OpResult {
-        let Some(urls) = &self.file_urls else {
-            return Err(HostError::new(
-                ErrorKind::Unavailable,
-                "This host hands out no file addresses.",
-            ));
-        };
-        let key = args.get("key").and_then(Value::as_str).unwrap_or_default();
-        let method = args.get("method").and_then(Value::as_str).unwrap_or("GET");
-        let content_type = args.get("content_type").and_then(Value::as_str);
-        if method == "PUT" {
-            if resource.read_only {
-                return Err(HostError::new(
-                    ErrorKind::PermissionDenied,
-                    "The data domain is granted for reading only.",
-                ));
-            }
-            if let (Some(limits), Some(_)) = (&resource.files, content_type) {
-                limits.check(0, content_type)?;
-            }
-        } else if lock(&self.store).describe(&resource.name, key)?.is_none() {
-            return Err(HostError::new(
-                ErrorKind::PreconditionFailed,
-                format!("The blob `{key}` does not exist."),
-            ));
-        }
-        let seconds = args
-            .get("expires_seconds")
-            .and_then(Value::as_i64)
-            .unwrap_or(300);
-        let now = self.setup.clock.now();
-        let start = now
-            .parse::<jiff::Timestamp>()
-            .map_err(|_| HostError::new(ErrorKind::Internal, "The host clock cannot be read."))?;
-        let expires = start
-            .checked_add(jiff::SignedDuration::from_secs(seconds))
-            .map_err(|_| HostError::new(ErrorKind::Internal, "The expiry is out of range."))?;
-        let url = urls
-            .sign(&FileGrant {
-                r: resource.name.clone(),
-                k: key.to_owned(),
-                m: method.to_owned(),
-                exp: expires.as_second(),
-                t: content_type.map(str::to_owned),
-            })
-            .ok_or_else(|| HostError::new(ErrorKind::Internal, "The address cannot be signed."))?;
-        Ok(json!({
-            "url": url,
-            "method": method,
-            "expires_at": clock::format_timestamp(expires),
-        }))
-    }
-
     fn execute(
         &self,
         call: &check::Call,
@@ -1245,6 +1129,9 @@ impl Host {
             }
             ResourceKind::Kv => lock(&self.store).kv(&call.op, &resource.name, args, &now),
             ResourceKind::Blob if call.op == "blob.url" => self.blob_url(resource, args),
+            ResourceKind::Blob if call.op.starts_with("blob.upload") => {
+                self.blob_upload(&call.op, resource, args)
+            }
             ResourceKind::Blob => {
                 if call.op == "blob.put"
                     && let Some(limits) = &resource.files
@@ -1257,6 +1144,8 @@ impl Host {
                 }
                 let max = if streamed {
                     host::limits::BLOB_BYTES
+                } else if call.op == "blob.get" {
+                    host::limits::BLOB_READ_BYTES
                 } else {
                     host::limits::BLOB_JSON_BYTES
                 };
@@ -1442,6 +1331,14 @@ pub fn read_migrations(dir: &Path) -> std::io::Result<Vec<Migration>> {
                 .unwrap_or_default();
             Ok(Migration { name, sql })
         })
+        .collect()
+}
+
+/// The bytes a lowercase hex text says; what is not hex is left out.
+pub(crate) fn unhex(text: &str) -> Vec<u8> {
+    text.as_bytes()
+        .chunks(2)
+        .filter_map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
         .collect()
 }
 

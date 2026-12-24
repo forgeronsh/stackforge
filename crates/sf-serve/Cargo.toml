@@ -14,6 +14,7 @@ bytes.workspace = true
 chrono.workspace = true
 getrandom.workspace = true
 serde.workspace = true
+http-body.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["http2", "server"] }
 hyper-util = { workspace = true, features = ["http2", "server-auto", "server-graceful", "service"] }

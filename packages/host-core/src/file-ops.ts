@@ -46,6 +46,7 @@ export async function fileOp(
         resource,
         key,
         a.range as { offset: number; length?: number } | undefined,
+        limits.blob_read_bytes,
       );
       return found === null
         ? { object: null, body: null }
@@ -55,7 +56,10 @@ export async function fileOp(
       const body = fromBase64(a.body as string);
       if (body.length > limits.blob_json_bytes)
         throw new Failure(
-          hostError("too_large", "Send blobs this large through the streaming HTTP binding."),
+          hostError(
+            "too_large",
+            "Send a file this large in parts (blob.upload), or hand out an address (blob.url).",
+          ),
         );
       return putFile(store, limit, resource, key, body, a);
     }
@@ -71,7 +75,7 @@ export async function fileOp(
   }
 }
 
-/** A write, from the JSON op or from the streaming binding. */
+/** A write, once its size and type are checked. */
 async function putFile(
   store: FileStore,
   limit: FileLimits | undefined,

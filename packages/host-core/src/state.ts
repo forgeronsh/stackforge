@@ -8,6 +8,8 @@ import { byteLength, fromBase64, fromUtf8, toBase64, toBase64Url, utf8 } from ".
 import { Failure } from "./database.ts";
 import { Cron } from "./cron.ts";
 import { md5Hex } from "./digest.ts";
+import type { FileInfo, SentPart } from "./files.ts";
+import { PartsLost, UploadLedger } from "./uploads.ts";
 import { scalar, type SqlCell, type SqlDriver } from "./driver.ts";
 
 const SCHEMA = [
@@ -17,6 +19,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sf_blob (resource TEXT NOT NULL, key TEXT NOT NULL, body BLOB NOT NULL,
     content_type TEXT, metadata TEXT NOT NULL, uploaded_at TEXT NOT NULL, etag TEXT NOT NULL,
     PRIMARY KEY (resource, key))`,
+  `CREATE TABLE IF NOT EXISTS sf_upload_body (upload TEXT NOT NULL, part INTEGER NOT NULL,
+    body BLOB NOT NULL, etag TEXT NOT NULL, PRIMARY KEY (upload, part))`,
   `CREATE TABLE IF NOT EXISTS sf_message (id TEXT PRIMARY KEY, queue TEXT NOT NULL, body TEXT NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0, enqueued_at TEXT NOT NULL, visible_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_message_key (queue TEXT NOT NULL, key TEXT NOT NULL, id TEXT NOT NULL,
@@ -41,6 +45,12 @@ const json = <T>(cell: SqlCell): T | null =>
 /** Seconds added to an ISO timestamp, written without milliseconds as the contract writes them. */
 const plusSeconds = (at: string, seconds: number): string =>
   new Date(Date.parse(at) + seconds * 1000).toISOString().replace(".000Z", "Z");
+
+/** The etag of a file made of parts, as S3 and R2 give it: the MD5 of the parts' MD5s, and how many. */
+function partsEtag(parts: SentPart[]): string {
+  const digests = parts.flatMap((p) => (p.etag.match(/../g) ?? []).map((h) => parseInt(h, 16)));
+  return `${md5Hex(Uint8Array.from(digests))}-${parts.length}`;
+}
 
 /** A timer, or a message, is given up after this many attempts (as sf-jobs does). */
 export const MAX_TIMER_ATTEMPTS = 5;
@@ -93,9 +103,12 @@ export interface StateClock {
 export class HostState {
   readonly #sql: SqlDriver;
   readonly #clock: StateClock;
+  /** Which files are on their way in parts, and what arrived. */
+  readonly uploads: UploadLedger;
   constructor(sql: SqlDriver, clock: StateClock) {
     this.#sql = sql;
     this.#clock = clock;
+    this.uploads = new UploadLedger(sql);
     for (const statement of SCHEMA) sql.exec(statement);
   }
 
@@ -214,12 +227,118 @@ export class HostState {
     this.#sql.exec("DELETE FROM sf_blob WHERE resource = ? AND key = ?", [resource, key]);
   }
 
+  nextId(prefix: string): string {
+    return this.#clock.nextId(prefix);
+  }
+
+  /** The bytes of a file kept here; none when it does not exist. */
+  blobBody(resource: string, key: string): Uint8Array {
+    const row = this.#sql.exec("SELECT body FROM sf_blob WHERE resource = ? AND key = ?", [
+      resource,
+      key,
+    ]).rows[0];
+    return bytesOf(row?.[0] ?? null);
+  }
+
+  /** Writes a file here; null when a precondition is not met. */
+  putBlob(
+    resource: string,
+    file: {
+      key: string;
+      body: Uint8Array;
+      contentType: string | null;
+      metadata: Record<string, string>;
+      ifMatch?: string;
+      ifNoneMatch?: "*";
+      /** Of a file made of parts; otherwise the MD5 of its bytes. */
+      etag?: string;
+    },
+  ): FileInfo | null {
+    const { object } = this.blob("blob.head", resource, { key: file.key }) as {
+      object: FileInfo | null;
+    };
+    if (file.ifNoneMatch === "*" && object !== null) return null;
+    if (file.ifMatch !== undefined && object?.etag !== file.ifMatch) return null;
+    const info: FileInfo = {
+      key: file.key,
+      size: file.body.length,
+      etag: file.etag ?? md5Hex(file.body),
+      content_type: file.contentType,
+      uploaded_at: this.#clock.now(),
+      metadata: file.metadata,
+    };
+    this.#sql.exec(
+      `INSERT OR REPLACE INTO sf_blob
+         (resource, key, body, content_type, metadata, uploaded_at, etag)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        resource,
+        info.key,
+        file.body,
+        info.content_type,
+        JSON.stringify(info.metadata),
+        info.uploaded_at,
+        info.etag,
+      ],
+    );
+    return info;
+  }
+
+  // Uploads in parts, for a host without an object store: the parts wait in their own table.
+
+  startUpload(
+    resource: string,
+    file: { key: string; contentType: string | null; metadata: Record<string, string> },
+  ): string {
+    return JSON.stringify([this.#clock.nextId("prt"), resource, file]);
+  }
+
+  putPart(upload: string, part: number, body: Uint8Array): string {
+    const etag = md5Hex(body);
+    this.#sql.exec(
+      "INSERT OR REPLACE INTO sf_upload_body (upload, part, body, etag) VALUES (?, ?, ?, ?)",
+      [upload, part, body, etag],
+    );
+    return etag;
+  }
+
+  finishUpload(resource: string, key: string, upload: string, parts: SentPart[]): FileInfo {
+    const rows = this.#sql.exec(
+      "SELECT part, body, etag FROM sf_upload_body WHERE upload = ? ORDER BY part",
+      [upload],
+    ).rows;
+    if (rows.length === 0) throw new PartsLost(true);
+    if (parts.some((p, i) => Number(rows[i]?.[0]) !== p.part || rows[i]?.[2] !== p.etag))
+      throw new PartsLost(false);
+    const bodies = rows.map((row) => bytesOf(row[1] ?? null));
+    const body = new Uint8Array(bodies.reduce((size, b) => size + b.length, 0));
+    let at = 0;
+    for (const b of bodies) {
+      body.set(b, at);
+      at += b.length;
+    }
+    const [, , file] = JSON.parse(upload) as [
+      string,
+      string,
+      { contentType: string | null; metadata: Record<string, string> },
+    ];
+    const info = this.putBlob(resource, { ...file, key, body, etag: partsEtag(parts) });
+    if (info === null) throw new PartsLost(true);
+    this.dropUpload(upload);
+    return info;
+  }
+
+  dropUpload(upload: string): void {
+    this.#sql.exec("DELETE FROM sf_upload_body WHERE upload = ?", [upload]);
+  }
+
+  /** `blob.head`, `blob.delete` and `blob.list` on the files kept here. */
   blob(op: string, resource: string, a: Record<string, unknown>): unknown {
     const key = a.key as string;
-    const columns = "key, body, content_type, metadata, uploaded_at, etag";
-    const describe = (row: SqlCell[]) => ({
+    const columns = "key, length(body), content_type, metadata, uploaded_at, etag";
+    const describe = (row: SqlCell[]): FileInfo => ({
       key: String(row[0]),
-      size: bytesOf(row[1] ?? null).length,
+      size: Number(row[1]),
       etag: String(row[5]),
       content_type: text(row[2] ?? null),
       uploaded_at: String(row[4]),
@@ -231,50 +350,6 @@ export class HostState {
     if (op === "blob.head") {
       const row = find(key);
       return { object: row ? describe(row) : null };
-    }
-    if (op === "blob.get") {
-      const row = find(key);
-      if (!row) return { object: null, body: null };
-      const body = bytesOf(row[1] ?? null);
-      const range = a.range as { offset: number; length?: number } | undefined;
-      const part = range
-        ? body.subarray(
-            range.offset,
-            range.length === undefined ? undefined : range.offset + range.length,
-          )
-        : body;
-      return { object: describe(row), body: toBase64(part) };
-    }
-    if (op === "blob.put") {
-      const current = find(key);
-      if (a.if_none_match === "*" && current)
-        throw new Failure(hostError("precondition_failed", `The blob \`${key}\` already exists.`));
-      if (a.if_match !== undefined && (current ? String(current[5]) : undefined) !== a.if_match) {
-        throw new Failure(
-          hostError(
-            "precondition_failed",
-            `The blob \`${key}\` does not have the etag given in if_match.`,
-          ),
-        );
-      }
-      const body = fromBase64(a.body as string);
-      if (body.length > limits.blob_json_bytes)
-        throw new Failure(
-          hostError("too_large", "Send blobs this large through the streaming HTTP binding."),
-        );
-      const row: SqlCell[] = [
-        key,
-        body,
-        (a.content_type as string | undefined) ?? null,
-        JSON.stringify((a.metadata as Record<string, string> | undefined) ?? {}),
-        this.#clock.now(),
-        md5Hex(body),
-      ];
-      this.#sql.exec(
-        `INSERT OR REPLACE INTO sf_blob (resource, ${columns}) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [resource, ...(row as never[])],
-      );
-      return { object: describe(row) };
     }
     if (op === "blob.delete") {
       let deleted = 0;

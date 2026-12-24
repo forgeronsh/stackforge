@@ -189,6 +189,16 @@ pub enum HostCallOp {
     BlobPut,
     #[serde(rename = "blob.url")]
     BlobUrl,
+    #[serde(rename = "blob.upload")]
+    BlobUpload,
+    #[serde(rename = "blob.upload_status")]
+    BlobUploadStatus,
+    #[serde(rename = "blob.upload_part")]
+    BlobUploadPart,
+    #[serde(rename = "blob.upload_complete")]
+    BlobUploadComplete,
+    #[serde(rename = "blob.upload_abort")]
+    BlobUploadAbort,
     #[serde(rename = "blob.delete")]
     BlobDelete,
     #[serde(rename = "blob.list")]
@@ -300,6 +310,11 @@ impl ::std::fmt::Display for HostCallOp {
             Self::BlobGet => f.write_str("blob.get"),
             Self::BlobPut => f.write_str("blob.put"),
             Self::BlobUrl => f.write_str("blob.url"),
+            Self::BlobUpload => f.write_str("blob.upload"),
+            Self::BlobUploadStatus => f.write_str("blob.upload_status"),
+            Self::BlobUploadPart => f.write_str("blob.upload_part"),
+            Self::BlobUploadComplete => f.write_str("blob.upload_complete"),
+            Self::BlobUploadAbort => f.write_str("blob.upload_abort"),
             Self::BlobDelete => f.write_str("blob.delete"),
             Self::BlobList => f.write_str("blob.list"),
             Self::QueueSend => f.write_str("queue.send"),
@@ -359,6 +374,11 @@ impl ::std::str::FromStr for HostCallOp {
             "blob.get" => Ok(Self::BlobGet),
             "blob.put" => Ok(Self::BlobPut),
             "blob.url" => Ok(Self::BlobUrl),
+            "blob.upload" => Ok(Self::BlobUpload),
+            "blob.upload_status" => Ok(Self::BlobUploadStatus),
+            "blob.upload_part" => Ok(Self::BlobUploadPart),
+            "blob.upload_complete" => Ok(Self::BlobUploadComplete),
+            "blob.upload_abort" => Ok(Self::BlobUploadAbort),
             "blob.delete" => Ok(Self::BlobDelete),
             "blob.list" => Ok(Self::BlobList),
             "queue.send" => Ok(Self::QueueSend),

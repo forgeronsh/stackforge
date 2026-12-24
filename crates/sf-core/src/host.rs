@@ -206,6 +206,11 @@ pub mod limits {
     pub const BLOB_BYTES: usize = 104_857_600;
     pub const BLOB_KEY_BYTES: usize = 1024;
     pub const BLOB_URL_SECONDS: u64 = 3600;
+    pub const BLOB_READ_BYTES: usize = 16_777_216;
+    pub const BLOB_FILE_BYTES: u64 = 549_755_813_888;
+    pub const BLOB_PART_BYTES: u64 = 8_388_608;
+    pub const BLOB_PARTS: u64 = 10_000;
+    pub const BLOB_UPLOAD_SECONDS: i64 = 604_800;
     pub const QUEUE_MESSAGE_BYTES: usize = 131_072;
     pub const QUEUE_BATCH: usize = 100;
     pub const QUEUE_DELAY_SECONDS: i64 = 43_200;
@@ -235,6 +240,11 @@ pub mod limits {
             "blob_bytes": BLOB_BYTES,
             "blob_key_bytes": BLOB_KEY_BYTES,
             "blob_url_seconds": BLOB_URL_SECONDS,
+            "blob_read_bytes": BLOB_READ_BYTES,
+            "blob_file_bytes": BLOB_FILE_BYTES,
+            "blob_part_bytes": BLOB_PART_BYTES,
+            "blob_parts": BLOB_PARTS,
+            "blob_upload_seconds": BLOB_UPLOAD_SECONDS,
             "queue_message_bytes": QUEUE_MESSAGE_BYTES,
             "queue_batch": QUEUE_BATCH,
             "queue_delay_seconds": QUEUE_DELAY_SECONDS,
@@ -317,6 +327,11 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("blob.get", Some(ResourceKind::Blob)),
     ("blob.put", Some(ResourceKind::Blob)),
     ("blob.url", Some(ResourceKind::Blob)),
+    ("blob.upload", Some(ResourceKind::Blob)),
+    ("blob.upload_status", Some(ResourceKind::Blob)),
+    ("blob.upload_part", Some(ResourceKind::Blob)),
+    ("blob.upload_complete", Some(ResourceKind::Blob)),
+    ("blob.upload_abort", Some(ResourceKind::Blob)),
     ("blob.delete", Some(ResourceKind::Blob)),
     ("blob.list", Some(ResourceKind::Blob)),
     ("queue.send", Some(ResourceKind::Queue)),
@@ -427,7 +442,17 @@ pub fn op_kind(op: &str) -> Option<Option<ResourceKind>> {
 /// The ops that write to a kv or a blob store, refused on a domain granted for reading.
 #[must_use]
 pub fn writes_store(op: &str) -> bool {
-    matches!(op, "kv.put" | "kv.delete" | "blob.put" | "blob.delete")
+    matches!(
+        op,
+        "kv.put"
+            | "kv.delete"
+            | "blob.put"
+            | "blob.delete"
+            | "blob.upload"
+            | "blob.upload_part"
+            | "blob.upload_complete"
+            | "blob.upload_abort"
+    )
 }
 
 /// A resource name as the manifest declares it: `^[a-z][a-z0-9_-]{0,62}$`.

@@ -1,95 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { fakeBucket } from "../test/fake-bucket.ts";
 import { backUpFiles, backedUpRefs, r2FileStore, restoreFiles } from "./files.ts";
-
-interface Stored {
-  bytes: Uint8Array;
-  contentType: string | undefined;
-  custom: Record<string, string>;
-  etag: string;
-}
-
-/** The part of R2 the file store uses, in memory. */
-function fakeBucket() {
-  const objects = new Map<string, Stored>();
-  let counter = 0;
-  const meta = (key: string, o: Stored) => ({
-    key,
-    size: o.bytes.length,
-    etag: o.etag,
-    uploaded: new Date("2026-12-20T09:00:00Z"),
-    httpMetadata: o.contentType === undefined ? {} : { contentType: o.contentType },
-    customMetadata: o.custom,
-  });
-  const bucket = {
-    async head(key: string) {
-      const o = objects.get(key);
-      return o === undefined ? null : meta(key, o);
-    },
-    async get(key: string, options: { range?: { offset: number; length?: number } } = {}) {
-      const o = objects.get(key);
-      if (o === undefined) return null;
-      const r = options.range;
-      const part = r
-        ? o.bytes.slice(r.offset, r.length === undefined ? undefined : r.offset + r.length)
-        : o.bytes;
-      return {
-        ...meta(key, o),
-        body: new Blob([part as Uint8Array<ArrayBuffer>]).stream(),
-        arrayBuffer: async () =>
-          part.buffer.slice(part.byteOffset, part.byteOffset + part.byteLength),
-      };
-    },
-    async put(
-      key: string,
-      input: Uint8Array | ReadableStream,
-      options: {
-        onlyIf?: { etagDoesNotMatch?: string; etagMatches?: string };
-        httpMetadata?: { contentType?: string };
-        customMetadata?: Record<string, string>;
-      } = {},
-    ) {
-      const value =
-        input instanceof Uint8Array
-          ? input
-          : new Uint8Array(await new Response(input).arrayBuffer());
-      const current = objects.get(key);
-      if (options.onlyIf?.etagDoesNotMatch === "*" && current) return null;
-      if (options.onlyIf?.etagMatches !== undefined && current?.etag !== options.onlyIf.etagMatches)
-        return null;
-      counter += 1;
-      const stored: Stored = {
-        bytes: value,
-        contentType: options.httpMetadata?.contentType,
-        custom: options.customMetadata ?? {},
-        etag: `etag${counter}`,
-      };
-      objects.set(key, stored);
-      return meta(key, stored);
-    },
-    async delete(keys: string[]) {
-      for (const k of keys) objects.delete(k);
-    },
-    async list(o: { prefix: string; delimiter?: string; limit: number }) {
-      const keys = [...objects.keys()].filter((k) => k.startsWith(o.prefix)).sort();
-      const delimited = new Set<string>();
-      const found: ReturnType<typeof meta>[] = [];
-      for (const k of keys) {
-        const rest = k.slice(o.prefix.length);
-        const cut = o.delimiter ? rest.indexOf(o.delimiter) : -1;
-        if (cut >= 0) delimited.add(o.prefix + rest.slice(0, cut + 1));
-        else found.push(meta(k, objects.get(k) as Stored));
-      }
-      return {
-        objects: found.slice(0, o.limit),
-        delimitedPrefixes: [...delimited],
-        truncated: false,
-        cursor: undefined,
-      };
-    },
-  };
-  return { bucket: bucket as unknown as R2Bucket, objects };
-}
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 const file = (key: string, text = "hello") => ({
@@ -123,6 +35,50 @@ describe("the files of an App Host on R2", () => {
 
     expect(await store.delete("main", ["a/b.txt", "missing"])).toBe(1);
     expect(await store.head("main", "a/b.txt")).toBeNull();
+  });
+
+  it("answers no more bytes than asked, and nothing past the end", async () => {
+    const store = r2FileStore(fakeBucket().bucket, "h");
+    await store.put("main", file("k", "0123456789"));
+    await expect(store.get("main", "k", undefined, 9)).rejects.toMatchObject({
+      error: { kind: "too_large" },
+    });
+    const tail = await store.get("main", "k", { offset: 8, length: 100 }, 9);
+    expect(new TextDecoder().decode(tail?.body)).toBe("89");
+    const past = await store.get("main", "k", { offset: 10 }, 9);
+    expect(past?.info.size).toBe(10);
+    expect(past?.body).toHaveLength(0);
+  });
+
+  it("makes a file of its parts, and says when parts are lost", async () => {
+    const { bucket, uploads } = fakeBucket();
+    const store = r2FileStore(bucket, "h");
+    const big = new Uint8Array(6 * 1024 ** 2).fill(1);
+    const last = bytes("end");
+    const about = { key: "big", contentType: "video/mp4", metadata: { by: "test" } };
+    const upload = await store.startUpload("main", about);
+    const parts = [
+      { part: 1, size: big.length, etag: await store.putPart("main", "big", upload, 1, big) },
+      { part: 2, size: last.length, etag: await store.putPart("main", "big", upload, 2, last) },
+    ];
+    expect(await store.head("main", "big")).toBeNull();
+    const lost = [parts[0]!, { ...parts[1]!, etag: "other" }];
+    await expect(store.finishUpload("main", "big", upload, lost)).rejects.toMatchObject({
+      upload: false,
+    });
+    expect(await store.finishUpload("main", "big", upload, parts)).toMatchObject({
+      size: big.length + 3,
+      content_type: "video/mp4",
+      metadata: { by: "test" },
+      etag: expect.stringMatching(/^[0-9a-f]{32}-2$/),
+    });
+    await expect(store.finishUpload("main", "big", upload, parts)).rejects.toMatchObject({
+      upload: true,
+    });
+    const other = await store.startUpload("main", about);
+    await store.dropUpload("main", "big", other);
+    await store.dropUpload("main", "big", other);
+    expect(uploads.size).toBe(0);
   });
 
   it("does not see the files of another host", async () => {
@@ -165,5 +121,89 @@ describe("backups of the files", () => {
     expect(new TextDecoder().decode(back?.body)).toBe("alpha");
     expect(back?.info.content_type).toBe("text/plain");
     expect(await store.head("main", "later.txt")).toBeNull();
+  });
+
+  const MIB = 1024 ** 2;
+  const large = (size: number) =>
+    Uint8Array.from({ length: size }, (_, i) => (i * 31 + (i >> 13)) & 255);
+
+  it("copy a file too big for one write in ranges, both ways", async () => {
+    const live = fakeBucket();
+    const saved = fakeBucket();
+    const store = r2FileStore(live.bucket, "h1");
+    const body = large(20 * MIB + 5);
+    await store.put("main", { ...file("film"), body });
+    const whole = 10 * MIB;
+    const listed = await backUpFiles(live.bucket, "h1", saved.bucket, "acme", "tasks", whole);
+    expect(saved.writes).toHaveLength(3);
+    await store.delete("main", ["film"]);
+    const missing = await restoreFiles(
+      live.bucket,
+      "h1",
+      saved.bucket,
+      "acme",
+      "tasks",
+      listed,
+      whole,
+    );
+    expect(missing).toBe(0);
+    const back = await store.get("main", "film");
+    expect(back?.info).toMatchObject({ content_type: "text/plain", metadata: { by: "test" } });
+    expect(Buffer.compare(back!.body, body)).toBe(0);
+    expect(live.uploads.size + saved.uploads.size).toBe(0);
+  });
+
+  it("go on when one file cannot be copied, and a restore leaves that file alone", async () => {
+    const live = fakeBucket();
+    const saved = fakeBucket();
+    const store = r2FileStore(live.bucket, "h1");
+    await store.put("main", file("bad", "bad"));
+    await store.put("main", file("good", "good"));
+    const read = live.bucket.get.bind(live.bucket);
+    live.bucket.get = (async (key: string, o: R2GetOptions) => {
+      if (key.endsWith("/bad")) throw new Error("internal error (10001)");
+      return read(key, o);
+    }) as never;
+    const listed = await backUpFiles(live.bucket, "h1", saved.bucket, "acme", "tasks");
+    expect(listed.map((f) => [f.path, f.missed ?? false])).toEqual([
+      ["main/bad", true],
+      ["main/good", false],
+    ]);
+    expect(backedUpRefs("tasks", listed)).toHaveLength(1);
+    expect(await restoreFiles(live.bucket, "h1", saved.bucket, "acme", "tasks", listed)).toBe(0);
+    expect(live.objects.size).toBe(2);
+  });
+
+  it("take a file written again meanwhile as it is now", async () => {
+    const live = fakeBucket();
+    const saved = fakeBucket();
+    const store = r2FileStore(live.bucket, "h1");
+    await store.put("main", file("a", "old"));
+    const read = live.bucket.get.bind(live.bucket);
+    let changed = false;
+    live.bucket.get = (async (key: string, o: R2GetOptions) => {
+      if (!changed) {
+        changed = true;
+        await store.put("main", file("a", "new"));
+      }
+      return read(key, o);
+    }) as never;
+    const listed = await backUpFiles(live.bucket, "h1", saved.bucket, "acme", "tasks");
+    await store.delete("main", ["a"]);
+    await restoreFiles(live.bucket, "h1", saved.bucket, "acme", "tasks", listed);
+    expect(new TextDecoder().decode((await store.get("main", "a"))?.body)).toBe("new");
+  });
+
+  it("a restore does not copy again what did not change", async () => {
+    const live = fakeBucket({ pageSize: 2 });
+    const saved = fakeBucket();
+    const store = r2FileStore(live.bucket, "h1");
+    for (const key of ["a", "b", "c", "d", "e"]) await store.put("main", file(key, key));
+    const listed = await backUpFiles(live.bucket, "h1", saved.bucket, "acme", "tasks");
+    expect(listed).toHaveLength(5);
+    await store.put("main", file("c", "changed"));
+    live.writes.length = 0;
+    expect(await restoreFiles(live.bucket, "h1", saved.bucket, "acme", "tasks", listed)).toBe(0);
+    expect(live.writes).toEqual(["files/h1/main/c"]);
   });
 });

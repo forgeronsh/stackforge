@@ -1,11 +1,23 @@
 /**
- * Short-lived addresses for an app's files (`blob.url`): `https://<app>-<org>.<domain>/_sf/files/<token>`.
+ * Short-lived addresses for an app's files (`blob.url`, `blob.upload`): `https://<app>-<org>.<domain>/_sf/files/<token>`.
  * The token is signed by the platform (HMAC-SHA-256, a key derived from the platform's backup
- * secret); whoever holds it may GET or PUT that one file until it expires, with no session. The
- * App Host signs, the front door checks and serves, straight from the bucket: the bytes never
- * go through the app or through a JSON call.
+ * secret); whoever holds it may GET or PUT that one file, or send the parts of that one upload,
+ * until it expires, with no session. The App Host signs, the front door checks and serves,
+ * straight from the bucket: the bytes never go through the app or through a JSON call.
  */
-import { typeAccepted, type FileLimits } from "@stackforge/host-core";
+import { hostError, type HostError } from "@stackforge/contracts/host-api";
+import {
+  answerFile,
+  Failure,
+  PartsLost,
+  type FileInfo,
+  type FileLimits,
+  type FileTarget,
+  type SentPart,
+  type UploadState,
+} from "@stackforge/host-core";
+
+import { prefixOf, r2FileStore, sendPart } from "./files.ts";
 
 export const FILE_URL_PATH = "/_sf/files/";
 
@@ -16,13 +28,34 @@ export interface FileClaims {
   /** The resource name and the key of the file. */
   r: string;
   k: string;
-  m: "GET" | "PUT";
+  m: "GET" | "PUT" | "UPLOAD";
   /** Expiry, in epoch milliseconds. */
   e: number;
   /** For a PUT: the media type the upload must declare. */
   t?: string;
   /** The app's declared limits, checked on a PUT. */
   l?: FileLimits;
+  /** For an UPLOAD: its id in the App Host. */
+  u?: string;
+  /** For a GET: the name the file is saved under. */
+  n?: string;
+}
+
+/** What the App Host answers about an upload: a refusal as a value, a call keeps no error class. */
+export type UploadAnswer<T> = { ok: true; result: T } | { ok: false; error: HostError };
+
+/** The uploads of an App Host, as the front door reaches them. */
+export interface UploadHost {
+  uploadStatus(id: string): Promise<UploadState | null>;
+  /** Whether a part of this size may come, and where R2 takes it. */
+  uploadExpects(
+    id: string,
+    part: number,
+    size: number,
+  ): Promise<UploadAnswer<{ resource: string; key: string; store: string }>>;
+  uploadArrived(id: string, sent: SentPart): Promise<boolean>;
+  uploadComplete(id: string): Promise<UploadAnswer<FileInfo>>;
+  uploadAbort(id: string): Promise<boolean>;
 }
 
 const encoder = new TextEncoder();
@@ -89,61 +122,89 @@ export async function openFileUrl(
   }
 }
 
-const SAFE_INLINE = /^(?:image\/(?!svg)|audio\/|video\/|application\/pdf$)/i;
+function resultOf<T>(answer: UploadAnswer<T>): T {
+  if (!answer.ok) throw new Failure(answer.error);
+  return answer.result;
+}
 
-const refuse = (status: number, code: string, message: string) =>
-  new Response(JSON.stringify({ error: { code, message } }), {
-    status,
-    headers: { "content-type": "application/json", "cache-control": "no-store" },
-  });
+const UPLOAD_GONE = hostError(
+  "precondition_failed",
+  "This upload is given up or over: start another.",
+);
 
-/** Answers a request made at `/_sf/files/<token>`: GET, HEAD or PUT of one file. */
-export async function serveFileUrl(
+/** One upload: the App Host says what may come, the bytes go straight to the bucket. */
+function uploadTarget(
+  claims: FileClaims,
+  id: string,
+  bucket: R2Bucket,
+  host: UploadHost,
+): FileTarget["upload"] {
+  return {
+    status: () => host.uploadStatus(id),
+    part: async (part, size, body) => {
+      const to = resultOf(await host.uploadExpects(id, part, size));
+      let etag: string;
+      try {
+        etag = await sendPart(
+          bucket,
+          prefixOf(claims.h, to.resource) + to.key,
+          to.store,
+          part,
+          body ?? new Uint8Array(),
+        );
+      } catch (error) {
+        if (error instanceof PartsLost) throw new Failure(UPLOAD_GONE);
+        throw error;
+      }
+      if (!(await host.uploadArrived(id, { part, size, etag }))) throw new Failure(UPLOAD_GONE);
+      return etag;
+    },
+    complete: async () => resultOf(await host.uploadComplete(id)),
+    abort: () => host.uploadAbort(id),
+  };
+}
+
+/** Answers a request made at `/_sf/files/<token>`: one file, or the parts of one upload. */
+export function serveFileUrl(
   request: Request,
   claims: FileClaims,
   bucket: R2Bucket,
+  host?: UploadHost,
 ): Promise<Response> {
-  const key = `files/${claims.h}/${claims.r}/${claims.k}`;
-  const method = request.method;
-  if (claims.m === "GET" && (method === "GET" || method === "HEAD")) {
-    const object = method === "HEAD" ? await bucket.head(key) : await bucket.get(key);
-    if (object === null) return refuse(404, "NOT_FOUND", "This file does not exist.");
-    const type = object.httpMetadata?.contentType ?? "application/octet-stream";
-    const headers = new Headers({
-      "content-type": type,
-      "content-length": String(object.size),
-      etag: object.httpEtag,
-      "cache-control": "private, no-store",
-      // An upload is someone's content on the app's address: it never runs there.
-      "x-content-type-options": "nosniff",
-      "content-security-policy": "sandbox; default-src 'none'",
-      ...(SAFE_INLINE.test(type) ? {} : { "content-disposition": "attachment" }),
-    });
-    return new Response(method === "HEAD" ? null : (object as R2ObjectBody).body, { headers });
-  }
-  if (claims.m === "PUT" && method === "PUT") {
-    const size = Number(request.headers.get("content-length"));
-    if (!Number.isInteger(size) || size < 0 || request.headers.get("content-length") === null)
-      return refuse(411, "LENGTH_REQUIRED", "Send a Content-Length with the file.");
-    const type = request.headers.get("content-type") ?? undefined;
-    if (
-      claims.t !== undefined &&
-      type?.split(";")[0]?.trim().toLowerCase() !== claims.t.toLowerCase()
-    )
-      return refuse(415, "UNSUPPORTED_TYPE", `This address takes ${claims.t} only.`);
-    if (claims.l !== undefined) {
-      if (size > claims.l.maxBytes)
-        return refuse(413, "TOO_LARGE", `This app accepts files up to ${claims.l.maxBytes} bytes.`);
-      if (!typeAccepted(claims.l.types, type))
-        return refuse(415, "UNSUPPORTED_TYPE", "This app does not accept this file type.");
-    }
-    const object = await bucket.put(key, request.body, {
-      ...(type === undefined ? {} : { httpMetadata: { contentType: type } }),
-    });
-    return new Response(JSON.stringify({ key: claims.k, size: object.size, etag: object.etag }), {
-      status: 201,
-      headers: { "content-type": "application/json", "cache-control": "no-store" },
-    });
-  }
-  return refuse(405, "METHOD_NOT_ALLOWED", `This address takes ${claims.m} only.`);
+  const key = prefixOf(claims.h, claims.r) + claims.k;
+  return answerFile(
+    request,
+    {
+      method: claims.m,
+      ...(claims.t === undefined ? {} : { contentType: claims.t }),
+      ...(claims.l === undefined ? {} : { limits: claims.l }),
+      ...(claims.n === undefined ? {} : { filename: claims.n }),
+    },
+    {
+      head: () => r2FileStore(bucket, claims.h).head(claims.r, claims.k),
+      read: async (etag, range) => {
+        const object = await bucket.get(key, {
+          onlyIf: { etagMatches: etag },
+          ...(range === undefined ? {} : { range }),
+        });
+        return object !== null && "body" in object ? (object as R2ObjectBody).body : null;
+      },
+      write: async (body, _size, contentType) => {
+        const object = await bucket.put(key, body, {
+          ...(contentType === undefined ? {} : { httpMetadata: { contentType } }),
+        });
+        return {
+          key: claims.k,
+          size: object.size,
+          etag: object.etag,
+          content_type: contentType ?? null,
+          uploaded_at: object.uploaded.toISOString().replace(".000Z", "Z"),
+          metadata: {},
+        };
+      },
+      ...(claims.u === undefined || host === undefined
+        ? {}
+        : { upload: uploadTarget(claims, claims.u, bucket, host) }),
+    },
+  );
 }
