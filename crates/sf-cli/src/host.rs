@@ -397,7 +397,11 @@ impl Socket {
     }
 
     fn json(&self, method: &str, path: &str, body: &Value) -> Result<Value, Failure> {
-        let body = body.to_string();
+        let body = if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        };
         self.call(method, path, "application/json", body.as_bytes())
     }
 
@@ -449,9 +453,15 @@ impl Socket {
             self.token,
             body.len()
         )?;
-        stream.write_all(body)?;
+        // A server that refuses answers and closes without reading the rest: writing, then
+        // reading past the answer, fail. What it said counts when it is whole.
+        let sent = stream.write_all(body);
         let mut answer = Vec::new();
-        stream.read_to_end(&mut answer)?;
+        let read = stream.read_to_end(&mut answer);
+        if read_answer(&answer).is_none() {
+            sent?;
+            read?;
+        }
         Ok(answer)
     }
 
@@ -461,13 +471,21 @@ impl Socket {
     }
 }
 
-/// The status and the JSON body of an HTTP/1.1 answer, whole: the connection was closed. The
-/// server's answers are built in memory, so they carry their length and no chunks.
+/// The status and the JSON body of an HTTP/1.1 answer, `None` when it is cut. The server's
+/// answers are built in memory, so they carry their length and no chunks.
 fn read_answer(answer: &[u8]) -> Option<(u16, Value)> {
     let end = answer.windows(4).position(|w| w == b"\r\n\r\n")?;
     let head = std::str::from_utf8(answer.get(..end)?).ok()?;
     let status = head.get(9..12)?.parse().ok()?;
     let body = answer.get(end.checked_add(4)?..)?;
+    let length = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("content-length")
+            .then(|| value.trim().parse::<usize>().ok())?
+    });
+    if length.is_some_and(|length| body.len() < length) {
+        return None;
+    }
     Some((status, serde_json::from_slice(body).unwrap_or(Value::Null)))
 }
 
@@ -869,5 +887,33 @@ mod tests {
             read_answer(b"HTTP/1.1 200 OK\r\ncontent-length: 8\r\n\r\n{\"a\": 1}").unwrap();
         assert_eq!((status, &body["a"]), (200, &serde_json::json!(1)));
         assert!(read_answer(b"HTTP/1.1 200 OK\r\ncontent-le").is_none());
+        assert!(read_answer(b"HTTP/1.1 200 OK\r\ncontent-length: 8\r\n\r\n{\"a\"").is_none());
+    }
+
+    /// Linux tells a reader that the other end closed with bytes it had not read: the answer came
+    /// first, and it is whole.
+    #[cfg(unix)]
+    #[test]
+    fn an_answer_counts_when_the_server_leaves_the_rest_of_the_request() {
+        use std::io::{Read as _, Write as _};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("admin.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _some = stream.read(&mut [0; 16]).unwrap();
+            // The rest arrives, and is never read.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 8\r\n\r\n{\"a\": 1}")
+                .unwrap();
+        });
+        let socket = super::Socket {
+            path,
+            token: "t".into(),
+        };
+        let answer = socket.json("POST", "/v1/x", &serde_json::json!({ "b": 2 }));
+        server.join().unwrap();
+        assert_eq!(answer.unwrap()["a"], 1);
     }
 }

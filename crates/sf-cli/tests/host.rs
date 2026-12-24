@@ -269,7 +269,8 @@ fn an_organization_runs_its_own_server() {
         (0, &json!("already-live")),
         "{end}"
     );
-    let (_, status) = host.run(&["status"]);
+    let (code, status) = host.run(&["status"]);
+    assert_eq!(code, 0, "{status}");
     assert_eq!(status["apps"].as_array().unwrap().len(), 2, "{status}");
 
     let session = join(&host, "jules@acme.test");
