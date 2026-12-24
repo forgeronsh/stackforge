@@ -2036,9 +2036,14 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
 
   /**
    * Deletes the Organization for good: every app's host and databases, every backup, then this
-   * object's own storage. Nothing of it is left to restore.
+   * object's own storage. Nothing of it is left to restore. It waits for a backup
+   * or a restore under way, which would otherwise write some of it again afterwards.
    */
-  async destroy(): Promise<void> {
+  destroy(): Promise<void> {
+    return this.#alone(() => this.#destroy());
+  }
+
+  async #destroy(): Promise<void> {
     const handle = this.#rows("SELECT v FROM sf_org_config WHERE k = 'organization'")[0];
     const org = handle ? (JSON.parse(String(handle[0])) as OrganizationConfig).handle : null;
     await this.ctx.blockConcurrencyWhile(async () => {

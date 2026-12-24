@@ -98,7 +98,15 @@ export class BackupBucket extends DurableObject {
     return `\u0000${key}\u0000`;
   }
 
+  #delay = 0;
+
+  /** Makes each write take this long, as one to a distant bucket does. */
+  slowDown(ms: number): void {
+    this.#delay = ms;
+  }
+
   async put(key: string, bytes: Uint8Array): Promise<void> {
+    if (this.#delay > 0) await new Promise((resolve) => setTimeout(resolve, this.#delay));
     const mega = 1 << 20;
     await this.delete([key]);
     await this.ctx.storage.put(key, bytes.slice(0, mega));
@@ -480,6 +488,8 @@ export default {
       // The bytes the bucket holds for a key, base64: what a reader of the bucket would see.
       const ns = env.SF_BACKUP_BUCKET;
       const bucket = ns?.get(ns.idFromName("backups"));
+      const slow = url.searchParams.get("slow");
+      if (slow !== null) await bucket?.slowDown(Number(slow));
       const prefix = url.searchParams.get("list");
       if (prefix !== null)
         return Response.json(
