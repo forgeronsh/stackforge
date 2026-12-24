@@ -169,7 +169,7 @@ fn phases(events: &[Value]) -> Vec<String> {
         .collect()
 }
 
-/// `org backup` with 1.0.0 live, a change (1.1.0 again), then `org restore`.
+/// `org backup` with 0.1.0 live, a change (0.2.0 again), then `org restore`.
 fn restores_a_backup(cloud: &Cloud, home: &Path, dir: &Path) {
     let live = || {
         let (_, events) = stackforge(cloud, home, dir, &["status"]);
@@ -178,20 +178,20 @@ fn restores_a_backup(cloud: &Cloud, home: &Path, dir: &Path) {
     let (code, events) = stackforge(cloud, home, dir, &["org", "backup", "moreau"]);
     assert_eq!(code, 0);
     let key = end(&events)["backup"].as_str().unwrap().to_owned();
-    let (code, _) = stackforge(cloud, home, dir, &["rollback", "1.1.0"]);
+    let (code, _) = stackforge(cloud, home, dir, &["rollback", "0.2.0"]);
     assert_eq!(code, 0);
-    assert_eq!(live(), "1.1.0");
+    assert_eq!(live(), "0.2.0");
 
     // Without the handle said twice, nothing leaves this computer.
     let (code, events) = stackforge(cloud, home, dir, &["org", "restore", "moreau", &key]);
     assert_eq!(code, 1, "{events:?}");
-    assert_eq!(live(), "1.1.0");
+    assert_eq!(live(), "0.2.0");
 
     let restore = ["org", "restore", "moreau", &key, "--confirm", "moreau"];
     let (code, events) = stackforge(cloud, home, dir, &restore);
     assert_eq!(code, 0);
     assert_eq!(end(&events)["apps"], 1);
-    assert_eq!(live(), "1.0.0");
+    assert_eq!(live(), "0.1.0");
     let before = end(&events)["before"].clone();
     let (_, events) = stackforge(cloud, home, dir, &["org", "backups", "moreau"]);
     let backups = &end(&events)["backups"];
