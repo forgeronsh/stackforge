@@ -144,6 +144,8 @@ export interface TestApp {
     values?: Partial<Row>,
   ): Promise<Row>;
   rows(table: string | TableDefinition): Promise<Record<string, unknown>[]>;
+  /** What the host does each night: it empties the trash. `clock` says which day it is. */
+  nightly(): Promise<void>;
   runJob(job: JobDefinition, run?: { runId?: string }): Promise<void>;
   runSchedule<I extends z.ZodType>(
     schedule: ScheduleDefinition<I>,
@@ -482,6 +484,14 @@ export function testApp(options: TestAppOptions): TestApp {
           by: "",
         })).list();
       },
+      nightly: () =>
+        engine.nightly(
+          { scheduledAt: now },
+          {
+            person: { kind: "job", id: "_sf.nightly", levels: [] },
+            requestId: `job_${String((counter += 1)).padStart(4, "0")}`,
+          },
+        ),
       runJob: (job, run = {}) =>
         engine.runJob(
           job.name,

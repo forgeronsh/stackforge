@@ -4960,6 +4960,12 @@ pub struct Table {
     pub description: ::std::option::Option<TableDescription>,
     pub module: TableModule,
     pub row: SchemaRef,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub trash: ::std::option::Option<TableTrash>,
 }
 #[doc = "`TableDescription`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -5075,6 +5081,23 @@ impl<'de> ::serde::Deserialize<'de> for TableModule {
                 <D::Error as ::serde::de::Error>::custom(e.to_string())
             })
     }
+}
+#[doc = "`TableTrash`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct TableTrash {
+    pub days: ::std::num::NonZeroU64,
 }
 #[doc = "`View`"]
 #[derive(
