@@ -201,7 +201,7 @@ fn a_stop_lets_the_request_in_progress_end() {
     handle.shutdown();
     let answer = slow.join().unwrap();
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
-    assert!(answer.ends_with("slow"), "{answer}");
+    assert!(answer.ends_with("\"slow\""), "{answer}");
     assert!(started.elapsed() < Duration::from_secs(8));
     assert!(TcpStream::connect(front).is_err(), "the door is closed");
     let _cleaned = std::fs::remove_dir_all(&root);

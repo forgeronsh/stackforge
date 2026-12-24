@@ -12,6 +12,7 @@ pub mod backup;
 mod bridges;
 mod codemode;
 pub mod dev;
+pub mod dev_control;
 pub mod door;
 mod files;
 mod floor;
