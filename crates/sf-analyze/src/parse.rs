@@ -29,6 +29,8 @@ pub const SDK_FUNCTIONS: &[&str] = &[
     "policy",
     "action",
     "query",
+    "importer",
+    "exporter",
     "job",
     "schedule",
     "workflow",
