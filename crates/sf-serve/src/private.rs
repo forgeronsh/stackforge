@@ -22,14 +22,7 @@ pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     beside.push(".next");
     let beside = std::path::PathBuf::from(beside);
     let _left_by_a_crash = std::fs::remove_file(&beside);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&beside)?;
+    let mut file = create(&beside)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     std::fs::rename(&beside, path)?;
@@ -39,6 +32,21 @@ pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let _synced = dir.sync_all();
     }
     Ok(())
+}
+
+/// Opens a new file, readable by its owner only from the first byte.
+///
+/// # Errors
+/// When it exists, or cannot be made.
+pub fn create(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    options.open(path)
 }
 
 #[cfg(unix)]

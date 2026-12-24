@@ -565,15 +565,32 @@ pub(crate) fn serve_admin(
             }
         },
     );
+    let still = gauges.backups.as_ref().map(|b| Arc::clone(&b.still));
     let router = Router::new()
         .route("/v1/server", get(server))
         .route("/v1/apps", get(list))
         .route("/v1/invitations", post(invite))
+        .route("/v1/backups", post(back_up))
         .route("/v1/apps/{app}", get(status).delete(remove))
         .route("/v1/apps/{app}/installs", post(install))
         .route("/v1/apps/{app}/approve", post(approve))
         .route("/v1/apps/{app}/decline", post(decline))
         .route("/v1/apps/{app}/rollbacks", post(rollback))
+        .layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                let still = still.clone();
+                async move {
+                    // No version comes or goes while a backup is made; reading waits for nothing.
+                    let changes = request.method() != axum::http::Method::GET
+                        && request.uri().path().starts_with("/v1/apps/");
+                    let _held = match still {
+                        Some(still) if changes => Some(still.read_owned().await),
+                        _ => None,
+                    };
+                    next.run(request).await
+                }
+            },
+        ))
         .layer(DefaultBodyLimit::max(MAX_BUNDLE_BYTES + 4 * 1024 * 1024))
         .layer(guard)
         .with_state(Arc::new(Admin {
@@ -784,6 +801,17 @@ async fn server(State(admin): State<Arc<Admin>>) -> Response {
     let gauges = Arc::clone(&admin.gauges);
     match tokio::task::spawn_blocking(move || gauges.report()).await {
         Ok(report) => axum::Json(report).into_response(),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+/// Makes a backup now, and waits for it.
+async fn back_up(State(admin): State<Arc<Admin>>) -> Response {
+    let Some(backups) = admin.gauges.backups.clone() else {
+        return failed("this server has no [backup] in its file");
+    };
+    match backups.back_up().await {
+        Ok(written) => axum::Json(written.json()).into_response(),
         Err(e) => failed(&e.to_string()),
     }
 }
