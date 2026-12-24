@@ -31,7 +31,7 @@ import { definitionOf, type Branded } from "../definition.ts";
 import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from "../errors.ts";
 import type { OperationDefinition, RateLimit } from "../operations.ts";
 import { decode, toJson } from "./codec.ts";
-import { WriteConflict, Writes, kyselyFor, tableRepo } from "./database.ts";
+import { WriteConflict, Writes, kyselyFor } from "./database.ts";
 import {
   HostSession,
   MAIN,
@@ -42,6 +42,7 @@ import {
 } from "./host.ts";
 import { hostFetch } from "./http.ts";
 import { Registry, type Source } from "./registry.ts";
+import { tableRepo } from "./table-repo.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
 
 /*

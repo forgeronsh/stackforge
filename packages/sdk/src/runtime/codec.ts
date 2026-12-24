@@ -47,6 +47,13 @@ export function unwrap(schema: z.ZodType): { core: z.ZodType; nullable: boolean 
   return { core: current, nullable };
 }
 
+/** The Zod type under optional, nullable and the like: `string`, `date`, `array`. */
+export const typeOf = (schema: z.ZodType): string => def(unwrap(schema).core).type;
+
+/** What a list holds, or undefined for anything else. */
+export const elementOf = (schema: z.ZodType): z.ZodType | undefined =>
+  typeOf(schema) === "array" ? def(unwrap(schema).core).element : undefined;
+
 export type Storage = "TEXT" | "INTEGER" | "REAL" | "JSON";
 
 /** How a value of this schema is stored. */

@@ -23,7 +23,8 @@ export const limits = {
   /** D1 allows 100 bound parameters and statements of 100 KB. */
   sql_params: 100,
   sql_bytes: 100_000,
-  batch_statements: 100,
+  /** The writes of one action: they go out as one batch, and with its later reads (`pending`). */
+  batch_statements: 1000,
   /** Reads a batch asks the host to check again (`database.batch`, `reads`). */
   batch_reads: 1000,
   /** Workers KV: keys of 512 bytes. Values stay under 1 MiB so every target can hold them. */
@@ -299,6 +300,12 @@ export const operations = {
     args: Statement.extend({
       /** Gives the mark of this read, to name it later in the `reads` of a batch. */
       track: z.boolean().optional(),
+      /**
+       * The writes the caller keeps for its next batch. The host applies them, in order, runs
+       * the query, then undoes them: the caller reads its own writes, nobody else sees them. The
+       * query itself then writes nothing (`forbidden_statement`).
+       */
+      pending: z.array(Statement).max(limits.batch_statements).optional(),
     }),
     result: QueryResult,
   },
@@ -309,7 +316,7 @@ export const operations = {
       statements: z.array(Statement).min(1).max(limits.batch_statements),
       /**
        * What the writes were decided on. When the database moved past `revision`, the host runs
-       * each query again inside the transaction, before the statements, and refuses the batch
+       * each query again inside the transaction, at its place (`after`), and refuses the batch
        * with `precondition_failed` unless every one still gives the rows of its `digest`: two
        * callers that read the same row cannot both write over it. No query listed: any write
        * since `revision` refuses the batch.
@@ -318,7 +325,13 @@ export const operations = {
         .strictObject({
           revision: ReadMark.shape.revision,
           queries: z
-            .array(Statement.extend({ digest: ReadMark.shape.digest }))
+            .array(
+              Statement.extend({
+                digest: ReadMark.shape.digest,
+                /** How many of `statements` were pending at the read; it runs again after them. */
+                after: z.int().min(0).max(limits.batch_statements).optional(),
+              }),
+            )
             .max(limits.batch_reads),
         })
         .optional(),

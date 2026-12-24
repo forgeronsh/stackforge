@@ -8631,6 +8631,12 @@ pub struct HostOpsDatabaseBatchArgsReads {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsDatabaseBatchArgsReadsQueriesItem {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub after: ::std::option::Option<i64>,
     pub digest: HostOpsDatabaseBatchArgsReadsQueriesItemDigest,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub params: ::std::vec::Vec<HostOpsDatabaseBatchArgsReadsQueriesItemParamsItem>,
@@ -9546,6 +9552,8 @@ pub struct HostOpsDatabaseQuery {
 pub struct HostOpsDatabaseQueryArgs {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub params: ::std::vec::Vec<HostOpsDatabaseQueryArgsParamsItem>,
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub pending: ::std::vec::Vec<HostOpsDatabaseQueryArgsPendingItem>,
     pub sql: HostOpsDatabaseQueryArgsSql,
     #[serde(
         default,
@@ -9697,6 +9705,226 @@ impl ::std::str::FromStr for HostOpsDatabaseQueryArgsParamsItemVariant5Bigint {
     }
 }
 impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseQueryArgsParamsItemVariant5Bigint {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseQueryArgsPendingItem`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsDatabaseQueryArgsPendingItem {
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub params: ::std::vec::Vec<HostOpsDatabaseQueryArgsPendingItemParamsItem>,
+    pub sql: HostOpsDatabaseQueryArgsPendingItemSql,
+}
+#[doc = "`HostOpsDatabaseQueryArgsPendingItemParamsItem`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum HostOpsDatabaseQueryArgsPendingItemParamsItem {
+    Variant0,
+    Variant1(f64),
+    Variant2(::std::string::String),
+    Variant3(bool),
+    Variant4 {
+        #[serde(rename = "$blob")]
+        blob: HostOpsDatabaseQueryArgsPendingItemParamsItemVariant4Blob,
+    },
+    Variant5 {
+        #[serde(rename = "$bigint")]
+        bigint: HostOpsDatabaseQueryArgsPendingItemParamsItemVariant5Bigint,
+    },
+}
+impl ::std::convert::From<f64> for HostOpsDatabaseQueryArgsPendingItemParamsItem {
+    fn from(value: f64) -> Self {
+        Self::Variant1(value)
+    }
+}
+impl ::std::convert::From<bool> for HostOpsDatabaseQueryArgsPendingItemParamsItem {
+    fn from(value: bool) -> Self {
+        Self::Variant3(value)
+    }
+}
+#[doc = "`HostOpsDatabaseQueryArgsPendingItemParamsItemVariant4Blob`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseQueryArgsPendingItemParamsItemVariant4Blob(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseQueryArgsPendingItemParamsItemVariant4Blob {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseQueryArgsPendingItemParamsItemVariant4Blob>
+    for ::std::string::String
+{
+    fn from(value: HostOpsDatabaseQueryArgsPendingItemParamsItemVariant4Blob) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseQueryArgsPendingItemParamsItemVariant4Blob {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags(
+                    "^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$",
+                    "u",
+                )
+                .unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err ("doesn't match pattern \"^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$\"" . into ()) ;
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsDatabaseQueryArgsPendingItemParamsItemVariant4Blob
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseQueryArgsPendingItemParamsItemVariant4Blob {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseQueryArgsPendingItemParamsItemVariant4Blob {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseQueryArgsPendingItemParamsItemVariant4Blob {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseQueryArgsPendingItemParamsItemVariant5Bigint`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseQueryArgsPendingItemParamsItemVariant5Bigint(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseQueryArgsPendingItemParamsItemVariant5Bigint {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseQueryArgsPendingItemParamsItemVariant5Bigint>
+    for ::std::string::String
+{
+    fn from(value: HostOpsDatabaseQueryArgsPendingItemParamsItemVariant5Bigint) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseQueryArgsPendingItemParamsItemVariant5Bigint {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^-?\\d+$", "u").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^-?\\d+$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsDatabaseQueryArgsPendingItemParamsItemVariant5Bigint
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseQueryArgsPendingItemParamsItemVariant5Bigint {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseQueryArgsPendingItemParamsItemVariant5Bigint {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de>
+    for HostOpsDatabaseQueryArgsPendingItemParamsItemVariant5Bigint
+{
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseQueryArgsPendingItemSql`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseQueryArgsPendingItemSql(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseQueryArgsPendingItemSql {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseQueryArgsPendingItemSql> for ::std::string::String {
+    fn from(value: HostOpsDatabaseQueryArgsPendingItemSql) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseQueryArgsPendingItemSql {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 100000usize {
+            return Err("longer than 100000 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsDatabaseQueryArgsPendingItemSql {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseQueryArgsPendingItemSql {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseQueryArgsPendingItemSql {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseQueryArgsPendingItemSql {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,

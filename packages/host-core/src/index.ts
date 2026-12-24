@@ -13,7 +13,14 @@ export {
   type FileLimits,
   type FileStore,
 } from "./files.ts";
-export { AppDatabase, Failure, type QueryResult, type Statement } from "./database.ts";
+export {
+  AppDatabase,
+  Failure,
+  newRevisions,
+  type QueryResult,
+  type Revisions,
+  type Statement,
+} from "./database.ts";
 export { md5Hex, sha256 } from "./digest.ts";
 export {
   SqlFailure,

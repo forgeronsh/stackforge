@@ -13,11 +13,16 @@ export const archiveNotifications = action(
     output: z.object({ archived: z.int() }),
   },
   async ({ ids, read }, { notifications, person, clock }) => {
-    const mine: NotificationRow[] = await notifications.list({ where: { personId: person.id } });
-    const picked = mine.filter(
-      (n) => n.archivedAt === null && (read ? n.readAt !== null : ids.includes(n.id)),
-    );
-    for (const n of picked) await notifications.update(Notification.archive(n, clock.now()));
-    return { archived: picked.length };
+    const picked = {
+      personId: person.id,
+      archivedAt: null,
+      ...(read ? { readAt: { ne: null } } : { id: { in: ids } }),
+    };
+    let archived = 0;
+    for await (const n of notifications.each({ where: picked }) as AsyncIterable<NotificationRow>) {
+      await notifications.update(Notification.archive(n, clock.now()));
+      archived += 1;
+    }
+    return { archived };
   },
 );
