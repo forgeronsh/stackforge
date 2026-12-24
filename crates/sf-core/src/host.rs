@@ -234,6 +234,9 @@ pub mod limits {
     pub const SQL_BYTES: usize = 100_000;
     pub const BATCH_STATEMENTS: usize = 1000;
     pub const BATCH_READS: usize = 1000;
+    pub const SEARCH_TEXT: usize = 500;
+    pub const SEARCH_FIELDS: usize = 16;
+    pub const SEARCH_LIMIT: i64 = 100;
     pub const BATCH_RUNS: usize = 1000;
     pub const RUN_STEPS: usize = 1000;
     pub const RUN_TRIES: usize = 9;
@@ -274,6 +277,9 @@ pub mod limits {
             "sql_bytes": SQL_BYTES,
             "batch_statements": BATCH_STATEMENTS,
             "batch_reads": BATCH_READS,
+            "search_text": SEARCH_TEXT,
+            "search_fields": SEARCH_FIELDS,
+            "search_limit": SEARCH_LIMIT,
             "batch_runs": BATCH_RUNS,
             "run_steps": RUN_STEPS,
             "run_tries": RUN_TRIES,
@@ -364,6 +370,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("host.hello", None),
     ("database.query", Some(ResourceKind::Database)),
     ("database.batch", Some(ResourceKind::Database)),
+    ("database.search", Some(ResourceKind::Database)),
     ("database.run", Some(ResourceKind::Database)),
     ("kv.get", Some(ResourceKind::Kv)),
     ("kv.put", Some(ResourceKind::Kv)),

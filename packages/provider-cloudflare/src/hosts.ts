@@ -29,9 +29,12 @@ import {
 } from "@stackforge/contracts/trust";
 import {
   AppDatabase,
+  dropSearch,
+  isSearchTable,
   dropHistory,
   HOST_TABLES,
   type HistoryRules,
+  keepFields,
   keepHistory,
   newRevisions,
   type Revisions,
@@ -421,12 +424,14 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     const pending = migrations.slice(done);
     if (pending.length > 0) this.#revisions = newRevisions();
     this.ctx.storage.transactionSync(() => {
+      if (pending.length > 0) dropSearch(driver);
       dropHistory(driver);
       for (const [i, sql] of pending.entries()) {
         driver.exec(sql);
         driver.exec("INSERT INTO _sf_migration (n) VALUES (?)", [done + i]);
       }
       keepHistory(driver, history);
+      keepFields(driver);
     });
     return pending.length;
   }
@@ -549,7 +554,7 @@ export class DatabaseObject extends DurableObject<HostBindings> {
         )
         .raw(),
       ([type, name, sql]) => ({ type: String(type), name: String(name), sql: String(sql) }),
-    ).filter(({ name }) => all || name !== "_sf_host");
+    ).filter(({ name }) => !isSearchTable(name) && (all || name !== "_sf_host"));
   }
 
   /** Keeps what a set of tables is made of; their rows go in tables of their own. */
@@ -617,6 +622,7 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     this.ctx.storage.transactionSync(() => {
       // Tables come back in any order: references are checked when the transaction ends.
       sql.exec("PRAGMA defer_foreign_keys = ON");
+      dropSearch(durableSql(this.ctx.storage));
       for (const name of dropOrder(this.#tables().map((t) => ({ ...t, table: t.name }))))
         sql.exec(`DROP TABLE "${name}"`);
       for (const t of this.#tables())
@@ -632,15 +638,16 @@ export class DatabaseObject extends DurableObject<HostBindings> {
   }
 
   async run(
-    kind: "query" | "batch" | "run",
+    kind: "query" | "batch" | "run" | "search",
     payload: unknown,
     readOnly: boolean,
     from: DatabaseCaller,
     room: Pick<DatabaseRoom, "max" | "limit"> | null = null,
   ): Promise<Outcome<unknown> & { size: number }> {
     await this.#checkAlarm();
-    if (kind === "batch" || !READS.test(String((payload as { sql?: unknown }).sql)))
-      await this.#writable();
+    // A search may have its index to build.
+    const reads = kind === "query" && READS.test(String((payload as { sql?: unknown }).sql));
+    if (kind !== "run" && !reads) await this.#writable();
     const db = new AppDatabase(
       durableSql(this.ctx.storage),
       readOnly,
@@ -651,6 +658,8 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       if (kind === "run") return { ok: true, result: db.run(payload as never), size: this.size() };
       if (kind === "query")
         return { ok: true, result: db.query(payload as never), size: this.size() };
+      if (kind === "search")
+        return { ok: true, result: db.search(payload as never), size: this.size() };
       const result = db.batch(payload as never, timeOf(from));
       if ((payload as { work?: unknown }).work !== undefined) await this.#arm(from);
       return { ok: true, result, size: this.size() };
@@ -1853,7 +1862,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const readOnly = new Set(
       config.setup.resources.filter((r) => r.data_mode === "read").map((r) => r.name),
     );
-    const call = async (name: string, kind: "query" | "batch" | "run", payload: unknown) => {
+    const call = async (
+      name: string,
+      kind: "query" | "batch" | "run" | "search",
+      payload: unknown,
+    ) => {
       const outcome = (await this.#database(name).run(
         kind,
         payload,
@@ -1869,6 +1882,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const databases: DatabaseAccess = {
       query: (name, args) => call(name, "query", args),
       batch: (name, args) => call(name, "batch", args),
+      search: (name, args) => call(name, "search", args),
       run: (name, args) => call(name, "run", args),
     };
     const last = () =>

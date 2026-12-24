@@ -95,6 +95,17 @@ const sql = (text: string) =>
     ctx: { request_id: "req_test" },
   }) as Promise<Rows>;
 
+/** How many greetings answer a search, on the index the host keeps beside the app's tables. */
+const found = async (text: string) => {
+  const reply = (await appHost("call", {
+    op: "database.search",
+    resource: "main",
+    args: { table: "greetings", fields: { name: 1 }, text },
+    ctx: { request_id: "req_test" },
+  })) as { result: { hits: unknown[] } };
+  return reply.result.hits.length;
+};
+
 describe("backups of an Organization", () => {
   it("seals a backup for one Organization alone", async () => {
     const sealed = await sealBackup(SECRET, "globex", { hello: "world" });
@@ -128,6 +139,7 @@ describe("backups of an Organization", () => {
     await org("addToTeam", eve, "admin");
     const cookie = await signIn(eve);
     expect((await say(cookie, "Ada")).status).toBe(200);
+    expect(await found("ada")).toBe(1);
 
     await org("notify", "local.hello", {
       person: eve,
@@ -196,6 +208,7 @@ describe("backups of an Organization", () => {
 
     // After the backup: another greeting, another person, a new team.
     expect((await say(cookie, "Bob")).status).toBe(200);
+    expect(await found("bob")).toBe(1);
     await org("addPerson", { name: "Zed", email: "zed@globex.test" });
     await org("putTeam", "sales", "Sales");
 
@@ -213,6 +226,8 @@ describe("backups of an Organization", () => {
     expect((await say(cookie, "Cy")).status).toBe(401);
     const again = await signIn(eve);
     expect(await names(again)).toEqual(["Ada"]);
+    // The search index is not in the backup: it is made again from the rows put back.
+    expect([await found("ada"), await found("bob")]).toEqual([1, 0]);
     expect(await org("inboxOf", eve, null)).toMatchObject({
       unread: 1,
       entries: [{ title: "Hi" }],

@@ -10,6 +10,7 @@ mod clock;
 mod database;
 mod disk;
 mod faults;
+mod fields;
 mod file_access;
 mod files;
 mod history;
@@ -19,6 +20,7 @@ pub mod integrity;
 mod mail;
 mod people;
 mod quotas;
+mod search;
 mod store;
 mod telemetry;
 mod tickets;
@@ -1595,6 +1597,7 @@ impl Host {
                 let result = match call.op.as_str() {
                     "database.batch" => db.batch(args, clock, started, room),
                     "database.run" => db.runs(clock, |work, _| work.find(args)),
+                    "database.search" => db.search(args, clock, started, room),
                     _ => db.query(args, clock, started, room),
                 };
                 if room.is_some() {
@@ -1745,6 +1748,8 @@ fn seen_of(op: &str, raw: &Value) -> (Option<String>, Option<String>) {
                 0 | 1 => sql.to_owned(),
                 more => format!("({more} statements) {sql}"),
             }),
+        // What was looked for is a value: a trace shows only where.
+        None if op == "database.search" => text("table").map(|t| t.chars().take(128).collect()),
         None => text("sql").map(str::to_owned),
     };
     (target, detail)

@@ -39,6 +39,7 @@ test("filters by tag and by words, case aside", async () => {
   expect(titles(await app.run(listNotes, { tag: "Finance" }))).toEqual(["Budget"]);
   expect(titles(await app.run(listNotes, { search: "q1" }))).toEqual(["Budget"]);
   expect(titles(await app.run(listNotes, { search: "OFF" }))).toEqual(["Offsite"]);
+  expect(titles(await app.run(listNotes, { search: "bugdet" }))).toEqual(["Budget"]);
   expect(await app.run(listNotes, { search: "100%" })).toEqual([]);
 });
 

@@ -64,6 +64,8 @@ export class Writes {
   readonly #reads = new Map<string, Read>();
   #revision: string | undefined;
   #unchecked = false;
+  /** Goes up when what was read before no longer decides what comes next. */
+  round = 0;
   /** The first write of each batch, when the app has something to say with it: who writes. */
   readonly #opening: (() => Statement) | undefined;
 
@@ -137,6 +139,7 @@ export class Writes {
   undoTo(length: number): void {
     if (length === this.pending.length) return;
     this.pending.length = length;
+    this.round += 1;
     // What was read after them can no longer be checked: any write of another is then a conflict.
     this.#unchecked = true;
   }
@@ -167,6 +170,12 @@ export class Writes {
       });
     }
     return result;
+  }
+
+  /** A search, which sees the writes kept so far. Not tracked: the rows read after it are. */
+  search(args: Omit<OpArgs<"database.search">, "pending">): Promise<OpResult<"database.search">> {
+    const pending = this.pending.length > 0 ? { pending: [...this.pending] } : {};
+    return this.#session.call("database.search", MAIN, { ...args, ...pending });
   }
 
   /**
@@ -213,6 +222,7 @@ export class Writes {
   /** What was read so far decides nothing that comes next. */
   forgetReads(): void {
     this.#reads.clear();
+    this.round += 1;
     this.#unchecked = false;
     this.#revision = undefined;
   }
