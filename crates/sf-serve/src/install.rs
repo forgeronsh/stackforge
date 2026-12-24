@@ -35,6 +35,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
+use sf_contract::revocations::Revocation;
 use sf_core::host::Actor;
 use sf_front::{BoxFuture, Front, Lease, Upstream};
 use sf_host::{Clock, SignedTickets};
@@ -51,6 +52,7 @@ use crate::bridges::{BridgeApp, ServerBridges};
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::floor::Floor;
 use crate::manifest::AppBundle;
+use crate::revoke::Revoker;
 use crate::serve::{AppConfig, IntegrityWatch, ServeEvent};
 use crate::server::Gauges;
 use crate::sign_in::{AppGate, Org};
@@ -153,6 +155,18 @@ impl LiveApp {
             task.abort();
             let _ended = task.await;
         }
+    }
+
+    /// What `next`, a revocation list just taken, takes down of the live version.
+    pub(crate) fn flag_revoked(
+        &self,
+        held: &[Revocation],
+        next: &[Revocation],
+    ) -> Option<(String, Revocation)> {
+        self.installer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .flag_revoked(held, next, now())
     }
 
     /// The versions and the history, as the installer keeps them (Administration).
@@ -535,6 +549,7 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
 struct Admin {
     floor: Arc<Floor>,
     trust: Arc<ServerTrust>,
+    revoker: Arc<Revoker>,
     gauges: Arc<Gauges>,
 }
 
@@ -544,6 +559,7 @@ pub(crate) fn serve_admin(
     floor: Arc<Floor>,
     config: &InstallConfig,
     trust: Arc<ServerTrust>,
+    revoker: Arc<Revoker>,
     gauges: Arc<Gauges>,
 ) -> Result<Task<()>, DevError> {
     let _removed = std::fs::remove_file(socket);
@@ -610,6 +626,7 @@ pub(crate) fn serve_admin(
         .with_state(Arc::new(Admin {
             floor,
             trust,
+            revoker,
             gauges,
         }));
     Ok(tokio::spawn(async move {
@@ -816,8 +833,14 @@ fn same(given: &str, expected: &str) -> bool {
 
 /// The server as a whole: its apps' processes, its mail, its certificates.
 async fn server(State(admin): State<Arc<Admin>>) -> Response {
-    let gauges = Arc::clone(&admin.gauges);
-    match tokio::task::spawn_blocking(move || gauges.report()).await {
+    let report = move || {
+        let mut report = admin.gauges.report();
+        if let Some(fields) = report.as_object_mut() {
+            fields.insert("revocations".into(), admin.revoker.report());
+        }
+        report
+    };
+    match tokio::task::spawn_blocking(report).await {
         Ok(report) => axum::Json(report).into_response(),
         Err(e) => failed(&e.to_string()),
     }
@@ -1039,21 +1062,7 @@ async fn revocations(
     State(admin): State<Arc<Admin>>,
     axum::Json(envelope): axum::Json<Value>,
 ) -> Response {
-    let work = tokio::task::spawn_blocking(move || {
-        let (sequence, held) = admin.trust.receive(&envelope, now())?;
-        let entries = admin.trust.revoked();
-        let mut flagged = Vec::new();
-        for (name, app) in &admin.floor.installed.all() {
-            let installer = match app.installer.lock() {
-                Ok(guard) => guard,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            if let Some((version, entry)) = installer.flag_revoked(&held, &entries, now()) {
-                flagged.push(json!({ "app": name, "version": version, "reason": entry.reason }));
-            }
-        }
-        Ok(json!({ "sequence": sequence, "flagged": flagged }))
-    });
+    let work = tokio::task::spawn_blocking(move || admin.revoker.take(&envelope));
     answer(work.await)
 }
 

@@ -15,6 +15,7 @@ use crate::acme::CertEvent;
 use crate::backup::{BackupConfig, BackupEvent, Backups};
 use crate::dev::DevEvent;
 use crate::door::{Certs, Tls};
+use crate::revoke::RevocationEvent;
 use crate::serve::{AppMetrics, IntegrityWatch, ServeEvent, metrics_text};
 use crate::smtp::{MailEvent, MailQueue, SmtpConfig};
 
@@ -36,6 +37,9 @@ pub struct ServerConfig {
     pub sandbox: Option<PathBuf>,
     /// Its backups; `None` makes none.
     pub backup: Option<BackupConfig>,
+    /// Where Forgeron's revocation list is read; `None` leaves it to the operator. A server
+    /// whose root names no revocation key reads nothing.
+    pub revocations: Option<String>,
 }
 
 /// Something the server did, for its logs.
@@ -44,6 +48,7 @@ pub enum ServerEvent {
     Mail(MailEvent),
     Certificate(CertEvent),
     Backup(BackupEvent),
+    Revocations(RevocationEvent),
     Warning(String),
 }
 

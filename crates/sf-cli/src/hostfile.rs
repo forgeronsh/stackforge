@@ -141,6 +141,10 @@ pub struct Trust {
     /// Lets unsealed and development versions run: never on a server people work on.
     #[serde(default)]
     pub developer_mode: bool,
+    /// Where Forgeron's signed revocation list is read, every fifteen minutes; empty never reads
+    /// it. Without a Forgeron key in the root there is nothing to read.
+    #[serde(default = "forgeron_list")]
+    pub revocations: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -158,6 +162,10 @@ pub struct Backup {
     /// A command run after each one, with its path as last argument.
     #[serde(default)]
     pub after: Vec<String>,
+}
+
+fn forgeron_list() -> String {
+    format!("{}/v1/revocations", crate::identity::DEFAULT_ACCOUNT_URL)
 }
 
 const fn yes() -> bool {
@@ -468,6 +476,7 @@ impl HostFile {
                 metrics_listen: self.server.metrics_listen,
                 backup: self.backup(path)?,
                 sandbox: self.sandbox(path)?,
+                revocations: Some(self.trust.revocations.clone()).filter(|u| !u.is_empty()),
             }),
         })
     }

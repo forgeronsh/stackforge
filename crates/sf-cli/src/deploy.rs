@@ -16,6 +16,7 @@ use sf_identity::{Client, RawCall, Settings};
 use sf_term::{Step, Term};
 use sha2::{Digest as _, Sha256};
 
+use crate::build::{self, Made};
 use crate::cli::{DeployArgs, RollbackArgs, StatusArgs};
 use crate::codes;
 use crate::failure::Failure;
@@ -278,8 +279,9 @@ fn step_label(name: &str) -> &'static str {
     }
 }
 
-fn step_running(name: &str) -> &'static str {
+fn step_running(name: &str, own: bool) -> &'static str {
     match name {
+        "seal" if own => "yours alone",
         "install-deps" => "installing from the lockfile, no scripts",
         "analyze" => "Static Analyser",
         "build" => "building in a sealed container",
@@ -298,6 +300,8 @@ struct Drawing<'a> {
     drawn: Vec<String>,
     logs: Vec<String>,
     verbose: bool,
+    /// A bundle built here: Forgeron does not seal it.
+    own: Option<&'a OwnBuild<'a>>,
 }
 
 impl<'a> Drawing<'a> {
@@ -308,6 +312,7 @@ impl<'a> Drawing<'a> {
             drawn: vec!["upload".to_owned()],
             logs: Vec::new(),
             verbose,
+            own: None,
         }
     }
 
@@ -323,7 +328,7 @@ impl<'a> Drawing<'a> {
             }
         };
         match state {
-            "done" => self.term.ok(step, step_running(name)),
+            "done" => self.term.ok(step, step_running(name, self.own.is_some())),
             "skipped" => self.term.ok(step, "nothing to do"),
             _ => self.term.fail(step, "failed"),
         }
@@ -348,10 +353,13 @@ impl<'a> Drawing<'a> {
                     "running" if !self.drawn.contains(&name) => {
                         if let Some((previous, step)) = self.running.take() {
                             // A step that never said it ended: it ended when the next began.
-                            self.term.ok(step, step_running(&previous));
+                            self.term
+                                .ok(step, step_running(&previous, self.own.is_some()));
                             self.drawn.push(previous);
                         }
-                        let step = self.term.step(step_label(&name), step_running(&name));
+                        let step = self
+                            .term
+                            .step(step_label(&name), step_running(&name, self.own.is_some()));
                         self.running = Some((name, step));
                     }
                     "done" | "skipped" | "failed" => self.close(&name, state),
@@ -380,7 +388,7 @@ impl<'a> Drawing<'a> {
     fn stop(&mut self, ok: bool) {
         if let Some((name, step)) = self.running.take() {
             if ok {
-                self.term.ok(step, step_running(&name));
+                self.term.ok(step, step_running(&name, self.own.is_some()));
             } else {
                 self.term.fail(step, "stopped");
             }
@@ -479,8 +487,11 @@ pub fn run(term: &Term, args: &DeployArgs, verbose: bool) -> Result<Exit, Failur
     term.header(
         "deploy",
         &format!("{} → {org}", project.id),
-        json!({ "app": project.id, "organization": org }),
+        json!({ "app": project.id, "organization": org, "dev": args.dev }),
     );
+    if args.dev {
+        return dev(term, &cloud, &org, project, args, verbose);
+    }
 
     let step = term.step("Upload", "the files Forgeron Cloud does not have");
     let (files, skipped) = source_files(&project.root)?;
@@ -578,7 +589,140 @@ pub fn run(term: &Term, args: &DeployArgs, verbose: bool) -> Result<Exit, Failur
         ));
     }
 
-    follow(term, &cloud, &id, &org, &project, args, verbose)
+    follow(
+        term,
+        &cloud,
+        &id,
+        &org,
+        &project,
+        args,
+        Drawing::new(term, verbose),
+    )
+}
+
+/// `stackforge deploy --dev`: the bundle is built here and goes up whole. Forgeron Cloud reads
+/// it and writes its statement; this computer's seal is the only one.
+fn dev(
+    term: &Term,
+    cloud: &Cloud,
+    org: &str,
+    mut project: Project,
+    args: &DeployArgs,
+    verbose: bool,
+) -> Result<Exit, Failure> {
+    project.version = dev_version(&project.version, sf_identity::now().timestamp());
+    let out = build::default_out(&project).with_file_name("dev.sfb");
+    let packed = match build::make(term, &project, &out, true)? {
+        Made::Bundle(packed) => packed,
+        Made::Refused(exit) => return Ok(exit),
+    };
+
+    let step = term.step("Upload", "the bundle");
+    let archive = std::fs::read(&out).map_err(|e| Failure::io(&out, &e))?;
+    let hex: String = Sha256::digest(&archive)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let file = SourceFile {
+        path: "dev.sfb".to_owned(),
+        size: packed.bytes,
+        digest: format!("sha256:{hex}"),
+        absolute: out,
+    };
+    let mut request = json!({
+        "format": "stackforge.deploy-request/1",
+        "organization": org,
+        "app": project.id,
+        "from": {
+            "kind": "bundle",
+            "bundle": { "digest": file.digest, "size": file.size },
+            "distribution": "development",
+        },
+        "cli": { "version": crate::cli::VERSION },
+    });
+    if let (Some(message), Some(map)) = (&args.message, request.as_object_mut()) {
+        map.insert("message".to_owned(), json!(message));
+    }
+    let started = cloud
+        .post_ok(
+            &format!("/v1/orgs/{org}/apps/{}/deploys", project.id),
+            &request,
+        )
+        .and_then(|created| {
+            let id = created
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            uploads(
+                cloud,
+                std::slice::from_ref(&file),
+                &strings(created.get("missing")),
+            )?;
+            cloud.post_ok(&format!("/v1/deploys/{id}/start"), &json!({}))?;
+            Ok(id)
+        });
+    let id = match started {
+        Ok(id) => id,
+        Err(error) => {
+            term.fail(step, "refused");
+            return Err(error);
+        }
+    };
+    term.ok(step, &human_bytes(file.size));
+    let own = OwnBuild {
+        digest: &packed.digest,
+        organization: org,
+        app: &project.id,
+        version: &project.version,
+    };
+    let mut drawing = Drawing::new(term, verbose);
+    drawing.own = Some(&own);
+    // Done here already: nothing of them happens in the cloud.
+    for step in ["install-deps", "analyze", "build"] {
+        drawing.drawn.push(step.to_owned());
+    }
+    follow(term, cloud, &id, org, &project, args, drawing)
+}
+
+/// The number of a development version: before the version it prepares, after the ones already
+/// tried. `at` is in seconds.
+fn dev_version(version: &str, at: i64) -> String {
+    let core = version.split('+').next().unwrap_or(version);
+    let separator = if core.contains('-') { '.' } else { '-' };
+    format!("{core}{separator}dev.{at}")
+}
+
+/// The bundle this computer built, which nothing else checked.
+struct OwnBuild<'a> {
+    digest: &'a str,
+    organization: &'a str,
+    app: &'a str,
+    version: &'a str,
+}
+
+impl OwnBuild<'_> {
+    /// Whether `statement` (base64) speaks of this bundle and of nothing more than a trial:
+    /// this computer's seal is the only one on it, so it reads what it signs.
+    fn says(&self, statement: &str) -> bool {
+        let Some(said) = STANDARD
+            .decode(statement)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        else {
+            return false;
+        };
+        let field = |path: &str| said.pointer(path).and_then(Value::as_str);
+        let one = said
+            .get("subject")
+            .and_then(Value::as_array)
+            .is_some_and(|s| s.len() == 1);
+        one && field("/subject/0/digest/sha256") == self.digest.strip_prefix("sha256:")
+            && field("/predicate/distribution") == Some("development")
+            && field("/predicate/signedFor") == Some(self.organization)
+            && field("/predicate/app/id") == Some(self.app)
+            && field("/predicate/app/version") == Some(self.version)
+    }
 }
 
 /// Follows a deploy to its end, sealing and confirming on the way.
@@ -589,9 +733,9 @@ fn follow(
     org: &str,
     project: &Project,
     args: &DeployArgs,
-    verbose: bool,
+    mut drawing: Drawing<'_>,
 ) -> Result<Exit, Failure> {
-    let mut drawing = Drawing::new(term, verbose);
+    let own = drawing.own;
     let mut after = 0_u64;
     let mut sealed = false;
     let mut confirmed = false;
@@ -627,6 +771,14 @@ fn follow(
                     .pointer("/needs/seal/statement")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
+                if own.is_some_and(|own| !own.says(statement)) {
+                    drawing.stop(false);
+                    let _cancelled = cloud.post(&format!("/v1/deploys/{id}/cancel"), &json!({}));
+                    return Err(Failure::new(Finding::error(
+                        codes::OTHER_STATEMENT,
+                        "Forgeron Cloud asked to seal something else than the bundle built here.",
+                    )));
+                }
                 let seal = publisher_seal(cloud, statement)?;
                 cloud.post_ok(&format!("/v1/deploys/{id}/seal"), &seal)?;
                 sealed = true;
@@ -658,10 +810,18 @@ fn follow(
                 drawing.stop(true);
                 let mut finding = Finding::error(
                     codes::CONFIRM_MIGRATIONS,
-                    "A destructive migration needs your confirmation.",
+                    if own.is_some() {
+                        "A new migration of a development version needs your confirmation."
+                    } else {
+                        "A destructive migration needs your confirmation."
+                    },
                 );
                 for name in &missing {
-                    finding = finding.note(format!("{name} removes data that cannot come back"));
+                    finding = finding.note(if own.is_some() {
+                        format!("{name} runs on the live data, and Forgeron did not check it")
+                    } else {
+                        format!("{name} removes data that cannot come back")
+                    });
                 }
                 let flags: Vec<String> = missing
                     .iter()
@@ -704,6 +864,13 @@ fn follow(
                     term.paint().green("●"),
                     term.paint().bold(&format!("{} {version}", project.id))
                 ));
+                if own.is_some() {
+                    term.line(&format!(
+                        "  {}",
+                        term.paint()
+                            .dim("A development version: it runs for 7 days at most.")
+                    ));
+                }
                 term.link("App", address);
                 return Ok(term.end(Exit::Done, json!({ "deploy": deploy, "address": address })));
             }
@@ -833,7 +1000,50 @@ pub fn status(term: &Term, args: &StatusArgs) -> Result<Exit, Failure> {
 
 #[cfg(test)]
 mod tests {
-    use super::{sendable, source_files};
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+    use serde_json::json;
+
+    use super::{OwnBuild, dev_version, sendable, source_files};
+
+    #[test]
+    fn a_development_version_comes_before_the_one_it_prepares() {
+        assert_eq!(dev_version("0.2.0", 1_798_126_286), "0.2.0-dev.1798126286");
+        assert_eq!(dev_version("1.0.0-rc.1+ci.7", 5), "1.0.0-rc.1.dev.5");
+    }
+
+    #[test]
+    fn seals_only_the_statement_of_the_bundle_built_here() {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let own = OwnBuild {
+            digest: &digest,
+            organization: "moreau",
+            app: "lea.notes",
+            version: "0.2.0-dev.5",
+        };
+        let said = json!({
+            "subject": [{ "name": "bundle.json", "digest": { "sha256": "a".repeat(64) } }],
+            "predicate": {
+                "app": { "id": "lea.notes", "version": "0.2.0-dev.5" },
+                "distribution": "development",
+                "signedFor": "moreau",
+            },
+        });
+        let says =
+            |statement: &serde_json::Value| own.says(&STANDARD.encode(statement.to_string()));
+        assert!(says(&said));
+        for (path, other) in [
+            ("/subject/0/digest/sha256", "b".repeat(64)),
+            ("/predicate/distribution", "internal".to_owned()),
+            ("/predicate/signedFor", "eve".to_owned()),
+            ("/predicate/app/id", "lea.crm".to_owned()),
+        ] {
+            let mut changed = said.clone();
+            *changed.pointer_mut(path).unwrap() = json!(other);
+            assert!(!says(&changed), "{path}");
+        }
+        assert!(!own.says("not base64"));
+    }
 
     #[test]
     fn lists_the_project_but_hidden_files_and_dependencies() {
