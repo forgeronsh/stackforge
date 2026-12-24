@@ -14,6 +14,7 @@ export type DefinitionKind =
   | "query"
   | "job"
   | "schedule"
+  | "workflow"
   | "handler"
   | "event"
   | "message"

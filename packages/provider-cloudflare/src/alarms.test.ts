@@ -9,7 +9,7 @@ import { startWorkerd, type Workerd } from "./testing.ts";
 
 /** A small app with a timer, a cron and a queued handler: each writes to the kv `main`, a data domain's resource. */
 const APP = `
-import { action, app, event, handler, job, schedule, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
+import { action, app, event, handler, job, schedule, workflow, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
 
 export const notes = app({
   id: "local.notes",
@@ -66,6 +66,21 @@ export const echo = handler(
     await kv.put("echo", [note, at instanceof Date, person.kind].join(" "));
   },
 );
+
+export const trip = workflow(
+  { name: "trip", input: z.object({ note: z.string() }), waitsFor: ["note.shouted"] },
+  async ({ note }, { step }) => {
+    await step.run("leave", ({ kv }) => kv.put("trip", "left"));
+    await step.sleep("rest", "1s");
+    const heard = await step.waitFor("heard", { event: shouted, match: { note }, within: "1d" });
+    await step.run("arrive", ({ kv }) => kv.put("trip", "heard " + (heard?.note ?? "nothing")));
+  },
+);
+
+export const travel = action(
+  { name: "notes.travel", description: "Starts a trip.", access: "write", input: z.object({ note: z.string() }) },
+  ({ note }, { workflows }) => workflows.start(trip, { note }),
+);
 `;
 
 const header = (now?: string) => ({
@@ -79,6 +94,7 @@ const header = (now?: string) => ({
     { kind: "kv", name: "main", data_domain: "notes" },
     { kind: "schedule", name: "ping" },
     { kind: "queue", name: "main" },
+    { kind: "job", name: "trip" },
   ],
   agreements: ["notes"],
   crons: [{ name: "morning", cron: "0 8 * * *", timezone: "Europe/Paris" }],
@@ -180,6 +196,30 @@ describe("queued handlers, in workerd", () => {
     // The next ring, 10 seconds later, finds that nothing holds the slow one any more.
     await expect.poll(steps, { timeout: 20_000, interval: 250 }).toBe(5);
   }, 30_000);
+});
+
+describe("workflows, in workerd", () => {
+  it("rest, wait for an event and go on, each step once, though their host stops", async () => {
+    await open("acme/trip");
+    const travel = await worker.fetch("/api/notes.travel?host=acme/trip", {
+      method: "POST",
+      body: JSON.stringify({ note: "home" }),
+    });
+    expect(await travel.json()).toMatchObject({ ok: true });
+    const steps = async () =>
+      (await writes("acme/trip")).filter((e) => e.actor.id === "trip").length;
+    await expect.poll(steps).toBe(1);
+    await worker.fetch("/__test/stop?host=acme/trip");
+    // Longer than its rest: it waits for the event now, and another one is not for it.
+    await new Promise((done) => setTimeout(done, 1500));
+    await shout("acme/trip", "away");
+    await new Promise((done) => setTimeout(done, 300));
+    expect(await steps()).toBe(1);
+    await shout("acme/trip", "home");
+    await expect.poll(steps, { timeout: 5000 }).toBe(2);
+    await new Promise((done) => setTimeout(done, 300));
+    expect(await steps()).toBe(2);
+  }, 20_000);
 });
 
 describe("timers and crons of the App Host, in workerd", () => {

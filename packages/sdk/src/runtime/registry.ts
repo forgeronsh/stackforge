@@ -17,6 +17,7 @@ import type {
 } from "../declarations.ts";
 import { definitionOf, definitionsIn, type Branded, type DefinitionKind } from "../definition.ts";
 import type { OperationDefinition } from "../operations.ts";
+import type { WorkflowDefinition } from "../workflow.ts";
 import { checkRelations } from "./columns.ts";
 
 const BUILT_IN_LEVELS = ["read", "write", "delete", "admin"] as const;
@@ -33,6 +34,9 @@ export class Registry {
   readonly policies = new Map<string, PolicyDefinition>();
   readonly jobs = new Map<string, JobDefinition>();
   readonly schedules = new Map<string, ScheduleDefinition>();
+  readonly workflows = new Map<string, WorkflowDefinition>();
+  /** The events a workflow of the app may wait for. */
+  readonly awaited = new Set<string>();
   readonly events = new Map<string, EventDefinition>();
   readonly handlers = new Map<string, HandlerDefinition>();
   readonly messages = new Map<string, MessageDefinition>();
@@ -71,6 +75,8 @@ export class Registry {
       throw new TypeError("No app() definition: give the default export of app.ts.");
     this.app = app;
     checkRelations(this.tables);
+    for (const { options } of this.workflows.values())
+      for (const event of options.waitsFor ?? []) this.awaited.add(event);
   }
 
   #mapFor(kind: DefinitionKind): Map<string, unknown> | undefined {
@@ -88,6 +94,8 @@ export class Registry {
         return this.jobs;
       case "schedule":
         return this.schedules;
+      case "workflow":
+        return this.workflows;
       case "event":
         return this.events;
       case "handler":

@@ -12,7 +12,15 @@ import type { Json } from "@stackforge/contracts/realtime";
 
 import { z } from "zod";
 
-import type { Context, DirectoryPerson, JobRun, Mail, MailAddress, Person } from "../context.ts";
+import type {
+  Context,
+  DirectoryPerson,
+  JobRun,
+  Mail,
+  MailAddress,
+  Person,
+  RunState,
+} from "../context.ts";
 
 /** A person as host-api/1 writes them (people.get, people.search). */
 interface WirePerson {
@@ -30,6 +38,7 @@ import {
   type MessageDefinition,
   type ScheduleDefinition,
 } from "../declarations.ts";
+import type { WorkflowDefinition } from "../workflow.ts";
 import { definitionOf, type Branded } from "../definition.ts";
 import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from "../errors.ts";
 import type { OperationDefinition, RateLimit } from "../operations.ts";
@@ -44,6 +53,7 @@ import { tableRepo } from "./table-repo.ts";
 import { forget, opening } from "./history.ts";
 import { NIGHTLY_JOB, purge } from "./trash.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
+import { Course } from "./workflow.ts";
 
 /*
  * The one place where definitions run: the app's server (createWorker) and testApp both go
@@ -175,10 +185,22 @@ const pause = (run: number) =>
 /** The longest a run waits for its turn: one before it may be waiting for this very run. */
 const MAX_TURN_MS = 2000;
 
+/** Who a run is for, as the host keeps it with the run. */
+const personOf = ({ person: { kind, id, levels, name, teams } }: Caller) => ({
+  kind,
+  id,
+  levels: [...levels],
+  name: name ?? null,
+  teams: [...(teams ?? [])],
+});
+
 const randomId = (prefix: string) => {
   const bytes = crypto.getRandomValues(new Uint8Array(10));
   return `${prefix}_${Array.from(bytes, (b) => (b % 36).toString(36)).join("")}`;
 };
+
+/** What the host keeps of a result. */
+const toStored = (value: unknown) => (value === undefined ? null : (toJson(value) as Json));
 
 const savedIn = (steps: ReadonlyMap<string, unknown>, id: string) =>
   steps.has(id) ? { value: steps.get(id) } : undefined;
@@ -334,8 +356,9 @@ export class Engine {
   }
 
   /**
-   * One attempt of a run (`run.advance`): a handler, a timer or a cron, from where its saved steps
-   * leave it. Its last writes end it, in one transaction: once it returns, the run is over.
+   * One attempt of a run (`run.advance`): a handler, a timer, a cron or a workflow, from where its
+   * saved steps leave it. Its last writes end it, in one transaction: once it returns, the run is
+   * over, or a workflow waits.
    */
   async advance({ run, steps }: Pick<RunAdvance, "run" | "steps">, caller: Caller): Promise<void> {
     const own: OwnRun = {
@@ -346,12 +369,74 @@ export class Engine {
     const at = { runId: run.id, scheduledAt: new Date(run.scheduled_at) };
     if (run.kind === "cron") return this.runJob(run.name, at, caller, own);
     if (run.kind === "timer") return this.runSchedule(run.name, run.input, at, caller, own);
-    await this.#queued(
-      run.name,
-      run.input,
-      { ...caller, person: run.person ?? caller.person },
-      own,
+    const theirs = { ...caller, person: run.person ?? caller.person };
+    if (run.kind === "workflow") return this.#workflow(run, steps, theirs, own);
+    await this.#queued(run.name, run.input, theirs, own);
+  }
+
+  async #workflow(
+    { id, name, input, tries, scheduled_at }: RunAdvance["run"],
+    steps: RunAdvance["steps"],
+    caller: Caller,
+    own: OwnRun,
+  ): Promise<void> {
+    const definition = this.registry.workflows.get(name);
+    if (definition === undefined)
+      throw new StackforgeError("NOT_FOUND", `No workflow named \`${name}\`.`);
+    this.#require("jobs.background", `workflow.${name}`, caller);
+    const { options } = definition;
+    const value = options.input.parse(decode(input, options.input));
+    const open = () => this.#scope(name, caller, "batch", undefined, own);
+    // Steps side by side are saved one by one: the order they are saved in is the one they keep.
+    let last: Promise<unknown> = Promise.resolve();
+    const inTurn = (save: () => Promise<void>): Promise<void> => {
+      const saved = last.then(save);
+      last = saved.catch(() => {});
+      return saved;
+    };
+    const course = new Course(
+      {
+        now: () => this.now(),
+        isLastTry: (retries = limits.run_tries) => tries > Math.min(retries, limits.run_tries - 1),
+        run: async (key, body, saved) => {
+          await this.#transact(
+            `${name}/${key}`,
+            open,
+            async (scope) => toStored(await body(this.context(scope))),
+            (scope, result) =>
+              inTurn(async () => {
+                await this.#commit(scope, { step: { name: key, value: result } });
+                await this.#after(scope);
+                saved(result);
+              }),
+          );
+        },
+        giveUp: (key, why, saved) =>
+          inTurn(async () => {
+            await this.#commit(open(), { step: { name: key, value: why, failed: true } });
+            saved();
+          }),
+        wait: (waits, stop) => this.#commit(open(), { waits, ...(stop ? { park: true } : {}) }),
+      },
+      id,
+      options.waitsFor ?? [],
+      steps,
     );
+    const run = Object.freeze({ id, startedAt: new Date(scheduled_at) });
+    const outcome = await course.go((step) => definition.run(value, { step, run }));
+    if (outcome.state === "waiting") return;
+    const scope = open();
+    if (outcome.state === "done") {
+      const { output } = options;
+      const given =
+        output === undefined ? outcome.value : output.parse(decode(outcome.value, output));
+      await this.#commit(scope, { end: true, output: toStored(given) });
+      return;
+    }
+    const error = `${outcome.error.code}: ${outcome.error.message}`.slice(0, 4096);
+    await this.#commit(scope, { end: true, error });
+    this.#log(scope, "error", `The workflow \`${name}\` failed.`, { run: id, error });
+    caller.recorder?.fail(outcome.error);
   }
 
   /** Empties the trash of the tables that have one, as the host asks each night. */
@@ -455,6 +540,8 @@ export class Engine {
     name: string,
     open: () => Scope,
     code: (scope: Scope) => Promise<T>,
+    save: (scope: Scope, result: T) => Promise<void> = (scope) =>
+      this.#commit(scope, scope.run === undefined ? {} : { end: true }),
   ): Promise<{ result: T; scope: Scope }> {
     let leave = () => {};
     try {
@@ -462,7 +549,7 @@ export class Engine {
         const scope = open();
         try {
           const result = await code(scope);
-          await this.#commit(scope, scope.run === undefined ? {} : { end: true });
+          await save(scope, result);
           return { result, scope };
         } catch (error) {
           const effects = [...scope.session.effects];
@@ -501,7 +588,7 @@ export class Engine {
     return leave;
   }
 
-  async #commit(scope: Scope, progress: Pick<Progress, "step" | "end"> = {}): Promise<void> {
+  async #commit(scope: Scope, progress: Omit<Progress, "run"> = {}): Promise<void> {
     // A sync handler may emit in turn: wait until no new work appears.
     while (scope.syncWork.length > 0) await Promise.all(scope.syncWork.splice(0));
     const { run } = scope;
@@ -559,7 +646,7 @@ export class Engine {
         if (between) scope.session.effects.add("work outside steps");
         const before = new Set(scope.session.effects);
         const value = await body();
-        const stored = value === undefined ? null : (toJson(value) as Json);
+        const stored = toStored(value);
         // A saved step never runs again, even when the job does: all it started is saved with it.
         await this.#commit(scope, own === undefined ? {} : { step: { name: id, value: stored } });
         scope.writes.forgetReads();
@@ -928,6 +1015,53 @@ export class Engine {
           return scope.writes.cancel(schedule.name, by) || waited;
         },
       }),
+      workflows: () => ({
+        start: async (
+          { name }: { name: string },
+          input: unknown,
+          { key, order, at: when }: { key?: string; order?: string; at?: Date } = {},
+        ) => {
+          this.#require("jobs.background", `workflow.${name}`, scope.caller);
+          const { options } = this.#workflowOf(name);
+          // The key makes the id: two starts at the same moment give the same one.
+          const id = key === undefined ? this.#runId("wfl") : `${name}/${key}`;
+          const value = options.input.parse(input);
+          if (scope.writes.starts(id)) return { id, started: false };
+          if (key !== undefined && (await this.#runOf(scope, name, { id })) !== null)
+            return { id, started: false };
+          scope.writes.start({
+            id,
+            kind: "workflow",
+            name,
+            input: toStored(value),
+            person: personOf(scope.caller),
+            ...(key === undefined ? {} : { key }),
+            ...(order === undefined ? {} : { order }),
+            ...(when === undefined ? {} : { at: when.toISOString() }),
+          });
+          return { id, started: true };
+        },
+        get: async ({ name }: { name: string }, by: { id: string } | { key: string }) => {
+          const { output: schema } = this.#workflowOf(name).options;
+          const run = await this.#runOf(scope, name, by);
+          if (run === null) return null;
+          const { id, state, output = null, error = null } = run;
+          return {
+            id,
+            state,
+            output:
+              schema === undefined || state !== "done"
+                ? output
+                : schema.parse(decode(output, schema)),
+            error,
+          } satisfies RunState;
+        },
+        cancel: async ({ name }: { name: string }, by: { id: string } | { key: string }) => {
+          const run = await this.#runOf(scope, name, by);
+          const here = scope.writes.cancel(name, by, "workflow");
+          return here || ["ready", "running", "waiting"].includes(run?.state ?? "");
+        },
+      }),
       secrets: () => ({
         get: async (name: string) => {
           if (!registry.secrets.includes(name) && !registry.personSecrets.includes(name)) {
@@ -994,8 +1128,10 @@ export class Engine {
       let value: unknown;
       const table = registry.tables.get(name);
       const service = registry.services.get(name);
-      // `telemetry` came after the first apps: a table or a service of that name keeps it.
-      const own = name === "telemetry" && (table !== undefined || service !== undefined);
+      // These came after the first apps: a table or a service of that name keeps it.
+      const own =
+        (name === "telemetry" || name === "workflows") &&
+        (table !== undefined || service !== undefined);
       if (Object.hasOwn(builtins, name) && !own) value = builtins[name]!();
       else if (table !== undefined) {
         value = tableRepo(table, registry.tables, scope.writes, () => ({
@@ -1020,11 +1156,22 @@ export class Engine {
     return ctx;
   }
 
-  /** Whether a timer waits on the host, as of now. */
-  async #waits(scope: Scope, name: string, by: { id: string } | { key: string }): Promise<boolean> {
+  #workflowOf(name: string): WorkflowDefinition {
+    const definition = this.registry.workflows.get(name);
+    if (definition === undefined) throw new StackforgeError("INTERNAL", `No workflow \`${name}\`.`);
+    return definition;
+  }
+
+  /** A run as the host has it now. */
+  async #runOf(scope: Scope, name: string, by: { id: string } | { key: string }) {
     const args = { name, ...by };
     const { run } = await scope.session.call<OpResult<"database.run">>("database.run", MAIN, args);
-    return run?.state === "ready";
+    return run;
+  }
+
+  /** Whether a timer waits on the host, as of now. */
+  async #waits(scope: Scope, name: string, by: { id: string } | { key: string }): Promise<boolean> {
+    return (await this.#runOf(scope, name, by))?.state === "ready";
   }
 
   #emit(scope: Scope, name: string, payload: unknown): void {
@@ -1035,6 +1182,7 @@ export class Engine {
     const value = declared === undefined ? payload : declared.payload.parse(payload);
     const event = { name, payload: value, at: this.now().toISOString() };
     scope.onCommit.push(() => this.#options.sinks.emitted(event));
+    if (this.registry.awaited.has(name)) scope.writes.signal({ name, payload: toStored(value) });
     for (const handler of this.registry.handlers.values()) {
       if (handler.options.event !== name || handler.options.from !== undefined) continue;
       if (handler.options.mode === "sync") {
@@ -1053,13 +1201,12 @@ export class Engine {
       scope.afterCommit.push(() => this.#handle(handler, payload, scope.caller));
       return;
     }
-    const { kind, id, levels, name, teams } = scope.caller.person;
     scope.writes.start({
       id: this.#runId("evt"),
       kind: "event",
       name: handler.name,
       input: (toJson(payload) ?? null) as Json,
-      person: { kind, id, levels: [...levels], name: name ?? null, teams: [...(teams ?? [])] },
+      person: personOf(scope.caller),
     });
   }
 

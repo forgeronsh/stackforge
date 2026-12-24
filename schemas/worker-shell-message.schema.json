@@ -115,6 +115,7 @@
                           "value_object",
                           "event",
                           "schedule",
+                          "workflow",
                           "bridge"
                         ]
                       },

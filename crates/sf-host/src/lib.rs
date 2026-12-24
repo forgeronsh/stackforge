@@ -1415,10 +1415,10 @@ impl Host {
         for run in starts.into_iter().flatten() {
             let text = |key: &str| run.get(key).and_then(Value::as_str).unwrap_or_default();
             // The events of an app wait in its queue, which is one for all its handlers.
-            let (needs, called) = if text("kind") == "timer" {
-                (ResourceKind::Schedule, text("name"))
-            } else {
-                (ResourceKind::Queue, WORK_DATABASE)
+            let (needs, called) = match text("kind") {
+                "timer" => (ResourceKind::Schedule, text("name")),
+                "workflow" => (ResourceKind::Job, text("name")),
+                _ => (ResourceKind::Queue, WORK_DATABASE),
             };
             let resources = &self.setup.resources;
             if !resources

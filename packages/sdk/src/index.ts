@@ -57,6 +57,7 @@ export type {
   RowPage,
   RelatedOptions,
   RowPageOptions,
+  RunState,
   Secrets,
   Sequences,
   TableRepo,
@@ -64,6 +65,7 @@ export type {
   Trashed,
   Where,
   With,
+  Workflows,
 } from "./context.ts";
 export {
   FRAMEWORK_COLUMNS,
@@ -126,4 +128,13 @@ export {
   type ErrorCode,
 } from "./errors.ts";
 export { action, query, type OperationDefinition, type OperationOptions } from "./operations.ts";
+export {
+  workflow,
+  type Duration,
+  type Saved,
+  type Step,
+  type StepInfo,
+  type WorkflowDefinition,
+  type WorkflowOptions,
+} from "./workflow.ts";
 export { migrationSql, tableSql } from "./runtime/migrations.ts";

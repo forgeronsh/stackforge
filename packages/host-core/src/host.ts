@@ -528,7 +528,8 @@ export class Host {
       );
     for (const { kind, name } of work.start ?? []) {
       // The events of an app wait in its queue, which is one for all its handlers.
-      const [needs, called] = kind === "timer" ? ["schedule", name] : ["queue", WORK_DATABASE];
+      const needs = { timer: "schedule", workflow: "job", event: "queue" }[kind];
+      const called = kind === "event" ? WORK_DATABASE : name;
       if (this.#setup.resources.some((r) => r.kind === needs && r.name === called)) continue;
       throw new Failure(
         hostError(

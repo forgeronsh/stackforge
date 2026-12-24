@@ -30,6 +30,9 @@ export const limits = {
   batch_reads: 1000,
   /** Runs a batch may start, and cancel, with its writes (`database.batch`, `work`). */
   batch_runs: 1000,
+  /** Steps and waits of one run, and how many times one is tried before it is given up. */
+  run_steps: 1000,
+  run_tries: 9,
   /** Workers KV: keys of 512 bytes. Values stay under 1 MiB so every target can hold them. */
   kv_key_bytes: 512,
   kv_value_bytes: 1_048_576,
@@ -309,23 +312,49 @@ const StepName = z.string().min(1).max(128);
 
 /**
  * A run: a piece of work the host keeps until the app did it, and tries again when it fails. The
- * handler of an event, a timer of a schedule; the host starts those of the crons itself.
+ * handler of an event, a timer of a schedule, a workflow; the host starts those of the crons
+ * itself.
  */
 const RunStart = z.strictObject({
   /** Chosen by the app, which knows it before the batch goes out. */
   id: RunId,
-  kind: z.enum(["event", "timer"]),
-  /** The handler or the schedule it runs. */
+  kind: z.enum(["event", "timer", "workflow"]),
+  /** The handler, the schedule or the workflow it runs. */
   name: z.string().min(1).max(128),
   /** One run per key and name: a second start is ignored, or takes the place of one that waits. */
   key: RunId.optional(),
   replace: z.boolean().optional(),
+  /** Runs of one name and one `order` go one after the other, in the order they were started. */
+  order: RunId.optional(),
   /** Not before; default: at once. */
   at: Timestamp.optional(),
   input: z.json(),
   /** Who the work is for, given back to the app with it. */
   person: RunPerson.optional(),
 });
+
+/**
+ * What a run waits for, under the name of the step that waits: a time, an event, or an event
+ * until a time. The host then saves the step: the payload of the event, `null` once it is late.
+ */
+const RunWait = z
+  .strictObject({
+    step: StepName,
+    at: Timestamp.optional(),
+    event: z
+      .strictObject({
+        name: z.string().min(1).max(128),
+        /** The fields its payload must have, first level only. */
+        match: z
+          .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
+          .optional(),
+      })
+      .optional(),
+  })
+  .refine((w) => w.at !== undefined || w.event !== undefined, {
+    message: "give a time, an event, or both",
+    path: ["at"],
+  });
 
 /**
  * What is saved in the same transaction as the statements of a batch: all of it, or nothing. A
@@ -335,16 +364,36 @@ const Work = z.strictObject({
   /** The attempt of a run these writes come from; refused once another attempt took over. */
   run: z.strictObject({ id: RunId, attempt: z.int().positive() }).optional(),
   /** The step of that run they finish, with its result. */
-  step: z.strictObject({ name: StepName, value: z.json() }).optional(),
-  /** These are the last writes of that run: it is done. */
+  step: z
+    .strictObject({
+      name: StepName,
+      value: z.json(),
+      /** The step was given up: `value` says why, and it is not tried again. */
+      failed: z.boolean().optional(),
+    })
+    .optional(),
+  /** What that run waits for from now on; one it waits for already keeps its time. */
+  waits: z.array(RunWait).max(limits.run_steps).optional(),
+  /** Nothing else to do for now: the run stops here until one of its waits is over. */
+  park: z.boolean().optional(),
+  /** These are the last writes of that run: it is done, or failed when `error` says why. */
   end: z.boolean().optional(),
-  /** Timers that no longer have to run. */
+  /** What the run gives back, kept with it. */
+  output: z.json().optional(),
+  error: z.string().max(4096).optional(),
+  /** Events for the runs that wait for them, now or later in their course. */
+  signal: z
+    .array(z.strictObject({ name: z.string().min(1).max(128), payload: z.json() }))
+    .max(limits.batch_runs)
+    .optional(),
+  /** Timers that no longer have to run, and workflows that must stop. */
   cancel: z
     .array(
       z.strictObject({
         name: z.string().min(1).max(128),
         id: RunId.optional(),
         key: RunId.optional(),
+        kind: z.enum(["timer", "workflow"]).optional(),
       }),
     )
     .max(limits.batch_runs)
@@ -447,10 +496,14 @@ export const operations = {
       run: z
         .strictObject({
           id: z.string(),
-          state: z.enum(["ready", "running", "done", "failed"]),
-          /** When it runs next, while it is `ready`. */
+          state: z.enum(["ready", "running", "waiting", "done", "failed", "cancelled"]),
+          /** When it runs next; `null` when only an event, or the run before it, can tell. */
           at: Timestamp.nullable(),
           attempts: z.int().nonnegative(),
+          /** What it gave back, once it is done. */
+          output: z.json().optional(),
+          /** Why it failed, the last time. */
+          error: z.string().optional(),
         })
         .nullable(),
     }),

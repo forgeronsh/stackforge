@@ -31,7 +31,16 @@ export const LogLevel = z.enum(["debug", "info", "warn", "error"]);
 export type LogLevel = z.infer<typeof LogLevel>;
 
 /** What started a run. */
-export const RunKind = z.enum(["request", "api", "mcp", "bridge", "cron", "timer", "queue"]);
+export const RunKind = z.enum([
+  "request",
+  "api",
+  "mcp",
+  "bridge",
+  "cron",
+  "timer",
+  "queue",
+  "workflow",
+]);
 export type RunKind = z.infer<typeof RunKind>;
 
 /** The name of an app's own counter: `orders.created`. */
