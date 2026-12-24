@@ -10,6 +10,7 @@ import { Field, Input } from "@stackforge/ui/form";
 import type { ComponentProps, ReactNode } from "react";
 import { KIT_CSS } from "./kit-css.ts";
 import { doc } from "./console-ui.tsx";
+import { Stamp } from "./stamps.tsx";
 import { FORGERON_ICON } from "./icon.ts";
 
 /** Where the person was going: kept through every form. */
@@ -183,7 +184,7 @@ export function page(options: {
       <body className="fg-auth-page">
         <main className="fg-slab fg-auth">
           <div className="fg-auth-head">
-            <span className="fg-auth-mark" aria-hidden="true" />
+            <Stamp name="welcome" size={56} />
             <h1 className="fg-b-h2">{options.heading ?? title}</h1>
           </div>
           {children}

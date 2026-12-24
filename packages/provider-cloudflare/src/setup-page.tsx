@@ -9,15 +9,10 @@
  */
 import {
   ArrowLeft01Icon,
-  BookOpen01Icon,
   CheckmarkCircle02Icon,
   CircleIcon,
   Delete02Icon,
-  Note01Icon,
-  Task01Icon,
   Upload01Icon,
-  UserGroupIcon,
-  type IconDefinition,
 } from "@forgeron/icons";
 import { Alert } from "@stackforge/ui/alert";
 import { Avatar } from "@stackforge/ui/avatar";
@@ -34,6 +29,7 @@ import { CONSOLE_CSS } from "./console-css.ts";
 import { setupChecklist } from "./console-page.tsx";
 import { doc } from "./console-ui.tsx";
 import { FORGERON_ICON } from "./icon.ts";
+import { Stamp, type StampName } from "./stamps.tsx";
 import type { Rendered } from "./sign-in-page.tsx";
 
 /** The steps, in order, as the `step` of the address names them. */
@@ -51,26 +47,26 @@ export const STARTERS: readonly {
   id: string;
   name: string;
   summary: string;
-  icon: IconDefinition;
+  stamp: StampName;
 }[] = [
-  { id: "forgeron.tasks", name: "Tasks", summary: "Issues, cycles and projects", icon: Task01Icon },
+  { id: "forgeron.tasks", name: "Tasks", summary: "Issues, cycles and projects", stamp: "tasks" },
   {
     id: "forgeron.knowledge",
     name: "Knowledge",
     summary: "Pages and wikis of the team",
-    icon: BookOpen01Icon,
+    stamp: "knowledge",
   },
   {
     id: "forgeron.people",
     name: "People",
     summary: "Who is who, time off, org chart",
-    icon: UserGroupIcon,
+    stamp: "people",
   },
   {
     id: "forgeron.requests",
     name: "Requests",
     summary: "Requests and approvals",
-    icon: Note01Icon,
+    stamp: "requests",
   },
 ];
 
@@ -241,7 +237,7 @@ function AppsStep({ view, base }: { view: SetupView; base: string }) {
                 {...(available || installed ? { defaultChecked: true } : {})}
                 {...(open ? {} : { disabled: true })}
               />
-              <Icon icon={s.icon} size={12} variant="mono" />
+              <Stamp name={s.stamp} size={28} />
               <b>
                 {s.name}
                 {installed ? (
@@ -318,7 +314,7 @@ function ReadyStep({ view, base }: { view: SetupView; base: string }) {
   return (
     <div className="fg-wiz-p fc-setup-form">
       <div className="fg-bempty fc-setup-ready">
-        <Mark view={view} size={48} />
+        <Stamp name="success" size={72} />
         <b>{view.name} is ready</b>
         <p>
           Its address: <span className="fg-mono">{new URL(view.signIn).host}</span>
@@ -449,7 +445,7 @@ function Preview({ view, step }: { view: SetupView; step: SetupStep }) {
 }
 
 /** Placement only, every value a token: the kit draws the parts. */
-const SETUP_EXTRA = `body{margin:0}.fc-setup{display:flex;flex-direction:column;min-height:100vh;background:var(--bg)}.fc-setup-bar{display:flex;align-items:center;gap:var(--space-2);height:48px;padding:0 var(--space-4);border-bottom:1px solid var(--line)}.fc-setup-bar .fg-ws-switch{text-decoration:none}.fc-setup-bar form{margin:0 0 0 auto}.fc-setup-split{flex:1;display:grid;grid-template-columns:minmax(0,480px) minmax(0,1fr)}.fc-setup-left{display:flex;flex-direction:column;gap:var(--space-4);padding:var(--space-6) var(--space-6) 0;border-right:1px solid var(--line)}.fc-setup-left>.fg-stepsbar{margin:0}.fc-setup-who{gap:var(--space-2)}.fc-setup-who .fg-b-col{gap:0}.fc-setup-who .fg-mono{font-size:12px}.fc-setup-form{flex:1}.fc-setup-head{gap:var(--space-1)}.fc-setup-head h1,.fc-setup-head p{margin:0}.fc-setup-foot{margin:auto calc(-1*var(--space-6)) 0;padding:var(--space-3) var(--space-6)}.fc-setup-foot form{margin:0}.fc-setup-iconrow{display:flex;align-items:center;gap:var(--space-4)}.fc-setup-big{display:inline-grid;padding:var(--space-1);border:1px dashed var(--line-strong);border-radius:var(--r3)}.fc-setup-iconside{gap:2px;align-items:flex-start}.fc-setup-drop{cursor:pointer}.fc-setup-drop:focus-within{outline:2px solid var(--ink);outline-offset:2px}.fc-setup-opts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.fc-setup-opts label>[data-slot="icon"]{grid-column:1}.fc-setup-opts b{display:inline-flex;align-items:center;gap:var(--space-2)}.fc-setup-off{cursor:default;opacity:.7}.fc-setup-role{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);font-size:13px}.fc-setup-select{width:auto;min-width:120px}.fc-setup-ready{padding:var(--space-4) 0 0}.fc-setup-ready p{margin:0}.fc-setup-list{display:grid;margin:0;padding:0;list-style:none}.fc-setup-list li{display:flex;align-items:center;gap:var(--space-2);min-height:36px;border-top:1px solid var(--line)}.fc-setup-done{color:var(--ink-3)}.fc-setup-done [data-slot="icon"]{color:var(--success)}.fc-mark{display:inline-grid;flex:none}.fc-mark>*{grid-area:1/1}.fc-mark img{object-fit:cover;border-radius:var(--r2)}.fc-mark [hidden]{display:none}.fc-mark-s img,.fc-mark-s .fg-avatar{width:14px;min-width:14px;height:14px;padding:0;font-size:7px;border-radius:var(--r1)}.fc-mark-m img,.fc-mark-m .fg-avatar{width:22px;min-width:22px;height:22px;padding:0}.fc-mark-l img,.fc-mark-l .fg-avatar{width:48px;min-width:48px;height:48px;padding:0;font-size:18px}.fc-mark-xl img,.fc-mark-xl .fg-avatar{width:72px;min-width:72px;height:72px;padding:0;font-size:26px;border-radius:var(--r3)}.fc-setup-preview{display:grid;align-content:center;padding:var(--space-6);background:var(--fill-1);overflow:hidden}.fc-browser{padding:0;gap:0;overflow:hidden}.fc-tabs{display:flex;align-items:flex-end;gap:var(--space-1);height:36px;padding:0 var(--space-2);background:var(--fill-2)}.fc-dots{display:inline-flex;gap:6px;align-self:center;margin-right:var(--space-2)}.fc-dots i{width:9px;height:9px;border-radius:var(--radius-full);background:var(--line-strong)}.fc-tab{display:inline-flex;align-items:center;gap:var(--space-2);max-width:220px;height:28px;padding:0 var(--space-2);border-radius:var(--r2) var(--r2) 0 0;background:var(--surface);font-size:12px}.fc-tab-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fc-url{padding:6px var(--space-3);border-bottom:1px solid var(--line);background:var(--surface);font-size:12px}.fc-page{height:480px;overflow:hidden;background:var(--bg)}.fc-page .fg-ws-top{position:static}.fc-hub{display:flex;flex-direction:column;gap:var(--space-6);padding:var(--space-6)}.fc-tiles{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}.fc-tiles [hidden]{display:none}.fc-tilemark{width:32px;height:32px;font-size:14px}.fc-hl{outline:2px solid var(--warning);outline-offset:4px;border-radius:var(--r2)}.fc-tab.fc-hl{outline-offset:1px}@media (max-width:1000px){.fc-setup-split{grid-template-columns:minmax(0,1fr)}.fc-setup-left{border-right:0}.fc-setup-preview{display:none}}@media (max-width:560px){.fc-setup-opts{grid-template-columns:minmax(0,1fr)}.fc-setup-left{padding:var(--space-4) var(--space-4) 0}.fc-setup-foot{margin:auto calc(-1*var(--space-4)) 0}}`;
+const SETUP_EXTRA = `body{margin:0}.fc-setup{display:flex;flex-direction:column;min-height:100vh;background:var(--bg)}.fc-setup-bar{display:flex;align-items:center;gap:var(--space-2);height:48px;padding:0 var(--space-4);border-bottom:1px solid var(--line)}.fc-setup-bar .fg-ws-switch{text-decoration:none}.fc-setup-bar form{margin:0 0 0 auto}.fc-setup-split{flex:1;display:grid;grid-template-columns:minmax(0,480px) minmax(0,1fr)}.fc-setup-left{display:flex;flex-direction:column;gap:var(--space-4);padding:var(--space-6) var(--space-6) 0;border-right:1px solid var(--line)}.fc-setup-left>.fg-stepsbar{margin:0}.fc-setup-who{gap:var(--space-2)}.fc-setup-who .fg-b-col{gap:0}.fc-setup-who .fg-mono{font-size:12px}.fc-setup-form{flex:1}.fc-setup-head{gap:var(--space-1)}.fc-setup-head h1,.fc-setup-head p{margin:0}.fc-setup-foot{margin:auto calc(-1*var(--space-6)) 0;padding:var(--space-3) var(--space-6)}.fc-setup-foot form{margin:0}.fc-setup-iconrow{display:flex;align-items:center;gap:var(--space-4)}.fc-setup-big{display:inline-grid;padding:var(--space-1);border:1px dashed var(--line-strong);border-radius:var(--r3)}.fc-setup-iconside{gap:2px;align-items:flex-start}.fc-setup-drop{cursor:pointer}.fc-setup-drop:focus-within{outline:2px solid var(--ink);outline-offset:2px}.fc-setup-opts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.fc-setup-opts label>.fc-stamp{grid-column:1}.fc-setup-opts b{display:inline-flex;align-items:center;gap:var(--space-2)}.fc-setup-off{cursor:default;opacity:.7}.fc-setup-role{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);font-size:13px}.fc-setup-select{width:auto;min-width:120px}.fc-setup-ready{padding:var(--space-4) 0 0}.fc-setup-ready p{margin:0}.fc-setup-list{display:grid;margin:0;padding:0;list-style:none}.fc-setup-list li{display:flex;align-items:center;gap:var(--space-2);min-height:36px;border-top:1px solid var(--line)}.fc-setup-done{color:var(--ink-3)}.fc-setup-done [data-slot="icon"]{color:var(--success)}.fc-mark{display:inline-grid;flex:none}.fc-mark>*{grid-area:1/1}.fc-mark img{object-fit:cover;border-radius:var(--r2)}.fc-mark [hidden]{display:none}.fc-mark-s img,.fc-mark-s .fg-avatar{width:14px;min-width:14px;height:14px;padding:0;font-size:7px;border-radius:var(--r1)}.fc-mark-m img,.fc-mark-m .fg-avatar{width:22px;min-width:22px;height:22px;padding:0}.fc-mark-l img,.fc-mark-l .fg-avatar{width:48px;min-width:48px;height:48px;padding:0;font-size:18px}.fc-mark-xl img,.fc-mark-xl .fg-avatar{width:72px;min-width:72px;height:72px;padding:0;font-size:26px;border-radius:var(--r3)}.fc-setup-preview{display:grid;align-content:center;padding:var(--space-6);background:var(--fill-1);overflow:hidden}.fc-browser{padding:0;gap:0;overflow:hidden}.fc-tabs{display:flex;align-items:flex-end;gap:var(--space-1);height:36px;padding:0 var(--space-2);background:var(--fill-2)}.fc-dots{display:inline-flex;gap:6px;align-self:center;margin-right:var(--space-2)}.fc-dots i{width:9px;height:9px;border-radius:var(--radius-full);background:var(--line-strong)}.fc-tab{display:inline-flex;align-items:center;gap:var(--space-2);max-width:220px;height:28px;padding:0 var(--space-2);border-radius:var(--r2) var(--r2) 0 0;background:var(--surface);font-size:12px}.fc-tab-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fc-url{padding:6px var(--space-3);border-bottom:1px solid var(--line);background:var(--surface);font-size:12px}.fc-page{height:480px;overflow:hidden;background:var(--bg)}.fc-page .fg-ws-top{position:static}.fc-hub{display:flex;flex-direction:column;gap:var(--space-6);padding:var(--space-6)}.fc-tiles{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}.fc-tiles [hidden]{display:none}.fc-tilemark{width:32px;height:32px;font-size:14px}.fc-hl{outline:2px solid var(--warning);outline-offset:4px;border-radius:var(--r2)}.fc-tab.fc-hl{outline-offset:1px}@media (max-width:1000px){.fc-setup-split{grid-template-columns:minmax(0,1fr)}.fc-setup-left{border-right:0}.fc-setup-preview{display:none}}@media (max-width:560px){.fc-setup-opts{grid-template-columns:minmax(0,1fr)}.fc-setup-left{padding:var(--space-4) var(--space-4) 0}.fc-setup-foot{margin:auto calc(-1*var(--space-4)) 0}}`;
 
 /** Previews a chosen icon and the ticked apps; the forms post the same without it. */
 const SCRIPT = `(()=>{const input=document.querySelector("[data-icon-input]");const drop=document.querySelector("[data-drop]");const show=(src)=>{for(const m of document.querySelectorAll("[data-org-mark]")){const img=m.querySelector("[data-org-img]");const l=m.querySelector("[data-org-letters]");img.src=src;img.hidden=false;l.hidden=true}};if(input){input.addEventListener("change",()=>{const f=input.files&&input.files[0];if(!f)return;const r=new FileReader();r.addEventListener("load",()=>show(String(r.result)));r.readAsDataURL(f)});}if(drop&&input){drop.addEventListener("dragover",(e)=>{e.preventDefault();drop.classList.add("fg-dropzone-active")});drop.addEventListener("dragleave",()=>drop.classList.remove("fg-dropzone-active"));drop.addEventListener("drop",(e)=>{e.preventDefault();drop.classList.remove("fg-dropzone-active");if(e.dataTransfer&&e.dataTransfer.files.length>0){input.files=e.dataTransfer.files;input.dispatchEvent(new Event("change"))}})}for(const box of document.querySelectorAll("[data-app-box]")){box.addEventListener("change",()=>{const t=document.querySelector('[data-app-tile="'+box.value+'"]');if(t)t.hidden=!box.checked})}})();`;
