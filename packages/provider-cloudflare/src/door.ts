@@ -16,7 +16,16 @@ import { hubAnswer, isHubPath } from "./hub.ts";
 import { isMcpPath, mcpService } from "./mcp.ts";
 import { dispatch } from "./dispatch.ts";
 import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
-import { appCookie, cookie, json, ownCookies, redirect, safeReturn, sameOrigin } from "./http.ts";
+import {
+  appCookie,
+  cookie,
+  fromOwnPages,
+  json,
+  ownCookies,
+  redirect,
+  safeReturn,
+  sameOrigin,
+} from "./http.ts";
 import { accountService, type AccountDoor } from "./account.ts";
 import type { ControlObject } from "./control.ts";
 import type { InstalledApp, Resolution } from "./org.ts";
@@ -290,6 +299,10 @@ async function app(
           "x-stackforge-sign-in": there.toString(),
         });
   }
+
+  // Before anything acts for the person.
+  if (!fromOwnPages(request, full))
+    return json(403, "FORBIDDEN", "Send this from the app's own pages.");
 
   // The app's realtime: the socket goes to its App Host, with who it is for (M03).
   if (url.pathname === REALTIME_PATH) {
