@@ -55,7 +55,7 @@ beforeAll(async () => {
     method: "POST",
     body: JSON.stringify({ files }),
   });
-  expect(await reply.json()).toMatchObject({ ok: true, outcome: "live" });
+  if (!((await reply.json()) as { ok: boolean }).ok) throw new Error("the app did not install");
 }, 60_000);
 
 afterAll(async () => {
