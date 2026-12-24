@@ -5,7 +5,7 @@
  */
 import { hostError, limits } from "@stackforge/contracts/host-api";
 
-import { Failure } from "./database.ts";
+import { Failure } from "./failure.ts";
 
 export interface HttpHeader {
   name: string;

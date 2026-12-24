@@ -5,7 +5,7 @@
 import { hostError, limits, type OpArgs, type OpResult } from "@stackforge/contracts/host-api";
 
 import { byteLength, fromBase64, fromUtf8, toBase64, toBase64Url, utf8 } from "./bytes.ts";
-import { Failure } from "./database.ts";
+import { Failure } from "./failure.ts";
 import { Cron } from "./cron.ts";
 import { md5Hex } from "./digest.ts";
 import type { FileInfo, SentPart } from "./files.ts";
@@ -596,26 +596,25 @@ export class HostState {
     }
   }
 
-  /**
-   * The cron firings that are due, each cron moved to its next time: firings missed while the
-   * host slept collapse into one.
-   */
+  /** The cron firings that are due: each comes back until {@link HostState.cronsFired}. */
   dueCrons(now: string, jobs: CronJob[]): CronFire[] {
     this.planCrons(now, jobs);
-    const due: CronFire[] = [];
-    for (const job of jobs) {
-      const nextAt = text(
-        scalar(this.#sql.exec("SELECT next_at FROM sf_cron WHERE name = ?", [job.name])),
-      );
-      if (nextAt && Date.parse(nextAt) <= Date.parse(now)) {
-        due.push({ name: job.name, scheduledAt: nextAt });
-        this.#sql.exec("UPDATE sf_cron SET next_at = ? WHERE name = ?", [
-          nextFire(job, now),
-          job.name,
-        ]);
-      }
+    return jobs.flatMap(({ name }) => {
+      const at = text(scalar(this.#sql.exec("SELECT next_at FROM sf_cron WHERE name = ?", [name])));
+      return at && Date.parse(at) <= Date.parse(now) ? [{ name, scheduledAt: at }] : [];
+    });
+  }
+
+  /**
+   * The app has these firings: each cron moves to its next time after `now`, so that those
+   * missed while the host slept collapse into one.
+   */
+  cronsFired(fires: readonly CronFire[], now: string, jobs: CronJob[]): void {
+    for (const { name } of fires) {
+      const job = jobs.find((j) => j.name === name);
+      if (job !== undefined)
+        this.#sql.exec("UPDATE sf_cron SET next_at = ? WHERE name = ?", [nextFire(job, now), name]);
     }
-    return due;
   }
 
   // --- durable steps ---

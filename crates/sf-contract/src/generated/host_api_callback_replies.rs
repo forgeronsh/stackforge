@@ -23,6 +23,12 @@ pub enum HostCallbackReply {
     Variant1 {
         ok: bool,
     },
+    Variant2(HostCallbackReplyVariant2),
+}
+impl ::std::convert::From<HostCallbackReplyVariant2> for HostCallbackReply {
+    fn from(value: HostCallbackReplyVariant2) -> Self {
+        Self::Variant2(value)
+    }
 }
 #[doc = "`HostCallbackReplyVariant0RetryItem`"]
 #[derive(
@@ -45,4 +51,23 @@ pub struct HostCallbackReplyVariant0RetryItem {
     )]
     pub delay_seconds: ::std::option::Option<i64>,
     pub id: ::std::string::String,
+}
+#[doc = "`HostCallbackReplyVariant2`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(tag = "state", content = "error")]
+pub enum HostCallbackReplyVariant2 {
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "failed")]
+    Failed(::std::string::String),
 }

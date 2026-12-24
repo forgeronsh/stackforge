@@ -2,7 +2,7 @@
 import { hostError, limits } from "@stackforge/contracts/host-api";
 
 import { fromBase64, toBase64 } from "./bytes.ts";
-import { Failure } from "./database.ts";
+import { Failure } from "./failure.ts";
 import { typeAccepted, type FileInfo, type FileLimits, type FileStore } from "./files.ts";
 
 const object = (info: FileInfo) => ({ ...info });

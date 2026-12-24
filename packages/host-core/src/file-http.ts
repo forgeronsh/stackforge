@@ -6,7 +6,7 @@
  */
 import type { HostError } from "@stackforge/contracts/host-api";
 
-import { Failure } from "./database.ts";
+import { Failure } from "./failure.ts";
 import { typeAccepted, type FileInfo, type FileLimits } from "./files.ts";
 import type { UploadState } from "./uploads.ts";
 

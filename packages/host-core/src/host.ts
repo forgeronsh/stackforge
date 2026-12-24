@@ -22,9 +22,10 @@ import type { z } from "zod";
 
 import { byteLength, fromBase64, toBase64 } from "./bytes.ts";
 import { canonicalJson } from "./canonical.ts";
-import { Failure, type AppDatabase } from "./database.ts";
+import type { AppDatabase } from "./database.ts";
 import { sha256 } from "./digest.ts";
 import { checkFile, fileOp } from "./file-ops.ts";
+import { Failure } from "./failure.ts";
 import type { FileLimits, FileStore } from "./files.ts";
 import { stateFiles } from "./state-files.ts";
 import { outgoingHeaders, refusedAddress, type Outside } from "./http.ts";
@@ -32,6 +33,7 @@ import type { Quotas } from "./quotas.ts";
 import type { HostState } from "./state.ts";
 import type { Telemetry } from "./telemetry.ts";
 import { Uploads, type NewUpload, type UploadState } from "./uploads.ts";
+import type { Work } from "./work.ts";
 
 export type Resource = RecordingHeader["resources"][number];
 export type Actor = AuditEvent["actor"];
@@ -130,6 +132,8 @@ export interface AuditLog {
 export interface DatabaseAccess {
   query(name: string, args: unknown): unknown;
   batch(name: string, args: unknown): unknown;
+  /** The run of a name, by its id or its key (`database.run`). */
+  run(name: string, args: unknown): unknown;
 }
 
 /** What an address from `blob.url` lets its holder do, for the host to sign. */
@@ -214,7 +218,10 @@ export interface HostDeps {
 }
 
 /** A database executor on one database of this host, sync on SQLite in memory. */
-export function localDatabases(databases: Map<string, AppDatabase>): DatabaseAccess {
+export function localDatabases(
+  databases: Map<string, AppDatabase>,
+  now: () => string,
+): DatabaseAccess {
   const get = (name: string) => {
     const db = databases.get(name);
     if (!db) throw new Failure(hostError("internal", `No database \`${name}\` in this host.`));
@@ -222,7 +229,8 @@ export function localDatabases(databases: Map<string, AppDatabase>): DatabaseAcc
   };
   return {
     query: (name, args) => get(name).query(args as never),
-    batch: (name, args) => get(name).batch(args as never),
+    batch: (name, args) => get(name).batch(args as never, Date.parse(now())),
+    run: (name, args) => get(name).run(args as never),
   };
 }
 
@@ -256,6 +264,9 @@ function seenOf(op: OpName, resource: unknown, input: unknown) {
   const more = statements.length > 1 ? `(${statements.length} statements) ` : "";
   return { target, detail: typeof sql === "string" ? `${more}${sql}` : null };
 }
+
+/** The database that keeps the runs of the app: the host gives every app one of this name. */
+export const WORK_DATABASE = "main";
 
 const writes = new Set([
   "kv.put",
@@ -506,6 +517,27 @@ export class Host {
     return !reply.ok && reply.error.kind === "permission_denied"
       ? deny(reply, actor, resource)
       : reply;
+  }
+
+  /** Work goes with the app's own database, and starts only what the manifest declares. */
+  #checkWork(database: string, work: Work | undefined): void {
+    if (work === undefined) return;
+    if (database !== WORK_DATABASE)
+      throw new Failure(
+        hostError("malformed_call", `Work goes with the database \`${WORK_DATABASE}\` only.`),
+      );
+    for (const { kind, name } of work.start ?? []) {
+      // The events of an app wait in its queue, which is one for all its handlers.
+      const [needs, called] = kind === "timer" ? ["schedule", name] : ["queue", WORK_DATABASE];
+      if (this.#setup.resources.some((r) => r.kind === needs && r.name === called)) continue;
+      throw new Failure(
+        hostError(
+          "resource_not_declared",
+          `The ${needs} \`${called}\` is not declared in the manifest.`,
+          { permission: `${needs}:${called}` },
+        ),
+      );
+    }
   }
 
   /** The value of a secret from the Vault: the app's, or the person's when `person` is given. */
@@ -802,7 +834,10 @@ export class Host {
       case "database.query":
         return databases.query(name, a);
       case "database.batch":
+        this.#checkWork(name, a.work as Work | undefined);
         return databases.batch(name, a);
+      case "database.run":
+        return databases.run(name, a);
       case "kv.get":
       case "kv.put":
       case "kv.delete":

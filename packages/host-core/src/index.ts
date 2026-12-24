@@ -23,9 +23,9 @@ export {
   type FileStore,
   type SentPart,
 } from "./files.ts";
+export { Failure } from "./failure.ts";
 export {
   AppDatabase,
-  Failure,
   newRevisions,
   type DatabaseRoom,
   type QueryResult,
@@ -46,6 +46,7 @@ export {
 } from "./driver.ts";
 export {
   Host,
+  WORK_DATABASE,
   localDatabases,
   type Actor,
   type AuditLog,
@@ -162,3 +163,12 @@ export {
   type RunStart,
   type TelemetryOptions,
 } from "./telemetry.ts";
+export {
+  PARALLEL_RUNS,
+  WorkStore,
+  type Attempt,
+  type DueRun,
+  type LeasedRun,
+  type RunOutcome,
+  type Work,
+} from "./work.ts";

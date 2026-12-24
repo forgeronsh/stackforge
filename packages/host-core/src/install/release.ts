@@ -121,8 +121,8 @@ export async function parseRelease(
 }
 
 /**
- * The resources a manifest declares (C2): one database, kv, blob store and queue at most, each
- * named `main`; schedules and secrets by their names; every cron, schedule and queue is a job.
+ * The resources a manifest declares (C2): one database, which every app has, kv, blob store and
+ * queue at most, each named `main`; schedules and secrets by their names; every cron, schedule and queue is a job.
  */
 function resourcesOf(manifest: Record<string, unknown>): {
   resources: DeclaredResource[];
@@ -133,7 +133,8 @@ function resourcesOf(manifest: Record<string, unknown>): {
   const declared = objectOr(manifest.resources);
   const has = (key: string) => declared[key] !== undefined && declared[key] !== null;
   const resources: DeclaredResource[] = [];
-  if (has("database")) resources.push({ kind: "database", name: SINGLE });
+  // Every app has it, declared or not: the host keeps the app's runs there.
+  resources.push({ kind: "database", name: SINGLE });
   if (has("kv")) resources.push({ kind: "kv", name: SINGLE });
   if (has("blob")) resources.push({ kind: "blob", name: SINGLE });
   // A handler of mode `queue` waits in the app's queue, which the manifest then need not declare.

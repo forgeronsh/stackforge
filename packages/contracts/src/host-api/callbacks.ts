@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { RunPerson } from "./ops.ts";
 import { Timestamp } from "./values.ts";
 
 /*
@@ -49,8 +50,40 @@ export const ScheduleFire = z.strictObject({
 
 export const ScheduleFireReply = z.strictObject({ ok: z.boolean() });
 
+/**
+ * One attempt of a run: a queued event, a timer or a firing of a cron. The app does the work and
+ * ends the run with its last writes (`database.batch`, `work.end`), or answers why it failed: the
+ * host then tries again later, on the steps already saved.
+ */
+export const RunAdvance = z.strictObject({
+  type: z.literal("run.advance"),
+  /** Absent where the platform holds the ticket itself. */
+  ticket: z.string().optional(),
+  run: z.strictObject({
+    id: z.string().min(1).max(256),
+    kind: z.enum(["event", "timer", "cron"]),
+    name: z.string(),
+    input: z.json(),
+    person: RunPerson.nullable(),
+    /** Which attempt this is, for `work.run` of its batches. */
+    attempt: z.int().positive(),
+    /** How many attempts failed since the last step was saved, plus one. */
+    tries: z.int().positive(),
+    /** When it was due the first time. */
+    scheduled_at: Timestamp,
+  }),
+  steps: z.array(z.strictObject({ name: z.string(), value: z.json() })),
+});
+export type RunAdvance = z.infer<typeof RunAdvance>;
+
+export const RunAdvanceReply = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("done") }),
+  z.strictObject({ state: z.literal("failed"), error: z.string() }),
+]);
+
 /** The paths of the app's server where the host posts callbacks. */
 export const callbackPaths = {
   "queue.deliver": "/__stackforge/host/queue",
   "schedule.fire": "/__stackforge/host/schedule",
+  "run.advance": "/__stackforge/host/run",
 } as const;

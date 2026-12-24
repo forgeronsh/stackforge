@@ -21,6 +21,7 @@ mod store;
 mod telemetry;
 mod tickets;
 mod uploads;
+mod work;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -48,6 +49,10 @@ pub use telemetry::{AppError, HostCallSeen, RunEnd, RunStart, TELEMETRY_FILE, Te
 pub use tickets::{
     IssueError, JOB_TICKET_SECONDS, SignedTickets, TicketBook, TicketProblem, USER_TICKET_SECONDS,
 };
+pub use work::{Attempt, LeasedRun, PARALLEL_RUNS, WaitingTimer};
+
+/// The database that keeps the runs of the app: the runtime gives every app one of this name.
+pub const WORK_DATABASE: &str = "main";
 
 /// How sure the host is of itself (Trust, Integrity).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1389,6 +1394,140 @@ impl Host {
         })
     }
 
+    /// Work goes with the app's own database, and starts only what the manifest declares.
+    fn check_work(&self, database: &str, args: &Value) -> Result<(), HostError> {
+        let Some(work) = args.get("work") else {
+            return Ok(());
+        };
+        if database != WORK_DATABASE {
+            return Err(HostError::new(
+                ErrorKind::MalformedCall,
+                format!("Work goes with the database `{WORK_DATABASE}` only."),
+            ));
+        }
+        let starts = work.get("start").and_then(Value::as_array);
+        for run in starts.into_iter().flatten() {
+            let text = |key: &str| run.get(key).and_then(Value::as_str).unwrap_or_default();
+            // The events of an app wait in its queue, which is one for all its handlers.
+            let (needs, called) = if text("kind") == "timer" {
+                (ResourceKind::Schedule, text("name"))
+            } else {
+                (ResourceKind::Queue, WORK_DATABASE)
+            };
+            let resources = &self.setup.resources;
+            if !resources
+                .iter()
+                .any(|r| r.kind == needs && r.name == called)
+            {
+                let needs = needs.as_str();
+                return Err(HostError::new(
+                    ErrorKind::ResourceNotDeclared,
+                    format!("The {needs} `{called}` is not declared in the manifest."),
+                )
+                .with_permission(format!("{needs}:{called}")));
+            }
+        }
+        Ok(())
+    }
+
+    fn work<T>(
+        &self,
+        act: impl FnOnce(&work::Work<'_>, i64) -> Result<T, HostError>,
+    ) -> Result<T, HostError> {
+        let db = self
+            .databases
+            .get(WORK_DATABASE)
+            .ok_or_else(|| internal("the app has no database for its runs"))?;
+        lock(db).runs(&self.setup.clock, act)
+    }
+
+    /// Takes the runs that are due, to hand them to the app: at most [`PARALLEL_RUNS`] at once,
+    /// and none past its quota of jobs.
+    ///
+    /// # Errors
+    /// When the database fails, as every op on the runs.
+    pub fn lease_runs(&self) -> Result<Vec<LeasedRun>, HostError> {
+        let left = self.jobs_left(PARALLEL_RUNS);
+        if left == 0 {
+            return Ok(Vec::new());
+        }
+        let leased = self.work(|work, now| work.lease(now, None, left))?;
+        self.jobs_handed(leased.len());
+        Ok(leased)
+    }
+
+    /// Keeps the firing of a cron as a run; one it already has is not started again.
+    ///
+    /// # Errors
+    /// When the database fails.
+    pub fn start_cron(&self, name: &str, scheduled_at: &str) -> Result<(), HostError> {
+        self.work(|work, now| work.start(&cron_run(name, scheduled_at), now))
+    }
+
+    /// Starts a cron now and takes its run at once.
+    ///
+    /// # Errors
+    /// When the database fails.
+    pub fn lease_cron(&self, name: &str) -> Result<Option<LeasedRun>, HostError> {
+        let run = cron_run(name, &self.setup.clock.now());
+        let id = run.get("id").and_then(Value::as_str).unwrap_or_default();
+        self.work(|work, now| {
+            work.start(&run, now)?;
+            Ok(work.lease(now, Some(id), 1)?.pop())
+        })
+    }
+
+    /// What became of an attempt (`failure`: why it did not end well): in how many seconds the
+    /// run is tried again, `None` when it is over.
+    ///
+    /// # Errors
+    /// When the database fails.
+    pub fn finish_run(
+        &self,
+        run: &Attempt,
+        failure: Option<&str>,
+    ) -> Result<Option<i64>, HostError> {
+        self.work(|work, now| {
+            let wake = work.finish(run, failure, now)?;
+            Ok(wake.map(|at| (at - now) / 1000))
+        })
+    }
+
+    /// The runs in hand when the host last stopped start again: called before any is handed over.
+    ///
+    /// # Errors
+    /// When the database fails.
+    pub fn reclaim_runs(&self) -> Result<(), HostError> {
+        self.work(|work, now| work.reclaim(now))
+    }
+
+    /// Puts back runs the app could not be called for: they are due again in `seconds`.
+    ///
+    /// # Errors
+    /// When the database fails.
+    pub fn release_runs(&self, runs: &[LeasedRun], seconds: i64) -> Result<(), HostError> {
+        self.work(|work, now| {
+            runs.iter()
+                .try_for_each(|run| work.release(&run.attempt(), now + seconds * 1000))
+        })
+    }
+
+    /// The timers that wait, the next one first.
+    ///
+    /// # Errors
+    /// When the database fails.
+    pub fn waiting_timers(&self) -> Result<Vec<WaitingTimer>, HostError> {
+        self.work(|work, _| work.waiting())
+    }
+
+    /// Makes the waiting timers of `schedule` due now: how many there were.
+    ///
+    /// # Errors
+    /// When the database fails.
+    pub fn hurry_timers(&self, schedule: &str) -> Result<usize, HostError> {
+        self.work(|work, now| work.hurry(schedule, now))
+    }
+
     fn execute(
         &self,
         call: &check::Call,
@@ -1404,6 +1543,9 @@ impl Host {
                     .databases
                     .get(&resource.name)
                     .ok_or_else(|| internal("database not opened"))?;
+                if call.op == "database.batch" {
+                    self.check_work(&resource.name, args)?;
+                }
                 // The others first, and one at a time: two calls never wait for each other.
                 let limit = self
                     .quota("database_bytes")?
@@ -1417,10 +1559,11 @@ impl Host {
                     limit,
                 });
                 let mut db = lock(db);
-                let result = if call.op == "database.batch" {
-                    db.batch(args, &self.setup.clock, started, room)
-                } else {
-                    db.query(args, &self.setup.clock, started, room)
+                let clock = &self.setup.clock;
+                let result = match call.op.as_str() {
+                    "database.batch" => db.batch(args, clock, started, room),
+                    "database.run" => db.runs(clock, |work, _| work.find(args)),
+                    _ => db.query(args, clock, started, room),
                 };
                 if room.is_some() {
                     let size = db.size()?;
@@ -1593,6 +1736,17 @@ fn internal(message: &str) -> HostError {
 
 /// A poisoned lock only means another call panicked; the data under it is still consistent,
 /// since every write is one SQLite transaction.
+/// A firing of a cron, as a run: its id says which, so that it is never started twice.
+fn cron_run(name: &str, scheduled_at: &str) -> Value {
+    json!({
+        "id": format!("{name}@{scheduled_at}"),
+        "kind": "cron",
+        "name": name,
+        "at": scheduled_at,
+        "input": null,
+    })
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
