@@ -385,6 +385,11 @@ interface OrganizationBackup {
   apps: Record<string, AppData>;
 }
 
+/** What a restore answers: how many apps came back, and the backup taken just before it. */
+export type Restored =
+  | { ok: true; apps: number; before: string | null }
+  | { ok: false; reason: "unknown_backup" | "backup_failed" };
+
 /** Where the list of saved bytes a backup needs is kept (outside `<org>/`, which lists backups). */
 const refsKey = (org: string, backup: string) =>
   `${org}.files-refs/${backup.slice(org.length + 1)}.json`;
@@ -1727,13 +1732,36 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return store.list(`${org}/`);
   }
 
+  /** The backups kept, newest first, with what each holds; none where nothing takes them. */
+  async backups(): Promise<HostingFacts["backups"]> {
+    if (this.backupStore() === null || !this.configured()) return [];
+    const { store, org } = this.#backups();
+    const backups: HostingFacts["backups"] = [];
+    for (const key of (await store.list(`${org}/`)).reverse()) {
+      const bytes = await store.get(backupMetaKey(org, key));
+      let meta: BackupMeta | null = null;
+      try {
+        meta = bytes === null ? null : (JSON.parse(new TextDecoder().decode(bytes)) as BackupMeta);
+      } catch {
+        meta = null;
+      }
+      backups.push({
+        key,
+        at: meta === null ? takenAt(key) : Date.parse(meta.at),
+        bytes: meta?.bytes ?? null,
+        apps: meta?.apps ?? null,
+        files: meta?.files ?? null,
+      });
+    }
+    return backups;
+  }
+
   /**
    * What the console's Hosting page reads: the size of this server and of each app, the backups
    * with what each holds, and the latest install history. Sizes are what the storage reports;
    * nothing here is a measure of requests or compute, which nothing counts yet.
    */
   async hosting(): Promise<HostingFacts> {
-    const store = this.backupStore();
     const org = this.#rows("SELECT v FROM sf_org_config WHERE k = 'organization'")[0]
       ? this.#organization().handle
       : null;
@@ -1754,30 +1782,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         };
       }),
     );
-    const backups: HostingFacts["backups"] = [];
-    if (store !== null && org !== null) {
-      for (const key of (await store.list(`${org}/`)).reverse()) {
-        const bytes = await store.get(backupMetaKey(org, key));
-        let meta: BackupMeta | null = null;
-        try {
-          meta =
-            bytes === null ? null : (JSON.parse(new TextDecoder().decode(bytes)) as BackupMeta);
-        } catch {
-          meta = null;
-        }
-        backups.push({
-          key,
-          at: meta === null ? takenAt(key) : Date.parse(meta.at),
-          bytes: meta?.bytes ?? null,
-          apps: meta?.apps ?? null,
-          files: meta?.files ?? null,
-        });
-      }
-    }
     return {
       server: this.ctx.storage.sql.databaseSize,
       apps,
-      backups,
+      backups: await this.backups(),
       history: this.#history60(),
     };
   }
@@ -1875,15 +1883,25 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
    * Puts the Organization back as a backup holds it: its people, teams, grants, apps and each
    * app's data and version. Every session ends (people sign in again); the audit and the
    * install history are kept as they are. An app installed since the backup is erased.
+   *
+   * The Organization as it is now is backed up first (`before`, to come back from a restore of
+   * the wrong day). When that fails nothing is touched: `withoutBackup` goes on without it, for
+   * an Organization too broken to be backed up.
    */
-  async restoreBackup(
-    key: string,
-  ): Promise<{ ok: true; apps: number } | { ok: false; reason: "unknown_backup" }> {
+  async restoreBackup(key: string, options: { withoutBackup?: boolean } = {}): Promise<Restored> {
     const { store, secret, org } = this.#backups();
     // Another Organization's backup is not found here, whatever its key.
     const bytes = key.startsWith(`${org}/`) ? await store.get(key) : null;
     const backup = bytes === null ? null : await this.#unseal(secret, org, bytes);
     if (backup === null) return { ok: false, reason: "unknown_backup" };
+    let before: string | null = null;
+    if (options.withoutBackup !== true)
+      try {
+        before = (await this.backup()).key;
+      } catch (error) {
+        console.error("backup failed", error instanceof Error ? error.message : error);
+        return { ok: false, reason: "backup_failed" };
+      }
     return this.ctx.blockConcurrencyWhile(async () => {
       for (const app of this.#hostedApps())
         if (!(app in backup.apps)) await this.#appHost(org, app).destroy();
@@ -1892,7 +1910,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       loadTables(this.ctx.storage, backup.directory, restored);
       for (const table of ["app_session", "handshake_code", "org_session", "sf_challenge"])
         this.ctx.storage.sql.exec(`DELETE FROM ${table}`);
-      return { ok: true, apps: Object.keys(backup.apps).length };
+      return { ok: true, apps: Object.keys(backup.apps).length, before };
     });
   }
 

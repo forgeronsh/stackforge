@@ -167,7 +167,10 @@ describe("backups of an Organization", () => {
     await org("addPerson", { name: "Zed", email: "zed@globex.test" });
     await org("putTeam", "sales", "Sales");
 
-    expect(await org("restoreBackup", key)).toEqual({ ok: true, apps: 1 });
+    // The Organization as it was just before is kept too.
+    const restored = (await org("restoreBackup", key)) as { before: string };
+    expect(restored).toEqual({ ok: true, apps: 1, before: expect.any(String) });
+    expect(await org("listBackups")).toEqual([key, restored.before]);
     // Every session ended: the app's cookie no longer lets anyone in.
     expect((await say(cookie, "Cy")).status).toBe(401);
     const again = await signIn(eve);
@@ -181,6 +184,15 @@ describe("backups of an Organization", () => {
       ok: false,
       reason: "unknown_backup",
     });
+
+    // The wrong day: what the restore undid comes back from the backup it took.
+    expect(await org("restoreBackup", restored.before, { withoutBackup: true })).toEqual({
+      ok: true,
+      apps: 1,
+      before: null,
+    });
+    expect(await names(await signIn(eve))).toEqual(["Ada", "Bob"]);
+    expect((await org("people")) as unknown[]).toHaveLength(2);
 
     await org("destroy");
     expect(await org("people")).toEqual([]);
