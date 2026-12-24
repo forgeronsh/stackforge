@@ -25,7 +25,7 @@ describe("digests in plain JavaScript", () => {
   it("tells rows apart by their fingerprint, one character anywhere", () => {
     const rows = Array.from({ length: 2000 }, (_, i) => JSON.stringify([["id"], [[`t${i}`, 0]]]));
     expect(new Set(rows.map(fingerprint)).size).toBe(rows.length);
-    expect(fingerprint("ab")).not.toBe(fingerprint("ba"));
+    expect(fingerprint("xy")).not.toBe(fingerprint("yx"));
     expect(fingerprint("a")).toBe(fingerprint("a"));
     expect(fingerprint("")).toMatch(/^[0-9a-f]{32}$/);
   });
