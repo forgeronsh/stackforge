@@ -162,6 +162,10 @@ pub const CODES: &[Code] = &[
         "The app declares something Stackforge does not support yet",
     ),
     error("SF1040", "A rate limit cannot be applied as written"),
+    error(
+        "SF1041",
+        "A migration checks a foreign key only when the transaction ends",
+    ),
 ];
 
 /// The registry entry of a code this crate emits.

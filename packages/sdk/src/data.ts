@@ -15,6 +15,67 @@ export const FRAMEWORK_COLUMNS = ["createdAt", "updatedAt", "createdBy"] as cons
 
 type RowSchema = z.ZodType<{ id: string }>;
 
+/**
+ * What happens to the rows that point at a deleted one: `restrict` refuses the deletion,
+ * `cascade` deletes them too, `setNull` empties their field.
+ */
+export type OnDelete = "restrict" | "cascade" | "setNull";
+
+/** The row a field points at: `one("companies", { by: "companyId" })`. */
+export interface One {
+  readonly kind: "one";
+  readonly to: string;
+  readonly by: string;
+  readonly onDelete: OnDelete;
+}
+/** The rows of another table whose `by` points here: `many("notes", { by: "dealId" })`. */
+export interface Many {
+  readonly kind: "many";
+  readonly to: string;
+  readonly by: string;
+}
+/** The rows linked here by a table of links: `many("labels", { through: "deal_labels" })`. */
+export interface ManyThrough {
+  readonly kind: "through";
+  readonly to: string;
+  readonly through: string;
+  readonly from?: string | undefined;
+  readonly target?: string | undefined;
+}
+export type Relation = One | Many | ManyThrough;
+
+/**
+ * The row of `to` whose id is in the field `by`. It is a foreign key: the database refuses an id
+ * that no row has, whoever writes it. Tables are named, not imported, so that two modules may
+ * point at each other. Deleting a row that others point at is refused, unless `onDelete` says so.
+ */
+export const one = (to: string, options: { by: string; onDelete?: OnDelete }): One => ({
+  kind: "one",
+  to,
+  by: options.by,
+  onDelete: options.onDelete ?? "restrict",
+});
+
+/**
+ * The other side of a `one`: the rows of `to` whose field `by` holds this row's id. With
+ * `through`, the rows linked by a table that has a `one` to each side; when it has two to the
+ * same table, `from` names its relation to this side and `target` the other.
+ */
+export function many(to: string, options: { by: string }): Many;
+export function many(
+  to: string,
+  options: { through: string; from?: string; target?: string },
+): ManyThrough;
+export function many(
+  to: string,
+  options: { by?: string; through?: string; from?: string; target?: string },
+): Many | ManyThrough {
+  const { by, through, from, target } = options;
+  return through === undefined
+    ? { kind: "many", to, by: by! }
+    : { kind: "through", to, through, from, target };
+}
+
 export interface TableOptions<S extends RowSchema> {
   description?: string;
   row: S;
@@ -24,6 +85,11 @@ export interface TableOptions<S extends RowSchema> {
    * second row, with CONFLICT. As in SQL, rows where one of the fields is null never clash.
    */
   unique?: (keyof z.output<S> & string)[][];
+  /**
+   * How rows point at each other: `{ company: one("companies", { by: "companyId" }), notes:
+   * many("notes", { by: "dealId" }) }`. Reads load them with `with` and filter on them.
+   */
+  relations?: Record<string, Relation>;
 }
 
 export type TableDefinition<S extends RowSchema = RowSchema> = Branded & {
@@ -31,6 +97,7 @@ export type TableDefinition<S extends RowSchema = RowSchema> = Branded & {
   readonly row: S;
   readonly indexes: readonly (readonly string[])[];
   readonly unique: readonly (readonly string[])[];
+  readonly relations: Readonly<Record<string, Relation>>;
   /**
    * The schema of a filter on these fields, for the input of a query: a page, Claude or a saved
    * view then sends what `where` takes. `input: z.object({ filter: deals.filter(["stage"]) })`.
@@ -38,8 +105,13 @@ export type TableDefinition<S extends RowSchema = RowSchema> = Branded & {
   filter(
     fields: readonly ((keyof z.output<S> | "createdAt" | "updatedAt" | "createdBy") & string)[],
   ): z.ZodType<Where<z.output<S>>>;
-  /** The schema of what `page` gives, for the output of a query. */
-  pageOf(): z.ZodType<RowPage<z.output<S>>>;
+  /**
+   * The schema of what `page` gives, for the output of a query; with the schema of each relation
+   * it loads: `deals.pageOf({ company: Company.nullable() })`.
+   */
+  pageOf<R extends Record<string, z.ZodType> = {}>(
+    relations?: R,
+  ): z.ZodType<RowPage<z.output<S> & { [K in keyof R]: z.output<R[K]> }>>;
   /** Type only: the row this table holds. */
   readonly __row?: z.output<S>;
 };
@@ -53,12 +125,16 @@ export function table<S extends RowSchema>(
   options: TableOptions<S>,
 ): TableDefinition<S> {
   const { row, ...literal } = options;
-  const { indexes = [], unique = [] } = options;
+  const { indexes = [], unique = [], relations = {} } = options;
   const schemas = {
     filter: (fields: readonly string[]) => filterSchema(name, row, fields) as never,
-    pageOf: () => z.object({ rows: z.array(row), next: z.string().nullable() }) as never,
+    pageOf: (loaded?: Record<string, z.ZodType>) =>
+      z.object({
+        rows: z.array(loaded === undefined ? row : z.object({ ...shapeOf(row), ...loaded })),
+        next: z.string().nullable(),
+      }) as never,
   };
-  return brand(Object.freeze({ name, row, indexes, unique, ...schemas }), {
+  return brand(Object.freeze({ name, row, indexes, unique, relations, ...schemas }), {
     kind: "table",
     name,
     options: { name, ...literal },

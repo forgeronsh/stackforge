@@ -261,3 +261,31 @@ fn the_apps_of_the_repository_update_on_their_own() {
         assert_eq!(report.verdict(), Verdict::Automatic, "{dir}: {report:?}");
     }
 }
+
+#[test]
+fn a_key_is_checked_at_once() {
+    let key = |rest: &str| {
+        codes_of(&format!(
+            r#"CREATE TABLE "notes" ("id" TEXT PRIMARY KEY NOT NULL, "dealId" TEXT REFERENCES "deals" ("id") {rest});"#
+        ))
+    };
+    assert_eq!(key("ON DELETE CASCADE"), Vec::<&str>::new());
+    assert_eq!(
+        key("DEFERRABLE INITIALLY IMMEDIATE /* never INITIALLY DEFERRED */"),
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        key("DEFAULT 'INITIALLY DEFERRED' -- it''s\n"),
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        key("deferrable initially -- late\n deferred"),
+        [codes::DEFERRED_KEY]
+    );
+    assert_eq!(
+        codes_of(
+            r#"ALTER TABLE "deals" ADD COLUMN "é" TEXT REFERENCES "deals" ("id") DEFERRABLE INITIALLY DEFERRED;"#
+        ),
+        [codes::DEFERRED_KEY]
+    );
+}

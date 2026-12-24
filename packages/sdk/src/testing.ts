@@ -128,7 +128,10 @@ export interface TestApp {
   ): Promise<Screen>;
   /** The same app, as another person: `app.as({ profile: "sales" })`. */
   as(person: TestPerson): TestApp;
-  /** A valid row from the table's schema, with `values` on top, written straight to the database. */
+  /**
+   * A valid row from the table's schema, with `values` on top, written straight to the database.
+   * A row it must point at (`one`) is made too, unless `values` names it.
+   */
   seed<Row extends { id: string }>(
     table: string | TableDefinition<z.ZodType<Row>>,
     values?: Partial<Row>,
@@ -444,12 +447,20 @@ export function testApp(options: TestAppOptions): TestApp {
         const definition = tableOf(table as string | TableDefinition);
         const session = new HostSession(transport, "seed");
         const writes = new Writes(session, "batch");
-        const repo = tableRepo(definition, writes, () => ({
+        const repo = tableRepo(definition, registry.tables, writes, () => ({
           now: now.toISOString(),
           by: person.id,
         }));
+        const links: Record<string, unknown> = {};
+        for (const link of Object.values(definition.relations)) {
+          if (link.kind !== "one" || link.by in values) continue;
+          const { nullable } = unwrap(shapeOf(definition.row)![link.by]!);
+          // The row it points at must exist: one is made, unless the field may stay empty.
+          links[link.by] = nullable ? null : (await self.seed(link.to)).id;
+        }
         const row = await repo.insert({
           ...sample(definition.row, (idCounter += 1), now, person.id),
+          ...links,
           ...values,
         });
         await writes.flush();
@@ -458,7 +469,7 @@ export function testApp(options: TestAppOptions): TestApp {
       rows: async (table) => {
         const definition = tableOf(table);
         const session = new HostSession(transport, "rows");
-        return tableRepo(definition, new Writes(session, "forbid"), () => ({
+        return tableRepo(definition, registry.tables, new Writes(session, "forbid"), () => ({
           now: "",
           by: "",
         })).list();

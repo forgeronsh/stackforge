@@ -212,6 +212,7 @@ type FieldOf<Row> = keyof Stored<Row> & string;
 
 /**
  * Which rows: `{ stage: "new", amount: { gte: 1000 }, OR: [{ ownerId: me }, { ownerId: null }] }`.
+ * A relation filters on the rows it gives: `company: { country: "FR" }`, `notes: { none: {} }`.
  * Every condition holds. A field set to undefined is refused, as it would match every row.
  */
 export type Where<Row> = { [F in FieldOf<Row>]?: FieldFilter<Stored<Row>[F]> } & {
@@ -226,7 +227,23 @@ export type Where<Row> = { [F in FieldOf<Row>]?: FieldFilter<Stored<Row>[F]> } &
  */
 export type OrderBy<Row> = { [F in FieldOf<Row>]?: "asc" | "desc" | "a-z" | "z-a" };
 
+/**
+ * The relations to load with each row, in the same query: `{ company: true, notes: { limit: 3,
+ * orderBy: { createdAt: "desc" }, with: { author: true } } }`. The row a `one` points at only
+ * takes `with`. More than 1,000 rows for one relation are refused without a `limit`.
+ */
+export interface With {
+  [relation: string]: boolean | RelatedOptions | undefined;
+}
+export interface RelatedOptions {
+  where?: Record<string, unknown> | undefined;
+  orderBy?: Record<string, "asc" | "desc" | "a-z" | "z-a"> | undefined;
+  limit?: number | undefined;
+  with?: With | undefined;
+}
+
 export interface ListOptions<Row> {
+  with?: With | undefined;
   where?: Where<Row> | undefined;
   orderBy?: OrderBy<Row> | undefined;
   /** Without it, more than 1,000 rows are refused: use `page` or `each`. */
@@ -234,6 +251,7 @@ export interface ListOptions<Row> {
 }
 
 export interface RowPageOptions<Row> {
+  with?: With | undefined;
   where?: Where<Row> | undefined;
   orderBy?: OrderBy<Row> | undefined;
   /** Rows of a page, 1 to 1,000; default 50. */
@@ -266,9 +284,9 @@ export interface AggregateOptions<Row> {
  */
 export interface TableRepo<Row extends { id: string }> {
   /** The row, or NOT_FOUND. */
-  get(id: string): Promise<Row>;
+  get(id: string, options?: { with?: With | undefined }): Promise<Row>;
   /** The row, or null. */
-  find(id: string): Promise<Row | null>;
+  find(id: string, options?: { with?: With | undefined }): Promise<Row | null>;
   list(options?: ListOptions<Row>): Promise<Row[]>;
   /** The rows one page at a time: no row is seen twice or missed while others are added. */
   page(options?: RowPageOptions<Row>): Promise<RowPage<Row>>;

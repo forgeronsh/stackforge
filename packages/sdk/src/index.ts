@@ -50,13 +50,24 @@ export type {
   OrderBy,
   Person,
   RowPage,
+  RelatedOptions,
   RowPageOptions,
   Secrets,
   TableRepo,
   Timers,
   Where,
+  With,
 } from "./context.ts";
-export { FRAMEWORK_COLUMNS, table, type TableDefinition, type TableOptions } from "./data.ts";
+export {
+  FRAMEWORK_COLUMNS,
+  many,
+  one,
+  table,
+  type OnDelete,
+  type Relation,
+  type TableDefinition,
+  type TableOptions,
+} from "./data.ts";
 export {
   CHANNEL_PERMISSIONS,
   bridge,

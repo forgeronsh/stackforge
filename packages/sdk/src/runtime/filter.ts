@@ -1,9 +1,8 @@
 import type { SqlValue } from "@stackforge/contracts/host-api";
-import type { z } from "zod";
 
-import { FRAMEWORK_COLUMNS, type TableDefinition } from "../data.ts";
-import { StackforgeError } from "../errors.ts";
-import { encode, shapeOf, storageOf, typeOf, unwrap } from "./codec.ts";
+import type { Relation } from "../data.ts";
+import { encode } from "./codec.ts";
+import { invalid, joined, type Columns, type Sql } from "./columns.ts";
 import { sqlParam } from "./host.ts";
 
 /*
@@ -12,15 +11,6 @@ import { sqlParam } from "./host.ts";
  * `undefined` is refused (a forgotten id would match every row), and an empty value never makes a
  * row disappear in silence (`ne` and `notIn` keep the rows that have no value).
  */
-
-export interface Sql {
-  sql: string;
-  params: SqlValue[];
-}
-
-export const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
-
-const invalid = (message: string) => new StackforgeError("INVALID_INPUT", message);
 
 /** Beyond this many values, a list goes as one JSON parameter: a statement binds 100 at most. */
 const INLINE_VALUES = 10;
@@ -54,56 +44,6 @@ const fold = (text: string) =>
   FOLDS.reduce((inner, [from, to]) => inner.replaceAll(from!, to!), text).replace(/[A-Z]/g, (l) =>
     l.toLowerCase(),
   );
-
-/** The columns of a table, and how a value of each is stored. */
-export class Columns {
-  readonly shape: Record<string, z.ZodType>;
-  readonly #known: Set<string>;
-
-  constructor(readonly table: TableDefinition) {
-    this.shape = shapeOf(table.row) ?? {};
-    this.#known = new Set([...Object.keys(this.shape), ...FRAMEWORK_COLUMNS]);
-  }
-
-  sql(name: string): string {
-    if (!this.#known.has(name)) {
-      const near = [...this.#known].join("`, `");
-      throw invalid(`Table \`${this.table.name}\` has no field \`${name}\`: it has \`${near}\`.`);
-    }
-    return `${quote(this.table.name)}.${quote(name)}`;
-  }
-
-  nullable(name: string): boolean {
-    const schema = this.shape[name];
-    return schema === undefined ? name === "createdBy" : unwrap(schema).nullable;
-  }
-
-  value(name: string, value: unknown): SqlValue {
-    // A date of a page or of Claude comes as text, a day alone included.
-    if (typeof value === "string" && this.#type(name) === "date") {
-      const date = new Date(value);
-      if (Number.isNaN(date.getTime())) throw invalid(`\`${value}\` is not a date (\`${name}\`).`);
-      return date.toISOString();
-    }
-    return sqlParam(encode(value, this.shape[name]));
-  }
-
-  /** Whether the field holds a list. */
-  list(name: string): boolean {
-    return this.#type(name) === "array";
-  }
-
-  #type(name: string): string {
-    const schema = this.shape[name];
-    if (schema === undefined) return name === "createdBy" ? "string" : "date";
-    return typeOf(schema);
-  }
-
-  json(name: string): boolean {
-    const schema = this.shape[name];
-    return schema !== undefined && storageOf(schema) === "JSON";
-  }
-}
 
 const TRUE: Sql = { sql: "1", params: [] };
 const FALSE: Sql = { sql: "0", params: [] };
@@ -148,7 +88,40 @@ export function condition(columns: Columns, where: unknown): Sql {
         // A comparison with an empty value is neither true nor false: it is "not true".
         return { sql: `(${inner.sql}) IS NOT TRUE`, params: inner.params };
       }
-      return field(columns, name, wanted);
+      const relation = columns.relation(name);
+      return relation === undefined
+        ? field(columns, name, wanted)
+        : related(columns, name, relation, wanted);
+    }),
+    "AND",
+  );
+}
+
+/** A filter on the rows a relation gives: `{ country: "FR" }` on one, `some` and `none` on many. */
+function related(columns: Columns, name: string, relation: Relation, wanted: unknown): Sql {
+  const holding = (where: unknown): Sql => {
+    const { from, on, target } = joined(columns, relation);
+    const { sql, params } = condition(target, where);
+    return { sql: `EXISTS (SELECT 1 FROM ${from} WHERE ${on} AND ${sql})`, params };
+  };
+  if (relation.kind === "one") {
+    return wanted === null
+      ? { sql: `${columns.sql(relation.by)} IS NULL`, params: [] }
+      : holding(wanted);
+  }
+  const quantifiers = typeof wanted === "object" && wanted !== null ? Object.entries(wanted) : [];
+  if (
+    quantifiers.length === 0 ||
+    !quantifiers.every(([key, where]) => ["some", "none"].includes(key) && where !== undefined)
+  ) {
+    throw invalid(
+      `\`${name}\` gives many rows: filter with \`{ some: { ... } }\` or \`{ none: { ... } }\`.`,
+    );
+  }
+  return join(
+    quantifiers.map(([key, where]) => {
+      const { sql, params } = holding(where);
+      return { sql: key === "none" ? `NOT ${sql}` : sql, params };
     }),
     "AND",
   );
