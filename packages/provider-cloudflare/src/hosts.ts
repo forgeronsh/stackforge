@@ -158,9 +158,14 @@ export interface AppCode {
 export interface AppHostConfig {
   setup: HostSetup;
   migrations: Record<string, string[]>;
-  /** The name of this host (`<org>/<app>`): the capability of a job is bound to it. */
+  /**
+   * The name of this host (`<org>/<app>`, the first part the instance's name in storage): the
+   * capability of a job is bound to it.
+   */
   name?: string;
-  /** The app's address name in its Organization; absent in a config from before, the default one. */
+  /** The app's own name in its address; absent in a config from before, the default one. */
+  slug?: string;
+  /** The label of the instance's address; absent, the first part of `name` (the main one). */
   address?: string;
   /** The crons of the manifest (`jobs`). */
   crons?: CronJob[];
@@ -992,7 +997,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /** The mailer of this app, when it is installed in an Organization of a platform that sends. */
   #mailer(): AppMailer | null {
-    const [org, app] = this.#config?.name?.split("/") ?? [];
+    const [storage, app] = this.#config?.name?.split("/") ?? [];
+    const org = this.#config?.address ?? storage;
     return org === undefined || app === undefined || org === "" || app === ""
       ? null
       : this.mailer({ org, app });
@@ -1322,11 +1328,12 @@ export class AppHostObject extends DurableObject<HostBindings> {
    */
   #fileUrls(config: AppHostConfig): Pick<HostDeps, "fileUrl"> {
     const { SF_BLOB_BUCKET: bucket, SF_DOMAIN: domain, SF_BACKUP_KEY: secret } = this.env;
-    const [org, app] = config.name?.split("/") ?? [];
+    const [storage, app] = config.name?.split("/") ?? [];
+    const org = config.address ?? storage;
     if (bucket === undefined || domain === undefined || secret === undefined) return {};
     if (org === undefined || app === undefined || org === "" || app === "") return {};
     const host = this.ctx.id.toString();
-    const address = config.address ?? defaultAddress(app);
+    const slug = config.slug ?? defaultAddress(app);
     return {
       fileUrl: async (grant) => {
         const token = await signFileUrl(secret, {
@@ -1340,7 +1347,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
           ...(grant.upload === undefined ? {} : { u: grant.upload }),
           ...(grant.filename === undefined ? {} : { n: grant.filename }),
         });
-        return `${appOrigin(address, org, domain)}${FILE_URL_PATH}${token}`;
+        return `${appOrigin(slug, org, domain)}${FILE_URL_PATH}${token}`;
       },
     };
   }

@@ -4,12 +4,15 @@
  *
  * - `<org>.<domain>`: an Organization's sign-in, where its session lives.
  * - `<app>-<org>.<domain>`: an app of an Organization, `crm-edicia.forgeron.run`.
+ * - `<org>--<instance>.<domain>` and `<app>-<org>--<instance>.<domain>`: the same, for an
+ *   instance the Organization opened beside its main one, `crm-moreau--lyon.forgeron.run`.
  * - `console.<console domain>`: the developer accounts and the CLI's calls. Its domain can be
  *   another one, so that no page of an Organization's app is on the same site as the console.
  *
  * An address under a former domain only leads to the same one under the current domain.
  *
- * The hyphen separates the app from the Organization, so neither name has one.
+ * One hyphen separates the app from the Organization and two the Organization from its instance,
+ * so none of these names has one.
  */
 
 /** The address of the developer console (accounts, devices, Organizations). */
@@ -17,6 +20,41 @@ export const CONSOLE = "console";
 
 /** A name an Organization or an app may take: a letter, then letters and digits. */
 export const NAME = /^[a-z][a-z0-9]{0,38}$/;
+
+/** A name an instance may take beside the main one, which has none. */
+const INSTANCE_NAME = /^[a-z0-9]{1,20}$/;
+
+/** A label of an address holds this many characters (DNS). */
+export const LABEL_MAX = 63;
+
+/** What one instance of an Organization goes by. */
+export interface Place {
+  /** The Organization, whose name its apps are sealed for: `moreau`. */
+  organization: string;
+  /** Its label in addresses: `moreau` for the main instance, `moreau--lyon` for another. */
+  address: string;
+  /**
+   * Its name in storage: its objects, the keys of its Vault and backups, and where these are
+   * kept derive from it, so it never changes. The Organization's name for the main instance,
+   * the instance's own id (`inst_…`) for another.
+   */
+  storage: string;
+}
+
+/** The main instance of an Organization: its name is all three. */
+export const mainPlace = (organization: string): Place => ({
+  organization,
+  address: organization,
+  storage: organization,
+});
+
+/** The Organization and the instance (`null`: the main one) an address label names. */
+export function readPlace(label: string): { organization: string; instance: string | null } | null {
+  const [organization = "", instance, ...more] = label.split("--");
+  if (!NAME.test(organization) || more.length > 0) return null;
+  if (instance === undefined) return { organization, instance: null };
+  return INSTANCE_NAME.test(instance) ? { organization, instance } : null;
+}
 
 /** The domains Forgeron Cloud answers under. */
 export interface Domains {
@@ -33,6 +71,7 @@ export const consoleDomainOf = (domains: Domains) => domains.consoleDomain ?? do
 /** The address of the console, `https://console.forgeron.sh`. */
 export const consoleOrigin = (domains: Domains) => `https://${CONSOLE}.${consoleDomainOf(domains)}`;
 
+/** Where `org` is said below, it is the label of an instance: `moreau`, or `moreau--lyon`. */
 export type Address =
   | { kind: "console" }
   /** The Organizations' domain itself, which has no page of its own beside the console's. */
@@ -66,11 +105,11 @@ function under(hostname: string, domain: string): Extract<Address, { kind: "org"
   const label = hostname.slice(0, -suffix.length);
   // Never an Organization's, under any domain: nothing there may pass for the console.
   if (label === CONSOLE) return null;
+  if (readPlace(label) !== null) return { kind: "org", org: label };
   const dash = label.indexOf("-");
-  if (dash === -1) return NAME.test(label) ? { kind: "org", org: label } : null;
   const app = label.slice(0, dash);
   const org = label.slice(dash + 1);
-  return NAME.test(app) && NAME.test(org) ? { kind: "app", app, org } : null;
+  return dash > 0 && NAME.test(app) && readPlace(org) !== null ? { kind: "app", app, org } : null;
 }
 
 /** The sign-in address of an Organization. */
