@@ -14,7 +14,7 @@ import {
 } from "@stackforge/contracts/host-api";
 
 import { byteLength } from "../bytes.ts";
-import { Failure } from "../database.ts";
+import { Failure } from "../failure.ts";
 import { costOf, estimateInput, type AiRequest, type AiReservation } from "./book.ts";
 import { AnswerReader, type Answer, type Tokens } from "./reader.ts";
 import { simulated } from "./simulated.ts";

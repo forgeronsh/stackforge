@@ -1241,11 +1241,11 @@ fn boot_app(
         }))),
     });
     let jobs = tokio::spawn(app::jobs_loop(
+        Arc::clone(&opened.host),
         opened.jobs,
         bundle.crons.clone(),
         upstream,
         tickets,
-        Arc::clone(&opened.host),
         app_sink,
     ));
     let monitor = slot.spawn_monitor();

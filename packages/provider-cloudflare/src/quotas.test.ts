@@ -71,6 +71,7 @@ const open = (quotas: Partial<Record<QuotaName, number>>) =>
       app: { id: "local.shop", version: "0.1.0" },
       resources: [
         { kind: "kv", name: "main" },
+        { kind: "database", name: "main" },
         { kind: "queue", name: "main" },
       ],
       people: { per_01JF0000000000000000000ADA: { email: "ada@test.test" } },

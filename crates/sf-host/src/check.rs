@@ -146,7 +146,13 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         "database.batch" => {
             typed::<ops::HostOpsDatabaseBatchArgs>(args)?;
             let statements = args.get("statements").and_then(Value::as_array).ok_or(())?;
-            ok((1..=limits::BATCH_STATEMENTS).contains(&statements.len()))?;
+            let work = args.get("work");
+            ok(statements.len() <= limits::BATCH_STATEMENTS)?;
+            ok(!statements.is_empty() || work.is_some())?;
+            if let Some(work) = work {
+                ok(len(work, "cancel") <= limits::BATCH_RUNS)?;
+                ok(len(work, "start") <= limits::BATCH_RUNS)?;
+            }
             statements.iter().try_for_each(statement)?;
             let reads = args.pointer("/reads/queries").and_then(Value::as_array);
             let reads = reads.map(Vec::as_slice).unwrap_or_default();
@@ -160,6 +166,7 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
                 statement(read)
             })
         }
+        "database.run" => typed::<ops::HostOpsDatabaseRunArgs>(args),
         "kv.get" => typed::<ops::HostOpsKvGetArgs>(args),
         "kv.put" => {
             typed::<ops::HostOpsKvPutArgs>(args)?;

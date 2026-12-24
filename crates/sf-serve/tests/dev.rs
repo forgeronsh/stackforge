@@ -425,6 +425,59 @@ fn an_app_that_crashes_or_hangs_starts_again() {
 }
 
 #[test]
+fn the_runs_of_an_app_happen_once_whatever_stops() {
+    let dev = Dev::start("runs");
+    let url = dev.url();
+    let start = |input: &Value| {
+        let (status, body) = request(&url, "POST", "/run", Some(input));
+        assert_eq!(status, 200, "{body}");
+        let run: Value = serde_json::from_str(&body).unwrap();
+        run["id"].as_str().unwrap().to_owned()
+    };
+    let state =
+        |name: &str, id: &str| get_json(&url, &format!("/run/{name}/{id}"))["state"].clone();
+
+    // A slow run does not hold the next one.
+    let slow = start(&json!({ "text": "slow", "slow": 4000 }));
+    let quick = start(&json!({ "text": "quick" }));
+    eventually("the quick run", || state("write", &quick) == "done");
+    assert_eq!(state("write", &slow), "running");
+    eventually("the slow run", || state("write", &slow) == "done");
+
+    // The process dies right after a step: the run goes on after it, and writes nothing twice.
+    let crash = start(&json!({ "text": "crash", "crash": true }));
+    let retried = |e: &DevEvent| matches!(e, DevEvent::Fired { run_id, error: Some(error), .. } if *run_id == crash && error.contains("tried again in 10 s"));
+    eventually("the failed attempt", || dev.saw(retried));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while state("write", &crash) != "done" {
+        assert!(Instant::now() < deadline, "the run did not start again");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let texts = get_json(&url, "/notes");
+    let texts: Vec<&str> = texts
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n[1].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        texts.iter().filter(|t| **t == "crash").count(),
+        1,
+        "{texts:?}"
+    );
+
+    // A timer set for tomorrow is listed, then made due by hand.
+    let timer = start(&json!({ "text": "later", "in": 86_400_000 }));
+    let listed = dev.ask("/jobs", &json!({})).unwrap();
+    assert_eq!(listed["schedules"][0]["timers"][0]["id"], timer.as_str());
+    let ran = dev
+        .ask("/jobs/run", &json!({ "name": "reminders" }))
+        .unwrap();
+    assert_eq!(ran["timers"], 1);
+    eventually("the timer", || state("reminders", &timer) == "done");
+}
+
+#[test]
 fn the_apps_code_opens_no_connection_of_its_own() {
     let dev = Dev::start("closed");
     let refused = get_json(&dev.url(), "/closed");

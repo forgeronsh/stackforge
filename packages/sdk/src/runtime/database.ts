@@ -11,6 +11,7 @@ import {
 import {
   limits,
   type HostError,
+  type OpArgs,
   type OpResult,
   type SqlValue,
 } from "@stackforge/contracts/host-api";
@@ -34,6 +35,9 @@ import { MAIN, fromHostError, sqlParam, sqlValue, type HostSession } from "./hos
 
 type Statement = { sql: string; params: SqlValue[] };
 type Read = Statement & { digest: string; after?: number };
+type Work = NonNullable<OpArgs<"database.batch">["work"]>;
+/** What a batch says of the run it is part of: a step it saves, or that these are its last writes. */
+export type Progress = Pick<Work, "run" | "step" | "end">;
 
 /** The batch was decided on rows that changed meanwhile. The engine runs the code again. */
 export class WriteConflict extends StackforgeError {
@@ -50,6 +54,9 @@ export class WriteConflict extends StackforgeError {
 export class Writes {
   readonly mode: "batch" | "forbid";
   readonly pending: Statement[] = [];
+  /** The runs to start with the writes, and the timers that no longer have to run. */
+  #start: NonNullable<Work["start"]> = [];
+  #cancel: NonNullable<Work["cancel"]> = [];
   readonly #session: HostSession;
   /** The reads since the last batch, one per statement and rows; `revision` is the first one's. */
   readonly #reads = new Map<string, Read>();
@@ -71,6 +78,40 @@ export class Writes {
       );
     }
     this.pending.push(statement);
+  }
+
+  /** Whether something waits for the next batch. */
+  get waits(): boolean {
+    return this.pending.length + this.#start.length + this.#cancel.length > 0;
+  }
+
+  #starts(): void {
+    if (this.mode === "forbid")
+      throw new StackforgeError("FORBIDDEN", "A query starts nothing: do it from an action.");
+  }
+
+  /** Starts a run with the writes; says whether it takes the place of one that waits here. */
+  start(run: NonNullable<Work["start"]>[number]): boolean {
+    this.#starts();
+    const moved =
+      run.replace === true && run.key !== undefined && this.#forget(run.name, { key: run.key });
+    this.#start.push(run);
+    return moved;
+  }
+
+  /** Cancels a timer with the writes; says whether it was one that waits here. */
+  cancel(name: string, by: { id: string } | { key: string }): boolean {
+    this.#starts();
+    this.#cancel.push({ name, ...by });
+    return this.#forget(name, by);
+  }
+
+  #forget(name: string, by: { id?: string; key?: string }): boolean {
+    const before = this.#start.length;
+    this.#start = this.#start.filter(
+      (r) => r.name !== name || (by.id === undefined ? r.key !== by.key : r.id !== by.id),
+    );
+    return this.#start.length < before;
   }
 
   /** A read of the app; in a batch, kept to be checked when the batch goes out. */
@@ -101,10 +142,21 @@ export class Writes {
     return result;
   }
 
-  /** Sends what is pending as one batch, unless what was read since the last one changed. */
-  async flush(): Promise<void> {
-    if (this.pending.length === 0) return;
+  /**
+   * Sends what is pending as one batch, unless what was read since the last one changed. In a
+   * run, `progress` goes with it: the host saves the writes and how far the run is together.
+   */
+  async flush(progress: Progress = {}): Promise<void> {
+    const moves = progress.step !== undefined || progress.end === true;
+    if (!this.waits && !moves) return;
     const statements = this.pending.splice(0, this.pending.length);
+    const start = this.#start.splice(0);
+    const cancel = this.#cancel.splice(0);
+    const work: Work = {
+      ...progress,
+      ...(start.length === 0 ? {} : { start }),
+      ...(cancel.length === 0 ? {} : { cancel }),
+    };
     const revision = this.#revision;
     const queries = [...this.#reads.values()];
     this.forgetReads();
@@ -114,6 +166,7 @@ export class Writes {
         ? {}
         : // Too many to check one by one: any write since the first read is then a conflict.
           { reads: { revision, queries: queries.length > limits.batch_reads ? [] : queries } }),
+      ...(Object.keys(work).length === 0 ? {} : { work }),
     });
     if (reply.ok) return;
     if (reply.error.kind === "precondition_failed") throw new WriteConflict(reply.error);

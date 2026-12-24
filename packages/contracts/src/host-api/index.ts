@@ -21,6 +21,8 @@ export { AUDIT_CHECKPOINT_FORMAT, AuditCheckpoint, AuditEvent } from "./audit.ts
 export {
   QueueDelivery,
   QueueDeliveryReply,
+  RunAdvance,
+  RunAdvanceReply,
   ScheduleFire,
   ScheduleFireReply,
   callbackPaths,
@@ -31,6 +33,7 @@ export { hostApiBasePath, hostEnv } from "./http.ts";
 export {
   HostOps,
   OpName,
+  RunPerson,
   limits,
   operations,
   permissionOps,

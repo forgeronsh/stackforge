@@ -99,12 +99,14 @@ describe("crons, as the host fires them", () => {
 
   it("starts from now, fires once, then moves to the next time", () => {
     const s = state();
+    const fired = [{ name: "morning", scheduledAt: "2026-12-17T07:00:00Z" }];
     // 17 Dec, 06:00 UTC: the first time is 08:00 Paris, 07:00 UTC.
     expect(s.dueCrons("2026-12-17T06:00:00Z", jobs)).toEqual([]);
     expect(s.nextWake()).toBe("2026-12-17T07:00:00Z");
-    expect(s.dueCrons("2026-12-17T07:00:00Z", jobs)).toEqual([
-      { name: "morning", scheduledAt: "2026-12-17T07:00:00Z" },
-    ]);
+    expect(s.dueCrons("2026-12-17T07:00:00Z", jobs)).toEqual(fired);
+    // Until the app has it: a host that stopped in between loses no firing.
+    expect(s.dueCrons("2026-12-17T07:00:00Z", jobs)).toEqual(fired);
+    s.cronsFired(fired, "2026-12-17T07:00:00Z", jobs);
     expect(s.dueCrons("2026-12-17T07:00:00Z", jobs)).toEqual([]);
     expect(s.nextWake()).toBe("2026-12-18T07:00:00Z");
   });
@@ -112,9 +114,9 @@ describe("crons, as the host fires them", () => {
   it("collapses firings missed while asleep, and forgets a cron that left the manifest", () => {
     const s = state();
     s.dueCrons("2026-12-17T06:00:00Z", jobs);
-    expect(s.dueCrons("2026-12-20T12:00:00Z", jobs)).toEqual([
-      { name: "morning", scheduledAt: "2026-12-17T07:00:00Z" },
-    ]);
+    const missed = [{ name: "morning", scheduledAt: "2026-12-17T07:00:00Z" }];
+    expect(s.dueCrons("2026-12-20T12:00:00Z", jobs)).toEqual(missed);
+    s.cronsFired(missed, "2026-12-20T12:00:00Z", jobs);
     expect(s.nextWake()).toBe("2026-12-21T07:00:00Z");
     expect(s.dueCrons("2026-12-20T12:00:00Z", [])).toEqual([]);
     expect(s.nextWake()).toBeNull();

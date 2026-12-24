@@ -1,3 +1,10 @@
+import {
+  callbackPaths,
+  type RunAdvance,
+  type RunAdvanceReply as RunAdvanceReplySchema,
+} from "@stackforge/contracts/host-api";
+import type { z } from "zod";
+
 import { definitionOf, type Branded } from "./definition.ts";
 import { StackforgeError, isStackforgeError } from "./errors.ts";
 import { Engine, type Caller, type Delivery, type Sinks } from "./runtime/engine.ts";
@@ -19,7 +26,8 @@ import { RunRecorder, inRun, print, printLine } from "./runtime/telemetry.ts";
  *   status of the code.
  * - POST /mcp: the actions and queries offered over MCP, as tools (runtime/mcp.ts), when app.ts
  *   lists the interface "mcp". Same actor, access and engine as the API.
- * - POST /__stackforge/host/schedule and /queue: callbacks of the host (contract C4).
+ * - POST /__stackforge/host/run: the host hands over one attempt of a run, an event for a
+ *   handler, a timer or a cron (contract C4); /schedule and /queue: the same from an older host.
  *
  * The front door sets x-stackforge-request-id, x-stackforge-ticket and x-stackforge-actor
  * (JSON { kind, id, levels, name?, teams?, locale?, time_zone? }) and strips them from what a client sends. In dev, a request
@@ -29,6 +37,8 @@ import { RunRecorder, inRun, print, printLine } from "./runtime/telemetry.ts";
  * for this request only, an RPC stub that holds the ticket. It serves every host call of the
  * request; the ticket never reaches the app.
  */
+
+type RunAdvanceReply = z.infer<typeof RunAdvanceReplySchema>;
 
 /** What the platform puts in the props of one request on Forgeron Cloud. */
 interface CloudProps {
@@ -226,6 +236,30 @@ export function createWorker(options: WorkerOptions) {
         return json(200, { ok: true, result: await app.run(definition, input, caller()) });
       }
 
+      if (url.pathname === callbackPaths["run.advance"] && request.method === "POST") {
+        const advance = (await request.json()) as RunAdvance;
+        const { run, ticket } = advance;
+        const job: Caller = {
+          person: { kind: "job", id: run.name, levels: [] },
+          requestId,
+          recorder,
+          ...(capability !== undefined
+            ? { transport: capability }
+            : ticket === undefined
+              ? {}
+              : { ticket }),
+        };
+        try {
+          await app.advance(advance, job);
+          return json(200, { state: "done" } satisfies RunAdvanceReply);
+        } catch (error) {
+          recorder.fail(error);
+          const why = isStackforgeError(error) ? `${error.code}: ${error.message}` : String(error);
+          return json(200, { state: "failed", error: why } satisfies RunAdvanceReply);
+        }
+      }
+
+      // From here to the health check: how a host from before runs calls the app.
       if (url.pathname === "/__stackforge/host/schedule" && request.method === "POST") {
         const fire = (await request.json()) as {
           schedule: string;

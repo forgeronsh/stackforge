@@ -14,8 +14,8 @@ import { resolveBridge } from "@stackforge/contracts/manifest";
 import { AiBook, aiGateway, type AiService } from "./ai/index.ts";
 import { toBase64, utf8 } from "./bytes.ts";
 import { canonicalJson } from "./canonical.ts";
-import { Failure } from "./database.ts";
 import type { SqlDriver } from "./driver.ts";
+import { Failure } from "./failure.ts";
 import type { BridgeAnswer, BridgeCall } from "./host.ts";
 import type { Outside } from "./http.ts";
 

@@ -89,6 +89,7 @@ const open = (now: string) =>
       now,
       app: { id: "local.shop", version: "0.1.0" },
       resources: [
+        { kind: "database", name: "main" },
         { kind: "kv", name: "main" },
         { kind: "queue", name: "main" },
         { kind: "secret", name: "PAY_KEY" },
@@ -170,9 +171,9 @@ describe("the runs of an app on Forgeron Cloud's hosts, in workerd", () => {
       lines: [{ message: "Good night" }],
     });
     expect(runs.find((r) => r.kind === "queue")).toMatchObject({
-      name: "main",
+      name: "count",
       ok: false,
-      lines: [{ message: "Counting" }, { message: "A queued handler failed." }],
+      lines: [{ message: "Counting" }],
       error: { type: "Error", message: "cannot count" },
     });
     // What the app logged before is still there.

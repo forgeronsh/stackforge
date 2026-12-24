@@ -21,7 +21,7 @@ import {
 import type { z } from "zod";
 
 import { byteLength } from "../bytes.ts";
-import { Failure } from "../database.ts";
+import { Failure } from "../failure.ts";
 import { scalar, type SqlDriver } from "../driver.ts";
 import { refusedAddress } from "../http.ts";
 import type { Tokens } from "./reader.ts";

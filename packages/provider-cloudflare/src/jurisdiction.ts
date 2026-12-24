@@ -41,6 +41,15 @@ export function regionStub<T extends Rpc.DurableObjectBranded | undefined>(
     : ns.get(ns.idFromName(name), { locationHint: place.locationHint });
 }
 
+/** The stub of an object made by {@link euStub}, from its id (`ctx.id`). */
+export function euStubOf<T extends Rpc.DurableObjectBranded | undefined>(
+  ns: DurableObjectNamespace<T>,
+  id: string,
+): DurableObjectStub<T> {
+  const scoped = eu(ns as DurableObjectNamespace<never>) as unknown as DurableObjectNamespace<T>;
+  return scoped.get(scoped.idFromString(id));
+}
+
 /** The stub of the object named `name`, in the EU jurisdiction. */
 export function euStub<T extends Rpc.DurableObjectBranded | undefined>(
   ns: DurableObjectNamespace<T>,

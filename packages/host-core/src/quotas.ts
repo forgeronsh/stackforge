@@ -12,8 +12,8 @@ import {
   type QuotaView,
 } from "@stackforge/contracts/host-api";
 
-import { Failure } from "./database.ts";
 import type { SqlDriver } from "./driver.ts";
+import { Failure } from "./failure.ts";
 import { quotaRefusal as refusal, quotaText } from "./quota-text.ts";
 import type { HostState } from "./state.ts";
 

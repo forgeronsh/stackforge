@@ -11,12 +11,13 @@ use serde_json::{Value, json};
 use sf_core::host::{Actor, TicketIssuer};
 use sf_front::Upstream;
 use sf_host::{
-    Clock, Host, HostEvent, RunEnd, RunStart, SignedTickets, Storage, Telemetry, TicketBook,
+    Clock, Host, HostEvent, LeasedRun, RunEnd, RunStart, SignedTickets, Storage, Telemetry,
+    TicketBook,
 };
 use sf_jobs::{CronJob, Jobs};
 use sf_supervisor::Launch;
 use tokio::net::UnixListener;
-use tokio::task::JoinHandle as Task;
+use tokio::task::{JoinHandle as Task, JoinSet};
 
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::host_http::{self, HostHttp};
@@ -316,24 +317,206 @@ pub(crate) fn restrict(path: &Path) {
 #[cfg(not(unix))]
 pub(crate) fn restrict(_path: &Path) {}
 
-/// Calls the app back for what is due: queue deliveries, timers and crons, each with a ticket
-/// of its own, so that the calls the app makes while handling it act for the job. The app is
-/// woken (`upstream`) only when something is due, and kept awake while it is handled.
+/// Calls the app back for what is due: its runs, side by side, and the messages and timers of an
+/// app built before runs, each with a ticket of its own, so that the calls the app makes while
+/// handling it act for the job. The app is woken (`upstream`) only when something is due, and
+/// kept awake while it is handled.
 pub(crate) async fn jobs_loop(
+    host: Arc<Host>,
     jobs: Arc<Jobs>,
     crons: Vec<CronJob>,
     upstream: Arc<dyn Upstream>,
     tickets: Arc<SignedTickets>,
-    host: Arc<Host>,
     sink: Sink,
 ) {
+    let app = App {
+        host,
+        tickets,
+        sink,
+    };
+    tokio::join!(
+        runs_loop(&app, &jobs, &crons, &upstream),
+        older_jobs_loop(&app, &jobs, &upstream),
+    );
+}
+
+/// How often what is due is looked for.
+const TICK: Duration = Duration::from_millis(250);
+/// How long the runs of an app that does not start wait before the next try, in seconds.
+const NO_APP_WAIT: i64 = 10;
+
+/// An app as its jobs see it.
+#[derive(Clone)]
+pub(crate) struct App {
+    pub host: Arc<Host>,
+    pub tickets: Arc<SignedTickets>,
+    pub sink: Sink,
+}
+
+/// Hands the runs that are due to the app (sf-host's `work.rs`), and starts those of its crons.
+async fn runs_loop(app: &App, jobs: &Jobs, crons: &[CronJob], upstream: &Arc<dyn Upstream>) {
+    let warn = |message: String| (app.sink)(DevEvent::Warning { message });
     let clock = Clock::System;
-    let telemetry = Arc::clone(host.telemetry());
-    let mut cron_error_told = false;
+    let mut told = String::new();
+    // Stopped with this loop: a run cut off starts again at the next start.
+    let mut in_hand = JoinSet::new();
+    // What the last host had in hand: nothing runs yet.
+    if let Err(error) = tokio::task::block_in_place(|| app.host.reclaim_runs()) {
+        warn(error.to_string());
+    }
     loop {
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        // An app that went quiet has no next run to write its last counters.
-        tokio::task::block_in_place(|| telemetry.flush());
+        tokio::time::sleep(TICK).await;
+        while in_hand.try_join_next().is_some() {}
+        let due = tokio::task::block_in_place(|| {
+            // An app that went quiet has no next run to write its last counters.
+            app.host.telemetry().flush();
+            let started = start_crons(&app.host, jobs, crons, &clock.now());
+            let leased = app.host.lease_runs().map_err(|e| e.to_string());
+            started.and(leased)
+        });
+        let leased = match due {
+            Ok(leased) => leased,
+            // The same trouble at each tick is told once.
+            Err(error) => {
+                if told != error {
+                    warn(error.clone());
+                    told = error;
+                }
+                continue;
+            }
+        };
+        if leased.is_empty() {
+            continue;
+        }
+        let Some(lease) = wake(upstream, &app.sink).await else {
+            let released =
+                tokio::task::block_in_place(|| app.host.release_runs(&leased, NO_APP_WAIT));
+            if let Err(error) = released {
+                warn(error.to_string());
+            }
+            continue;
+        };
+        let lease = Arc::new(lease);
+        for run in leased {
+            let (app, lease) = (app.clone(), Arc::clone(&lease));
+            in_hand.spawn(async move {
+                let _over = advance(&app, &lease.socket, &run).await;
+            });
+        }
+    }
+}
+
+/// Makes a run of each cron firing that is due, then moves the cron on: a host that stops in
+/// between starts the same run again, which changes nothing.
+fn start_crons(host: &Host, jobs: &Jobs, crons: &[CronJob], now: &str) -> Result<(), String> {
+    // Over its quota of jobs, a cron stays due: it fires once there is room again.
+    if host.jobs_left(1) == 0 {
+        return Ok(());
+    }
+    for fire in jobs.due_crons(now, crons).map_err(|e| e.to_string())? {
+        host.start_cron(&fire.name, &fire.scheduled_at)
+            .map_err(|e| e.to_string())?;
+        if let Some(job) = crons.iter().find(|job| job.name == fire.name) {
+            jobs.cron_fired(now, job).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// One attempt of a run: the app does it, the host keeps what became of it.
+///
+/// # Errors
+/// Why the app did not run it to its end, in words.
+pub(crate) async fn advance(app: &App, socket: &Path, run: &LeasedRun) -> Result<(), String> {
+    let (kind, source) = match run.kind.as_str() {
+        "cron" => ("cron", "cron"),
+        "timer" => ("timer", "timer"),
+        _ => ("queue", "queue"),
+    };
+    let mut body = json!({
+        "type": "run.advance",
+        "run": {
+            "id": run.id,
+            "kind": run.kind,
+            "name": run.name,
+            "input": run.input,
+            "person": run.person,
+            "attempt": run.attempt,
+            "tries": run.tries,
+            "scheduled_at": run.scheduled_at,
+        },
+        "steps": run.steps.iter()
+            .map(|(name, value)| json!({ "name": name, "value": value }))
+            .collect::<Vec<_>>(),
+    });
+    let ticket = TicketIssuer::issue(&*app.tickets, Actor::Job(run.name.clone()));
+    let (Some(ticket), Some(map)) = (ticket, body.as_object_mut()) else {
+        return Err("no ticket could be issued".into());
+    };
+    map.insert("ticket".into(), json!(ticket));
+    let id = sf_front::request_id();
+    let open = OpenRun::begin(
+        app.host.telemetry(),
+        RunStart {
+            id: id.clone(),
+            kind,
+            name: run.name.clone(),
+            ..RunStart::default()
+        },
+    );
+    let mut reply = call_back(socket, "/__stackforge/host/run", &body, &id).await;
+    // An app built before runs knows its crons by their own callback.
+    let older = kind == "cron" && matches!(&reply, Ok((404, _)));
+    if older {
+        let mut fire = cron_fire(&run.name, &run.id, &run.scheduled_at);
+        if let Some(map) = fire.as_object_mut() {
+            map.insert("ticket".into(), json!(ticket));
+        }
+        reply = call_back(socket, "/__stackforge/host/schedule", &fire, &id).await;
+    }
+    app.tickets.revoke(&ticket);
+    let ok = matches!(&reply, Ok((200, value))
+        if value.get("state") == Some(&json!("done")) || (older && value.get("ok") == Some(&json!(true))));
+    open.end(&end_of(ok, &reply));
+    let failure = (!ok).then(|| match &reply {
+        Ok((200, value)) => value
+            .get("error")
+            .and_then(Value::as_str)
+            .map_or_else(|| "the app did not finish it".to_owned(), str::to_owned),
+        _ => refusal(&reply),
+    });
+    let kept = tokio::task::block_in_place(|| {
+        let failure: Option<String> = failure
+            .as_deref()
+            .map(|why| why.chars().take(2000).collect());
+        app.host.finish_run(&run.attempt(), failure.as_deref())
+    });
+    let error = failure.map(|why| match kept {
+        Ok(Some(wait)) => format!("{why} (attempt {}: tried again in {wait} s)", run.tries),
+        Ok(None) => format!("{why} (attempt {}: given up)", run.tries),
+        Err(error) => format!("{why} (attempt {}: {error})", run.tries),
+    });
+    (app.sink)(DevEvent::Fired {
+        source,
+        name: run.name.clone(),
+        run_id: run.id.clone(),
+        ok: error.is_none(),
+        error: error.clone(),
+    });
+    error.map_or(Ok(()), Err)
+}
+
+/// The messages and the timers an app built before runs keeps in sf-jobs, one after the other.
+async fn older_jobs_loop(app: &App, jobs: &Jobs, upstream: &Arc<dyn Upstream>) {
+    let App {
+        host,
+        tickets,
+        sink,
+    } = app;
+    let telemetry = host.telemetry();
+    let clock = Clock::System;
+    loop {
+        tokio::time::sleep(TICK).await;
         let now = clock.now();
         match tokio::task::block_in_place(|| {
             let leased = jobs.lease_messages(&now, host.jobs_left(100))?;
@@ -342,14 +525,14 @@ pub(crate) async fn jobs_loop(
         }) {
             Ok(batches) if !batches.is_empty() => {
                 // A message left leased comes back once its lease is over.
-                if let Some(lease) = wake(&upstream, &sink).await {
+                if let Some(lease) = wake(upstream, sink).await {
                     for (queue, messages) in batches {
                         deliver(
-                            &jobs,
+                            jobs,
                             &lease.socket,
-                            &tickets,
-                            &telemetry,
-                            &sink,
+                            tickets,
+                            telemetry,
+                            sink,
                             &queue,
                             messages,
                             &now,
@@ -369,7 +552,7 @@ pub(crate) async fn jobs_loop(
             Ok::<_, sf_jobs::JobsError>(due)
         }) {
             Ok(timers) if !timers.is_empty() => {
-                let Some(lease) = wake(&upstream, &sink).await else {
+                let Some(lease) = wake(upstream, sink).await else {
                     continue;
                 };
                 let socket = &lease.socket;
@@ -383,7 +566,7 @@ pub(crate) async fn jobs_loop(
                         "scheduled_at": timer.run_at,
                         "payload": timer.payload,
                     });
-                    let error = fire(socket, &tickets, &telemetry, &timer.schedule, body)
+                    let error = fire(socket, tickets, telemetry, &timer.schedule, body)
                         .await
                         .err();
                     if error.is_none() {
@@ -404,43 +587,6 @@ pub(crate) async fn jobs_loop(
             Err(error) => sink(DevEvent::Warning {
                 message: error.to_string(),
             }),
-        }
-        match tokio::task::block_in_place(|| {
-            // Over its quota of jobs, a cron stays due: it fires once there is room again.
-            if host.jobs_left(1) == 0 {
-                return Ok(Vec::new());
-            }
-            let due = jobs.due_crons(&now, &crons)?;
-            host.jobs_handed(due.len());
-            Ok::<_, sf_jobs::JobsError>(due)
-        }) {
-            Ok(fires) if !fires.is_empty() => {
-                let Some(lease) = wake(&upstream, &sink).await else {
-                    continue;
-                };
-                let socket = &lease.socket;
-                for cron in fires {
-                    let (run_id, body) = cron_fire(&cron.name, &cron.scheduled_at);
-                    let error = fire(socket, &tickets, &telemetry, &cron.name, body)
-                        .await
-                        .err();
-                    sink(DevEvent::Fired {
-                        source: "cron",
-                        name: cron.name,
-                        run_id,
-                        ok: error.is_none(),
-                        error,
-                    });
-                }
-            }
-            Ok(_) => {}
-            Err(error) if !cron_error_told => {
-                cron_error_told = true;
-                sink(DevEvent::Warning {
-                    message: error.to_string(),
-                });
-            }
-            Err(_) => {}
         }
     }
 }
@@ -499,10 +645,9 @@ fn attempt(error: &str, attempts: i64) -> String {
     }
 }
 
-/// The run id and the callback of one firing of a cron.
-pub(crate) fn cron_fire(name: &str, scheduled_at: &str) -> (String, Value) {
-    let run_id = format!("{name}@{scheduled_at}");
-    let body = json!({
+/// The callback of one firing of a cron, for an app built before runs.
+fn cron_fire(name: &str, run_id: &str, scheduled_at: &str) -> Value {
+    json!({
         "type": "schedule.fire",
         "schedule": name,
         "source": "cron",
@@ -510,8 +655,7 @@ pub(crate) fn cron_fire(name: &str, scheduled_at: &str) -> (String, Value) {
         "run_id": run_id,
         "scheduled_at": scheduled_at,
         "payload": null,
-    });
-    (run_id, body)
+    })
 }
 
 /// Why a callback failed, from the app's reply: its error's code and message when it gives them.
@@ -532,11 +676,11 @@ fn refusal(reply: &Result<(u16, Value), String>) -> String {
     }
 }
 
-/// Hands one firing to the app, with a ticket of the job's own.
+/// Hands one timer to an app built before runs, with a ticket of the job's own.
 ///
 /// # Errors
 /// Why the app did not run it to its end, in words.
-pub(crate) async fn fire(
+async fn fire(
     socket: &Path,
     tickets: &SignedTickets,
     telemetry: &Arc<Telemetry>,
@@ -549,13 +693,12 @@ pub(crate) async fn fire(
     if let Some(map) = body.as_object_mut() {
         map.insert("ticket".into(), json!(ticket));
     }
-    let cron = body.get("source").and_then(Value::as_str) == Some("cron");
     let id = sf_front::request_id();
     let run = OpenRun::begin(
         telemetry,
         RunStart {
             id: id.clone(),
-            kind: if cron { "cron" } else { "timer" },
+            kind: "timer",
             name: name.to_owned(),
             ..RunStart::default()
         },

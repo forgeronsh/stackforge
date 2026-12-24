@@ -94,40 +94,45 @@ async fn call(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    match read_call(&state, op, &headers, &body) {
-        Ok(raw) => json_reply(&run(&state, raw, false).await),
-        Err(error) => json_reply(&Err(error)),
-    }
+    respond(state, op, headers, body, false).await
 }
 
-/// The call of a request: its body, and the op of its path.
-fn read_call(
-    state: &HostHttp,
+/// Answers a call at once, or line by line.
+async fn respond(
+    state: Arc<HostHttp>,
     op: String,
-    headers: &HeaderMap,
-    body: &Bytes,
-) -> Result<Value, HostError> {
+    headers: HeaderMap,
+    body: Bytes,
+    streamed: bool,
+) -> Response {
     // The token is checked before the body is read: an unauthenticated caller gets nothing parsed.
-    if !authenticated(state, headers) {
-        return Err(unauthenticated());
+    if !authenticated(&state, &headers) {
+        return json_reply(&Err(unauthenticated()));
     }
-    let mut raw = match serde_json::from_slice::<Value>(body) {
+    let mut raw = match serde_json::from_slice::<Value>(&body) {
         Ok(Value::Object(map)) => map,
         _ => {
-            return Err(HostError::new(
+            let error = HostError::new(
                 ErrorKind::MalformedCall,
                 format!("Invalid call to {op}: the body is not a JSON object."),
-            ));
+            );
+            return json_reply(&Err(error));
         }
     };
     if raw.contains_key("op") {
-        return Err(HostError::new(
+        let error = HostError::new(
             ErrorKind::MalformedCall,
             format!("Invalid call to {op}: the op is in the path."),
-        ));
+        );
+        return json_reply(&Err(error));
     }
     raw.insert("op".into(), Value::String(op));
-    Ok(Value::Object(raw))
+    let raw = Value::Object(raw);
+    if streamed {
+        lines_of(state, raw)
+    } else {
+        json_reply(&run(&state, raw, false).await)
+    }
 }
 
 /// What a stream holds before the app reads it: past that, the model waits.
@@ -149,18 +154,17 @@ impl http_body::Body for Lines {
     }
 }
 
-/// Answers as the host hears: `AiEvent` lines, then the reply. An app that goes away stops the
-/// call.
 async fn stream(
     State(state): State<Arc<HostHttp>>,
     Path(op): Path<String>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let raw = match read_call(&state, op, &headers, &body) {
-        Ok(raw) => raw,
-        Err(error) => return json_reply(&Err(error)),
-    };
+    respond(state, op, headers, body, true).await
+}
+
+/// `AiEvent` lines as the host hears them, then the reply. An app that goes away stops the call.
+fn lines_of(state: Arc<HostHttp>, raw: Value) -> Response {
     let (lines, read) = mpsc::channel(STREAM_LINES);
     tokio::task::spawn_blocking(move || {
         let started = Instant::now();
