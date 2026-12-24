@@ -39,15 +39,12 @@ pub struct HostHttp {
     pub on_call: Box<dyn Fn(Answered) + Send + Sync>,
 }
 
-/// The largest body of a call: a whole blob, and what goes around it.
-const BODY_BYTES: usize = limits::BLOB_BYTES + 64 * 1024;
-
 pub fn router(state: Arc<HostHttp>) -> Router {
     Router::new()
         .route("/host-api/1/blob/{resource}/{*key}", any(blob))
         .route("/host-api/1/stream/{op}", post(stream))
         .route("/host-api/1/{op}", post(call))
-        .layer(DefaultBodyLimit::max(BODY_BYTES))
+        .layer(DefaultBodyLimit::max(limits::BLOB_BYTES + 64 * 1024))
         .with_state(state)
 }
 
@@ -111,14 +108,6 @@ async fn respond(
     // The token is checked before the body is read: an unauthenticated caller gets nothing parsed.
     if !authenticated(&state, &headers) {
         return json_reply(&Err(unauthenticated()));
-    }
-    // The router refuses such a body first: this holds if a route is ever added without its layer.
-    if body.len() > BODY_BYTES {
-        let error = HostError::new(
-            ErrorKind::TooLarge,
-            format!("Invalid call to {op}: the body is over {BODY_BYTES} bytes."),
-        );
-        return json_reply(&Err(error));
     }
     let mut raw = match serde_json::from_slice::<Value>(&body) {
         Ok(Value::Object(map)) => map,
