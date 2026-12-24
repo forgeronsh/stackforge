@@ -7,7 +7,7 @@
 # The image builds a real app here before anything is deployed (scripts/smoke-builder.ts).
 #
 # Secrets: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, as deploy-cloud.yml. The token also
-# needs Containers Edit on the account.
+# needs Workers Containers Write on the account.
 name: Deploy the Builds service
 
 on:
