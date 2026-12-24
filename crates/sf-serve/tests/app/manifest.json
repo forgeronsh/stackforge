@@ -11,7 +11,10 @@
     "personSecrets": {},
     "realtime": {}
   },
-  "permissions": { "notifications.in-app": { "level": "standard" } },
+  "permissions": {
+    "notifications.in-app": { "level": "standard" },
+    "ai.tokens": { "level": "sensitive" }
+  },
   "jobs": {},
   "data": []
 }

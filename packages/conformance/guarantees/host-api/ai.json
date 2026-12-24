@@ -1,0 +1,2447 @@
+{
+  "suite": "host-api/1",
+  "group": "ai",
+  "title": "Calls to a model: the Organization's keys, budgets and rules, the real cost, an audit without content",
+  "header": {
+    "now": "2026-12-24T09:00:00Z",
+    "app": {
+      "id": "moreau.crm",
+      "version": "1.4.0"
+    },
+    "resources": [],
+    "grants": ["ai.tokens"],
+    "integrity": "community",
+    "tickets": {
+      "tkt_ines": {
+        "kind": "user",
+        "id": "u_ines"
+      },
+      "tkt_job": {
+        "kind": "job",
+        "id": "j_1"
+      }
+    },
+    "people": {
+      "u_ines": {
+        "email": "ines@example.com"
+      }
+    }
+  },
+  "guarantees": [
+    {
+      "id": "HA-AI-01",
+      "title": "An answer comes with its tokens and its cost, and the audit keeps them without what was said",
+      "header": {
+        "ai": {
+          "settings": {
+            "enabled": true,
+            "sources": [
+              {
+                "id": "claude",
+                "api": "anthropic",
+                "key": "sk-ant-test-value"
+              },
+              {
+                "id": "keyless",
+                "api": "openai",
+                "europe": true
+              },
+              {
+                "id": "ours",
+                "api": "compatible",
+                "url": "http://localhost:11434/v1",
+                "europe": true
+              },
+              {
+                "id": "nobody",
+                "api": "simulated",
+                "europe": true
+              }
+            ],
+            "models": [
+              {
+                "name": "smart",
+                "source": "claude",
+                "model": "claude-opus-5-6"
+              },
+              {
+                "name": "keyless",
+                "source": "keyless",
+                "model": "gpt-6-luna"
+              },
+              {
+                "name": "ours",
+                "source": "ours",
+                "model": "qwen"
+              },
+              {
+                "name": "try",
+                "source": "nobody",
+                "model": "simulated"
+              }
+            ]
+          },
+          "answers": [
+            {
+              "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1000,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Bonjour\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":100}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "smart",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Bonjour"
+                  }
+                ]
+              },
+              "reason": "stop",
+              "model": "claude-opus-5-6",
+              "usage": {
+                "input": 1000,
+                "output": 100,
+                "cached": 0,
+                "written": 0,
+                "cost_micros": 6000
+              },
+              "repeated": false
+            }
+          },
+          "audit": [
+            {
+              "op": "ai.generate",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "u_ines",
+              "resource": "smart",
+              "details": "{\"cached\":0,\"cost_micros\":6000,\"input\":1000,\"model\":\"smart\",\"output\":100,\"reason\":\"stop\",\"served_by\":\"claude-opus-5-6\",\"source\":\"claude\"}"
+            }
+          ],
+          "audit_excludes": "Bonjour",
+          "audit_chain": true
+        }
+      ]
+    },
+    {
+      "id": "HA-AI-02",
+      "title": "Without the permission ai.tokens, nothing leaves",
+      "header": {
+        "ai": {
+          "settings": {
+            "enabled": true,
+            "sources": [
+              {
+                "id": "claude",
+                "api": "anthropic",
+                "key": "sk-ant-test-value"
+              },
+              {
+                "id": "keyless",
+                "api": "openai",
+                "europe": true
+              },
+              {
+                "id": "ours",
+                "api": "compatible",
+                "url": "http://localhost:11434/v1",
+                "europe": true
+              },
+              {
+                "id": "nobody",
+                "api": "simulated",
+                "europe": true
+              }
+            ],
+            "models": [
+              {
+                "name": "smart",
+                "source": "claude",
+                "model": "claude-opus-5-6"
+              },
+              {
+                "name": "keyless",
+                "source": "keyless",
+                "model": "gpt-6-luna"
+              },
+              {
+                "name": "ours",
+                "source": "ours",
+                "model": "qwen"
+              },
+              {
+                "name": "try",
+                "source": "nobody",
+                "model": "simulated"
+              }
+            ]
+          },
+          "answers": []
+        },
+        "grants": []
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "smart",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "ai.tokens"
+            }
+          },
+          "audit": [
+            {
+              "op": "ai.generate",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": "u_ines"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-AI-03",
+      "title": "An Organization that has not set up AI says so",
+      "header": {},
+      "steps": [
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "smart",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "ai_not_configured",
+              "code": "SF4021",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "ai.generate",
+              "decision": "deny",
+              "reason": "ai_not_configured",
+              "data_domain": null,
+              "actor_id": "u_ines"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "ai.models",
+            "resource": null,
+            "args": {},
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "models": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-AI-04",
+      "title": "AI turned off serves no model",
+      "header": {
+        "ai": {
+          "settings": {
+            "enabled": false,
+            "sources": [
+              {
+                "id": "claude",
+                "api": "anthropic",
+                "key": "sk-ant-test-value"
+              },
+              {
+                "id": "keyless",
+                "api": "openai",
+                "europe": true
+              },
+              {
+                "id": "ours",
+                "api": "compatible",
+                "url": "http://localhost:11434/v1",
+                "europe": true
+              },
+              {
+                "id": "nobody",
+                "api": "simulated",
+                "europe": true
+              }
+            ],
+            "models": [
+              {
+                "name": "smart",
+                "source": "claude",
+                "model": "claude-opus-5-6"
+              },
+              {
+                "name": "keyless",
+                "source": "keyless",
+                "model": "gpt-6-luna"
+              },
+              {
+                "name": "ours",
+                "source": "ours",
+                "model": "qwen"
+              },
+              {
+                "name": "try",
+                "source": "nobody",
+                "model": "simulated"
+              }
+            ]
+          },
+          "answers": []
+        }
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "smart",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "ai_not_configured"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "ai.models",
+            "resource": null,
+            "args": {},
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "models": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-AI-05",
+      "title": "A model the Organization does not have is refused",
+      "header": {
+        "ai": {
+          "settings": {
+            "enabled": true,
+            "sources": [
+              {
+                "id": "claude",
+                "api": "anthropic",
+                "key": "sk-ant-test-value"
+              },
+              {
+                "id": "keyless",
+                "api": "openai",
+                "europe": true
+              },
+              {
+                "id": "ours",
+                "api": "compatible",
+                "url": "http://localhost:11434/v1",
+                "europe": true
+              },
+              {
+                "id": "nobody",
+                "api": "simulated",
+                "europe": true
+              }
+            ],
+            "models": [
+              {
+                "name": "smart",
+                "source": "claude",
+                "model": "claude-opus-5-6"
+              },
+              {
+                "name": "keyless",
+                "source": "keyless",
+                "model": "gpt-6-luna"
+              },
+              {
+                "name": "ours",
+                "source": "ours",
+                "model": "qwen"
+              },
+              {
+                "name": "try",
+                "source": "nobody",
+                "model": "simulated"
+              }
+            ]
+          },
+          "answers": []
+        }
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "huge",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "model_refused",
+              "code": "SF4020"
+            }
+          },
+          "audit": [
+            {
+              "op": "ai.generate",
+              "decision": "deny",
+              "reason": "model_refused",
+              "data_domain": null,
+              "actor_id": "u_ines"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-AI-06",
+      "title": "The models an app may ask for are those that can answer",
+      "header": {
+        "ai": {
+          "settings": {
+            "enabled": true,
+            "sources": [
+              {
+                "id": "claude",
+                "api": "anthropic",
+                "key": "sk-ant-test-value"
+              },
+              {
+                "id": "keyless",
+                "api": "openai",
+                "europe": true
+              },
+              {
+                "id": "ours",
+                "api": "compatible",
+                "url": "http://localhost:11434/v1",
+                "europe": true
+              },
+              {
+                "id": "nobody",
+                "api": "simulated",
+                "europe": true
+              }
+            ],
+            "models": [
+              {
+                "name": "smart",
+                "source": "claude",
+                "model": "claude-opus-5-6"
+              },
+              {
+                "name": "keyless",
+                "source": "keyless",
+                "model": "gpt-6-luna"
+              },
+              {
+                "name": "ours",
+                "source": "ours",
+                "model": "qwen"
+              },
+              {
+                "name": "try",
+                "source": "nobody",
+                "model": "simulated"
+              }
+            ]
+          },
+          "answers": []
+        }
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "ai.models",
+            "resource": null,
+            "args": {},
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "models": [
+                {
+                  "name": "smart",
+                  "model": "claude-opus-5-6",
+                  "source": "claude",
+                  "europe": false
+                },
+                {
+                  "name": "ours",
+                  "model": "qwen",
+                  "source": "ours",
+                  "europe": true
+                },
+                {
+                  "name": "try",
+                  "model": "simulated",
+                  "source": "nobody",
+                  "europe": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "keyless",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "ai_not_configured"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-AI-07",
+      "title": "An Organization that keeps AI in Europe refuses a source elsewhere",
+      "header": {
+        "ai": {
+          "settings": {
+            "enabled": true,
+            "sources": [
+              {
+                "id": "claude",
+                "api": "anthropic",
+                "key": "sk-ant-test-value"
+              },
+              {
+                "id": "keyless",
+                "api": "openai",
+                "europe": true
+              },
+              {
+                "id": "ours",
+                "api": "compatible",
+                "url": "http://localhost:11434/v1",
+                "europe": true
+              },
+              {
+                "id": "nobody",
+                "api": "simulated",
+                "europe": true
+              }
+            ],
+            "models": [
+              {
+                "name": "smart",
+                "source": "claude",
+                "model": "claude-opus-5-6"
+              },
+              {
+                "name": "keyless",
+                "source": "keyless",
+                "model": "gpt-6-luna"
+              },
+              {
+                "name": "ours",
+                "source": "ours",
+                "model": "qwen"
+              },
+              {
+                "name": "try",
+                "source": "nobody",
+                "model": "simulated"
+              }
+            ],
+            "europe_only": true
+          },
+          "answers": []
+        }
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "smart",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "model_refused"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "try",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "model": "simulated"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-AI-08",
+      "title": "A simulated source answers without a provider, for nothing",
+      "header": {
+        "ai": {
+          "settings": {
+            "enabled": true,
+            "sources": [
+              {
+                "id": "claude",
+                "api": "anthropic",
+                "key": "sk-ant-test-value"
+              },
+              {
+                "id": "keyless",
+                "api": "openai",
+                "europe": true
+              },
+              {
+                "id": "ours",
+                "api": "compatible",
+                "url": "http://localhost:11434/v1",
+                "europe": true
+              },
+              {
+                "id": "nobody",
+                "api": "simulated",
+                "europe": true
+              }
+            ],
+            "models": [
+              {
+                "name": "smart",
+                "source": "claude",
+                "model": "claude-opus-5-6"
+              },
+              {
+                "name": "keyless",
+                "source": "keyless",
+                "model": "gpt-6-luna"
+              },
+              {
+                "name": "ours",
+                "source": "ours",
+                "model": "qwen"
+              },
+              {
+                "name": "try",
+                "source": "nobody",
+                "model": "simulated"
+              }
+            ]
+          },
+          "answers": []
+        }
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "try",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Simulated answer to: Hello"
+                  }
+                ]
+              },
+              "reason": "stop",
+              "usage": {
+                "cost_micros": 0
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "try",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ],
+              "output": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "number"
+                    },
+                    "paid": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\"paid\":true,\"total\":1}"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-AI-09",
+      "title": "The same key gives the same answer, paid once",
+      "header": {
+        "ai": {
+          "settings": {
+            "enabled": true,
+            "sources": [
+              {
+                "id": "claude",
+                "api": "anthropic",
+                "key": "sk-ant-test-value"
+              },
+              {
+                "id": "keyless",
+                "api": "openai",
+                "europe": true
+              },
+              {
+                "id": "ours",
+                "api": "compatible",
+                "url": "http://localhost:11434/v1",
+                "europe": true
+              },
+              {
+                "id": "nobody",
+                "api": "simulated",
+                "europe": true
+              }
+            ],
+            "models": [
+              {
+                "name": "smart",
+                "source": "claude",
+                "model": "claude-opus-5-6"
+              },
+              {
+                "name": "keyless",
+                "source": "keyless",
+                "model": "gpt-6-luna"
+              },
+              {
+                "name": "ours",
+                "source": "ours",
+                "model": "qwen"
+              },
+              {
+                "name": "try",
+                "source": "nobody",
+                "model": "simulated"
+              }
+            ]
+          },
+          "answers": [
+            {
+              "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1000,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"One\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":100}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+            },
+            {
+              "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1000,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Two\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":100}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "smart",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ],
+              "key": "run-1"
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "One"
+                  }
+                ]
+              },
+              "reason": "stop",
+              "model": "claude-opus-5-6",
+              "usage": {
+                "input": 1000,
+                "output": 100,
+                "cached": 0,
+                "written": 0,
+                "cost_micros": 6000
+              },
+              "repeated": false
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "smart",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ],
+              "key": "run-1"
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "One"
+                  }
+                ]
+              },
+              "reason": "stop",
+              "model": "claude-opus-5-6",
+              "usage": {
+                "input": 1000,
+                "output": 100,
+                "cached": 0,
+                "written": 0,
+                "cost_micros": 6000
+              },
+              "repeated": true
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "smart",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ],
+              "key": "run-1",
+              "effort": "low"
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "smart",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ],
+              "key": "run-2"
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Two"
+                  }
+                ]
+              },
+              "reason": "stop",
+              "model": "claude-opus-5-6",
+              "usage": {
+                "input": 1000,
+                "output": 100,
+                "cached": 0,
+                "written": 0,
+                "cost_micros": 6000
+              },
+              "repeated": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-AI-10",
+      "title": "A budget is never passed: a call counts at its highest cost before it leaves",
+      "header": {
+        "ai": {
+          "settings": {
+            "enabled": true,
+            "sources": [
+              {
+                "id": "claude",
+                "api": "anthropic",
+                "key": "sk-ant-test-value"
+              },
+              {
+                "id": "keyless",
+                "api": "openai",
+                "europe": true
+              },
+              {
+                "id": "ours",
+                "api": "compatible",
+                "url": "http://localhost:11434/v1",
+                "europe": true
+              },
+              {
+                "id": "nobody",
+                "api": "simulated",
+                "europe": true
+              }
+            ],
+            "models": [
+              {
+                "name": "smart",
+                "source": "claude",
+                "model": "claude-opus-5-6"
+              },
+              {
+                "name": "keyless",
+                "source": "keyless",
+                "model": "gpt-6-luna"
+              },
+              {
+                "name": "ours",
+                "source": "ours",
+                "model": "qwen"
+              },
+              {
+                "name": "try",
+                "source": "nobody",
+                "model": "simulated"
+              }
+            ],
+            "budgets": {
+              "organization": {
+                "cost_micros": 25000
+              }
+            }
+          },
+          "answers": [
+            {
+              "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1000,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"One\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":100}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "smart",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ],
+              "max_output": 1200
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "One"
+                  }
+                ]
+              },
+              "reason": "stop",
+              "model": "claude-opus-5-6",
+              "usage": {
+                "input": 1000,
+                "output": 100,
+                "cached": 0,
+                "written": 0,
+                "cost_micros": 6000
+              },
+              "repeated": false
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "smart",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ],
+              "max_output": 1200
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "budget_exhausted",
+              "code": "SF4019",
+              "retryable": false,
+              "retry_after": 658800
+            }
+          },
+          "audit": [
+            {
+              "op": "ai.generate",
+              "decision": "deny",
+              "reason": "budget_exhausted",
+              "data_domain": null,
+              "actor_id": "u_ines"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-AI-11",
+      "title": "An app and a person have their own budgets, in tokens too",
+      "header": {
+        "ai": {
+          "settings": {
+            "enabled": true,
+            "sources": [
+              {
+                "id": "claude",
+                "api": "anthropic",
+                "key": "sk-ant-test-value"
+              },
+              {
+                "id": "keyless",
+                "api": "openai",
+                "europe": true
+              },
+              {
+                "id": "ours",
+                "api": "compatible",
+                "url": "http://localhost:11434/v1",
+                "europe": true
+              },
+              {
+                "id": "nobody",
+                "api": "simulated",
+                "europe": true
+              }
+            ],
+            "models": [
+              {
+                "name": "smart",
+                "source": "claude",
+                "model": "claude-opus-5-6"
+              },
+              {
+                "name": "keyless",
+                "source": "keyless",
+                "model": "gpt-6-luna"
+              },
+              {
+                "name": "ours",
+                "source": "ours",
+                "model": "qwen"
+              },
+              {
+                "name": "try",
+                "source": "nobody",
+                "model": "simulated"
+              }
+            ],
+            "budgets": {
+              "app": {
+                "tokens": 1
+              },
+              "apps": {
+                "moreau.crm": {}
+              },
+              "person": {
+                "tokens": 1200
+              }
+            }
+          },
+          "answers": [
+            {
+              "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1000,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"One\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":100}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "smart",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ],
+              "max_output": 200
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "One"
+                  }
+                ]
+              },
+              "reason": "stop",
+              "model": "claude-opus-5-6",
+              "usage": {
+                "input": 1000,
+                "output": 100,
+                "cached": 0,
+                "written": 0,
+                "cost_micros": 6000
+              },
+              "repeated": false
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "smart",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ],
+              "max_output": 200
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "budget_exhausted"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "try",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ],
+              "max_output": 200
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_job"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "model": "simulated"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-AI-12",
+      "title": "A model without a known price is refused when a budget counts money",
+      "header": {
+        "ai": {
+          "settings": {
+            "enabled": true,
+            "sources": [
+              {
+                "id": "claude",
+                "api": "anthropic",
+                "key": "sk-ant-test-value"
+              },
+              {
+                "id": "keyless",
+                "api": "openai",
+                "europe": true
+              },
+              {
+                "id": "ours",
+                "api": "compatible",
+                "url": "http://localhost:11434/v1",
+                "europe": true
+              },
+              {
+                "id": "nobody",
+                "api": "simulated",
+                "europe": true
+              }
+            ],
+            "models": [
+              {
+                "name": "smart",
+                "source": "claude",
+                "model": "claude-opus-5-6"
+              },
+              {
+                "name": "keyless",
+                "source": "keyless",
+                "model": "gpt-6-luna"
+              },
+              {
+                "name": "ours",
+                "source": "ours",
+                "model": "qwen"
+              },
+              {
+                "name": "try",
+                "source": "nobody",
+                "model": "simulated"
+              }
+            ],
+            "budgets": {
+              "app": {
+                "cost_micros": 1000000
+              }
+            }
+          },
+          "answers": []
+        }
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "ours",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "model_refused"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-AI-13",
+      "title": "A busy provider is asked again, twice at most",
+      "header": {
+        "ai": {
+          "settings": {
+            "enabled": true,
+            "sources": [
+              {
+                "id": "claude",
+                "api": "anthropic",
+                "key": "sk-ant-test-value"
+              },
+              {
+                "id": "keyless",
+                "api": "openai",
+                "europe": true
+              },
+              {
+                "id": "ours",
+                "api": "compatible",
+                "url": "http://localhost:11434/v1",
+                "europe": true
+              },
+              {
+                "id": "nobody",
+                "api": "simulated",
+                "europe": true
+              }
+            ],
+            "models": [
+              {
+                "name": "smart",
+                "source": "claude",
+                "model": "claude-opus-5-6"
+              },
+              {
+                "name": "keyless",
+                "source": "keyless",
+                "model": "gpt-6-luna"
+              },
+              {
+                "name": "ours",
+                "source": "ours",
+                "model": "qwen"
+              },
+              {
+                "name": "try",
+                "source": "nobody",
+                "model": "simulated"
+              }
+            ]
+          },
+          "answers": [
+            {
+              "status": 529,
+              "body": "{}"
+            },
+            {
+              "status": 500,
+              "body": ""
+            },
+            {
+              "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1000,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"At last\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":100}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+            },
+            {
+              "status": 429,
+              "body": ""
+            },
+            {
+              "status": 429,
+              "body": ""
+            },
+            {
+              "status": 429,
+              "body": ""
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "smart",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "At last"
+                  }
+                ]
+              },
+              "reason": "stop",
+              "model": "claude-opus-5-6",
+              "usage": {
+                "input": 1000,
+                "output": 100,
+                "cached": 0,
+                "written": 0,
+                "cost_micros": 6000
+              },
+              "repeated": false
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "smart",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "rate_limited",
+              "retryable": true
+            }
+          },
+          "audit": [
+            {
+              "op": "ai.generate",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "u_ines",
+              "resource": "smart",
+              "details": "{\"cached\":0,\"cost_micros\":0,\"input\":0,\"model\":\"smart\",\"output\":0,\"reason\":\"rate_limited\",\"served_by\":\"claude-opus-5-6\",\"source\":\"claude\"}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-AI-14",
+      "title": "A provider that refuses the key says nothing of it to the app",
+      "header": {
+        "ai": {
+          "settings": {
+            "enabled": true,
+            "sources": [
+              {
+                "id": "claude",
+                "api": "anthropic",
+                "key": "sk-ant-test-value"
+              },
+              {
+                "id": "keyless",
+                "api": "openai",
+                "europe": true
+              },
+              {
+                "id": "ours",
+                "api": "compatible",
+                "url": "http://localhost:11434/v1",
+                "europe": true
+              },
+              {
+                "id": "nobody",
+                "api": "simulated",
+                "europe": true
+              }
+            ],
+            "models": [
+              {
+                "name": "smart",
+                "source": "claude",
+                "model": "claude-opus-5-6"
+              },
+              {
+                "name": "keyless",
+                "source": "keyless",
+                "model": "gpt-6-luna"
+              },
+              {
+                "name": "ours",
+                "source": "ours",
+                "model": "qwen"
+              },
+              {
+                "name": "try",
+                "source": "nobody",
+                "model": "simulated"
+              }
+            ]
+          },
+          "answers": [
+            {
+              "status": 401,
+              "body": "{\"error\":{\"message\":\"invalid x-api-key sk-ant-test-value\"}}"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "smart",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "ai_not_configured"
+            }
+          },
+          "audit_excludes": "sk-ant-test-value"
+        }
+      ]
+    },
+    {
+      "id": "HA-AI-15",
+      "title": "A call the provider finds malformed is the app's to fix",
+      "header": {
+        "ai": {
+          "settings": {
+            "enabled": true,
+            "sources": [
+              {
+                "id": "claude",
+                "api": "anthropic",
+                "key": "sk-ant-test-value"
+              },
+              {
+                "id": "keyless",
+                "api": "openai",
+                "europe": true
+              },
+              {
+                "id": "ours",
+                "api": "compatible",
+                "url": "http://localhost:11434/v1",
+                "europe": true
+              },
+              {
+                "id": "nobody",
+                "api": "simulated",
+                "europe": true
+              }
+            ],
+            "models": [
+              {
+                "name": "smart",
+                "source": "claude",
+                "model": "claude-opus-5-6"
+              },
+              {
+                "name": "keyless",
+                "source": "keyless",
+                "model": "gpt-6-luna"
+              },
+              {
+                "name": "ours",
+                "source": "ours",
+                "model": "qwen"
+              },
+              {
+                "name": "try",
+                "source": "nobody",
+                "model": "simulated"
+              }
+            ]
+          },
+          "answers": [
+            {
+              "status": 400,
+              "body": "{\"error\":{\"message\":\"max_tokens is too large\"}}"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "smart",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-AI-16",
+      "title": "An answer cut before its end is not an answer, and what it cost is counted",
+      "header": {
+        "ai": {
+          "settings": {
+            "enabled": true,
+            "sources": [
+              {
+                "id": "claude",
+                "api": "anthropic",
+                "key": "sk-ant-test-value"
+              },
+              {
+                "id": "keyless",
+                "api": "openai",
+                "europe": true
+              },
+              {
+                "id": "ours",
+                "api": "compatible",
+                "url": "http://localhost:11434/v1",
+                "europe": true
+              },
+              {
+                "id": "nobody",
+                "api": "simulated",
+                "europe": true
+              }
+            ],
+            "models": [
+              {
+                "name": "smart",
+                "source": "claude",
+                "model": "claude-opus-5-6"
+              },
+              {
+                "name": "keyless",
+                "source": "keyless",
+                "model": "gpt-6-luna"
+              },
+              {
+                "name": "ours",
+                "source": "ours",
+                "model": "qwen"
+              },
+              {
+                "name": "try",
+                "source": "nobody",
+                "model": "simulated"
+              }
+            ]
+          },
+          "answers": [
+            {
+              "body": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1000,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}\n\n"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "smart",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "unavailable",
+              "retryable": true
+            }
+          },
+          "audit": [
+            {
+              "op": "ai.generate",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "u_ines",
+              "resource": "smart",
+              "details": "{\"cached\":0,\"cost_micros\":4040,\"input\":1000,\"model\":\"smart\",\"output\":2,\"reason\":\"unavailable\",\"served_by\":\"claude-opus-5-6\",\"source\":\"claude\"}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-AI-17",
+      "title": "A provider nobody can reach is unavailable",
+      "header": {
+        "ai": {
+          "settings": {
+            "enabled": true,
+            "sources": [
+              {
+                "id": "claude",
+                "api": "anthropic",
+                "key": "sk-ant-test-value"
+              },
+              {
+                "id": "keyless",
+                "api": "openai",
+                "europe": true
+              },
+              {
+                "id": "ours",
+                "api": "compatible",
+                "url": "http://localhost:11434/v1",
+                "europe": true
+              },
+              {
+                "id": "nobody",
+                "api": "simulated",
+                "europe": true
+              }
+            ],
+            "models": [
+              {
+                "name": "smart",
+                "source": "claude",
+                "model": "claude-opus-5-6"
+              },
+              {
+                "name": "keyless",
+                "source": "keyless",
+                "model": "gpt-6-luna"
+              },
+              {
+                "name": "ours",
+                "source": "ours",
+                "model": "qwen"
+              },
+              {
+                "name": "try",
+                "source": "nobody",
+                "model": "simulated"
+              }
+            ]
+          },
+          "answers": []
+        }
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "ours",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "unavailable"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-AI-18",
+      "title": "On a modified host, AI is paused",
+      "header": {
+        "ai": {
+          "settings": {
+            "enabled": true,
+            "sources": [
+              {
+                "id": "claude",
+                "api": "anthropic",
+                "key": "sk-ant-test-value"
+              },
+              {
+                "id": "keyless",
+                "api": "openai",
+                "europe": true
+              },
+              {
+                "id": "ours",
+                "api": "compatible",
+                "url": "http://localhost:11434/v1",
+                "europe": true
+              },
+              {
+                "id": "nobody",
+                "api": "simulated",
+                "europe": true
+              }
+            ],
+            "models": [
+              {
+                "name": "smart",
+                "source": "claude",
+                "model": "claude-opus-5-6"
+              },
+              {
+                "name": "keyless",
+                "source": "keyless",
+                "model": "gpt-6-luna"
+              },
+              {
+                "name": "ours",
+                "source": "ours",
+                "model": "qwen"
+              },
+              {
+                "name": "try",
+                "source": "nobody",
+                "model": "simulated"
+              }
+            ]
+          },
+          "answers": []
+        },
+        "integrity": "modified"
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "smart",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "integrity_degraded"
+            }
+          },
+          "audit": [
+            {
+              "op": "ai.generate",
+              "decision": "deny",
+              "reason": "integrity_degraded",
+              "data_domain": null,
+              "actor_id": "u_ines"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-AI-19",
+      "title": "A role holds only what it can say",
+      "header": {
+        "ai": {
+          "settings": {
+            "enabled": true,
+            "sources": [
+              {
+                "id": "claude",
+                "api": "anthropic",
+                "key": "sk-ant-test-value"
+              },
+              {
+                "id": "keyless",
+                "api": "openai",
+                "europe": true
+              },
+              {
+                "id": "ours",
+                "api": "compatible",
+                "url": "http://localhost:11434/v1",
+                "europe": true
+              },
+              {
+                "id": "nobody",
+                "api": "simulated",
+                "europe": true
+              }
+            ],
+            "models": [
+              {
+                "name": "smart",
+                "source": "claude",
+                "model": "claude-opus-5-6"
+              },
+              {
+                "name": "keyless",
+                "source": "keyless",
+                "model": "gpt-6-luna"
+              },
+              {
+                "name": "ours",
+                "source": "ours",
+                "model": "qwen"
+              },
+              {
+                "name": "try",
+                "source": "nobody",
+                "model": "simulated"
+              }
+            ]
+          },
+          "answers": []
+        }
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "try",
+              "messages": [
+                {
+                  "role": "system",
+                  "content": [
+                    {
+                      "type": "tool_result",
+                      "id": "a",
+                      "name": "b",
+                      "output": 1
+                    }
+                  ]
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "try",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ],
+              "max_output": 128001
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "try",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ],
+              "temperature": 1
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "ai.generate",
+            "resource": null,
+            "args": {
+              "model": "Try",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hello"
+                    }
+                  ]
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ines"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

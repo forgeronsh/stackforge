@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS audit (seq INTEGER PRIMARY KEY, event TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS mail (id TEXT PRIMARY KEY, at TEXT NOT NULL, idempotency_key TEXT, mail TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS mail_key ON mail (idempotency_key, at);
 CREATE TABLE IF NOT EXISTS preference (person TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- The answers of `ai.generate` that a key asks for again; `until` in ms.
+CREATE TABLE IF NOT EXISTS ai_answer (key TEXT PRIMARY KEY, digest TEXT NOT NULL, result TEXT NOT NULL, until INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS rate (key TEXT NOT NULL, until INTEGER NOT NULL, calls INTEGER NOT NULL, PRIMARY KEY (key, until));
 CREATE INDEX IF NOT EXISTS rate_until ON rate (until);
 ";
@@ -84,6 +86,13 @@ fn limit(args: &Value) -> usize {
         .and_then(Value::as_u64)
         .and_then(|l| usize::try_from(l).ok())
         .unwrap_or(1000)
+}
+
+/// The host's clock in ms.
+fn millis(now: &str) -> Result<i64, HostError> {
+    now.parse::<jiff::Timestamp>()
+        .map(jiff::Timestamp::as_millisecond)
+        .map_err(|_| HostError::new(ErrorKind::Internal, "The host clock is not readable."))
 }
 
 impl Store {
@@ -252,10 +261,7 @@ impl Store {
         let int = |key: &str| args.get(key).and_then(Value::as_i64).unwrap_or(1);
         let (key, max) = (text(args, "key").unwrap_or_default(), int("max"));
         let window = int("window_seconds").saturating_mul(1000);
-        let now = now
-            .parse::<jiff::Timestamp>()
-            .map_err(|_| HostError::new(ErrorKind::Internal, "The host clock is not readable."))?
-            .as_millisecond();
+        let now = millis(now)?;
         let slots = self.rate_slots(key, now).map_err(|e| store_error(&e))?;
         let mut used: i64 = slots.iter().map(|(_, calls)| calls).sum();
         if used >= max {
@@ -290,6 +296,52 @@ impl Store {
             .prepare("SELECT until, calls FROM rate WHERE key = ?1 ORDER BY until")?
             .query_map(params![key], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect()
+    }
+
+    /// The answer kept for a key of `ai.generate`: the digest of its call, and its result.
+    pub fn ai_answer(&self, key: &str, now: &str) -> Result<Option<(String, Value)>, HostError> {
+        let kept: Option<(String, String)> = self
+            .conn
+            .execute(
+                "DELETE FROM ai_answer WHERE until <= ?1",
+                params![millis(now)?],
+            )
+            .and_then(|_| {
+                self.conn
+                    .query_row(
+                        "SELECT digest, result FROM ai_answer WHERE key = ?1",
+                        params![key],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()
+            })
+            .map_err(|e| store_error(&e))?;
+        Ok(
+            kept.map(|(digest, result)| {
+                (digest, serde_json::from_str(&result).unwrap_or_default())
+            }),
+        )
+    }
+
+    /// Keeps an answer for 24 hours, unless it is too large for a row of the hosts in the cloud.
+    pub fn remember_ai_answer(
+        &self,
+        key: &str,
+        digest: &str,
+        result: &Value,
+        now: &str,
+    ) -> Result<(), HostError> {
+        let result = result.to_string();
+        if result.len() > 1_900_000 {
+            return Ok(());
+        }
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO ai_answer (key, digest, result, until) VALUES (?1, ?2, ?3, ?4)",
+                params![key, digest, result, millis(now)? + 86_400_000],
+            )
+            .map(drop)
+            .map_err(|e| store_error(&e))
     }
 
     /// Every mail kept, oldest first, as [`crate::CapturedMail::to_json`] wrote it.

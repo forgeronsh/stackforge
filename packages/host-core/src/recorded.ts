@@ -7,12 +7,15 @@ import {
   hostError,
   type OutsideAnswer,
   type ProvidedStandIn,
+  type RecordingHeader,
 } from "@stackforge/contracts/host-api";
 import { resolveBridge } from "@stackforge/contracts/manifest";
 
+import { AiBook, aiGateway, type AiService } from "./ai/index.ts";
 import { toBase64, utf8 } from "./bytes.ts";
 import { canonicalJson } from "./canonical.ts";
 import { Failure } from "./database.ts";
+import type { SqlDriver } from "./driver.ts";
 import type { BridgeAnswer, BridgeCall } from "./host.ts";
 import type { Outside } from "./http.ts";
 
@@ -50,4 +53,45 @@ export function recordedBridge(
     if (standIn?.error !== undefined) return { error: standIn.error };
     return { output: standIn?.output === undefined ? { input, person } : standIn.output };
   };
+}
+
+/**
+ * The AI of a recording: its settings in a book of its own, and providers that answer each call
+ * in turn with the recorded body.
+ */
+export function recordedAi(
+  sql: SqlDriver,
+  ai: NonNullable<RecordingHeader["ai"]>,
+  clock: { now(): string; nextId(prefix: string): string },
+): AiService {
+  const keys = new Map<string, string>();
+  const book = new AiBook(
+    sql,
+    {
+      known: () => [...keys.keys()],
+      open: (source) => keys.get(source),
+      set: (source, key) => void keys.set(source, key),
+      delete: (source) => void keys.delete(source),
+    },
+    { now: () => clock.now(), id: () => clock.nextId("ai"), anyAddress: true },
+  );
+  const answers = [...ai.answers];
+  let ready: Promise<unknown> | null = null;
+  const settled = () => (ready ??= book.set(ai.settings));
+  return aiGateway(
+    {
+      models: () => settled().then(() => book.models()),
+      reserve: (request) => settled().then(() => book.reserve(request)),
+      settle: (id, real) => book.settle(id, real),
+    },
+    {
+      send: () => {
+        const answer = answers.shift();
+        return answer === undefined
+          ? Promise.reject(new Error("No provider answers."))
+          : Promise.resolve(new Response(answer.body, { status: answer.status }));
+      },
+      sleep: () => Promise.resolve(),
+    },
+  );
 }

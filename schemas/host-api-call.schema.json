@@ -46,6 +46,8 @@
             "audit.record",
             "rate.take",
             "telemetry.write",
+            "ai.generate",
+            "ai.models",
             "admin.members.list",
             "admin.members.invite",
             "admin.members.set_disabled",
@@ -72,7 +74,10 @@
             "admin.logs.search",
             "admin.logs.run",
             "admin.metrics.get",
-            "admin.errors.list"
+            "admin.errors.list",
+            "admin.ai.get",
+            "admin.ai.set",
+            "admin.ai.usage"
           ]
         },
         "resource": {

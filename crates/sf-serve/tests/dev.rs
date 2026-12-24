@@ -159,6 +159,17 @@ fn runs_an_app_end_to_end() {
         json!({ "put": 200, "status": 206, "body": "blob", "owner": "lea" })
     );
 
+    // Without a key the models are simulated; the answer streams, and its cost is audited.
+    let ai = get_json(&url, "/ai");
+    assert_eq!(ai["said"], "Simulated answer to: Sum up my notes.", "{ai}");
+    assert_eq!(ai["last"]["reply"]["result"]["reason"], "stop", "{ai}");
+    assert_eq!(
+        count(
+            &|e| matches!(e, DevEvent::Audit { event } if event["op"] == "ai.generate" && event["details"].as_str().is_some_and(|d| d.contains(r#""served_by":"simulated""#)))
+        ),
+        1
+    );
+
     // Secrets and the Trust refusals, audited.
     assert_eq!(get_json(&url, "/secret"), json!(11));
     // Without --as, the front door says the local developer holds every level of the app.

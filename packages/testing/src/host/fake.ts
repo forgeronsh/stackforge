@@ -1,11 +1,13 @@
 import { RecordingHeader, type AuditEvent, type HostReply } from "@stackforge/contracts/host-api";
 import {
   answerFile,
+  aiLines,
   AppDatabase,
   Host,
   HostState,
   Telemetry,
   localDatabases,
+  recordedAi,
   recordedBridge,
   recordedOutside,
   type Actor,
@@ -88,6 +90,8 @@ export class HostFake {
       fileUrl?: HostDeps["fileUrl"];
       /** Answers the calls outside (`http.fetch`); absent, what the header's `outside` says. */
       outside?: HostDeps["outside"];
+      /** Serves the models (`ai.*`); absent, what the header's `ai` says. */
+      ai?: HostDeps["ai"];
     } = {},
   ) {
     const h = RecordingHeader.parse(header);
@@ -146,6 +150,8 @@ export class HostFake {
         mailStatus: "captured",
         ...(options.admin === undefined ? {} : { admin: options.admin }),
         bridge: options.bridge ?? recordedBridge(h.providers),
+        ai:
+          options.ai ?? (h.ai === undefined ? undefined : recordedAi(store, h.ai, { now, nextId })),
         outside: options.outside ?? recordedOutside(h.outside),
         realtime: (channel, key, event, data) => {
           this.published.push({ channel, key: key ?? null, event, data });
@@ -232,5 +238,10 @@ export class HostFake {
   /** Answers one call. Never rejects for a refusal: every failure is a HostReply. */
   call(input: unknown): Promise<HostReply> {
     return this.#host.call(input);
+  }
+
+  /** The streaming form of a call: its events, then its reply, one JSON object per line. */
+  stream(input: unknown): ReadableStream<Uint8Array> {
+    return aiLines((listener) => this.#host.call(input, listener));
   }
 }

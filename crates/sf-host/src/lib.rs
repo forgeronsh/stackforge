@@ -27,8 +27,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{Value, json};
 use sf_core::host::{
-    self, Actor, ErrorKind, HostError, IdSource, OpHandler, OpResult, ResourceKind, Tickets,
+    self, Actor, Ai, AiCall, AiListener, ErrorKind, HostError, IdSource, OpHandler, OpResult,
+    ResourceKind, Tickets,
 };
+use sha2::{Digest as _, Sha256};
 
 pub use audit::{
     AuditEvent, Break, CHECKPOINT_FORMAT, ExportProblem, ExportSummary, verify as verify_audit,
@@ -290,6 +292,7 @@ pub struct Host {
     inbox: Option<Arc<dyn Inbox>>,
     /// Who makes the app's calls outside (`http.fetch`); `None`: nothing is reachable.
     outside: Option<Arc<dyn Outside>>,
+    ai: Option<Arc<dyn Ai>>,
 }
 
 /// An operation of another app the manifest consumes (`bridges.consumes`).
@@ -531,6 +534,7 @@ impl Host {
             realtime: None,
             inbox: None,
             outside: None,
+            ai: None,
         };
         Ok((host, events))
     }
@@ -596,6 +600,11 @@ impl Host {
     /// Lets this app call the hosts its manifest names (`network.fetch`) through `outside`.
     pub fn serve_outside(&mut self, outside: Arc<dyn Outside>) {
         self.outside = Some(outside);
+    }
+
+    /// Lets this app ask the Organization's models (`ai.*`) through `ai`.
+    pub fn serve_ai(&mut self, ai: Arc<dyn Ai>) {
+        self.ai = Some(ai);
     }
 
     /// Calls `listener` for each later event (audit entries).
@@ -680,16 +689,32 @@ impl Host {
     /// every refusal is a reply. `authenticated` says whether the HTTP layer accepted the app's
     /// token; it is checked first, before the call is read, in the order of the contract.
     pub fn call(&self, raw: &Value, authenticated: bool) -> OpResult {
-        self.call_with(raw, authenticated, false)
+        self.call_with(raw, authenticated, false, None)
+    }
+
+    /// As [`Host::call`], for a call whose events are heard before its reply (`ai.generate`).
+    pub fn call_heard(
+        &self,
+        raw: &Value,
+        authenticated: bool,
+        listener: AiListener<'_>,
+    ) -> OpResult {
+        self.call_with(raw, authenticated, false, Some(listener))
     }
 
     /// As [`Host::call`], for a blob that came through the streaming binding: it may hold up
     /// to `blob_bytes` instead of `blob_json_bytes`.
     pub fn call_streamed(&self, raw: &Value, authenticated: bool) -> OpResult {
-        self.call_with(raw, authenticated, true)
+        self.call_with(raw, authenticated, true, None)
     }
 
-    fn call_with(&self, raw: &Value, authenticated: bool, streamed: bool) -> OpResult {
+    fn call_with(
+        &self,
+        raw: &Value,
+        authenticated: bool,
+        streamed: bool,
+        listener: Option<AiListener<'_>>,
+    ) -> OpResult {
         if !authenticated {
             return Err(HostError::new(
                 ErrorKind::Unauthenticated,
@@ -699,10 +724,10 @@ impl Host {
         let started = self.setup.clock.started();
         let op = raw.get("op").and_then(Value::as_str).unwrap_or_default();
         if host::op_kind(op).is_none() || !Telemetry::counts(op) {
-            return self.answer(raw, started, streamed);
+            return self.answer(raw, started, streamed, listener);
         }
         let at = self.telemetry.now();
-        let result = self.answer(raw, started, streamed);
+        let result = self.answer(raw, started, streamed, listener);
         let (target, detail) = seen_of(op, raw);
         self.telemetry.call(
             raw.pointer("/ctx/request_id").and_then(Value::as_str),
@@ -723,7 +748,13 @@ impl Host {
         result
     }
 
-    fn answer(&self, raw: &Value, started: clock::Started, streamed: bool) -> OpResult {
+    fn answer(
+        &self,
+        raw: &Value,
+        started: clock::Started,
+        streamed: bool,
+        listener: Option<AiListener<'_>>,
+    ) -> OpResult {
         let call = check::parse(raw)?;
         // Sent when the run is over: its ticket may have ended with it, and nothing here needs one.
         if call.op == "telemetry.write" {
@@ -769,7 +800,7 @@ impl Host {
                 return self.person_op(&call, &actor);
             }
             return match host::op_permission(&call.op) {
-                Some(permission) => self.permission_op(&call, &actor, permission),
+                Some(permission) => self.permission_op(&call, &actor, permission, listener),
                 None => Ok(self.hello()),
             };
         };
@@ -933,7 +964,13 @@ impl Host {
 
     /// An op guarded by a Trust permission instead of a resource (`email.send`, the directory):
     /// granted, an unmodified host, then an audited sensitive access.
-    fn permission_op(&self, call: &check::Call, actor: &Actor, permission: &str) -> OpResult {
+    fn permission_op(
+        &self,
+        call: &check::Call,
+        actor: &Actor,
+        permission: &str,
+        listener: Option<AiListener<'_>>,
+    ) -> OpResult {
         if !self.setup.grants.iter().any(|g| g == permission) {
             let error = HostError::new(
                 ErrorKind::PermissionDenied,
@@ -948,6 +985,7 @@ impl Host {
                     "This installation was modified: sending is paused."
                 }
                 "http.fetch" => "This installation was modified: calling outside is paused.",
+                "ai.generate" | "ai.models" => "This installation was modified: AI is paused.",
                 _ => "This installation was modified: sensitive data is paused.",
             };
             let error = HostError::new(ErrorKind::IntegrityDegraded, message);
@@ -959,6 +997,9 @@ impl Host {
         if call.op == "http.fetch" {
             return self.fetch(call, actor, permission);
         }
+        if call.op == "ai.generate" {
+            return self.generate(call, actor, permission, listener);
+        }
         self.record(call, "allow", None, actor, None, Some(permission));
         let with_teams = self
             .setup
@@ -968,6 +1009,10 @@ impl Host {
         match call.op.as_str() {
             "people.get" => Ok(people::get(&self.setup.people, &call.args, with_teams)),
             "people.search" => Ok(people::search(&self.setup.people, &call.args, with_teams)),
+            "ai.models" => match &self.ai {
+                Some(ai) => ai.models(),
+                None => Ok(json!({ "models": [] })),
+            },
             "teams.list" => Ok(people::teams(&self.setup.people)),
             "notification.send" => self.notify(&call.args),
             _ => self.send_mail(call, actor),
@@ -1143,6 +1188,92 @@ impl Host {
             )
         })?;
         outside.call(&request).map(http::reply)
+    }
+
+    /// A call to a model. Audited once it is over, with the model, the tokens and the cost: a
+    /// deny when the Organization refused it (budget, unknown model), an allow once it left.
+    fn generate(
+        &self,
+        call: &check::Call,
+        actor: &Actor,
+        permission: &str,
+        mut listener: Option<AiListener<'_>>,
+    ) -> OpResult {
+        let mut args = call.args.clone();
+        let key = args.as_object_mut().and_then(|args| args.remove("key"));
+        let key = key.as_ref().and_then(Value::as_str);
+        let digest = hex(&Sha256::digest(args.to_string()));
+        let kept = match key {
+            Some(key) => lock(&self.store).ai_answer(key, &self.setup.clock.now())?,
+            None => None,
+        };
+        if let Some((kept, mut result)) = kept {
+            if kept != digest {
+                return Err(HostError::new(
+                    ErrorKind::PreconditionFailed,
+                    "This key was used for another call to a model.",
+                ));
+            }
+            let parts = result
+                .pointer("/message/content")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            for mut part in parts {
+                if let Some(part) = part.as_object_mut() {
+                    part.remove("opaque");
+                }
+                if part.get("text") != Some(&json!(""))
+                    && let Some(listener) = listener.as_mut()
+                {
+                    listener(part);
+                }
+            }
+            if let Some(result) = result.as_object_mut() {
+                result.insert("repeated".into(), json!(true));
+            }
+            return Ok(result);
+        }
+        let audited = check::Call {
+            resource: args.get("model").and_then(Value::as_str).map(str::to_owned),
+            ..call.clone()
+        };
+        let person = match actor {
+            Actor::User(id) => Some(id.as_str()),
+            Actor::Job(_) | Actor::None => None,
+        };
+        let asked = match &self.ai {
+            Some(ai) => ai.generate(
+                AiCall {
+                    app: &self.setup.app_id,
+                    person,
+                    args: &args,
+                },
+                listener,
+            ),
+            None => Err(HostError::new(
+                ErrorKind::AiNotConfigured,
+                "The Organization has not set up AI yet.",
+            )),
+        };
+        let outcome = match asked {
+            Ok(outcome) => outcome,
+            Err(error) => return self.deny(&audited, actor, None, error),
+        };
+        let details = outcome.details.to_string();
+        self.record_with(
+            &audited,
+            ("allow", None),
+            actor,
+            None,
+            Some(permission),
+            Some(&details),
+        );
+        let result = outcome.answer?;
+        if let Some(key) = key {
+            lock(&self.store).remember_ai_answer(key, &digest, &result, &self.setup.clock.now())?;
+        }
+        Ok(result)
     }
 
     fn send_mail(&self, call: &check::Call, actor: &Actor) -> OpResult {
@@ -1332,6 +1463,18 @@ impl Host {
         resource: Option<&Resource>,
         permission: Option<&str>,
     ) {
+        self.record_with(call, (decision, reason), actor, resource, permission, None);
+    }
+
+    fn record_with(
+        &self,
+        call: &check::Call,
+        (decision, reason): (&str, Option<&str>),
+        actor: &Actor,
+        resource: Option<&Resource>,
+        permission: Option<&str>,
+        details: Option<&str>,
+    ) {
         let entry = audit::Entry {
             at: self.setup.clock.now(),
             app_id: &self.setup.app_id,
@@ -1344,7 +1487,7 @@ impl Host {
             request_id: call.request_id.as_deref(),
             data_domain: resource.and_then(|r| r.data_domain.as_deref()),
             permission,
-            details: None,
+            details,
         };
         // An audit write that fails must not pass silently, but it cannot change the reply
         // either: the listener hears of it as an event with an empty hash.
@@ -1369,6 +1512,8 @@ fn seen_of(op: &str, raw: &Value) -> (Option<String>, Option<String>) {
         text("url")
             .and_then(|url| url::Url::parse(url).ok())
             .and_then(|url| url.host_str().map(str::to_owned))
+    } else if op == "ai.generate" {
+        text("model").map(|name| name.chars().take(128).collect())
     } else {
         let resource = raw.get("resource").and_then(Value::as_str);
         resource.map(|name| name.chars().take(128).collect())

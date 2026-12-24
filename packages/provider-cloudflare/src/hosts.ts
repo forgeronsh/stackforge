@@ -18,6 +18,7 @@ import {
   type HostError,
   type HostReply,
   type RecordingHeader,
+  type AiModelInfo,
 } from "@stackforge/contracts/host-api";
 import {
   importTicketKey,
@@ -26,6 +27,13 @@ import {
   type TicketClaims,
 } from "@stackforge/contracts/trust";
 import {
+  aiGateway,
+  aiLines,
+  type AiRequest,
+  type AiReservation,
+  type AiService,
+  type GatewayOptions,
+  recordedAi,
   AppDatabase,
   newRevisions,
   type Revisions,
@@ -132,6 +140,10 @@ interface DirectoryHost extends DurableObject {
   admin(op: string, args: unknown, by: string, caller: string): Promise<AdminReply>;
   /** A value of the Organization's Vault for the app: its own, or a person's. */
   secretValue(app: string, name: string, person: string | null): Promise<string | undefined>;
+  /** The models of the Organization's AI, and what a call may spend there (its book). */
+  aiModels(): Promise<AiModelInfo[]>;
+  aiReserve(request: AiRequest): Promise<Outcome<AiReservation>>;
+  aiSettle(id: string, real: AiSpent): Promise<void>;
   /** Leaves a notification of the app in a person's inbox; returns its id. */
   notify(app: string, notification: OutgoingNotification): Promise<string>;
   /** Where a bridge call of the app `from` goes (Bridges v1). */
@@ -142,6 +154,9 @@ interface DirectoryHost extends DurableObject {
     session: { session: string; assurance: Assurance } | null,
   ): Promise<BridgeRoute>;
 }
+
+/** What a call to a model really used. */
+export type AiSpent = { input: number; output: number; cached: number; cost: number };
 
 /** How long an App Host keeps the directory it read, in milliseconds. */
 const DIRECTORY_TTL = 30_000;
@@ -182,6 +197,8 @@ export interface AppHostConfig {
   teams?: Record<string, { name: string }>;
   /** The realtime channels of the manifest (`resources.realtime`), by name. */
   realtime?: Record<string, RealtimeChannelRule>;
+  /** A recording's AI (the conformance suite): an Organization's host asks its Org Host instead. */
+  ai?: RecordingHeader["ai"];
 }
 
 /** An App Host config from a recording header: the form the conformance suite speaks. */
@@ -208,6 +225,7 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
     personSecrets: header.person_secrets,
     people: header.people,
     teams: header.teams,
+    ...(header.ai === undefined ? {} : { ai: header.ai }),
   };
 }
 
@@ -248,7 +266,7 @@ const EXPORT_LEASE = 20_000;
 const PREPARED = 0;
 const READS = /^\s*(select|explain)\b/i;
 
-type Outcome<T> = { ok: true; result: T } | { ok: false; error: HostError };
+export type Outcome<T> = { ok: true; result: T } | { ok: false; error: HostError };
 
 /** Where a database can go back to (see {@link DatabaseObject.restorePoint}). */
 export type RestorePoint = { kind: "bookmark"; bookmark: string } | { kind: "copy"; id: number };
@@ -992,6 +1010,32 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return outsideFetch((url, init) => fetch(url, { ...init, cache: "no-store" }));
   }
 
+  /** How a call to a model leaves, from this host. The tests answer it themselves. */
+  protected provider(): GatewayOptions["send"] {
+    return (url, init) => fetch(url, init);
+  }
+
+  /** The app's AI: the Organization's Org Host has the settings, the keys and the counts. */
+  #ai(config: AppHostConfig, clock: Parameters<typeof recordedAi>[2]): AiService | undefined {
+    if (config.ai !== undefined) return recordedAi(durableSql(this.ctx.storage), config.ai, clock);
+    const org = this.#orgOf(config);
+    const ns = this.env.SF_ORG_HOST;
+    if (org === null || ns === undefined) return undefined;
+    const app = config.slug ?? defaultAddress(config.setup.app.id);
+    return aiGateway(
+      {
+        models: () => euStub(ns, org).aiModels(),
+        reserve: async (request) => {
+          const outcome = await euStub(ns, org).aiReserve({ ...request, app });
+          if (!outcome.ok) throw new Failure(outcome.error);
+          return outcome.result;
+        },
+        settle: (id, real) => euStub(ns, org).aiSettle(id, real),
+      },
+      { send: this.provider() },
+    );
+  }
+
   /** Who runs the app's bridge calls: its Organization's other apps, when it has one. */
   protected bridges(): HostDeps["bridge"] {
     const org = this.#config === null ? null : this.#orgOf(this.#config);
@@ -1393,13 +1437,35 @@ export class AppHostObject extends DurableObject<HostBindings> {
         error: hostError("unavailable", "No app is installed on this host yet."),
       };
     }
-    await this.#refreshDirectory();
-    if (await this.#justJoined(input)) await this.#refreshDirectory(true);
+    await this.#prepare(input);
     const reply = await host.call(input);
     // A message, a timer or a mail moves the alarm.
     const op = typeof input === "object" && input !== null ? (input as { op?: unknown }).op : null;
     if (typeof op === "string" && MOVES_ALARM.has(op)) await this.#arm();
     return reply;
+  }
+
+  /** The streaming form of `call` (`ai.generate`): its lines, as bytes to cross the RPC. */
+  async stream(input: unknown): Promise<ReadableStream<Uint8Array>> {
+    const host = this.#open();
+    if (host) await this.#prepare(input);
+    const lines = aiLines((listener) =>
+      host
+        ? host.call(input, listener)
+        : Promise.resolve({
+            ok: false,
+            error: hostError("unavailable", "No app is installed on this host yet."),
+          }),
+    );
+    // The app may leave before the end: the call then stops with its reader.
+    const { readable, writable } = new IdentityTransformStream();
+    this.ctx.waitUntil(lines.pipeTo(writable).catch(() => {}));
+    return readable;
+  }
+
+  async #prepare(input: unknown): Promise<void> {
+    await this.#refreshDirectory();
+    if (await this.#justJoined(input)) await this.#refreshDirectory(true);
   }
 
   /**
@@ -1525,6 +1591,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       ...(bucket === undefined
         ? {}
         : { files: withLegacyFiles(r2FileStore(bucket, this.ctx.id.toString()), this.#state) }),
+      ai: this.#ai(config, { now, nextId }),
       databases,
       audit: {
         lastHash: () => (last()?.[1] as string | undefined) ?? null,
@@ -1628,9 +1695,18 @@ export interface CapabilityProps {
  * dispatch: valid only during that request. The ticket is the platform's, never the app's.
  */
 export class HostCapability extends WorkerEntrypoint<HostBindings, CapabilityProps> {
-  async call(input: unknown): Promise<HostReply> {
-    const { host, ticket } = this.ctx.props;
-    const ns = this.env.SF_APP_HOST;
+  call(input: unknown): Promise<HostReply> {
+    return euStub(this.env.SF_APP_HOST, this.ctx.props.host).call(this.#signed(input));
+  }
+
+  /** The streaming form of `call`: a line per event, then the reply. */
+  stream(input: unknown): Promise<ReadableStream<Uint8Array>> {
+    return euStub(this.env.SF_APP_HOST, this.ctx.props.host).stream(this.#signed(input));
+  }
+
+  /** The app's call with the ticket of this request, whatever the app wrote there. */
+  #signed(input: unknown): unknown {
+    const { ticket } = this.ctx.props;
     const call =
       typeof input === "object" && input !== null
         ? { ...(input as Record<string, unknown>) }
@@ -1642,7 +1718,7 @@ export class HostCapability extends WorkerEntrypoint<HostBindings, CapabilityPro
       (call as Record<string, unknown>).ctx =
         Object.keys(ctx).length === 0 ? undefined : { request_id: crypto.randomUUID(), ...ctx };
     }
-    return euStub(ns, host).call(call);
+    return call;
   }
 }
 

@@ -31,6 +31,7 @@ import { definitionOf, type Branded } from "../definition.ts";
 import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from "../errors.ts";
 import type { OperationDefinition, RateLimit } from "../operations.ts";
 import { decode, toJson } from "./codec.ts";
+import { aiOf } from "./ai.ts";
 import { WriteConflict, Writes, kyselyFor } from "./database.ts";
 import { filesOf } from "./files.ts";
 import { HostSession, MAIN, fromHostError, toBase64, type HostTransport } from "./host.ts";
@@ -765,6 +766,11 @@ export class Engine {
           audit: {
             search: (filter: Record<string, unknown> = {}) => call("admin.audit.search", filter),
           },
+          ai: {
+            get: () => call("admin.ai.get"),
+            set: (patch: Record<string, unknown>) => call("admin.ai.set", patch),
+            usage: (month?: string) => call("admin.ai.usage", month === undefined ? {} : { month }),
+          },
         };
       },
       bridges: () => {
@@ -833,6 +839,10 @@ export class Engine {
           ).keys.map((k) => k.key),
       }),
       files: () => filesOf(scope.session),
+      ai: () => {
+        this.#require("ai.tokens", "ai.generate", scope.caller);
+        return aiOf(scope.session, () => ctx.files);
+      },
       realtime: () => ({
         publish: async (
           channel: string,
@@ -863,8 +873,9 @@ export class Engine {
       let value: unknown;
       const table = registry.tables.get(name);
       const service = registry.services.get(name);
-      // `telemetry` came after the first apps: a table or a service of that name keeps it.
-      const own = name === "telemetry" && (table !== undefined || service !== undefined);
+      // These came after the first apps: a table or a service of that name keeps it.
+      const own =
+        (name === "telemetry" || name === "ai") && (table !== undefined || service !== undefined);
       if (Object.hasOwn(builtins, name) && !own) value = builtins[name]!();
       else if (table !== undefined) {
         value = tableRepo(table, scope.writes, () => ({ now: at(), by: person.id }));

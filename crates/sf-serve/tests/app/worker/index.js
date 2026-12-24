@@ -68,6 +68,28 @@ export default {
       return json({ ok: true });
     }
     if (url.pathname === "/pid") return json(process.pid);
+    if (url.pathname === "/ai") {
+      // The answer of a model as it comes: a JSON object per line, the reply last.
+      const response = await fetch("http://host/host-api/1/stream/ai.generate", {
+        method: "POST",
+        unix: env.host.url.slice("unix:".length),
+        headers: { authorization: `Bearer ${env.host.token}` },
+        body: JSON.stringify({
+          resource: null,
+          args: {
+            model: "fast",
+            messages: [{ role: "user", content: [{ type: "text", text: "Sum up my notes." }] }],
+          },
+          ctx,
+        }),
+      });
+      const lines = (await response.text())
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const last = lines.pop();
+      return json({ said: lines.map((line) => line.text).join(""), last });
+    }
     if (url.pathname === "/closed") {
       // What the app's code may not do by itself, as on Forgeron Cloud.
       const refused = {};

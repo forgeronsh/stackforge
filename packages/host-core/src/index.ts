@@ -68,7 +68,7 @@ export {
   type OutsideReply,
   type OutsideRequest,
 } from "./http.ts";
-export { recordedBridge, recordedOutside } from "./recorded.ts";
+export { recordedAi, recordedBridge, recordedOutside } from "./recorded.ts";
 export { Cron, CronError } from "./cron.ts";
 export {
   isMarketplaceOp,
@@ -152,3 +152,17 @@ export {
   type RunStart,
   type TelemetryOptions,
 } from "./telemetry.ts";
+export {
+  AI_TABLES,
+  AiBook,
+  aiGateway,
+  aiLines,
+  type AiKeys,
+  type AiLedger,
+  type AiOutcome,
+  type AiRequest,
+  type AiReservation,
+  type AiService,
+  type GatewayOptions,
+  type Listener,
+} from "./ai/index.ts";

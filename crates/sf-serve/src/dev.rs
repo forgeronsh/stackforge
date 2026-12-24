@@ -610,6 +610,13 @@ impl Runtime {
             .paths
             .sockets
             .join(format!("app-{}.sock", self.sessions));
+        // Settings that lead nowhere do not stop the app: it is told, and has no AI.
+        let ai = crate::ai::dev(&self.config.secrets, &bundle.id).unwrap_or_else(|why| {
+            (self.sink)(DevEvent::Warning {
+                message: format!("The AI of .env.local is not set up: {why}"),
+            });
+            None
+        });
         let opened = app::open_host(
             bundle.setup(&self.config.secrets, people.people()),
             None,
@@ -619,6 +626,7 @@ impl Runtime {
             &self.sink,
             app::Extras {
                 mailer: None,
+                ai,
                 admin: None,
                 inbox: None,
                 realtime: Some(Arc::clone(&self.realtime)),

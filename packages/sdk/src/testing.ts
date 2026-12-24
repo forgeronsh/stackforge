@@ -36,9 +36,12 @@ import {
   type Grants,
 } from "@stackforge/host-core";
 import { hostError } from "@stackforge/contracts/host-api";
+import type { AiScript } from "@stackforge/testing";
 import { HostSession, MAIN, type HostTransport } from "./runtime/host.ts";
 import { tableSql } from "./runtime/migrations.ts";
 import { Registry, type Source } from "./runtime/registry.ts";
+
+export { script, type AiScript, type Scripted } from "@stackforge/testing";
 
 export interface TestAppOptions {
   /** The default export of app.ts. */
@@ -88,6 +91,8 @@ export interface TestAppOptions {
    * Absent, every address is UNAVAILABLE: a test never reaches the network by itself.
    */
   fetch?: (url: string, init: RequestInit) => Response | Promise<Response>;
+  /** What the models answer (`script`); without it the Organization has no AI set up. */
+  ai?: AiScript;
 }
 
 export interface TestDirectoryPerson {
@@ -181,7 +186,7 @@ export interface TestApp {
 
 /** HostFake answers synchronously; host-api/1 clients await. */
 function fakeTransport(host: HostFake): HostTransport {
-  return { call: async (call) => host.call(call) };
+  return { call: async (call) => host.call(call), stream: async (call) => host.stream(call) };
 }
 
 /**
@@ -289,6 +294,7 @@ export function testApp(options: TestAppOptions): TestApp {
         addresses.set(url, grant);
         return url;
       },
+      ...(options.ai === undefined ? {} : { ai: options.ai.service }),
       ...(options.fetch === undefined
         ? {}
         : { outside: outsideFetch(async (url, init) => options.fetch!(url, init)) }),
