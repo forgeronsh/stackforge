@@ -3,6 +3,8 @@
  * its modules as JSON) through a Worker Loader with the capability of each request. The App
  * Host reaches the same code for its timers and crons.
  */
+import type { InstallPlace } from "../src/grants.ts";
+import type { TrustEnvelope } from "@stackforge/contracts/trust";
 import { DurableObject } from "cloudflare:workers";
 import type { RecordingHeader } from "@stackforge/contracts/host-api";
 import type { CronJob } from "@stackforge/host-core";
@@ -184,6 +186,11 @@ export class OrgHostObject extends BaseOrgHost {
   protected override async latestRevocations(): Promise<unknown> {
     const ns = (this.env as Env).SF_CONTROL;
     return ns === undefined ? null : ns.get(ns.idFromName("control")).revocations();
+  }
+
+  protected override async grantsFor(place: InstallPlace): Promise<TrustEnvelope[]> {
+    const ns = (this.env as Env).SF_CONTROL;
+    return ns === undefined ? [] : ns.get(ns.idFromName("control")).grantsFor(place);
   }
 
   protected override backupStore(): BackupStore | null {

@@ -93,7 +93,22 @@ export const WITHDRAWN = { code: "T-900", label: "Withdrawn by the developer" } 
 
 export const isDecisionCode = (code: string): code is DecisionCode => code in DECISIONS;
 
-/** An account that joined the Developer Program. */
+/**
+ * Who publishes: an account, or an Organization in the Developer Program (`org:<handle>:<owner>`).
+ * The owner is part of it: an Organization made again by someone else under the same handle gets
+ * nothing of what the first one published.
+ */
+export const organizationPublisher = ({ handle, owner }: { handle: string; owner: string }) =>
+  `org:${handle}:${owner}`;
+
+/** Whether `publisher` is an Organization. */
+export const isOrganizationPublisher = (publisher: string) => publisher.startsWith("org:");
+
+/** The account that answers for a publisher: itself, or the owner of the Organization. */
+export const answersFor = (publisher: string) =>
+  isOrganizationPublisher(publisher) ? (publisher.split(":")[2] ?? "") : publisher;
+
+/** An account, or an Organization, that joined the Developer Program. */
 export interface Developer {
   account: string;
   /** Its handle: the apps it publishes as a person start with it (`lea.todo`). */
@@ -137,7 +152,10 @@ interface Sealing {
 
 export interface Submission {
   id: string;
+  /** Who publishes it: an account, or an Organization (`organizationPublisher`). */
   account: string;
+  /** The account that sent it. */
+  sender: string;
   target: Target;
   /** The publisher's handle, as the Marketplace shows it (`@lea`). */
   publisher: string;
@@ -266,6 +284,7 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["submission", "target", "TEXT NOT NULL DEFAULT 'marketplace'"],
   ["submission", "seal", "TEXT"],
   ["submission", "sealing", "TEXT"],
+  ["submission", "sender", "TEXT"],
 ];
 
 /** The publisher's name: what a person reads, 1 to 80 characters. */
@@ -295,6 +314,7 @@ function submissionOf(r: Row): Submission {
   return {
     id: String(r.id),
     account: String(r.account),
+    sender: String(r.sender ?? r.account),
     target: (String(r.target ?? "marketplace") === "profile" ? "profile" : "marketplace") as Target,
     publisher: String(r.publisher),
     app: String(r.app),
@@ -395,13 +415,58 @@ export class DeveloperStore {
     return this.developer(account) as Developer;
   }
 
+  /**
+   * An Organization that joins takes over what its owner published under its handle before.
+   */
+  adopt(organization: string, handle: string, owner: string): void {
+    for (const table of ["submission", "release", "profile_app"])
+      this.#sql.exec(
+        `UPDATE ${table} SET account = ?, publisher = ?
+         WHERE account = ? AND substr(app, 1, ?) = ?`,
+        organization,
+        handle,
+        owner,
+        handle.length + 1,
+        `${handle}.`,
+      );
+    this.#sql.exec(
+      "UPDATE listing SET publisher = ? WHERE app IN (SELECT app FROM profile_app WHERE account = ?)",
+      handle,
+      organization,
+    );
+  }
+
+  /** Who publishes under `handle`, an Organization before a person of the same name. */
+  publisherNamed(handle: string): string | null {
+    const row = this.#sql
+      .exec("SELECT account FROM developer WHERE handle = ? ORDER BY account DESC", handle)
+      .toArray()[0];
+    return row === undefined ? null : String(row.account);
+  }
+
+  /** The Organization is gone: its apps leave the Marketplace and the public pages. */
+  retire(organization: string, now: string): void {
+    this.#sql.exec(
+      "DELETE FROM listing WHERE app IN (SELECT app FROM profile_app WHERE account = ?)",
+      organization,
+    );
+    this.#sql.exec(
+      "UPDATE profile_app SET visibility = 'private', share = NULL, updated = ? WHERE account = ?",
+      now,
+      organization,
+    );
+    this.#sql.exec("DELETE FROM developer WHERE account = ?", organization);
+    this.#sql.exec("DELETE FROM partner_request WHERE account = ?", organization);
+  }
+
   insert(s: Submission): void {
     this.#sql.exec(
-      `INSERT INTO submission (id, account, target, publisher, app, version, state, note, files,
+      `INSERT INTO submission (id, account, sender, target, publisher, app, version, state, note, files,
         missing, build, digest, paths, about, decision, error, seal, created, updated)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       s.id,
       s.account,
+      s.sender,
       s.target,
       s.publisher,
       s.app,
@@ -425,7 +490,7 @@ export class DeveloperStore {
   /** Changes some fields of a submission (JSON ones given as values). */
   update(
     id: string,
-    fields: Partial<Omit<Submission, "id" | "account" | "app" | "created" | "target">>,
+    fields: Partial<Omit<Submission, "id" | "account" | "sender" | "app" | "created" | "target">>,
     now: string,
   ): Submission | null {
     const json = new Set(["files", "missing", "paths", "about", "decision", "seal", "sealing"]);
@@ -681,6 +746,20 @@ export class DeveloperStore {
       account,
       note,
       now,
+    );
+  }
+
+  /** A Partner no longer is one. Whether it was. */
+  endPartner(account: string, reason: string, by: string, now: string): boolean {
+    return (
+      this.#sql.exec(
+        `UPDATE partner_request SET state = 'declined', reason = ?, decided = ?, decided_by = ?
+         WHERE account = ? AND state = 'partner'`,
+        reason,
+        now,
+        by,
+        account,
+      ).rowsWritten > 0
     );
   }
 

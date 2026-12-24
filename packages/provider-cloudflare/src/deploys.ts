@@ -70,6 +70,8 @@ export type DeployOrgHost = Remote<
     | "deploys"
     | "developerMode"
     | "setDeveloperMode"
+    | "isolation"
+    | "setIsolation"
   >
 >;
 

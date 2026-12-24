@@ -25,6 +25,8 @@ export interface Attestation {
   account: string;
   handle: string;
   since: string;
+  /** They also publish in its name, once it is in the Developer Program. */
+  publishes: boolean;
 }
 
 /** An Organization and the account that owns it now. */
@@ -42,6 +44,21 @@ export class Attestations {
     sql.exec(SCHEMA);
     sql.exec(`CREATE UNIQUE INDEX IF NOT EXISTS countersign_active
       ON countersign (organization, owner, account) WHERE ended IS NULL`);
+    const columns = sql.exec("PRAGMA table_info(countersign)").toArray();
+    if (!columns.some((c) => c.name === "publishes"))
+      sql.exec("ALTER TABLE countersign ADD COLUMN publishes INTEGER NOT NULL DEFAULT 0");
+  }
+
+  /** The Organizations that let `account` publish in their name, and who said so. */
+  publishesFor(account: string): Owned[] {
+    return this.sql
+      .exec(
+        `SELECT organization, owner FROM countersign
+         WHERE account = ? AND publishes = 1 AND ended IS NULL ORDER BY organization`,
+        account,
+      )
+      .toArray()
+      .map((r) => ({ handle: String(r.organization), owner: String(r.owner) }));
   }
 
   /** The id of the Countersign `owner` gave `account` for `organization`, while it lasts. */
@@ -62,7 +79,7 @@ export class Attestations {
   list({ handle, owner }: Owned): Attestation[] {
     return this.sql
       .exec(
-        `SELECT id, account, handle, issued FROM countersign
+        `SELECT id, account, handle, issued, publishes FROM countersign
          WHERE organization = ? AND owner = ? AND account <> owner AND ended IS NULL ORDER BY handle`,
         handle,
         owner,
@@ -73,6 +90,7 @@ export class Attestations {
         account: String(r.account),
         handle: String(r.handle),
         since: String(r.issued),
+        publishes: Number(r.publishes) === 1,
       }));
   }
 
@@ -86,6 +104,8 @@ export class Attestations {
     /** The owner's signed call, kept so that it can be checked again. */
     proof: unknown;
     at: string;
+    /** Whether they also publish in its name (`submit`). */
+    publishes: boolean;
     issuer: CertificateIssuer;
   }): Promise<string> {
     const { organization, member, issuer } = input;
@@ -96,7 +116,7 @@ export class Attestations {
       id: input.id,
       organization: organization.handle,
       member,
-      scopes: ["seal-for-organization", "deploy"],
+      scopes: ["seal-for-organization", "deploy", ...(input.publishes ? ["submit"] : [])],
       issuedBy: { account: organization.owner, credential: input.credential },
       issuedAt: input.at,
     });
@@ -109,8 +129,8 @@ export class Attestations {
       signatures: [{ keyid: issuer.id, sig: toBase64(sig) }],
     };
     this.sql.exec(
-      `INSERT OR IGNORE INTO countersign (id, organization, owner, account, handle, envelope, proof, issued)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO countersign (id, organization, owner, account, handle, envelope, proof, issued, publishes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       input.id,
       organization.handle,
       organization.owner,
@@ -119,6 +139,7 @@ export class Attestations {
       JSON.stringify(envelope),
       input.proof === null ? null : JSON.stringify(input.proof),
       input.at,
+      input.publishes ? 1 : 0,
     );
     return this.find(organization, member.account) ?? input.id;
   }
