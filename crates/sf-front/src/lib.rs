@@ -24,7 +24,7 @@ use std::time::Instant;
 
 use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::{HeaderName, HeaderValue, Response, StatusCode, header};
+use axum::http::{HeaderName, HeaderValue, Method, Response, StatusCode, header};
 use axum::response::IntoResponse;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
@@ -130,6 +130,33 @@ pub fn cookie(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
         .filter_map(|pair| pair.trim().split_once('='))
         .find(|(n, _)| *n == name)
         .map(|(_, v)| v.to_owned())
+}
+
+/// Whether a request that changes something was made by a page of the very address it came to.
+///
+/// Browsers say where a request comes from (`Sec-Fetch-Site`; the older ones and plain HTTP,
+/// `Origin`) and no page can forge either; a client that is no browser sends neither.
+#[must_use]
+pub fn from_own_pages(request: &Request) -> bool {
+    if matches!(*request.method(), Method::GET | Method::HEAD) {
+        return true;
+    }
+    let headers = request.headers();
+    if let Some(site) = headers.get("sec-fetch-site") {
+        return site == "same-origin" || site == "none";
+    }
+    !headers.contains_key(header::ORIGIN) || same_origin(headers)
+}
+
+/// Whether `Origin` names the address of `Host`.
+fn same_origin(headers: &axum::http::HeaderMap) -> bool {
+    let text = |name| headers.get(name).and_then(|v| v.to_str().ok());
+    match (text(header::ORIGIN), text(header::HOST)) {
+        (Some(origin), Some(host)) => origin
+            .split_once("://")
+            .is_some_and(|(_, rest)| rest.eq_ignore_ascii_case(host)),
+        _ => false,
+    }
 }
 
 /// Removes the cookies the front keeps for itself (`__Host-sf_*`): the app never sees them.
@@ -262,8 +289,15 @@ async fn handle(State(front): State<Arc<Front>>, request: Request) -> Response<B
         });
         return response;
     }
+    // Without a gate, every request acts for the developer, with or without a cookie.
+    let acts = front.gate.is_none() || cookie(request.headers(), SESSION_COOKIE).is_some();
     let admission = if path.starts_with(CALLBACK_PREFIX) {
         None
+    } else if acts && !from_own_pages(&request) {
+        Some(Admission::Answer(status_page(
+            StatusCode::FORBIDDEN,
+            "Send this from the app's own pages.",
+        )))
     } else {
         Some(match &front.gate {
             Some(gate) => gate.admit(&request),
@@ -334,21 +368,7 @@ async fn open_realtime(
     };
     let (mut parts, _body) = request.into_parts();
     // Another site's page never opens a socket in a person's name.
-    let host = parts
-        .headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok());
-    let origin = parts
-        .headers
-        .get(header::ORIGIN)
-        .and_then(|v| v.to_str().ok());
-    let same = match (origin, host) {
-        (Some(origin), Some(host)) => origin
-            .split_once("://")
-            .is_some_and(|(_, rest)| rest.eq_ignore_ascii_case(host)),
-        _ => false,
-    };
-    if !same {
+    if !same_origin(&parts.headers) {
         return status_page(
             StatusCode::FORBIDDEN,
             "Open the socket from the app's own pages.",
@@ -637,6 +657,61 @@ mod tests {
         strip_own_cookies(&mut headers);
         let left: Vec<_> = headers.get_all(header::COOKIE).iter().collect();
         assert_eq!(left, vec![HeaderValue::from_static("a=1; b=2")]);
+    }
+
+    #[tokio::test]
+    async fn a_write_comes_from_the_apps_own_pages() {
+        /// Lets everyone in, as a member whose session is good.
+        struct Open;
+        impl Gate for Open {
+            fn admit(&self, _request: &Request) -> Admission {
+                Admission::Answer(StatusCode::NO_CONTENT.into_response())
+            }
+        }
+        let mut gated = Arc::into_inner(front()).unwrap();
+        gated.gate = Some(Arc::new(Open));
+        let gated = Arc::new(gated);
+        let session = ("cookie", "__Host-sf_session=t0k");
+        let ask = async |front: &Arc<Front>, method: &str, headers: &[(&str, &str)]| {
+            let mut request = Request::builder()
+                .method(method)
+                .uri("/api/notes.add")
+                .header("host", "notes.acme.test:8443");
+            for (name, value) in headers {
+                request = request.header(*name, *value);
+            }
+            handle(
+                State(Arc::clone(front)),
+                request.body(Body::empty()).unwrap(),
+            )
+            .await
+            .status()
+            .as_u16()
+        };
+        let other = ("origin", "https://tasks.acme.test:8443");
+        let own = ("origin", "https://notes.acme.test:8443");
+        for foreign in [
+            &[session, ("sec-fetch-site", "same-site"), other][..],
+            &[session, ("sec-fetch-site", "cross-site")],
+            &[session, other],
+            &[session, ("origin", "null")],
+        ] {
+            assert_eq!(ask(&gated, "POST", foreign).await, 403, "{foreign:?}");
+            assert_eq!(ask(&gated, "PUT", foreign).await, 403, "{foreign:?}");
+            assert_eq!(ask(&gated, "GET", foreign).await, 204, "{foreign:?}");
+            // On a developer's machine every request acts for them, with no cookie to show.
+            assert_eq!(ask(&front(), "POST", &foreign[1..]).await, 403);
+        }
+        for good in [
+            &[session, ("sec-fetch-site", "same-origin"), own][..],
+            &[session, ("sec-fetch-site", "none")],
+            &[session, own],
+            &[session],
+            // Without a session, the gate says what it thinks of it.
+            &[other],
+        ] {
+            assert_eq!(ask(&gated, "POST", good).await, 204, "{good:?}");
+        }
     }
 
     #[test]
