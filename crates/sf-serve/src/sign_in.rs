@@ -197,6 +197,14 @@ impl Org {
         Ok(())
     }
 
+    /// The app of an address was removed: it leaves the launcher.
+    pub(crate) fn forget_app(&self, name: &str) {
+        self.apps
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(name);
+    }
+
     /// The server's Vault.
     ///
     /// # Errors

@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { create } from "../test/authenticator.ts";
 import { deployCloud, notesBundle } from "../test/deploy.ts";
 import type { Workerd } from "./testing.ts";
+import { readZip } from "./zip.ts";
 
 let worker: Workerd;
 
@@ -120,14 +121,15 @@ async function developer(handle: string) {
       },
       ...(method === "GET" ? {} : { body: raw }),
     });
-    const text = await reply.text();
+    const bytes = new Uint8Array(await reply.arrayBuffer());
+    const text = new TextDecoder().decode(bytes);
     let parsed: unknown = text;
     try {
       parsed = JSON.parse(text);
     } catch {
       // NDJSON stays text.
     }
-    return { status: reply.status, body: parsed as Record<string, unknown> & unknown[] };
+    return { status: reply.status, body: parsed as Record<string, unknown> & unknown[], bytes };
   };
   return { call, device, signBytes };
 }
@@ -288,6 +290,27 @@ describe("stackforge deploy against Forgeron Cloud", () => {
       kept: [{ version: "1.0.0" }],
       waiting: null,
     });
+
+    // A version it keeps, as the .sfb it installed, both seals in it: what `verify` reads.
+    const path = "/v1/orgs/moreau/apps/lea.notes/versions";
+    const kept = await lea.call("GET", `${path}/1.0.0/bundle`);
+    expect(kept.status).toBe(200);
+    const unzipped = await readZip(kept.bytes);
+    if (!unzipped.ok) throw new Error(JSON.stringify(unzipped));
+    const envelope = JSON.parse(new TextDecoder().decode(unzipped.files.get("signature.json"))) as {
+      signatures: { role: string }[];
+    };
+    expect(envelope.signatures.map((s) => s.role)).toEqual(["publisher", "build"]);
+    expect(await lea.call("GET", `${path}/0.9.0/bundle`)).toMatchObject({
+      status: 404,
+      body: { error: { code: "SF7001" } },
+    });
+    const eve = await developer("mallory");
+    expect((await eve.call("GET", `${path}/1.0.0/bundle`)).status).toBe(403);
+    // What the seals are checked against is public.
+    const root = await at(`${ACCOUNT}/v1/trust-root`);
+    expect(root.status).toBe(200);
+    expect(await root.json()).toMatchObject({ format: "stackforge.trust-root/1" });
 
     // Back to 1.0.0: no migration in between, so no data to restore.
     const back = await lea.call("POST", "/v1/orgs/moreau/apps/lea.notes/rollbacks", {

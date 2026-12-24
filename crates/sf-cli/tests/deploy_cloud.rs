@@ -1,10 +1,14 @@
 //! `stackforge deploy`, `status` and `rollback` against Forgeron Cloud running on this computer
 //! (workerd, `packages/provider-cloudflare/test/deploy-cloud.ts`): the real binary logs in by the
-//! device flow, creates an Organization, deploys an app (Forgeron Cloud builds and seals it, the
-//! CLI seals it in turn), deploys a second version sending only what changed, says what is live,
-//! and goes back to the version before.
+//! device flow, creates an Organization, makes an app with `create`, deploys it (Forgeron Cloud
+//! builds and seals it, the CLI seals it in turn), deploys a second version sending only what
+//! changed, says what is live, and goes back to the version before.
 //!
-//! It needs Bun and the workspace's packages (workerd among them), as the CI has: it never skips.
+//! The builds are real: the server of the builder's container, in an empty folder, installs the
+//! app's dependencies from its lockfile and builds it. Only the container itself is missing.
+//!
+//! It needs Bun, the workspace's packages (workerd among them) and the npm registry, as the CI
+//! has: it never skips.
 
 #![cfg(test)]
 
@@ -37,6 +41,7 @@ impl Cloud {
             .arg("packages/provider-cloudflare/test/deploy-cloud.ts")
             .args(["lea", "moreau"])
             .current_dir(repo())
+            .env("STACKFORGE_BIN", BIN)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -138,25 +143,16 @@ fn login(cloud: &mut Cloud, home: &Path) {
     assert!(child.wait().unwrap().success(), "login succeeds");
 }
 
-/// The project of the app `lea.notes` at `version`.
-fn project(cloud: &mut Cloud, dir: &Path, version: &str) {
-    std::fs::write(
-        dir.join("app.ts"),
-        format!("export default app({{ id: \"lea.notes\", version: \"{version}\" }});\n"),
-    )
-    .unwrap();
-    std::fs::write(
-        dir.join("package.json"),
-        format!("{{\"name\":\"notes\",\"version\":\"{version}\"}}\n"),
-    )
-    .unwrap();
-    std::fs::write(dir.join("bun.lock"), "{}\n").unwrap();
-    std::fs::write(dir.join(".env"), "SECRET=never-sent\n").unwrap();
-    let bundle = dir.join("bundle.sfb");
-    assert_eq!(
-        cloud.ask(&format!("bundle {version} {}", bundle.display()))["written"],
-        bundle.display().to_string()
+/// Sets the version in the project's package.json.
+fn set_version(dir: &Path, from: &str, to: &str) {
+    let path = dir.join("package.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let (old, new) = (
+        format!("\"version\": \"{from}\""),
+        format!("\"version\": \"{to}\""),
     );
+    assert!(text.contains(&old), "{text}");
+    std::fs::write(&path, text.replace(&old, &new)).unwrap();
 }
 
 fn phases(events: &[Value]) -> Vec<String> {
@@ -173,7 +169,7 @@ fn phases(events: &[Value]) -> Vec<String> {
         .collect()
 }
 
-/// `org backup` with 1.0.0 live, a change (1.1.0 again), then `org restore`.
+/// `org backup` with 0.1.0 live, a change (0.2.0 again), then `org restore`.
 fn restores_a_backup(cloud: &Cloud, home: &Path, dir: &Path) {
     let live = || {
         let (_, events) = stackforge(cloud, home, dir, &["status"]);
@@ -182,20 +178,20 @@ fn restores_a_backup(cloud: &Cloud, home: &Path, dir: &Path) {
     let (code, events) = stackforge(cloud, home, dir, &["org", "backup", "moreau"]);
     assert_eq!(code, 0);
     let key = end(&events)["backup"].as_str().unwrap().to_owned();
-    let (code, _) = stackforge(cloud, home, dir, &["rollback", "1.1.0"]);
+    let (code, _) = stackforge(cloud, home, dir, &["rollback", "0.2.0"]);
     assert_eq!(code, 0);
-    assert_eq!(live(), "1.1.0");
+    assert_eq!(live(), "0.2.0");
 
     // Without the handle said twice, nothing leaves this computer.
     let (code, events) = stackforge(cloud, home, dir, &["org", "restore", "moreau", &key]);
     assert_eq!(code, 1, "{events:?}");
-    assert_eq!(live(), "1.1.0");
+    assert_eq!(live(), "0.2.0");
 
     let restore = ["org", "restore", "moreau", &key, "--confirm", "moreau"];
     let (code, events) = stackforge(cloud, home, dir, &restore);
     assert_eq!(code, 0);
     assert_eq!(end(&events)["apps"], 1);
-    assert_eq!(live(), "1.0.0");
+    assert_eq!(live(), "0.1.0");
     let before = end(&events)["before"].clone();
     let (_, events) = stackforge(cloud, home, dir, &["org", "backups", "moreau"]);
     let backups = &end(&events)["backups"];
@@ -226,8 +222,29 @@ fn deploys_an_app_then_rolls_it_back() {
     let mut cloud = Cloud::start();
     let home = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();
-    let dir = work.path();
+
+    // Made before signing in: the app has no real owner yet.
+    let (code, events) = stackforge(
+        &cloud,
+        home.path(),
+        work.path(),
+        &["create", "greeter", "--owner", "me"],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(end(&events)["app"], "local.greeter");
+    let dir = &work.path().join("greeter");
+    std::fs::write(dir.join(".env"), "SECRET=never-sent\n").unwrap();
+
     login(&mut cloud, home.path());
+    // Once signed in, `me` is the person.
+    let (code, events) = stackforge(
+        &cloud,
+        home.path(),
+        work.path(),
+        &["create", "other", "--owner", "me", "--no-install"],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(end(&events)["app"], "lea.other");
 
     let (code, events) = stackforge(
         &cloud,
@@ -246,12 +263,17 @@ fn deploys_an_app_then_rolls_it_back() {
     assert_eq!(code, 0);
     assert_eq!(end(&events)["status"], "ok");
 
-    let app = "https://notes-moreau.forgeron.test/";
+    let app = "https://greeter-moreau.forgeron.test/";
     assert_eq!(cloud.ask(&format!("get {app}"))["status"], 404);
 
-    project(&mut cloud, dir, "1.0.0");
     let (code, events) = stackforge(&cloud, home.path(), dir, &["deploy", "-m", "first"]);
     assert_eq!(code, 0);
+    // The app took its owner's handle, in its source too.
+    let owner = events.iter().find(|e| e["event"] == "owner").unwrap();
+    assert_eq!(owner["from"], "local.greeter");
+    assert_eq!(owner["app"], "lea.greeter");
+    let source = std::fs::read_to_string(dir.join("app.ts")).unwrap();
+    assert!(source.contains("id: \"lea.greeter\""), "{source}");
     assert_eq!(
         phases(&events),
         [
@@ -268,48 +290,51 @@ fn deploys_an_app_then_rolls_it_back() {
     let done = end(&events);
     assert_eq!(done["address"], app);
     assert_eq!(done["deploy"]["state"], "live");
-    assert_eq!(done["deploy"]["version"], "1.0.0");
-    let upload = events.iter().find(|e| e["name"] == "upload").unwrap();
-    assert!(
-        upload["detail"].as_str().unwrap().starts_with("4 files"),
-        ".env is never sent: {upload}"
-    );
+    assert_eq!(done["deploy"]["version"], "0.1.0");
+    let sent = |events: &[Value]| {
+        let upload = events.iter().find(|e| e["name"] == "upload").unwrap();
+        upload["detail"].as_str().unwrap().to_owned()
+    };
+    let first = sent(&events);
     // The app answers at its address: it sends a person to sign in.
     let answered = cloud.ask(&format!("get {app}"));
     assert_eq!(answered["status"], 302, "{answered}");
 
     reads_the_log(&cloud, home.path(), dir);
 
-    // A second version: only app.ts, package.json and the bundle go up.
-    project(&mut cloud, dir, "1.1.0");
+    // A second version: only package.json goes up. The app keeps its id.
+    set_version(dir, "0.1.0", "0.2.0");
     let (code, events) = stackforge(&cloud, home.path(), dir, &["deploy"]);
     assert_eq!(code, 0);
-    assert_eq!(end(&events)["deploy"]["version"], "1.1.0");
-    let upload = events.iter().find(|e| e["name"] == "upload").unwrap();
+    assert!(!events.iter().any(|e| e["event"] == "owner"));
+    assert_eq!(end(&events)["deploy"]["version"], "0.2.0");
+    let size = std::fs::metadata(dir.join("package.json")).unwrap().len();
+    let second = sent(&events);
     assert!(
-        !upload["detail"].as_str().unwrap().contains("(0 B sent)")
-            && upload["detail"].as_str().unwrap().starts_with("4 files"),
-        "{upload}"
+        second.ends_with(&format!("({size} B sent)")),
+        "{first}, then {second}"
     );
 
     let (code, events) = stackforge(&cloud, home.path(), dir, &["status"]);
     assert_eq!(code, 0);
     let status = &end(&events)["status"];
-    assert_eq!(status["live"]["version"], "1.1.0");
-    assert_eq!(status["kept"][0]["version"], "1.0.0");
+    assert_eq!(status["live"]["version"], "0.2.0");
+    assert_eq!(status["kept"][0]["version"], "0.1.0");
 
-    let (code, events) = stackforge(&cloud, home.path(), dir, &["rollback", "1.0.0"]);
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["rollback", "0.1.0"]);
     assert_eq!(code, 0);
     assert_eq!(end(&events)["deploy"]["kind"], "rollback");
     let (_, events) = stackforge(&cloud, home.path(), dir, &["status"]);
-    assert_eq!(end(&events)["status"]["live"]["version"], "1.0.0");
+    assert_eq!(end(&events)["status"]["live"]["version"], "0.1.0");
 
     restores_a_backup(&cloud, home.path(), dir);
 
     // A version the Organization does not keep: refused, with the server's code.
-    let (code, events) = stackforge(&cloud, home.path(), dir, &["rollback", "0.1.0"]);
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["rollback", "0.0.1"]);
     assert_eq!(code, 1);
     assert_eq!(end(&events)["code"], "SF7009");
+
+    verifies(&cloud, home.path(), dir);
 
     // The same app on the profile: refused before joining the Developer Program, then built
     // and sealed by Forgeron Cloud, private on the profile. The Marketplace comes after it is
@@ -333,11 +358,82 @@ fn deploys_an_app_then_rolls_it_back() {
     assert_eq!(code, 0, "{events:?}");
     let published = &end(&events)["submission"];
     assert_eq!(published["state"], "published");
-    assert_eq!(published["version"], "1.1.0");
+    assert_eq!(published["version"], "0.2.0");
     let (code, events) = stackforge(&cloud, home.path(), dir, &["submit"]);
     assert_eq!(code, 1);
     assert_eq!(end(&events)["code"], "SF6027");
     let (code, events) = stackforge(&cloud, home.path(), dir, &["submissions"]);
     assert_eq!(code, 0);
     assert_eq!(end(&events)["submissions"][0]["state"], "published");
+}
+
+/// `stackforge verify`, on the versions deployed by [`deploys_an_app_then_rolls_it_back`].
+fn verifies(cloud: &Cloud, home: &Path, dir: &Path) {
+    let verify = |args: &[&str]| {
+        let args: Vec<&str> = ["verify"].iter().chain(args).copied().collect();
+        let (code, events) = stackforge(cloud, home, dir, &args);
+        (code, end(&events).clone())
+    };
+
+    let (code, seen) = verify(&["lea.greeter@0.2.0"]);
+    assert_eq!(code, 0, "{seen}");
+    assert_eq!(seen["app"], "lea.greeter");
+    assert_eq!(seen["version"], "0.2.0");
+    assert_eq!(seen["distribution"], "internal");
+    assert_eq!(seen["level"], "developer");
+    assert_eq!(seen["publisher"], "lea");
+    assert_eq!(seen["signedFor"], "moreau");
+    assert_eq!(seen["signer"]["via"], "build-worker");
+
+    // Read by a person: the same, in words.
+    let shown = Command::new(BIN)
+        .args(["verify", "lea.greeter@0.2.0"])
+        .current_dir(dir)
+        .env("STACKFORGE_ACCOUNT_URL", &cloud.url)
+        .env("STACKFORGE_HOME", home)
+        .env_remove("STACKFORGE_ORG")
+        .output()
+        .unwrap();
+    let shown = String::from_utf8_lossy(&shown.stdout).into_owned();
+    for said in [
+        "@lea, for moreau",
+        "Forgeron Cloud, from source",
+        "installs only in moreau",
+        "Not checked here",
+    ] {
+        assert!(shown.contains(said), "{shown}");
+    }
+
+    // A version not kept, then what is no version at all.
+    let (code, seen) = verify(&["lea.greeter@0.0.1"]);
+    assert_eq!((code, &seen["code"]), (1, &json!("SF7001")), "{seen}");
+    let (code, seen) = verify(&["greeter"]);
+    assert_eq!((code, &seen["code"]), (2, &json!("SF0002")), "{seen}");
+
+    // A bundle built here has no seal; changed after its build, it is refused before that.
+    let (code, events) = stackforge(cloud, home, dir, &["build", "--out", "built.sfb"]);
+    assert_eq!(code, 0, "{events:?}");
+    let built = dir.join("built.sfb");
+    let (code, seen) = verify(&[built.to_str().unwrap()]);
+    assert_eq!((code, &seen["code"]), (1, &json!("SF6002")), "{seen}");
+
+    let mut files = sf_bundle::read_sfb(&built).unwrap();
+    files
+        .get_mut("manifest.json")
+        .expect("a bundle has a manifest")
+        .push(b' ');
+    let changed = home.join("changed.sfb");
+    sf_bundle::pack(&files, &changed).unwrap();
+    let (code, seen) = verify(&[changed.to_str().unwrap()]);
+    assert_eq!((code, &seen["code"]), (1, &json!("SF2003")), "{seen}");
+
+    // An older trust root than the one known here is never taken.
+    let root = home.join("trust-root.json");
+    let mut known: Value = serde_json::from_slice(&std::fs::read(&root).unwrap()).unwrap();
+    let fresh = known.clone();
+    known["version"] = json!(known["version"].as_i64().unwrap() + 1);
+    std::fs::write(&root, known.to_string()).unwrap();
+    let (code, seen) = verify(&["lea.greeter@0.2.0"]);
+    assert_eq!((code, &seen["code"]), (1, &json!("SF6011")), "{seen}");
+    std::fs::write(&root, fresh.to_string()).unwrap();
 }

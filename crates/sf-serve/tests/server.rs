@@ -200,7 +200,7 @@ fn a_stop_lets_the_request_in_progress_end() {
     handle.shutdown();
     let answer = slow.join().unwrap();
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
-    assert!(answer.ends_with("slow"), "{answer}");
+    assert!(answer.ends_with("\"slow\""), "{answer}");
     assert!(started.elapsed() < Duration::from_secs(8));
     assert!(TcpStream::connect(front).is_err(), "the door is closed");
     let _cleaned = std::fs::remove_dir_all(&root);
@@ -227,6 +227,7 @@ fn a_certificate_from_an_authority_and_a_mail_through_a_provider() {
     let mut config = config(
         &root,
         ServerConfig {
+            instance: None,
             tls: Tls::Acme(AcmeConfig {
                 directory: env("SF_TEST_ACME"),
                 contact: Some("ops@acme.test".into()),

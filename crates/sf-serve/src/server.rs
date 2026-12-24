@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::http::{StatusCode, header};
 use axum::routing::get;
+use serde_json::{Value, json};
 
 use crate::acme::CertEvent;
 use crate::dev::DevEvent;
@@ -19,6 +20,9 @@ use crate::smtp::{MailEvent, MailQueue, SmtpConfig};
 /// The production side of a server.
 #[derive(Debug, Clone, Default)]
 pub struct ServerConfig {
+    /// This server's id (C9, `inst_…`): an Organization may have several. In its tickets, its
+    /// status and its backups.
+    pub instance: Option<String>,
     pub tls: Tls,
     /// The plain HTTP port beside HTTPS: the certificate authority's checks, and the redirect.
     pub plain_listen: Option<SocketAddr>,
@@ -118,6 +122,7 @@ impl Traffic {
 
 /// Everything the operator may look at, read when asked.
 pub(crate) struct Gauges {
+    pub instance: Option<String>,
     pub started: i64,
     pub apps: Box<dyn Fn() -> Vec<AppMetrics> + Send + Sync>,
     pub traffic: Arc<Traffic>,
@@ -180,6 +185,42 @@ impl Gauges {
             );
         }
         out
+    }
+
+    /// The same for `stackforge host status`.
+    pub(crate) fn report(&self) -> Value {
+        let apps: Vec<Value> = (self.apps)()
+            .into_iter()
+            .map(|a| {
+                json!({
+                    "app": a.app,
+                    "running": a.slot.running,
+                    "starts": a.slot.starts,
+                    "start_failures": a.slot.start_failures,
+                    "watchdog_kills": a.slot.watchdog_kills,
+                    "exits": a.slot.exits,
+                })
+            })
+            .collect();
+        let mail = self
+            .mail
+            .as_ref()
+            .and_then(|m| m.stats().ok().map(|s| (m, s)))
+            .map(|(m, s)| {
+                json!({
+                    "from": m.from(), "waiting": s.waiting, "sent": s.sent, "failed": s.failed,
+                    "last_error": s.last_error,
+                })
+            });
+        json!({
+            "instance": self.instance,
+            "version": env!("CARGO_PKG_VERSION"),
+            "started": self.started,
+            "integrity": self.integrity.current().as_str(),
+            "apps": apps,
+            "mail": mail,
+            "certificates": self.certs.as_ref().map(|c| c.expiries()),
+        })
     }
 }
 

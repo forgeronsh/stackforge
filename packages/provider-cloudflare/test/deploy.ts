@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { root } from "./bundle.ts";
 import { trustRoot } from "./sealed.ts";
-import { writeZip, type ZipEntry } from "./zip.ts";
+import { writeZip, type ZipEntry } from "../src/zip.ts";
 import { startWorkerd, type Workerd } from "../src/testing.ts";
 
 const sha256 = (bytes: Uint8Array) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -78,6 +78,8 @@ export const BUILD_KEY = Buffer.from([
 export async function deployCloud(
   org: string,
   more: Record<string, string> = {},
+  /** The address of a real builder (`builder.ts`); the stand-in of app-worker.ts without one. */
+  builder?: string,
 ): Promise<Workerd> {
   const ca = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, [
     "sign",
@@ -112,5 +114,6 @@ export async function deployCloud(
     },
     loaders: ["LOADER"],
     entrypoints: { SF_SEAL: "SealService" },
+    ...(builder === undefined ? {} : { servers: { SF_TEST_BUILDER: builder } }),
   });
 }

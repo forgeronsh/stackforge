@@ -13,23 +13,31 @@ path = "src/main.rs"
 
 [dependencies]
 base64.workspace = true
+chrono.workspace = true
 clap.workspace = true
 ctrlc.workspace = true
+ed25519-dalek.workspace = true
+getrandom.workspace = true
 jiff.workspace = true
 notify.workspace = true
 notify-debouncer-full.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sf-analyze.workspace = true
 sf-bundle.workspace = true
+sf-contract.workspace = true
 sf-core.workspace = true
 sf-diagnostics.workspace = true
 sf-host.workspace = true
 sf-identity.workspace = true
+sf-install.workspace = true
 sf-sandbox.workspace = true
 sf-serve.workspace = true
+sf-supervisor.workspace = true
 sf-term.workspace = true
 sf-worker.workspace = true
 sha2.workspace = true
+toml.workspace = true
 
 [dev-dependencies]
 jsonschema.workspace = true

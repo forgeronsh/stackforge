@@ -242,6 +242,9 @@ export async function accountService(
   // The CLI's calls: JSON in, JSON out, no cookie.
   if (path.startsWith("/v1/")) {
     const control = door.control?.();
+    // What every server of Forgeron Cloud trusts: public keys, for `stackforge verify`.
+    if (path === "/v1/trust-root" && request.method === "GET" && control !== undefined)
+      return Response.json(await control.trustRoot(), { headers: NO_STORE });
     const bearer = request.headers.get("authorization") ?? "";
     if (bearer.startsWith("Bearer sfk_") && control !== undefined) {
       // A CI job's service key: it uploads a bundle and has it counter-signed, nothing else.
