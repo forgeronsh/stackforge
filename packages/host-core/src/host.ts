@@ -28,6 +28,7 @@ import { checkFile, fileOp } from "./file-ops.ts";
 import { stateFiles, type FileLimits, type FileStore } from "./files.ts";
 import { outgoingHeaders, refusedAddress, type Outside } from "./http.ts";
 import type { HostState } from "./state.ts";
+import type { Telemetry } from "./telemetry.ts";
 import { Uploads, type NewUpload, type UploadState } from "./uploads.ts";
 
 export type Resource = RecordingHeader["resources"][number];
@@ -70,6 +71,16 @@ export interface OutgoingMail {
   tag: string | null;
   request_id: string | null;
   actor: Actor;
+}
+
+/** A notification of the app for a person of the Organization (`notification.send`). */
+export interface OutgoingNotification {
+  person: string;
+  title: string;
+  body: string | null;
+  /** A path of the app. */
+  link: string | null;
+  tag: string | null;
 }
 
 /** What the installation says of the app: fixed for the life of a host. */
@@ -116,7 +127,7 @@ export interface AuditLog {
 /** A database resource: the in-memory host runs it here, a cloud host in its own object. */
 export interface DatabaseAccess {
   query(name: string, args: unknown): unknown;
-  batch(name: string, statements: unknown[]): unknown;
+  batch(name: string, args: unknown): unknown;
 }
 
 /** What an address from `blob.url` lets its holder do, for the host to sign. */
@@ -137,6 +148,8 @@ export interface FileUrlGrant {
 
 export interface HostDeps {
   state: HostState;
+  /** Where the runs, their logs and the counters are kept. */
+  telemetry: Telemetry;
   /**
    * Signs an address for a file (`blob.url`): the platform that serves it checks the signature,
    * the expiry and the app's declared limits. Absent, the host hands out no address.
@@ -169,6 +182,11 @@ export interface HostDeps {
   /** Takes a mail the host accepted; throws a `Failure` to refuse it (`rate_limited`). */
   mail(message: OutgoingMail): void;
   /**
+   * Leaves a notification in a person's inbox, for an active person of the directory; returns
+   * its id. Absent: the host has no Organization, and keeps nothing.
+   */
+  notify?(notification: OutgoingNotification): string | Promise<string>;
+  /**
    * The server side of the Administration ops (`admin.*`, P2-14), as the person `by`: it checks
    * that person's own rights and acts. Throws a `Failure` to refuse. Absent: unavailable.
    */
@@ -187,8 +205,8 @@ export interface HostDeps {
   realtime?(channel: string, key: string | undefined, event: string, data: Json): number;
   /** Makes an app's call outside (`http.fetch`), once checked. Absent: nothing is reachable. */
   outside?: Outside;
-  /** The platform's own domain, which no app reaches through `http.fetch`. */
-  ownDomain?: string;
+  /** The platform's own domains, which no app reaches through `http.fetch`. */
+  ownDomains?: readonly string[];
 }
 
 /** A database executor on one database of this host, sync on SQLite in memory. */
@@ -200,7 +218,7 @@ export function localDatabases(databases: Map<string, AppDatabase>): DatabaseAcc
   };
   return {
     query: (name, args) => get(name).query(args as never),
-    batch: (name, statements) => get(name).batch(statements as never),
+    batch: (name, args) => get(name).batch(args as never),
   };
 }
 
@@ -214,6 +232,25 @@ function readOp(input: unknown): OpName | null {
   if (typeof input !== "object" || input === null || !("op" in input)) return null;
   const op = input.op;
   return typeof op === "string" && op in operations ? (op as OpName) : null;
+}
+
+/** What a trace shows of a call: what it is about, never the values it carries. */
+function seenOf(op: OpName, resource: unknown, input: unknown) {
+  const args = (typeof input === "object" && input !== null ? input : {}) as Record<
+    string,
+    unknown
+  >;
+  const url = typeof args.url === "string" && URL.canParse(args.url) ? new URL(args.url) : null;
+  const target =
+    op === "http.fetch"
+      ? (url?.hostname ?? null)
+      : typeof resource === "string"
+        ? resource.slice(0, 128)
+        : null;
+  const statements = Array.isArray(args.statements) ? args.statements : [];
+  const sql = op === "database.batch" ? (statements[0] as { sql?: unknown })?.sql : args.sql;
+  const more = statements.length > 1 ? `(${statements.length} statements) ` : "";
+  return { target, detail: typeof sql === "string" ? `${more}${sql}` : null };
 }
 
 const writes = new Set([
@@ -251,6 +288,29 @@ export class Host {
   /** Answers one call. Never throws for a refusal: every failure is a HostReply. */
   async call(input: unknown): Promise<HostReply> {
     const op = readOp(input);
+    // What the app says of itself, and its first hello, are not work it asks of the host.
+    if (op === null || op === "telemetry.write" || op === "host.hello") return this.#answer(input);
+    const { telemetry } = this.#deps;
+    const at = telemetry.now();
+    let error: string | null = "internal";
+    try {
+      const reply = await this.#answer(input);
+      error = reply.ok ? null : reply.error.kind;
+      return reply;
+    } finally {
+      const { args, resource, ctx } = input as Partial<Call>;
+      telemetry.call(typeof ctx?.request_id === "string" ? ctx.request_id : undefined, {
+        op,
+        ...seenOf(op, resource, args),
+        at,
+        ms: telemetry.now() - at,
+        error,
+      });
+    }
+  }
+
+  async #answer(input: unknown): Promise<HostReply> {
+    const op = readOp(input);
     if (op === null) return fail("unknown_op", "The op is not part of host-api/1.");
     const parsed = HostCall.safeParse(input);
     if (!parsed.success) {
@@ -274,6 +334,12 @@ export class Host {
         );
       return reply;
     };
+
+    // Sent when the run is over: its ticket may have ended with it, and nothing here needs one.
+    if (call.op === "telemetry.write") {
+      const batch = operations["telemetry.write"].args.parse(call.args);
+      return ok({ dropped: this.#deps.telemetry.write(call.ctx?.request_id, batch) });
+    }
 
     let actor: Actor = { kind: "none", id: null };
     if (call.ctx?.ticket !== undefined) {
@@ -317,7 +383,7 @@ export class Host {
       }
       if (this.#setup.integrity === "modified") {
         const what =
-          call.op === "email.send"
+          call.op === "email.send" || call.op === "notification.send"
             ? "sending"
             : call.op === "http.fetch"
               ? "calling outside"
@@ -334,6 +400,7 @@ export class Host {
       if (call.op === "people.get") return this.#guard(() => this.#get(call.args, withTeams));
       if (call.op === "people.search") return this.#guard(() => this.#search(call.args, withTeams));
       if (call.op === "teams.list") return this.#guard(() => this.#teams());
+      if (call.op === "notification.send") return this.#guard(() => this.#notification(call.args));
       return this.#guard(() =>
         this.#email(call, actor, operations["email.send"].args.parse(call.args)),
       );
@@ -437,6 +504,7 @@ export class Host {
         ),
       );
     }
+    this.#deps.telemetry.hide(value);
     return { value };
   }
 
@@ -653,10 +721,10 @@ export class Host {
     const args = operations["http.fetch"].args.parse(call.args);
     const url = new URL(args.url);
     const audited: Call = { ...call, resource: url.hostname };
-    const { outside, ownDomain } = this.#deps;
+    const { outside, ownDomains } = this.#deps;
     const refused = refusedAddress(url, this.#setup.network ?? [], {
       development: this.#setup.integrity === "development",
-      ...(ownDomain === undefined ? {} : { ownDomain }),
+      ...(ownDomains === undefined ? {} : { ownDomains }),
     });
     if (refused !== null) {
       this.#record(audited, "deny", "permission_denied", actor, undefined, permission);
@@ -712,7 +780,7 @@ export class Host {
       case "database.query":
         return databases.query(name, a);
       case "database.batch":
-        return databases.batch(name, a.statements as unknown[]);
+        return databases.batch(name, a);
       case "kv.get":
       case "kv.put":
       case "kv.delete":
@@ -857,6 +925,20 @@ export class Host {
     }
     state.setPreferences(person, text);
     return {};
+  }
+
+  async #notification(input: unknown) {
+    const a = operations["notification.send"].args.parse(input);
+    if (this.#active(a.person) === null) {
+      throw new Failure(
+        hostError("precondition_failed", `No person \`${a.person}\` in this organization.`),
+      );
+    }
+    const { body = null, link = null, tag = null } = a;
+    const id = await this.#deps.notify?.({ person: a.person, title: a.title, body, link, tag });
+    return id === undefined
+      ? { id: this.#deps.nextId("ntf"), status: "captured" }
+      : { id, status: "delivered" };
   }
 
   #email(call: Call, actor: Actor, a: z.output<(typeof operations)["email.send"]["args"]>) {

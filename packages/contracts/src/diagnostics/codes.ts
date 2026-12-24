@@ -77,6 +77,11 @@ export const CODES = {
   SF0017: { title: "This system cannot confine the build", severity: "error", fixes: [] },
   SF0018: { title: "The project has no lockfile to deploy", severity: "error", fixes: [] },
   SF0019: { title: "No Organization to deploy to", severity: "error", fixes: [] },
+  SF0020: {
+    title: "The running `stackforge dev` cannot be asked, or refused",
+    severity: "error",
+    fixes: [],
+  },
   SF1001: {
     title: "An action that writes has no test",
     severity: "error",
@@ -414,11 +419,55 @@ export const CODES = {
     severity: "error",
     fixes: [],
   },
+  SF6025: {
+    title: "This version is already in the Marketplace",
+    severity: "error",
+    fixes: [],
+  },
+  SF6026: { title: "This app is not on your profile", severity: "error", fixes: [] },
+  SF6027: {
+    title: "Make the app public before you ask for the Marketplace",
+    severity: "error",
+    fixes: [],
+  },
+  SF6028: { title: "The Marketplace is asked with a submission", severity: "error", fixes: [] },
+  SF6029: { title: "A public app says what it does", severity: "error", fixes: [] },
+  SF6030: { title: "You are a Partner already", severity: "error", fixes: [] },
+  SF6031: { title: "You cannot ask to be a Partner yet", severity: "error", fixes: [] },
+  SF6032: { title: "This permission needs a Clearance", severity: "error", fixes: [] },
+  SF6033: {
+    title: "This organization accepts only apps built by Forgeron Cloud",
+    severity: "error",
+    fixes: ["redeploy"],
+  },
+  SF6034: { title: "Too many service keys are active", severity: "error", fixes: [] },
+  SF6035: {
+    title: "A service key only uploads a bundle and has it sealed",
+    severity: "error",
+    fixes: [],
+  },
+  SF6036: {
+    title: "The developer has not sealed this version",
+    severity: "error",
+    fixes: ["redeploy"],
+  },
+  SF6037: {
+    title: "This version needs a build made by Forgeron Cloud",
+    severity: "error",
+    fixes: ["redeploy"],
+  },
+  SF6038: {
+    title: "This instance is in isolation mode",
+    severity: "error",
+    fixes: ["redeploy"],
+  },
   SF7012: {
     title: "The rebuild from your source is not the bundle you built",
     severity: "error",
     fixes: [],
   },
+  SF7013: { title: "The bundle is not whole", severity: "error", fixes: [] },
+  SF7014: { title: "The analysis of the bundle does not allow it", severity: "error", fixes: [] },
   SF7001: { title: "The deploy request is malformed", severity: "error", fixes: [] },
   SF7002: {
     title: "You cannot deploy this app to this organization",

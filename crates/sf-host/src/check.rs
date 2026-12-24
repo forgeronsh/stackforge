@@ -8,6 +8,8 @@ use serde_json::{Map, Value};
 use sf_contract::host_api_ops as ops;
 use sf_core::host::{self, ErrorKind, HostError, ResourceKind, limits};
 
+use crate::telemetry;
+
 /// A call that passed its form.
 #[derive(Debug, Clone)]
 pub struct Call {
@@ -141,7 +143,11 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             typed::<ops::HostOpsDatabaseBatchArgs>(args)?;
             let statements = args.get("statements").and_then(Value::as_array).ok_or(())?;
             ok((1..=limits::BATCH_STATEMENTS).contains(&statements.len()))?;
-            statements.iter().try_for_each(statement)
+            statements.iter().try_for_each(statement)?;
+            let reads = args.pointer("/reads/queries").and_then(Value::as_array);
+            let reads = reads.map(Vec::as_slice).unwrap_or_default();
+            ok(reads.len() <= limits::BATCH_READS)?;
+            reads.iter().try_for_each(statement)
         }
         "kv.get" => typed::<ops::HostOpsKvGetArgs>(args),
         "kv.put" => {
@@ -232,6 +238,7 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             ok(len(args, "attachments") <= limits::EMAIL_ATTACHMENTS)?;
             ok(args.get("text").is_some() || args.get("html").is_some())
         }
+        "notification.send" => typed::<ops::HostOpsNotificationSendArgs>(args),
         "http.fetch" => {
             typed::<ops::HostOpsHttpFetchArgs>(args)?;
             let text = |key: &str| args.get(key).and_then(Value::as_str);
@@ -267,6 +274,7 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         "admin.apps.versions" => typed::<ops::HostOpsAdminAppsVersionsArgs>(args),
         "admin.trust.get" => typed::<ops::HostOpsAdminTrustGetArgs>(args),
         "admin.trust.set" => typed::<ops::HostOpsAdminTrustSetArgs>(args),
+        "admin.trust.check" => typed::<ops::HostOpsAdminTrustCheckArgs>(args),
         "admin.apps.approve" => typed::<ops::HostOpsAdminAppsApproveArgs>(args),
         "admin.apps.decline" => typed::<ops::HostOpsAdminAppsDeclineArgs>(args),
         "admin.apps.rollback" => typed::<ops::HostOpsAdminAppsRollbackArgs>(args),
@@ -278,6 +286,23 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         "admin.secrets.set" => typed::<ops::HostOpsAdminSecretsSetArgs>(args),
         "admin.secrets.delete" => typed::<ops::HostOpsAdminSecretsDeleteArgs>(args),
         "admin.audit.search" => typed::<ops::HostOpsAdminAuditSearchArgs>(args),
+        "admin.logs.search" => {
+            typed::<ops::HostOpsAdminLogsSearchArgs>(args)?;
+            ok(within(int(args, "limit"), 1, 200)
+                && within(int(args, "after"), 0, i64::MAX)
+                && within(int(args, "before"), 0, i64::MAX))
+        }
+        "admin.logs.run" => typed::<ops::HostOpsAdminLogsRunArgs>(args),
+        "admin.metrics.get" => typed::<ops::HostOpsAdminMetricsGetArgs>(args),
+        "admin.errors.list" => typed::<ops::HostOpsAdminErrorsListArgs>(args),
+        "telemetry.write" => {
+            typed::<ops::HostOpsTelemetryWriteArgs>(args)?;
+            let spans = args.get("spans").and_then(Value::as_array);
+            let timed = |span: &Value| span.get("ms").and_then(Value::as_f64) >= Some(0.0);
+            ok(len(args, "lines") <= telemetry::BATCH
+                && len(args, "spans") <= telemetry::BATCH
+                && spans.is_none_or(|spans| spans.iter().all(timed)))
+        }
         "person.preferences.get" => typed::<ops::HostOpsPersonPreferencesGetArgs>(args),
         "audit.record" => typed::<ops::HostOpsAuditRecordArgs>(args),
         "person.preferences.put" => {

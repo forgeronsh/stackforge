@@ -1,5 +1,6 @@
-//! `stackforge org`: the developer's Organizations on Forgeron Cloud, created, listed, backed up
-//! and restored through the account service, each call signed by this computer's key (sf-identity).
+//! `stackforge org`: the developer's Organizations on Forgeron Cloud: created, listed, backed up and
+//! restored, the developers they vouch for and their developer mode, each call signed by this
+//! computer's key (sf-identity).
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -9,8 +10,12 @@ use sf_diagnostics::Finding;
 use sf_identity::IdentityError;
 use sf_term::Term;
 
-use crate::cli::{OrgArgs, OrgCreateArgs, OrgRestoreArgs};
+use crate::cli::{
+    OnOff, OrgCreateArgs, OrgDeveloperModeArgs, OrgDevelopersCommand, OrgHandleArgs,
+    OrgIsolationArgs, OrgRestoreArgs,
+};
 use crate::codes;
+use crate::deploy::{Cloud, answer};
 use crate::failure::Failure;
 use crate::identity::{failure, settings};
 
@@ -128,13 +133,149 @@ pub fn list(term: &Term) -> Result<Exit, Failure> {
     Ok(term.end(Exit::Done, json!({ "organizations": organizations })))
 }
 
+/// `stackforge org developers list | add <handle> | remove <handle>`.
+pub fn developers(term: &Term, command: &OrgDevelopersCommand) -> Result<Exit, Failure> {
+    let cloud = Cloud::new()?;
+    match command {
+        OrgDevelopersCommand::List(args) => {
+            let org = cloud.organization(args.org.as_deref())?;
+            let listed = cloud.get(&format!("/v1/orgs/{org}/developers"))?;
+            term.header("org developers", &org, json!({ "organization": org }));
+            let rows = listed
+                .get("developers")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            for row in &rows {
+                let handle = row.get("handle").and_then(Value::as_str);
+                term.line(&format!("  @{}", handle.unwrap_or_default()));
+            }
+            Ok(term.end(
+                Exit::Done,
+                json!({ "organization": org, "developers": rows }),
+            ))
+        }
+        OrgDevelopersCommand::Add(args) => {
+            let org = cloud.organization(args.developer.org.org.as_deref())?;
+            term.header("org developers add", &org, json!({ "organization": org }));
+            let step = term.step("Vouch", &format!("for @{}", bare(&args.developer.handle)));
+            let made = cloud.post_ok(
+                &format!("/v1/orgs/{org}/developers"),
+                &json!({ "handle": bare(&args.developer.handle), "publishes": args.publish }),
+            );
+            let made = match made {
+                Ok(value) => value,
+                Err(error) => {
+                    term.fail(step, "refused");
+                    return Err(error);
+                }
+            };
+            term.ok(
+                step,
+                if args.publish {
+                    "what they seal for the Organization installs in it, and they publish in its name"
+                } else {
+                    "what they seal for the Organization installs in it"
+                },
+            );
+            Ok(term.end(
+                Exit::Done,
+                json!({ "organization": org, "developer": made }),
+            ))
+        }
+        OrgDevelopersCommand::Remove(args) => {
+            let org = cloud.organization(args.org.org.as_deref())?;
+            term.header(
+                "org developers remove",
+                &org,
+                json!({ "organization": org }),
+            );
+            let step = term.step("Remove", &format!("@{}", bare(&args.handle)));
+            let path = format!("/v1/orgs/{org}/developers/{}", bare(&args.handle));
+            let (status, body) = cloud.raw("DELETE", &path, &[], "application/json")?;
+            let gone = match answer(status, &body) {
+                Ok(value) => value,
+                Err(error) => {
+                    term.fail(step, "refused");
+                    return Err(error);
+                }
+            };
+            term.ok(step, "no new version of theirs installs");
+            Ok(term.end(Exit::Done, json!({ "organization": org, "removed": gone })))
+        }
+    }
+}
+
+/// A handle without its `@`.
+fn bare(handle: &str) -> &str {
+    handle.strip_prefix('@').unwrap_or(handle)
+}
+
+/// `stackforge org developer-mode [on|off]`.
+pub fn developer_mode(term: &Term, args: &OrgDeveloperModeArgs) -> Result<Exit, Failure> {
+    let cloud = Cloud::new()?;
+    let org = cloud.organization(args.org.org.as_deref())?;
+    let path = format!("/v1/orgs/{org}/developer-mode");
+    let mode = match args.set {
+        Some(set) => cloud.post_ok(&path, &json!({ "enabled": set == OnOff::On }))?,
+        None => cloud.get(&path)?,
+    };
+    term.header("org developer-mode", &org, json!({ "organization": org }));
+    let on = mode.get("enabled").and_then(Value::as_bool) == Some(true);
+    term.line(if on {
+        "  On: development and unsealed versions install here."
+    } else {
+        "  Off: only versions their developer sealed install here."
+    });
+    Ok(term.end(
+        Exit::Done,
+        json!({ "organization": org, "developerMode": mode }),
+    ))
+}
+
+/// `stackforge org isolation [on|off] [--allow <permission>]...`.
+pub fn isolation(term: &Term, args: &OrgIsolationArgs) -> Result<Exit, Failure> {
+    let cloud = Cloud::new()?;
+    let org = cloud.organization(args.org.org.as_deref())?;
+    let path = format!("/v1/orgs/{org}/isolation");
+    let mode = match args.set {
+        Some(set) => cloud.post_ok(
+            &path,
+            &json!({ "on": set == OnOff::On, "allow": args.allow }),
+        )?,
+        None => cloud.get(&path)?,
+    };
+    term.header("org isolation", &org, json!({ "organization": org }));
+    if mode.get("on").and_then(Value::as_bool) == Some(true) {
+        term.line("  On: only versions Forgeron built install here.");
+        let allow: Vec<&str> = mode
+            .get("allow")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        term.line(&if allow.is_empty() {
+            "  No exceptional permission is open.".to_owned()
+        } else {
+            format!("  Exceptional permissions still open: {}", allow.join(", "))
+        });
+    } else {
+        term.line("  Off.");
+    }
+    Ok(term.end(
+        Exit::Done,
+        json!({ "organization": org, "isolation": mode }),
+    ))
+}
+
 /// A call about one Organization of the account.
 fn call(path: &str, body: &Value) -> Result<Value, Failure> {
     let (settings, client) = settings()?;
     sf_identity::signed_call(&settings, &client, path, body, sf_identity::now()).map_err(refused)
 }
 
-pub fn backups(term: &Term, args: &OrgArgs) -> Result<Exit, Failure> {
+pub fn backups(term: &Term, args: &OrgHandleArgs) -> Result<Exit, Failure> {
     let answer = call(
         "/v1/organizations/backups",
         &json!({ "handle": args.handle }),
@@ -160,7 +301,7 @@ pub fn backups(term: &Term, args: &OrgArgs) -> Result<Exit, Failure> {
     Ok(term.end(Exit::Done, json!({ "backups": backups })))
 }
 
-pub fn backup(term: &Term, args: &OrgArgs) -> Result<Exit, Failure> {
+pub fn backup(term: &Term, args: &OrgHandleArgs) -> Result<Exit, Failure> {
     term.header("org backup", &args.handle, json!({ "handle": args.handle }));
     let step = term.step("Back up", &args.handle);
     match call(

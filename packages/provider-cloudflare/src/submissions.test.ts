@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BundleSchema, bundleDigest } from "@stackforge/contracts/bundle";
 import { readZip } from "./zip.ts";
 import { create } from "../test/authenticator.ts";
-import { deployCloud, notesBundle } from "../test/deploy.ts";
+import { deployCloud, notesBundle, publisherSeal } from "../test/deploy.ts";
 import type { Workerd } from "./testing.ts";
 
 let worker: Workerd;
@@ -33,9 +33,11 @@ const ACCOUNT = "https://console.forgeron.test";
 const OPERATOR = "operator-token-of-the-tests-0123456789abcdef";
 
 /** One of the operator's review calls. */
-const operator = async (path: string, body: unknown) =>
+const operator = (path: string, body: unknown) => operatorCall(`submissions/${path}`, body);
+
+const operatorCall = async (path: string, body: unknown) =>
   (await (
-    await at(`${ACCOUNT}/v1/operator/submissions/${path}`, {
+    await at(`${ACCOUNT}/v1/operator/${path}`, {
       method: "POST",
       headers: { authorization: `Bearer ${OPERATOR}`, "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -101,16 +103,10 @@ async function developer(handle: string) {
     "sign",
     "verify",
   ])) as CryptoKeyPair;
+  const signBytes = async (message: Uint8Array<ArrayBuffer>) =>
+    new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, pair.privateKey, message));
   const sign = async (message: string) =>
-    toBase64Url(
-      new Uint8Array(
-        await crypto.subtle.sign(
-          { name: "Ed25519" },
-          pair.privateKey,
-          new TextEncoder().encode(message),
-        ),
-      ),
-    );
+    toBase64Url(await signBytes(new TextEncoder().encode(message)));
   const publicKey = toBase64Url(
     new Uint8Array((await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer),
   );
@@ -164,17 +160,17 @@ async function developer(handle: string) {
       body: (await reply.json()) as Record<string, unknown> & { error?: { code: string } },
     };
   };
-  return { call, console: console_ };
+  return { call, console: console_, device, signBytes };
 }
 
 type Dev = Awaited<ReturnType<typeof developer>>;
 
 /** The source of the notes app at `version`, as `stackforge submit` lists it. */
-async function source(version: string) {
+async function source(version: string, app?: string, permissions?: Record<string, unknown>) {
   const files = new Map<string, Uint8Array>([
     ["app.ts", new TextEncoder().encode(`export default { version: "${version}" };\n`)],
     ["bun.lock", new TextEncoder().encode("{}\n")],
-    ["bundle.sfb", await notesBundle(version)],
+    ["bundle.sfb", await notesBundle(version, app, permissions)],
     ["package.json", new TextEncoder().encode('{"name":"notes"}\n')],
   ]);
   return {
@@ -187,9 +183,14 @@ async function source(version: string) {
   };
 }
 
-/** `stackforge publish`, as the CLI drives it: open, upload, start, follow to the profile. */
-async function publish(dev: Dev, version: string, app = "lea.notes") {
-  const { files, listed } = await source(version);
+/** `stackforge publish`, as the CLI drives it: open, upload, start, follow, seal what was built. */
+async function publish(
+  dev: Dev,
+  version: string,
+  app = "lea.notes",
+  permissions?: Record<string, unknown>,
+) {
+  const { files, listed } = await source(version, app, permissions);
   const opened = await dev.call("POST", "/v1/submissions", {
     app,
     files: listed,
@@ -208,6 +209,12 @@ async function publish(dev: Dev, version: string, app = "lea.notes") {
   for (let i = 0; i < 100 && state.state === "building"; i++) {
     await new Promise((resolve) => setTimeout(resolve, 100));
     state = (await dev.call("GET", `/v1/submissions/${id}`)).body;
+  }
+  if (state.state === "waiting-seal") {
+    const { seal } = state.needs as { seal: { statement: string } };
+    state = (
+      await dev.call("POST", `/v1/submissions/${id}/seal`, await publisherSeal(dev, seal.statement))
+    ).body;
   }
   return { id, state };
 }
@@ -460,7 +467,10 @@ describe("the Developer Program", () => {
     expect(await control("decidePartner", leaAccount, false, "", "@forgeron")).toMatchObject({
       ok: false,
     });
-    expect(await control("decidePartner", leaAccount, true, "", "@forgeron")).toEqual({ ok: true });
+    expect(await control("decidePartner", leaAccount, true, "", "@forgeron")).toEqual({
+      ok: true,
+      approved: [],
+    });
     expect(await (await at(`${ACCOUNT}/@lea`)).text()).toContain("Partner");
     expect(await (await at(`${ACCOUNT}/m/lea.notes`)).text()).toContain("Partner");
     expect((await lea.call("POST", "/v1/partner", { note: "again" })).body).toMatchObject({
@@ -549,5 +559,228 @@ describe("the Developer Program", () => {
     expect((await lea.call("DELETE", `/v1/service-keys/${ciKey.id}`)).status).toBe(200);
     expect((await bearer("POST", "/v1/countersign", "{}")).status).toBe(401);
     expect((await lea.call("DELETE", `/v1/service-keys/${ciKey.id}`)).status).toBe(404);
+  }, 90_000);
+});
+
+describe("an Organization in the Developer Program", () => {
+  const makeOrganization = async (who: Dev, handle: string) => {
+    const made = await who.call("POST", "/v1/organizations/create", {
+      handle,
+      name: handle,
+      adminEmail: `${handle}@test.test`,
+    });
+    expect(made.status).toBe(200);
+  };
+  const install = (org: string, app: string) => control("installRelease", org, app, "per_admin");
+  const list = async () => {
+    const { payload } = (await control("revocations")) as unknown as { payload: string };
+    return JSON.parse(Buffer.from(payload, "base64").toString()) as { entries: unknown[] };
+  };
+
+  it("publishes in its own name, by its owner and those they let", async () => {
+    const [mia, kim, zed] = [
+      await developer("mia"),
+      await developer("kim"),
+      await developer("zed"),
+    ];
+    await makeOrganization(mia, "forge");
+    await makeOrganization(zed, "elsewhere");
+    // What its owner published under its handle before it joins follows it.
+    await mia.call("POST", "/v1/developer", { name: "Mia" });
+    expect((await publish(mia, "1.0.0", "forge.notes")).state).toMatchObject({
+      state: "published",
+      publisher: "mia",
+    });
+    expect((await mia.call("GET", "/v1/orgs/forge/developer")).body).toMatchObject({
+      joined: false,
+    });
+    expect((await kim.call("POST", "/v1/orgs/forge/developer", { name: "No" })).status).toBe(403);
+    expect((await mia.call("POST", "/v1/orgs/forge/developer", { name: "Forge" })).body).toEqual({
+      joined: true,
+      developer: expect.objectContaining({ handle: "forge", name: "Forge" }),
+      partner: null,
+    });
+    expect(await (await at(`${ACCOUNT}/@forge`)).status).toBe(200);
+    // Nobody else takes its name in the program.
+    expect(await control("joinDeveloperProgram", "acct_other", "forge", "Fake")).toMatchObject({
+      ok: false,
+    });
+
+    // A developer it vouches for deploys to it, and publishes for it only when told so.
+    const add = (publishes: boolean) =>
+      mia.call("POST", "/v1/orgs/forge/developers", { handle: "kim", publishes });
+    expect((await add(false)).status).toBe(201);
+    expect((await kim.call("GET", "/v1/apps/forge.notes")).status).toBe(404);
+    const refused = await kim.call("POST", "/v1/submissions", {
+      app: "forge.notes",
+      files: (await source("1.1.0", "forge.notes")).listed,
+    });
+    expect(refused.body).toMatchObject({ error: { code: "SF6021" } });
+    const before = (await mia.call("GET", "/v1/orgs/forge/developers")).body as unknown as {
+      developers: { countersign: string }[];
+    };
+    expect((await add(true)).body).toMatchObject({ handle: "kim", publishes: true });
+    expect((await list()).entries).toContainEqual(
+      expect.objectContaining({
+        kind: "countersign",
+        subject: before.developers[0]?.countersign,
+        reason: "superseded",
+      }),
+    );
+    const theirs = await publish(kim, "1.1.0", "forge.notes");
+    expect(theirs.state).toMatchObject({ state: "published", publisher: "forge" });
+    expect((await mia.call("GET", "/v1/submissions")).body.submissions).toHaveLength(2);
+    expect((await zed.call("GET", `/v1/submissions/${theirs.id}`)).status).toBe(404);
+
+    // Internal: private to the Organization. Public: to everyone.
+    expect(await install("forge", "forge.notes")).toEqual({ ok: true, version: "1.1.0" });
+    expect(await install("elsewhere", "forge.notes")).toMatchObject({ ok: false });
+    const shown = await kim.call("POST", "/v1/apps/forge.notes/visibility", {
+      visibility: "public",
+    });
+    expect(shown.status).toBe(200);
+    expect(await install("elsewhere", "forge.notes")).toEqual({ ok: true, version: "1.1.0" });
+
+    // It leaves: they publish nothing more in its name.
+    await mia.call("DELETE", "/v1/orgs/forge/developers/kim");
+    expect((await kim.call("GET", "/v1/apps/forge.notes")).status).toBe(404);
+  }, 90_000);
+
+  it("becomes a Partner: Forgeron signs an approval for each of its Marketplace apps", async () => {
+    const pia = await developer("pia");
+    await makeOrganization(pia, "partnerco");
+    await pia.call("POST", "/v1/orgs/partnerco/developer", { name: "Partner Co" });
+    await publish(pia, "1.0.0", "partnerco.notes");
+    await pia.call("POST", "/v1/apps/partnerco.notes/visibility", { visibility: "public" });
+    const asked = await pia.call("POST", "/v1/marketplace", { app: "partnerco.notes", note: "Hi" });
+    expect(asked.status).toBe(201);
+    const { id } = asked.body as unknown as { id: string };
+    expect(await operator("decide", { id, code: "T-200" })).toMatchObject({ ok: true });
+    const place = {
+      app: "partnerco.notes",
+      organization: "partnerco",
+      instance: "inst_01JF0000000000000000000000",
+    };
+    expect(await control("grantsFor", place)).toEqual([]);
+
+    const note = { note: "Ten people, two years of releases." };
+    expect((await pia.call("POST", "/v1/orgs/partnerco/partner", note)).status).toBe(201);
+    const { requests } = (await operatorCall("partners/list", {})) as unknown as {
+      requests: { account: string; state: string }[];
+    };
+    const account = requests.find((r) => r.account.startsWith("org:partnerco:"))?.account;
+    expect(await operatorCall("partners/decide", { account, partner: true })).toEqual({
+      ok: true,
+      approved: ["partnerco.notes"],
+    });
+    const [envelope] = (await control("grantsFor", place)) as unknown as { payload: string }[];
+    const approval = JSON.parse(Buffer.from(envelope?.payload ?? "", "base64").toString());
+    expect(approval).toMatchObject({
+      app: "partnerco.notes",
+      publisher: { handle: "partnerco", account: expect.stringMatching(/^acct_/) },
+      submission: id,
+    });
+    // The server reads it: the version it installs is a Partner's.
+    expect(await install("partnerco", "partnerco.notes")).toMatchObject({ ok: true });
+    const state = await worker.fetch("/__test/org?org=partnerco", {
+      method: "POST",
+      body: JSON.stringify({ method: "installState", args: ["partnerco.notes"] }),
+    });
+    expect(await state.text()).toContain('"trustLevel":"partner"');
+
+    // The badge is taken back: the approval goes on the revocation list.
+    expect(await operatorCall("partners/end", { account, reason: "" })).toMatchObject({
+      ok: false,
+    });
+    expect(await operatorCall("partners/end", { account, reason: "Unmaintained." })).toEqual({
+      ok: true,
+      ended: [approval.id],
+      revoked: true,
+    });
+    expect((await list()).entries).toContainEqual(
+      expect.objectContaining({ kind: "partner-approval", subject: approval.id }),
+    );
+    expect(await control("grantsFor", place)).toEqual([]);
+  }, 90_000);
+
+  it("gets exceptional permissions in advance, for one app, until they are withdrawn", async () => {
+    const vic = await developer("vic");
+    await vic.call("POST", "/v1/developer", { name: "Vic" });
+    await makeOrganization(vic, "clinic");
+    const voice = { "feature.voice": { level: "system", why: "Dictate a note." } };
+    expect((await publish(vic, "1.0.0", "vic.notes", voice)).state).toMatchObject({
+      state: "published",
+    });
+    expect(await install("clinic", "vic.notes")).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("SF6006"),
+    });
+
+    // Forgeron seals a bundle the developer built with it only once it is granted.
+    const archive = await notesBundle("3.0.0", "vic.notes", voice);
+    const read = await readZip(archive as Uint8Array<ArrayBuffer>);
+    if (!read.ok) throw new Error("the fixture does not unzip");
+    const bundle = await bundleDigest(
+      BundleSchema.parse(JSON.parse(new TextDecoder().decode(read.files.get("bundle.json")))),
+    );
+    await vic.call("PUT", `/v1/blobs/${sha256(archive)}`, archive);
+    const seal = () =>
+      vic.call("POST", "/v1/seal", {
+        app: "vic.notes",
+        bundle: sha256(archive),
+        analysis: { analyzer: "0.0.0", errors: 0, warnings: 0, bundle },
+      });
+    expect((await seal()).body).toMatchObject({ error: { code: "SF6032" } });
+
+    const issue = (more: Record<string, unknown>) =>
+      operatorCall("clearances/issue", {
+        permissions: ["feature.voice"],
+        expiresAt: new Date(Date.now() + 90 * 86_400_000).toISOString().replace(/\.\d+Z/, "Z"),
+        note: "Pilot",
+        ...more,
+      });
+    // What a server would refuse is not signed.
+    expect(await issue({})).toEqual({ ok: false, reason: "names_nothing" });
+    expect(await issue({ apps: ["vic.notes"], permissions: ["db.read"] })).toMatchObject({
+      reason: "malformed",
+    });
+    expect(
+      await issue({ places: [{ organization: "clinic" }], permissions: ["system.address"] }),
+    ).toMatchObject({ reason: "names_nothing" });
+    expect(await issue({ apps: ["vic.notes"], expiresAt: "2029-01-01T00:00:00Z" })).toMatchObject({
+      reason: "too_long",
+    });
+    expect(await issue({ publishers: [{ kind: "person", handle: "nobody" }] })).toMatchObject({
+      error: { code: "NOT_FOUND" },
+    });
+
+    const granted = (await issue({
+      publishers: [{ kind: "person", handle: "vic" }],
+      apps: ["vic.notes"],
+      places: [{ organization: "clinic" }],
+    })) as unknown as { ok: boolean; clearance: { id: string } };
+    expect(granted.ok).toBe(true);
+    expect((await vic.call("GET", "/v1/clearances")).body.clearances).toEqual([
+      expect.objectContaining({
+        clearance: expect.objectContaining({ id: granted.clearance.id }),
+        envelope: expect.objectContaining({ signatures: [expect.anything()] }),
+      }),
+    ]);
+    expect(await install("clinic", "vic.notes")).toEqual({ ok: true, version: "1.0.0" });
+
+    expect((await seal()).status).toBe(200);
+
+    // Withdrawn: a new version no longer installs with it.
+    expect(await operatorCall("clearances/withdraw", { id: granted.clearance.id })).toEqual({
+      ok: true,
+      revoked: true,
+    });
+    expect((await vic.call("GET", "/v1/clearances")).body.clearances).toEqual([]);
+    expect((await seal()).body).toMatchObject({ error: { code: "SF6032" } });
+    await publish(vic, "1.1.0", "vic.notes", voice);
+    expect(await install("clinic", "vic.notes")).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("SF6006"),
+    });
   }, 90_000);
 });

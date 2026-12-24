@@ -17,6 +17,7 @@ pub mod integrity;
 mod mail;
 mod people;
 mod store;
+mod telemetry;
 mod tickets;
 mod uploads;
 
@@ -41,6 +42,7 @@ pub use http::{Outside, OutsideReply, OutsideRequest};
 pub use instance::{InstanceKey, KeyError, verify_signature};
 pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
 pub use people::{Directory, DirectoryReader, People, Person, PersonKind};
+pub use telemetry::{AppError, HostCallSeen, RunEnd, RunStart, TELEMETRY_FILE, Telemetry};
 pub use tickets::{
     IssueError, JOB_TICKET_SECONDS, SignedTickets, TicketBook, TicketProblem, USER_TICKET_SECONDS,
 };
@@ -237,6 +239,8 @@ pub enum HostEvent {
     Audit(AuditEvent),
     /// A mail the host kept instead of sending it.
     Mail(Box<CapturedMail>),
+    /// A notification the app sent a person.
+    Notification(Box<Notification>),
     /// The audit log read at start is not a whole chain (SF6014): someone changed the store.
     /// An official or community host then counts as modified; a development host only warns.
     AuditChainBroken { seq: usize },
@@ -261,6 +265,8 @@ pub struct Host {
     jobs: Option<Arc<dyn OpHandler>>,
     databases: BTreeMap<String, Mutex<database::Database>>,
     store: Mutex<store::Store>,
+    /// What it keeps of each run of the app.
+    telemetry: Arc<Telemetry>,
     /// Where kept mails are written as `.eml` files, when the host has a folder.
     mail_dir: Option<PathBuf>,
     /// Who sends the mails; `None`: they are kept, never sent.
@@ -280,6 +286,8 @@ pub struct Host {
     bridges: Option<(BTreeMap<String, Consumed>, Arc<dyn Bridges>)>,
     /// Who hands the app's realtime messages to the pages (M03); `None`: nobody is connected.
     realtime: Option<Arc<dyn Realtime>>,
+    /// The inboxes of the Organization (`notification.send`); `None`: nobody has one here.
+    inbox: Option<Arc<dyn Inbox>>,
     /// Who makes the app's calls outside (`http.fetch`); `None`: nothing is reachable.
     outside: Option<Arc<dyn Outside>>,
 }
@@ -405,6 +413,26 @@ pub trait Realtime: Send + Sync {
     fn publish(&self, channel: &str, key: Option<&str>, event: &str, data: &Value) -> usize;
 }
 
+/// A notification of the app for a person of the Organization (`notification.send`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notification {
+    pub person: String,
+    pub title: String,
+    pub body: Option<String>,
+    /// A path of the app.
+    pub link: Option<String>,
+    pub tag: Option<String>,
+}
+
+/// Where the app's notifications go: the inbox each person has in the Organization.
+pub trait Inbox: Send + Sync {
+    /// Leaves it in the inbox of its person, active in the directory; returns its id.
+    ///
+    /// # Errors
+    /// When the inbox cannot be written.
+    fn deliver(&self, notification: &Notification) -> Result<String, HostError>;
+}
+
 /// The server side of the Administration ops (`admin.*`, P2-14): the host has checked the
 /// app's system permission, the integrity and the person of the ticket, and audited the call;
 /// the server checks that person's own rights and acts.
@@ -431,6 +459,17 @@ impl Host {
         let mail_dir = match storage {
             Storage::Memory => None,
             Storage::Folder(dir) => Some(dir.join("mail")),
+        };
+        let version = setup.app_version.as_str();
+        let telemetry = match storage {
+            Storage::Memory => Telemetry::memory(setup.clock.clone(), version)?,
+            Storage::Folder(dir) => {
+                std::fs::create_dir_all(dir).map_err(|source| OpenError::Folder {
+                    path: dir.clone(),
+                    source,
+                })?;
+                Telemetry::file(&dir.join(TELEMETRY_FILE), setup.clock.clone(), version)?
+            }
         };
         let (store, db_dir) = match storage {
             Storage::Memory => (store::Store::memory()?, None),
@@ -479,6 +518,7 @@ impl Host {
             jobs,
             databases,
             store: Mutex::new(store),
+            telemetry: Arc::new(telemetry),
             mail_dir,
             mailer: None,
             listener: None,
@@ -489,9 +529,16 @@ impl Host {
             admin: None,
             bridges: None,
             realtime: None,
+            inbox: None,
             outside: None,
         };
         Ok((host, events))
+    }
+
+    /// The runs of the app: the runtime opens and closes them, `stackforge logs` reads them.
+    #[must_use]
+    pub fn telemetry(&self) -> &Arc<Telemetry> {
+        &self.telemetry
     }
 
     /// How sure the host is of itself now (the banner of `host.hello`).
@@ -539,6 +586,11 @@ impl Host {
     /// Hands the app's realtime messages to `realtime` (the front's sockets).
     pub fn serve_realtime(&mut self, realtime: Arc<dyn Realtime>) {
         self.realtime = Some(realtime);
+    }
+
+    /// Leaves the app's notifications in `inbox`.
+    pub fn serve_inbox(&mut self, inbox: Arc<dyn Inbox>) {
+        self.inbox = Some(inbox);
     }
 
     /// Lets this app call the hosts its manifest names (`network.fetch`) through `outside`.
@@ -645,7 +697,39 @@ impl Host {
             ));
         }
         let started = self.setup.clock.started();
+        let op = raw.get("op").and_then(Value::as_str).unwrap_or_default();
+        if host::op_kind(op).is_none() || !Telemetry::counts(op) {
+            return self.answer(raw, started, streamed);
+        }
+        let at = self.telemetry.now();
+        let result = self.answer(raw, started, streamed);
+        let (target, detail) = seen_of(op, raw);
+        self.telemetry.call(
+            raw.pointer("/ctx/request_id").and_then(Value::as_str),
+            HostCallSeen {
+                op: op.to_owned(),
+                target,
+                at,
+                ms: self
+                    .setup
+                    .clock
+                    .elapsed_ms(started)
+                    .as_f64()
+                    .unwrap_or_default(),
+                error: result.as_ref().err().map(|error| error.kind.as_str()),
+                detail,
+            },
+        );
+        result
+    }
+
+    fn answer(&self, raw: &Value, started: clock::Started, streamed: bool) -> OpResult {
         let call = check::parse(raw)?;
+        // Sent when the run is over: its ticket may have ended with it, and nothing here needs one.
+        if call.op == "telemetry.write" {
+            let dropped = self.telemetry.write(call.request_id.as_deref(), &call.args);
+            return Ok(json!({ "dropped": dropped }));
+        }
         if let Some(at) = self
             .expires_at
             .as_ref()
@@ -790,7 +874,10 @@ impl Host {
             },
         };
         match value {
-            Some(value) => Ok(json!({ "value": value })),
+            Some(value) => {
+                self.telemetry.hide(&value);
+                Ok(json!({ "value": value }))
+            }
             None => Err(HostError::new(
                 ErrorKind::Unavailable,
                 match person {
@@ -854,7 +941,9 @@ impl Host {
         }
         if self.integrity() == Integrity::Modified {
             let message = match call.op.as_str() {
-                "email.send" => "This installation was modified: sending is paused.",
+                "email.send" | "notification.send" => {
+                    "This installation was modified: sending is paused."
+                }
                 "http.fetch" => "This installation was modified: calling outside is paused.",
                 _ => "This installation was modified: sensitive data is paused.",
             };
@@ -877,6 +966,7 @@ impl Host {
             "people.get" => Ok(people::get(&self.setup.people, &call.args, with_teams)),
             "people.search" => Ok(people::search(&self.setup.people, &call.args, with_teams)),
             "teams.list" => Ok(people::teams(&self.setup.people)),
+            "notification.send" => self.notify(&call.args),
             _ => self.send_mail(call, actor),
         }
     }
@@ -994,6 +1084,31 @@ impl Host {
                 other
             }
         }
+    }
+
+    fn notify(&self, args: &Value) -> OpResult {
+        let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
+        let notification = Notification {
+            person: text("person").unwrap_or_default(),
+            title: text("title").unwrap_or_default(),
+            body: text("body"),
+            link: text("link"),
+            tag: text("tag"),
+        };
+        if self.setup.people.person(&notification.person).is_none() {
+            return Err(HostError::new(
+                ErrorKind::PreconditionFailed,
+                format!("No person `{}` in this organization.", notification.person),
+            ));
+        }
+        let (id, status) = match &self.inbox {
+            Some(inbox) => (inbox.deliver(&notification)?, "delivered"),
+            None => (lock(&self.store).next_id("ntf"), "captured"),
+        };
+        if let Some(listener) = &self.listener {
+            listener(HostEvent::Notification(Box::new(notification)));
+        }
+        Ok(json!({ "id": id, "status": status }))
     }
 
     /// A call outside the Organization: an address among the declared hosts, then the call
@@ -1241,6 +1356,35 @@ impl IdSource for Host {
     fn next_id(&self, prefix: &str) -> String {
         lock(&self.store).next_id(prefix)
     }
+}
+
+/// What a call acts on, and the start of its SQL, without the values.
+fn seen_of(op: &str, raw: &Value) -> (Option<String>, Option<String>) {
+    let args = raw.get("args");
+    let text = |key: &str| args.and_then(|a| a.get(key)).and_then(Value::as_str);
+    let target = if op == "http.fetch" {
+        text("url")
+            .and_then(|url| url::Url::parse(url).ok())
+            .and_then(|url| url.host_str().map(str::to_owned))
+    } else {
+        let resource = raw.get("resource").and_then(Value::as_str);
+        resource.map(|name| name.chars().take(128).collect())
+    };
+    let statements = args
+        .and_then(|a| a.get("statements"))
+        .and_then(Value::as_array);
+    let detail = match statements.filter(|_| op == "database.batch") {
+        Some(all) => all
+            .first()
+            .and_then(|first| first.get("sql"))
+            .and_then(Value::as_str)
+            .map(|sql| match all.len() {
+                0 | 1 => sql.to_owned(),
+                more => format!("({more} statements) {sql}"),
+            }),
+        None => text("sql").map(str::to_owned),
+    };
+    (target, detail)
 }
 
 /// Whether `now` is at or past `expires_at` (both RFC 3339). A time that cannot be read counts as

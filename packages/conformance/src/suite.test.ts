@@ -17,11 +17,13 @@ describe("the host-api/1 suite", () => {
       "email",
       "http",
       "kv",
+      "notification",
       "people",
       "queue-schedule",
       "realtime",
       "secrets",
       "steps",
+      "telemetry",
       "trust",
     ]);
   });

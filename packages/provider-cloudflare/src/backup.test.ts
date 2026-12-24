@@ -129,6 +129,14 @@ describe("backups of an Organization", () => {
     const cookie = await signIn(eve);
     expect((await say(cookie, "Ada")).status).toBe(200);
 
+    await org("notify", "local.hello", {
+      person: eve,
+      title: "Hi",
+      body: null,
+      link: null,
+      tag: null,
+    });
+
     const { key, apps } = (await org("backup")) as { key: string; apps: number };
     expect(apps).toBe(1);
     expect(key).toMatch(/^globex\/\d{4}-\d\d-\d\dT[\d-]+Z\.sfb$/);
@@ -191,14 +199,24 @@ describe("backups of an Organization", () => {
     await org("addPerson", { name: "Zed", email: "zed@globex.test" });
     await org("putTeam", "sales", "Sales");
 
+    // Its safeguards and its id are of today, whatever a backup says.
+    await org("setIsolation", { on: true, allow: ["feature.voice"] });
+    const instance = await org("instance");
+
     // The Organization as it was just before is kept too.
     const restored = (await org("restoreBackup", key)) as { before: string };
     expect(restored).toEqual({ ok: true, apps: 1, before: expect.any(String) });
     expect(await org("listBackups")).toEqual([key, restored.before]);
+    expect(await org("isolation")).toEqual({ on: true, allow: ["feature.voice"] });
+    expect(await org("instance")).toBe(instance);
     // Every session ended: the app's cookie no longer lets anyone in.
     expect((await say(cookie, "Cy")).status).toBe(401);
     const again = await signIn(eve);
     expect(await names(again)).toEqual(["Ada"]);
+    expect(await org("inboxOf", eve, null)).toMatchObject({
+      unread: 1,
+      entries: [{ title: "Hi" }],
+    });
     const people = (await org("people")) as { email: string }[];
     expect(people.map((p) => p.email)).toEqual(["eve@globex.test"]);
     const teams = (await org("teams")) as { id: string }[];
@@ -293,6 +311,14 @@ describe("backups of an Organization", () => {
       reason: "damaged_backup",
     });
     expect(await facts()).toEqual(now);
+
+    // Deleted while a backup is under way: that backup leaves nothing behind.
+    await worker.fetch("/__test/bucket?slow=400");
+    const late = org("backup");
+    await new Promise((resolve) => setTimeout(resolve, 200));
     await org("destroy");
+    await late;
+    for (const kept of ["/", ".parts/", ".meta/", ".files-refs/"])
+      expect(await bucketKeys(`globex${kept}`)).toEqual([]);
   }, 30_000);
 });

@@ -3,6 +3,7 @@ import {
   AppDatabase,
   Host,
   HostState,
+  Telemetry,
   localDatabases,
   recordedBridge,
   recordedOutside,
@@ -11,6 +12,7 @@ import {
   type HostDeps,
   type HostSetup,
   type Mailbox,
+  type OutgoingNotification,
 } from "@stackforge/host-core";
 import type { z } from "zod";
 
@@ -49,8 +51,12 @@ export class HostFake {
   readonly audit: AuditEvent[] = [];
   /** Every mail sent, oldest first: a fake host never sends, it keeps them. */
   readonly outbox: CapturedMail[] = [];
+  /** Every notification sent, oldest first. */
+  readonly notifications: (OutgoingNotification & { id: string; at: string })[] = [];
   /** Every realtime message the app published, oldest first: nobody is connected to a fake. */
   readonly published: { channel: string; key: string | null; event: string; data: unknown }[] = [];
+  /** What the host keeps of the runs: `telemetry.search(...)` reads what the app logged. */
+  readonly telemetry: Telemetry;
   readonly #host: Host;
   /** Tickets issued by `ticket`, beside the header's. */
   readonly #tickets = new Map<string, Actor>();
@@ -91,6 +97,12 @@ export class HostFake {
       databases.set(resource.name, new AppDatabase(driver, resource.data_mode === "read"));
     }
     const audit = this.audit;
+    const store = memorySqlite();
+    this.telemetry = new Telemetry({
+      sql: store,
+      now: () => Date.parse(h.now),
+      version: () => h.app.version,
+    });
     this.#host = new Host(
       {
         app: h.app,
@@ -104,7 +116,8 @@ export class HostFake {
         bridges: options.bridges ?? h.bridges,
       },
       {
-        state: new HostState(memorySqlite(), { now: () => h.now, nextId }),
+        state: new HostState(store, { now: () => h.now, nextId }),
+        telemetry: this.telemetry,
         ...(options.fileUrl === undefined ? {} : { fileUrl: options.fileUrl }),
         databases: localDatabases(databases),
         audit: {
@@ -127,6 +140,11 @@ export class HostFake {
         realtime: (channel, key, event, data) => {
           this.published.push({ channel, key: key ?? null, event, data });
           return 0;
+        },
+        notify: (n) => {
+          const id = nextId("ntf");
+          this.notifications.push({ ...n, id, at: h.now });
+          return id;
         },
         mail: (m) =>
           this.outbox.push({

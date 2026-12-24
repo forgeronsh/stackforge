@@ -13,8 +13,31 @@
  *   POST /v1/deploys/{id}/cancel
  *   POST /v1/orgs/{org}/apps/{app}/rollbacks   back to a version the Organization keeps
  *   GET  /v1/orgs/{org}/apps/{app}             the version live, those kept, the address
+ *   GET  /v1/orgs/{org}/apps/{app}/logs?filter=<json>      its runs with their log lines
+ *   GET  /v1/orgs/{org}/apps/{app}/logs/{run}              one run in full
+ *   GET  /v1/orgs/{org}/apps/{app}/metrics?filter=<json>   how it runs, by minute or hour
+ *   GET  /v1/orgs/{org}/apps/{app}/errors                  its errors, grouped
+ *   GET  /v1/orgs/{org}/apps/{app}/versions/{version}/bundle   its sealed .sfb
+ *   GET  /v1/orgs/{org}/developers             who the Organization counts among its developers
+ *   POST /v1/orgs/{org}/developers {handle, publishes}   its owner vouches for a developer
+ *                                              (Countersign), who may also publish in its name
+ *   DELETE /v1/orgs/{org}/developers/{handle}  they leave: no new version of theirs installs
+ *   GET  /v1/orgs/{org}/developer-mode         whether development versions install
+ *   POST /v1/orgs/{org}/developer-mode {enabled}   its owner turns that on or off
+ *   GET  /v1/orgs/{org}/isolation              whether isolation mode is on, and what it opens
+ *   POST /v1/orgs/{org}/isolation {on, allow}  its owner turns it on or off
+ *   GET  /v1/orgs/{org}/developer              its own place in the Developer Program
+ *   POST /v1/orgs/{org}/developer {name}       it joins, to publish in its own name
+ *   POST /v1/orgs/{org}/partner {note}         it asks to become a Partner
+ *
+ * The owner of an Organization and the developers it vouches for deploy to it; only its owner
+ * vouches, and turns developer mode on.
  */
-import { IN_TOTO_PAYLOAD_TYPE, SignatureEntrySchema } from "@stackforge/contracts/bundle";
+import {
+  IN_TOTO_PAYLOAD_TYPE,
+  SignatureEntrySchema,
+  type SignatureEntry,
+} from "@stackforge/contracts/bundle";
 import {
   DeployConfirmSchema,
   DeployRequestSchema,
@@ -22,14 +45,20 @@ import {
   RollbackRequestSchema,
   deployRequestProblems,
 } from "@stackforge/contracts/deploy";
+import { MetricsFilter, RunFilter } from "@stackforge/contracts/host-api";
+import { isExceptional } from "@stackforge/contracts/manifest";
 import { preAuthEncoding } from "@stackforge/contracts/trust";
 import { fromBase64, ulid } from "@stackforge/host-core";
 
 import type { AccountsObject } from "./accounts.ts";
+import type { TelemetryOp } from "./admin.ts";
+import type { Owned } from "./attestations.ts";
 import type { ControlObject } from "./control.ts";
 import { appOrigin } from "./address.ts";
+import { organizationPublisher } from "./developer.ts";
 import { blobKey, type BlobStore, type DeployObject, type DeployOrgHost } from "./deploys.ts";
 import { NO_STORE } from "./http.ts";
+import { writeZip } from "./zip.ts";
 
 /** What the deploy API reaches. */
 export interface DeployDoor {
@@ -48,6 +77,8 @@ export const BLOB_BYTES = 64 * 1024 * 1024;
 const JSON_BYTES = 8 * 1024 * 1024;
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
+/** What only the owner of an Organization reads and sets, under `/v1/orgs/{org}/`. */
+const OWNER_ONLY = ["developers", "developer-mode", "isolation", "developer", "partner"];
 const DEPLOY_ID = /^dep_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 /** An `ApiError` (C7). */
@@ -91,9 +122,6 @@ async function verifyEd25519(rawKey: Uint8Array, message: Uint8Array, signature:
   }
 }
 
-/** The domain of the console's address (`console.<domain>`), the apps' too. */
-const domainOf = (url: URL) => url.hostname.slice(url.hostname.indexOf(".") + 1);
-
 /**
  * Reads a call of the CLI and checks the device's signature over it: the body and who signed
  * it, or the refusal to send back.
@@ -136,6 +164,33 @@ export async function signedCall(
   return { raw, signed: { account: signed.account, handle: signed.handle }, proof };
 }
 
+/**
+ * The developer's seal as a server checks it: `value` must name the device that sends it and
+ * verify with its key; the device's name then gives way to its Identity certificate, issued now,
+ * which lists the `organizations` that vouch for its account.
+ */
+export async function publisherEntry(
+  value: unknown,
+  device: string,
+  accounts: DurableObjectStub<AccountsObject>,
+  organizations: Owned[],
+): Promise<Response | SignatureEntry> {
+  const parsed = DeploySealSchema.safeParse(value);
+  if (!parsed.success) return apiError(400, "SF7001", "The seal is malformed.");
+  const entry = SignatureEntrySchema.parse(parsed.data.entry);
+  const material = entry.verificationMaterial;
+  if (!("publicKey" in material) || material.publicKey.hint !== device)
+    return apiError(400, "SF6003", "The seal must name the device that sends it.");
+  const key = await accounts.devicePublicKey(device);
+  const sig = entry.dsseEnvelope.signatures[0]?.sig ?? "";
+  const message = preAuthEncoding(IN_TOTO_PAYLOAD_TYPE, fromBase64(entry.dsseEnvelope.payload));
+  if (key === null || !(await verifyEd25519(fromBase64(key), message, fromBase64(sig))))
+    return apiError(400, "SF6003", "The seal does not verify with this device's key.");
+  const rawBytes = await accounts.sealingCertificate(device, organizations);
+  if (rawBytes === null) return apiError(401, "SF0015", "This device is not signed in.");
+  return { ...entry, verificationMaterial: { certificate: { rawBytes }, tlogEntries: [] } };
+}
+
 /** `PUT /v1/blobs/{digest}` by a service key: the same check, no device. */
 export async function serviceBlob(
   request: Request,
@@ -154,12 +209,94 @@ export async function serviceBlob(
   return ok({ digest, size: raw.length });
 }
 
+/** Which reading of an app's logs a path asks for, its filter checked; null for another path. */
+function telemetryRead(
+  parts: string[],
+  url: URL,
+):
+  | { ok: true; op: TelemetryOp; args: Record<string, unknown> }
+  | { ok: false; message: string }
+  | null {
+  const [what, run, ...rest] = parts;
+  if (rest.length > 0) return null;
+  if (what === "logs" && run !== undefined) {
+    try {
+      return { ok: true, op: "admin.logs.run", args: { run: decodeURIComponent(run) } };
+    } catch {
+      return { ok: false, message: "The run is not written as an address." };
+    }
+  }
+  if (run !== undefined) return null;
+  if (what === "errors") return { ok: true, op: "admin.errors.list", args: {} };
+  if (what !== "logs" && what !== "metrics") return null;
+  let filter: unknown;
+  try {
+    filter = JSON.parse(url.searchParams.get("filter") ?? "{}");
+  } catch {
+    return { ok: false, message: "The filter is not JSON." };
+  }
+  const parsed = (what === "logs" ? RunFilter : MetricsFilter).safeParse(filter);
+  if (!parsed.success)
+    return { ok: false, message: `The filter is malformed: ${parsed.error.message}` };
+  return {
+    ok: true,
+    op: what === "logs" ? "admin.logs.search" : "admin.metrics.get",
+    args: parsed.data,
+  };
+}
+
+/**
+ * A Countersign that ended goes on the revocation list, for the certificates that already list
+ * it. Without a revocation key yet it only stops being given: `false`, and the last certificate
+ * that lists it ends within 7 days.
+ */
+export async function endCountersign(
+  control: DurableObjectStub<ControlObject>,
+  subject: string,
+  reason: "left-organization" | "superseded" = "left-organization",
+): Promise<boolean> {
+  try {
+    const entry = { kind: "countersign", subject, reason } as const;
+    return (await control.revoke(entry)).ok;
+  } catch (error) {
+    console.error(JSON.stringify({ countersign: subject, error: String(error) }));
+    return false;
+  }
+}
+
+/**
+ * The sealed bundle of a version the Organization keeps, live or waiting, as a .sfb: from the
+ * deploy that brought it, found by the digest the Org Host installed. `null` when it keeps no
+ * such version, or got it otherwise (the Marketplace).
+ */
+async function sealedArchive(door: DeployDoor, org: string, app: string, version: string) {
+  const host = door.orgHost(org);
+  const state = await host.installState(app);
+  const releases = [state?.current, state?.pending?.release, ...(state?.kept ?? [])];
+  const digest = releases.find((r) => r?.version === version)?.digest;
+  if (digest === undefined) return null;
+  for (const { id } of (await host.deploys(100)).filter((d) => d.app === app)) {
+    const deploy = door.deploy(id);
+    if ((await deploy.view()).bundle?.digest !== digest) continue;
+    const files = await deploy.sealed();
+    if (files === null) continue;
+    return writeZip(
+      Object.entries(files)
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([path, bytes]) => ({ path, bytes })),
+    );
+  }
+  return null;
+}
+
 export async function deployApi(
   request: Request,
   url: URL,
   accounts: DurableObjectStub<AccountsObject>,
   control: DurableObjectStub<ControlObject>,
   door: DeployDoor,
+  /** The domain of the apps' addresses. */
+  domain: string,
 ): Promise<Response> {
   const call = await signedCall(request, url, accounts);
   if (call instanceof Response) return call;
@@ -173,8 +310,11 @@ export async function deployApi(
       return undefined;
     }
   };
-  const owns = async (org: string) =>
-    (await control.organizations(signed.account)).some((o) => o.handle === org);
+  /** The Organization `org`, when the caller owns it or is one of its developers. */
+  const memberOf = async (org: string): Promise<Owned | null> => {
+    const found = await control.owned(org);
+    return found !== null && (await accounts.vouchedFor(found, signed.account)) ? found : null;
+  };
   const parts = url.pathname.split("/").slice(2);
 
   // PUT /v1/blobs/{digest}
@@ -190,16 +330,109 @@ export async function deployApi(
     return ok({ digest, size: raw.length });
   }
 
+  // /v1/orgs/{org}/developers[/{handle}], and what else only its owner sets
+  if (parts[0] === "orgs" && OWNER_ONLY.includes(parts[2] ?? "")) {
+    const org = parts[1] ?? "";
+    const organization = await control.owned(org);
+    if (organization === null || organization.owner !== signed.account)
+      return apiError(403, "SF7002", `Only the owner of ${org} does this.`);
+    const given = (body() ?? {}) as Record<string, unknown>;
+    if (parts[2] === "developer-mode" && parts.length === 3) {
+      const host = door.orgHost(org);
+      if (request.method === "GET") return ok(await host.developerMode());
+      if (request.method !== "POST" || typeof given.enabled !== "boolean")
+        return apiError(400, "SF7001", "GET, or POST {enabled: true or false}.");
+      await host.setDeveloperMode(given.enabled, signed.account);
+      return ok(await host.developerMode());
+    }
+    if (parts[2] === "isolation" && parts.length === 3) {
+      const host = door.orgHost(org);
+      if (request.method === "GET") return ok(await host.isolation());
+      const allow = given.allow ?? [];
+      if (request.method !== "POST" || typeof given.on !== "boolean" || !Array.isArray(allow))
+        return apiError(400, "SF7001", "GET, or POST {on: true or false, allow: [permission]}.");
+      const unknown = allow.find((p) => typeof p !== "string" || !isExceptional(p));
+      if (unknown !== undefined)
+        return apiError(
+          400,
+          "SF7001",
+          `${String(unknown).slice(0, 100)} is not an exceptional permission (system.* or feature.*).`,
+        );
+      await host.setIsolation({ on: given.on, allow: given.on ? (allow as string[]) : [] });
+      return ok(await host.isolation());
+    }
+    if (parts[2] === "developer" && parts.length === 3) {
+      if (request.method === "POST") {
+        const joined = await control.joinAsOrganization(
+          org,
+          signed.account,
+          typeof given.name === "string" ? given.name : "",
+        );
+        if (!joined.ok) return apiError(400, "SF7001", joined.message);
+      } else if (request.method !== "GET") return apiError(405, "SF7001", "GET, or POST {name}.");
+      const place = await control.organizationDeveloper(org);
+      return ok({ joined: place !== null, ...(place ?? { developer: null, partner: null }) });
+    }
+    if (parts[2] === "partner" && parts.length === 3) {
+      if (request.method !== "POST") return apiError(405, "SF7001", "POST {note}.");
+      const asked = await control.requestPartner(
+        organizationPublisher(organization),
+        typeof given.note === "string" ? given.note : "",
+      );
+      return asked.ok ? ok(asked.request, 201) : apiError(403, asked.code, asked.message);
+    }
+    if (parts[2] === "developers" && parts.length === 3) {
+      if (request.method === "GET")
+        return ok({ organization: org, developers: await accounts.developersOf(organization) });
+      if (request.method !== "POST" || typeof given.handle !== "string")
+        return apiError(400, "SF7001", "GET, or POST {handle, publishes}.");
+      const vouched = await accounts.vouch(
+        organization,
+        given.handle.replace(/^@/, ""),
+        call.proof,
+        given.publishes === true,
+      );
+      if (!vouched.ok) return apiError(404, "SF7001", `There is no developer @${given.handle}.`);
+      if (vouched.replaced !== null) await endCountersign(control, vouched.replaced, "superseded");
+      return ok(vouched.developer, 201);
+    }
+    if (parts[2] === "developers" && parts.length === 4 && request.method === "DELETE") {
+      const handle = decodeURIComponent(parts[3] ?? "").replace(/^@/, "");
+      const countersign = await accounts.unvouch(organization, handle);
+      if (countersign === null)
+        return apiError(404, "SF7001", `@${handle} is not one of the developers of ${org}.`);
+      return ok({ handle, countersign, revoked: await endCountersign(control, countersign) });
+    }
+    return apiError(405, "SF7001", "GET, POST {handle}, or DELETE …/developers/{handle}.");
+  }
+
   // /v1/orgs/{org}/apps/{app}[/deploys|/rollbacks]
   if (parts[0] === "orgs" && parts[2] === "apps" && parts.length >= 4) {
     const org = parts[1] ?? "";
     const app = parts[3] ?? "";
-    if (!(await owns(org)))
+    const organization = await memberOf(org);
+    if (organization === null)
       return apiError(
         403,
         "SF7002",
-        `You cannot deploy to ${org}: it is not an Organization of your account.`,
+        `You cannot deploy to ${org}: it is not an Organization of your account, and it does not count you among its developers.`,
       );
+    // What runs in the Organization is its owner's to read, whoever made the app: a log can hold
+    // what its people wrote. A developer it vouches for reads their own apps.
+    const read = request.method === "GET" ? telemetryRead(parts.slice(4), url) : null;
+    if (read !== null) {
+      if (organization.owner !== signed.account && app.split(".")[0] !== signed.handle)
+        return apiError(
+          403,
+          "SF7002",
+          `Only the owner of ${org} reads the logs of ${app}: it is not one of your apps.`,
+        );
+      if (!read.ok) return apiError(400, "SF7001", read.message);
+      const found = await door.orgHost(org).readTelemetry(app, read.op, read.args);
+      return found === null
+        ? apiError(404, "SF7001", `There is no app ${app} in ${org}.`)
+        : ok(found);
+    }
     const [owner] = app.split(".");
     if (owner !== org && owner !== signed.handle)
       return apiError(
@@ -207,7 +440,6 @@ export async function deployApi(
         "SF7002",
         `${app} belongs to ${owner}, neither to ${org} nor to you (@${signed.handle}).`,
       );
-    const domain = domainOf(url);
     if (parts.length === 5 && parts[4] === "deploys" && request.method === "POST") {
       const parsed = DeployRequestSchema.safeParse(body());
       if (!parsed.success)
@@ -220,11 +452,29 @@ export async function deployApi(
         return apiError(413, "SF7011", "The source is larger than a deploy allows (200 MB).");
       if (problems.length > 0)
         return apiError(400, "SF7001", `The deploy request is malformed: ${problems.join(", ")}.`);
-      if (deployRequest.from.kind !== "source")
-        return apiError(400, "SF7001", "Only a deploy from source is taken for now.");
+      const { from } = deployRequest;
+      if (from.kind === "bundle") {
+        if (from.distribution !== "development")
+          return apiError(
+            400,
+            "SF7001",
+            "A bundle built on a workstation goes up as a development version: send the source.",
+          );
+        if (from.bundle.size > BLOB_BYTES)
+          return apiError(413, "SF7011", "The bundle is larger than Forgeron Cloud takes.");
+        if (!(await door.orgHost(org).developerMode()).enabled)
+          return apiError(
+            409,
+            "SF7009",
+            `${org} takes no development version: its owner turns developer mode on first.`,
+          );
+      }
       const store = door.blobs();
       if (store === null) return apiError(503, "SF7009", "Forgeron Cloud keeps no files.");
-      const digests = [...new Set(deployRequest.from.files.map((f) => f.digest))];
+      const digests =
+        from.kind === "source"
+          ? [...new Set(from.files.map((f) => f.digest))]
+          : [from.bundle.digest];
       const missing: string[] = [];
       for (const digest of digests) if (!(await store.has(blobKey(digest)))) missing.push(digest);
       const id = `dep_${ulid(Date.now(), crypto.getRandomValues(new Uint8Array(10)))}`;
@@ -269,6 +519,20 @@ export async function deployApi(
       });
       await door.orgHost(org).recordDeploy(id, app);
       return ok(deploy, result.ok ? 201 : 409);
+    }
+    if (parts.length === 7 && parts[4] === "versions" && parts[6] === "bundle") {
+      if (request.method !== "GET") return apiError(405, "SF7001", "GET a bundle.");
+      const version = decodeURIComponent(parts[5] ?? "");
+      const archive = await sealedArchive(door, org, app, version);
+      if (archive === null)
+        return apiError(
+          404,
+          "SF7001",
+          `${org} keeps no ${app} ${version} that was deployed to it.`,
+        );
+      return new Response(archive, {
+        headers: { ...NO_STORE, "content-type": "application/octet-stream" },
+      });
     }
     if (parts.length === 4 && request.method === "GET") {
       const host = door.orgHost(org);
@@ -318,18 +582,17 @@ export async function deployApi(
       return ok(started.deploy);
     }
     if (action === "seal") {
-      const parsed = DeploySealSchema.safeParse(body());
-      if (!parsed.success) return apiError(400, "SF7001", "The seal is malformed.");
-      const entry = SignatureEntrySchema.parse(parsed.data.entry);
-      // The developer's seal names this device, and this device signed it.
-      const material = entry.verificationMaterial;
-      if (!("publicKey" in material) || material.publicKey.hint !== device)
-        return apiError(400, "SF6003", "The seal must name the device that sends it.");
-      const key = await accounts.devicePublicKey(device);
-      const sig = entry.dsseEnvelope.signatures[0]?.sig ?? "";
-      const message = preAuthEncoding(IN_TOTO_PAYLOAD_TYPE, fromBase64(entry.dsseEnvelope.payload));
-      if (key === null || !(await verifyEd25519(fromBase64(key), message, fromBase64(sig))))
-        return apiError(400, "SF6003", "The seal does not verify with this device's key.");
+      const { organization } = await deploy.view();
+      const target = await memberOf(organization);
+      if (target === null)
+        return apiError(
+          403,
+          "SF7002",
+          `${organization} no longer counts you among its developers.`,
+        );
+      const entry = await publisherEntry(body(), device, accounts, [target]);
+      if (entry instanceof Response) return entry;
+      await control.prepareTrust(organization);
       const sealed = await deploy.seal(entry);
       if (!sealed.ok) return apiError(409, sealed.code, sealed.message);
       return ok(sealed.deploy);

@@ -103,6 +103,8 @@ export interface McpDoor {
   /** The code of an installed app: the bundle `digest` names. */
   code(org: string, app: string, digest: string | null): AppCode | Promise<AppCode>;
   capability(props: CapabilityProps): unknown;
+  /** Keeps the platform running once the answer left (`ctx.waitUntil`). */
+  later(work: Promise<unknown>): void;
   /** Reads a client's metadata document (CIMD); tests give their own. */
   readDocument?: (url: string) => Promise<unknown>;
   /** The kept files of installed versions: where the sealed views are read. */
@@ -695,6 +697,7 @@ class McpSite {
       capability: this.door.capability,
       code: await this.door.code(this.org, app.app, app.digest),
       person,
+      later: (work) => this.door.later(work),
     });
     if (response.status === 404) throw new Error("the app offers no MCP");
     try {

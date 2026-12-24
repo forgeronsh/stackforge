@@ -7,6 +7,7 @@
  * Builds are not here: the builder runs in a container, with its Seal Worker and the public log of
  * seals, deployed apart.
  */
+import type { TrustEnvelope } from "@stackforge/contracts/trust";
 import { euStub } from "./jurisdiction.ts";
 import { AccountsObject, type AccountBindings } from "./accounts.ts";
 import { r2BackupStore, type BackupStore } from "./backup.ts";
@@ -25,10 +26,12 @@ import {
   type BridgeTarget,
   type CapabilityProps,
   type HostBindings,
+  domainsOf,
 } from "./hosts.ts";
 import { emailServiceMailer, type AppMailer } from "./mail-queue.ts";
 import type { PlatformMail } from "./http.ts";
-import { OrgHostObject as BaseOrgHost } from "./org.ts";
+import type { InstallPlace } from "./grants.ts";
+import { OrgHostObject as BaseOrgHost, type RevokedVersion } from "./org.ts";
 
 export { AccountsObject } from "./accounts.ts";
 export { DeployObject } from "./deploys.ts";
@@ -37,8 +40,12 @@ export { AppLogTail } from "./app-log-tail.ts";
 export { DatabaseObject, HostCapability } from "./hosts.ts";
 
 export interface PlatformBindings
-  extends HostBindings, ControlBindings, AccountBindings, CodeBindings {
-  /** The domain Organizations live under: `<app>-<org>.<domain>`, `console.<domain>`. */
+  extends
+    HostBindings,
+    Omit<ControlBindings, keyof AccountBindings>,
+    AccountBindings,
+    CodeBindings {
+  /** The domain Organizations live under: `<app>-<org>.<domain>`. */
   SF_DOMAIN: string;
   SF_ORG_HOST: DurableObjectNamespace<OrgHostObject>;
   SF_ACCOUNTS: DurableObjectNamespace<AccountsObject>;
@@ -113,6 +120,7 @@ export class AppHostObject extends BaseAppHost {
       env,
       exports,
       appCode(env, this.codeStore(), target.digest),
+      (work) => this.ctx.waitUntil(work),
     );
   }
 }
@@ -176,12 +184,54 @@ export class OrgHostObject extends BaseOrgHost {
     });
   }
 
+  protected override async mailRevoked(
+    handle: string,
+    admins: string[],
+    versions: RevokedVersion[],
+  ): Promise<void> {
+    const env = this.env as PlatformBindings;
+    const apps = [...new Set(versions.map((v) => v.app))];
+    const lines = versions.map((v) => `- ${v.app} ${v.version}: ${REASONS[v.reason] ?? v.reason}`);
+    const mail = (to: string) =>
+      sendMail(env, handle, {
+        to,
+        subject: `Forgeron revoked ${apps.length === 1 ? apps[0] : `${apps.length} apps`} in ${handle}`,
+        text: `Forgeron took back something these installed versions stand on:\n\n${lines.join("\n")}\n\nThey can no longer be installed or come back. Those in service still run: open Administration to update or replace them.\n\n${orgOrigin(handle, env.SF_DOMAIN)}\n`,
+      });
+    // One bad address must not keep the others from knowing, nor write to them again each day.
+    const sent = await Promise.allSettled(admins.map(mail));
+    const failed = sent.filter((r) => r.status === "rejected");
+    if (failed.length === sent.length) throw failed[0]?.reason;
+  }
+
+  protected override async latestRevocations(): Promise<unknown> {
+    const env = this.env as PlatformBindings;
+    return env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control")).revocations();
+  }
+
+  protected override async grantsFor(place: InstallPlace): Promise<TrustEnvelope[]> {
+    const env = this.env as PlatformBindings;
+    return env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control")).grantsFor(place);
+  }
+
   protected override codeStore(): BackupStore | null {
     const env = this.env as PlatformBindings;
     // On Workers for Platforms, the namespace keeps the code; a bucket is only for the loader.
     return env.SF_APP_CODE === "namespace" ? null : bucket(env.SF_CODE_BUCKET);
   }
 }
+
+/** Why something was revoked, as its admins read it. */
+const REASONS: Record<string, string> = {
+  "key-compromise": "a signing key was stolen",
+  superseded: "a newer key or certificate replaces the one it was signed with",
+  "left-organization": "its developer left the organization",
+  policy: "it breaks Forgeron's rules",
+  malware: "it does harm",
+  vulnerability: "it has a security flaw",
+  "right-withdrawn": "an exceptional permission was taken back",
+  "account-closed": "its developer's account is closed",
+};
 
 /** The platform's mail: sent from `SF_MAIL_FROM`, or to the logs of a test deployment. */
 async function sendMail(env: PlatformBindings, org: string, message: PlatformMail) {
@@ -238,7 +288,7 @@ export function platformDoor(
   codeStore: BackupStore | null = bucket(env.SF_CODE_BUCKET),
 ): Door {
   return {
-    domain: env.SF_DOMAIN,
+    ...(domainsOf(env) ?? { domain: env.SF_DOMAIN }),
     orgHost: (org) => euStub(env.SF_ORG_HOST, org),
     accounts: () => env.SF_ACCOUNTS.get(env.SF_ACCOUNTS.idFromName("accounts")),
     control: () => env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control")),
@@ -246,6 +296,7 @@ export function platformDoor(
     code: (_org, _app, digest) =>
       digest === null ? NOTHING_LIVE : appCode(env, codeStore, digest),
     capability: (props) => ctx.exports.HostCapability({ props }),
+    later: (work) => ctx.waitUntil(work),
     ...(codeStore === null ? {} : { assets: storeAssets(codeStore) }),
     ...(env.SF_BLOB_BUCKET === undefined || env.SF_BACKUP_KEY === undefined
       ? {}

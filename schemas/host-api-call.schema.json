@@ -35,6 +35,7 @@
             "step.put",
             "realtime.publish",
             "email.send",
+            "notification.send",
             "http.fetch",
             "people.get",
             "people.search",
@@ -43,6 +44,7 @@
             "person.preferences.get",
             "person.preferences.put",
             "audit.record",
+            "telemetry.write",
             "admin.members.list",
             "admin.members.invite",
             "admin.members.set_disabled",
@@ -54,6 +56,7 @@
             "admin.apps.versions",
             "admin.trust.get",
             "admin.trust.set",
+            "admin.trust.check",
             "admin.apps.approve",
             "admin.apps.decline",
             "admin.apps.rollback",
@@ -64,7 +67,11 @@
             "admin.secrets.list",
             "admin.secrets.set",
             "admin.secrets.delete",
-            "admin.audit.search"
+            "admin.audit.search",
+            "admin.logs.search",
+            "admin.logs.run",
+            "admin.metrics.get",
+            "admin.errors.list"
           ]
         },
         "resource": {

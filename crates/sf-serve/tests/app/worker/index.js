@@ -38,6 +38,9 @@ export default {
     }
     if (url.pathname === "/__stackforge/host/schedule") {
       const fire = await request.json();
+      if (fire.payload?.fail) {
+        return json({ ok: false, error: { code: "CONFLICT", message: "Not now." } }, 409);
+      }
       const jobCtx = { request_id: fire.run_id, ticket: fire.ticket };
       const step = await call(
         env,
@@ -51,7 +54,7 @@ export default {
           env,
           "kv.put",
           "main",
-          { key: `fired:${fire.payload.tag}`, value: fire.run_id },
+          { key: `fired:${fire.payload?.tag ?? fire.schedule}`, value: fire.run_id },
           jobCtx,
         );
         await call(
@@ -65,9 +68,34 @@ export default {
       return json({ ok: true });
     }
     if (url.pathname === "/pid") return json(process.pid);
+    if (url.pathname === "/closed") {
+      // What the app's code may not do by itself, as on Forgeron Cloud.
+      const refused = {};
+      const tries = {
+        fetch: () => fetch("https://example.com/path?key=k"),
+        socket: () => new WebSocket("wss://example.com"),
+      };
+      for (const [name, attempt] of Object.entries(tries)) {
+        try {
+          await attempt();
+          refused[name] = null;
+        } catch (error) {
+          refused[name] = error.message;
+        }
+      }
+      const inline = await (await fetch("data:text/plain,inline")).text();
+      return json({ ...refused, env: Object.keys(process.env), inline });
+    }
     if (url.pathname === "/slow") {
       await new Promise((done) => setTimeout(done, 1000));
-      return new Response("slow");
+      return json("slow");
+    }
+    if (url.pathname === "/crash") {
+      // Out of the request: nothing catches it, and the process exits.
+      setTimeout(() => {
+        throw new Error("crashed on purpose");
+      }, 10);
+      return json("soon");
     }
     if (url.pathname === "/block") {
       // A stuck event loop, for the server's watchdog.
@@ -101,12 +129,14 @@ export default {
       return json(got.result.value);
     }
     if (url.pathname === "/later") {
-      const runAt = new Date(Date.now() + 500).toISOString();
+      const at = url.searchParams.get("in") ?? "500";
+      const runAt = new Date(Date.now() + Number(at)).toISOString();
+      const fail = url.searchParams.has("fail");
       const set = await call(
         env,
         "schedule.at",
         "reminders",
-        { run_at: runAt, payload: { tag: "soon" } },
+        { run_at: runAt, payload: { tag: "soon", ...(fail ? { fail } : {}) } },
         ctx,
       );
       return json(set);
@@ -167,6 +197,10 @@ export default {
     }
     if (url.pathname === "/actor") {
       return json(JSON.parse(request.headers.get("x-stackforge-actor") ?? "null"));
+    }
+    if (url.pathname === "/notify") {
+      const args = await request.json();
+      return json(await call(env, "notification.send", null, args, ctx));
     }
     if (url.pathname === "/secret") {
       const secret = await call(env, "secret.get", "NOTES_KEY", {}, ctx);

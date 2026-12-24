@@ -248,7 +248,7 @@ function Node({
   );
 }
 
-/** The host of the Organization's address: `acme.forgeron.sh`. */
+/** The host of the Organization's address: `acme.forgeron.run`. */
 const hostOf = (url: string) => new URL(url).host;
 
 /** Everything under the page's title: the region, the address, when it was made. */

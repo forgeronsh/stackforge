@@ -3,6 +3,8 @@
  * signs a ticket for the person (C9, `sft1`, a few minutes), the app gets host-api/1 as a
  * capability bound to that ticket, and the request goes in with the platform's headers only.
  */
+import { runOfPath, type RunEnd, type RunStart } from "@stackforge/host-core";
+
 import { actorHeader } from "./actor.ts";
 import type { AppCode, AppHostObject, BridgeTarget, CapabilityProps } from "./hosts.ts";
 import { euStub } from "./jurisdiction.ts";
@@ -19,6 +21,10 @@ export interface Dispatch {
   code: AppCode | Promise<AppCode>;
   /** Who is asking, as the Org Host resolved their session for this app. */
   person: ResolvedPerson;
+  /** Keeps the platform running once the answer left (`ctx.waitUntil`). */
+  later(work: Promise<unknown>): void;
+  /** What runs, when the path does not say it (a bridge). */
+  run?: Pick<RunStart, "kind" | "name">;
 }
 
 /** Headers only the platform may set: whatever a client sends under these names is dropped. */
@@ -27,6 +33,13 @@ const PLATFORM_HEADERS = ["x-stackforge-actor", "x-stackforge-request-id", "x-st
 export async function dispatch(d: Dispatch): Promise<Response> {
   const requestId = crypto.randomUUID();
   const p = d.person;
+  const path = new URL(d.request.url).pathname;
+  const run: RunStart = {
+    ...(d.run ?? runOfPath(path)),
+    id: requestId,
+    path: path.slice(0, 512),
+    person: p.id,
+  };
   let ticket: string;
   let code: AppCode;
   try {
@@ -40,6 +53,7 @@ export async function dispatch(d: Dispatch): Promise<Response> {
           assurance: p.assurance,
         },
         requestId,
+        run,
       ),
       d.code,
     ]);
@@ -67,11 +81,13 @@ export async function dispatch(d: Dispatch): Promise<Response> {
   const started = Date.now();
   let response: Response;
   let failure: string | undefined;
+  let error: RunEnd["error"];
   try {
     response = await code.entrypoint({ host }).fetch(new Request(d.request, { headers }));
-  } catch (error) {
+  } catch (thrown) {
     // The app's code did not load, ran out of memory or time, or threw past its own handler.
-    failure = error instanceof Error ? error.message : String(error);
+    failure = thrown instanceof Error ? thrown.message : String(thrown);
+    error = { type: "AppStopped", message: failure.slice(0, 8000) };
     response = Response.json(
       {
         ok: false,
@@ -80,6 +96,13 @@ export async function dispatch(d: Dispatch): Promise<Response> {
       { status: 502, headers: { "x-stackforge-request-id": requestId } },
     );
   }
+  const ms = Date.now() - started;
+  // The app's own log of this run: told to its host once the answer left.
+  d.later(
+    d.host
+      .endRun(run, { status: response.status, ...(error === undefined ? {} : { error }) }, ms)
+      .catch(() => undefined),
+  );
   // Method, path and status only: a query string, a cookie or a body can hold personal data.
   console[failure === undefined ? "log" : "error"](
     JSON.stringify({
@@ -88,9 +111,9 @@ export async function dispatch(d: Dispatch): Promise<Response> {
       host: d.hostName,
       requestId,
       method: d.request.method,
-      path: new URL(d.request.url).pathname,
+      path,
       status: response.status,
-      ms: Date.now() - started,
+      ms,
       ...(failure === undefined ? {} : { error: failure }),
     }),
   );
@@ -107,6 +130,7 @@ export function bridgeDispatch(
   env: { SF_APP_HOST: DurableObjectNamespace<AppHostObject> },
   exports: { HostCapability(o: { props: CapabilityProps }): unknown },
   code: AppCode,
+  later: Dispatch["later"],
 ): Promise<Response> {
   return dispatch({
     request,
@@ -115,5 +139,7 @@ export function bridgeDispatch(
     capability: (props) => exports.HostCapability({ props }),
     code,
     person: target.person,
+    later,
+    run: { kind: "bridge", name: target.action },
   });
 }

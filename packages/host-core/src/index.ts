@@ -52,6 +52,7 @@ export {
   type ListedPerson,
   type Mailbox,
   type OutgoingMail,
+  type OutgoingNotification,
   type Resource,
 } from "./host.ts";
 export {
@@ -135,3 +136,13 @@ export {
   type RealtimePeers,
   type RealtimePerson,
 } from "./realtime.ts";
+export {
+  TELEMETRY_KEEP,
+  TELEMETRY_TABLES,
+  Telemetry,
+  runOfPath,
+  type HostCallSeen,
+  type RunEnd,
+  type RunStart,
+  type TelemetryOptions,
+} from "./telemetry.ts";

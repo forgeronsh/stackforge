@@ -207,6 +207,7 @@ async function createHandler({ engine, caller, audit }: McpEndpointOptions): Pro
           return toolResult(result);
         } catch (error) {
           audit({ tool, caller: who, outcome: "error" });
+          who.recorder?.fail(error);
           if (isStackforgeError(error)) return toolError(error);
           throw error;
         }

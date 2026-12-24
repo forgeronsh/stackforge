@@ -349,12 +349,20 @@ pub fn pack(files: &Files, out: &Path) -> Result<Packed, BundleError> {
 /// # Errors
 /// When the archive cannot be read or holds a forbidden entry.
 pub fn read_sfb(path: &Path) -> Result<Files, BundleError> {
-    let file = fs::File::open(path).map_err(|source| BundleError::Read {
+    let bytes = fs::read(path).map_err(|source| BundleError::Read {
         path: path.to_path_buf(),
         source,
     })?;
+    read_sfb_bytes(&bytes)
+}
+
+/// [`read_sfb`], for an archive already in memory.
+///
+/// # Errors
+/// When the archive cannot be read or holds a forbidden entry.
+pub fn read_sfb_bytes(archive: &[u8]) -> Result<Files, BundleError> {
     let archive_err = |e: zip::result::ZipError| BundleError::Archive(e.to_string());
-    let mut archive = zip::ZipArchive::new(file).map_err(archive_err)?;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(archive)).map_err(archive_err)?;
     let mut files = Files::new();
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(archive_err)?;

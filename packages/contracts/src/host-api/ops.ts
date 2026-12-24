@@ -1,5 +1,14 @@
 import { z } from "zod";
 
+import {
+  ErrorGroup,
+  MetricsFilter,
+  MetricsView,
+  RunDetail,
+  RunFilter,
+  RunPage,
+  TelemetryBatch,
+} from "./telemetry.ts";
 import { Base64, Metadata, ResourceName, SecretName, SqlValue, Timestamp } from "./values.ts";
 
 /*
@@ -15,6 +24,8 @@ export const limits = {
   sql_params: 100,
   sql_bytes: 100_000,
   batch_statements: 100,
+  /** Reads a batch asks the host to check again (`database.batch`, `reads`). */
+  batch_reads: 1000,
   /** Workers KV: keys of 512 bytes. Values stay under 1 MiB so every target can hold them. */
   kv_key_bytes: 512,
   kv_value_bytes: 1_048_576,
@@ -65,6 +76,17 @@ const Statement = z.strictObject({
   params: z.array(SqlValue).max(limits.sql_params).default([]),
 });
 
+/**
+ * What a tracked read saw, for `database.batch` to check that it still holds. Both are the
+ * host's own marks: an app hands them back as they are and never reads anything into them.
+ */
+const ReadMark = z.strictObject({
+  /** The state of the database at the read: the same mark means nothing was written since. */
+  revision: z.string().min(1).max(128),
+  /** The rows the read gave. */
+  digest: z.string().min(1).max(128),
+});
+
 const QueryMeta = z.strictObject({
   changes: z.int().nonnegative(),
   last_row_id: z.union([z.int(), z.null()]),
@@ -78,6 +100,8 @@ const QueryResult = z.strictObject({
   columns: z.array(z.string()),
   rows: z.array(z.array(SqlValue)),
   meta: QueryMeta,
+  /** Only when the call asks for it (`track`). */
+  read: ReadMark.optional(),
 });
 
 const KvKey = z.string().min(1).max(limits.kv_key_bytes);
@@ -214,6 +238,14 @@ const AccessGrant = z.discriminatedUnion("kind", [
 /** An app of the Organization, by its address label (`notes` for notes.<domain>). */
 const AppId = z.string().min(1).max(63);
 
+/** What Forgeron revoked under a version, and why. */
+const Revoked = z.strictObject({
+  kind: z.string(),
+  subject: z.string(),
+  reason: z.string(),
+  at: Timestamp,
+});
+
 /** A version of an app as the admin sees it (C7 install state). */
 const AdminVersion = z.strictObject({
   version: z.string(),
@@ -224,8 +256,25 @@ const AdminVersion = z.strictObject({
   distribution: z.string(),
   /** Official, Partner or Developer (C9): the badge shown beside the version. */
   trust_level: z.enum(["official", "partner", "developer"]).optional(),
-  /** SF6017 or SF6018 when a Partner approval did not apply. */
+  /** SF6017 or SF6018 when a Partner approval did not apply, or ended since. */
   trust_note: z.string().optional(),
+  /**
+   * Set when Forgeron revoked something this version stands on (SF6005). A live version keeps
+   * serving: an admin decides, from the reason.
+   */
+  revoked: Revoked.optional(),
+});
+
+/** What the admins ask of every version that installs here. */
+const TrustPolicy = z.strictObject({
+  only_trusted: z.boolean(),
+  official_builds_only: z.boolean(),
+  /**
+   * Isolation mode: only versions Forgeron built install, no development or unsigned one does,
+   * and an exceptional permission (`system.*`, `feature.*`) is refused unless `allow` lists it.
+   * Official apps are not concerned.
+   */
+  isolation: z.strictObject({ on: z.boolean(), allow: z.array(z.string()).max(64) }),
 });
 
 /** One permission of a waiting version, against the live one. */
@@ -278,13 +327,33 @@ export const operations = {
   },
   "database.query": {
     kind: "database",
-    args: Statement,
+    args: Statement.extend({
+      /** Gives the mark of this read, to name it later in the `reads` of a batch. */
+      track: z.boolean().optional(),
+    }),
     result: QueryResult,
   },
   "database.batch": {
     kind: "database",
     /** Every statement in one transaction: all apply or none (D1 batch). */
-    args: z.strictObject({ statements: z.array(Statement).min(1).max(limits.batch_statements) }),
+    args: z.strictObject({
+      statements: z.array(Statement).min(1).max(limits.batch_statements),
+      /**
+       * What the writes were decided on. When the database moved past `revision`, the host runs
+       * each query again inside the transaction, before the statements, and refuses the batch
+       * with `precondition_failed` unless every one still gives the rows of its `digest`: two
+       * callers that read the same row cannot both write over it. No query listed: any write
+       * since `revision` refuses the batch.
+       */
+      reads: z
+        .strictObject({
+          revision: ReadMark.shape.revision,
+          queries: z
+            .array(Statement.extend({ digest: ReadMark.shape.digest }))
+            .max(limits.batch_reads),
+        })
+        .optional(),
+    }),
     result: z.strictObject({ results: z.array(QueryResult) }),
   },
   "kv.get": {
@@ -556,6 +625,35 @@ export const operations = {
     }),
   },
   /**
+   * Leaves a notification in the inbox a person has in the Organization, across its apps, under
+   * the Trust permission `notifications.in-app`. An unknown or disabled person is
+   * `precondition_failed`, as for a mail.
+   */
+  "notification.send": {
+    kind: "notification",
+    args: z.strictObject({
+      person: PersonId,
+      title: z.string().min(1).max(200),
+      body: z.string().max(1000).optional(),
+      /** Where it opens: a path of this app (`/deals/dl_1`), never another address. */
+      link: z
+        .string()
+        .max(1024)
+        .regex(/^\/([^\s/\\][^\s\\]*)?$/)
+        .optional(),
+      /** The message of the app it comes from (`deal.stale`): never a person's data. */
+      tag: z
+        .string()
+        .regex(/^[a-z][a-z0-9_.-]{0,63}$/)
+        .optional(),
+    }),
+    result: z.strictObject({
+      id: z.string(),
+      /** `captured`: this host has no Organization (development), so nobody's inbox has it. */
+      status: z.enum(["delivered", "captured"]),
+    }),
+  },
+  /**
    * Calls an address outside the Organization. No resource: the op is guarded by the Trust
    * permission `network.fetch`, whose `targets` name the hosts the app may reach
    * (`api.stripe.com`, `*.stripe.com`) and which an admin approved at install. https on its
@@ -679,6 +777,17 @@ export const operations = {
     }),
     result: z.strictObject({}),
   },
+  /**
+   * What the app says of the run it is in: its log lines, spans, counters, and the error it did
+   * not expect. The host adds them to the run of `ctx.request_id`, takes out the secrets it gave,
+   * and drops what is past the limits rather than refuse: a log never breaks an app. No resource,
+   * no permission, not audited.
+   */
+  "telemetry.write": {
+    kind: "telemetry",
+    args: TelemetryBatch,
+    result: z.strictObject({ dropped: z.int().nonnegative() }),
+  },
   /*
    * Administration (P2-14): the ops of the system app Administration, each guarded by a system
    * permission (a Clearance granted by Forgeron to one app id) and called with the ticket of the
@@ -783,24 +892,44 @@ export const operations = {
       history: z.array(z.json()),
     }),
   },
-  /** Whether only Official and Partner versions install here (off by default). */
-  "admin.trust.get": {
-    kind: "admin",
-    args: z.strictObject({}),
-    result: z.strictObject({ only_trusted: z.boolean(), official_builds_only: z.boolean() }),
-  },
+  /** What the admins ask of every version that installs here (everything off by default). */
+  "admin.trust.get": { kind: "admin", args: z.strictObject({}), result: TrustPolicy },
   /**
    * Turns "only Official and Partner apps" on or off, and, when given, "only apps built by
-   * Forgeron Cloud" (a version a developer built themselves and Forgeron counter-signed is then
-   * refused). Apps already installed keep running.
+   * Forgeron Cloud" and isolation mode. Apps already installed keep running.
    */
   "admin.trust.set": {
     kind: "admin",
     args: z.strictObject({
       only_trusted: z.boolean(),
       official_builds_only: z.boolean().optional(),
+      isolation: TrustPolicy.shape.isolation.optional(),
     }),
-    result: z.strictObject({ only_trusted: z.boolean(), official_builds_only: z.boolean() }),
+    result: TrustPolicy,
+  },
+  /**
+   * Checks every installed version (live, kept, waiting) against Forgeron's latest revocation
+   * list, read again first where the server can. `sequence` is 0 while it holds none.
+   */
+  "admin.trust.check": {
+    kind: "admin",
+    args: z.strictObject({}),
+    result: z.strictObject({
+      sequence: z.int().min(0),
+      issued_at: Timestamp.nullable(),
+      next_update: Timestamp.nullable(),
+      /** The list is more than 30 days late: what was revoked since is not known (SF6010). */
+      stale: z.boolean(),
+      versions: z.array(
+        z.strictObject({
+          app: AppId,
+          version: z.string(),
+          digest: z.string(),
+          state: z.enum(["live", "kept", "waiting"]),
+          revoked: Revoked.nullable(),
+        }),
+      ),
+    }),
   },
   /** Puts the waiting version live, as the admin of the ticket. */
   "admin.apps.approve": {
@@ -935,11 +1064,36 @@ export const operations = {
     }),
     result: z.strictObject({ events: z.array(z.json()), more: z.boolean() }),
   },
+  /** The runs of an app with their log lines, newest first, under `system.logs.read`. */
+  "admin.logs.search": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId, ...RunFilter.shape }),
+    result: RunPage,
+  },
+  /** One run in full: its calls to the host and its spans; null once it is no longer kept. */
+  "admin.logs.run": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId, run: z.string().min(1).max(256) }),
+    result: z.strictObject({ detail: RunDetail.nullable() }),
+  },
+  /** How much an app runs, how fast, how often it fails, by minute or by hour. */
+  "admin.metrics.get": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId, ...MetricsFilter.shape }),
+    result: MetricsView,
+  },
+  /** The errors of an app, the same ones grouped, the latest first. */
+  "admin.errors.list": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId }),
+    result: z.strictObject({ errors: z.array(ErrorGroup) }),
+  },
 } as const;
 
 /** The ops guarded by a Trust permission instead of a declared resource, and that permission. */
 export const permissionOps = {
   "email.send": "email.send",
+  "notification.send": "notifications.in-app",
   "http.fetch": "network.fetch",
   "people.get": "directory.members.read",
   "people.search": "directory.members.read",
@@ -966,6 +1120,10 @@ export const permissionOps = {
   "admin.secrets.set": "system.apps.manage",
   "admin.secrets.delete": "system.apps.manage",
   "admin.audit.search": "system.audit.read",
+  "admin.logs.search": "system.logs.read",
+  "admin.logs.run": "system.logs.read",
+  "admin.metrics.get": "system.logs.read",
+  "admin.errors.list": "system.logs.read",
 } as const satisfies Partial<Record<keyof typeof operations, string>>;
 
 /** The ops of the person of the ticket: no resource, no permission, a person's ticket. */
@@ -980,6 +1138,7 @@ export type OpResult<O extends OpName> = z.infer<(typeof operations)[O]["result"
 export const resourceSchemaFor = (op: OpName) =>
   op === "host.hello" ||
   op === "audit.record" ||
+  op === "telemetry.write" ||
   op in permissionOps ||
   (personOps as readonly string[]).includes(op)
     ? z.null()

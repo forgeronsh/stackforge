@@ -46,6 +46,7 @@ export function loadedCode(
       id: string,
       code: () => Promise<{
         compatibilityDate: string;
+        compatibilityFlags: string[];
         mainModule: string;
         modules: Record<string, WorkerModule>;
         globalOutbound: null;
@@ -68,6 +69,8 @@ export function loadedCode(
   const worker = () =>
     loader.get(id, async () => ({
       compatibilityDate: "2026-12-01",
+      // Only `node:async_hooks`, for `sf-run-context.js`: no other Node module.
+      compatibilityFlags: ["nodejs_als"],
       ...(await modules()),
       // An app reaches nothing but its host: no fetch to the internet from its code.
       globalOutbound: null,
@@ -140,8 +143,16 @@ const storage = Object.freeze({
 Object.defineProperty(globalThis, "caches", { value: storage, writable: false, configurable: false });
 `;
 
-/** The platform's own modules: `sf-main.js` runs `sf-no-cache.js`, then is the app's entry. */
-function withPlatformModules(entry: string, modules: WorkerModules): WorkerModules {
+/**
+ * What follows a run through its promises, for the SDK to put `console.log` in the log of the
+ * request that wrote it (`runtime/telemetry.ts`): an isolate answers several at once.
+ */
+const RUN_CONTEXT = `import { AsyncLocalStorage } from "node:async_hooks";
+globalThis[Symbol.for("stackforge.run-context")] = new AsyncLocalStorage();
+`;
+
+/** The platform's own modules: `sf-main.js` runs them first, then is the app's entry. */
+export function withPlatformModules(entry: string, modules: WorkerModules): WorkerModules {
   const target = JSON.stringify(`./${entry}`);
   return {
     mainModule: "sf-main.js",
@@ -149,7 +160,8 @@ function withPlatformModules(entry: string, modules: WorkerModules): WorkerModul
       ...modules.modules,
       // Imports run in order: the cache is gone before the app's first line.
       "sf-no-cache.js": NO_CACHE,
-      "sf-main.js": `import "./sf-no-cache.js";\nexport * from ${target};\nexport { default } from ${target};\n`,
+      "sf-run-context.js": RUN_CONTEXT,
+      "sf-main.js": `import "./sf-no-cache.js";\nimport "./sf-run-context.js";\nexport * from ${target};\nexport { default } from ${target};\n`,
     },
   };
 }

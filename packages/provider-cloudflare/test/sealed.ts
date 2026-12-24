@@ -63,6 +63,8 @@ async function keyPair(seed: number) {
 
 const orgKey = await keyPair(7);
 const buildKey = await keyPair(9);
+const revocationKey = await keyPair(17);
+const reviewKey = await keyPair(19);
 
 /** The trust root of the Organization `org`: its own key and a Forgeron build key. */
 export const trustRoot = (org: string, buildRole: "release-ca" | "official" = "release-ca") => ({
@@ -82,6 +84,18 @@ export const trustRoot = (org: string, buildRole: "release-ca" | "official" = "r
       id: "forgeron-release-test",
       role: buildRole,
       key: { alg: "ed25519", spki: buildKey.spki },
+      validFrom: "2026-12-01T00:00:00Z",
+    },
+    {
+      id: "forgeron-revocation-test",
+      role: "revocation",
+      key: { alg: "ed25519", spki: revocationKey.spki },
+      validFrom: "2026-12-01T00:00:00Z",
+    },
+    {
+      id: "forgeron-review-test",
+      role: "review",
+      key: { alg: "ed25519", spki: reviewKey.spki },
       validFrom: "2026-12-01T00:00:00Z",
     },
   ],

@@ -12,6 +12,7 @@ axum = { workspace = true, features = ["multipart"] }
 base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
+flate2.workspace = true
 getrandom.workspace = true
 serde.workspace = true
 http-body.workspace = true
@@ -22,6 +23,7 @@ lettre.workspace = true
 rcgen.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
+rustix.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
 serde_json.workspace = true
@@ -43,6 +45,7 @@ x509-parser.workspace = true
 [dev-dependencies]
 sf-bundle.workspace = true
 ed25519-dalek.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

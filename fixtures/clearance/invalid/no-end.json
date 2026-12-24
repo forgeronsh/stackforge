@@ -1,0 +1,11 @@
+{
+  "format": "stackforge.clearance/2",
+  "id": "clr_01JFXAAAAAAAAAAAAAAPAYRMKK",
+  "apps": [
+    "moreau.payroll"
+  ],
+  "permissions": [
+    "feature.ai-gateway"
+  ],
+  "issuedAt": "2026-12-17T09:00:00Z"
+}

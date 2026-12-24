@@ -18,9 +18,11 @@
 //! The installer does not run the app: the server hands it a [`Runtime`] that stops the app
 //! and opens its data on a given version (applying that version's migrations).
 
+pub mod certificate;
 mod data;
 mod installer;
 mod release;
+pub mod revocations;
 pub mod seal;
 pub mod semver;
 
@@ -29,7 +31,7 @@ pub use installer::{
     Update,
 };
 pub use release::{MigrationRef, migrations_digest};
-pub use seal::{Distribution, Policy, TrustLevel, Verified};
+pub use seal::{Distribution, PartnerGrant, Policy, Publisher, TrustLevel, Verified};
 
 /// Why the installer refused, with the code of C7 or C9 (`SF6003`, `SF7008`…).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

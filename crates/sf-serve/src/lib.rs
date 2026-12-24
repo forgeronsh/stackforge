@@ -6,12 +6,16 @@
 pub mod acme;
 mod admin;
 mod app;
+mod archive;
 mod authority;
+pub mod backup;
 mod bridges;
 mod codemode;
 pub mod dev;
+pub mod dev_control;
 pub mod door;
 mod files;
+mod floor;
 pub mod host_http;
 pub mod hub;
 pub mod install;
@@ -20,10 +24,13 @@ pub mod mcp;
 mod outside;
 pub mod people;
 pub mod private;
+pub mod revoke;
+mod runs;
 pub mod serve;
 pub mod server;
 pub mod sign_in;
 pub mod smtp;
+mod trust;
 pub mod vault;
 
 /// The host id in the tickets of a runtime that has no instance Identity yet (C9 `instance`).

@@ -12,11 +12,13 @@ use sf_core::exit::Exit;
 use sf_diagnostics::Finding;
 use sf_term::Term;
 
-use crate::cli::{CountersignArgs, JoinArgs, KeyArgs, PublishArgs, RevokeArgs, SubmitArgs};
+use crate::cli::{
+    ClearancesArgs, JoinArgs, KeyArgs, PartnerArgs, PublishArgs, RevokeArgs, SealArgs, SubmitArgs,
+};
 use crate::codes;
 use crate::deploy::{
-    Cloud, LOCKFILES, MAX_BYTES, MAX_FILES, POLL, answer, human_bytes, source_files, strings,
-    uploads,
+    Cloud, LOCKFILES, MAX_BYTES, MAX_FILES, POLL, answer, human_bytes, publisher_seal,
+    source_files, strings, uploads,
 };
 use crate::failure::Failure;
 use crate::pipeline;
@@ -30,6 +32,7 @@ fn state_label(state: &str) -> &'static str {
     match state {
         "uploading" => "uploading",
         "building" => "building",
+        "waiting-seal" => "waiting for your seal",
         "in-review" => "in review",
         "published" => "published",
         "changes-requested" => "changes requested",
@@ -48,7 +51,8 @@ pub fn join(term: &Term, args: &JoinArgs) -> Result<Exit, Failure> {
     let cloud = Cloud::new()?;
     term.header("developer join", &args.name, json!({ "name": args.name }));
     let step = term.step("Join", "the Developer Program");
-    let joined = match cloud.post_ok("/v1/developer", &json!({ "name": args.name })) {
+    let path = publisher_path(args.org.as_deref(), "developer");
+    let joined = match cloud.post_ok(&path, &json!({ "name": args.name })) {
         Ok(joined) => joined,
         Err(error) => {
             term.fail(step, "refused");
@@ -67,11 +71,84 @@ pub fn join(term: &Term, args: &JoinArgs) -> Result<Exit, Failure> {
     Ok(term.end(Exit::Done, json!({ "developer": joined.get("developer") })))
 }
 
+/// The address of `what` for the account, or for the Organization `org`.
+fn publisher_path(org: Option<&str>, what: &str) -> String {
+    org.map_or_else(
+        || format!("/v1/{what}"),
+        |org| format!("/v1/orgs/{org}/{what}"),
+    )
+}
+
+/// `stackforge developer partner --note <why> [--org <handle>]`.
+pub fn partner(term: &Term, args: &PartnerArgs) -> Result<Exit, Failure> {
+    let cloud = Cloud::new()?;
+    let who = args.org.as_deref().unwrap_or("your account");
+    term.header(
+        "developer partner",
+        who,
+        json!({ "organization": args.org }),
+    );
+    let step = term.step("Ask", "for the Partner badge");
+    let path = publisher_path(args.org.as_deref(), "partner");
+    let request = match cloud.post_ok(&path, &json!({ "note": args.note })) {
+        Ok(request) => request,
+        Err(error) => {
+            term.fail(step, "refused");
+            return Err(error);
+        }
+    };
+    term.ok(step, "Forgeron reads your request");
+    Ok(term.end(Exit::Done, json!({ "request": request })))
+}
+
+/// `stackforge developer clearances [--save <file>]`.
+pub fn clearances(term: &Term, args: &ClearancesArgs) -> Result<Exit, Failure> {
+    let cloud = Cloud::new()?;
+    let answer = cloud.get("/v1/clearances")?;
+    let granted = answer
+        .get("clearances")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    term.header("developer clearances", "", json!({}));
+    if granted.is_empty() {
+        term.line("  Forgeron granted you no exceptional permission.");
+    }
+    for one in &granted {
+        let text = |path: &str| {
+            one.pointer(path)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+        };
+        let permissions: Vec<&str> = one
+            .pointer("/clearance/permissions")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        term.line(&format!(
+            "  {}  {}  until {}",
+            text("/clearance/id"),
+            permissions.join(", "),
+            text("/clearance/expiresAt"),
+        ));
+    }
+    if let Some(path) = &args.save {
+        let envelopes: Vec<&Value> = granted.iter().filter_map(|c| c.get("envelope")).collect();
+        let text = format!("{:#}\n", json!(envelopes));
+        std::fs::write(path, text).map_err(|e| Failure::io(path, &e))?;
+        term.line(&format!("  Saved to {}", path.display()));
+    }
+    Ok(term.end(Exit::Done, json!({ "clearances": granted })))
+}
+
 /// `stackforge publish`: the app of this folder on your profile, built and sealed by Forgeron.
 pub fn publish(term: &Term, args: &PublishArgs) -> Result<Exit, Failure> {
     let dir = args.dir.clone().unwrap_or_else(|| PathBuf::from("."));
-    let project = Project::find(&dir)?;
+    let mut project = Project::find(&dir)?;
     let cloud = Cloud::new()?;
+    cloud.own(term, &mut project)?;
     term.header(
         "publish",
         &format!("{} → your profile", project.id),
@@ -154,6 +231,22 @@ pub fn publish(term: &Term, args: &PublishArgs) -> Result<Exit, Failure> {
     while text(&submission, "state") == "building" && since.elapsed() < FOLLOW_FOR {
         std::thread::sleep(POLL);
         submission = cloud.get(&format!("/v1/submissions/{id}"))?;
+    }
+    // Forgeron built and sealed it: this computer seals the same statement.
+    if text(&submission, "state") == "waiting-seal" {
+        let statement = submission
+            .pointer("/needs/seal/statement")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let sealed = publisher_seal(&cloud, statement)
+            .and_then(|seal| cloud.post_ok(&format!("/v1/submissions/{id}/seal"), &seal));
+        submission = match sealed {
+            Ok(value) => value,
+            Err(error) => {
+                term.fail(step, "not sealed");
+                return Err(error);
+            }
+        };
     }
     match text(&submission, "state") {
         "published" => term.ok(
@@ -291,15 +384,16 @@ pub fn list(term: &Term) -> Result<Exit, Failure> {
     Ok(term.end(Exit::Done, json!({ "submissions": rows })))
 }
 
-/// `stackforge countersign`: a bundle built here (or in your CI), sealed by Forgeron without
-/// Forgeron ever building it. The Static Analyser's verdict travels with the bundle's digest;
-/// Forgeron Cloud reads the archive, checks the manifest and seals it for every Organization.
-pub fn countersign(term: &Term, args: &CountersignArgs) -> Result<Exit, Failure> {
+/// `stackforge seal`: a bundle built here, sealed by you and by Forgeron, which does not build it.
+/// The Static Analyser's verdict travels with the bundle's digest; Forgeron Cloud reads the
+/// archive, checks the manifest, dates the bundle and seals it for every Organization. What asks
+/// for a build made by Forgeron (the Marketplace, `system.*` permissions) still refuses it.
+pub fn seal(term: &Term, args: &SealArgs) -> Result<Exit, Failure> {
     let dir = args.dir.clone().unwrap_or_else(|| PathBuf::from("."));
     let project = Project::find(&dir)?;
     let cloud = Cloud::new()?;
     term.header(
-        "countersign",
+        "seal",
         &format!("{} {}", project.id, project.version),
         json!({ "app": project.id, "version": project.version }),
     );
@@ -356,7 +450,7 @@ pub fn countersign(term: &Term, args: &CountersignArgs) -> Result<Exit, Failure>
         term.fail(step, &format!("{errors} refused"));
         return Err(Failure::new(Finding::error(
             codes::CLOUD_REFUSED,
-            "The Static Analyser refuses the project: Forgeron does not countersign it.",
+            "The Static Analyser refuses the project: Forgeron does not seal it.",
         )));
     }
     term.ok(step, &analysis.summary());
@@ -382,9 +476,9 @@ pub fn countersign(term: &Term, args: &CountersignArgs) -> Result<Exit, Failure>
     }
     term.ok(step, &human_bytes(bytes.len() as u64));
 
-    let step = term.step("Countersign", "Forgeron Cloud");
+    let step = term.step("Seal", "you and Forgeron Cloud");
     let sealed = cloud.post_ok(
-        "/v1/countersign",
+        "/v1/seal",
         &json!({
             "app": project.id,
             "bundle": blob,
@@ -403,12 +497,18 @@ pub fn countersign(term: &Term, args: &CountersignArgs) -> Result<Exit, Failure>
             return Err(error);
         }
     };
+    let signature = match with_own_seal(&cloud, &sealed) {
+        Ok(value) => value,
+        Err(error) => {
+            term.fail(step, "not sealed");
+            return Err(error);
+        }
+    };
     term.ok(
         step,
         &format!("{} {}", project.id, text(&sealed, "version")),
     );
 
-    let signature = sealed.get("signature").cloned().unwrap_or(Value::Null);
     let mut sealed_files = files;
     sealed_files.insert(
         sf_bundle::BUNDLE_SIGNATURE.to_owned(),
@@ -436,12 +536,49 @@ pub fn countersign(term: &Term, args: &CountersignArgs) -> Result<Exit, Failure>
     ));
     term.next(
         "stackforge deploy",
-        "installs it in production, where the Forgeron seal is required",
+        "sends the source instead, for Forgeron Cloud to build and install",
     );
     Ok(term.end(
         Exit::Done,
         json!({ "bundle": out.display().to_string(), "digest": digest, "logIndex": sealed.get("logIndex") }),
     ))
+}
+
+/// The signature of a bundle Forgeron just sealed, with this computer's own seal beside it, under
+/// the Identity certificate Forgeron Cloud gave for it.
+fn with_own_seal(cloud: &Cloud, sealed: &Value) -> Result<Value, Failure> {
+    let refused = || {
+        Failure::new(Finding::error(
+            codes::CLOUD_REFUSED,
+            "Forgeron Cloud gave no certificate for your own seal.",
+        ))
+    };
+    let certificate = sealed
+        .get("certificate")
+        .and_then(Value::as_str)
+        .ok_or_else(refused)?;
+    let statement = sealed
+        .pointer("/signature/signatures/0/dsseEnvelope/payload")
+        .and_then(Value::as_str)
+        .ok_or_else(refused)?;
+    let mut own = publisher_seal(cloud, statement)?;
+    let mut entry = own
+        .pointer_mut("/entry")
+        .map(Value::take)
+        .ok_or_else(refused)?;
+    if let Some(fields) = entry.as_object_mut() {
+        fields.insert(
+            "verificationMaterial".to_owned(),
+            json!({ "certificate": { "rawBytes": certificate }, "tlogEntries": [] }),
+        );
+    }
+    let mut signature = sealed.get("signature").cloned().ok_or_else(refused)?;
+    signature
+        .get_mut("signatures")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(refused)?
+        .push(entry);
+    Ok(signature)
 }
 
 /// `stackforge developer key --name <job>`: a service key for a CI job, shown once.
@@ -465,8 +602,8 @@ pub fn key(term: &Term, args: &KeyArgs) -> Result<Exit, Failure> {
         p.dim("Shown once. Keep it as the secret STACKFORGE_SERVICE_KEY of your CI job.")
     ));
     term.next(
-        "stackforge countersign",
-        "in the CI job: it uploads the bundle and has Forgeron countersign it",
+        "stackforge seal",
+        "in the CI job: it uploads the bundle and has Forgeron seal it",
     );
     Ok(term.end(Exit::Done, json!({ "key": made.get("key") })))
 }

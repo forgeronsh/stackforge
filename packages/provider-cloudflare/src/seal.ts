@@ -3,11 +3,16 @@
  * signed by the build authority's key. Only the Seal Worker calls it, and only for a bundle the
  * Builds service built: the digest it seals is the one the build produced, never one it is told.
  */
+import { isExceptional, needsForgeronBuild } from "@stackforge/contracts/manifest";
 import {
+  BUNDLE_SIGNATURE,
   IN_TOTO_PAYLOAD_TYPE,
   ReleaseStatementSchema,
+  SIGNATURE_FORMAT,
   SIGSTORE_BUNDLE_MEDIA_TYPE,
   type ReleaseStatement,
+  type SignatureEntry,
+  type SignatureEnvelope,
 } from "@stackforge/contracts/bundle";
 import { isReservedAppId, preAuthEncoding } from "@stackforge/contracts/trust";
 
@@ -30,6 +35,18 @@ export interface BuildSeal {
     payloadType: typeof IN_TOTO_PAYLOAD_TYPE;
     signatures: [{ sig: string; keyid: string }];
   };
+}
+
+/** The files of a bundle Forgeron sealed, its developer's seal added to signature.json. */
+export function addSeal(
+  files: Record<string, Uint8Array<ArrayBuffer>>,
+  publisher: SignatureEntry,
+): Record<string, Uint8Array<ArrayBuffer>> {
+  const { subject, signatures } = JSON.parse(
+    new TextDecoder().decode(files[BUNDLE_SIGNATURE]),
+  ) as SignatureEnvelope;
+  const envelope = { format: SIGNATURE_FORMAT, subject, signatures: [publisher, ...signatures] };
+  return { ...files, [BUNDLE_SIGNATURE]: new TextEncoder().encode(JSON.stringify(envelope)) };
 }
 
 export type SealRefusal =
@@ -163,12 +180,12 @@ export type CountersignRefusal =
   | SealRefusal;
 
 /**
- * Forgeron's production countersign of a bundle built elsewhere (the developer's workstation, CI
+ * Forgeron's production seal on a bundle built elsewhere (the developer's workstation, CI
  * or a service key): the Seal Worker reads the archive itself (never a digest or a statement it
  * is given), checks it is a whole app bundle of `app`, that the Static Analyser's run the CLI
  * reports was clean and ended in this very bundle, and that it asks for no `system.*` or
- * `feature.*` permission (those need a Clearance a person reads). It never builds, and sees no
- * source: the seal says "a recognized developer sent this, its analysis was clean".
+ * `feature.*` permission, but the `feature.*` Forgeron granted in advance (`cleared`; the server
+ * that installs it checks the Clearance itself). It never builds, and sees no source: the seal says "a recognized developer sent this, its analysis was clean".
  */
 export async function countersignBundle(
   input: {
@@ -177,6 +194,7 @@ export async function countersignBundle(
     owner: { kind: "person" | "organization"; handle: string };
     signer: { identity: string; via: "workstation" | "ci" | "service-key" };
     analysis: AnalysisClaim;
+    cleared?: readonly string[];
     at: string;
   },
   signer: Signer,
@@ -226,7 +244,9 @@ export async function countersignBundle(
   } catch {
     return { ok: false, reason: "bad_bundle", detail: "manifest.json" };
   }
-  const exceptional = permissions.find((p) => p.startsWith("system.") || p.startsWith("feature."));
+  const exceptional = permissions.find(
+    (p) => isExceptional(p) && (needsForgeronBuild(p) || !input.cleared?.includes(p)),
+  );
   if (exceptional !== undefined)
     return { ok: false, reason: "needs_clearance", detail: exceptional };
   const sealed = await sealBuild(checked.digest, checked.statement, signer, "countersigned");

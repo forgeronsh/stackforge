@@ -16,6 +16,13 @@
 )]
 #[serde(deny_unknown_fields)]
 pub struct Revocation {
+    #[serde(
+        rename = "compromisedAt",
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub compromised_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     pub kind: RevocationKind,
     pub reason: RevocationReason,
     #[serde(rename = "revokedAt")]
@@ -125,6 +132,10 @@ pub enum RevocationReason {
     Policy,
     #[serde(rename = "malware")]
     Malware,
+    #[serde(rename = "vulnerability")]
+    Vulnerability,
+    #[serde(rename = "right-withdrawn")]
+    RightWithdrawn,
     #[serde(rename = "account-closed")]
     AccountClosed,
 }
@@ -150,6 +161,8 @@ impl ::std::fmt::Display for RevocationReason {
             Self::LeftOrganization => f.write_str("left-organization"),
             Self::Policy => f.write_str("policy"),
             Self::Malware => f.write_str("malware"),
+            Self::Vulnerability => f.write_str("vulnerability"),
+            Self::RightWithdrawn => f.write_str("right-withdrawn"),
             Self::AccountClosed => f.write_str("account-closed"),
         }
     }
@@ -163,6 +176,8 @@ impl ::std::str::FromStr for RevocationReason {
             "left-organization" => Ok(Self::LeftOrganization),
             "policy" => Ok(Self::Policy),
             "malware" => Ok(Self::Malware),
+            "vulnerability" => Ok(Self::Vulnerability),
+            "right-withdrawn" => Ok(Self::RightWithdrawn),
             "account-closed" => Ok(Self::AccountClosed),
             _ => Err("invalid value".into()),
         }

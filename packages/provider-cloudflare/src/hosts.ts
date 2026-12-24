@@ -9,6 +9,12 @@ import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import {
   hostError,
   type AuditEvent,
+  type ErrorGroup,
+  type MetricsFilter,
+  type MetricsView,
+  type RunDetail,
+  type RunFilter,
+  type RunPage,
   type HostError,
   type HostReply,
   type RecordingHeader,
@@ -36,12 +42,18 @@ import {
   type CronJob,
   type DatabaseAccess,
   type FileInfo,
+  type OutgoingNotification,
   type HostDeps,
   type HostSetup,
   type ListedPerson,
   type Outside,
   type SentPart,
   type UploadState,
+  TELEMETRY_TABLES,
+  Telemetry,
+  runOfPath,
+  type RunEnd,
+  type RunStart,
   withLegacyFiles,
 } from "@stackforge/host-core";
 
@@ -71,7 +83,7 @@ import {
   type TableDump,
 } from "./dump.ts";
 import { BackupParts, type BackupStore, type SavedTables } from "./backup.ts";
-import { appOrigin } from "./address.ts";
+import { appOrigin, consoleDomainOf, type Domains } from "./address.ts";
 import { FILE_URL_PATH, signFileUrl, type UploadAnswer } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
 import { MailQueue, isMailQueueTable, type AppMailer } from "./mail-queue.ts";
@@ -85,9 +97,27 @@ export interface HostBindings {
   SF_BLOB_BUCKET?: R2Bucket;
   /** The domain Organizations live under, and the platform secret that signs file addresses. */
   SF_DOMAIN?: string;
+  /** The console's domain, where it is not the Organizations'. */
+  SF_CONSOLE_DOMAIN?: string;
+  /** The domains the Organizations were under before, with commas between them. */
+  SF_FORMER_DOMAINS?: string;
   SF_BACKUP_KEY?: string;
   /** The Organization's Org Host, which serves the directory of people and teams. */
   SF_ORG_HOST?: DurableObjectNamespace<DirectoryHost>;
+}
+
+/** The platform's domains, as its bindings say them; `null` on a server without one. */
+export function domainsOf(env: HostBindings): Domains | null {
+  if (env.SF_DOMAIN === undefined) return null;
+  const formerDomains = (env.SF_FORMER_DOMAINS ?? "")
+    .split(",")
+    .map((d) => d.trim())
+    .filter((d) => d !== "");
+  return {
+    domain: env.SF_DOMAIN,
+    ...(env.SF_CONSOLE_DOMAIN === undefined ? {} : { consoleDomain: env.SF_CONSOLE_DOMAIN }),
+    formerDomains,
+  };
 }
 
 /** What an App Host reads of its Org Host. */
@@ -100,6 +130,8 @@ interface DirectoryHost extends DurableObject {
   admin(op: string, args: unknown, by: string, caller: string): Promise<AdminReply>;
   /** A value of the Organization's Vault for the app: its own, or a person's. */
   secretValue(app: string, name: string, person: string | null): Promise<string | undefined>;
+  /** Leaves a notification of the app in a person's inbox; returns its id. */
+  notify(app: string, notification: OutgoingNotification): Promise<string>;
   /** Where a bridge call of the app `from` goes (Bridges v1). */
   bridgeTarget(
     from: string,
@@ -181,12 +213,14 @@ export interface AppData {
 
 /**
  * The host's tables a backup keeps: the audit is never rewound, tickets are short-lived, a mail
- * that waits to leave would leave again after a restore, and a file half sent is not a file.
+ * that waits to leave would leave again after a restore, and a file half sent is not a file. Logs
+ * and counters say what happened here: a restore changes neither.
  */
 const backedUp = (table: string) =>
   table !== "sf_audit" &&
   table !== "sf_ticket" &&
   table !== "sf_rt_joined" &&
+  !(TELEMETRY_TABLES as readonly string[]).includes(table) &&
   !isMailQueueTable(table) &&
   !isUploadTable(table);
 
@@ -211,6 +245,9 @@ export type RestorePoint = { kind: "bookmark"; bookmark: string } | { kind: "cop
 
 /** One database resource of one app: nothing but the app's own tables. */
 export class DatabaseObject extends DurableObject {
+  /** The time this database has been open, for the revisions it hands out: new when its content is replaced. */
+  #epoch: string = crypto.randomUUID();
+
   /** The bytes this database takes. */
   size(): number {
     return this.ctx.storage.sql.databaseSize;
@@ -224,6 +261,7 @@ export class DatabaseObject extends DurableObject {
     driver.exec("CREATE TABLE IF NOT EXISTS _sf_migration (n INTEGER PRIMARY KEY)");
     const done = Number(driver.exec("SELECT count(*) FROM _sf_migration").rows[0]?.[0] ?? 0);
     const pending = migrations.slice(done);
+    if (pending.length > 0) this.#epoch = crypto.randomUUID();
     this.ctx.storage.transactionSync(() => {
       for (const [i, sql] of pending.entries()) {
         driver.exec(sql);
@@ -403,6 +441,8 @@ export class DatabaseObject extends DurableObject {
   }
 
   #putBack(id: number): void {
+    // The counter of changes starts again on other rows: what was read before is no longer known.
+    this.#epoch = crypto.randomUUID();
     const sql = this.ctx.storage.sql;
     const saved = this.#saved(id);
     const copied = new Set(
@@ -432,7 +472,7 @@ export class DatabaseObject extends DurableObject {
   ): Promise<Outcome<unknown>> {
     if (kind === "batch" || !READS.test(String((payload as { sql?: unknown }).sql)))
       await this.#writable();
-    const db = new AppDatabase(durableSql(this.ctx.storage), readOnly);
+    const db = new AppDatabase(durableSql(this.ctx.storage), readOnly, this.#epoch);
     try {
       const result = kind === "query" ? db.query(payload as never) : db.batch(payload as never);
       return { ok: true, result };
@@ -467,6 +507,21 @@ const MOVES_ALARM = new Set([
   "schedule.cancel",
   "email.send",
 ]);
+
+/** The people a mail or a notification is for, by id; the call is not checked yet. */
+function recipientsOf(input: unknown): string[] {
+  const { op, args } = (input ?? {}) as { op?: unknown; args?: Record<string, unknown> };
+  if (op === "notification.send")
+    return typeof args?.["person"] === "string" ? [args["person"]] : [];
+  if (op !== "email.send") return [];
+  return ["to", "cc", "bcc"].flatMap((field) => {
+    const list = args?.[field];
+    return (Array.isArray(list) ? list : []).flatMap((to: { person?: unknown } | null) =>
+      typeof to?.person === "string" ? [to.person] : [],
+    );
+  });
+}
+
 /** How long the ticket of one job run lasts, at most. */
 const JOB_TICKET_SECONDS = 300;
 /** How long the app has to answer one of its jobs: as long as the job's ticket lives. */
@@ -477,6 +532,12 @@ const REQUEST_TICKET_SECONDS = 300;
 /** Who a ticket stands for (C9): a person through their session, or a job run. */
 export type TicketActor = TicketClaims["actor"];
 
+/** Why the app gave no answer, as its errors list it. */
+const appStopped = (error: unknown): NonNullable<RunEnd["error"]> => ({
+  type: "AppStopped",
+  message: (error instanceof Error ? error.message : String(error)).slice(0, 8000),
+});
+
 /**
  * The host of one installed app: host-api/1 on the SQLite of this object. Its alarm wakes it
  * for the earliest timer or cron, which it hands to the app with a ticket of the job's own.
@@ -484,6 +545,8 @@ export type TicketActor = TicketClaims["actor"];
 export class AppHostObject extends DurableObject<HostBindings> {
   #host: Host | null = null;
   #state: HostState | null = null;
+  /** The runs of the app: their log, their counters, kept when the app is configured again. */
+  readonly #telemetry: Telemetry;
   #config: AppHostConfig | null = null;
   #key: Promise<CryptoKey> | null = null;
   /** The Organization's directory, as the Org Host last gave it. */
@@ -504,6 +567,12 @@ export class AppHostObject extends DurableObject<HostBindings> {
     for (const statement of [CONFIG, TICKETS, AUDIT, MAIL, JOINED_TABLE])
       ctx.storage.sql.exec(statement);
     this.#mails = new MailQueue(ctx.storage.sql);
+    this.#telemetry = new Telemetry({
+      sql: durableSql(ctx.storage),
+      now: () => (this.#config?.now === undefined ? Date.now() : Date.parse(this.#config.now)),
+      version: () => this.#open()?.setup.app.version ?? "0.0.0",
+      later: (flush) => setTimeout(flush, 1000),
+    });
     // A page's keep-alive is answered without waking the host.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
   }
@@ -595,14 +664,16 @@ export class AppHostObject extends DurableObject<HostBindings> {
       requestId,
       REQUEST_TICKET_SECONDS,
     );
+    const path = `/api/${encodeURIComponent(action)}`;
+    const end = this.#begin({ id: requestId, ...runOfPath(path), path, person: person.id });
     const exports = (
       this.ctx as unknown as {
         exports: { HostCapability(o: { props: CapabilityProps }): unknown };
       }
     ).exports;
     const capability = exports.HostCapability({ props: { host: config.name, ticket } });
-    const response = await code.entrypoint({ host: capability }).fetch(
-      new Request(`https://app.internal/api/${encodeURIComponent(action)}`, {
+    const asked = code.entrypoint({ host: capability }).fetch(
+      new Request(`https://app.internal${path}`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -612,6 +683,14 @@ export class AppHostObject extends DurableObject<HostBindings> {
         body: JSON.stringify({ channel: where.ch, key: where.key ?? null }),
       }),
     );
+    let response: Response;
+    try {
+      response = await asked;
+    } catch (error) {
+      end({ error: appStopped(error) });
+      throw error;
+    }
+    end({ status: response.status });
     // An app that broke did not refuse: the page is told to try again.
     if (response.status >= 500) throw new Error(`authorize answered ${response.status}`);
     return allowed(await response.json());
@@ -1036,13 +1115,28 @@ export class AppHostObject extends DurableObject<HostBindings> {
     queue: string,
     messages: DueMessage[],
   ): Promise<void> {
-    const reply = (await this.#callBack(host, code, QUEUE_CALLBACK, {
+    // Each message is a run of its own, under the id the app gives it (the SDK's worker).
+    const batch = crypto.randomUUID();
+    const ends = new Map(
+      messages.map((m) => [
+        m.id,
+        this.#begin({ id: `${batch}:${m.id}`, kind: "queue", name: queue }),
+      ]),
+    );
+    const { reply: answer, error } = await this.#callBack(host, code, QUEUE_CALLBACK, {
+      requestId: batch,
       actor: { kind: "job", name: `queue:${queue}`, run: messages[0]!.id },
       body: { type: "queue.deliver", queue, messages },
-    })) as { ack?: unknown; retry?: unknown } | null;
+    });
+    const reply = answer as { ack?: unknown; retry?: unknown } | null;
     const ours = new Set(messages.map((m) => m.id));
     for (const id of Array.isArray(reply?.ack) ? (reply.ack as unknown[]) : [])
-      if (typeof id === "string" && ours.has(id)) state.messageDone(id);
+      if (typeof id === "string" && ours.has(id)) {
+        state.messageDone(id);
+        ends.get(id)?.({ ok: true });
+        ends.delete(id);
+      }
+    for (const end of ends.values()) end({ ok: false, ...(error === undefined ? {} : { error }) });
     const now = this.#config?.now ?? new Date().toISOString();
     for (const entry of Array.isArray(reply?.retry) ? (reply.retry as unknown[]) : []) {
       const { id, delay_seconds: delay } = (entry ?? {}) as Record<string, unknown>;
@@ -1052,22 +1146,45 @@ export class AppHostObject extends DurableObject<HostBindings> {
   }
 
   async #fire(host: string, code: AppCode, body: Record<string, unknown>): Promise<boolean> {
-    const reply = await this.#callBack(host, code, SCHEDULE_CALLBACK, {
+    const requestId = crypto.randomUUID();
+    const end = this.#begin({
+      id: requestId,
+      kind: body.source === "cron" ? "cron" : "timer",
+      name: String(body.schedule),
+    });
+    const { reply, error } = await this.#callBack(host, code, SCHEDULE_CALLBACK, {
+      requestId,
       actor: { kind: "job", name: String(body.schedule), run: String(body.run_id) },
       body,
     });
-    return (reply as { ok?: unknown } | null)?.ok === true;
+    const ok = (reply as { ok?: unknown } | null)?.ok === true;
+    end({ ok, ...(error === undefined ? {} : { error }) });
+    return ok;
   }
 
-  /** Calls the app back for its own work, with a ticket of the job; null unless it answers 200. */
+  /** A run the host starts itself; what it returns is called with how it ended. */
+  #begin(start: RunStart): (end: RunEnd) => void {
+    const at = Date.now();
+    this.#telemetry.open(start);
+    return (end) => this.#telemetry.close(start, end, Date.now() - at);
+  }
+
+  /**
+   * Calls the app back for its own work, with a ticket of the job: a null reply unless it answers
+   * 200, and why when it did not answer at all.
+   */
   async #callBack(
     host: string,
     code: AppCode,
     url: string,
-    { actor, body }: { actor: TicketActor; body: Record<string, unknown> },
-  ): Promise<unknown> {
+    {
+      actor,
+      body,
+      requestId,
+    }: { actor: TicketActor; body: Record<string, unknown>; requestId: string },
+  ): Promise<{ reply: unknown; error?: RunEnd["error"] }> {
     try {
-      const ticket = await this.#issue(actor, crypto.randomUUID(), JOB_TICKET_SECONDS);
+      const ticket = await this.#issue(actor, requestId, JOB_TICKET_SECONDS);
       const exports = (
         this.ctx as unknown as {
           exports: { HostCapability(o: { props: CapabilityProps }): unknown };
@@ -1079,16 +1196,16 @@ export class AppHostObject extends DurableObject<HostBindings> {
           method: "POST",
           headers: {
             "content-type": "application/json",
-            "x-stackforge-request-id": crypto.randomUUID(),
+            "x-stackforge-request-id": requestId,
           },
           body: JSON.stringify(body),
           // One job that never ends must not keep the others waiting.
           signal: AbortSignal.timeout(CALLBACK_MS),
         }),
       );
-      return response.status === 200 ? await response.json() : null;
-    } catch {
-      return null;
+      return { reply: response.status === 200 ? await response.json() : null };
+    } catch (error) {
+      return { reply: null, error: appStopped(error) };
     }
   }
 
@@ -1117,8 +1234,32 @@ export class AppHostObject extends DurableObject<HostBindings> {
    * The ticket of one request (C9, `sft1`): signed with this host's key, it says who asks and
    * lives a few minutes. Nothing is written: the host checks the MAC on each call.
    */
-  issueRequestTicket(actor: TicketActor, requestId: string): Promise<string> {
+  issueRequestTicket(actor: TicketActor, requestId: string, run?: RunStart): Promise<string> {
+    if (run !== undefined) this.#telemetry.open(run);
     return this.#issue(actor, requestId, REQUEST_TICKET_SECONDS);
+  }
+
+  /** The end of a run the front door handed to the app, `ms` after it started. */
+  endRun(run: RunStart, end: RunEnd, ms: number): void {
+    this.#telemetry.close(run, end, ms);
+  }
+
+  /** What this app logged and how it runs, for who the Org Host lets read it (`admin.logs.*`). */
+  logs(filter: RunFilter): RunPage {
+    return this.#telemetry.search(filter);
+  }
+
+  logOf(run: string): RunDetail | null {
+    return this.#telemetry.run(run);
+  }
+
+  metrics(filter: MetricsFilter): MetricsView {
+    this.#open();
+    return this.#telemetry.metrics(filter);
+  }
+
+  errors(): ErrorGroup[] {
+    return this.#telemetry.errors();
   }
 
   async #issue(actor: TicketActor, requestId: string, ttl: number): Promise<string> {
@@ -1247,18 +1388,21 @@ export class AppHostObject extends DurableObject<HostBindings> {
   }
 
   /**
-   * Whether the person of the call is not (or no longer active) in the directory read a moment
-   * ago: they may have just joined. Looked at before the call, so that a refusal is audited once.
+   * Whether the person of the call, or one it writes to, is not (or no longer active) in the
+   * directory read a moment ago: they may have just joined. Looked at before the call, so that a
+   * refusal is audited once.
    */
   async #justJoined(input: unknown): Promise<boolean> {
     const config = this.#config;
     const ticket = (input as { ctx?: { ticket?: unknown } } | null)?.ctx?.ticket;
     if (config === null || this.#directory === null || Date.now() <= this.#directoryAt)
       return false;
+    const people = this.#directory.people;
+    if (recipientsOf(input).some((id) => people[id]?.disabled ?? true)) return true;
     if (typeof ticket !== "string" || !ticket.startsWith("sft1.")) return false;
     const actor = await this.#signedActor(ticket, config.setup.app.id);
     if (actor?.kind !== "user" || actor.id === null) return false;
-    return this.#directory.people[actor.id]?.disabled ?? true;
+    return people[actor.id]?.disabled ?? true;
   }
 
   // The uploads a browser sends in parts to its signed address: the front door writes the bytes to
@@ -1350,7 +1494,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     };
     const databases: DatabaseAccess = {
       query: (name, args) => call(name, "query", args),
-      batch: (name, statements) => call(name, "batch", statements),
+      batch: (name, args) => call(name, "batch", args),
     };
     const last = () =>
       Array.from(sql.exec("SELECT seq, hash FROM sf_audit ORDER BY seq DESC LIMIT 1").raw())[0];
@@ -1358,9 +1502,10 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const bucket = this.env.SF_BLOB_BUCKET;
     const mailer = config.now === undefined ? this.#mailer() : null;
     const bridge = this.bridges();
-    const { SF_DOMAIN: ownDomain } = this.env;
+    const domains = domainsOf(this.env);
     this.#host = new Host(config.setup, {
       state: this.#state,
+      telemetry: this.#telemetry,
       ...this.#fileUrls(config),
       ...(bucket === undefined
         ? {}
@@ -1422,10 +1567,20 @@ export class AppHostObject extends DurableObject<HostBindings> {
               if (!reply.ok) throw new Failure(hostError(reply.kind, reply.message));
               return reply.value;
             },
+            notify: async (notification: OutgoingNotification) => {
+              const org = this.#orgOf(config);
+              const ns = this.env.SF_ORG_HOST;
+              if (org === null || ns === undefined)
+                throw new Failure(hostError("unavailable", "No Organization here."));
+              return euStub(ns, org).notify(config.setup.app.id, notification);
+            },
           }),
       ...(bridge === undefined ? {} : { bridge }),
       outside: this.outside(),
-      ...(ownDomain === undefined ? {} : { ownDomain }),
+      ownDomains:
+        domains === null
+          ? []
+          : [domains.domain, consoleDomainOf(domains), ...(domains.formerDomains ?? [])],
       // The app's message to the pages that joined the channel.
       realtime: (channel, key, event, data) => this.#hub().publish(channel, key, event, data),
       // On a platform that sends mail, it waits in the queue for the alarm; else it is kept here.

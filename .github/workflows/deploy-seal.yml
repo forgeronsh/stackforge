@@ -1,0 +1,88 @@
+# Deploys the Seal Worker of Forgeron Cloud (packages/provider-cloudflare, wrangler.seal.jsonc),
+# and makes the keys it lacks. By hand only (Actions, Deploy the Seal Worker, Run workflow),
+# before the Builds service when both change: a Seal Worker refuses a statement newer than it.
+#
+# A key is made here, put on the Worker and never shown; the log gives its public half, to add to
+# SF_AUTHORITIES (wrangler.jsonc). A key the Worker has already is never replaced.
+#
+# Its token is not the platform's: CLOUDFLARE_SEAL_TOKEN is scoped to the Worker forgeron-seal
+# alone, and kept in the GitHub environment `seal`, with CLOUDFLARE_ACCOUNT_ID from the repository.
+name: Deploy the Seal Worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: "Deploy to production (unticked: check only)"
+        type: boolean
+        default: false
+      keys:
+        description: "Then make the keys it lacks"
+        type: choice
+        options: ["none", "revocation", "review", "revocation and review"]
+        default: "none"
+
+permissions: {}
+
+# Never beside a deploy of the platform or of the builds, which call it.
+concurrency:
+  group: deploy-cloud
+  cancel-in-progress: false
+
+jobs:
+  seal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: seal
+    permissions:
+      contents: read
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    defaults:
+      run:
+        working-directory: packages/provider-cloudflare
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Check the configuration
+        run: bunx wrangler@4.176.0 deploy --config wrangler.seal.jsonc --dry-run
+      - name: Deploy
+        if: inputs.deploy && github.ref == 'refs/heads/main'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_SEAL_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error title=Missing secret::$name is not set (CLOUDFLARE_SEAL_TOKEN goes in the environment seal). Nothing was deployed."
+              exit 1
+            fi
+          done
+          bunx wrangler@4.176.0 deploy --config wrangler.seal.jsonc
+      - name: Make the keys it lacks
+        if: inputs.deploy && inputs.keys != 'none' && github.ref == 'refs/heads/main'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_SEAL_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          KEYS: ${{ inputs.keys }}
+        run: |
+          set -euo pipefail
+          held=$(bunx wrangler@4.176.0 secret list --config wrangler.seal.jsonc --format json)
+          echo "$held" | jq -e 'map(.name) | index("SF_RELEASE_KEY")' > /dev/null || {
+            echo "::error title=Unexpected Worker::it does not hold SF_RELEASE_KEY. No key was made."
+            exit 1
+          }
+          for key in revocation review; do
+            case "$KEYS" in *"$key"*) ;; *) continue ;; esac
+            if echo "$held" | jq -e --arg name "SF_${key^^}_KEY" 'map(.name) | index($name)' > /dev/null; then
+              echo "::notice title=Key kept::the Worker has its $key key already."
+            else
+              bun scripts/production-secrets.ts "--$key"
+            fi
+          done

@@ -199,6 +199,7 @@ pub mod limits {
     pub const SQL_PARAMS: usize = 100;
     pub const SQL_BYTES: usize = 100_000;
     pub const BATCH_STATEMENTS: usize = 100;
+    pub const BATCH_READS: usize = 1000;
     pub const KV_KEY_BYTES: usize = 512;
     pub const KV_VALUE_BYTES: usize = 1_048_576;
     pub const KV_LIST_LIMIT: u64 = 1000;
@@ -233,6 +234,7 @@ pub mod limits {
             "sql_params": SQL_PARAMS,
             "sql_bytes": SQL_BYTES,
             "batch_statements": BATCH_STATEMENTS,
+            "batch_reads": BATCH_READS,
             "kv_key_bytes": KV_KEY_BYTES,
             "kv_value_bytes": KV_VALUE_BYTES,
             "kv_list_limit": KV_LIST_LIMIT,
@@ -343,6 +345,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("step.put", Some(ResourceKind::Job)),
     ("realtime.publish", Some(ResourceKind::Realtime)),
     ("email.send", None),
+    ("notification.send", None),
     ("http.fetch", None),
     ("bridge.call", Some(ResourceKind::Bridge)),
     ("people.get", None),
@@ -362,6 +365,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("admin.apps.versions", None),
     ("admin.trust.get", None),
     ("admin.trust.set", None),
+    ("admin.trust.check", None),
     ("admin.apps.approve", None),
     ("admin.apps.decline", None),
     ("admin.apps.rollback", None),
@@ -373,11 +377,17 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("admin.secrets.set", None),
     ("admin.secrets.delete", None),
     ("admin.audit.search", None),
+    ("admin.logs.search", None),
+    ("admin.logs.run", None),
+    ("admin.metrics.get", None),
+    ("admin.errors.list", None),
+    ("telemetry.write", None),
 ];
 
 /// The ops guarded by a Trust permission instead of a declared resource, with that permission.
 pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("email.send", "email.send"),
+    ("notification.send", "notifications.in-app"),
     ("http.fetch", "network.fetch"),
     ("people.get", "directory.members.read"),
     ("people.search", "directory.members.read"),
@@ -393,6 +403,7 @@ pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("admin.apps.versions", "system.apps.manage"),
     ("admin.trust.get", "system.apps.manage"),
     ("admin.trust.set", "system.apps.manage"),
+    ("admin.trust.check", "system.apps.manage"),
     ("admin.apps.approve", "system.apps.manage"),
     ("admin.apps.decline", "system.apps.manage"),
     ("admin.apps.rollback", "system.apps.manage"),
@@ -404,6 +415,10 @@ pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("admin.secrets.set", "system.apps.manage"),
     ("admin.secrets.delete", "system.apps.manage"),
     ("admin.audit.search", "system.audit.read"),
+    ("admin.logs.search", "system.logs.read"),
+    ("admin.logs.run", "system.logs.read"),
+    ("admin.metrics.get", "system.logs.read"),
+    ("admin.errors.list", "system.logs.read"),
 ];
 
 /// Whether an op belongs to the Administration (P2-14): the server answers it, as the admin of

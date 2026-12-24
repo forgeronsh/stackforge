@@ -11,7 +11,7 @@ import { verifySeals } from "@stackforge/host-core/install";
 
 import { root } from "../test/bundle.ts";
 import { trustRoot } from "../test/sealed.ts";
-import { writeZip, type ZipEntry } from "../test/zip.ts";
+import { writeZip, type ZipEntry } from "./zip.ts";
 import { containerRunner, inspectBundle, requestProblem, type BuildRequest } from "./build.ts";
 import { localSigner } from "./signer.ts";
 import { sealRecordedBuild, type BuildSeal } from "./seal.ts";
@@ -118,7 +118,8 @@ describe("a build", () => {
       },
       "2026-12-17T12:00:00Z",
     );
-    expect(verdict).toMatchObject({ ok: true, distribution: "internal" });
+    // Forgeron's seal is recognized; the developer has yet to put theirs beside it.
+    expect(verdict).toMatchObject({ ok: false, code: "SF6036" });
   });
 
   it("gives a development release seven days", async () => {

@@ -8,7 +8,15 @@
  * An app is named by its address (`tasks` for `tasks-moreau.<domain>`), as the local server names
  * it by its label.
  */
-import type { AuditEvent } from "@stackforge/contracts/host-api";
+import {
+  MetricsFilter,
+  RunFilter,
+  type AuditEvent,
+  type ErrorGroup,
+  type MetricsView,
+  type RunDetail,
+  type RunPage,
+} from "@stackforge/contracts/host-api";
 import {
   AppAccess,
   adminOpPermission,
@@ -21,11 +29,14 @@ import {
   type Grants,
   type MarketplaceStore,
 } from "@stackforge/host-core";
-import type {
-  HistoryEntry,
-  InstallState,
-  Release,
-  SecretDeclaration,
+import { revocationsStale, revokedSet, type Revocations } from "@stackforge/contracts/trust";
+import {
+  revocationOf,
+  shownLevel,
+  type HistoryEntry,
+  type InstallState,
+  type Release,
+  type SecretDeclaration,
 } from "@stackforge/host-core/install";
 
 /** A person of the directory, as the Org Host lists them. */
@@ -83,8 +94,14 @@ export interface AdminOrg {
   setOnlyTrusted(value: boolean): void;
   officialBuildsOnly(): boolean;
   setOfficialBuildsOnly(value: boolean): void;
+  isolation(): { on: boolean; allow: string[] };
+  setIsolation(value: { on: boolean; allow: string[] }): void;
+  /** Reads Forgeron's revocation list again, when it can be reached. */
+  refreshRevocations(): Promise<void>;
   installState(app: string): InstallState | null;
   installHistory(app: string): HistoryEntry[];
+  /** Forgeron's revocation list, `null` before the first one. */
+  revocations(): Revocations | null;
   approveInstall(app: string, by: string): Promise<InstallResult>;
   declineInstall(app: string, by: string): Promise<InstallResult>;
   rollbackInstall(
@@ -101,6 +118,8 @@ export interface AdminOrg {
   }): Promise<void>;
   /** The audit of every app of the Organization, in no order. */
   auditOfApps(): Promise<AuditEvent[]>;
+  /** What an app logged and how it runs, read in its App Host. */
+  telemetryOf(app: string): AppTelemetry;
   /** The Marketplace of the Organization: Forgeron's apps, who asked, the install. */
   marketplace(): MarketplaceStore;
   /** Whether `person` is an active person of the Organization (anyone may ask for an app). */
@@ -111,6 +130,40 @@ export interface AdminOrg {
   secretsSet(app: string): Map<string, { updated: number; by: string }>;
   setSecret(app: string, name: string, value: string, by: string): Promise<number>;
   deleteSecret(app: string, name: string): boolean;
+}
+
+/** The App Host's own answers (`logs`, `metrics`, `errors`). */
+export interface AppTelemetry {
+  logs(filter: RunFilter): Promise<RunPage>;
+  logOf(run: string): Promise<RunDetail | null>;
+  metrics(filter: MetricsFilter): Promise<MetricsView>;
+  errors(): Promise<ErrorGroup[]>;
+}
+
+/** The ops that read what an app did, for Administration and for the CLI. */
+export type TelemetryOp =
+  | "admin.logs.search"
+  | "admin.logs.run"
+  | "admin.metrics.get"
+  | "admin.errors.list";
+
+/** Answers one of them on the App Host of the app; the caller already checked who asks. */
+export async function telemetryOp(
+  of: AppTelemetry,
+  op: TelemetryOp,
+  input: Record<string, unknown>,
+): Promise<unknown> {
+  const { app: _app, ...args } = input;
+  switch (op) {
+    case "admin.logs.search":
+      return of.logs(RunFilter.parse(args));
+    case "admin.logs.run":
+      return { detail: await of.logOf(String(args.run)) };
+    case "admin.metrics.get":
+      return of.metrics(MetricsFilter.parse(args));
+    case "admin.errors.list":
+      return { errors: await of.errors() };
+  }
 }
 
 const refuse = (message: string): AdminReply => ({
@@ -129,16 +182,71 @@ const sentence = (error: unknown): string => {
   return body.charAt(0).toUpperCase() + body.slice(1);
 };
 
-const version = (release: Release, live: boolean) => ({
-  version: release.version,
-  digest: release.digest,
-  received_at: release.receivedAt,
-  live_since: live ? (release.liveSince ?? release.receivedAt) : null,
-  sealed_by: release.sealedBy,
-  distribution: release.distribution,
-  trust_level: release.trustLevel ?? "developer",
-  ...(release.trustNote === undefined ? {} : { trust_note: release.trustNote }),
+/** What was revoked under `release`, and why; `null` when nothing was. */
+const revoked = (release: Release, list: Revocations | null) => {
+  const gone = revocationOf(release, list?.entries ?? []);
+  if (gone === null) return null;
+  const { kind, subject, reason, revokedAt } = gone;
+  return { kind, subject, reason, at: revokedAt };
+};
+
+const trustPolicy = (org: AdminOrg) => ({
+  only_trusted: org.onlyTrusted(),
+  official_builds_only: org.officialBuildsOnly(),
+  isolation: org.isolation(),
 });
+
+/** Every installed version against the revocation list held now. */
+const trustCheck = (org: AdminOrg) => {
+  const list = org.revocations();
+  return {
+    sequence: list?.sequence ?? 0,
+    issued_at: list?.issuedAt ?? null,
+    next_update: list?.nextUpdate ?? null,
+    stale: list !== null && revocationsStale(list, new Date().toISOString()),
+    versions: org.apps().flatMap(({ app }) => {
+      const state = org.installState(app);
+      if (state === null) return [];
+      const one = (release: Release, at: "live" | "kept" | "waiting") => ({
+        app,
+        version: release.version,
+        digest: release.digest,
+        state: at,
+        revoked: revoked(release, list),
+      });
+      return [
+        ...(state.current === null ? [] : [one(state.current, "live")]),
+        ...state.kept.map((r) => one(r, "kept")),
+        ...(state.pending === null ? [] : [one(state.pending.release, "waiting")]),
+      ];
+    }),
+  };
+};
+
+/** A version as an admin sees it now: its level, and what was revoked under it since. */
+const version = (release: Release, live: boolean, list: Revocations | null) => {
+  const { level, note } = shownLevel(
+    release,
+    list === null ? new Set() : revokedSet(list),
+    new Date().toISOString(),
+  );
+  const gone = revoked(release, list);
+  return {
+    version: release.version,
+    digest: release.digest,
+    received_at: release.receivedAt,
+    live_since: live ? (release.liveSince ?? release.receivedAt) : null,
+    sealed_by: release.sealedBy,
+    distribution: release.distribution,
+    trust_level: level,
+    ...(note === null ? {} : { trust_note: note }),
+    ...(gone === null
+      ? {}
+      : {
+          revoked: gone,
+        }),
+  };
+};
 
 type Permissions = Record<string, { level?: string; why?: string; targets?: string[] }>;
 
@@ -345,12 +453,13 @@ async function run(
       if (row === null) return refuse(`No app ${args.app} here.`);
       const state = org.installState(row.app);
       if (state === null) return refuse(`${args.app} is not installed from sealed bundles.`);
+      const list = org.revocations();
       return ok({
-        live: state.current ? version(state.current, true) : null,
-        kept: state.kept.map((r) => version(r, false)),
+        live: state.current ? version(state.current, true, list) : null,
+        kept: state.kept.map((r) => version(r, false, list)),
         waiting: state.pending
           ? {
-              version: version(state.pending.release, false),
+              version: version(state.pending.release, false, list),
               added: state.pending.added,
               permissions: permissionChanges(
                 state.current?.permissions as Permissions | undefined,
@@ -362,18 +471,16 @@ async function run(
       });
     }
     case "admin.trust.get":
-      return ok({
-        only_trusted: org.onlyTrusted(),
-        official_builds_only: org.officialBuildsOnly(),
-      });
+      return ok(trustPolicy(org));
     case "admin.trust.set":
       org.setOnlyTrusted(args.only_trusted);
       if (args.official_builds_only !== undefined)
         org.setOfficialBuildsOnly(args.official_builds_only);
-      return ok({
-        only_trusted: args.only_trusted,
-        official_builds_only: org.officialBuildsOnly(),
-      });
+      if (args.isolation !== undefined) org.setIsolation(args.isolation);
+      return ok(trustPolicy(org));
+    case "admin.trust.check":
+      await org.refreshRevocations();
+      return ok(trustCheck(org));
     case "admin.apps.approve":
     case "admin.apps.decline":
     case "admin.apps.rollback": {
@@ -435,6 +542,14 @@ async function run(
         .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : b.seq - a.seq));
       const limit = (args.limit as number | undefined) ?? 100;
       return ok({ events: matching.slice(0, limit), more: matching.length > limit });
+    }
+    case "admin.logs.search":
+    case "admin.logs.run":
+    case "admin.metrics.get":
+    case "admin.errors.list": {
+      const row = find(org, args.app);
+      if (row === null) return refuse(`No app ${args.app} here.`);
+      return ok(await telemetryOp(org.telemetryOf(row.app), op, args));
     }
     default:
       return { ok: false, kind: "unknown_op", message: "Not an Administration op." };

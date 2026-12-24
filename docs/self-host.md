@@ -1,0 +1,156 @@
+# Host your apps on your own server
+
+One Linux server runs the apps of your Organization, with their members, their data and their
+certificates. An Organization may have several servers: each has its own identity and its own data.
+
+## What you need
+
+- Linux with kernel 6.7 or later (Debian 13, Ubuntu 24.04, RHEL 10): each app is confined to its
+  own files.
+- A domain whose names all point to the server: `*.apps.example.com`.
+- Ports 80 and 443 open, or a reverse proxy in front.
+- A mail provider (SMTP): members sign in with a code they get by mail.
+
+## Install it with systemd
+
+Put `stackforge` and [Bun](https://bun.sh) in `/usr/local/bin`, then:
+
+```bash
+sudo useradd --system --home-dir /var/lib/stackforge --shell /usr/sbin/nologin stackforge
+sudo install -d -o stackforge -g stackforge -m 0700 /etc/stackforge /var/lib/stackforge
+sudo -u stackforge stackforge host init \
+  --org acme --name "Acme" --domain apps.example.com --admin you@example.com \
+  --smtp smtp.example.com --smtp-user apps@example.com
+sudoedit /etc/stackforge/smtp.password    # the mail provider's password
+sudo cp self-host/stackforge.service /etc/systemd/system/
+sudo systemctl enable --now stackforge
+```
+
+`host init` shows a **recovery key**. It opens the backups: keep it in your password manager, away
+from the server.
+
+Every other command runs as the server's account: `sudo -u stackforge stackforge host …`.
+
+## Or in a container
+
+```bash
+docker build -f self-host/Dockerfile -t stackforge <the folder of the stackforge binary>
+docker run --rm -v stackforge-etc:/etc/stackforge -v stackforge-data:/var/lib/stackforge \
+  stackforge init --org acme --name "Acme" --domain apps.example.com --admin you@example.com
+docker run -d --name stackforge --restart unless-stopped -p 80:80 -p 443:443 \
+  -v stackforge-etc:/etc/stackforge -v stackforge-data:/var/lib/stackforge stackforge
+docker exec stackforge stackforge host status
+```
+
+Keep both volumes: the data in one, the server's file and its recovery key in the other.
+
+## Install an app
+
+```bash
+stackforge build                                       # in the app's folder: writes a .sfb
+stackforge host install app.sfb                        # on the server; the same for an update
+stackforge host rollback notes 1.4.0                   # back to a version the server keeps
+stackforge host remove notes                           # its data is set aside, not erased
+```
+
+The server seals the app with your Organization's key. A version that asks for more access than
+the one before waits: `stackforge host approve notes`, or `decline`. A migration that destroys data
+is refused until you name it (`--confirm-migrations`).
+
+To keep the keys off the server, make them elsewhere (`stackforge trust init-root --org acme --out
+keys`), give the server only the root (`host init --root keys/root.json`), and seal each app on
+that machine (`stackforge trust seal app.sfb --org acme --keys keys`).
+
+## Apps sealed by Forgeron
+
+Your server trusts your Organization's key alone. To run apps that Forgeron seals too, give it
+Forgeron's public keys when you make it:
+
+```bash
+curl -o forgeron.json https://console.forgeron.sh/v1/trust-root
+stackforge host init … --with forgeron.json
+```
+
+The server then reads what Forgeron revoked every fifteen minutes. A revoked version keeps running,
+the admins get a mail, `host status` shows it, and it can no longer be installed. With no way out to
+the Internet, write `revocations = ""` under `[trust]` and bring the list yourself:
+
+```bash
+curl -o revocations.json https://console.forgeron.sh/v1/revocations
+stackforge host revocations revocations.json
+```
+
+## The people
+
+The first admin signs in at any app's address with the address given to `host init`.
+`stackforge host invite jules@example.com` invites someone, and shows the link too, for the day
+mail does not work.
+
+## HTTPS
+
+| `[https] mode` | Who has the certificate |
+| -------------- | ----------------------- |
+| `acme` (default) | The server gets one per address from Let's Encrypt and renews it. |
+| `files` | You: `cert` and `key`, read again when the files change. |
+| `proxy` | A reverse proxy in front. It must pass `Host` and set `X-Forwarded-For`. The server then listens on `127.0.0.1:8080`: in a container, set `listen = "0.0.0.0:8080"` and publish that port to the proxy only. |
+
+## Backups
+
+The server writes one encrypted file each day, in `/var/lib/stackforge/backups`, and keeps 30 of
+them. All the data in it is of the same moment. `stackforge host backup` makes one now.
+
+A backup on the disk that dies is no backup: copy it elsewhere with `after`, a command that gets
+the file's path as its last argument.
+
+```toml
+[backup]
+folder = "/var/lib/stackforge/backups"
+key_file = "/etc/stackforge/recovery.key"
+at = "03:00"   # UTC
+keep = 30
+after = ["/usr/local/bin/copy-backup"]
+```
+
+Each backup is complete, the files people sent included: with many of them, keep fewer or give
+`folder` a disk of its own. A backup that could fill the disk is refused, and the log says so.
+
+Try one now and then: `stackforge host restore --check <file>` reads it to its end.
+
+**To go back in time**, stop the server, run `stackforge host restore <file>`, start it. What was
+there is set aside in the data folder.
+
+**To start again on a new machine**, install the programs, write the recovery key in a file, and
+run `stackforge host restore <file> --key-file <key>`. The server's file, its identity, its apps
+and its data come back at the same paths.
+
+After a restore, everyone signs in again. A person disabled after the backup was made must be
+disabled again. Mails that waited are not sent, and removed apps are not in a backup.
+
+If you give the Vault's key in `STACKFORGE_VAULT_KEY`, it is not in the backup: keep it too.
+
+## Watch it
+
+- `stackforge host status`: the apps, the mail, the certificates, the last backup.
+- `http://127.0.0.1:9464/metrics` for Prometheus, and `/healthz`. Watch
+  `stackforge_backup_last_success_timestamp_seconds`, `stackforge_certificate_expiry_seconds`,
+  `stackforge_mail` and `stackforge_app_start_failures_total`.
+- The log is on standard output (`journalctl -u stackforge`); `--json` writes a line of JSON per
+  event. The server's own lines never hold a mail's text or a code; what an app prints is its own.
+
+## What an app can reach
+
+Each app runs in a process of its own that reads its own code, writes in a scratch folder and
+speaks to the server, nothing else: not the other apps, not the server's files or keys, not the
+network. It reaches the hosts its manifest declares through the server, never a private address.
+
+On a system that cannot do it the server refuses to start, unless `isolate_apps = false` is
+written under `[server]`: run then only apps you trust as much as the server itself.
+
+The apps run under the same account as the server, and an app can open the Unix sockets that this
+account can open: do not add it to a group such as `docker`. An app that found a hole in the Linux kernel
+would reach the rest: keep the system up to date, and give the server a machine of its own.
+
+## Update Stackforge
+
+Replace the binary (or the image) and restart. Make a backup first: a new version may change the
+form of the data, and only a restore goes back.

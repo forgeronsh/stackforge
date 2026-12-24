@@ -74,35 +74,113 @@ export function revokedSet(list: Revocations): RevokedSet {
   return new Set(list.entries.map((e) => `${e.kind}:${e.subject}`));
 }
 
+/** The kinds of keys a thief may hold: what they signed before the theft is still good. */
+const STOLEN_KINDS: ReadonlySet<string> = new Set(["device", "identity-certificate", "authority"]);
+
+/**
+ * Since when each stolen key of the list may have been in other hands, by `<kind>:<subject>`.
+ * Only what was revoked for a theft, and for nothing else, whose date Forgeron gave: anything
+ * else is revoked whatever the date.
+ */
+export function stolenSince(list: Revocations): ReadonlyMap<string, string> {
+  const since = new Map<string, string>();
+  const always = new Set<string>();
+  for (const e of list.entries) {
+    const key = `${e.kind}:${e.subject}`;
+    if (
+      !STOLEN_KINDS.has(e.kind) ||
+      e.reason !== "key-compromise" ||
+      e.compromisedAt === undefined
+    ) {
+      always.add(key);
+      continue;
+    }
+    const known = since.get(key);
+    if (known === undefined || Date.parse(e.compromisedAt) < Date.parse(known))
+      since.set(key, e.compromisedAt);
+  }
+  for (const key of always) since.delete(key);
+  return since;
+}
+
+/** What proves that a version existed at a date. A date its signer wrote proves nothing. */
+export interface AgeProofs {
+  /** When Forgeron built or dated it, from its own seal. */
+  builtAt?: string | undefined;
+  /** When this server first took it. */
+  receivedAt?: string | undefined;
+}
+
+/**
+ * What takes down a version that stands on `relies`, if anything: the first thing revoked,
+ * unless it is a stolen key and the version is proven older than the theft. Forgeron's date
+ * says nothing about one of the root's own keys: it may be the stolen one.
+ */
+export function revokedUnder(
+  relies: Iterable<string>,
+  policy: { revoked: RevokedSet; stolenSince?: ReadonlyMap<string, string> | undefined },
+  proofs: AgeProofs,
+): string | undefined {
+  for (const key of relies) {
+    if (!policy.revoked.has(key)) continue;
+    const since = Date.parse(policy.stolenSince?.get(key) ?? "");
+    const dates = key.startsWith("authority:")
+      ? [proofs.receivedAt]
+      : [proofs.builtAt, proofs.receivedAt];
+    if (!dates.some((at) => at !== undefined && Date.parse(at) < since)) return key;
+  }
+  return undefined;
+}
+
 export type ClearanceProblem =
   | "clearance_revoked"
   | "clearance_expired"
+  | "clearance_too_long"
+  | "clearance_names_nothing"
   | "clearance_other_app"
   | "clearance_other_organization"
+  | "clearance_other_publisher"
   | "clearance_version_outside"
   | "clearance_permission_missing";
 
+/** What a Clearance is checked against: the release, and who the seals prove published it. */
+export interface ClearedRelease extends Pick<ReleasePredicate, "app" | "signedFor"> {
+  owner?: ReleasePredicate["owner"];
+  /** The account a certificate proves. */
+  account?: string | undefined;
+}
+
+/** The longest a version 2 Clearance, or a Partner approval, lasts: 12 months. */
+const YEAR_MS = 366 * 24 * 60 * 60 * 1000;
+
 /**
- * Whether a Clearance lets a release use `permission` in the server of `organization`, at `now`
- * (RFC 3339). An organization's Clearance needs the release to be signedFor that organization,
- * and the server to be that organization's.
+ * Whether a Clearance lets a release use `permission` in the server of `organization` (its
+ * `instance`), at `now` (RFC 3339). In version 1, an organization's Clearance also needs the
+ * release to be signedFor that organization.
  */
 export function clearanceProblems(
   clearance: Clearance,
-  release: Pick<ReleasePredicate, "app" | "signedFor">,
-  context: { permission: string; organization: string; now: string; revoked: RevokedSet },
+  release: ClearedRelease,
+  context: {
+    permission: string;
+    organization: string;
+    instance?: string | undefined;
+    now: string;
+    revoked: RevokedSet;
+  },
 ): ClearanceProblem[] {
   const problems: ClearanceProblem[] = [];
   if (context.revoked.has(`clearance:${clearance.id}`)) problems.push("clearance_revoked");
-  if (clearance.expiresAt !== undefined && clearance.expiresAt <= context.now)
-    problems.push("clearance_expired");
-  if (clearance.app !== release.app.id) problems.push("clearance_other_app");
   if (
-    clearance.organization !== undefined &&
-    (release.signedFor !== clearance.organization ||
-      context.organization !== clearance.organization)
+    clearance.expiresAt !== undefined &&
+    Date.parse(clearance.expiresAt) <= Date.parse(context.now)
   )
-    problems.push("clearance_other_organization");
+    problems.push("clearance_expired");
+  problems.push(
+    ...(clearance.format === "stackforge.clearance/1"
+      ? targetProblems1(clearance, release, context)
+      : targetProblems2(clearance, release, context)),
+  );
   if (clearance.versions !== undefined) {
     const { from, until } = clearance.versions;
     if (
@@ -113,6 +191,57 @@ export function clearanceProblems(
   }
   if (!clearance.permissions.includes(context.permission))
     problems.push("clearance_permission_missing");
+  return problems;
+}
+
+type ClearanceOf<F extends Clearance["format"]> = Extract<Clearance, { format: F }>;
+
+function targetProblems1(
+  clearance: ClearanceOf<"stackforge.clearance/1">,
+  release: ClearedRelease,
+  context: { organization: string },
+): ClearanceProblem[] {
+  const problems: ClearanceProblem[] = [];
+  if (clearance.app !== release.app.id) problems.push("clearance_other_app");
+  if (
+    clearance.organization !== undefined &&
+    (release.signedFor !== clearance.organization ||
+      context.organization !== clearance.organization)
+  )
+    problems.push("clearance_other_organization");
+  return problems;
+}
+
+function targetProblems2(
+  { publishers, apps, places, issuedAt, expiresAt }: ClearanceOf<"stackforge.clearance/2">,
+  release: ClearedRelease,
+  context: { permission: string; organization: string; instance?: string | undefined },
+): ClearanceProblem[] {
+  const problems: ClearanceProblem[] = [];
+  if (Date.parse(expiresAt) - Date.parse(issuedAt) > YEAR_MS) problems.push("clearance_too_long");
+  const onlyPlaces = publishers === undefined && apps === undefined;
+  if (onlyPlaces && (places === undefined || !context.permission.startsWith("feature.")))
+    problems.push("clearance_names_nothing");
+  if (apps !== undefined && !apps.includes(release.app.id)) problems.push("clearance_other_app");
+  if (
+    places !== undefined &&
+    !places.some(
+      (p) =>
+        p.organization === context.organization &&
+        (p.instance === undefined || p.instance === context.instance),
+    )
+  )
+    problems.push("clearance_other_organization");
+  const { owner, account } = release;
+  if (
+    publishers !== undefined &&
+    !publishers.some((p) =>
+      p.kind === "person"
+        ? p.account === account
+        : owner?.kind === "organization" && p.handle === owner.handle,
+    )
+  )
+    problems.push("clearance_other_publisher");
   return problems;
 }
 
@@ -173,9 +302,6 @@ export type PartnerApprovalProblem =
   | "approval_other_publisher"
   | "approval_above_ceiling";
 
-/** The longest a Partner approval lasts: 12 months. */
-const APPROVAL_MAX_MS = 366 * 24 * 60 * 60 * 1000;
-
 /**
  * Whether a Partner approval lets the release (`app`, `publisher` = the account that sealed it,
  * the `permissions` it asks for) show the Partner badge at `now`. Above the ceiling is not a
@@ -189,7 +315,7 @@ export function partnerApprovalProblems(
   const problems: PartnerApprovalProblem[] = [];
   if (context.revoked.has(`partner-approval:${approval.id}`)) problems.push("approval_revoked");
   if (approval.expiresAt <= context.now) problems.push("approval_expired");
-  if (Date.parse(approval.expiresAt) - Date.parse(approval.issuedAt) > APPROVAL_MAX_MS)
+  if (Date.parse(approval.expiresAt) - Date.parse(approval.issuedAt) > YEAR_MS)
     problems.push("approval_too_long");
   if (approval.app !== release.app) problems.push("approval_other_app");
   if (approval.publisher.account !== release.publisher) problems.push("approval_other_publisher");

@@ -8,10 +8,12 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sf_contract::revocations::Revocation;
 use sf_contract::trust_envelope::TrustEnvelope;
 
 use crate::release::{self, MigrationRef};
-use crate::seal::{self, Asks, Distribution, Policy, TrustLevel};
+use crate::revocations::{revocation_of, still_good};
+use crate::seal::{self, Asks, Distribution, PartnerGrant, Policy, Publisher, TrustLevel};
 use crate::semver;
 use crate::{Refusal, data};
 
@@ -66,8 +68,20 @@ pub struct Release {
     /// SF6017 or SF6018 when a Partner approval did not apply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trust_note: Option<String>,
+    /// What it stands on, as revocations name it; empty in versions kept from before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relies: Vec<String>,
+    /// The developer whose device sealed it, proven by their Identity certificate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher: Option<Publisher>,
+    /// The Partner approval behind its level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partner: Option<PartnerGrant>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
+    /// When Forgeron built or dated it, from its own seal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub built_at: Option<String>,
     pub migrations: Vec<MigrationRef>,
     pub permissions: BTreeMap<String, Value>,
     #[serde(default, skip_serializing_if = "Value::is_null")]
@@ -161,6 +175,9 @@ pub struct Update {
     pub digest: Option<String>,
     /// The package's copy of signature.json, used when the archive carries none.
     pub signature: Option<Vec<u8>>,
+    /// The account the deploy came from: the bundle must carry its seal, with an Identity
+    /// certificate that proves it (SF6004 otherwise).
+    pub publisher: Option<String>,
 }
 
 /// What a rollback restores (C7, `rollback-request`).
@@ -312,6 +329,14 @@ impl Installer {
             policy,
             now,
         )?;
+        if let Some(account) = &update.publisher
+            && verified.publisher.as_ref().map(|p| &p.account) != Some(account)
+        {
+            return Err(Refusal::new(
+                "SF6004",
+                "The seal of the developer who deploys is missing, or their certificate expired.",
+            ));
+        }
         if let Some(expected) = &update.migrations
             && *expected != release::migrations_digest(&parsed.migrations)?
         {
@@ -359,7 +384,11 @@ impl Installer {
             sealed_by: verified.sealed_by,
             trust_level: verified.level,
             trust_note: verified.level_note.map(str::to_owned),
+            relies: verified.relies,
+            publisher: verified.publisher,
+            partner: verified.partner,
             expires_at: verified.expires_at,
+            built_at: verified.built_at,
             migrations: parsed.migrations.clone(),
             permissions,
             bridges: parsed
@@ -421,13 +450,16 @@ impl Installer {
         Ok(outcome)
     }
 
-    /// An admin approves the version waiting for more access: it installs now.
+    /// An admin approves the version waiting for more access: it installs now, unless something
+    /// it stands on was revoked, or it expired, while it waited.
     ///
     /// # Errors
-    /// When nothing waits, or the install fails (the live version keeps serving).
+    /// When nothing waits, the version may no longer go live, or the install fails (the live
+    /// version keeps serving).
     pub fn approve(
         &mut self,
         by: &str,
+        policy: &Policy,
         runtime: &mut dyn Runtime,
         now: DateTime<Utc>,
     ) -> Result<Outcome, Refusal> {
@@ -436,6 +468,7 @@ impl Installer {
             .pending
             .clone()
             .ok_or_else(|| Refusal::new("SF7009", "No version is waiting for an approval."))?;
+        still_good(&pending.release, policy, now)?;
         let outcome = self.activate(pending.release, runtime, now, Some(by))?;
         self.state.pending = None;
         self.save()?;
@@ -464,7 +497,8 @@ impl Installer {
 
     /// Goes back to a kept version (by version or digest), without rebuilding. If it expects an
     /// older schema, only [`Rollback::BeforeMigration`] goes, by restoring the point taken before
-    /// the first migration it lacks (SF7008 otherwise, with what would be lost).
+    /// the first migration it lacks (SF7008 otherwise, with what would be lost). Never to a
+    /// version that was revoked (SF6005).
     ///
     /// # Errors
     /// The refusal, with its code; on SF7008 and SF7009 before the switch, nothing changed.
@@ -472,6 +506,7 @@ impl Installer {
         &mut self,
         to: &str,
         restore: Rollback,
+        policy: &Policy,
         runtime: &mut dyn Runtime,
         now: DateTime<Utc>,
     ) -> Result<Outcome, Refusal> {
@@ -496,6 +531,7 @@ impl Installer {
             .get(position)
             .cloned()
             .ok_or_else(|| Refusal::new("SF7009", "The version vanished."))?;
+        still_good(&target, policy, now)?;
         let applied = self.state.applied.clone();
         if !applied.starts_with(&target.migrations) {
             return Err(Refusal::new(
@@ -791,6 +827,33 @@ impl Installer {
         {
             let _written = writeln!(file, "{line}");
         }
+    }
+
+    /// What `next`, a revocation list just taken, takes down of the live version that `held`, the
+    /// one before, did not. The version keeps serving; the history says why it was revoked.
+    pub fn flag_revoked(
+        &self,
+        held: &[Revocation],
+        next: &[Revocation],
+        now: DateTime<Utc>,
+    ) -> Option<(String, Revocation)> {
+        let live = self.state.current.as_ref()?;
+        let entry = revocation_of(live, next)?;
+        if revocation_of(live, held).is_some() {
+            return None;
+        }
+        self.log(
+            now,
+            "revoked",
+            &live.version,
+            json!({
+                "digest": live.digest,
+                "kind": entry.kind,
+                "subject": entry.subject,
+                "reason": entry.reason,
+            }),
+        );
+        Some((live.version.clone(), entry.clone()))
     }
 
     /// The history, oldest first.

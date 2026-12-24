@@ -26,4 +26,21 @@ export {
   type OutsideAnswer,
   type ProvidedStandIn,
 } from "./recording.ts";
+export {
+  AppError,
+  AppSpan,
+  CounterName,
+  ErrorGroup,
+  LogLevel,
+  LogLine,
+  MetricsFilter,
+  MetricsView,
+  RunDetail,
+  RunFilter,
+  RunKind,
+  RunPage,
+  RunView,
+  TELEMETRY_LIMITS,
+  TelemetryBatch,
+} from "./telemetry.ts";
 export { Base64, Metadata, ResourceName, SecretName, SqlValue, Timestamp } from "./values.ts";
