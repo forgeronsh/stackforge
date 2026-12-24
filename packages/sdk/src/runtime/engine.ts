@@ -123,6 +123,8 @@ interface Scope {
   emits?: readonly string[];
   syncWork: Promise<unknown>[];
   afterCommit: (() => Promise<void>)[];
+  /** Business events (`ctx.audit.record`): kept once the writes are. */
+  records: BusinessRecord[];
 }
 
 const randomId = (prefix: string) => {
@@ -278,6 +280,7 @@ export class Engine {
       ...(emits === undefined ? {} : { emits }),
       syncWork: [],
       afterCommit: [],
+      records: [],
     };
   }
 
@@ -285,6 +288,21 @@ export class Engine {
     // A sync handler may emit in turn: wait until no new work appears.
     while (scope.syncWork.length > 0) await Promise.all(scope.syncWork.splice(0));
     await scope.writes.flush();
+    for (const record of scope.records.splice(0)) await this.#keep(scope, record);
+  }
+
+  /** Writes a business event in the host's audit log, which knows who acts and for which request. */
+  async #keep(scope: Scope, record: BusinessRecord): Promise<void> {
+    this.#options.sinks.business(record);
+    const reply = await scope.session.reply("audit.record", null, {
+      event: record.event,
+      details: JSON.stringify(record.details),
+    });
+    // The writes are done: the action succeeded, and the loss of its event is told in the logs.
+    if (!reply.ok)
+      this.#log(scope, "error", `The audit event \`${record.event}\` was not kept.`, {
+        error: reply.error.message,
+      });
   }
 
   async #after(scope: Scope): Promise<void> {
@@ -412,7 +430,6 @@ export class Engine {
     const cache = new Map<string, unknown>();
     const registry = this.registry;
     const person = scope.caller.person;
-    const sinks = this.#options.sinks;
     const at = () => this.now().toISOString();
     const builtins: Record<string, () => unknown> = {
       clock: () => ({
@@ -429,7 +446,7 @@ export class Engine {
       }),
       audit: () => ({
         record: (event: string, details: Record<string, unknown> = {}) =>
-          sinks.business({
+          void scope.records.push({
             at: at(),
             event,
             details,

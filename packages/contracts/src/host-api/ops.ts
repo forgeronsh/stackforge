@@ -589,6 +589,20 @@ export const operations = {
     args: z.strictObject({ value: z.json() }),
     result: z.strictObject({}),
   },
+  /**
+   * A business event of the app worth keeping (who approved a discount), written in the audit log
+   * with the Trust decisions: the host adds the time, the person of the ticket and the request,
+   * and the chain keeps it from being rewritten. No resource, no permission: the event's name is
+   * the audit event's `resource`. `details` is JSON text, kept as it is.
+   */
+  "audit.record": {
+    kind: "audit",
+    args: z.strictObject({
+      event: z.string().min(1).max(100),
+      details: z.string().max(8192).optional(),
+    }),
+    result: z.strictObject({}),
+  },
   /*
    * Administration (P2-14): the ops of the system app Administration, each guarded by a system
    * permission (a Clearance granted by Forgeron to one app id) and called with the ticket of the
@@ -888,7 +902,10 @@ export type OpResult<O extends OpName> = z.infer<(typeof operations)[O]["result"
 
 /** The resource field of a call: a declared name, a secret name for `secret.get`, null for an op without resource. */
 export const resourceSchemaFor = (op: OpName) =>
-  op === "host.hello" || op in permissionOps || (personOps as readonly string[]).includes(op)
+  op === "host.hello" ||
+  op === "audit.record" ||
+  op in permissionOps ||
+  (personOps as readonly string[]).includes(op)
     ? z.null()
     : op === "secret.get"
       ? SecretName

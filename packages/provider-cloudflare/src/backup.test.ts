@@ -81,6 +81,20 @@ const names = async (cookie: string) => {
   return ((await list.json()) as { result: { name: string }[] }).result.map((g) => g.name).sort();
 };
 
+const bucketKeys = async (prefix: string) =>
+  (await (await worker.fetch(`/__test/bucket?list=${prefix}`)).json()) as string[];
+
+interface Rows {
+  result: { rows: unknown[][] };
+}
+const sql = (text: string) =>
+  appHost("call", {
+    op: "database.query",
+    resource: "main",
+    args: { sql: text, params: [] },
+    ctx: { request_id: "req_test" },
+  }) as Promise<Rows>;
+
 describe("backups of an Organization", () => {
   it("seals a backup for one Organization alone", async () => {
     const sealed = await sealBackup(SECRET, "globex", { hello: "world" });
@@ -139,8 +153,18 @@ describe("backups of an Organization", () => {
     };
     expect(hosting.backups).toHaveLength(1);
     expect(hosting.backups[0]).toMatchObject({ key, apps: ["local.hello"], files: 0 });
-    // Its size is the sealed bytes in the bucket.
-    expect(hosting.backups[0]?.bytes).toBe(raw.length);
+    // Its size is the sealed bytes in the bucket, its pieces included, which show nothing either.
+    let size = raw.length;
+    for (const part of await bucketKeys("globex.parts/")) {
+      const piece = atob(
+        (await (await worker.fetch(`/__test/bucket?key=${part}`)).json()) as string,
+      );
+      expect(piece.startsWith("sfb1")).toBe(true);
+      expect(piece).not.toContain("Ada");
+      size += piece.length;
+    }
+    expect(size).toBeGreaterThan(raw.length);
+    expect(hosting.backups[0]?.bytes).toBe(size);
     expect(hosting.backups[0]?.at).toBeGreaterThan(Date.now() - 60_000);
     expect(hosting.server).toBeGreaterThan(0);
     expect(hosting.apps).toEqual([
@@ -203,10 +227,72 @@ describe("backups of an Organization", () => {
     expect(await (await worker.fetch(`/__test/bucket?key=${key}`)).json()).toBeNull();
     const metaKey = `${key.replace("globex/", "globex.meta/")}.json`;
     expect(await (await worker.fetch(`/__test/bucket?key=${metaKey}`)).json()).toBeNull();
+    expect(await bucketKeys("globex.parts/")).toEqual([]);
     const left = (await appHost("exportData")) as { host: { rows: Record<string, unknown> } };
     expect(
       Object.values(left.host.rows).every((t) => (t as { values: [] }).values.length === 0),
     ).toBe(true);
     expect((await at(`${APP}/`)).status).toBe(404);
   });
+
+  it("backs up and restores an app too big for one call, or leaves it as it is", async () => {
+    await org("configureOrganization", { handle: "globex", root: trustRoot("globex") });
+    // Rows that reference rows after them, and a table without a rowid.
+    const tree = `CREATE TABLE node (id TEXT PRIMARY KEY NOT NULL, parent TEXT REFERENCES node (id));
+      CREATE TABLE code (id TEXT PRIMARY KEY NOT NULL, bytes BLOB) WITHOUT ROWID;`;
+    const v1 = await sealedBundle({
+      org: "globex",
+      app: "local.hello",
+      version: "1.0.0",
+      migrations: [GREETINGS, ["20261218000000_tree.sql", tree]],
+    });
+    expect(
+      await post("/__test/install?org=globex", { files: v1.files, update: { seq: 1 } }),
+    ).toMatchObject({ ok: true, outcome: "live" });
+    // 40 MB, more than one call between two Durable Objects carries.
+    await sql(`WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4000)
+      INSERT INTO greetings SELECT 'g' || i, 'n' || i, hex(randomblob(5000)), 'a', 'b', 'c', NULL
+      FROM n`);
+    await sql("INSERT INTO node VALUES ('a', NULL), ('b', 'a'), ('c', 'b')");
+    await sql("UPDATE node SET parent = 'c' WHERE id = 'a'");
+    await sql("INSERT INTO code VALUES ('x', x'00ff'), ('y', NULL)");
+    const facts = async () =>
+      (
+        await sql(`SELECT (SELECT count(*) || ' ' || sum(length(message)) || ' ' ||
+          sum(unicode(message) * rowid) FROM greetings), (SELECT group_concat(id || '>' || parent) FROM node),
+          (SELECT group_concat(id || hex(bytes)) FROM code)`)
+      ).result.rows;
+    const before = await facts();
+    expect(before[0]?.slice(1)).toEqual(["a>c,b>a,c>b", "x00FF,y"]);
+
+    // A write while the backup is read waits for its end; the app goes on reading.
+    const [taken] = await Promise.all([
+      org("backup") as Promise<{ key: string }>,
+      ...Array.from({ length: 20 }, (_, i) =>
+        sql(`INSERT INTO greetings VALUES ('late${i}', 'x', 'x', 'a', 'b', 'c', NULL)`),
+      ),
+    ]);
+    const parts = await bucketKeys("globex.parts/");
+    expect(parts.length).toBeGreaterThan(8);
+    await sql("DELETE FROM greetings");
+    await sql("DELETE FROM code");
+
+    expect(await org("restoreBackup", taken.key, { withoutBackup: true })).toMatchObject({
+      ok: true,
+      apps: 1,
+    });
+    await sql("DELETE FROM greetings WHERE id LIKE 'late%'");
+    expect(await facts()).toEqual(before);
+
+    // A piece is lost: the restore says so, and nothing changed.
+    await sql("DELETE FROM greetings WHERE id <> 'g1'");
+    const now = await facts();
+    await worker.fetch(`/__test/bucket?key=${parts.at(-2)}`, { method: "DELETE" });
+    expect(await org("restoreBackup", taken.key, { withoutBackup: true })).toEqual({
+      ok: false,
+      reason: "damaged_backup",
+    });
+    expect(await facts()).toEqual(now);
+    await org("destroy");
+  }, 30_000);
 });

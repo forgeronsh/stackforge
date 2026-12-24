@@ -225,6 +225,8 @@ pub enum HostCallOp {
     PersonPreferencesGet,
     #[serde(rename = "person.preferences.put")]
     PersonPreferencesPut,
+    #[serde(rename = "audit.record")]
+    AuditRecord,
     #[serde(rename = "admin.members.list")]
     AdminMembersList,
     #[serde(rename = "admin.members.invite")]
@@ -316,6 +318,7 @@ impl ::std::fmt::Display for HostCallOp {
             Self::TeamsList => f.write_str("teams.list"),
             Self::PersonPreferencesGet => f.write_str("person.preferences.get"),
             Self::PersonPreferencesPut => f.write_str("person.preferences.put"),
+            Self::AuditRecord => f.write_str("audit.record"),
             Self::AdminMembersList => f.write_str("admin.members.list"),
             Self::AdminMembersInvite => f.write_str("admin.members.invite"),
             Self::AdminMembersSetDisabled => f.write_str("admin.members.set_disabled"),
@@ -374,6 +377,7 @@ impl ::std::str::FromStr for HostCallOp {
             "teams.list" => Ok(Self::TeamsList),
             "person.preferences.get" => Ok(Self::PersonPreferencesGet),
             "person.preferences.put" => Ok(Self::PersonPreferencesPut),
+            "audit.record" => Ok(Self::AuditRecord),
             "admin.members.list" => Ok(Self::AdminMembersList),
             "admin.members.invite" => Ok(Self::AdminMembersInvite),
             "admin.members.set_disabled" => Ok(Self::AdminMembersSetDisabled),

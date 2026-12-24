@@ -42,6 +42,7 @@ const KEY = "https://cache.forgeron.test/shared";
 export default {
   async fetch(request) {
     const url = new URL(request.url);
+    if (url.pathname === "/crash") throw new Error("the app broke");
     if (url.pathname === "/who") return new Response(request.headers.get("x-stackforge-actor"));
     if (url.pathname === "/put") {
       await caches.default.put(KEY, new Response("default of " + url.hostname));
@@ -166,6 +167,19 @@ describe("the platform worker", () => {
       time_zone: null,
       levels: expect.arrayContaining(["read"]),
       assurance: { method: "passkey", at: expect.any(Number) },
+    });
+  });
+
+  it("answers for an app whose code stops, without telling the page why", async () => {
+    const reply = await at("https://cache-acme.forgeron.test/crash", { cookie: acme.cookie });
+    expect(reply.status).toBe(502);
+    expect(await reply.json()).toEqual({
+      ok: false,
+      error: {
+        code: "APP_FAILED",
+        message: "This app stopped on this request.",
+        requestId: reply.headers.get("x-stackforge-request-id"),
+      },
     });
   });
 

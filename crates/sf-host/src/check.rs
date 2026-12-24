@@ -256,6 +256,7 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         "admin.secrets.delete" => typed::<ops::HostOpsAdminSecretsDeleteArgs>(args),
         "admin.audit.search" => typed::<ops::HostOpsAdminAuditSearchArgs>(args),
         "person.preferences.get" => typed::<ops::HostOpsPersonPreferencesGetArgs>(args),
+        "audit.record" => typed::<ops::HostOpsAuditRecordArgs>(args),
         "person.preferences.put" => {
             typed::<ops::HostOpsPersonPreferencesPutArgs>(args)?;
             ok(args.get("value").is_some())

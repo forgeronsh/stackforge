@@ -128,3 +128,21 @@ describe("crons, as the host fires them", () => {
     expect(s.nextWake()).toBe("2026-12-17T19:00:00Z");
   });
 });
+
+describe("the keys of a kv store", () => {
+  it("go for good after they expire, as others are written", () => {
+    let now = "2027-01-10T10:00:00Z";
+    const sql = memorySqlite();
+    const s = new HostState(sql, { now: () => now, nextId: (prefix) => prefix });
+    const put = (key: string, args: Record<string, unknown> = {}) =>
+      s.kv("kv.put", "cache", { key, value: "v", encoding: "utf8", ...args });
+    const kept = () => Array.from(sql.exec("SELECT key FROM sf_kv ORDER BY key").rows, ([k]) => k);
+    put("forever");
+    put("minute", { ttl_seconds: 60 });
+    put("hour", { ttl_seconds: 3600 });
+    expect(kept()).toEqual(["forever", "hour", "minute"]);
+    now = "2027-01-10T10:01:00Z";
+    put("new");
+    expect(kept()).toEqual(["forever", "hour", "new"]);
+  });
+});

@@ -13,6 +13,7 @@ import { scalar, type SqlCell, type SqlDriver } from "./driver.ts";
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sf_kv (resource TEXT NOT NULL, key TEXT NOT NULL, value BLOB NOT NULL,
     metadata TEXT, expires_at TEXT, PRIMARY KEY (resource, key))`,
+  `CREATE INDEX IF NOT EXISTS sf_kv_expires ON sf_kv (expires_at) WHERE expires_at IS NOT NULL`,
   `CREATE TABLE IF NOT EXISTS sf_blob (resource TEXT NOT NULL, key TEXT NOT NULL, body BLOB NOT NULL,
     content_type TEXT, metadata TEXT NOT NULL, uploaded_at TEXT NOT NULL, etag TEXT NOT NULL,
     PRIMARY KEY (resource, key))`,
@@ -136,6 +137,12 @@ export class HostState {
           a.metadata === undefined ? null : JSON.stringify(a.metadata),
           expires,
         ],
+      );
+      // What expired is no longer read; it goes a little at a time, with the writes.
+      this.#sql.exec(
+        `DELETE FROM sf_kv WHERE rowid IN
+           (SELECT rowid FROM sf_kv WHERE expires_at <= ? ORDER BY expires_at LIMIT 20)`,
+        [now],
       );
       return {};
     }

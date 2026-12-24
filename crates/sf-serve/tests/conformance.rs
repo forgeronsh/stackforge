@@ -185,6 +185,7 @@ fn run_guarantee(
                     json!({
                         "op": e.0["op"], "decision": e.0["decision"], "reason": e.0["reason"],
                         "data_domain": e.0["data_domain"], "actor_id": e.0["actor"]["id"],
+                        "resource": e.0["resource"], "details": e.0["details"],
                     })
                 })
                 .collect();

@@ -56,7 +56,17 @@ import {
   socketPeers,
   type SocketPeer,
 } from "./realtime.ts";
-import { dumpTables, loadTables, type TableDump } from "./dump.ts";
+import {
+  dropOrder,
+  dumpSlices,
+  dumpTables,
+  insertRows,
+  loadTables,
+  sliceTables,
+  type SliceMark,
+  type TableDump,
+} from "./dump.ts";
+import { BackupParts, type BackupStore, type SavedTables } from "./backup.ts";
 import { appOrigin } from "./address.ts";
 import { FILE_URL_PATH, signFileUrl } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
@@ -158,8 +168,9 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
 
 /** What a backup keeps of one app (see {@link AppHostObject.exportData}). */
 export interface AppData {
-  host: TableDump;
-  databases: Record<string, TableDump>;
+  /** Rows in the backup itself (backups before the pieces, and the tests), or beside it. */
+  host: TableDump | SavedTables;
+  databases: Record<string, TableDump | SavedTables>;
   /** The files kept in the object store: listed here, their bytes are in the backup bucket. */
   files?: BackedUpFile[];
 }
@@ -174,6 +185,20 @@ const backedUp = (table: string) =>
   table !== "sf_rt_joined" &&
   !isMailQueueTable(table);
 
+/** Of which backup an export or a restore is part. */
+export interface BackupOf {
+  org: string;
+  app: string;
+  /** Where the pieces of this backup go; without it, the rows are in the answer. */
+  parts?: string;
+}
+
+/** How long the database waits for the next slice of a backup before it takes writes again. */
+const EXPORT_LEASE = 20_000;
+/** Where a restore prepares the tables of a database, before they replace the others. */
+const PREPARED = 0;
+const READS = /^\s*(select|explain)\b/i;
+
 type Outcome<T> = { ok: true; result: T } | { ok: false; error: HostError };
 
 /** Where a database can go back to (see {@link DatabaseObject.restorePoint}). */
@@ -187,7 +212,8 @@ export class DatabaseObject extends DurableObject {
   }
 
   /** Applies the migrations not applied yet, all or none; returns how many ran. */
-  migrate(migrations: string[]): number {
+  async migrate(migrations: string[]): Promise<number> {
+    await this.#writable();
     const driver = durableSql(this.ctx.storage);
     // Applied once: a migration already in place is never run again.
     driver.exec("CREATE TABLE IF NOT EXISTS _sf_migration (n INTEGER PRIMARY KEY)");
@@ -224,14 +250,82 @@ export class DatabaseObject extends DurableObject {
     this.ctx.abort();
   }
 
-  /** Every table of the app, with its rows: what a backup keeps. */
+  /** Every table of the app, with its rows: what a backup keeps of a small database. */
   exportTables(): TableDump {
     return dumpTables(this.ctx.storage);
   }
 
-  /** Puts back the tables of a backup, in place of every table there is now. */
-  importTables(dump: TableDump): void {
-    loadTables(this.ctx.storage, dump);
+  /** A backup reads the tables in slices: writes wait until it ends, so all are of one moment. */
+  #export: { id: string; until: number; done: Promise<void>; end: () => void } | null = null;
+
+  async #writable(): Promise<void> {
+    while (this.#export !== null) {
+      const { until, done } = this.#export;
+      const left = until - Date.now();
+      // A backup that stopped half-way (its host restarted) does not hold the writes for ever.
+      if (left <= 0) this.#export = null;
+      else await Promise.race([done, new Promise((resolve) => setTimeout(resolve, left))]);
+    }
+  }
+
+  /** Starts an export: the schema, and the `id` its slices are asked with. */
+  async exportStart(): Promise<{ id: string; schema: TableDump["schema"] }> {
+    await this.#writable();
+    let end = () => {};
+    const done = new Promise<void>((resolve) => (end = resolve));
+    const id = crypto.randomUUID();
+    this.#export = { id, until: Date.now() + EXPORT_LEASE, done, end };
+    return { id, schema: this.#tables().map((t) => ({ ...t, table: t.name })) };
+  }
+
+  /** The next slice of the export `id`; throws when it waited too long, as writes went on. */
+  exportSlice(id: string, from: SliceMark): ReturnType<typeof sliceTables> {
+    if (this.#export?.id !== id || this.#export.until <= Date.now())
+      throw new Error("The export of the database expired.");
+    this.#export.until = Date.now() + EXPORT_LEASE;
+    const tables = this.#tables().map((t) => ({ ...t, table: t.name }));
+    return sliceTables(
+      this.ctx.storage,
+      tables.filter((t) => t.type === "table"),
+      from,
+    );
+  }
+
+  exportEnd(id: string): void {
+    if (this.#export?.id !== id) return;
+    this.#export.end();
+    this.#export = null;
+  }
+
+  /** Starts a restore beside the live tables, which do not change until {@link importEnd}. */
+  importStart(schema: TableDump["schema"]): void {
+    this.ctx.storage.transactionSync(() => {
+      this.#drop(PREPARED);
+      this.#remember(PREPARED, schema);
+    });
+  }
+
+  importSlice(rows: TableDump["rows"]): void {
+    const sql = this.ctx.storage.sql;
+    this.ctx.storage.transactionSync(() => {
+      for (const [table, { columns }] of Object.entries(rows))
+        if (columns.length > 0)
+          sql.exec(
+            `CREATE TABLE IF NOT EXISTS "_sf_rp${PREPARED}_${table}" (${columns
+              .map((c) => `"${c}"`)
+              .join(", ")})`,
+          );
+      insertRows(this.ctx.storage, rows, (table) => `_sf_rp${PREPARED}_${table}`);
+    });
+  }
+
+  /** The prepared tables take the place of every table there is now, in one transaction. */
+  async importEnd(): Promise<void> {
+    await this.#writable();
+    this.ctx.storage.transactionSync(() => {
+      this.#putBack(PREPARED);
+      this.#drop(PREPARED);
+    });
   }
 
   /** Erases the database for good: the Organization is deleted. */
@@ -252,33 +346,24 @@ export class DatabaseObject extends DurableObject {
     );
   }
 
-  #copy(): number {
+  /** Keeps what a set of tables is made of; their rows go in tables of their own. */
+  #remember(id: number, schema: { type: string; name: string; sql: string }[]): void {
     const sql = this.ctx.storage.sql;
-    sql.exec(
-      "CREATE TABLE IF NOT EXISTS _sf_rp (id INTEGER NOT NULL, type TEXT NOT NULL, name TEXT NOT NULL, sql TEXT NOT NULL)",
-    );
-    const id = Number(
-      Array.from(sql.exec("SELECT coalesce(max(id), 0) + 1 FROM _sf_rp").raw())[0]?.[0],
-    );
-    this.ctx.storage.transactionSync(() => {
-      for (const t of this.#tables()) {
-        sql.exec(
-          "INSERT INTO _sf_rp (id, type, name, sql) VALUES (?, ?, ?, ?)",
-          id,
-          t.type,
-          t.name,
-          t.sql,
-        );
-        if (t.type === "table")
-          sql.exec(`CREATE TABLE "_sf_rp${id}_${t.name}" AS SELECT * FROM "${t.name}"`);
-      }
-    });
-    return id;
+    sql.exec(RESTORE_POINTS);
+    for (const t of schema)
+      sql.exec(
+        "INSERT INTO _sf_rp (id, type, name, sql) VALUES (?, ?, ?, ?)",
+        id,
+        t.type,
+        t.name,
+        t.sql,
+      );
   }
 
-  #putBack(id: number): void {
+  #saved(id: number): { type: string; name: string; sql: string }[] {
     const sql = this.ctx.storage.sql;
-    const saved = Array.from(
+    sql.exec(RESTORE_POINTS);
+    return Array.from(
       sql
         .exec(
           "SELECT type, name, sql FROM _sf_rp WHERE id = ? ORDER BY type = 'table' DESC, name",
@@ -287,19 +372,61 @@ export class DatabaseObject extends DurableObject {
         .raw(),
       ([type, name, text]) => ({ type: String(type), name: String(name), sql: String(text) }),
     );
+  }
+
+  #drop(id: number): void {
+    const sql = this.ctx.storage.sql;
+    for (const t of this.#saved(id))
+      if (t.type === "table") sql.exec(`DROP TABLE IF EXISTS "_sf_rp${id}_${t.name}"`);
+    sql.exec("DELETE FROM _sf_rp WHERE id = ?", id);
+  }
+
+  #copy(): number {
+    const sql = this.ctx.storage.sql;
+    sql.exec(RESTORE_POINTS);
+    const id = Number(
+      Array.from(sql.exec("SELECT coalesce(max(id), 0) + 1 FROM _sf_rp").raw())[0]?.[0],
+    );
     this.ctx.storage.transactionSync(() => {
-      for (const t of this.#tables()) if (t.type === "table") sql.exec(`DROP TABLE "${t.name}"`);
+      const tables = this.#tables();
+      this.#remember(id, tables);
+      for (const t of tables)
+        if (t.type === "table")
+          sql.exec(`CREATE TABLE "_sf_rp${id}_${t.name}" AS SELECT * FROM "${t.name}"`);
+    });
+    return id;
+  }
+
+  #putBack(id: number): void {
+    const sql = this.ctx.storage.sql;
+    const saved = this.#saved(id);
+    const copied = new Set(
+      Array.from(sql.exec("SELECT name FROM sqlite_master WHERE type = 'table'").raw(), ([name]) =>
+        String(name),
+      ),
+    );
+    this.ctx.storage.transactionSync(() => {
+      // Tables come back in any order: references are checked when the transaction ends.
+      sql.exec("PRAGMA defer_foreign_keys = ON");
+      for (const name of dropOrder(this.#tables().map((t) => ({ ...t, table: t.name }))))
+        sql.exec(`DROP TABLE "${name}"`);
       for (const t of this.#tables())
         sql.exec(`DROP ${t.type.toUpperCase()} IF EXISTS "${t.name}"`);
       for (const t of saved) {
         sql.exec(t.sql);
-        if (t.type === "table")
+        if (t.type === "table" && copied.has(`_sf_rp${id}_${t.name}`))
           sql.exec(`INSERT INTO "${t.name}" SELECT * FROM "_sf_rp${id}_${t.name}"`);
       }
     });
   }
 
-  run(kind: "query" | "batch", payload: unknown, readOnly: boolean): Outcome<unknown> {
+  async run(
+    kind: "query" | "batch",
+    payload: unknown,
+    readOnly: boolean,
+  ): Promise<Outcome<unknown>> {
+    if (kind === "batch" || !READS.test(String((payload as { sql?: unknown }).sql)))
+      await this.#writable();
     const db = new AppDatabase(durableSql(this.ctx.storage), readOnly);
     try {
       const result = kind === "query" ? db.query(payload as never) : db.batch(payload as never);
@@ -310,6 +437,9 @@ export class DatabaseObject extends DurableObject {
     }
   }
 }
+
+const RESTORE_POINTS = `CREATE TABLE IF NOT EXISTS _sf_rp (id INTEGER NOT NULL, type TEXT NOT NULL,
+  name TEXT NOT NULL, sql TEXT NOT NULL)`;
 
 const CONFIG = "CREATE TABLE IF NOT EXISTS sf_config (k TEXT PRIMARY KEY, v TEXT NOT NULL)";
 /** The fixed tickets of a recording; the tickets of requests and jobs are signed, not kept. */
@@ -547,13 +677,28 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /**
    * What a backup keeps of this app: its databases and the host's state (keys, files, queues,
-   * timers, preferences), but not the audit, which a restore never rewinds, nor tickets.
+   * timers, preferences), but not the audit, which a restore never rewinds, nor tickets. The
+   * rows are sealed here in pieces of a few megabytes and kept beside the backup, whatever the
+   * size of the app: neither one call nor the memory of an object would hold them all.
    */
-  async exportData(where?: { org: string; app: string }): Promise<AppData> {
-    const databases: Record<string, TableDump> = {};
+  async exportData(where?: BackupOf): Promise<AppData> {
+    const databases: AppData["databases"] = {};
+    const parts = this.#backupParts(where);
+    const base = `${where?.parts ?? ""}${where?.app ?? ""}`;
     for (const name of this.#databaseNames())
-      databases[name] = await this.#database(name).exportTables();
-    const data: AppData = { host: dumpTables(this.ctx.storage, backedUp), databases };
+      databases[name] =
+        parts === null
+          ? await this.#database(name).exportTables()
+          : await this.#exportDatabase(name, parts, `${base}/${name}`);
+    let host: AppData["host"];
+    if (parts === null) host = dumpTables(this.ctx.storage, backedUp);
+    else {
+      const { schema, slices } = dumpSlices(this.ctx.storage, backedUp);
+      host = { schema, parts: [] };
+      for (const [i, rows] of slices.entries())
+        host.parts.push(await parts.save(`${base}.host/${i}`, rows));
+    }
+    const data: AppData = { host, databases };
     const buckets = this.#fileBuckets();
     if (where !== undefined && buckets !== null)
       data.files = await backUpFiles(
@@ -564,6 +709,50 @@ export class AppHostObject extends DurableObject<HostBindings> {
         where.app,
       );
     return data;
+  }
+
+  /** Where the pieces of backups are kept; the platform says. */
+  protected backupStore(): BackupStore | null {
+    return null;
+  }
+
+  #backupParts(where: BackupOf | undefined): BackupParts | null {
+    const store = this.backupStore();
+    const secret = this.env.SF_BACKUP_KEY;
+    return where?.parts === undefined || store === null || secret === undefined
+      ? null
+      : new BackupParts(store, secret, where.org);
+  }
+
+  async #exportDatabase(name: string, parts: BackupParts, at: string): Promise<SavedTables> {
+    const database = this.#database(name);
+    const { id, schema } = await database.exportStart();
+    try {
+      const saved: SavedTables = { schema, parts: [] };
+      let mark: SliceMark | null = { table: 0, after: null };
+      while (mark !== null) {
+        const slice = (await database.exportSlice(id, mark)) as ReturnType<typeof sliceTables>;
+        saved.parts.push(await parts.save(`${at}/${saved.parts.length}`, slice.rows));
+        mark = slice.next;
+      }
+      return saved;
+    } finally {
+      await database.exportEnd(id);
+    }
+  }
+
+  /** The rows of saved tables, a slice at a time. */
+  async *#rowsOf(
+    saved: TableDump | SavedTables,
+    where: BackupOf | undefined,
+  ): AsyncGenerator<TableDump["rows"]> {
+    if ("rows" in saved) {
+      yield saved.rows;
+      return;
+    }
+    const parts = this.#backupParts(where);
+    if (parts === null) throw new Error("Backups are not set up on this platform.");
+    for (const part of saved.parts) yield await parts.open(part);
   }
 
   /** What this app takes, in bytes: its databases, its own host, and the files it keeps. */
@@ -597,15 +786,43 @@ export class AppHostObject extends DurableObject<HostBindings> {
   }
 
   /** Puts back what {@link exportData} gave: the version it ran is the Org Host's to set. */
-  async importData(data: AppData, where?: { org: string; app: string }): Promise<void> {
+  async importData(data: AppData, where?: BackupOf): Promise<void> {
+    await this.prepareImport(data, where);
+    await this.finishImport(data, where);
+  }
+
+  /**
+   * The long part of a restore: every piece is read, checked and put beside the live tables.
+   * When one is missing or damaged it throws, and the app is as it was.
+   */
+  async prepareImport(data: AppData, where?: BackupOf): Promise<void> {
+    for await (const _ of this.#rowsOf(data.host, where));
+    for (const [name, saved] of Object.entries(data.databases)) {
+      const database = this.#database(name);
+      await database.importStart(saved.schema);
+      for await (const rows of this.#rowsOf(saved, where)) await database.importSlice(rows);
+    }
+  }
+
+  /** The short part: what {@link prepareImport} prepared takes the place of the live data. */
+  async finishImport(data: AppData, where?: BackupOf): Promise<void> {
+    const slices: TableDump["rows"][] = [];
+    for await (const rows of this.#rowsOf(data.host, where)) slices.push(rows);
     // A database made after the backup goes: the version put back does not know it.
     for (const name of this.#databaseNames())
       if (!(name in data.databases)) await this.#database(name).destroy();
-    loadTables(this.ctx.storage, data.host, backedUp);
-    for (const [name, dump] of Object.entries(data.databases))
-      await this.#database(name).importTables(dump);
+    loadTables(this.ctx.storage, { schema: data.host.schema, slices }, backedUp);
+    for (const name of Object.keys(data.databases)) await this.#database(name).importEnd();
+    this.#host = null;
+    this.#state = null;
+    this.#config = null;
+    await this.#arm();
+  }
+
+  /** Puts the app's files back, after its data: it can take long, and the app already runs. */
+  async importFiles(data: AppData, where: BackupOf): Promise<void> {
     const buckets = this.#fileBuckets();
-    if (where !== undefined && buckets !== null && data.files !== undefined) {
+    if (buckets !== null && data.files !== undefined) {
       const missing = await restoreFiles(
         buckets.files,
         this.ctx.id.toString(),
@@ -616,10 +833,6 @@ export class AppHostObject extends DurableObject<HostBindings> {
       );
       if (missing > 0) console.error("restore: files missing from the backup bucket", missing);
     }
-    this.#host = null;
-    this.#state = null;
-    this.#config = null;
-    await this.#arm();
   }
 
   /** Erases the app's host and databases for good: the Organization is deleted. */
