@@ -238,7 +238,7 @@ describe("with", () => {
   });
 
   it.each([
-    [{ compagny: true }, "no relation `compagny`"],
+    [{ supplier: true }, "no relation `supplier`"],
     [{ company: { limit: 3 } }, "no option `limit`"],
     [{ notes: { limit: -1 } }, "whole number"],
   ])("refuses %j", async (asked, message) => {
