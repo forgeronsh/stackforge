@@ -138,6 +138,7 @@ export interface TestApp {
   /**
    * What the app sent, by channel. `email` holds the mails the host kept (`ctx.email.send` and
    * the email of `notify`): `to` is the first address, `message` the tag, `content` the mail.
+   * `in-app` holds the notifications it delivered: `content` is `{ title, body, link }`.
    */
   readonly outbox: Readonly<Record<"email" | "sms" | "chat" | "in-app", Delivery[]>>;
   /**
@@ -299,7 +300,7 @@ export function testApp(options: TestAppOptions): TestApp {
       },
     },
   );
-  // Mail goes through the host: the testApp outbox reads what the host kept.
+  // Mail and notifications go through the host: the testApp outbox reads what the host kept.
   Object.defineProperty(outbox, "email", {
     enumerable: true,
     get: (): Delivery[] =>
@@ -309,6 +310,17 @@ export function testApp(options: TestAppOptions): TestApp {
         message: mail.tag ?? "",
         content: mail,
         at: mail.at,
+      })),
+  });
+  Object.defineProperty(outbox, "in-app", {
+    enumerable: true,
+    get: (): Delivery[] =>
+      host.notifications.map(({ person, tag, title, body, link, at }) => ({
+        channel: "in-app",
+        to: person,
+        message: tag ?? "",
+        content: { title, body, link },
+        at,
       })),
   });
   const transport = fakeTransport(host);
@@ -393,7 +405,7 @@ export function testApp(options: TestAppOptions): TestApp {
         const definition = tableOf(table as string | TableDefinition);
         const session = new HostSession(transport, "seed");
         const writes = new Writes(session, "batch");
-        const repo = tableRepo(definition, session, writes, () => ({
+        const repo = tableRepo(definition, writes, () => ({
           now: now.toISOString(),
           by: person.id,
         }));
@@ -407,7 +419,7 @@ export function testApp(options: TestAppOptions): TestApp {
       rows: async (table) => {
         const definition = tableOf(table);
         const session = new HostSession(transport, "rows");
-        return tableRepo(definition, session, new Writes(session, "forbid"), () => ({
+        return tableRepo(definition, new Writes(session, "forbid"), () => ({
           now: "",
           by: "",
         })).list();

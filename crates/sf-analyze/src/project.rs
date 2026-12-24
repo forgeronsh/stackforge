@@ -123,7 +123,7 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
         "page" => &["name", "path", "title", "access"],
         "view" => &["name", "kind", "title", "description", "access"],
         "event" => &["name", "description"],
-        "table" => &["description", "indexes"],
+        "table" => &["description", "indexes", "unique"],
         "module" => &["name", "uses", "description"],
         "bridge" => &["major", "provides"],
         "consume" => &["name", "app", "operation", "major", "description"],

@@ -15,6 +15,8 @@ export const limits = {
   sql_params: 100,
   sql_bytes: 100_000,
   batch_statements: 100,
+  /** Reads a batch asks the host to check again (`database.batch`, `reads`). */
+  batch_reads: 1000,
   /** Workers KV: keys of 512 bytes. Values stay under 1 MiB so every target can hold them. */
   kv_key_bytes: 512,
   kv_value_bytes: 1_048_576,
@@ -56,6 +58,17 @@ const Statement = z.strictObject({
   params: z.array(SqlValue).max(limits.sql_params).default([]),
 });
 
+/**
+ * What a tracked read saw, for `database.batch` to check that it still holds. Both are the
+ * host's own marks: an app hands them back as they are and never reads anything into them.
+ */
+const ReadMark = z.strictObject({
+  /** The state of the database at the read: the same mark means nothing was written since. */
+  revision: z.string().min(1).max(128),
+  /** The rows the read gave. */
+  digest: z.string().min(1).max(128),
+});
+
 const QueryMeta = z.strictObject({
   changes: z.int().nonnegative(),
   last_row_id: z.union([z.int(), z.null()]),
@@ -69,6 +82,8 @@ const QueryResult = z.strictObject({
   columns: z.array(z.string()),
   rows: z.array(z.array(SqlValue)),
   meta: QueryMeta,
+  /** Only when the call asks for it (`track`). */
+  read: ReadMark.optional(),
 });
 
 const KvKey = z.string().min(1).max(limits.kv_key_bytes);
@@ -245,13 +260,33 @@ export const operations = {
   },
   "database.query": {
     kind: "database",
-    args: Statement,
+    args: Statement.extend({
+      /** Gives the mark of this read, to name it later in the `reads` of a batch. */
+      track: z.boolean().optional(),
+    }),
     result: QueryResult,
   },
   "database.batch": {
     kind: "database",
     /** Every statement in one transaction: all apply or none (D1 batch). */
-    args: z.strictObject({ statements: z.array(Statement).min(1).max(limits.batch_statements) }),
+    args: z.strictObject({
+      statements: z.array(Statement).min(1).max(limits.batch_statements),
+      /**
+       * What the writes were decided on. When the database moved past `revision`, the host runs
+       * each query again inside the transaction, before the statements, and refuses the batch
+       * with `precondition_failed` unless every one still gives the rows of its `digest`: two
+       * callers that read the same row cannot both write over it. No query listed: any write
+       * since `revision` refuses the batch.
+       */
+      reads: z
+        .strictObject({
+          revision: ReadMark.shape.revision,
+          queries: z
+            .array(Statement.extend({ digest: ReadMark.shape.digest }))
+            .max(limits.batch_reads),
+        })
+        .optional(),
+    }),
     result: z.strictObject({ results: z.array(QueryResult) }),
   },
   "kv.get": {
@@ -477,6 +512,35 @@ export const operations = {
       message_id: z.string(),
       deduplicated: z.boolean(),
       status: z.enum(["queued", "captured"]),
+    }),
+  },
+  /**
+   * Leaves a notification in the inbox a person has in the Organization, across its apps, under
+   * the Trust permission `notifications.in-app`. An unknown or disabled person is
+   * `precondition_failed`, as for a mail.
+   */
+  "notification.send": {
+    kind: "notification",
+    args: z.strictObject({
+      person: PersonId,
+      title: z.string().min(1).max(200),
+      body: z.string().max(1000).optional(),
+      /** Where it opens: a path of this app (`/deals/dl_1`), never another address. */
+      link: z
+        .string()
+        .max(1024)
+        .regex(/^\/([^\s/\\][^\s\\]*)?$/)
+        .optional(),
+      /** The message of the app it comes from (`deal.stale`): never a person's data. */
+      tag: z
+        .string()
+        .regex(/^[a-z][a-z0-9_.-]{0,63}$/)
+        .optional(),
+    }),
+    result: z.strictObject({
+      id: z.string(),
+      /** `captured`: this host has no Organization (development), so nobody's inbox has it. */
+      status: z.enum(["delivered", "captured"]),
     }),
   },
   /**
@@ -864,6 +928,7 @@ export const operations = {
 /** The ops guarded by a Trust permission instead of a declared resource, and that permission. */
 export const permissionOps = {
   "email.send": "email.send",
+  "notification.send": "notifications.in-app",
   "http.fetch": "network.fetch",
   "people.get": "directory.members.read",
   "people.search": "directory.members.read",

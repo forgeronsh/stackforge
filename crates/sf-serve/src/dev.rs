@@ -117,6 +117,12 @@ pub enum DevEvent {
         subject: String,
         path: Option<PathBuf>,
     },
+    /// The app notified a person (`notification.send`).
+    Notification {
+        person: String,
+        title: String,
+        link: Option<String>,
+    },
     /// The host called the app back: a queue delivery, a timer or a cron.
     Fired {
         source: &'static str,
@@ -610,6 +616,7 @@ impl Runtime {
             app::Extras {
                 mailer: None,
                 admin: None,
+                inbox: None,
                 realtime: Some(Arc::clone(&self.realtime)),
                 file_origin: Some(self.url.clone()),
                 bridges: Some((

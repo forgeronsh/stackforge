@@ -49,6 +49,8 @@ impl sf_host::Realtime for HubSink {
 pub(crate) struct Extras {
     pub admin: Option<Arc<dyn sf_host::Admin>>,
     pub realtime: Option<Arc<sf_front::realtime::Hub>>,
+    /// The inboxes of the Organization's people; `None`: there is no Organization.
+    pub inbox: Option<Arc<dyn sf_host::Inbox>>,
     /// The origin that serves the app's file addresses (`blob.url`); `None`: none are handed out.
     pub file_origin: Option<String>,
     /// The other apps it reaches through bridges (Bridges v1); `None`: none.
@@ -103,7 +105,7 @@ pub(crate) fn open_host(
                     "SF6014 The audit log chain is broken at event {seq}: the store was changed outside the host."
                 ),
             }),
-            HostEvent::Audit(_) | HostEvent::Mail(_) => {}
+            HostEvent::Audit(_) | HostEvent::Mail(_) | HostEvent::Notification(_) => {}
         }
     }
     if let Some(at) = expires_at {
@@ -117,6 +119,9 @@ pub(crate) fn open_host(
     }
     if let Some((consumes, bridges)) = extras.bridges {
         host.serve_bridges(consumes, bridges);
+    }
+    if let Some(inbox) = extras.inbox {
+        host.serve_inbox(inbox);
     }
     host.serve_outside(Arc::new(crate::outside::Network::new()));
     if let Some(hub) = extras.realtime {
@@ -140,6 +145,11 @@ pub(crate) fn open_host(
                 .collect(),
             subject: mail.subject.clone(),
             path: mail.path.clone(),
+        }),
+        HostEvent::Notification(n) => audit_sink(DevEvent::Notification {
+            person: n.person.clone(),
+            title: n.title.clone(),
+            link: n.link.clone(),
         }),
         HostEvent::Migrated { .. } | HostEvent::AuditChainBroken { .. } => {}
     });
