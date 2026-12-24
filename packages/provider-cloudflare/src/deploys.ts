@@ -61,7 +61,7 @@ export type DeployBuild = Remote<
 export type DeployOrgHost = Remote<
   Pick<
     OrgHostObject,
-    "install" | "installState" | "installHistory" | "rollbackInstall" | "recordDeploy"
+    "install" | "installState" | "installHistory" | "rollbackInstall" | "recordDeploy" | "deploys"
   >
 >;
 
@@ -567,16 +567,12 @@ export class DeployObject extends DurableObject<DeployBindings> {
     return this.view();
   }
 
-  /** The sealed bundle, both seals in its signature.json, to the Org Host. */
-  async #install(): Promise<void> {
+  /** The files of the sealed bundle, both seals in its signature.json; `null` before them. */
+  async sealed(): Promise<Record<string, Uint8Array<ArrayBuffer>> | null> {
     const row = this.#row();
-    if (row === null) return;
-    this.#step("check", "running");
+    if (row === null || row.publisher === null) return null;
     const files = await this.build(this.#buildName()).files();
-    if (files === null) {
-      this.#fail("SF7009", "The sealed bundle is gone.", "check");
-      return;
-    }
+    if (files === null) return null;
     const signature = JSON.parse(
       new TextDecoder().decode(files[BUNDLE_SIGNATURE]),
     ) as SignatureEnvelope;
@@ -587,6 +583,19 @@ export class DeployObject extends DurableObject<DeployBindings> {
       signatures: [publisher, ...(signature.signatures as (SignatureEntry | BuildSeal)[])],
     };
     files[BUNDLE_SIGNATURE] = new TextEncoder().encode(JSON.stringify(envelope));
+    return files;
+  }
+
+  /** The sealed bundle to the Org Host. */
+  async #install(): Promise<void> {
+    const row = this.#row();
+    if (row === null) return;
+    this.#step("check", "running");
+    const files = await this.sealed();
+    if (files === null) {
+      this.#fail("SF7009", "The sealed bundle is gone.", "check");
+      return;
+    }
     const confirmed = JSON.parse(String(row.confirmed)) as string[];
     const result = await this.orgHost(String(row.organization)).install(files, {
       confirmed,

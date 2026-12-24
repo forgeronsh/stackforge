@@ -37,6 +37,11 @@ fn home() -> Result<PathBuf, Failure> {
         })
 }
 
+/// The handle `me` stands for here: the person signed in on this computer, if any.
+pub(crate) fn my_handle() -> Option<String> {
+    sf_identity::saved_handle(&home().ok()?)
+}
+
 pub(crate) fn settings() -> Result<(Settings, Client), Failure> {
     // Forgeron Cloud's console, unless another address is set (a test deployment).
     let account_url = std::env::var(ACCOUNT_URL)

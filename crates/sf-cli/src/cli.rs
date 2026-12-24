@@ -79,6 +79,8 @@ pub enum Command {
     Rollback(RollbackArgs),
     /// The version live in the Organization, the one waiting, those kept
     Status(StatusArgs),
+    /// Say who sealed a version, for whom and how it was built, and check every seal
+    Verify(VerifyArgs),
     /// Your place in the Developer Program of Forgeron Cloud
     #[command(subcommand)]
     Developer(DeveloperCommand),
@@ -435,6 +437,21 @@ pub struct StatusArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct VerifyArgs {
+    /// A .sfb file, or a version an Organization keeps: `moreau.crm@2.4.0`
+    #[arg(value_name = "FILE|APP@VERSION")]
+    pub target: String,
+
+    /// The Organization: the one that keeps the version, and the one it must be sealed for
+    #[arg(long, env = "STACKFORGE_ORG")]
+    pub org: Option<String>,
+
+    /// The trust root to check the seals against, as a file (default: Forgeron Cloud's)
+    #[arg(long, value_name = "FILE")]
+    pub root: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
 pub struct LoginArgs {
     /// The name this computer gets in your account (default: its host name)
     #[arg(long)]
@@ -535,7 +552,8 @@ pub struct CreateArgs {
     #[arg(long)]
     pub no_install: bool,
 
-    /// Where the Stackforge packages are (phase 1: they are not published yet)
+    /// Copy the Stackforge packages of this folder (a checkout's packages/), not those this
+    /// version of the CLI carries
     #[arg(long, env = "STACKFORGE_PACKAGES")]
     pub packages: Option<PathBuf>,
 }

@@ -142,6 +142,24 @@ fn load(home: &Path) -> Result<Option<Saved>, IdentityError> {
     }))
 }
 
+/// The handle of the person signed in on this computer, from the saved Identity: nothing is
+/// asked of Forgeron Cloud, so it may have expired. `None` when nobody is signed in.
+#[must_use]
+pub fn saved_handle(home: &Path) -> Option<String> {
+    handle_of(&load(home).ok()??)
+}
+
+/// The handle of the person an Identity names, without the `@` it is shown with.
+#[must_use]
+pub fn handle_of(saved: &Saved) -> Option<String> {
+    match &saved.identity.subject {
+        IdentitySubject::Person { handle, .. } => {
+            Some(handle.as_str().trim_start_matches('@').to_owned())
+        }
+        _ => None,
+    }
+}
+
 /// The time now, as the Identity's times are.
 #[must_use]
 pub fn now() -> DateTime<Utc> {
