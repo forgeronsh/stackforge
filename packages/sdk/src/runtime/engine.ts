@@ -1,7 +1,7 @@
 import { parseScreen, type Screen } from "@stackforge/blocks";
 import { limits, operations, permissionOps } from "@stackforge/contracts/host-api";
 
-import type { z } from "zod";
+import { z } from "zod";
 
 import type { Context, DirectoryPerson, JobRun, Mail, MailAddress, Person } from "../context.ts";
 
@@ -17,6 +17,7 @@ interface WirePerson {
 }
 import {
   CHANNEL_PERMISSIONS,
+  type HandlerDefinition,
   type MessageDefinition,
   type ScheduleDefinition,
 } from "../declarations.ts";
@@ -105,6 +106,11 @@ export interface EngineOptions {
   newId?: (prefix: string) => string;
   /** Permissions in force; default: every permission app.ts asks for. */
   grants?: readonly string[];
+  /**
+   * Where a handler of mode `queue` runs: from the app's queue on the host, which tries it again
+   * when it fails (the worker), or right after the action, in the same call (the tests).
+   */
+  queued?: "host" | "inline";
   /** Names of the context replaced by a test (`{ pricing: fakePricing }`). */
   overrides?: () => Readonly<Record<string, unknown>>;
 }
@@ -735,13 +741,48 @@ export class Engine {
         );
       } else {
         scope.afterCommit.push(async () => {
-          const own = this.#scope(scope.caller, "batch");
-          await handler.run(value, this.context(own));
-          await this.#commit(own);
-          await this.#after(own);
+          if (this.#options.queued === "host") {
+            const { kind, id, levels, name: called, teams } = scope.caller.person;
+            const queued = await scope.session.reply("queue.send", MAIN, {
+              body: {
+                handler: handler.name,
+                payload: toJson(value) ?? null,
+                person: { kind, id, levels, name: called ?? null, teams: teams ?? [] },
+              },
+            });
+            if (queued.ok) return;
+            // A host from before the implied queue does not know it: the handler runs here.
+            if (queued.error.kind !== "resource_not_declared")
+              throw new StackforgeError("UNAVAILABLE", queued.error.message);
+          }
+          await this.#handle(handler, value, scope.caller);
         });
       }
     }
+  }
+
+  async #handle(handler: HandlerDefinition, payload: unknown, caller: Caller): Promise<void> {
+    const own = this.#scope(caller, "batch");
+    await handler.run(payload, this.context(own));
+    await this.#commit(own);
+    await this.#after(own);
+  }
+
+  /**
+   * Runs the handler a queue message names, as the host delivers it. The context's `person` is
+   * who emitted the event; the host's calls are the job's own. A handler can run more than once
+   * for one event, when it fails or its answer is lost.
+   */
+  async runQueued(body: unknown, caller: Caller): Promise<void> {
+    const message = QUEUED.safeParse(body);
+    if (!message.success) throw new StackforgeError("INVALID_INPUT", "Not a queued handler.");
+    const { handler: name, payload, person } = message.data;
+    const handler = this.registry.handlers.get(name);
+    if (handler === undefined) throw new StackforgeError("NOT_FOUND", `No handler \`${name}\`.`);
+    const event = this.registry.events.get(handler.options.event);
+    const value =
+      event === undefined ? payload : event.payload.parse(decode(payload, event.payload));
+    await this.#handle(handler, value, { ...caller, person });
   }
 
   async #notify(
@@ -867,6 +908,19 @@ export class Engine {
 }
 
 type MailArgs = Record<string, unknown>;
+
+/** What a handler of mode `queue` leaves in the app's queue. */
+const QUEUED = z.object({
+  handler: z.string(),
+  payload: z.unknown(),
+  person: z.object({
+    kind: z.enum(["user", "job", "none"]),
+    id: z.string(),
+    levels: z.array(z.string()),
+    name: z.string().nullable(),
+    teams: z.array(z.string()),
+  }),
+});
 
 /** realtime.publish's own checks, run in the code that publishes. */
 const PUBLISH_ARGS = operations["realtime.publish"].args;

@@ -1,5 +1,5 @@
 // The delivery side of host-core's timers and crons (what an App Host's alarm runs), on SQLite.
-import { HostState, MAX_TIMER_ATTEMPTS } from "@stackforge/host-core";
+import { HostState, LEASE_SECONDS, MAX_TIMER_ATTEMPTS } from "@stackforge/host-core";
 import { describe, expect, it } from "vitest";
 
 import { memorySqlite } from "./sqlite.ts";
@@ -43,6 +43,54 @@ describe("timers, as the host delivers them", () => {
     }
     expect(s.dueTimers(new Date(at).toISOString())).toEqual([]);
     expect(s.nextWake()).toBeNull();
+  });
+});
+
+describe("messages, as the host delivers them", () => {
+  const bodies = (s: HostState, now: string, limit?: number) =>
+    [...s.leaseMessages(now, limit).batches].map(([q, m]) => [
+      q,
+      m.map((x) => [x.body, x.attempts]),
+    ]);
+
+  it("hands over what is due by queue, and hides it for its lease", () => {
+    const s = state();
+    s.send("main", { body: 1 });
+    s.send("main", { body: 2, delay_seconds: 5 });
+    s.send("other", { body: 3 });
+    expect(s.nextWake()).toBe("2027-01-10T10:00:00Z");
+    expect(bodies(s, "2027-01-10T10:00:00Z", 1)).toEqual([["main", [[1, 1]]]]);
+    expect(bodies(s, "2027-01-10T10:00:00Z")).toEqual([["other", [[3, 1]]]]);
+    expect(bodies(s, "2027-01-10T10:00:05Z")).toEqual([["main", [[2, 1]]]]);
+    s.messageDone("msg_0001");
+    s.messageRetry("msg_0002", "2027-01-10T10:00:05Z", 60);
+    // The third was neither done nor retried: it comes back with its lease over.
+    expect(LEASE_SECONDS).toBe(30);
+    expect(bodies(s, "2027-01-10T10:00:30Z")).toEqual([["other", [[3, 2]]]]);
+    expect(bodies(s, "2027-01-10T10:01:05Z")).toEqual([
+      ["other", [[3, 3]]],
+      ["main", [[2, 2]]],
+    ]);
+  });
+
+  it("gives a message up after the last attempt, and forgets a dedup key after a day", () => {
+    const s = state();
+    expect(s.send("main", { body: 1, dedup_key: "k" }).deduplicated).toBe(false);
+    let at = Date.parse("2027-01-10T10:00:00Z");
+    for (let i = 0; i < MAX_TIMER_ATTEMPTS; i += 1) {
+      expect(bodies(s, new Date(at).toISOString())).toHaveLength(1);
+      at += 3_600_000;
+    }
+    expect(s.leaseMessages(new Date(at).toISOString())).toEqual({
+      batches: new Map(),
+      dropped: [{ id: "msg_0001", queue: "main" }],
+    });
+    expect(s.nextWake()).toBeNull();
+    // Known for a day, handled or not.
+    expect(s.send("main", { body: 1, dedup_key: "k" })).toEqual({
+      message_id: "msg_0001",
+      deduplicated: true,
+    });
   });
 });
 

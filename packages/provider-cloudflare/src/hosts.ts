@@ -25,6 +25,7 @@ import {
   Failure,
   Host,
   HostState,
+  type DueMessage,
   outsideFetch,
   type Actor,
   type Assurance,
@@ -319,8 +320,21 @@ const MAIL = `CREATE TABLE IF NOT EXISTS sf_outbox (id TEXT PRIMARY KEY, message
 
 /** Where a timer or a cron is handed to the app (contract C4). */
 const SCHEDULE_CALLBACK = "https://app.internal/__stackforge/host/schedule";
+const QUEUE_CALLBACK = "https://app.internal/__stackforge/host/queue";
+/** Messages handed to the app in one wake: the alarm rings again at once for the rest. */
+const MESSAGES = 20;
+/** The calls after which the alarm may have to ring sooner. */
+const MOVES_ALARM = new Set([
+  "queue.send",
+  "queue.send_batch",
+  "schedule.at",
+  "schedule.cancel",
+  "email.send",
+]);
 /** How long the ticket of one job run lasts, at most. */
 const JOB_TICKET_SECONDS = 300;
+/** How long the app has to answer one of its jobs: as long as the job's ticket lives. */
+const CALLBACK_MS = JOB_TICKET_SECONDS * 1000;
 /** How long the ticket of one request lasts: the request is over long before. */
 const REQUEST_TICKET_SECONDS = 300;
 
@@ -727,8 +741,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
   }
 
   /** Hands the app what is due by the host's clock, then sets the alarm for what comes next. */
-  async wake(): Promise<{ timers: number; crons: number }> {
-    const handed = { timers: 0, crons: 0 };
+  async wake(): Promise<{ messages: number; timers: number; crons: number }> {
+    const handed = { messages: 0, timers: 0, crons: 0 };
     await this.#sendMails();
     const state = this.#open() ? this.#state : null;
     const config = this.#config;
@@ -736,6 +750,20 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (config?.name !== undefined && state && code) {
       // To the millisecond: a timer set for 10:00:00.250 is due when the alarm rings then.
       const now = config.now ?? new Date().toISOString();
+      const { batches, dropped } = state.leaseMessages(now, MESSAGES);
+      for (const message of dropped)
+        console.error(
+          JSON.stringify({
+            source: "platform",
+            event: "queue.message_dropped",
+            host: config.name,
+            ...message,
+          }),
+        );
+      for (const [queue, messages] of batches) {
+        await this.#deliver(config.name, code, state, queue, messages);
+        handed.messages += messages.length;
+      }
       for (const timer of state.dueTimers(now)) {
         const fired = await this.#fire(config.name, code, {
           type: "schedule.fire",
@@ -767,13 +795,49 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return handed;
   }
 
+  /**
+   * Hands the messages of a queue to the app. One it neither acknowledges nor asks again comes
+   * back when its lease ends, as when the app did not answer.
+   */
+  async #deliver(
+    host: string,
+    code: AppCode,
+    state: HostState,
+    queue: string,
+    messages: DueMessage[],
+  ): Promise<void> {
+    const reply = (await this.#callBack(host, code, QUEUE_CALLBACK, {
+      actor: { kind: "job", name: `queue:${queue}`, run: messages[0]!.id },
+      body: { type: "queue.deliver", queue, messages },
+    })) as { ack?: unknown; retry?: unknown } | null;
+    const ours = new Set(messages.map((m) => m.id));
+    for (const id of Array.isArray(reply?.ack) ? (reply.ack as unknown[]) : [])
+      if (typeof id === "string" && ours.has(id)) state.messageDone(id);
+    const now = this.#config?.now ?? new Date().toISOString();
+    for (const entry of Array.isArray(reply?.retry) ? (reply.retry as unknown[]) : []) {
+      const { id, delay_seconds: delay } = (entry ?? {}) as Record<string, unknown>;
+      if (typeof id === "string" && ours.has(id))
+        state.messageRetry(id, now, typeof delay === "number" ? delay : 0);
+    }
+  }
+
   async #fire(host: string, code: AppCode, body: Record<string, unknown>): Promise<boolean> {
+    const reply = await this.#callBack(host, code, SCHEDULE_CALLBACK, {
+      actor: { kind: "job", name: String(body.schedule), run: String(body.run_id) },
+      body,
+    });
+    return (reply as { ok?: unknown } | null)?.ok === true;
+  }
+
+  /** Calls the app back for its own work, with a ticket of the job; null unless it answers 200. */
+  async #callBack(
+    host: string,
+    code: AppCode,
+    url: string,
+    { actor, body }: { actor: TicketActor; body: Record<string, unknown> },
+  ): Promise<unknown> {
     try {
-      const ticket = await this.#issue(
-        { kind: "job", name: String(body.schedule), run: String(body.run_id) },
-        crypto.randomUUID(),
-        JOB_TICKET_SECONDS,
-      );
+      const ticket = await this.#issue(actor, crypto.randomUUID(), JOB_TICKET_SECONDS);
       const exports = (
         this.ctx as unknown as {
           exports: { HostCapability(o: { props: CapabilityProps }): unknown };
@@ -781,24 +845,25 @@ export class AppHostObject extends DurableObject<HostBindings> {
       ).exports;
       const capability = exports.HostCapability({ props: { host, ticket } });
       const response = await code.entrypoint({ host: capability }).fetch(
-        new Request(SCHEDULE_CALLBACK, {
+        new Request(url, {
           method: "POST",
           headers: {
             "content-type": "application/json",
             "x-stackforge-request-id": crypto.randomUUID(),
           },
           body: JSON.stringify(body),
+          // One job that never ends must not keep the others waiting.
+          signal: AbortSignal.timeout(CALLBACK_MS),
         }),
       );
-      const reply = (await response.json().catch(() => null)) as { ok?: unknown } | null;
-      return response.status === 200 && reply?.ok === true;
+      return response.status === 200 ? await response.json() : null;
     } catch {
-      return false;
+      return null;
     }
   }
 
   /**
-   * The alarm at the earliest timer, cron or mail. None with a fixed clock (the tests drive it),
+   * The alarm at the earliest message, timer, cron or mail. None with a fixed clock (the tests drive it),
    * nor while nothing could take the work: it would ring again at once.
    */
   async #arm(): Promise<void> {
@@ -943,9 +1008,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
     await this.#refreshDirectory();
     if (await this.#justJoined(input)) await this.#refreshDirectory(true);
     const reply = await host.call(input);
-    // A timer set or cancelled moves the alarm, and a mail to send sets it.
+    // A message, a timer or a mail moves the alarm.
     const op = typeof input === "object" && input !== null ? (input as { op?: unknown }).op : null;
-    if (op === "schedule.at" || op === "schedule.cancel" || op === "email.send") await this.#arm();
+    if (typeof op === "string" && MOVES_ALARM.has(op)) await this.#arm();
     return reply;
   }
 

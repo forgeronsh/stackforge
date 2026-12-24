@@ -61,9 +61,11 @@ export {
 } from "./marketplace.ts";
 export {
   HostState,
+  LEASE_SECONDS,
   MAX_TIMER_ATTEMPTS,
   type CronFire,
   type CronJob,
+  type DueMessage,
   type DueTimer,
   type StateClock,
 } from "./state.ts";

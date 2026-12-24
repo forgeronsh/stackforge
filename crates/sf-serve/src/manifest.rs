@@ -215,7 +215,16 @@ impl AppBundle {
             });
             resources.push(files);
         }
-        if declared("queue") {
+        // A handler of mode `queue` waits in the app's queue, which need not be declared.
+        let queued = manifest
+            .pointer("/events/handlers")
+            .and_then(Value::as_object)
+            .is_some_and(|handlers| {
+                handlers
+                    .values()
+                    .any(|h| h.get("mode").and_then(Value::as_str) == Some("queue"))
+            });
+        if declared("queue") || queued {
             resources.push(Resource::new(ResourceKind::Queue, SINGLE));
             resources.push(Resource::new(ResourceKind::Job, SINGLE));
         }

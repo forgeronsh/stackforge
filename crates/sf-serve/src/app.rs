@@ -328,6 +328,17 @@ async fn wake(upstream: &Arc<dyn Upstream>, sink: &Sink) -> Option<sf_front::Lea
     }
 }
 
+/// How long the app has to answer one of its jobs: one that never ends must not keep the
+/// others waiting.
+const CALLBACK_WITHIN: Duration = Duration::from_secs(300);
+
+async fn call_back(socket: &Path, path: &str, body: &Value) -> Option<(u16, Value)> {
+    tokio::time::timeout(CALLBACK_WITHIN, sf_front::post_json(socket, path, body))
+        .await
+        .ok()?
+        .ok()
+}
+
 async fn fire(socket: &Path, tickets: &SignedTickets, name: &str, mut body: Value) -> bool {
     let Some(ticket) = TicketIssuer::issue(tickets, Actor::Job(name.to_owned())) else {
         return false;
@@ -335,9 +346,9 @@ async fn fire(socket: &Path, tickets: &SignedTickets, name: &str, mut body: Valu
     if let Some(map) = body.as_object_mut() {
         map.insert("ticket".into(), json!(ticket));
     }
-    let reply = sf_front::post_json(socket, "/__stackforge/host/schedule", &body).await;
+    let reply = call_back(socket, "/__stackforge/host/schedule", &body).await;
     tickets.revoke(&ticket);
-    matches!(reply, Ok((200, ref value)) if value.get("ok") == Some(&json!(true)))
+    matches!(reply, Some((200, ref value)) if value.get("ok") == Some(&json!(true)))
 }
 
 async fn deliver(
@@ -361,10 +372,10 @@ async fn deliver(
             "id": m.id, "body": m.body, "attempts": m.attempts, "enqueued_at": m.enqueued_at,
         })).collect::<Vec<_>>(),
     });
-    let reply = sf_front::post_json(socket, "/__stackforge/host/queue", &body).await;
+    let reply = call_back(socket, "/__stackforge/host/queue", &body).await;
     tickets.revoke(&ticket);
     let (acked, retried) = match reply {
-        Ok((200, value)) => {
+        Some((200, value)) => {
             let acked: Vec<String> = value
                 .get("ack")
                 .and_then(Value::as_array)

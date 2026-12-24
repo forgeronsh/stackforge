@@ -117,7 +117,11 @@ export function event<P extends z.ZodType>(options: EventOptions<P>): EventDefin
 export interface HandlerOptions {
   name: string;
   event: string;
-  /** sync: inside the action that emits, in its batch. queue: after it succeeded. */
+  /**
+   * sync: inside the action that emits, in its batch. queue: after it succeeded, from the app's
+   * queue on the host. One that fails runs again, 5 times in all, with a growing delay: write it
+   * so that running twice for one event does no harm.
+   */
   mode: "sync" | "queue";
   /** Another app, when the event comes through a bridge. */
   from?: string;

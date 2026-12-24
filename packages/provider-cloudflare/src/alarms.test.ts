@@ -7,9 +7,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bundle, entryOf, root } from "../test/bundle.ts";
 import { startWorkerd, type Workerd } from "./testing.ts";
 
-/** A small app with a timer and a cron: each writes to the kv `main`, a data domain's resource. */
+/** A small app with a timer, a cron and a queued handler: each writes to the kv `main`, a data domain's resource. */
 const APP = `
-import { action, app, job, schedule, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
+import { action, app, event, handler, job, schedule, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
 
 export const notes = app({
   id: "local.notes",
@@ -38,6 +38,33 @@ export const plan = action(
   },
   ({ note }, { timers, clock }) => timers.set(ping, new Date(clock.now().getTime() + 1000), { note }),
 );
+
+export const shouted = event({
+  name: "note.shouted",
+  payload: z.object({ note: z.string(), at: z.date() }),
+});
+
+export const shout = action(
+  {
+    name: "notes.shout",
+    description: "Tell the other modules.",
+    access: "write",
+    emits: ["note.shouted"],
+    input: z.object({ note: z.string() }),
+  },
+  ({ note }, { events, clock }) => events.emit("note.shouted", { note, at: clock.now() }),
+);
+
+/** Fails the first time for a note "again", and every time for "never". */
+export const echo = handler(
+  { name: "echo", event: "note.shouted", mode: "queue" },
+  async ({ note, at }, { kv, person }) => {
+    const tries = Number((await kv.get("tries")) ?? 0) + 1;
+    await kv.put("tries", String(tries));
+    if (note === "never" || (note === "again" && tries === 1)) throw new Error("not now");
+    await kv.put("echo", [note, at instanceof Date, person.kind].join(" "));
+  },
+);
 `;
 
 const header = (now?: string) => ({
@@ -49,6 +76,7 @@ const header = (now?: string) => ({
   resources: [
     { kind: "kv", name: "main", data_domain: "notes" },
     { kind: "schedule", name: "ping" },
+    { kind: "queue", name: "main" },
   ],
   agreements: ["notes"],
   crons: [{ name: "morning", cron: "0 8 * * *", timezone: "Europe/Paris" }],
@@ -86,6 +114,60 @@ const writes = async (host: string) =>
     (e) => e.op === "kv.put",
   );
 
+const shout = async (host: string, note: string) =>
+  expect(
+    (
+      await worker.fetch(`/api/notes.shout?host=${host}`, {
+        method: "POST",
+        body: JSON.stringify({ note }),
+      })
+    ).status,
+  ).toBe(200);
+const wake = async (host: string) =>
+  ((await (await worker.fetch(`/__test/wake?host=${host}`)).json()) as { messages: number })
+    .messages;
+const at = (seconds: number) =>
+  new Date(Date.UTC(2026, 11, 17, 9, 0, seconds)).toISOString().replace(".000Z", "Z");
+
+describe("queued handlers, in workerd", () => {
+  it("run by the alarm once the action succeeded, for the job, with the person who acted", async () => {
+    await open("acme/queue");
+    await shout("acme/queue", "hey");
+    await expect.poll(async () => (await writes("acme/queue")).length).toBe(2);
+    const [, echo] = await writes("acme/queue");
+    expect(echo?.actor).toEqual({ kind: "job", id: "queue:main" });
+    expect(await wake("acme/queue")).toBe(0);
+  });
+
+  it("run again after a failure, later each time, and no more once done", async () => {
+    await open("acme/again", at(0));
+    await shout("acme/again", "again");
+    expect(await wake("acme/again")).toBe(1);
+    expect(await writes("acme/again")).toHaveLength(1);
+    expect(await wake("acme/again")).toBe(0);
+    await open("acme/again", at(9));
+    expect(await wake("acme/again")).toBe(0);
+    await open("acme/again", at(10));
+    expect(await wake("acme/again")).toBe(1);
+    // Its count, then its echo.
+    expect(await writes("acme/again")).toHaveLength(3);
+    await open("acme/again", at(3600));
+    expect(await wake("acme/again")).toBe(0);
+  });
+
+  it("are given up after 5 tries", async () => {
+    await open("acme/never", at(0));
+    await shout("acme/never", "never");
+    let handed = 0;
+    for (let hour = 1; hour <= 8; hour += 1) {
+      await open("acme/never", at(3600 * hour));
+      handed += await wake("acme/never");
+    }
+    expect(handed).toBe(5);
+    expect(await writes("acme/never")).toHaveLength(5);
+  });
+});
+
 describe("timers and crons of the App Host, in workerd", () => {
   it("hands a timer to the app when its alarm rings, with a ticket of the job", async () => {
     await open("acme/timer");
@@ -104,6 +186,7 @@ describe("timers and crons of the App Host, in workerd", () => {
     expect(found[0]?.actor).toEqual({ kind: "job", id: "ping" });
     // Handed over once: nothing is due any more.
     expect(await (await worker.fetch("/__test/wake?host=acme/timer")).json()).toEqual({
+      messages: 0,
       timers: 0,
       crons: 0,
     });
@@ -113,15 +196,18 @@ describe("timers and crons of the App Host, in workerd", () => {
     // 06:00 UTC on 17 Dec is 07:00 in Paris: the cron waits for 08:00.
     await open("acme/cron", "2026-12-17T06:00:00Z");
     expect(await (await worker.fetch("/__test/wake?host=acme/cron")).json()).toEqual({
+      messages: 0,
       timers: 0,
       crons: 0,
     });
     await open("acme/cron", "2026-12-17T07:00:00Z");
     expect(await (await worker.fetch("/__test/wake?host=acme/cron")).json()).toEqual({
+      messages: 0,
       timers: 0,
       crons: 1,
     });
     expect(await (await worker.fetch("/__test/wake?host=acme/cron")).json()).toEqual({
+      messages: 0,
       timers: 0,
       crons: 0,
     });
