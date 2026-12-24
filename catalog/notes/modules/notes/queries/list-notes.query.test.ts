@@ -11,11 +11,11 @@ const titles = (notes: { title: string }[]) => notes.map((n) => n.title);
 test("pinned first, then the last changed", async () => {
   const app = mount();
   const first = await app.run(createNote, { title: "First" });
-  app.clock.advance(60_000);
+  await app.clock.advance(60_000);
   await app.run(createNote, { title: "Second" });
-  app.clock.advance(60_000);
+  await app.clock.advance(60_000);
   await app.run(pinNote, { noteId: first.id });
-  app.clock.advance(60_000);
+  await app.clock.advance(60_000);
   await app.run(createNote, { title: "Third" });
   expect(titles(await app.run(listNotes, {}))).toEqual(["First", "Third", "Second"]);
   expect(await app.run(listNotes, { limit: 1 })).toHaveLength(1);

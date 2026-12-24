@@ -2,17 +2,14 @@
  * A database resource of host-api/1 on a SQLite driver: the statements an app may run, the values
  * it may bind, the replies and the refusals, the same on every host written in TypeScript.
  */
-import {
-  hostError,
-  limits,
-  type HostError,
-  type OpResult,
-  type SqlValue,
-} from "@stackforge/contracts/host-api";
+import { hostError, limits, type OpResult, type SqlValue } from "@stackforge/contracts/host-api";
 
 import { byteLength, fromBase64, toBase64 } from "./bytes.ts";
 import { fingerprint } from "./digest.ts";
 import { SqlFailure, scalar, type SqlCell, type SqlDriver, type SqlParam } from "./driver.ts";
+import { Failure } from "./failure.ts";
+import { quotaRefusal } from "./quota-text.ts";
+import { WorkStore, type Work } from "./work.ts";
 
 export type QueryResult = OpResult<"database.query">;
 export type Statement = { sql: string; params: SqlValue[] };
@@ -26,37 +23,28 @@ export type Batch = {
   statements: Statement[];
   /** The reads the statements were decided on (`database.batch`, `reads`). */
   reads?: { revision: string; queries: TrackedRead[] } | undefined;
+  /** The runs that start, move on or end with the statements. */
+  work?: Work | undefined;
 };
 
 /** Statements an app may not run: the schema changes only through the bundle's migrations. */
 const forbidden =
   /^\s*(create|alter|drop|attach|detach|pragma|vacuum|reindex|begin|commit|rollback|savepoint|release)\b/i;
 
+/** The host's own tables beside the app's: its migrations, its runs. */
+const hidden = /\b_sf_(run|step|host)\b/i;
+
 /** Only an insert has a row id of its own; SQLite would repeat the previous one otherwise. */
 const inserts = /^\s*(insert|replace)\b/i;
 
-/** A refusal of the host, thrown inside host-core and turned into a reply at the edge. */
-export class Failure extends Error {
-  readonly error: HostError;
-  constructor(error: HostError) {
-    super(error.message);
-    this.error = error;
-    Object.defineProperty(this, FAILURE, { value: true });
-  }
-
-  /**
-   * Whether `error` is a Failure, also one made by another copy of this package (an app's tests
-   * may load host-core twice: through the SDK and through the testing package).
-   */
-  static is(error: unknown): error is Failure {
-    return (
-      error instanceof Failure ||
-      (typeof error === "object" && error !== null && FAILURE in error && "error" in error)
-    );
-  }
+/** What a database may still take (`database_bytes`), in bytes. */
+export interface DatabaseRoom {
+  /** What it takes now, free pages left out. */
+  size(): number;
+  max: number;
+  /** The app's limit for all its databases, for the message. */
+  limit: number;
 }
-
-const FAILURE = Symbol.for("stackforge.host-failure");
 
 /**
  * What the revisions of a database are made of, kept as long as its connection. `epoch` names the
@@ -80,11 +68,19 @@ export class AppDatabase {
   readonly #driver: SqlDriver;
   readonly #readOnly: boolean;
   readonly #revisions: Revisions;
+  #runs: WorkStore | undefined;
+  readonly #room: DatabaseRoom | null;
 
-  constructor(driver: SqlDriver, readOnly = false, revisions: Revisions = newRevisions()) {
+  constructor(
+    driver: SqlDriver,
+    readOnly = false,
+    revisions: Revisions = newRevisions(),
+    room: DatabaseRoom | null = null,
+  ) {
     this.#driver = driver;
     this.#readOnly = readOnly;
     this.#revisions = revisions;
+    this.#room = room;
   }
 
   /** Applies a bundle's migrations, in order, in one transaction. */
@@ -130,7 +126,9 @@ export class AppDatabase {
     return track ? { ...result, read: { revision, digest: digestOf(result) } } : result;
   }
 
-  batch({ statements, reads }: Batch): { results: QueryResult[] } {
+  batch({ statements, reads, work }: Batch, now: number): { results: QueryResult[] } {
+    // Before the transaction: it may create its tables.
+    const runs = work === undefined ? undefined : this.#work();
     return this.#guarded(() => {
       const again = reads === undefined ? [] : this.#toCheck(reads);
       const results: QueryResult[] = [];
@@ -139,8 +137,18 @@ export class AppDatabase {
         const statement = statements[index];
         if (statement !== undefined) results.push(this.#run(statement, index));
       }
+      if (work !== undefined) runs?.apply(work, now);
       return { results };
     });
+  }
+
+  /** The run of a name by its id, or the last one of its key. */
+  run(by: Parameters<WorkStore["find"]>[0]): ReturnType<WorkStore["find"]> {
+    return this.#work().find(by);
+  }
+
+  #work(): WorkStore {
+    return (this.#runs ??= new WorkStore(this.#driver));
   }
 
   #changes(): number {
@@ -166,15 +174,23 @@ export class AppDatabase {
   /**
    * One transaction around the work. For data granted for reading only, any row written rolls
    * everything back: a Durable Object cannot set `query_only`, so the count of changes decides.
+   * So does work that makes a full database grow; what frees room passes.
    */
   #guarded<T>(work: () => T): T {
     const before = this.#readOnly ? this.#changes() : 0;
+    const room = this.#room;
+    const size = room?.size() ?? 0;
     return this.#driver.transaction(() => {
       const result = work();
       if (this.#readOnly && this.#changes() > before) {
         throw new Failure(
           hostError("permission_denied", "This statement writes to data granted for reading only."),
         );
+      }
+      if (room !== null) {
+        const after = room.size();
+        if (after > size && after > room.max)
+          throw new Failure(quotaRefusal("database_bytes", room.limit));
       }
       return result;
     });
@@ -187,6 +203,11 @@ export class AppDatabase {
           "forbidden_statement",
           `Statement ${index} changes the schema or the transaction; use a migration or a batch.`,
         ),
+      );
+    }
+    if (hidden.test(statement.sql)) {
+      throw new Failure(
+        hostError("forbidden_statement", `Statement ${index} names a table of the host.`),
       );
     }
     if (byteLength(statement.sql) > limits.sql_bytes) {

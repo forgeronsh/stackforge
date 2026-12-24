@@ -1,11 +1,14 @@
 import { parseScreen, type Screen } from "@stackforge/blocks";
 import {
   CounterName,
+  RunPerson,
   limits,
   operations,
   permissionOps,
   type OpResult,
+  type RunAdvance,
 } from "@stackforge/contracts/host-api";
+import type { Json } from "@stackforge/contracts/realtime";
 
 import { z } from "zod";
 
@@ -31,7 +34,7 @@ import { definitionOf, type Branded } from "../definition.ts";
 import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from "../errors.ts";
 import type { OperationDefinition, RateLimit } from "../operations.ts";
 import { decode, toJson } from "./codec.ts";
-import { WriteConflict, Writes, kyselyFor } from "./database.ts";
+import { WriteConflict, Writes, kyselyFor, type Progress } from "./database.ts";
 import { filesOf } from "./files.ts";
 import { HostSession, MAIN, fromHostError, toBase64, type HostTransport } from "./host.ts";
 import { hostFetch } from "./http.ts";
@@ -119,8 +122,17 @@ export interface EngineOptions {
   overrides?: () => Readonly<Record<string, unknown>>;
 }
 
+/** The attempt of a run the host handed over: its steps saved so far, by name. */
+interface OwnRun {
+  id: string;
+  attempt: number;
+  steps: Map<string, unknown>;
+}
+
 interface Scope {
   caller: Caller;
+  /** The run this code is the work of, when the host keeps it. */
+  run?: OwnRun | undefined;
   session: HostSession;
   writes: Writes;
   /** Events this code may emit; undefined: any event the app declares. */
@@ -165,6 +177,9 @@ const randomId = (prefix: string) => {
   return `${prefix}_${Array.from(bytes, (b) => (b % 36).toString(36)).join("")}`;
 };
 
+const savedIn = (steps: ReadonlyMap<string, unknown>, id: string) =>
+  steps.has(id) ? { value: steps.get(id) } : undefined;
+
 export class Engine {
   readonly registry: Registry;
   readonly #options: EngineOptions;
@@ -186,6 +201,11 @@ export class Engine {
 
   now(): Date {
     return this.#options.now?.() ?? new Date();
+  }
+
+  /** The id of a run: two of one id would be one run, so chance must never give the same twice. */
+  #runId(prefix: string): string {
+    return this.#options.newId?.(prefix) ?? `${prefix}_${crypto.randomUUID()}`;
   }
 
   granted(permission: string): boolean {
@@ -309,11 +329,33 @@ export class Engine {
     }
   }
 
+  /**
+   * One attempt of a run (`run.advance`): a handler, a timer or a cron, from where its saved steps
+   * leave it. Its last writes end it, in one transaction: once it returns, the run is over.
+   */
+  async advance({ run, steps }: Pick<RunAdvance, "run" | "steps">, caller: Caller): Promise<void> {
+    const own: OwnRun = {
+      id: run.id,
+      attempt: run.attempt,
+      steps: new Map(steps.map((s) => [s.name, s.value])),
+    };
+    const at = { runId: run.id, scheduledAt: new Date(run.scheduled_at) };
+    if (run.kind === "cron") return this.runJob(run.name, at, caller, own);
+    if (run.kind === "timer") return this.runSchedule(run.name, run.input, at, caller, own);
+    await this.#queued(
+      run.name,
+      run.input,
+      { ...caller, person: run.person ?? caller.person },
+      own,
+    );
+  }
+
   /** Runs a cron job, as the host fires it. */
   async runJob(
     name: string,
     run: { runId: string; scheduledAt: Date },
     caller: Caller,
+    own?: OwnRun,
   ): Promise<void> {
     const definition = this.registry.jobs.get(name);
     if (definition === undefined)
@@ -321,8 +363,8 @@ export class Engine {
     this.#require("jobs.background", `job.${name}`, caller);
     const { scope } = await this.#transact(
       name,
-      () => this.#scope(caller, "batch"),
-      async (own) => definition.run(this.#jobRun(own, name, run), this.context(own)),
+      () => this.#scope(caller, "batch", undefined, own),
+      async (scoped) => definition.run(this.#jobRun(scoped, name, run), this.context(scoped)),
     );
     await this.#after(scope);
   }
@@ -333,6 +375,7 @@ export class Engine {
     input: unknown,
     run: { runId: string; scheduledAt: Date },
     caller: Caller,
+    own?: OwnRun,
   ): Promise<void> {
     const definition = this.registry.schedules.get(name);
     if (definition === undefined)
@@ -341,17 +384,17 @@ export class Engine {
     const parsed = definition.options.input.parse(input);
     const { scope } = await this.#transact(
       name,
-      () => this.#scope(caller, "batch"),
-      async (own) =>
+      () => this.#scope(caller, "batch", undefined, own),
+      async (scoped) =>
         definition.run(
           parsed as never,
-          this.context(own, { run: this.#jobRun(own, name, run) }) as never,
+          this.context(scoped, { run: this.#jobRun(scoped, name, run) }) as never,
         ),
     );
     await this.#after(scope);
   }
 
-  #scope(caller: Caller, mode: "batch" | "forbid", emits?: readonly string[]): Scope {
+  #scope(caller: Caller, mode: "batch" | "forbid", emits?: readonly string[], run?: OwnRun): Scope {
     const session = new HostSession(
       caller.transport ?? this.#options.transport,
       caller.requestId,
@@ -359,6 +402,7 @@ export class Engine {
     );
     return {
       caller,
+      run,
       session,
       writes: new Writes(session, mode),
       ...(emits === undefined ? {} : { emits }),
@@ -389,7 +433,7 @@ export class Engine {
         const scope = open();
         try {
           const result = await code(scope);
-          await this.#commit(scope);
+          await this.#commit(scope, scope.run === undefined ? {} : { end: true });
           return { result, scope };
         } catch (error) {
           const effects = [...scope.session.effects];
@@ -428,10 +472,13 @@ export class Engine {
     return leave;
   }
 
-  async #commit(scope: Scope): Promise<void> {
+  async #commit(scope: Scope, progress: Pick<Progress, "step" | "end"> = {}): Promise<void> {
     // A sync handler may emit in turn: wait until no new work appears.
     while (scope.syncWork.length > 0) await Promise.all(scope.syncWork.splice(0));
-    await scope.writes.flush();
+    const { run } = scope;
+    await scope.writes.flush(
+      run === undefined ? {} : { run: { id: run.id, attempt: run.attempt }, ...progress },
+    );
     for (const tell of scope.onCommit.splice(0)) tell();
     for (const record of scope.records.splice(0)) await this.#keep(scope, record);
   }
@@ -466,45 +513,54 @@ export class Engine {
       runId: run.runId,
       scheduledAt: run.scheduledAt,
       step: async <T>(id: string, body: () => Promise<T> | T): Promise<T> => {
-        const key = `${owner}\u0000${run.runId}\u0000${id}`;
-        const saved = await scope.session.reply("step.get", owner, { run_id: run.runId, step: id });
-        const hostKeeps = saved.ok || saved.error.kind !== "unknown_op";
-        if (saved.ok) {
-          const found = saved.result as { found: boolean; value: unknown };
-          if (found.found) return found.value as T;
-        } else if (hostKeeps) {
-          throw new StackforgeError("UNAVAILABLE", saved.error.message);
-        } else if (this.#steps.has(key)) {
-          return this.#steps.get(key) as T;
-        }
+        const own = scope.run;
+        const keep = own === undefined ? this.#stepsApart(scope, owner, run.runId) : undefined;
+        const saved = keep === undefined ? savedIn(own!.steps, id) : await keep.get(id);
+        if (saved !== undefined) return saved.value as T;
         // What the job did between its steps goes out now, and no step remembers it: a second
         // run would do it again.
         const between =
+          scope.writes.waits ||
           scope.syncWork.length +
-            scope.writes.pending.length +
             scope.onCommit.length +
             scope.records.length +
             scope.afterCommit.length >
-          0;
+            0;
         await this.#commit(scope);
         if (between) scope.session.effects.add("work outside steps");
         const before = new Set(scope.session.effects);
         const value = await body();
+        const stored = value === undefined ? null : (toJson(value) as Json);
         // A saved step never runs again, even when the job does: all it started is saved with it.
-        await this.#commit(scope);
+        await this.#commit(scope, own === undefined ? {} : { step: { name: id, value: stored } });
         scope.writes.forgetReads();
-        const stored = value === undefined ? null : toJson(value);
-        if (hostKeeps)
-          await scope.session.call("step.put", owner, {
-            run_id: run.runId,
-            step: id,
-            value: stored,
-          });
-        else this.#steps.set(key, stored);
+        if (keep === undefined) own!.steps.set(id, stored);
+        else await keep.put(id, stored);
         await this.#after(scope);
         for (const op of scope.session.effects)
           if (!before.has(op)) scope.session.effects.delete(op);
         return value;
+      },
+    };
+  }
+
+  /** The steps of a run the host does not keep in the app's database: an older host, a test. */
+  #stepsApart(scope: Scope, owner: string, runId: string) {
+    let hostKeeps = true;
+    const keyOf = (id: string) => `${owner}\u0000${runId}\u0000${id}`;
+    return {
+      get: async (id: string): Promise<{ value: unknown } | undefined> => {
+        const reply = await scope.session.reply("step.get", owner, { run_id: runId, step: id });
+        hostKeeps = reply.ok || reply.error.kind !== "unknown_op";
+        if (!hostKeeps) return savedIn(this.#steps, keyOf(id));
+        if (!reply.ok) throw new StackforgeError("UNAVAILABLE", reply.error.message);
+        const { found, value } = reply.result as { found: boolean; value: unknown };
+        return found ? { value } : undefined;
+      },
+      put: async (id: string, value: unknown): Promise<void> => {
+        if (hostKeeps)
+          await scope.session.call("step.put", owner, { run_id: runId, step: id, value });
+        else this.#steps.set(keyOf(id), value);
       },
     };
   }
@@ -793,6 +849,11 @@ export class Engine {
           metrics: (app: string, filter: Record<string, unknown> = {}) =>
             call("admin.metrics.get", { ...filter, app }),
           errors: (app: string) => call("admin.errors.list", { app }),
+          quotas: {
+            get: (app: string) => call("admin.quotas.get", { app }),
+            set: (app: string, name: string, limit: number | null) =>
+              call("admin.quotas.set", { app, name, limit }),
+          },
           audit: {
             search: (filter: Record<string, unknown> = {}) => call("admin.audit.search", filter),
           },
@@ -818,15 +879,24 @@ export class Engine {
           if (definition === undefined)
             throw new StackforgeError("INTERNAL", `No schedule \`${schedule.name}\`.`);
           const parsed = definition.options.input.parse(input);
-          return scope.session.call("schedule.at", schedule.name, {
-            run_at: when.toISOString(),
-            payload: { input: toJson(parsed) },
-            ...(options.key === undefined ? {} : { key: options.key }),
+          const { key } = options;
+          const id = this.#runId("tmr");
+          const waited = key !== undefined && (await this.#waits(scope, schedule.name, { key }));
+          // It is set with the writes of this code: neither one happens without the other.
+          const moved = scope.writes.start({
+            id,
+            kind: "timer",
+            name: schedule.name,
+            at: when.toISOString(),
+            input: (toJson(parsed) ?? null) as Json,
+            ...(key === undefined ? {} : { key, replace: true }),
           });
+          return { id, replaced: moved || waited };
         },
-        cancel: async (schedule: { name: string }, by: { id: string } | { key: string }) =>
-          (await scope.session.call<{ cancelled: boolean }>("schedule.cancel", schedule.name, by))
-            .cancelled,
+        cancel: async (schedule: { name: string }, by: { id: string } | { key: string }) => {
+          const waited = await this.#waits(scope, schedule.name, by);
+          return scope.writes.cancel(schedule.name, by) || waited;
+        },
       }),
       secrets: () => ({
         get: async (name: string) => {
@@ -920,6 +990,13 @@ export class Engine {
     return ctx;
   }
 
+  /** Whether a timer waits on the host, as of now. */
+  async #waits(scope: Scope, name: string, by: { id: string } | { key: string }): Promise<boolean> {
+    const args = { name, ...by };
+    const { run } = await scope.session.call<OpResult<"database.run">>("database.run", MAIN, args);
+    return run?.state === "ready";
+  }
+
   #emit(scope: Scope, name: string, payload: unknown): void {
     if (scope.emits !== undefined && !scope.emits.includes(name)) {
       throw new StackforgeError("INTERNAL", `The event \`${name}\` is not declared in \`emits\`.`);
@@ -935,51 +1012,60 @@ export class Engine {
           Promise.resolve(handler.run(value, this.context({ ...scope, emits: undefined }))),
         );
       } else {
-        scope.afterCommit.push(async () => {
-          if (this.#options.queued === "host") {
-            const { kind, id, levels, name: called, teams } = scope.caller.person;
-            const queued = await scope.session.reply("queue.send", MAIN, {
-              body: {
-                handler: handler.name,
-                payload: toJson(value) ?? null,
-                person: { kind, id, levels, name: called ?? null, teams: teams ?? [] },
-              },
-            });
-            if (queued.ok) return;
-            // A host from before the implied queue does not know it: the handler runs here.
-            if (queued.error.kind !== "resource_not_declared")
-              throw new StackforgeError("UNAVAILABLE", queued.error.message);
-          }
-          await this.#handle(handler, value, scope.caller);
-        });
+        this.#queue(scope, handler, value);
       }
     }
   }
 
-  async #handle(handler: HandlerDefinition, payload: unknown, caller: Caller): Promise<void> {
+  /** The handler runs later, on its own: the event is saved with the writes that emit it. */
+  #queue(scope: Scope, handler: HandlerDefinition, payload: unknown): void {
+    if (this.#options.queued !== "host") {
+      scope.afterCommit.push(() => this.#handle(handler, payload, scope.caller));
+      return;
+    }
+    const { kind, id, levels, name, teams } = scope.caller.person;
+    scope.writes.start({
+      id: this.#runId("evt"),
+      kind: "event",
+      name: handler.name,
+      input: (toJson(payload) ?? null) as Json,
+      person: { kind, id, levels: [...levels], name: name ?? null, teams: [...(teams ?? [])] },
+    });
+  }
+
+  async #handle(
+    handler: HandlerDefinition,
+    payload: unknown,
+    caller: Caller,
+    run?: OwnRun,
+  ): Promise<void> {
     const { scope } = await this.#transact(
       handler.name,
-      () => this.#scope(caller, "batch"),
+      () => this.#scope(caller, "batch", undefined, run),
       async (own) => handler.run(payload, this.context(own)),
     );
     await this.#after(scope);
   }
 
   /**
-   * Runs the handler a queue message names, as the host delivers it. The context's `person` is
+   * Runs the handler a queue message names, from an app that emitted it before runs. The context's `person` is
    * who emitted the event; the host's calls are the job's own. A handler can run more than once
    * for one event, when it fails or its answer is lost.
    */
   async runQueued(body: unknown, caller: Caller): Promise<void> {
     const message = QUEUED.safeParse(body);
     if (!message.success) throw new StackforgeError("INVALID_INPUT", "Not a queued handler.");
-    const { handler: name, payload, person } = message.data;
+    const { handler, payload, person } = message.data;
+    await this.#queued(handler, payload, { ...caller, person });
+  }
+
+  async #queued(name: string, payload: unknown, caller: Caller, run?: OwnRun): Promise<void> {
     const handler = this.registry.handlers.get(name);
     if (handler === undefined) throw new StackforgeError("NOT_FOUND", `No handler \`${name}\`.`);
     const event = this.registry.events.get(handler.options.event);
     const value =
       event === undefined ? payload : event.payload.parse(decode(payload, event.payload));
-    await this.#handle(handler, value, { ...caller, person });
+    await this.#handle(handler, value, caller, run);
   }
 
   async #notify(
@@ -1149,13 +1235,7 @@ type MailArgs = Record<string, unknown>;
 const QUEUED = z.object({
   handler: z.string(),
   payload: z.unknown(),
-  person: z.object({
-    kind: z.enum(["user", "job", "none"]),
-    id: z.string(),
-    levels: z.array(z.string()),
-    name: z.string().nullable(),
-    teams: z.array(z.string()),
-  }),
+  person: RunPerson,
 });
 
 /** realtime.publish's own checks, run in the code that publishes. */

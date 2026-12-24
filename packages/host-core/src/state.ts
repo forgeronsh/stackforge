@@ -5,7 +5,7 @@
 import { hostError, limits, type OpArgs, type OpResult } from "@stackforge/contracts/host-api";
 
 import { byteLength, fromBase64, fromUtf8, toBase64, toBase64Url, utf8 } from "./bytes.ts";
-import { Failure } from "./database.ts";
+import { Failure } from "./failure.ts";
 import { Cron } from "./cron.ts";
 import { md5Hex } from "./digest.ts";
 import type { FileInfo, SentPart } from "./files.ts";
@@ -230,6 +230,11 @@ export class HostState {
       metadata: json<Record<string, string>>(row[4] ?? null) ?? {},
       uploadedAt: String(row[5]),
     }));
+  }
+
+  /** The bytes of the files kept here. */
+  blobBytes(): number {
+    return Number(scalar(this.#sql.exec("SELECT coalesce(sum(length(body)), 0) FROM sf_blob")));
   }
 
   /** Forgets a legacy file once the object store has it. */
@@ -540,12 +545,12 @@ export class HostState {
    * The timers whose time has come. Each stays until {@link HostState.timerDone}: until then it
    * is hidden for a growing delay, so one that fails comes back, {@link MAX_TIMER_ATTEMPTS} times.
    */
-  dueTimers(now: string): DueTimer[] {
+  dueTimers(now: string, limit = Number.MAX_SAFE_INTEGER): DueTimer[] {
     this.#sql.exec("DELETE FROM sf_timer WHERE attempts >= ?", [MAX_TIMER_ATTEMPTS]);
     const due = this.#sql
       .exec(
-        "SELECT resource, id, run_at, payload, attempts FROM sf_timer WHERE julianday(run_at) <= julianday(?) ORDER BY julianday(run_at), id",
-        [now],
+        "SELECT resource, id, run_at, payload, attempts FROM sf_timer WHERE julianday(run_at) <= julianday(?) ORDER BY julianday(run_at), id LIMIT ?",
+        [now, limit],
       )
       .rows.map(([schedule, id, runAt, payload, attempts]) => ({
         schedule: String(schedule),
@@ -591,26 +596,25 @@ export class HostState {
     }
   }
 
-  /**
-   * The cron firings that are due, each cron moved to its next time: firings missed while the
-   * host slept collapse into one.
-   */
+  /** The cron firings that are due: each comes back until {@link HostState.cronsFired}. */
   dueCrons(now: string, jobs: CronJob[]): CronFire[] {
     this.planCrons(now, jobs);
-    const due: CronFire[] = [];
-    for (const job of jobs) {
-      const nextAt = text(
-        scalar(this.#sql.exec("SELECT next_at FROM sf_cron WHERE name = ?", [job.name])),
-      );
-      if (nextAt && Date.parse(nextAt) <= Date.parse(now)) {
-        due.push({ name: job.name, scheduledAt: nextAt });
-        this.#sql.exec("UPDATE sf_cron SET next_at = ? WHERE name = ?", [
-          nextFire(job, now),
-          job.name,
-        ]);
-      }
+    return jobs.flatMap(({ name }) => {
+      const at = text(scalar(this.#sql.exec("SELECT next_at FROM sf_cron WHERE name = ?", [name])));
+      return at && Date.parse(at) <= Date.parse(now) ? [{ name, scheduledAt: at }] : [];
+    });
+  }
+
+  /**
+   * The app has these firings: each cron moves to its next time after `now`, so that those
+   * missed while the host slept collapse into one.
+   */
+  cronsFired(fires: readonly CronFire[], now: string, jobs: CronJob[]): void {
+    for (const { name } of fires) {
+      const job = jobs.find((j) => j.name === name);
+      if (job !== undefined)
+        this.#sql.exec("UPDATE sf_cron SET next_at = ? WHERE name = ?", [nextFire(job, now), name]);
     }
-    return due;
   }
 
   // --- durable steps ---
@@ -671,32 +675,55 @@ export class HostState {
 
   // --- rate limits ---
 
-  /** Counts one call of `key`, unless `max` calls already count in the window. */
-  takeRate(a: OpArgs<"rate.take">): OpResult<"rate.take"> {
+  /** Counts `n` calls of `key`, unless more than `max` would then count in the window. */
+  takeRate(a: OpArgs<"rate.take">, n = 1): OpResult<"rate.take"> {
+    const used = this.rateUsed(a.key);
+    if (used + n > a.max)
+      return {
+        allowed: false,
+        remaining: Math.max(0, a.max - used),
+        retry_after: this.rateWait(a.key, a.max, n, a.window_seconds),
+      };
+    this.spendRate(a.key, n, a.window_seconds);
+    return { allowed: true, remaining: a.max - used - n, retry_after: 0 };
+  }
+
+  /** The calls of `key` that still count. */
+  rateUsed(key: string): number {
+    this.#sql.exec("DELETE FROM sf_rate WHERE until <= ?", [Date.parse(this.#clock.now())]);
+    return Number(
+      scalar(this.#sql.exec("SELECT coalesce(sum(calls), 0) FROM sf_rate WHERE key = ?", [key])),
+    );
+  }
+
+  /** The seconds before `n` more calls of `key` fit under `max`: enough of the oldest have left. */
+  rateWait(key: string, max: number, n: number, windowSeconds: number): number {
     const now = Date.parse(this.#clock.now());
-    this.#sql.exec("DELETE FROM sf_rate WHERE until <= ?", [now]);
-    const slots = this.#sql.exec("SELECT until, calls FROM sf_rate WHERE key = ? ORDER BY until", [
-      a.key,
-    ]).rows;
-    let used = slots.reduce((sum, row) => sum + Number(row[1]), 0);
-    if (used >= a.max) {
-      // Allowed again once enough of the oldest calls have left the window.
-      let until = now;
-      for (const row of slots) {
-        until = Number(row[0]);
-        used -= Number(row[1]);
-        if (used < a.max) break;
-      }
-      return { allowed: false, remaining: 0, retry_after: Math.ceil((until - now) / 1000) };
+    let used = this.rateUsed(key);
+    for (const [until, calls] of this.#sql.exec(
+      "SELECT until, calls FROM sf_rate WHERE key = ? ORDER BY until",
+      [key],
+    ).rows) {
+      used -= Number(calls);
+      if (used + n <= max) return Math.ceil((Number(until) - now) / 1000);
     }
-    const window = a.window_seconds * 1000;
+    return windowSeconds;
+  }
+
+  /** Counts `n` calls of `key`, whatever its limit. */
+  spendRate(key: string, n: number, windowSeconds: number): void {
+    const now = Date.parse(this.#clock.now());
+    const window = windowSeconds * 1000;
     const slot = Math.ceil(window / RATE_SLOTS);
     this.#sql.exec(
-      `INSERT INTO sf_rate (key, until, calls) VALUES (?, ?, 1)
-       ON CONFLICT (key, until) DO UPDATE SET calls = calls + 1`,
-      [a.key, (Math.floor(now / slot) + 1) * slot + window],
+      `INSERT INTO sf_rate (key, until, calls) VALUES (?, ?, ?)
+       ON CONFLICT (key, until) DO UPDATE SET calls = calls + excluded.calls`,
+      [key, (Math.floor(now / slot) + 1) * slot + window, n],
     );
-    return { allowed: true, remaining: a.max - used - 1, retry_after: 0 };
+  }
+
+  clearRate(key: string): void {
+    this.#sql.exec("DELETE FROM sf_rate WHERE key = ?", [key]);
   }
 
   rememberMailKey(key: string, messageId: string): void {

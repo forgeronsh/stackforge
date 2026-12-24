@@ -23,10 +23,11 @@ export {
   type FileStore,
   type SentPart,
 } from "./files.ts";
+export { Failure } from "./failure.ts";
 export {
   AppDatabase,
-  Failure,
   newRevisions,
+  type DatabaseRoom,
   type QueryResult,
   type Revisions,
   type Statement,
@@ -36,6 +37,7 @@ export { isUploadTable, partBytesFor, PartsLost, Uploads, type UploadState } fro
 export { md5Hex, sha256 } from "./digest.ts";
 export {
   SqlFailure,
+  scalar,
   type SqlCell,
   type SqlDriver,
   type SqlFailureKind,
@@ -44,6 +46,7 @@ export {
 } from "./driver.ts";
 export {
   Host,
+  WORK_DATABASE,
   localDatabases,
   type Actor,
   type AuditLog,
@@ -143,6 +146,14 @@ export {
   type RealtimePeers,
   type RealtimePerson,
 } from "./realtime.ts";
+export { quotaText } from "./quota-text.ts";
+export {
+  QUOTA_TABLE,
+  Quotas,
+  type DailyQuota,
+  type QuotaLimits,
+  type QuotaOptions,
+} from "./quotas.ts";
 export {
   TELEMETRY_KEEP,
   TELEMETRY_TABLES,
@@ -153,3 +164,12 @@ export {
   type RunStart,
   type TelemetryOptions,
 } from "./telemetry.ts";
+export {
+  PARALLEL_RUNS,
+  WorkStore,
+  type Attempt,
+  type DueRun,
+  type LeasedRun,
+  type RunOutcome,
+  type Work,
+} from "./work.ts";

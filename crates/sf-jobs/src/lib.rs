@@ -1,6 +1,7 @@
 //! The time of the host: queues, timers, crons and the durable steps of job runs (host-api/1,
 //! C4). The ops (`queue.*`, `schedule.*`, `step.*`) answer through [`sf_core::host::OpHandler`]
-//! once sf-host passed the Trust checks; the delivery side ([`Jobs::lease_messages`],
+//! once sf-host passed the Trust checks (the messages, timers and steps of apps built before runs:
+//! see sf-host's `work.rs`); the delivery side ([`Jobs::lease_messages`],
 //! [`Jobs::due_timers`], [`Jobs::due_crons`]) is what sf-serve polls to call the app back.
 
 pub mod cron;
@@ -106,6 +107,19 @@ fn format_timestamp(at: Timestamp) -> String {
     } else {
         format!("{base}.{millis:03}Z")
     }
+}
+
+/// The clock, and the times of a cron.
+fn timing(
+    now: &str,
+    job: &CronJob,
+) -> Result<(Timestamp, cron::Cron, jiff::tz::TimeZone), JobsError> {
+    let now = now
+        .parse()
+        .map_err(|_| JobsError::TimeZone(format!("bad clock {now}")))?;
+    let tz = jiff::tz::TimeZone::get(&job.timezone)
+        .map_err(|_| JobsError::TimeZone(job.timezone.clone()))?;
+    Ok((now, cron::Cron::parse(&job.expression)?, tz))
 }
 
 fn plus(at: &str, seconds: i64) -> String {
@@ -283,23 +297,26 @@ impl Jobs {
     ///
     /// # Errors
     /// When the store fails.
-    pub fn due_timers(&self, now: &str) -> Result<Vec<Timer>, JobsError> {
+    pub fn due_timers(&self, now: &str, limit: usize) -> Result<Vec<Timer>, JobsError> {
         let conn = self.conn();
         conn.execute("DELETE FROM timers WHERE attempts >= ?1", [MAX_ATTEMPTS])?;
         let mut statement = conn.prepare(
-            "SELECT schedule, id, run_at, payload, attempts FROM timers WHERE run_at <= ?1 ORDER BY run_at, id",
+            "SELECT schedule, id, run_at, payload, attempts FROM timers WHERE run_at <= ?1 ORDER BY run_at, id LIMIT ?2",
         )?;
         let timers = statement
-            .query_map([now], |row| {
-                let payload: String = row.get(3)?;
-                Ok(Timer {
-                    schedule: row.get(0)?,
-                    id: row.get(1)?,
-                    run_at: row.get(2)?,
-                    payload: serde_json::from_str(&payload).unwrap_or(Value::Null),
-                    attempts: row.get(4)?,
-                })
-            })?
+            .query_map(
+                params![now, i64::try_from(limit).unwrap_or(i64::MAX)],
+                |row| {
+                    let payload: String = row.get(3)?;
+                    Ok(Timer {
+                        schedule: row.get(0)?,
+                        id: row.get(1)?,
+                        run_at: row.get(2)?,
+                        payload: serde_json::from_str(&payload).unwrap_or(Value::Null),
+                        attempts: row.get(4)?,
+                    })
+                },
+            )?
             .collect::<Result<Vec<_>, _>>()?;
         drop(statement);
         for timer in &timers {
@@ -364,16 +381,13 @@ impl Jobs {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// The cron firings that are due, and the next time of each. A cron seen for the first time
+    /// The cron firings that are due: each comes back until [`Jobs::cron_fired`]. A cron seen for the first time
     /// starts from `now`: no firing from before the host started is made up. So does one whose
     /// expression or time zone changed; one that left the manifest is forgotten.
     ///
     /// # Errors
     /// When a cron or a time zone cannot be read, or the store fails.
     pub fn due_crons(&self, now: &str, jobs: &[CronJob]) -> Result<Vec<CronFire>, JobsError> {
-        let now_ts: Timestamp = now
-            .parse()
-            .map_err(|_| JobsError::TimeZone(format!("bad clock {now}")))?;
         let conn = self.conn();
         let mut due = Vec::new();
         let kept: Vec<String> = {
@@ -386,15 +400,12 @@ impl Jobs {
         }
         for job in jobs {
             // UTC is left out: the stores written before time zones counted hold it that way.
-            let timing = if job.timezone == "UTC" {
+            let written = if job.timezone == "UTC" {
                 job.expression.clone()
             } else {
                 format!("{} {}", job.expression, job.timezone)
             };
-            let cron = cron::Cron::parse(&job.expression)?;
-            let tz = jiff::tz::TimeZone::get(&job.timezone)
-                .map_err(|_| JobsError::TimeZone(job.timezone.clone()))?;
-            let next = |after: Timestamp| cron.next_after(after, &tz).map(format_timestamp);
+            let (now_ts, cron, tz) = timing(now, job)?;
             let known: Option<(String, String)> = conn
                 .query_row(
                     "SELECT next_at, expression FROM crons WHERE name = ?1",
@@ -403,12 +414,13 @@ impl Jobs {
                 )
                 .optional()?;
             let next_at = match known {
-                Some((at, expression)) if expression == timing => at,
+                Some((at, expression)) if expression == written => at,
                 _ => {
-                    let at = next(now_ts).unwrap_or_default();
+                    let next = cron.next_after(now_ts, &tz).map(format_timestamp);
+                    let at = next.unwrap_or_default();
                     conn.execute(
                         "INSERT OR REPLACE INTO crons (name, next_at, expression) VALUES (?1, ?2, ?3)",
-                        params![job.name, at, timing],
+                        params![job.name, at, written],
                     )?;
                     at
                 }
@@ -418,15 +430,24 @@ impl Jobs {
                     name: job.name.clone(),
                     scheduled_at: next_at.clone(),
                 });
-                // Missed firings while the host was stopped collapse into this one.
-                let following = next(now_ts).unwrap_or_default();
-                conn.execute(
-                    "UPDATE crons SET next_at = ?2 WHERE name = ?1",
-                    params![job.name, following],
-                )?;
             }
         }
         Ok(due)
+    }
+
+    /// The app has this firing: its cron moves to its next time after `now`, so that those missed
+    /// while the host was stopped collapse into one.
+    ///
+    /// # Errors
+    /// When the cron or its time zone cannot be read, or the store fails.
+    pub fn cron_fired(&self, now: &str, job: &CronJob) -> Result<(), JobsError> {
+        let (now, cron, tz) = timing(now, job)?;
+        let following = cron.next_after(now, &tz).map(format_timestamp);
+        self.conn().execute(
+            "UPDATE crons SET next_at = ?2 WHERE name = ?1",
+            params![job.name, following.unwrap_or_default()],
+        )?;
+        Ok(())
     }
 
     fn schedule_at(
@@ -628,11 +649,15 @@ mod tests {
             &ids,
         )
         .unwrap();
-        assert!(jobs.due_timers(NOW).unwrap().is_empty());
-        let due = jobs.due_timers("2026-12-17T09:01:00Z").unwrap();
+        assert!(jobs.due_timers(NOW, 9).unwrap().is_empty());
+        let due = jobs.due_timers("2026-12-17T09:01:00Z", 9).unwrap();
         assert_eq!(due[0].payload, json!({"t":1}));
         jobs.timer_done(&due[0].id).unwrap();
-        assert!(jobs.due_timers("2026-12-17T10:00:00Z").unwrap().is_empty());
+        assert!(
+            jobs.due_timers("2026-12-17T10:00:00Z", 9)
+                .unwrap()
+                .is_empty()
+        );
 
         let crons = [CronJob {
             name: "digest".into(),
@@ -648,6 +673,12 @@ mod tests {
                 scheduled_at: "2026-12-17T09:05:00Z".into()
             }]
         );
+        // Due until it is known to be in hand.
+        assert_eq!(
+            jobs.due_crons("2026-12-17T09:05:20Z", &crons).unwrap(),
+            fired
+        );
+        jobs.cron_fired("2026-12-17T09:05:20Z", &crons[0]).unwrap();
         assert!(
             jobs.due_crons("2026-12-17T09:06:00Z", &crons)
                 .unwrap()
@@ -685,8 +716,8 @@ mod tests {
             .unwrap();
         assert_eq!(jobs.waiting().unwrap()[0].run_at, "2027-01-01T00:00:00Z");
         assert_eq!(jobs.hurry("other", NOW).unwrap(), 0);
-        assert!(jobs.due_timers(NOW).unwrap().is_empty());
+        assert!(jobs.due_timers(NOW, 9).unwrap().is_empty());
         assert_eq!(jobs.hurry("reminders", NOW).unwrap(), 1);
-        assert_eq!(jobs.due_timers(NOW).unwrap().len(), 1);
+        assert_eq!(jobs.due_timers(NOW, 9).unwrap().len(), 1);
     }
 }

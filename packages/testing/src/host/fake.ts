@@ -1,13 +1,23 @@
-import { RecordingHeader, type AuditEvent, type HostReply } from "@stackforge/contracts/host-api";
+import {
+  RecordingHeader,
+  type AuditEvent,
+  type HostReply,
+  type QuotaName,
+  type QuotaView,
+} from "@stackforge/contracts/host-api";
 import {
   answerFile,
   AppDatabase,
   Host,
   HostState,
+  Quotas,
   Telemetry,
+  WORK_DATABASE,
+  WorkStore,
   localDatabases,
   recordedBridge,
   recordedOutside,
+  scalar,
   type Actor,
   type FileLimits,
   type FileUrlGrant,
@@ -15,6 +25,7 @@ import {
   type HostSetup,
   type Mailbox,
   type OutgoingNotification,
+  type SqlDriver,
 } from "@stackforge/host-core";
 import type { z } from "zod";
 
@@ -41,6 +52,19 @@ export interface CapturedMail {
   actor: Actor;
 }
 
+/** The quotas of one app, as an admin reads and sets them. */
+export interface AppQuotas {
+  read(): Promise<QuotaView[]>;
+  set(name: QuotaName, limit: number | null): void;
+}
+
+/** What the databases take together, free pages left out. */
+const sizeOf = (drivers: SqlDriver[]): number =>
+  drivers.reduce((sum, driver) => {
+    const pragma = (name: string) => Number(scalar(driver.exec(`PRAGMA ${name}`)));
+    return sum + (pragma("page_count") - pragma("freelist_count")) * pragma("page_size");
+  }, 0);
+
 const bytesOf = async (body: ReadableStream | null): Promise<Uint8Array> =>
   new Uint8Array(await new Response(body).arrayBuffer());
 
@@ -63,9 +87,14 @@ export class HostFake {
   readonly published: { channel: string; key: string | null; event: string; data: unknown }[] = [];
   /** What the host keeps of the runs: `telemetry.search(...)` reads what the app logged. */
   readonly telemetry: Telemetry;
+  /** What the app may use (the header's `quotas`), and what it used. */
+  readonly quotas: AppQuotas;
   /** The failures a test asks for: `host.faults.add("email.send", { times: 2 })`. */
   readonly faults = new Faults();
   readonly #host: Host;
+  /** The database that keeps the app's runs, beside its tables. */
+  #work: SqlDriver | undefined;
+  #runs: WorkStore | undefined;
   readonly #files: FileLimits | undefined;
   /** Tickets issued by `ticket`, beside the header's. */
   readonly #tickets = new Map<string, Actor>();
@@ -112,11 +141,20 @@ export class HostFake {
       return `${prefix}_${String(counter).padStart(4, "0")}`;
     };
     const databases = new Map<string, AppDatabase>();
+    const drivers: SqlDriver[] = [];
+    const full = h.quotas.database_bytes;
+    const room =
+      full === undefined ? null : { size: () => sizeOf(drivers), max: full, limit: full };
     for (const resource of h.resources) {
       if (resource.kind !== "database") continue;
       const driver = memorySqlite();
+      if (resource.name === WORK_DATABASE) this.#work = driver;
       AppDatabase.migrate(driver, resource.migrations ?? []);
-      databases.set(resource.name, new AppDatabase(driver, resource.data_mode === "read"));
+      drivers.push(driver);
+      databases.set(
+        resource.name,
+        new AppDatabase(driver, resource.data_mode === "read", undefined, room),
+      );
     }
     const audit = this.audit;
     const store = memorySqlite();
@@ -124,6 +162,13 @@ export class HostFake {
       sql: store,
       now: () => Date.parse(now()),
       version: () => h.app.version,
+    });
+    const state = new HostState(store, { now, nextId });
+    const quotas = new Quotas({
+      sql: store,
+      state,
+      now: () => Date.parse(now()),
+      ceilings: h.quotas,
     });
     this.#host = new Host(
       {
@@ -138,10 +183,11 @@ export class HostFake {
         bridges: options.bridges ?? h.bridges,
       },
       {
-        state: new HostState(store, { now, nextId }),
+        state,
+        quotas,
         telemetry: this.telemetry,
         ...(options.fileUrl === undefined ? {} : { fileUrl: options.fileUrl }),
-        databases: localDatabases(databases),
+        databases: localDatabases(databases, now),
         audit: {
           lastHash: () => audit.at(-1)?.hash ?? null,
           nextSeq: () => audit.length,
@@ -187,6 +233,10 @@ export class HostFake {
           }),
       },
     );
+    this.quotas = {
+      read: () => quotas.view(sizeOf(drivers), () => this.#host.fileBytes()),
+      set: (name, limit) => quotas.set(name, limit),
+    };
   }
 
   /**
@@ -246,6 +296,15 @@ export class HostFake {
             }),
       },
     );
+  }
+
+  /**
+   * The runs of the app: its events, timers and crons. The fake keeps them and hands over none by
+   * itself: the clock of `testApp` does.
+   */
+  get runs(): WorkStore {
+    if (this.#work === undefined) throw new TypeError("This host has no database to keep runs.");
+    return (this.#runs ??= new WorkStore(this.#work));
   }
 
   /** Answers one call. Never rejects for a refusal: every failure is a HostReply. */

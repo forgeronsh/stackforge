@@ -1,6 +1,6 @@
 import { hostError } from "@stackforge/contracts/host-api";
 
-import { Failure } from "./database.ts";
+import { Failure } from "./failure.ts";
 
 /**
  * Files (the `blob` resource): the limits an app declares, and where the bytes are kept. The host

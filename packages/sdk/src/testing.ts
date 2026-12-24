@@ -47,6 +47,7 @@ import { hostError } from "@stackforge/contracts/host-api";
 import { HostSession, MAIN, type HostTransport } from "./runtime/host.ts";
 import { tableSql } from "./runtime/migrations.ts";
 import { Registry, type Source } from "./runtime/registry.ts";
+import { TestClock, type Span } from "./testing/clock.ts";
 import { TestPages, type TestPage } from "./testing/pages.ts";
 
 export interface TestAppOptions {
@@ -101,6 +102,13 @@ export interface TestAppOptions {
   http?: Record<string, Answer | readonly Answer[]>;
   /** What answers the addresses `http` does not list. */
   fetch?: (url: string, init: RequestInit) => Response | Promise<Response>;
+  /**
+   * What the app may use, to see what it does at the limit (`{ http_calls: 2 }`): past it, a call
+   * is refused as the platform refuses it. Absent, nothing is limited.
+   */
+  quotas?: Partial<
+    Record<"http_calls" | "mail_recipients" | "database_bytes" | "file_bytes", number>
+  >;
 }
 
 export interface TestDirectoryPerson {
@@ -131,8 +139,22 @@ type Output<D> = D extends { readonly __result?: infer R } ? R : never;
 
 export interface TestApp {
   readonly host: HostFake;
-  readonly clock: { now(): Date; set(at: string | Date): void; advance(ms: number): void };
-  /** Runs an action or a query as the current person. */
+  /**
+   * The time of the host and of the app. `advance("3 days")` lets it pass: the timers, the crons
+   * and the new tries that come due run in order, each at its own time. `set` and `jump`
+   * go there at once: the crons in between do not fire, and a timer that is due runs after the
+   * next call.
+   */
+  readonly clock: {
+    now(): Date;
+    set(at: string | Date): void;
+    jump(span: Span): void;
+    advance(span: Span): Promise<void>;
+  };
+  /**
+   * Runs an action or a query as the current person, then the handlers of the events it emitted.
+   * A handler that fails is in `logs`, and is tried again as the clock advances.
+   */
   run<D extends OperationDefinition<any, any>>(definition: D, input: Input<D>): Promise<Output<D>>;
   /** Renders a screen as the current person: checked against blocks/1, as the phone gets it. */
   screen<P extends z.ZodType | undefined>(
@@ -169,6 +191,12 @@ export interface TestApp {
   fail(op: FailingOp, options?: FaultOptions): Fault;
   /** Ends every failure `fail` started. */
   recover(): void;
+  /**
+   * The app stops in the middle of the next run of a job, a schedule or a handler, as when its
+   * server does: after the step `afterStep`, or as soon as it starts. The host then runs it
+   * again, from its saved steps.
+   */
+  crash(target: { name: string }, options?: { afterStep?: string }): void;
   /** The world outside: what the app asked it, oldest first, and what an address answers next. */
   readonly http: {
     readonly calls: readonly OutsideCall[];
@@ -260,9 +288,10 @@ const SEED = "seed";
 const ROWS = "rows";
 
 export function testApp(options: TestAppOptions): TestApp {
-  let now = new Date(options.now ?? "2027-01-01T09:00:00Z");
   let counter = 0;
   let idCounter = 0;
+  const now = (): Date => clock.now();
+  const where = options.instance === undefined ? {} : { instance: options.instance };
   let overrides: Record<string, unknown> = {};
   const outbox = { email: [], sms: [], chat: [], "in-app": [] } as Record<string, Delivery[]>;
   const trust: TrustRecord[] = [];
@@ -298,9 +327,9 @@ export function testApp(options: TestAppOptions): TestApp {
   const pages = new TestPages(registry.app.realtime ?? {}, async (person, action, where) => {
     const caller: Caller = {
       person: { kind: "user", ...person },
-      requestId: `req_${String((counter += 1)).padStart(4, "0")}`,
+      requestId: requestOf("req"),
       ticket: host.ticket({ kind: "user", id: person.id }),
-      ...(options.instance === undefined ? {} : { instance: options.instance }),
+      ...where,
     };
     try {
       const reply = await engine.run(action, { channel: where.ch, key: where.key ?? null }, caller);
@@ -317,7 +346,7 @@ export function testApp(options: TestAppOptions): TestApp {
       recording: "host-api/1",
       name: "testApp",
       description: `Tests of ${registry.app.id}`,
-      now: now.toISOString(),
+      now: options.now ?? "2027-01-01T09:00:00Z",
       app: { id: registry.app.id, version: "0.0.0-test" },
       resources: [
         {
@@ -350,9 +379,10 @@ export function testApp(options: TestAppOptions): TestApp {
       people: options.people ?? {},
       teams: options.teams ?? {},
       network: registry.app.permissions?.["network.fetch"]?.targets ?? [],
+      quotas: options.quotas ?? {},
     },
     {
-      now: () => now.toISOString(),
+      now: () => now().toISOString(),
       person: (id) => ({
         email: `${id.toLowerCase().replace(/[^a-z0-9._-]/g, "-")}@people.test`,
         name: id,
@@ -433,12 +463,46 @@ export function testApp(options: TestAppOptions): TestApp {
       })),
   });
   const transport = fakeTransport(host);
+  const requestOf = (kind: "req" | "job") => `${kind}_${String((counter += 1)).padStart(4, "0")}`;
+
+  const clock: TestClock = new TestClock({
+    now: new Date(options.now ?? "2027-01-01T09:00:00Z"),
+    crons: [...registry.jobs.values()].map(({ name, options: { cron, timezone } }) => ({
+      name,
+      cron,
+      timezone,
+    })),
+    runs: () => host.runs,
+    advance: (leased) =>
+      clock.stoppable(leased.run.name, transport, (reached) =>
+        engine.advance(leased, {
+          person: { kind: "job", id: leased.run.name, levels: [] },
+          requestId: requestOf("job"),
+          ticket: host.ticket({ kind: "job", id: leased.run.name }),
+          transport: reached,
+          ...where,
+        }),
+      ),
+    failed: (run, error, again) =>
+      logs.push({
+        level: "error",
+        message: `The run of \`${run.name}\` failed.`,
+        at: now().toISOString(),
+        requestId: run.id,
+        fields: {
+          error: isStackforgeError(error) ? error.toJSON() : { message: String(error) },
+          tries: run.tries,
+          again: again?.toISOString() ?? null,
+        },
+      }),
+  });
 
   const engine = new Engine({
     sources,
     transport,
     grants,
-    now: () => now,
+    queued: "host",
+    now,
     newId: (prefix) => `${prefix}_${String((idCounter += 1)).padStart(4, "0")}`,
     overrides: () => overrides,
     sinks: {
@@ -463,8 +527,6 @@ export function testApp(options: TestAppOptions): TestApp {
   );
   const accessGrants = options.access ?? appAccess.defaultGrants();
 
-  const where = options.instance === undefined ? {} : { instance: options.instance };
-
   const tableOf = (table: string | TableDefinition) => {
     const name = typeof table === "string" ? table : table.name;
     const found = registry.tables.get(name);
@@ -473,28 +535,50 @@ export function testApp(options: TestAppOptions): TestApp {
     return found;
   };
 
+  /** What a call left due, its events mostly, is done when the test goes on. */
+  const settled = async <T>(work: Promise<T>): Promise<T> => {
+    try {
+      return await work;
+    } finally {
+      await clock.settle();
+    }
+  };
+  /** A job or a schedule the test runs itself: its failure is the test's to see. */
+  const direct = (
+    name: string,
+    { runId = `${name}@${now().toISOString()}` }: { runId?: string } = {},
+    run: (at: { runId: string; scheduledAt: Date }, by: Caller) => Promise<void>,
+  ): Promise<void> =>
+    settled(
+      clock.restarted(() =>
+        clock.stoppable(name, transport, (reached) =>
+          run(
+            { runId, scheduledAt: now() },
+            {
+              person: { kind: "job", id: name, levels: [] },
+              requestId: requestOf("job"),
+              transport: reached,
+              ...where,
+            },
+          ),
+        ),
+      ),
+    );
+
   const make = (person: Caller["person"]): TestApp => {
     // Each call carries a ticket for its person, as the front door gives one per request.
     const ticket =
       person.kind === "none" ? undefined : host.ticket({ kind: person.kind, id: person.id });
     const caller = (): Caller => ({
       person,
-      requestId: `req_${String((counter += 1)).padStart(4, "0")}`,
+      requestId: requestOf("req"),
       ...where,
       ...(ticket === undefined ? {} : { ticket }),
     });
     const self: TestApp = {
       host,
-      clock: {
-        now: () => now,
-        set: (at) => {
-          now = new Date(at);
-        },
-        advance: (ms) => {
-          now = new Date(now.getTime() + ms);
-        },
-      },
-      run: (definition, input) => engine.run(definition, input, caller()) as never,
+      clock,
+      run: (definition, input) => settled(engine.run(definition, input, caller())) as never,
       screen: (definition, params) =>
         engine.renderScreen(definition.name, params, caller()) as Promise<never>,
       as: (who) => {
@@ -522,7 +606,7 @@ export function testApp(options: TestAppOptions): TestApp {
         const session = new HostSession(transport, SEED);
         const writes = new Writes(session, "batch");
         const repo = tableRepo(definition, registry.tables, writes, () => ({
-          now: now.toISOString(),
+          now: now().toISOString(),
           by: person.id,
         }));
         const links: Record<string, unknown> = {};
@@ -533,7 +617,7 @@ export function testApp(options: TestAppOptions): TestApp {
           links[link.by] = nullable ? null : (await self.seed(link.to)).id;
         }
         const row = await repo.insert({
-          ...sample(definition.row, (idCounter += 1), now, person.id),
+          ...sample(definition.row, (idCounter += 1), now(), person.id),
           ...links,
           ...values,
         });
@@ -548,30 +632,13 @@ export function testApp(options: TestAppOptions): TestApp {
           by: "",
         })).list();
       },
-      runJob: (job, run = {}) =>
-        engine.runJob(
-          job.name,
-          { runId: run.runId ?? `${job.name}@${now.toISOString()}`, scheduledAt: now },
-          {
-            person: { kind: "job", id: job.name, levels: [] },
-            requestId: `job_${String((counter += 1)).padStart(4, "0")}`,
-            ...where,
-          },
-        ),
-      runSchedule: (schedule, input, run = {}) =>
-        engine.runSchedule(
-          schedule.name,
-          input,
-          { runId: run.runId ?? `${schedule.name}@${now.toISOString()}`, scheduledAt: now },
-          {
-            person: { kind: "job", id: schedule.name, levels: [] },
-            requestId: `job_${String((counter += 1)).padStart(4, "0")}`,
-            ...where,
-          },
-        ),
+      runJob: (job, run) => direct(job.name, run, (at, by) => engine.runJob(job.name, at, by)),
+      runSchedule: (schedule, input, run) =>
+        direct(schedule.name, run, (at, by) => engine.runSchedule(schedule.name, input, at, by)),
+      crash: (target, how = {}) => clock.stop(target.name, how.afterStep),
       fetch: async (url, init) => {
         const grant = addresses.get(url.split("?")[0]!);
-        if (grant === undefined || Date.parse(grant.expiresAt) <= now.getTime())
+        if (grant === undefined || Date.parse(grant.expiresAt) <= now().getTime())
           return Response.json(
             {
               error: { code: "FORBIDDEN", message: "This file address is wrong or has expired." },
@@ -685,3 +752,4 @@ export {
 } from "@stackforge/testing";
 export { OrgFake, type OrgApp, type OrgFakeOptions } from "@stackforge/testing";
 export type { PageMessage, TestPage } from "./testing/pages.ts";
+export type { Span } from "./testing/clock.ts";

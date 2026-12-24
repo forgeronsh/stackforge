@@ -6,7 +6,7 @@ import { dispatch, type Dispatch } from "./dispatch.ts";
 
 const person = { id: "p1", session: "s1", levels: [], assurance: "none" };
 
-function make(issue: () => Promise<string>, status = 200): Dispatch {
+function make(issue: () => Promise<unknown>, status = 200): Dispatch {
   return {
     request: new Request("https://app.forgeron.sh/api/x?token=secret", {
       method: "POST",
@@ -35,6 +35,18 @@ describe("dispatch logs", () => {
       event: "dispatch.unavailable",
       host: "org/app",
       error: "no config",
+    });
+  });
+
+  it("answers 429 with the wait when the app or the person asked too much", async () => {
+    const message = "Too many requests: wait 7 seconds.";
+    const refused = { kind: "rate_limited", code: "SF4013", message, retry_after: 7 };
+    const response = await dispatch(make(async () => ({ refused })));
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("7");
+    expect(await response.json()).toMatchObject({
+      ok: false,
+      error: { code: "RATE_LIMITED", message },
     });
   });
 

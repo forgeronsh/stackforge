@@ -67,6 +67,8 @@ pub enum Command {
     Metrics(MetricsArgs),
     /// The errors of an app, the same ones grouped, the latest first
     Errors(ErrorsArgs),
+    /// What an app may use (requests, mails, calls outside, storage), and what it used
+    Quotas(QuotasArgs),
     /// Export the audit log, or check an export offline
     #[command(subcommand)]
     Audit(AuditCommand),
@@ -218,6 +220,20 @@ pub struct ErrorsArgs {
     /// The whole stack of each
     #[arg(long)]
     pub stack: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct QuotasArgs {
+    #[command(flatten)]
+    pub at: WhereArgs,
+
+    /// Limits the app: `http_calls=2000`, `file_bytes=5GB` (may be repeated)
+    #[arg(long, value_name = "NAME=LIMIT")]
+    pub set: Vec<String>,
+
+    /// Takes a limit away: the platform's own applies again (may be repeated)
+    #[arg(long, value_name = "NAME")]
+    pub reset: Vec<String>,
 }
 
 #[derive(Debug, Args)]

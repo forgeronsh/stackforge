@@ -22,6 +22,37 @@ await t.run(orders.pay, { order: "o1" });
 expect(t.outbox.email).toHaveLength(1);
 ```
 
+## The time
+
+The clock of a test stands still, at 2027-01-01T09:00:00Z or at the option `now`. Moving it moves the
+time of the app and of the host: a key expires, a file address too.
+
+```ts
+await t.run(orders.remind, { order: "o1", days: 3 });
+await t.clock.advance("3 days"); // the timers and the crons in between ran, in order
+expect(t.outbox.email).toHaveLength(1);
+```
+
+- `await t.clock.advance(span)` lets the time pass. The timers, the crons and the new tries that come
+  due run one after the other, each at its own time. A span is `"30s"`, `"90 minutes"`, `"3 days"`
+  or milliseconds.
+- `t.clock.set(date)` and `t.clock.jump(span)` go there at once. The crons in between do not fire.
+- After each `t.run`, the handlers of the events it emitted have run. One that fails is in `t.logs`,
+  with the time of its next try, and `advance` brings that try.
+- `t.runJob(job)` and `t.runSchedule(schedule, input)` run one now. Its failure fails the test.
+
+## A server that stops
+
+`t.crash(job, { afterStep: "charge" })` stops the app in the middle of the next run of a job, a
+schedule or a handler, right after that step. The host then runs it again from its saved steps, as it
+does when a server goes down. Without `afterStep`, it stops as it starts.
+
+```ts
+t.crash(billing, { afterStep: "charge" });
+await t.runJob(billing);
+expect(t.http.calls).toHaveLength(1); // charged once
+```
+
 ## The world outside
 
 `http` says what each address answers to `ctx.http.fetch`, once the host let the address through.

@@ -20,6 +20,43 @@ export default {
       request_id: request.headers.get("x-stackforge-request-id") ?? "none",
       ticket: request.headers.get("x-stackforge-ticket") ?? undefined,
     };
+    if (url.pathname === "/__stackforge/host/run") {
+      const { run, steps, ticket } = await request.json();
+      // As an app built before runs, for its crons.
+      if (run.kind === "cron") return json({ error: "not found" }, 404);
+      const batch = (statements, work) =>
+        call(
+          env,
+          "database.batch",
+          "main",
+          { statements, work: { run: { id: run.id, attempt: run.attempt }, ...work } },
+          { request_id: run.id, ticket },
+        );
+      if (steps.length === 0) {
+        const insert = { sql: "INSERT INTO notes (text) VALUES (?)", params: [run.input.text] };
+        await batch([insert], { step: { name: "note", value: run.tries } });
+      }
+      if (run.input.crash && steps.length === 0) process.exit(3);
+      if (run.input.slow) await new Promise((done) => setTimeout(done, run.input.slow));
+      if (run.input.fail) return json({ state: "failed", error: "CONFLICT: Not now." });
+      await batch([], { end: true });
+      return json({ state: "done" });
+    }
+    if (url.pathname === "/run" && request.method === "POST") {
+      const input = await request.json();
+      const id = crypto.randomUUID();
+      const kind = input.in === undefined ? "event" : "timer";
+      const name = kind === "timer" ? "reminders" : "write";
+      const at = new Date(Date.now() + (input.in ?? 0)).toISOString();
+      const work = { start: [{ id, kind, name, at, input }] };
+      const kept = await call(env, "database.batch", "main", { statements: [], work }, ctx);
+      return json(kept.ok ? { id } : kept);
+    }
+    if (url.pathname.startsWith("/run/")) {
+      const [name, id] = url.pathname.slice(5).split("/");
+      const found = await call(env, "database.run", "main", { name, id }, ctx);
+      return json(found.result.run);
+    }
     if (url.pathname === "/__stackforge/host/queue") {
       const delivery = await request.json();
       for (const message of delivery.messages) {

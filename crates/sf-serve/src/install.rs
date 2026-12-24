@@ -304,11 +304,11 @@ impl LiveApp {
             None => return Err("the app is shutting down".into()),
         };
         let jobs = tokio::spawn(app::jobs_loop(
+            Arc::clone(&opened.host),
             opened.jobs,
             bundle.crons.clone(),
             upstream,
             Arc::clone(&self.tickets),
-            Arc::clone(opened.host.telemetry()),
             Arc::clone(&self.sink),
         ));
         let monitor = slot.spawn_monitor();

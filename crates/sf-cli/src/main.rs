@@ -64,6 +64,7 @@ fn main() -> ExitCode {
         Command::Logs(args) => observe::logs(&term, &args),
         Command::Metrics(args) => observe::metrics(&term, &args),
         Command::Errors(args) => observe::errors(&term, &args),
+        Command::Quotas(args) => observe::quotas(&term, &args),
         Command::Audit(AuditCommand::Export(args)) => audit::export(&term, &args),
         Command::Audit(AuditCommand::Verify(args)) => audit::verify(&term, &args),
         Command::Secrets(SecretsCommand::Set(args)) => secrets::set(&term, &args),

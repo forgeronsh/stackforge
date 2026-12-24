@@ -22,15 +22,18 @@ import type { z } from "zod";
 
 import { byteLength, fromBase64, toBase64 } from "./bytes.ts";
 import { canonicalJson } from "./canonical.ts";
-import { Failure, type AppDatabase } from "./database.ts";
+import type { AppDatabase } from "./database.ts";
 import { sha256 } from "./digest.ts";
 import { checkFile, fileOp } from "./file-ops.ts";
+import { Failure } from "./failure.ts";
 import type { FileLimits, FileStore } from "./files.ts";
 import { stateFiles } from "./state-files.ts";
 import { outgoingHeaders, refusedAddress, type Outside } from "./http.ts";
+import type { Quotas } from "./quotas.ts";
 import type { HostState } from "./state.ts";
 import type { Telemetry } from "./telemetry.ts";
 import { Uploads, type NewUpload, type UploadState } from "./uploads.ts";
+import type { Work } from "./work.ts";
 
 export type Resource = RecordingHeader["resources"][number];
 export type Actor = AuditEvent["actor"];
@@ -129,6 +132,8 @@ export interface AuditLog {
 export interface DatabaseAccess {
   query(name: string, args: unknown): unknown;
   batch(name: string, args: unknown): unknown;
+  /** The run of a name, by its id or its key (`database.run`). */
+  run(name: string, args: unknown): unknown;
 }
 
 /** What an address from `blob.url` lets its holder do, for the host to sign. */
@@ -149,6 +154,8 @@ export interface FileUrlGrant {
 
 export interface HostDeps {
   state: HostState;
+  /** What the app may use here, and what it used. */
+  quotas: Quotas;
   /** Where the runs, their logs and the counters are kept. */
   telemetry: Telemetry;
   /**
@@ -224,7 +231,10 @@ export interface CheckedCall {
 }
 
 /** A database executor on one database of this host, sync on SQLite in memory. */
-export function localDatabases(databases: Map<string, AppDatabase>): DatabaseAccess {
+export function localDatabases(
+  databases: Map<string, AppDatabase>,
+  now: () => string,
+): DatabaseAccess {
   const get = (name: string) => {
     const db = databases.get(name);
     if (!db) throw new Failure(hostError("internal", `No database \`${name}\` in this host.`));
@@ -232,7 +242,8 @@ export function localDatabases(databases: Map<string, AppDatabase>): DatabaseAcc
   };
   return {
     query: (name, args) => get(name).query(args as never),
-    batch: (name, args) => get(name).batch(args as never),
+    batch: (name, args) => get(name).batch(args as never, Date.parse(now())),
+    run: (name, args) => get(name).run(args as never),
   };
 }
 
@@ -267,6 +278,9 @@ function seenOf(op: OpName, resource: unknown, input: unknown) {
   return { target, detail: typeof sql === "string" ? `${more}${sql}` : null };
 }
 
+/** The database that keeps the runs of the app: the host gives every app one of this name. */
+export const WORK_DATABASE = "main";
+
 const writes = new Set([
   "kv.put",
   "kv.delete",
@@ -290,10 +304,13 @@ export class Host {
     this.#setup = setup;
     this.#deps = deps;
     this.files = deps.files ?? stateFiles(deps.state);
-    this.uploads = new Uploads(deps.state.uploads, this.files, setup.files, {
-      now: () => deps.now(),
-      nextId: (prefix) => deps.state.nextId(prefix),
-    });
+    this.uploads = new Uploads(
+      deps.state.uploads,
+      this.files,
+      setup.files,
+      { now: () => deps.now(), nextId: (prefix) => deps.state.nextId(prefix) },
+      (bytes, written) => deps.quotas.files(bytes, () => this.fileBytes(), written),
+    );
   }
 
   get setup(): HostSetup {
@@ -374,7 +391,10 @@ export class Host {
     // A limit the app declares on itself: nothing to allow, only to count.
     if (call.op === "rate.take") {
       const args = operations["rate.take"].args.parse(call.args);
-      return this.#guard(call, () => this.#deps.state.takeRate(args));
+      return this.#guard(call, () =>
+        // Under a name of its own: the app never counts on the host's counters.
+        this.#deps.state.takeRate({ ...args, key: `app:${args.key}` }),
+      );
     }
 
     // The person's own ops: no permission, not audited, but a person's ticket.
@@ -514,6 +534,27 @@ export class Host {
       : reply;
   }
 
+  /** Work goes with the app's own database, and starts only what the manifest declares. */
+  #checkWork(database: string, work: Work | undefined): void {
+    if (work === undefined) return;
+    if (database !== WORK_DATABASE)
+      throw new Failure(
+        hostError("malformed_call", `Work goes with the database \`${WORK_DATABASE}\` only.`),
+      );
+    for (const { kind, name } of work.start ?? []) {
+      // The events of an app wait in its queue, which is one for all its handlers.
+      const [needs, called] = kind === "timer" ? ["schedule", name] : ["queue", WORK_DATABASE];
+      if (this.#setup.resources.some((r) => r.kind === needs && r.name === called)) continue;
+      throw new Failure(
+        hostError(
+          "resource_not_declared",
+          `The ${needs} \`${called}\` is not declared in the manifest.`,
+          { permission: `${needs}:${called}` },
+        ),
+      );
+    }
+  }
+
   /** The value of a secret from the Vault: the app's, or the person's when `person` is given. */
   async #secret(resource: Resource, person: string | undefined): Promise<{ value: string }> {
     const value = await this.#deps.secret(resource.name, person);
@@ -545,6 +586,9 @@ export class Host {
           hostError("permission_denied", "The data domain is granted for reading only."),
         );
       if (contentType !== undefined) checkFile(this.#setup.files, 0, contentType);
+      // Its size is known once it is sent: a full app gets no address.
+      await this.#deps.quotas.files(1, () => this.fileBytes(), false);
+      this.#deps.quotas.filesChanged(true);
     } else {
       const found = await this.files.head(resource.name, key);
       if (found === null)
@@ -616,13 +660,18 @@ export class Host {
     return { ...state, url };
   }
 
-  async #guard(call: Call, run: () => unknown): Promise<HostReply> {
+  #guard(call: Call, run: () => unknown): Promise<HostReply> {
     const { around } = this.#deps;
+    if (around === undefined) return this.#attempt(run);
+    const { target } = seenOf(call.op, call.resource, call.args);
+    const checked = { op: call.op, target, request_id: call.ctx?.request_id ?? null };
+    return this.#attempt(() => around(checked, run));
+  }
+
+  /** What `run` returns, or the refusal it throws. */
+  async #attempt(run: () => unknown): Promise<HostReply> {
     try {
-      if (around === undefined) return ok(await run());
-      const { target } = seenOf(call.op, call.resource, call.args);
-      const checked = { op: call.op, target, request_id: call.ctx?.request_id ?? null };
-      return ok(await around(checked, run));
+      return ok(await run());
     } catch (error) {
       if (!Failure.is(error)) throw error;
       return { ok: false, error: error.error };
@@ -763,6 +812,8 @@ export class Host {
         "too_large",
         `A call outside sends at most ${limits.http_body_bytes} bytes of body.`,
       );
+    const room = await this.#attempt(() => this.#deps.quotas.take("http_calls"));
+    if (!room.ok) return room;
     this.#record(audited, "allow", null, actor, undefined, permission);
     return this.#guard(call, async () => {
       if (outside === undefined)
@@ -807,7 +858,10 @@ export class Host {
       case "database.query":
         return databases.query(name, a);
       case "database.batch":
+        this.#checkWork(name, a.work as Work | undefined);
         return databases.batch(name, a);
+      case "database.run":
+        return databases.run(name, a);
       case "kv.get":
       case "kv.put":
       case "kv.delete":
@@ -815,10 +869,13 @@ export class Host {
         return state.kv(op, name, a);
       case "blob.url":
         return this.#fileUrl(resource, a);
+      case "blob.put":
+        return this.#putFile(resource, a);
+      case "blob.delete":
+        this.#deps.quotas.filesChanged();
+        return fileOp(this.files, this.#setup.files, op, name, a);
       case "blob.head":
       case "blob.get":
-      case "blob.put":
-      case "blob.delete":
       case "blob.list":
         return fileOp(this.files, this.#setup.files, op, name, a);
       case "blob.upload":
@@ -859,6 +916,31 @@ export class Host {
       default:
         throw new Failure(hostError("unknown_op", `The op ${op} is not served by this host.`));
     }
+  }
+
+  async #putFile(resource: Resource, a: Record<string, unknown>): Promise<unknown> {
+    const { length } = fromBase64(a.body as string);
+    // What the app declared first: it says more than a limit of the host.
+    checkFile(this.#setup.files, length, a.content_type as string | undefined);
+    await this.#deps.quotas.files(length, () => this.fileBytes());
+    return fileOp(this.files, this.#setup.files, "blob.put", resource.name, a);
+  }
+
+  /** The bytes of every file the app keeps, added up one by one. */
+  async fileBytes(): Promise<number> {
+    const { files, state } = this.#deps;
+    if (files === undefined) return state.blobBytes();
+    let bytes = 0;
+    for (const { kind, name } of this.#setup.resources) {
+      if (kind !== "blob") continue;
+      let cursor: string | null = null;
+      do {
+        const page = await files.list(name, { prefix: "", cursor, limit: 1000 });
+        for (const file of page.objects) bytes += file.size;
+        cursor = page.cursor;
+      } while (cursor !== null);
+    }
+    return bytes;
   }
 
   #directory(): DirectorySource {
@@ -1011,6 +1093,7 @@ export class Host {
         hostError("too_large", `A mail holds at most ${limits.email_bytes} bytes.`),
       );
     }
+    this.#deps.quotas.take("mail_recipients", to.length + cc.length + bcc.length);
     const id = this.#deps.nextId("eml");
     this.#deps.mail({
       message_id: id,

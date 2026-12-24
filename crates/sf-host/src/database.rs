@@ -17,9 +17,14 @@ use sf_core::host::{ErrorKind, HostError, OpResult, limits};
 use sha2::{Digest, Sha256};
 
 use crate::clock::{Clock, Started};
+use crate::quotas;
+use crate::work::{self, Work};
 
 /// The table where the host notes the migrations it applied. The app cannot read or write it.
 const MIGRATIONS_TABLE: &str = "_stackforge_migrations";
+
+/// The host's other tables (the runs). The app cannot reach them either.
+const HOST_TABLES: [&str; 2] = ["_sf_run", "_sf_step"];
 
 /// The largest integer JSON carries exactly: beyond it a value is tagged `$bigint`.
 const SAFE_INTEGER: i64 = 9_007_199_254_740_991;
@@ -53,6 +58,14 @@ pub enum MigrationError {
     Random(#[from] getrandom::Error),
 }
 
+/// What a database may still take (the quota `database_bytes`), in bytes.
+#[derive(Debug, Clone, Copy)]
+pub struct Room {
+    pub max: i64,
+    /// The app's limit for all its databases, for the message.
+    pub limit: i64,
+}
+
 pub struct Database {
     conn: Connection,
     /// Set while the host itself runs `BEGIN`, `COMMIT` or `ROLLBACK` for a batch.
@@ -60,6 +73,8 @@ pub struct Database {
     /// The time this database has been open. `SQLite` counts the changes of one connection only,
     /// so a count means nothing after a restart: a revision of another epoch never matches.
     epoch: String,
+    /// The tables of the runs are there.
+    has_runs: bool,
     /// How many of the changes `SQLite` counted were writes of a read (`pending`), undone at
     /// once: `SQLite` does not take them off its count.
     undone: i64,
@@ -143,17 +158,69 @@ impl Database {
                 conn,
                 internal,
                 epoch,
+                has_runs: false,
                 undone: 0,
             },
             applied,
         ))
     }
 
-    pub fn query(&mut self, args: &Value, clock: &Clock, started: Started) -> OpResult {
+    /// The bytes the database holds, free pages left out.
+    pub fn size(&self) -> Result<i64, HostError> {
+        self.internal.store(true, Ordering::SeqCst);
+        let bytes = size(&self.conn);
+        self.internal.store(false, Ordering::SeqCst);
+        bytes.map_err(|e| HostError::new(ErrorKind::Internal, format!("No size: {e}")))
+    }
+
+    /// Runs `work` (a query or a batch) in a transaction that is undone when it makes the
+    /// database grow past `room`: what reads or frees room passes on a full one.
+    fn within<T>(
+        &mut self,
+        room: Option<Room>,
+        work: impl FnOnce(&mut Self) -> Result<T, HostError>,
+    ) -> Result<T, HostError> {
+        let before = match room {
+            Some(_) => self.size()?,
+            None => 0,
+        };
+        self.internal_sql("BEGIN IMMEDIATE")?;
+        let done = work(self).and_then(|result| {
+            if let Some(room) = room {
+                let after = self.size()?;
+                if after > before && after > room.max {
+                    return Err(quotas::full("database_bytes", room.limit));
+                }
+            }
+            Ok(result)
+        });
+        // A constraint checked only by the commit leaves the transaction open.
+        let done = done.and_then(|result| self.internal_sql("COMMIT").map(|()| result));
+        if done.is_err() {
+            self.internal_sql("ROLLBACK")?;
+        }
+        done
+    }
+
+    pub fn query(
+        &mut self,
+        args: &Value,
+        clock: &Clock,
+        started: Started,
+        room: Option<Room>,
+    ) -> OpResult {
+        // What these writes take is undone with them.
         let pending = args.get("pending").and_then(Value::as_array);
         if let Some(pending) = pending.filter(|writes| !writes.is_empty()) {
             return self.query_after(args, pending, clock, started);
         }
+        match room {
+            Some(_) => self.within(room, |db| db.query_alone(args, clock, started)),
+            None => self.query_alone(args, clock, started),
+        }
+    }
+
+    fn query_alone(&mut self, args: &Value, clock: &Clock, started: Started) -> OpResult {
         let mut result = self.run(args, 0, clock, started)?;
         if args.get("track").and_then(Value::as_bool) == Some(true) {
             mark(&mut result, &self.revision()?);
@@ -230,22 +297,24 @@ impl Database {
         }
     }
 
-    pub fn batch(&mut self, args: &Value, clock: &Clock, started: Started) -> OpResult {
-        self.internal_sql("BEGIN")?;
-        match self.write(args, clock, started) {
-            Ok(results) => {
-                if let Err(error) = self.internal_sql("COMMIT") {
-                    // A constraint checked only now leaves the transaction open.
-                    self.internal_sql("ROLLBACK")?;
-                    return Err(error);
-                }
-                Ok(json!({ "results": results }))
-            }
-            Err(error) => {
-                self.internal_sql("ROLLBACK")?;
-                Err(error)
-            }
+    pub fn batch(
+        &mut self,
+        args: &Value,
+        clock: &Clock,
+        started: Started,
+        room: Option<Room>,
+    ) -> OpResult {
+        let work = args.get("work");
+        if work.is_some() {
+            self.keep_runs()?;
         }
+        self.within(room, |db| {
+            let results = db.write(args, clock, started)?;
+            if let Some(work) = work {
+                db.internally(|| Work(&db.conn).apply(work, now_of(clock)))?;
+            }
+            Ok(json!({ "results": results }))
+        })
     }
 
     /// The statements of a batch, inside its transaction. A read it was decided on runs again
@@ -283,14 +352,41 @@ impl Database {
         Ok(results)
     }
 
-    fn internal_sql(&self, sql: &str) -> Result<(), HostError> {
-        self.internal.store(true, Ordering::SeqCst);
-        let result = self.conn.execute_batch(sql);
-        self.internal.store(false, Ordering::SeqCst);
-        result.map_err(|e| match sql_failure(&e, 0) {
-            failure if failure.kind == ErrorKind::ConstraintFailed => failure,
-            _ => HostError::new(ErrorKind::Internal, format!("{sql} failed: {e}")),
+    /// Reads or moves the runs of the app, in a transaction of its own; `now` in milliseconds.
+    pub fn runs<T>(
+        &mut self,
+        clock: &Clock,
+        act: impl FnOnce(&Work<'_>, i64) -> Result<T, HostError>,
+    ) -> Result<T, HostError> {
+        self.keep_runs()?;
+        self.within(None, |db| {
+            db.internally(|| act(&Work(&db.conn), now_of(clock)))
         })
+    }
+
+    /// Creates the tables of the runs the first time they are needed.
+    fn keep_runs(&mut self) -> Result<(), HostError> {
+        if !self.has_runs {
+            self.internal_sql(work::SCHEMA)?;
+            self.has_runs = true;
+        }
+        Ok(())
+    }
+
+    /// Runs statements of the host itself, which the authorizer lets through.
+    fn internally<T>(&self, act: impl FnOnce() -> T) -> T {
+        self.internal.store(true, Ordering::SeqCst);
+        let result = act();
+        self.internal.store(false, Ordering::SeqCst);
+        result
+    }
+
+    fn internal_sql(&self, sql: &str) -> Result<(), HostError> {
+        self.internally(|| self.conn.execute_batch(sql))
+            .map_err(|e| match sql_failure(&e, 0) {
+                failure if failure.kind == ErrorKind::ConstraintFailed => failure,
+                _ => HostError::new(ErrorKind::Internal, format!("{sql} failed: {e}")),
+            })
     }
 
     fn run(&self, statement: &Value, index: usize, clock: &Clock, started: Started) -> OpResult {
@@ -353,6 +449,10 @@ impl Database {
     }
 }
 
+fn now_of(clock: &Clock) -> i64 {
+    work::millis(&clock.now()).unwrap_or_default()
+}
+
 /// Adds the mark of a tracked read to its result.
 fn mark(result: &mut Value, revision: &str) {
     let read = json!({ "revision": revision, "digest": digest_of(result) });
@@ -368,6 +468,16 @@ fn changed() -> HostError {
     )
 }
 
+/// The bytes a database holds, free pages left out.
+pub(crate) fn size(conn: &Connection) -> Result<i64, rusqlite::Error> {
+    conn.query_row(
+        "SELECT (page_count - freelist_count) * page_size
+         FROM pragma_page_count, pragma_freelist_count, pragma_page_size",
+        [],
+        |row| row.get(0),
+    )
+}
+
 /// The rows of a read as one mark: compared only with a mark made here.
 fn digest_of(result: &Value) -> String {
     let rows = json!([result.get("columns"), result.get("rows")]).to_string();
@@ -379,7 +489,12 @@ fn authorize(ctx: &AuthContext<'_>, internal: &AtomicBool) -> Authorization {
     if internal.load(Ordering::SeqCst) {
         return Authorization::Allow;
     }
-    let touches_host_table = |table: &str| table.eq_ignore_ascii_case(MIGRATIONS_TABLE);
+    let touches_host_table = |table: &str| {
+        table.eq_ignore_ascii_case(MIGRATIONS_TABLE)
+            || HOST_TABLES
+                .iter()
+                .any(|name| table.eq_ignore_ascii_case(name))
+    };
     match ctx.action {
         AuthAction::Read { table_name, .. }
         | AuthAction::Insert { table_name }
@@ -509,6 +624,7 @@ fn from_sql(value: ValueRef<'_>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::work::PARALLEL_RUNS;
 
     fn db(read_only: bool) -> Database {
         let migrations = vec![Migration {
@@ -525,6 +641,7 @@ mod tests {
             &json!({ "sql": sql }),
             &Clock::Fixed("2026-12-17T09:00:00Z".into()),
             Clock::Fixed(String::new()).started(),
+            None,
         )
     }
 
@@ -554,6 +671,135 @@ mod tests {
         let err = query(&mut db, "INSERT INTO t (v) VALUES ('a')").unwrap_err();
         assert_eq!(err.kind, ErrorKind::PermissionDenied);
         assert!(query(&mut db, "SELECT * FROM t").is_ok());
+    }
+
+    fn at(second: u32) -> Clock {
+        Clock::Fixed(format!(
+            "2026-12-17T09:{:02}:{:02}Z",
+            second / 60,
+            second % 60
+        ))
+    }
+
+    fn batch(db: &mut Database, args: &Value) -> OpResult {
+        db.batch(args, &at(0), Clock::Fixed(String::new()).started(), None)
+    }
+
+    fn event(id: &str) -> Value {
+        json!({ "id": id, "kind": "event", "name": "greet", "input": { "n": 1 } })
+    }
+
+    #[test]
+    fn a_step_is_saved_with_its_rows_or_not_at_all() {
+        let mut db = db(false);
+        batch(
+            &mut db,
+            &json!({ "statements": [], "work": { "start": [event("evt_1")] } }),
+        )
+        .unwrap();
+        let run = db
+            .runs(&at(0), |w, now| w.lease(now, None, PARALLEL_RUNS))
+            .unwrap()
+            .remove(0);
+        let step = |value: &str| {
+            json!({
+                "statements": [{ "sql": "INSERT INTO t (v) VALUES (?)", "params": [value] }],
+                "work": { "run": { "id": run.id, "attempt": run.attempt }, "step": { "name": "one", "value": value } },
+            })
+        };
+        batch(&mut db, &step("a")).unwrap();
+        // The same step twice, then a step of an attempt that lost the run.
+        let twice = batch(&mut db, &step("b")).unwrap_err();
+        assert_eq!(twice.kind, ErrorKind::ConstraintFailed);
+        db.runs(&at(1), |w, now| w.reclaim(now)).unwrap();
+        let again = db
+            .runs(&at(1), |w, now| w.lease(now, None, PARALLEL_RUNS))
+            .unwrap()
+            .remove(0);
+        assert!(again.attempt > run.attempt);
+        assert_eq!(again.steps, [("one".to_owned(), json!("a"))]);
+        let late = batch(&mut db, &step("c")).unwrap_err();
+        assert_eq!(late.kind, ErrorKind::Unavailable);
+        let rows = query(&mut db, "SELECT v FROM t").unwrap();
+        assert_eq!(rows["rows"], json!([["a"]]));
+
+        // Its last writes end it, whatever the runtime says next.
+        let end = json!({ "statements": [], "work": { "run": { "id": again.id, "attempt": again.attempt }, "end": true } });
+        batch(&mut db, &end).unwrap();
+        let wake = db.runs(&at(2), |w, now| {
+            w.finish(&again.attempt(), Some("late"), now)
+        });
+        assert_eq!(wake.unwrap(), None);
+        let found = db.runs(&at(2), |w, _| {
+            w.find(&json!({ "name": "greet", "id": "evt_1" }))
+        });
+        assert_eq!(found.unwrap()["run"]["state"], "done");
+    }
+
+    #[test]
+    fn a_run_that_fails_is_tried_again_then_given_up() {
+        let mut db = db(false);
+        let cron = json!({ "id": "digest@now", "kind": "cron", "name": "digest", "input": null });
+        for (run, tries) in [(event("evt_1"), 9), (cron, 4)] {
+            db.runs(&at(0), |w, now| w.start(&run, now)).unwrap();
+            let mut waits = Vec::new();
+            loop {
+                let leased = db
+                    .runs(&at(0), |w, now| {
+                        w.lease(now, run["id"].as_str(), PARALLEL_RUNS)
+                    })
+                    .unwrap();
+                let attempt = leased[0].attempt();
+                let wake = db.runs(&at(0), |w, now| {
+                    Ok(w.finish(&attempt, Some("no"), now)?
+                        .map(|at| (at - now) / 1000))
+                });
+                match wake.unwrap() {
+                    Some(seconds) => waits.push(seconds),
+                    None => break,
+                }
+            }
+            assert_eq!(waits.len() + 1, tries);
+            assert_eq!(waits[..3], [10, 30, 120]);
+        }
+    }
+
+    #[test]
+    fn hands_over_ten_runs_at_most() {
+        let mut db = db(false);
+        let runs: Vec<Value> = (0..12).map(|n| event(&format!("evt_{n}"))).collect();
+        batch(
+            &mut db,
+            &json!({ "statements": [], "work": { "start": runs } }),
+        )
+        .unwrap();
+        let first = db
+            .runs(&at(0), |w, now| w.lease(now, None, PARALLEL_RUNS))
+            .unwrap();
+        assert_eq!(first.len(), crate::PARALLEL_RUNS);
+        assert!(
+            db.runs(&at(0), |w, now| w.lease(now, None, PARALLEL_RUNS))
+                .unwrap()
+                .is_empty()
+        );
+        db.runs(&at(0), |w, now| w.finish(&first[0].attempt(), None, now))
+            .unwrap();
+        // One that could not be handed over keeps its tries, and gives its place too.
+        db.runs(&at(0), |w, now| {
+            w.release(&first[1].attempt(), now + 60_000)
+        })
+        .unwrap();
+        let next = db
+            .runs(&at(0), |w, now| w.lease(now, None, PARALLEL_RUNS))
+            .unwrap();
+        assert_eq!(
+            next.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["evt_10", "evt_11"]
+        );
+        let back = db
+            .runs(&at(61), |w, now| w.lease(now, Some("evt_1"), PARALLEL_RUNS))
+            .unwrap();
+        assert_eq!(back[0].tries, 1);
     }
 
     /// What relations, the trash and the history need of the engine, under the authorizer.
@@ -591,7 +837,7 @@ mod tests {
         let late = json!({ "statements": [{ "sql": "INSERT INTO late VALUES ('l', 'nobody')" }] });
         let clock = Clock::Fixed("2026-12-17T09:00:00Z".into());
         for _ in 0..2 {
-            let error = db.batch(&late, &clock, clock.started()).unwrap_err();
+            let error = db.batch(&late, &clock, clock.started(), None).unwrap_err();
             assert_eq!(error.kind, ErrorKind::ConstraintFailed);
         }
     }

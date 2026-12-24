@@ -13,13 +13,13 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 use sf_core::host::ErrorKind;
 use sf_front::Upstream;
-use sf_host::{Clock, Fault, Faults, SignedTickets, Telemetry};
+use sf_host::{Clock, Fault, Faults, Host, SignedTickets, WaitingTimer};
 use sf_jobs::{CronJob, Jobs};
 use tokio::net::UnixListener;
 use tokio::task::JoinHandle;
 
-use crate::app;
-use crate::dev::{DevEvent, Sink};
+use crate::app::{self, App};
+use crate::dev::Sink;
 
 /// The control socket, among the sockets of the state folder.
 pub(crate) fn socket(sockets: &Path) -> PathBuf {
@@ -29,7 +29,7 @@ pub(crate) fn socket(sockets: &Path) -> PathBuf {
 /// The jobs of the version that runs.
 #[derive(Clone)]
 struct Current {
-    telemetry: Arc<Telemetry>,
+    host: Arc<Host>,
     jobs: Arc<Jobs>,
     crons: Vec<CronJob>,
     /// The schedules the app declares, whose timers it sets itself.
@@ -74,13 +74,13 @@ impl Control {
 
     pub(crate) fn set(
         &self,
-        telemetry: Arc<Telemetry>,
+        host: Arc<Host>,
         jobs: Arc<Jobs>,
         crons: Vec<CronJob>,
         schedules: Vec<String>,
     ) {
         self.put(Some(Current {
-            telemetry,
+            host,
             jobs,
             crons,
             schedules,
@@ -106,7 +106,7 @@ fn refuse(status: StatusCode, error: impl std::fmt::Display) -> Refusal {
     (status, Json(json!({ "error": error.to_string() })))
 }
 
-fn store(error: sf_jobs::JobsError) -> Refusal {
+fn store(error: impl std::fmt::Display) -> Refusal {
     refuse(StatusCode::INTERNAL_SERVER_ERROR, error)
 }
 
@@ -130,7 +130,15 @@ pub(crate) fn serve(path: &Path, control: Arc<Control>) -> io::Result<JoinHandle
 async fn list(State(control): State<Arc<Control>>) -> Result<Json<Value>, Refusal> {
     let current = control.current()?;
     let next = current.jobs.next_crons().map_err(store)?;
-    let waiting = current.jobs.waiting().map_err(store)?;
+    // The timers of the app's runs, then those of an app built before runs.
+    let mut waiting = current.host.waiting_timers().map_err(store)?;
+    let older = current.jobs.waiting().map_err(store)?;
+    waiting.extend(older.into_iter().map(|t| WaitingTimer {
+        schedule: t.schedule,
+        id: t.id,
+        run_at: t.run_at,
+        attempts: t.attempts,
+    }));
     let crons: Vec<Value> = current
         .crons
         .iter()
@@ -161,9 +169,12 @@ async fn run(
 ) -> Result<Json<Value>, Refusal> {
     let current = control.current()?;
     let name = body.get("name").and_then(Value::as_str).unwrap_or_default();
-    let now = Clock::System.now();
     if current.schedules.iter().any(|s| s == name) {
-        let timers = current.jobs.hurry(name, &now).map_err(store)?;
+        let timers = current.host.hurry_timers(name).map_err(store)?
+            + current
+                .jobs
+                .hurry(name, &Clock::System.now())
+                .map_err(store)?;
         return Ok(Json(json!({ "kind": "schedule", "timers": timers })));
     }
     if !current.crons.iter().any(|c| c.name == name) {
@@ -177,25 +188,16 @@ async fn run(
         .acquire()
         .await
         .map_err(|e| refuse(StatusCode::BAD_GATEWAY, e))?;
-    let (run_id, callback) = app::cron_fire(name, &now);
-    let error = app::fire(
-        &lease.socket,
-        &control.tickets,
-        &current.telemetry,
-        name,
-        callback,
-    )
-    .await
-    .err();
-    (control.sink)(DevEvent::Fired {
-        source: "cron",
-        name: name.to_owned(),
-        run_id: run_id.clone(),
-        ok: error.is_none(),
-        error: error.clone(),
-    });
+    let run = current.host.lease_cron(name).map_err(store)?;
+    let run = run.ok_or_else(|| refuse(StatusCode::CONFLICT, format!("`{name}` runs already")))?;
+    let app = App {
+        host: Arc::clone(&current.host),
+        tickets: Arc::clone(&control.tickets),
+        sink: Arc::clone(&control.sink),
+    };
+    let error = app::advance(&app, &lease.socket, &run).await.err();
     Ok(Json(json!({
-        "kind": "cron", "run_id": run_id, "ok": error.is_none(), "error": error,
+        "kind": "cron", "run_id": run.id, "ok": error.is_none(), "error": error,
     })))
 }
 

@@ -61,6 +61,7 @@ export const echo = handler(
   async ({ note, at }, { kv, person }) => {
     const tries = Number((await kv.get("tries")) ?? 0) + 1;
     await kv.put("tries", String(tries));
+    if (note === "slow" && tries === 1) await new Promise((done) => setTimeout(done, 60_000));
     if (note === "never" || (note === "again" && tries === 1)) throw new Error("not now");
     await kv.put("echo", [note, at instanceof Date, person.kind].join(" "));
   },
@@ -74,6 +75,7 @@ const header = (now?: string) => ({
   ...(now === undefined ? {} : { now }),
   app: { id: "local.notes", version: "0.1.0" },
   resources: [
+    { kind: "database", name: "main" },
     { kind: "kv", name: "main", data_domain: "notes" },
     { kind: "schedule", name: "ping" },
     { kind: "queue", name: "main" },
@@ -124,8 +126,7 @@ const shout = async (host: string, note: string) =>
     ).status,
   ).toBe(200);
 const wake = async (host: string) =>
-  ((await (await worker.fetch(`/__test/wake?host=${host}`)).json()) as { messages: number })
-    .messages;
+  ((await (await worker.fetch(`/__test/wake?host=${host}`)).json()) as { runs: number }).runs;
 const at = (seconds: number) =>
   new Date(Date.UTC(2026, 11, 17, 9, 0, seconds)).toISOString().replace(".000Z", "Z");
 
@@ -135,7 +136,7 @@ describe("queued handlers, in workerd", () => {
     await shout("acme/queue", "hey");
     await expect.poll(async () => (await writes("acme/queue")).length).toBe(2);
     const [, echo] = await writes("acme/queue");
-    expect(echo?.actor).toEqual({ kind: "job", id: "queue:main" });
+    expect(echo?.actor).toEqual({ kind: "job", id: "echo" });
     expect(await wake("acme/queue")).toBe(0);
   });
 
@@ -155,17 +156,30 @@ describe("queued handlers, in workerd", () => {
     expect(await wake("acme/again")).toBe(0);
   });
 
-  it("are given up after 5 tries", async () => {
+  it("are given up after 9 tries, over a day", async () => {
     await open("acme/never", at(0));
     await shout("acme/never", "never");
-    let handed = 0;
-    for (let hour = 1; hour <= 8; hour += 1) {
-      await open("acme/never", at(3600 * hour));
-      handed += await wake("acme/never");
+    for (let days = 0; days <= 11; days += 1) {
+      await open("acme/never", at(86_400 * days));
+      await wake("acme/never");
     }
-    expect(handed).toBe(5);
-    expect(await writes("acme/never")).toHaveLength(5);
+    // The cron of the app ran every day meanwhile.
+    const tries = (await writes("acme/never")).filter((e) => e.actor.id === "echo");
+    expect(tries).toHaveLength(9);
   });
+
+  it("run beside a slow one, and start again when their host stops", async () => {
+    await open("acme/stops");
+    await shout("acme/stops", "slow");
+    const steps = async () => (await writes("acme/stops")).map((e) => e.op).length;
+    // The slow one counted its try, and works.
+    await expect.poll(steps).toBe(1);
+    await shout("acme/stops", "hey");
+    await expect.poll(steps).toBe(3);
+    await worker.fetch("/__test/stop?host=acme/stops");
+    // The next ring, 10 seconds later, finds that nothing holds the slow one any more.
+    await expect.poll(steps, { timeout: 20_000, interval: 250 }).toBe(5);
+  }, 30_000);
 });
 
 describe("timers and crons of the App Host, in workerd", () => {
@@ -188,7 +202,7 @@ describe("timers and crons of the App Host, in workerd", () => {
     expect(await (await worker.fetch("/__test/wake?host=acme/timer")).json()).toEqual({
       messages: 0,
       timers: 0,
-      crons: 0,
+      runs: 0,
     });
   }, 20_000);
 
@@ -198,18 +212,18 @@ describe("timers and crons of the App Host, in workerd", () => {
     expect(await (await worker.fetch("/__test/wake?host=acme/cron")).json()).toEqual({
       messages: 0,
       timers: 0,
-      crons: 0,
+      runs: 0,
     });
     await open("acme/cron", "2026-12-17T07:00:00Z");
     expect(await (await worker.fetch("/__test/wake?host=acme/cron")).json()).toEqual({
       messages: 0,
       timers: 0,
-      crons: 1,
+      runs: 1,
     });
     expect(await (await worker.fetch("/__test/wake?host=acme/cron")).json()).toEqual({
       messages: 0,
       timers: 0,
-      crons: 0,
+      runs: 0,
     });
     const found = await writes("acme/cron");
     expect(found.map((e) => e.actor)).toEqual([{ kind: "job", id: "morning" }]);

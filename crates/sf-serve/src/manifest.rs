@@ -194,11 +194,10 @@ impl AppBundle {
                 .is_some_and(|v| !v.is_null())
         };
         let mut resources = Vec::new();
-        if declared("database") {
-            let mut database = Resource::new(ResourceKind::Database, SINGLE);
-            database.migrations = migrations;
-            resources.push(database);
-        }
+        // Every app has one, declared or not: its runs live there.
+        let mut database = Resource::new(ResourceKind::Database, SINGLE);
+        database.migrations = migrations;
+        resources.push(database);
         if declared("kv") {
             resources.push(Resource::new(ResourceKind::Kv, SINGLE));
         }

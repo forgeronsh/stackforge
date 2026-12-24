@@ -12,7 +12,7 @@ import { euStub } from "./jurisdiction.ts";
 import { appCookie, cookieIn } from "./http.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { InstallPlace } from "./grants.ts";
-import type { AuditEvent } from "@stackforge/contracts/host-api";
+import type { AuditEvent, QuotaName, QuotaView } from "@stackforge/contracts/host-api";
 import {
   revokedSet,
   stolenSince,
@@ -62,6 +62,7 @@ import {
   telemetryOp,
   type AdminReply,
   type AppTelemetry,
+  type AppQuotas,
   type TelemetryOp,
 } from "./admin.ts";
 import { LABEL_MAX, NAME, defaultAddress, mainPlace, type Place } from "./address.ts";
@@ -105,6 +106,7 @@ import {
   missingToGrant,
   parseSubject,
   platformPermissionsOf,
+  quotaText,
   sha256,
   startSession,
   subjectsOf,
@@ -2726,6 +2728,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         sendInvitation: (invitation) => this.mailInvitation(this.#place().address, invitation),
         auditOfApps: () => this.#auditOfApps(),
         telemetryOf: (a) => this.#telemetryOf(a),
+        quotasOf: (a) => this.#quotasOf(a),
         secretDeclarations: (a) => this.secretDeclarations(a),
         secretsSet: (a) => this.secretsSet(a, ""),
         setSecret: (a, n, v, b) => this.setSecret(a, "", n, v, b),
@@ -2838,6 +2841,45 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   ): Promise<unknown> {
     const row = this.apps().find((a) => a.app === app || a.slug === app);
     return row === undefined ? null : telemetryOp(this.#telemetryOf(row.app), op, args);
+  }
+
+  #quotasOf(app: string): AppQuotas {
+    return this.#appHost(this.#place().storage, app) as unknown as AppQuotas;
+  }
+
+  /**
+   * What an app may use here, after setting one quota if asked, for the owner of the Organization
+   * at their terminal (the deploy API checked who they are); null when the app is not here.
+   */
+  async appQuotas(
+    app: string,
+    set?: { name: QuotaName; limit: number | null },
+  ): Promise<{ quotas: QuotaView[] } | { message: string } | null> {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    if (row === undefined) return null;
+    const host = this.#quotasOf(row.app);
+    if (set !== undefined) {
+      const done = await host.setQuota(set.name, set.limit);
+      if (!done.ok) return { message: done.message };
+    }
+    return { quotas: await host.quotas() };
+  }
+
+  /** Tells every admin that an app has used most of a quota, before anything is refused. */
+  quotaNearlyUsed(app: string, name: QuotaName, used: number, limit: number): void {
+    const row = this.apps().find((a) => a.app === app);
+    if (row === undefined) return;
+    // An inbox shows what comes from an app the person may open: admins open Administration.
+    const from = this.apps().some((a) => a.app === "forgeron.admin") ? "forgeron.admin" : app;
+    for (const person of this.people())
+      if (!person.disabled && person.teams.includes(ADMIN_TEAM))
+        this.notify(from, {
+          person: person.id,
+          title: `The app ${row.slug} is close to its limit`,
+          body: `${quotaText(name, used)} so far, and it may use ${quotaText(name, limit)}.`,
+          link: null,
+          tag: `quota.${name}`,
+        });
   }
 
   /** An admin approves the version of `app` waiting for more access. */

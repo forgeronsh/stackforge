@@ -146,7 +146,13 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         "database.batch" => {
             typed::<ops::HostOpsDatabaseBatchArgs>(args)?;
             let statements = args.get("statements").and_then(Value::as_array).ok_or(())?;
-            ok((1..=limits::BATCH_STATEMENTS).contains(&statements.len()))?;
+            let work = args.get("work");
+            ok(statements.len() <= limits::BATCH_STATEMENTS)?;
+            ok(!statements.is_empty() || work.is_some())?;
+            if let Some(work) = work {
+                ok(len(work, "cancel") <= limits::BATCH_RUNS)?;
+                ok(len(work, "start") <= limits::BATCH_RUNS)?;
+            }
             statements.iter().try_for_each(statement)?;
             let reads = args.pointer("/reads/queries").and_then(Value::as_array);
             let reads = reads.map(Vec::as_slice).unwrap_or_default();
@@ -160,6 +166,7 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
                 statement(read)
             })
         }
+        "database.run" => typed::<ops::HostOpsDatabaseRunArgs>(args),
         "kv.get" => typed::<ops::HostOpsKvGetArgs>(args),
         "kv.put" => {
             typed::<ops::HostOpsKvPutArgs>(args)?;
@@ -306,6 +313,11 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         "admin.logs.run" => typed::<ops::HostOpsAdminLogsRunArgs>(args),
         "admin.metrics.get" => typed::<ops::HostOpsAdminMetricsGetArgs>(args),
         "admin.errors.list" => typed::<ops::HostOpsAdminErrorsListArgs>(args),
+        "admin.quotas.get" => typed::<ops::HostOpsAdminQuotasGetArgs>(args),
+        "admin.quotas.set" => {
+            typed::<ops::HostOpsAdminQuotasSetArgs>(args)?;
+            ok(within(int(args, "limit"), 0, i64::MAX))
+        }
         "telemetry.write" => {
             typed::<ops::HostOpsTelemetryWriteArgs>(args)?;
             let spans = args.get("spans").and_then(Value::as_array);

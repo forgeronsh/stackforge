@@ -344,6 +344,10 @@ export class AppHostObject extends BaseAppHost {
     return codeOf(this.env as Env);
   }
 
+  stop(): void {
+    this.ctx.abort("stopped by a test");
+  }
+
   // Every app runs the bundled test app, whatever its digest: a bridge reaches it too.
   protected override runIn(target: BridgeTarget, request: Request): Promise<Response> {
     const exports = (
@@ -484,6 +488,11 @@ export default {
     }
     if (url.pathname === "/__test/served") return Response.json(served.splice(0));
     if (url.pathname === "/__test/mail") return Response.json(outbox.splice(0));
+    // The App Host stops as when its machine does: what it had in hand is lost.
+    if (url.pathname === "/__test/stop") {
+      const stopping = (host as unknown as { stop(): Promise<void> }).stop();
+      return Response.json(await stopping.catch(() => null));
+    }
     if (url.pathname === "/__test/wake") return Response.json(await host.wake());
     const org = env.SF_ORG_HOST.get(
       env.SF_ORG_HOST.idFromName(url.searchParams.get("org") ?? "acme"),

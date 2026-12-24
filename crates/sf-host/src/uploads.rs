@@ -152,6 +152,10 @@ pub(crate) struct Finishing {
 }
 
 impl Finishing {
+    pub(crate) fn size(&self) -> u64 {
+        self.size
+    }
+
     /// Can take long on a big file, so it runs without holding the store.
     pub(crate) fn sync(&self) -> io::Result<()> {
         let file: File = OpenOptions::new().write(true).open(&self.path)?;

@@ -4,12 +4,14 @@
  * an app never reaches the host's tables. The platform worker exports these classes.
  */
 import { instanceHeader, actorHeader, type PersonAbout } from "./actor.ts";
-import { euStub } from "./jurisdiction.ts";
+import { euStub, euStubOf } from "./jurisdiction.ts";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import {
   hostError,
   type AuditEvent,
   type ErrorGroup,
+  type QuotaName,
+  type QuotaView,
   type MetricsFilter,
   type MetricsView,
   type RunDetail,
@@ -34,6 +36,12 @@ import {
   Failure,
   Host,
   HostState,
+  PARALLEL_RUNS,
+  WORK_DATABASE,
+  WorkStore,
+  type Attempt,
+  type LeasedRun,
+  type RunOutcome,
   type DueMessage,
   isUploadTable,
   outsideFetch,
@@ -41,7 +49,9 @@ import {
   type Assurance,
   type BridgeAnswer,
   type BridgeCall,
+  type CronFire,
   type CronJob,
+  type DatabaseRoom,
   type DatabaseAccess,
   type FileInfo,
   type OutgoingNotification,
@@ -49,10 +59,13 @@ import {
   type HostSetup,
   type ListedPerson,
   type Outside,
+  QUOTA_TABLE,
+  Quotas,
   type SentPart,
   type UploadState,
   TELEMETRY_TABLES,
   Telemetry,
+  type QuotaLimits,
   runOfPath,
   type RunEnd,
   type RunStart,
@@ -88,6 +101,7 @@ import { BackupParts, type BackupStore, type SavedTables } from "./backup.ts";
 import { appOrigin, consoleDomainOf, defaultAddress, type Domains } from "./address.ts";
 import { FILE_URL_PATH, signFileUrl, type UploadAnswer } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
+import { CLOUD_QUOTAS, UNLIMITED_APPS } from "./quotas.ts";
 import { MailQueue, isMailQueueTable, type AppMailer } from "./mail-queue.ts";
 import { durableSql } from "./sql.ts";
 
@@ -134,6 +148,8 @@ interface DirectoryHost extends DurableObject {
   secretValue(app: string, name: string, person: string | null): Promise<string | undefined>;
   /** Leaves a notification of the app in a person's inbox; returns its id. */
   notify(app: string, notification: OutgoingNotification): Promise<string>;
+  /** Tells the admins that an app has used most of a quota. */
+  quotaNearlyUsed(app: string, name: QuotaName, used: number, limit: number): Promise<void>;
   /** Where a bridge call of the app `from` goes (Bridges v1). */
   bridgeTarget(
     from: string,
@@ -182,6 +198,8 @@ export interface AppHostConfig {
   teams?: Record<string, { name: string }>;
   /** The realtime channels of the manifest (`resources.realtime`), by name. */
   realtime?: Record<string, RealtimeChannelRule>;
+  /** The most the app may use; absent, what the platform allows every app. */
+  quotas?: QuotaLimits;
 }
 
 /** An App Host config from a recording header: the form the conformance suite speaks. */
@@ -208,6 +226,7 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
     personSecrets: header.person_secrets,
     people: header.people,
     teams: header.teams,
+    quotas: header.quotas,
   };
 }
 
@@ -223,12 +242,13 @@ export interface AppData {
 /**
  * The host's tables a backup keeps: the audit is never rewound, tickets and the counts of rate
  * limits are short-lived, a mail that waits to leave would leave again after a restore, and a file
- * half sent is not a file. Logs and counters say what happened here: a restore changes neither.
+ * half sent is not a file. Logs, counters and quotas say what happens here: a restore changes none.
  */
 const backedUp = (table: string) =>
   table !== "sf_audit" &&
   table !== "sf_ticket" &&
   table !== "sf_rate" &&
+  table !== QUOTA_TABLE &&
   table !== "sf_rt_joined" &&
   !(TELEMETRY_TABLES as readonly string[]).includes(table) &&
   !isMailQueueTable(table) &&
@@ -253,10 +273,130 @@ type Outcome<T> = { ok: true; result: T } | { ok: false; error: HostError };
 /** Where a database can go back to (see {@link DatabaseObject.restorePoint}). */
 export type RestorePoint = { kind: "bookmark"; bookmark: string } | { kind: "copy"; id: number };
 
-/** One database resource of one app: nothing but the app's own tables. */
-export class DatabaseObject extends DurableObject {
+/** Who a call of the database is from: the App Host that runs the app's work, and its clock. */
+export interface DatabaseCaller {
+  /** The id of the App Host (`ctx.id`), which the alarm of the database wakes. */
+  host: string;
+  /** A fixed clock (the tests): no alarm rings, {@link AppHostObject.wake} alone runs what is due. */
+  now?: string | undefined;
+}
+
+/** What a host has in hand, and the runs it did not take, with the time they can come again. */
+interface Driven {
+  held: Attempt[];
+  later?: { runs: Attempt[]; wake: number };
+}
+
+/** How often a database asks whether the runs handed over still run. */
+const RUN_CHECK = 10_000;
+/** How long the runs of an app without code wait before they are handed over again. */
+const NO_CODE_WAIT = 60_000;
+
+/**
+ * One database resource of one app: the app's own tables and, in `main`, its runs (WorkStore):
+ * one transaction saves both. Its alarm rings when a run is due and hands it to the App Host,
+ * which calls the app; it rings again while runs go on, so that those of a host that stopped
+ * start again.
+ */
+export class DatabaseObject extends DurableObject<HostBindings> {
   /** What its revisions are made of: new when its content is replaced. */
   #revisions: Revisions = newRevisions();
+  #work: WorkStore | null = null;
+
+  #runs(): WorkStore {
+    return (this.#work ??= new WorkStore(durableSql(this.ctx.storage)));
+  }
+
+  /** Sets the alarm for the next run, in the turn that wrote it: both are saved, or neither. */
+  async #arm(from?: DatabaseCaller, notBefore = 0): Promise<void> {
+    if (from?.now !== undefined) return;
+    const sql = this.ctx.storage.sql;
+    sql.exec(ALARM_HOST);
+    if (from !== undefined)
+      sql.exec("INSERT OR REPLACE INTO _sf_host (k, id) VALUES (0, ?)", from.host);
+    const running = this.#runs().running();
+    const next = running < PARALLEL_RUNS ? this.#runs().nextWake() : null;
+    const times = [
+      ...(next === null ? [] : [Math.max(next, notBefore, Date.now())]),
+      ...(running === 0 ? [] : [Date.now() + RUN_CHECK]),
+    ];
+    if (times.length === 0) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(Math.min(...times));
+  }
+
+  /**
+   * Rings for the runs that are due. It never throws: the platform rings a failed alarm again a
+   * few times only, and the runs that wait would then never start.
+   */
+  override async alarm(): Promise<void> {
+    try {
+      await this.#handOver();
+      await this.#arm();
+    } catch (error) {
+      console.error(
+        JSON.stringify({ source: "platform", event: "runs.not_handed_over", error: String(error) }),
+      );
+      await this.#arm(undefined, Date.now() + RUN_CHECK);
+    }
+  }
+
+  async #handOver(): Promise<void> {
+    await this.#writable();
+    this.ctx.storage.sql.exec(ALARM_HOST);
+    const id = Array.from(this.ctx.storage.sql.exec("SELECT id FROM _sf_host").raw())[0]?.[0];
+    if (id === undefined) return;
+    const leased = this.leaseRuns(Date.now());
+    // When the host stops before it answers, the next ring asks what it has in hand.
+    const answer = await euStubOf(this.env.SF_APP_HOST, String(id)).drive(leased);
+    await this.#writable();
+    if (answer === null) this.releaseRuns(leased.map(attemptOf), Date.now() + NO_CODE_WAIT);
+    else if (answer.later !== undefined) this.releaseRuns(answer.later.runs, answer.later.wake);
+    this.#runs().reclaim(answer?.held ?? [], Date.now());
+  }
+
+  #alarmChecked = false;
+
+  /** Once each time this object starts: runs that wait with no alarm get one again. */
+  async #checkAlarm(): Promise<void> {
+    if (this.#alarmChecked) return;
+    this.#alarmChecked = true;
+    const known = this.#tables(true).some(({ name }) => name === "_sf_host");
+    if (known && (await this.ctx.storage.getAlarm()) === null) await this.#arm();
+  }
+
+  /** Takes the runs that are due; the alarm does, or a host with a fixed clock. */
+  leaseRuns(now: number): LeasedRun[] {
+    return this.ctx.storage.transactionSync(() => this.#runs().lease(now));
+  }
+
+  /** Puts back runs the host did not hand over. */
+  releaseRuns(runs: Attempt[], wake: number): void {
+    this.ctx.storage.transactionSync(() => this.#runs().release(runs, wake));
+  }
+
+  /** Keeps the firings of crons as runs of their own; one it already has is not started again. */
+  async startCrons(fires: CronFire[], from: DatabaseCaller): Promise<void> {
+    await this.#writable();
+    const runs = fires.map(({ name, scheduledAt }) => {
+      const id = `${name}@${scheduledAt}`;
+      return { id, kind: "cron" as const, name, at: scheduledAt, input: null };
+    });
+    this.ctx.storage.transactionSync(() => this.#runs().start(runs, timeOf(from)));
+    await this.#arm(from);
+  }
+
+  /** What became of a run the host handed to the app. */
+  async finishRun(run: Attempt, outcome: RunOutcome, from: DatabaseCaller): Promise<void> {
+    await this.#writable();
+    this.ctx.storage.transactionSync(() => this.#runs().finish(run, outcome, timeOf(from)));
+    await this.#arm(from);
+  }
+
+  /** The database was put back as it was: what ran then starts again. */
+  async resumeRuns(from: DatabaseCaller): Promise<void> {
+    this.#runs().reclaim([], timeOf(from));
+    await this.#arm(from);
+  }
 
   /** The bytes this database takes. */
   size(): number {
@@ -383,10 +523,13 @@ export class DatabaseObject extends DurableObject {
 
   /** Erases the database for good: the Organization is deleted. */
   async destroy(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
+    this.#work = null;
   }
 
-  #tables(): { type: string; name: string; sql: string }[] {
+  /** The tables a backup or a copy keeps; `all`: also the one that is of this object alone. */
+  #tables(all = false): { type: string; name: string; sql: string }[] {
     return Array.from(
       this.ctx.storage.sql
         .exec(
@@ -396,7 +539,7 @@ export class DatabaseObject extends DurableObject {
         )
         .raw(),
       ([type, name, sql]) => ({ type: String(type), name: String(name), sql: String(sql) }),
-    );
+    ).filter(({ name }) => all || name !== "_sf_host");
   }
 
   /** Keeps what a set of tables is made of; their rows go in tables of their own. */
@@ -453,6 +596,7 @@ export class DatabaseObject extends DurableObject {
   #putBack(id: number): void {
     // The counter of changes starts again on other rows: what was read before is no longer known.
     this.#revisions = newRevisions();
+    this.#work = null;
     const sql = this.ctx.storage.sql;
     const saved = this.#saved(id);
     const copied = new Set(
@@ -476,23 +620,42 @@ export class DatabaseObject extends DurableObject {
   }
 
   async run(
-    kind: "query" | "batch",
+    kind: "query" | "batch" | "run",
     payload: unknown,
     readOnly: boolean,
-  ): Promise<Outcome<unknown>> {
+    from: DatabaseCaller,
+    room: Pick<DatabaseRoom, "max" | "limit"> | null = null,
+  ): Promise<Outcome<unknown> & { size: number }> {
+    await this.#checkAlarm();
     if (kind === "batch" || !READS.test(String((payload as { sql?: unknown }).sql)))
       await this.#writable();
-    const db = new AppDatabase(durableSql(this.ctx.storage), readOnly, this.#revisions);
+    const db = new AppDatabase(
+      durableSql(this.ctx.storage),
+      readOnly,
+      this.#revisions,
+      room === null ? null : { ...room, size: () => this.size() },
+    );
     try {
-      const result = kind === "query" ? db.query(payload as never) : db.batch(payload as never);
-      return { ok: true, result };
+      if (kind === "run") return { ok: true, result: db.run(payload as never), size: this.size() };
+      if (kind === "query")
+        return { ok: true, result: db.query(payload as never), size: this.size() };
+      const result = db.batch(payload as never, timeOf(from));
+      if ((payload as { work?: unknown }).work !== undefined) await this.#arm(from);
+      return { ok: true, result, size: this.size() };
     } catch (error) {
-      if (error instanceof Failure) return { ok: false, error: error.error };
+      if (error instanceof Failure) return { ok: false, error: error.error, size: this.size() };
       throw error;
     }
   }
 }
 
+const timeOf = (from: DatabaseCaller) =>
+  from.now === undefined ? Date.now() : Date.parse(from.now);
+const attemptOf = ({ run }: LeasedRun): Attempt => ({ id: run.id, attempt: run.attempt });
+
+/** The App Host the alarm of a database wakes: of this database alone, never in a backup. */
+const ALARM_HOST =
+  "CREATE TABLE IF NOT EXISTS _sf_host (k INTEGER PRIMARY KEY CHECK (k = 0), id TEXT NOT NULL)";
 const RESTORE_POINTS = `CREATE TABLE IF NOT EXISTS _sf_rp (id INTEGER NOT NULL, type TEXT NOT NULL,
   name TEXT NOT NULL, sql TEXT NOT NULL)`;
 
@@ -507,6 +670,7 @@ const MAIL = `CREATE TABLE IF NOT EXISTS sf_outbox (id TEXT PRIMARY KEY, message
 /** Where a timer or a cron is handed to the app (contract C4). */
 const SCHEDULE_CALLBACK = "https://app.internal/__stackforge/host/schedule";
 const QUEUE_CALLBACK = "https://app.internal/__stackforge/host/queue";
+const RUN_CALLBACK = "https://app.internal/__stackforge/host/run";
 /** Messages handed to the app in one wake: the alarm rings again at once for the rest. */
 const MESSAGES = 20;
 /** The calls after which the alarm may have to ring sooner. */
@@ -555,6 +719,9 @@ const appStopped = (error: unknown): NonNullable<RunEnd["error"]> => ({
 export class AppHostObject extends DurableObject<HostBindings> {
   #host: Host | null = null;
   #state: HostState | null = null;
+  #quotas: Quotas | null = null;
+  /** The bytes of each database, as it last said. */
+  readonly #databaseSizes = new Map<string, number>();
   /** The runs of the app: their log, their counters, kept when the app is configured again. */
   readonly #telemetry: Telemetry;
   #config: AppHostConfig | null = null;
@@ -767,6 +934,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       // and the next call opens the database on the bookmark. Not reproducible in workerd.
       if (point.kind === "bookmark") await restoring.catch(() => undefined);
       else await restoring;
+      if (name === WORK_DATABASE) await this.#database(name).resumeRuns(this.#caller());
     }
   }
 
@@ -910,7 +1078,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
     for (const name of Object.keys(data.databases)) await this.#database(name).importEnd();
     this.#host = null;
     this.#state = null;
+    this.#quotas = null;
+    this.#databaseSizes.clear();
     this.#config = null;
+    this.#open();
+    await this.#database(WORK_DATABASE).resumeRuns(this.#caller());
     await this.#arm();
   }
 
@@ -949,6 +1121,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
     this.#mails = new MailQueue(this.ctx.storage.sql);
     this.#host = null;
     this.#state = null;
+    this.#quotas = null;
+    this.#databaseSizes.clear();
     this.#config = null;
   }
 
@@ -956,7 +1130,10 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const row = Array.from(
       this.ctx.storage.sql.exec("SELECT v FROM sf_config WHERE k = 'config'").raw(),
     )[0];
-    return row ? Object.keys((JSON.parse(String(row[0])) as AppHostConfig).migrations) : [];
+    if (!row) return [];
+    const { migrations } = JSON.parse(String(row[0])) as AppHostConfig;
+    // An app installed before every app had one may have its runs there all the same.
+    return [...new Set([...Object.keys(migrations), WORK_DATABASE])];
   }
 
   /**
@@ -1061,17 +1238,21 @@ export class AppHostObject extends DurableObject<HostBindings> {
     await this.wake();
   }
 
-  /** Hands the app what is due by the host's clock, then sets the alarm for what comes next. */
-  async wake(): Promise<{ messages: number; timers: number; crons: number }> {
-    const handed = { messages: 0, timers: 0, crons: 0 };
+  /**
+   * Hands the app what is due by the host's clock: the messages and timers of apps built before
+   * runs, and the crons, each a run of the app's database. Then sets the alarm for what comes next. */
+  async wake(): Promise<{ messages: number; timers: number; runs: number }> {
+    const handed = { messages: 0, timers: 0, runs: 0 };
     await this.#sendMails();
     const state = this.#open() ? this.#state : null;
+    const quotas = this.#quotas;
     const config = this.#config;
     const code = this.appCode();
-    if (config?.name !== undefined && state && code) {
+    if (config?.name !== undefined && state && quotas && code) {
       // To the millisecond: a timer set for 10:00:00.250 is due when the alarm rings then.
       const now = config.now ?? new Date().toISOString();
-      const { batches, dropped } = state.leaseMessages(now, MESSAGES);
+      // Past its quota of jobs, the rest waits where it is: nothing is lost.
+      const { batches, dropped } = state.leaseMessages(now, Math.min(MESSAGES, quotas.jobsLeft()));
       for (const message of dropped)
         console.error(
           JSON.stringify({
@@ -1081,11 +1262,14 @@ export class AppHostObject extends DurableObject<HostBindings> {
             ...message,
           }),
         );
+      for (const messages of batches.values()) quotas.jobsHanded(messages.length);
       for (const [queue, messages] of batches) {
         await this.#deliver(config.name, code, state, queue, messages);
         handed.messages += messages.length;
       }
-      for (const timer of state.dueTimers(now)) {
+      const timers = state.dueTimers(now, quotas.jobsLeft());
+      quotas.jobsHanded(timers.length);
+      for (const timer of timers) {
         const fired = await this.#fire(config.name, code, {
           type: "schedule.fire",
           schedule: timer.schedule,
@@ -1099,21 +1283,122 @@ export class AppHostObject extends DurableObject<HostBindings> {
         if (fired) state.timerDone(timer.id);
         handed.timers += 1;
       }
-      for (const cron of state.dueCrons(now, config.crons ?? [])) {
-        await this.#fire(config.name, code, {
-          type: "schedule.fire",
-          schedule: cron.name,
-          source: "cron",
-          timer_id: null,
-          run_id: `${cron.name}@${cron.scheduledAt}`,
-          scheduled_at: cron.scheduledAt,
-          payload: null,
-        });
-        handed.crons += 1;
+      // Past the quota a cron stays due: it starts a run once there is room again.
+      const crons = quotas.jobsLeft() > 0 ? state.dueCrons(now, config.crons ?? []) : [];
+      if (crons.length > 0) {
+        await this.#database(WORK_DATABASE).startCrons(crons, this.#caller());
+        // Only now: a host that stops in between starts the same runs again, which changes nothing.
+        state.cronsFired(crons, now, config.crons ?? []);
+      }
+      // With a fixed clock no alarm rings in the database: its runs are handed over here.
+      if (config.now !== undefined) {
+        // As it is: the types of an RPC do not end on JSON, which holds itself.
+        const database = this.#database(WORK_DATABASE) as unknown as {
+          leaseRuns(now: number): Promise<LeasedRun[]>;
+          releaseRuns(runs: Attempt[], wake: number): Promise<void>;
+        };
+        const leased = await database.leaseRuns(Date.parse(now));
+        const later = (await this.drive(leased))?.later;
+        if (later !== undefined) await database.releaseRuns(later.runs, later.wake);
+        await Promise.all(this.#driving.values());
+        handed.runs = leased.length - (later?.runs.length ?? 0);
       }
     }
     await this.#arm();
     return handed;
+  }
+
+  /** The runs in hand: what the database asks about, to start again those of a host that stopped. */
+  readonly #driving = new Map<string, Promise<void>>();
+  #held: Attempt[] = [];
+
+  /**
+   * Hands runs to the app, side by side, and answers at once with every attempt in hand; `null`
+   * when the app has no code here. Past its quota of jobs, the rest waits: `later`. The database calls it when runs are due and again while some
+   * go on, which also keeps this host awake for them.
+   */
+  async drive(leased: LeasedRun[]): Promise<Driven | null> {
+    const name = this.#open() ? this.#config?.name : undefined;
+    const code = this.appCode();
+    const quotas = this.#quotas;
+    if (name === undefined || code === null || quotas === null) return null;
+    const room = quotas.jobsLeft();
+    const [now, later] = [leased.slice(0, room), leased.slice(room)];
+    quotas.jobsHanded(now.length);
+    for (const run of now) {
+      const attempt = attemptOf(run);
+      const key = `${attempt.attempt} ${attempt.id}`;
+      const over = this.#advance(name, code, run).finally(() => {
+        this.#driving.delete(key);
+        this.#held = this.#held.filter((held) => held !== attempt);
+      });
+      this.#held.push(attempt);
+      this.#driving.set(key, over);
+      this.ctx.waitUntil(over);
+    }
+    if (later.length === 0) return { held: this.#held };
+    const wake = quotas.jobsAgain() ?? Date.now() + RUN_CHECK;
+    return { held: this.#held, later: { runs: later.map(attemptOf), wake } };
+  }
+
+  /** One attempt of a run: the app does it, the database keeps what became of it. */
+  async #advance(host: string, code: AppCode, { run, steps }: LeasedRun): Promise<void> {
+    const requestId = crypto.randomUUID();
+    const end = this.#begin({
+      id: requestId,
+      kind: run.kind === "event" ? "queue" : run.kind,
+      name: run.name,
+    });
+    const answer = await this.#callBack(host, code, RUN_CALLBACK, {
+      requestId,
+      actor: { kind: "job", name: run.name, run: run.id },
+      body: { type: "run.advance", run, steps },
+    });
+    let outcome: RunOutcome;
+    // An app built before runs knows its crons by their own callback.
+    if (answer.status === 404 && run.kind === "cron")
+      outcome = await this.#legacyCron(host, code, run);
+    else {
+      const reply = answer.reply as { state?: unknown; error?: unknown } | null;
+      const error =
+        typeof reply?.error === "string"
+          ? reply.error
+          : (answer.error?.message ?? `The app answered ${answer.status}.`);
+      outcome = reply?.state === "done" ? { ok: true } : { ok: false, error: error.slice(0, 2000) };
+    }
+    end({ ok: outcome.ok, ...(answer.error === undefined ? {} : { error: answer.error }) });
+    try {
+      await this.#database(WORK_DATABASE).finishRun(
+        attemptOf({ run, steps }),
+        outcome,
+        this.#caller(),
+      );
+    } catch {
+      // No longer in hand here: the database takes the run back at its next ring.
+    }
+  }
+
+  async #legacyCron(host: string, code: AppCode, run: LeasedRun["run"]): Promise<RunOutcome> {
+    const { reply } = await this.#callBack(host, code, SCHEDULE_CALLBACK, {
+      requestId: crypto.randomUUID(),
+      actor: { kind: "job", name: run.name, run: run.id },
+      body: {
+        type: "schedule.fire",
+        schedule: run.name,
+        source: "cron",
+        timer_id: null,
+        run_id: run.id,
+        scheduled_at: run.scheduled_at,
+        payload: null,
+      },
+    });
+    return (reply as { ok?: unknown } | null)?.ok === true
+      ? { ok: true }
+      : { ok: false, error: "The job failed: its log says why." };
+  }
+
+  #caller(): DatabaseCaller {
+    return { host: this.ctx.id.toString(), now: this.#config?.now };
   }
 
   /**
@@ -1194,7 +1479,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       body,
       requestId,
     }: { actor: TicketActor; body: Record<string, unknown>; requestId: string },
-  ): Promise<{ reply: unknown; error?: RunEnd["error"] }> {
+  ): Promise<{ status: number; reply: unknown; error?: RunEnd["error"] }> {
     try {
       const ticket = await this.#issue(actor, requestId, JOB_TICKET_SECONDS);
       const exports = (
@@ -1216,9 +1501,10 @@ export class AppHostObject extends DurableObject<HostBindings> {
           signal: AbortSignal.timeout(CALLBACK_MS),
         }),
       );
-      return { reply: response.status === 200 ? await response.json() : null };
+      const { status } = response;
+      return { status, reply: status === 200 ? await response.json() : null };
     } catch (error) {
-      return { reply: null, error: appStopped(error) };
+      return { status: 0, reply: null, error: appStopped(error) };
     }
   }
 
@@ -1231,7 +1517,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (this.#config?.name === undefined) return;
     const next = this.appCode() === null ? null : (this.#state?.nextWake() ?? null);
     const mail = this.#mailer() === null ? null : this.#mails.nextDue();
-    const times = [...(next === null ? [] : [Date.parse(next)]), ...(mail === null ? [] : [mail])];
+    const times = [
+      // An app over its quota of jobs is not rung before it may have more.
+      ...(next === null ? [] : [Math.max(Date.parse(next), this.#quotas?.jobsAgain() ?? 0)]),
+      ...(mail === null ? [] : [mail]),
+    ];
     const at = times.length === 0 ? null : Math.min(...times);
     const current = await this.ctx.storage.getAlarm();
     if (at === null) {
@@ -1245,9 +1535,17 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /**
    * The ticket of one request (C9, `sft1`): signed with this host's key, it says who asks and
-   * lives a few minutes. Nothing is written: the host checks the MAC on each call.
+   * lives a few minutes. Nothing is written: the host checks the MAC on each call. A request over
+   * what the app may serve in a minute gets none, but why, and leaves no run.
    */
-  issueRequestTicket(actor: TicketActor, requestId: string, run?: RunStart): Promise<string> {
+  async issueRequestTicket(
+    actor: TicketActor,
+    requestId: string,
+    run?: RunStart,
+  ): Promise<string | { refused: HostError }> {
+    const refused =
+      this.#open() && actor.kind === "user" ? this.#quotas?.request(actor.person) : undefined;
+    if (refused) return { refused };
     if (run !== undefined) this.#telemetry.open(run);
     return this.#issue(actor, requestId, REQUEST_TICKET_SECONDS);
   }
@@ -1273,6 +1571,51 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   errors(): ErrorGroup[] {
     return this.#telemetry.errors();
+  }
+
+  /** What the app may use here, and what it used (`admin.quotas.get`). */
+  async quotas(): Promise<QuotaView[]> {
+    const host = this.#open();
+    if (host === null || this.#quotas === null) return [];
+    let databases = 0;
+    for (const name of this.#databaseNames()) databases += await this.#database(name).size();
+    return this.#quotas.view(databases, () => host.fileBytes());
+  }
+
+  /** Sets one quota of the app (`admin.quotas.set`); null goes back to the platform's. */
+  async setQuota(
+    name: QuotaName,
+    limit: number | null,
+  ): Promise<{ ok: true; quota: QuotaView } | { ok: false; message: string }> {
+    this.#open();
+    if (this.#quotas === null)
+      return { ok: false, message: "No app is installed on this host yet." };
+    try {
+      this.#quotas.set(name, limit);
+    } catch (error) {
+      if (Failure.is(error)) return { ok: false, message: error.error.message };
+      throw error;
+    }
+    // Jobs that waited may go now, or must wait.
+    await this.#arm();
+    return { ok: true, quota: (await this.quotas()).find((q) => q.name === name)! };
+  }
+
+  /** What the database `name` may take: the app's quota, less its other databases. */
+  async #roomOf(name: string): Promise<Pick<DatabaseRoom, "max" | "limit"> | null> {
+    const limit = this.#quotas?.limit("database_bytes") ?? null;
+    if (limit === null) return null;
+    let max = limit;
+    for (const other of this.#databaseNames()) {
+      if (other === name) continue;
+      let size = this.#databaseSizes.get(other);
+      if (size === undefined) {
+        size = await this.#database(other).size();
+        this.#databaseSizes.set(other, size);
+      }
+      max -= size;
+    }
+    return { max, limit };
   }
 
   async #issue(actor: TicketActor, requestId: string, ttl: number): Promise<string> {
@@ -1498,28 +1841,54 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const readOnly = new Set(
       config.setup.resources.filter((r) => r.data_mode === "read").map((r) => r.name),
     );
-    const call = async (name: string, kind: "query" | "batch", payload: unknown) => {
+    const call = async (name: string, kind: "query" | "batch" | "run", payload: unknown) => {
       const outcome = (await this.#database(name).run(
         kind,
         payload,
         readOnly.has(name),
-      )) as Outcome<unknown>;
+        this.#caller(),
+        await this.#roomOf(name),
+      )) as Outcome<unknown> & { size: number };
+      this.#databaseSizes.set(name, outcome.size);
+      this.#quotas?.databaseSize([...this.#databaseSizes.values()].reduce((a, b) => a + b, 0));
       if (!outcome.ok) throw new Failure(outcome.error);
       return outcome.result;
     };
     const databases: DatabaseAccess = {
       query: (name, args) => call(name, "query", args),
       batch: (name, args) => call(name, "batch", args),
+      run: (name, args) => call(name, "run", args),
     };
     const last = () =>
       Array.from(sql.exec("SELECT seq, hash FROM sf_audit ORDER BY seq DESC LIMIT 1").raw())[0];
-    this.#state = new HostState(durableSql(this.ctx.storage), { now, nextId });
+    const driver = durableSql(this.ctx.storage);
+    this.#state = new HostState(driver, { now, nextId });
+    this.#quotas = new Quotas({
+      sql: driver,
+      state: this.#state,
+      now: () => (config.now === undefined ? Date.now() : Date.parse(config.now)),
+      ceilings: config.quotas ?? CLOUD_QUOTAS,
+      exempt: UNLIMITED_APPS.includes(config.setup.app.id),
+      nearly: (name, used, limit) => {
+        const org = this.#orgOf(config);
+        const ns = this.env.SF_ORG_HOST;
+        if (org === null || ns === undefined) return;
+        this.ctx.waitUntil(
+          euStub(ns, org)
+            .quotaNearlyUsed(config.setup.app.id, name, used, limit)
+            .catch((error: unknown) =>
+              console.error(JSON.stringify({ event: "quota.notify", error: String(error) })),
+            ),
+        );
+      },
+    });
     const bucket = this.env.SF_BLOB_BUCKET;
     const mailer = config.now === undefined ? this.#mailer() : null;
     const bridge = this.bridges();
     const domains = domainsOf(this.env);
     this.#host = new Host(config.setup, {
       state: this.#state,
+      quotas: this.#quotas,
       telemetry: this.#telemetry,
       ...this.#fileUrls(config),
       ...(bucket === undefined
