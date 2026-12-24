@@ -107,12 +107,16 @@ export function encode(value: unknown, schema?: z.ZodType): null | number | stri
   return JSON.stringify(value);
 }
 
-/** What the schema expects, from what SQL (or JSON) gave. Leaves anything it does not know as is. */
-export function decode(value: unknown, schema: z.ZodType): unknown {
+/**
+ * What the schema expects, from what SQL (or JSON) gave. Leaves anything it does not know as is.
+ * `inJson`: the value comes from a JSON text already read, where the text "1" is not a number.
+ */
+export function decode(value: unknown, schema: z.ZodType, inJson = false): unknown {
   if (value === null || value === undefined)
     return value === null && unwrap(schema).nullable ? null : undefined;
   const { core } = unwrap(schema);
   const d = def(core);
+  const within = inJson || typeof value === "string";
   switch (d.type) {
     case "date":
       return typeof value === "string" || typeof value === "number" ? new Date(value) : value;
@@ -125,14 +129,14 @@ export function decode(value: unknown, schema: z.ZodType): unknown {
       if (typeof parsed !== "object" || parsed === null || !d.shape) return parsed;
       const out: Record<string, unknown> = { ...(parsed as Record<string, unknown>) };
       for (const [key, field] of Object.entries(d.shape)) {
-        if (key in out) out[key] = decode(out[key], field);
+        if (key in out) out[key] = decode(out[key], field, within);
       }
       return out;
     }
     case "array": {
       const parsed = typeof value === "string" ? safeJson(value) : value;
       return Array.isArray(parsed) && d.element
-        ? parsed.map((item) => decode(item, d.element!))
+        ? parsed.map((item) => decode(item, d.element!, within))
         : parsed;
     }
     case "record": {
@@ -141,7 +145,8 @@ export function decode(value: unknown, schema: z.ZodType): unknown {
       return Object.fromEntries(
         Object.entries(parsed as Record<string, unknown>).map(([k, v]) => [
           k,
-          decode(v, d.valueType!),
+          // SQL gives no record: what this one holds is read already.
+          decode(v, d.valueType!, true),
         ]),
       );
     }
@@ -150,7 +155,9 @@ export function decode(value: unknown, schema: z.ZodType): unknown {
     case "intersection":
     case "any":
     case "unknown":
-      return typeof value === "string" && storageOf(core) === "JSON" ? safeJson(value) : value;
+      return typeof value === "string" && !inJson && storageOf(core) === "JSON"
+        ? safeJson(value)
+        : value;
     default:
       return value;
   }

@@ -1,0 +1,1684 @@
+{
+  "suite": "host-api/1",
+  "group": "search",
+  "title": "Full-text search: what a person means, on every host",
+  "header": {
+    "now": "2026-12-17T09:00:00Z",
+    "app": {
+      "id": "moreau.tasks",
+      "version": "1.4.0"
+    },
+    "resources": [
+      {
+        "kind": "database",
+        "name": "main",
+        "migrations": ["CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT)"]
+      }
+    ]
+  },
+  "guarantees": [
+    {
+      "id": "HA-FTS-01",
+      "title": "Accents, capitals, ligatures and plurals do not count",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n1",
+                    "Relancer les chevaux de course",
+                    "Le cheval attend au manège depuis hier."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n2",
+                    "Réunion budget",
+                    "Préparer le tableau des dépenses pour la réunion annuelle."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n3", "Œuvre commune", "Un cœur et une œuvre : la facture suivra."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n4", "Facture 2024-118", "Payée, réunions comprises."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n5",
+                    "Développement du portail",
+                    "Le développeur principal revient lundi."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n6", "Recette du gâteau", "Farine, beurre, sucre."]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "REUNION"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n2",
+                  "approximate": false
+                },
+                {
+                  "id": "n4",
+                  "approximate": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "oeuvre"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n3",
+                  "approximate": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "Cœurs"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n3",
+                  "approximate": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "cheval"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n1",
+                  "approximate": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "factures"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n4",
+                  "approximate": false
+                },
+                {
+                  "id": "n3",
+                  "approximate": false
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-FTS-02",
+      "title": "Every word is wanted; the last one may be a beginning",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n1",
+                    "Relancer les chevaux de course",
+                    "Le cheval attend au manège depuis hier."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n2",
+                    "Réunion budget",
+                    "Préparer le tableau des dépenses pour la réunion annuelle."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n3", "Œuvre commune", "Un cœur et une œuvre : la facture suivra."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n4", "Facture 2024-118", "Payée, réunions comprises."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n5",
+                    "Développement du portail",
+                    "Le développeur principal revient lundi."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n6", "Recette du gâteau", "Farine, beurre, sucre."]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "reunion budget"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n2",
+                  "approximate": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "develop"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n5",
+                  "approximate": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "reunion farine"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": ""
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "?!"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-FTS-03",
+      "title": "A word is found by its middle",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n1",
+                    "Relancer les chevaux de course",
+                    "Le cheval attend au manège depuis hier."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n2",
+                    "Réunion budget",
+                    "Préparer le tableau des dépenses pour la réunion annuelle."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n3", "Œuvre commune", "Un cœur et une œuvre : la facture suivra."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n4", "Facture 2024-118", "Payée, réunions comprises."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n5",
+                    "Développement du portail",
+                    "Le développeur principal revient lundi."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n6", "Recette du gâteau", "Farine, beurre, sucre."]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "eloppeme"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n5",
+                  "approximate": false
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-FTS-04",
+      "title": "A word typed with a mistake is found, and said approximate",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n1",
+                    "Relancer les chevaux de course",
+                    "Le cheval attend au manège depuis hier."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n2",
+                    "Réunion budget",
+                    "Préparer le tableau des dépenses pour la réunion annuelle."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n3", "Œuvre commune", "Un cœur et une œuvre : la facture suivra."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n4", "Facture 2024-118", "Payée, réunions comprises."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n5",
+                    "Développement du portail",
+                    "Le développeur principal revient lundi."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n6", "Recette du gâteau", "Farine, beurre, sucre."]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "facutre"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n4",
+                  "approximate": true
+                },
+                {
+                  "id": "n3",
+                  "approximate": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "dévelopement"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n5",
+                  "approximate": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "developpemnts portial"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n5",
+                  "approximate": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "facutre",
+              "typos": false
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "118"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n4",
+                  "approximate": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "2025"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-FTS-05",
+      "title": "Words between quotes are searched as they are",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n1",
+                    "Relancer les chevaux de course",
+                    "Le cheval attend au manège depuis hier."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n2",
+                    "Réunion budget",
+                    "Préparer le tableau des dépenses pour la réunion annuelle."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n3", "Œuvre commune", "Un cœur et une œuvre : la facture suivra."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n4", "Facture 2024-118", "Payée, réunions comprises."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n5",
+                    "Développement du portail",
+                    "Le développeur principal revient lundi."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n6", "Recette du gâteau", "Farine, beurre, sucre."]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "\"réunion annuelle\""
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n2",
+                  "approximate": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "\"annuelle réunion\""
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "\"reunoin\""
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "a\" OR (b* NEAR"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-FTS-06",
+      "title": "What weighs more comes first, and the limit holds",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n1",
+                    "Relancer les chevaux de course",
+                    "Le cheval attend au manège depuis hier."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n2",
+                    "Réunion budget",
+                    "Préparer le tableau des dépenses pour la réunion annuelle."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n3", "Œuvre commune", "Un cœur et une œuvre : la facture suivra."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n4", "Facture 2024-118", "Payée, réunions comprises."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n5",
+                    "Développement du portail",
+                    "Le développeur principal revient lundi."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n6", "Recette du gâteau", "Farine, beurre, sucre."]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 10,
+                "body": 1
+              },
+              "text": "facture"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n4",
+                  "approximate": false
+                },
+                {
+                  "id": "n3",
+                  "approximate": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 10,
+                "body": 1
+              },
+              "text": "facture",
+              "limit": 1
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n4",
+                  "approximate": false
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-FTS-07",
+      "title": "A condition narrows the rows",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n1",
+                    "Relancer les chevaux de course",
+                    "Le cheval attend au manège depuis hier."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n2",
+                    "Réunion budget",
+                    "Préparer le tableau des dépenses pour la réunion annuelle."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n3", "Œuvre commune", "Un cœur et une œuvre : la facture suivra."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n4", "Facture 2024-118", "Payée, réunions comprises."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n5",
+                    "Développement du portail",
+                    "Le développeur principal revient lundi."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n6", "Recette du gâteau", "Farine, beurre, sucre."]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "facture",
+              "where": {
+                "sql": "\"notes\".\"id\" <> ?",
+                "params": ["n4"]
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n3",
+                  "approximate": false
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-FTS-08",
+      "title": "The index follows every write",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n1",
+                    "Relancer les chevaux de course",
+                    "Le cheval attend au manège depuis hier."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n2",
+                    "Réunion budget",
+                    "Préparer le tableau des dépenses pour la réunion annuelle."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n3", "Œuvre commune", "Un cœur et une œuvre : la facture suivra."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n4", "Facture 2024-118", "Payée, réunions comprises."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n5",
+                    "Développement du portail",
+                    "Le développeur principal revient lundi."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n6", "Recette du gâteau", "Farine, beurre, sucre."]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "beurre"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n6",
+                  "approximate": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "UPDATE notes SET body = 'Margarine.' WHERE id = 'n6'",
+              "params": []
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "beurre"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "margarine"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n6",
+                  "approximate": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "margraine"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n6",
+                  "approximate": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "REPLACE INTO notes (id, title, body) VALUES ('n6', 'Bicyclette', 'Pneu crevé.')",
+              "params": []
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "margarine"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "bicyclette"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n6",
+                  "approximate": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "DELETE FROM notes WHERE id = 'n6'",
+              "params": []
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "bicyclette"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-FTS-09",
+      "title": "A search sees the writes given as pending, which are then undone",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n1",
+                    "Relancer les chevaux de course",
+                    "Le cheval attend au manège depuis hier."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n2",
+                    "Réunion budget",
+                    "Préparer le tableau des dépenses pour la réunion annuelle."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n3", "Œuvre commune", "Un cœur et une œuvre : la facture suivra."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n4", "Facture 2024-118", "Payée, réunions comprises."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n5",
+                    "Développement du portail",
+                    "Le développeur principal revient lundi."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n6", "Recette du gâteau", "Farine, beurre, sucre."]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "trottinette",
+              "pending": [
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES ('n7', 'Trottinette', '')",
+                  "params": []
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n7",
+                  "approximate": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "trotinette",
+              "pending": [
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES ('n7', 'Trottinette', '')",
+                  "params": []
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n7",
+                  "approximate": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "trottinette"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-FTS-10",
+      "title": "Other fields build another index",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n1",
+                    "Relancer les chevaux de course",
+                    "Le cheval attend au manège depuis hier."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n2",
+                    "Réunion budget",
+                    "Préparer le tableau des dépenses pour la réunion annuelle."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n3", "Œuvre commune", "Un cœur et une œuvre : la facture suivra."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n4", "Facture 2024-118", "Payée, réunions comprises."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n5",
+                    "Développement du portail",
+                    "Le développeur principal revient lundi."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n6", "Recette du gâteau", "Farine, beurre, sucre."]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "portail"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n5",
+                  "approximate": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "body": 1
+              },
+              "text": "portail"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "portail"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n5",
+                  "approximate": false
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-FTS-11",
+      "title": "The words searched are given, the nearest first",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n1",
+                    "Relancer les chevaux de course",
+                    "Le cheval attend au manège depuis hier."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n2",
+                    "Réunion budget",
+                    "Préparer le tableau des dépenses pour la réunion annuelle."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n3", "Œuvre commune", "Un cœur et une œuvre : la facture suivra."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n4", "Facture 2024-118", "Payée, réunions comprises."]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": [
+                    "n5",
+                    "Développement du portail",
+                    "Le développeur principal revient lundi."
+                  ]
+                },
+                {
+                  "sql": "INSERT INTO notes (id, title, body) VALUES (?, ?, ?)",
+                  "params": ["n6", "Recette du gâteau", "Farine, beurre, sucre."]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "facture"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "hits": [
+                {
+                  "id": "n4",
+                  "approximate": false
+                },
+                {
+                  "id": "n3",
+                  "approximate": false
+                }
+              ],
+              "words": ["facture", "facture*"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-FTS-12",
+      "title": "A search of nothing that exists is refused",
+      "steps": [
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "nowhere",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "a"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "sql_error"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {
+                "nothing": 1
+              },
+              "text": "a"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "sql_error"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "notes",
+              "fields": {},
+              "text": "a"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.search",
+            "resource": "main",
+            "args": {
+              "table": "no\"tes",
+              "fields": {
+                "title": 5,
+                "body": 1
+              },
+              "text": "a"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -2,7 +2,7 @@ import type { SqlValue } from "@stackforge/contracts/host-api";
 
 import type { Relation } from "../data.ts";
 import { encode } from "./codec.ts";
-import { invalid, joined, type Columns, type Sql } from "./columns.ts";
+import { invalid, joined, type Columns, type Fields, type Sql } from "./columns.ts";
 import { sqlParam } from "./host.ts";
 
 /*
@@ -88,6 +88,7 @@ export function condition(columns: Columns, where: unknown): Sql {
         // A comparison with an empty value is neither true nor false: it is "not true".
         return { sql: `(${inner.sql}) IS NOT TRUE`, params: inner.params };
       }
+      if (name === "custom" && columns.table.customFields) return custom(columns, wanted);
       const relation = columns.relation(name);
       return relation === undefined
         ? field(columns, name, wanted)
@@ -127,7 +128,22 @@ function related(columns: Columns, name: string, relation: Relation, wanted: unk
   );
 }
 
-function field(columns: Columns, name: string, wanted: unknown): Sql {
+/** `{ cf_k3v9x2ab: "North" }`: the same conditions, on custom fields. */
+function custom(columns: Columns, wanted: unknown): Sql {
+  if (typeof wanted !== "object" || wanted === null || Array.isArray(wanted))
+    throw invalid('A filter on `custom` names its fields: `{ custom: { cf_k3v9x2ab: "North" } }`.');
+  const fields = columns.custom();
+  return join(
+    Object.entries(wanted).map(([id, value]) => {
+      if (value === undefined)
+        throw invalid(`The filter on \`${id}\` is undefined, which would match every row.`);
+      return field(fields, id, value);
+    }),
+    "AND",
+  );
+}
+
+function field(columns: Fields, name: string, wanted: unknown): Sql {
   const column = columns.sql(name);
   if (wanted === null) return { sql: `${column} IS NULL`, params: [] };
   const plain =
@@ -150,7 +166,7 @@ function field(columns: Columns, name: string, wanted: unknown): Sql {
 }
 
 function operation(
-  columns: Columns,
+  columns: Fields,
   name: string,
   column: string,
   operator: string,
@@ -261,18 +277,28 @@ export function sortKeys(columns: Columns, orderBy: unknown): SortKey[] {
   if (typeof orderBy !== "object" || orderBy === null || Array.isArray(orderBy)) {
     throw invalid('`orderBy` is an object: `{ closeAt: "asc", name: "a-z" }`.');
   }
-  return Object.entries(orderBy).map(([name, direction], index) => {
+  const asked = Object.entries(orderBy).flatMap(([name, direction]) => {
+    if (name !== "custom" || !columns.table.customFields)
+      return [{ fields: columns as Fields, name, direction, custom: false }];
+    if (typeof direction !== "object" || direction === null)
+      throw invalid('`orderBy.custom` names its fields: `{ custom: { cf_k3v9x2ab: "desc" } }`.');
+    const fields = columns.custom();
+    return Object.entries(direction).map(([id, way]) => ({
+      ...{ fields, name: id, direction: way as unknown, custom: true },
+    }));
+  });
+  return asked.map(({ fields, name, direction, custom }, index) => {
     if (typeof direction !== "string" || !Object.hasOwn(DIRECTIONS, direction)) {
       throw invalid(`\`orderBy.${name}\` is "asc", "desc", "a-z" or "z-a".`);
     }
     const text = direction === "a-z" || direction === "z-a";
-    const column = columns.sql(name);
+    const column = fields.sql(name);
     return {
       sql: text ? folded(column) : column,
-      ...(text ? { as: `_sort${index}` } : {}),
+      ...(text || custom ? { as: `_sort${index}` } : {}),
       name: text ? `${name}:a-z` : name,
       desc: DIRECTIONS[direction as keyof typeof DIRECTIONS],
-      nullable: columns.nullable(name),
+      nullable: fields.nullable(name),
     };
   });
 }

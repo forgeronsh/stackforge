@@ -51,6 +51,7 @@ import { hostFetch } from "./http.ts";
 import { Registry, type Source } from "./registry.ts";
 import { sequencesOf } from "./sequences.ts";
 import { tableRepo } from "./table-repo.ts";
+import { dropFields } from "./fields.ts";
 import { forget, opening } from "./history.ts";
 import { NIGHTLY_JOB, purge } from "./trash.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
@@ -257,7 +258,7 @@ export class Engine {
       );
     }
     // JSON has no Date: an ISO string arrives where the schema wants one (as the JSON Schema says).
-    const parsed = options.input.safeParse(decode(input ?? {}, options.input));
+    const parsed = options.input.safeParse(decode(input ?? {}, options.input, true));
     if (!parsed.success) {
       throw new StackforgeError("INVALID_INPUT", `Invalid input for \`${name}\`.`, {
         issues: parsed.error.issues.map((i) => ({
@@ -441,13 +442,14 @@ export class Engine {
     caller.recorder?.fail(outcome.error);
   }
 
-  /** Empties the trash of the tables that have one, as the host asks each night. */
+  /** Deletes what was kept long enough: trash, history, custom fields removed. */
   async nightly(run: { scheduledAt: Date }, caller: Caller, own?: OwnRun): Promise<void> {
     const scope = this.#scope(NIGHTLY_JOB, caller, "batch", undefined, own);
     await purge(this.registry.tables, scope.writes, run.scheduledAt, (table, rows) =>
       this.#log(scope, "info", `Emptied the trash of \`${table}\`.`, { rows }),
     );
     await forget(this.registry.tables, scope.writes, run.scheduledAt);
+    await dropFields(this.registry.tables, scope.writes, run.scheduledAt);
     await this.#commit(scope, own === undefined ? {} : { end: true });
   }
 

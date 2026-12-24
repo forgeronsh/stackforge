@@ -6,7 +6,7 @@
 //! - Switching versions rewrites one small file (`state.json`) at once: written beside, synced,
 //!   renamed. A switch cut short is finished backwards when the installer opens again.
 //! - Before the first migration of a version, a restore point of the app's databases is taken
-//!   (`VACUUM INTO`). A failed migration puts it back and the old version keeps serving; a
+//!   (page by page). A failed migration puts it back and the old version keeps serving; a
 //!   rollback restores it only when asked (C7, SF7008).
 //! - A version that asks for more access waits for an admin; the live one keeps serving.
 //! - A version is never older than the live one, except through a declared rollback (the

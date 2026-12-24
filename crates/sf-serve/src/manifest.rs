@@ -269,14 +269,17 @@ impl AppBundle {
                 });
             }
         }
-        // Each night, the SDK deletes for good what stayed long enough in a table's trash.
+        // Each night, the SDK deletes what stayed long enough in a trash, a history or a removed
+        // custom field.
         let nightly = manifest
             .get("tables")
             .and_then(Value::as_object)
             .is_some_and(|tables| {
-                tables
-                    .values()
-                    .any(|t| t.get("trash").is_some() || t.get("history").is_some())
+                tables.values().any(|t| {
+                    ["trash", "history", "customFields"]
+                        .iter()
+                        .any(|k| t.get(k).is_some())
+                })
             });
         if nightly {
             resources.push(Resource::new(ResourceKind::Job, NIGHTLY_CRON));

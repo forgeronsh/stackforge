@@ -34,6 +34,7 @@ test("filters by assignee, label, priority, family, words and due date", async (
   expect(await keys({ priorities: [1, 3] })).toEqual(["OPS-1", "OPS-2"]);
   expect(await keys({ families: ["started"] })).toEqual([]);
   expect(await keys({ search: "ROLLING" })).toEqual(["OPS-3"]);
+  expect(await keys({ search: "rollnig" })).toEqual(["OPS-3"]);
   expect(await keys({ search: "ops-2" })).toEqual(["OPS-2"]);
   expect(await keys({ dueBefore: "2027-01-31" })).toEqual(["OPS-2"]);
   expect(await keys({ orderBy: "priority" })).toEqual(["OPS-1", "OPS-2", "OPS-3"]);
@@ -83,7 +84,7 @@ test("advanced filters: groups of which one is met, every label, the current cyc
   await app.run(bulkUpdateIssues, { issues: ["OPS-3"], family: "started" });
   expect(await keys({ cycleIds: ["current"] })).toEqual(["OPS-3"]);
 
-  app.clock.advance(20 * 86_400_000);
+  app.clock.jump("20 days");
   await app.run(updateIssue, { issue: "OPS-2", title: "Order more boxes" });
   expect(await keys({ staleDays: 14 })).toEqual(["OPS-1", "OPS-3"]);
 });

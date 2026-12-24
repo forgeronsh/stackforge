@@ -205,7 +205,7 @@ describe("a browser that sends and reads files", () => {
     expect(await whole.text()).toBe("0123456789");
     const part = await t.fetch(url, { headers: { range: "bytes=-3" } });
     expect([part.status, await part.text()]).toEqual([206, "789"]);
-    t.clock.advance(301_000);
+    await t.clock.advance(301_000);
     expect((await t.fetch(url)).status).toBe(403);
     // A new one, made at the clock of the test.
     const next = await files((f) => f.url("a.txt"));

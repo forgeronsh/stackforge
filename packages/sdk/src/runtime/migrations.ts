@@ -20,7 +20,11 @@ export function tableSql(definition: TableDefinition): string[] {
   }
   const links = Object.values(definition.relations).filter((r) => r.kind === "one");
   const columns = Object.entries(shape).map(
-    ([field, schema]) => column(field, schema) + reference(links.find((l) => l.by === field)),
+    ([field, schema]) =>
+      column(field, schema) +
+      // A table that has rows already takes the column.
+      (definition.customFields && field === "custom" ? " DEFAULT '{}'" : "") +
+      reference(links.find((l) => l.by === field)),
   );
   for (const extra of ["createdAt", "updatedAt", "createdBy"]) {
     if (!(extra in shape))

@@ -140,6 +140,24 @@ fn create_test_build_and_dev_the_notes_app() {
     assert_eq!(code, 1);
     assert!(events.iter().any(|e| e["code"] == "SF0020"), "{events:#?}");
 
+    // A call that fails, as asked from another terminal, then goes through again.
+    let list = || http(&url, "GET", "/api/notes.list?input=%7B%7D", None);
+    let fail = |args: &[&str]| stackforge(&project, &[&["simulate", "fail"], args].concat());
+    let (code, events) = fail(&["database.*", "--times", "1", "--error", "timeout"]);
+    assert_eq!(code, 0, "{events:#?}");
+    let (_, events) = fail(&[]);
+    assert_eq!(end(&events)["faults"][0]["hits"], 0, "{events:#?}");
+    let failed = list();
+    assert_eq!(failed["error"]["code"], "UNAVAILABLE", "{failed}");
+    assert_eq!(list()["ok"], true);
+    assert_eq!(fail(&["database.query"]).0, 0);
+    assert_eq!(list()["ok"], false);
+    assert_eq!(end(&fail(&["--clear"]).1)["cleared"], 2);
+    assert_eq!(list()["ok"], true);
+    let (code, events) = fail(&["mail.send"]);
+    assert_eq!(code, 1);
+    assert!(events.iter().any(|e| e["code"] == "SF0020"), "{events:#?}");
+
     // The people of the project, read again without a build.
     std::fs::write(
         project.join(".stackforge/people.json"),
