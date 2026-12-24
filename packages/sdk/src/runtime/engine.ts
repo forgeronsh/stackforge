@@ -49,6 +49,7 @@ import { HostSession, MAIN, fromHostError, toBase64, type HostTransport } from "
 import { hostFetch } from "./http.ts";
 import { Registry, type Source } from "./registry.ts";
 import { tableRepo } from "./table-repo.ts";
+import { NIGHTLY_JOB, purge } from "./trash.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
 import { Course } from "./workflow.ts";
 
@@ -435,6 +436,15 @@ export class Engine {
     caller.recorder?.fail(outcome.error);
   }
 
+  /** Empties the trash of the tables that have one, as the host asks each night. */
+  async nightly(run: { scheduledAt: Date }, caller: Caller, own?: OwnRun): Promise<void> {
+    const scope = this.#scope(caller, "batch", undefined, own);
+    await purge(this.registry.tables, scope.writes, run.scheduledAt, (table, rows) =>
+      this.#log(scope, "info", `Emptied the trash of \`${table}\`.`, { rows }),
+    );
+    await this.#commit(scope, own === undefined ? {} : { end: true });
+  }
+
   /** Runs a cron job, as the host fires it. */
   async runJob(
     name: string,
@@ -442,6 +452,7 @@ export class Engine {
     caller: Caller,
     own?: OwnRun,
   ): Promise<void> {
+    if (name === NIGHTLY_JOB) return this.nightly(run, caller, own);
     const definition = this.registry.jobs.get(name);
     if (definition === undefined)
       throw new StackforgeError("NOT_FOUND", `No job named \`${name}\`.`);

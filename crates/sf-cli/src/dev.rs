@@ -24,6 +24,7 @@ use crate::codes;
 use crate::failure::Failure;
 use crate::pipeline::{self, Worker, source_of};
 use crate::project::{Project, STATE_DIR};
+use crate::types;
 use crate::watch::{self, Look, Watch};
 
 pub fn run(term: &Term, args: &DevArgs, verbose: bool) -> Result<Exit, Failure> {
@@ -221,6 +222,7 @@ fn rebuild(
     if analysis.has_errors() {
         return Err(Rebuild::Findings(analysis.findings));
     }
+    types::write(root, &analysis.skeleton);
     let loaded = worker.load(&analysis, &mut |_| {}).map_err(|f| {
         if f.before.is_empty() {
             Rebuild::Failed(Box::new(f))

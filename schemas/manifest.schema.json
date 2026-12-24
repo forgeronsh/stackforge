@@ -500,6 +500,20 @@
         },
         "row": {
           "$ref": "#/$defs/SchemaRef"
+        },
+        "trash": {
+          "type": "object",
+          "properties": {
+            "days": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 36500
+            }
+          },
+          "required": [
+            "days"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

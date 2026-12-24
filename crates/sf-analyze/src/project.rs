@@ -126,7 +126,7 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
         "page" => &["name", "path", "title", "access"],
         "view" => &["name", "kind", "title", "description", "access"],
         "event" => &["name", "description"],
-        "table" => &["description", "indexes", "unique"],
+        "table" => &["description", "indexes", "unique", "trash"],
         "module" => &["name", "uses", "description"],
         "bridge" => &["major", "provides"],
         "consume" => &["name", "app", "operation", "major", "description"],
@@ -1655,6 +1655,7 @@ fn build_manifest(
                 if let Some(row) = d.field("row") {
                     t.insert("row".to_owned(), json!(sref(row, &name, "row", d)));
                 }
+                insert_opt(&mut t, "trash", d.field("trash"));
                 tables.insert(name, Json::Object(t));
             }
             "job" => {
@@ -1859,12 +1860,17 @@ fn build_skeleton(
         let (line, column) = indexes
             .get(d.path)
             .map_or((1, 1), |ix| ix.position(d.call.range.start));
-        definitions.push(json!({
+        let mut definition = json!({
             "kind": kind,
             "module": d.module(),
             "name": name,
             "location": { "path": d.path, "line": line, "column": column },
-        }));
+        });
+        // What `stackforge.d.ts` imports the table by.
+        if let ("table", Some(export), Some(map)) = (kind, &d.export, definition.as_object_mut()) {
+            map.insert("export".to_owned(), json!(export));
+        }
+        definitions.push(definition);
     }
     let mut resources: BTreeSet<(String, String)> = BTreeSet::new();
     let empty = json!({});
