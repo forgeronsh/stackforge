@@ -38,13 +38,13 @@ import type { LogEntry } from "./runtime/telemetry.ts";
 import {
   AppAccess,
   Failure,
+  NIGHTLY_CRON,
   fileLimits,
   subjectsOf,
   type FileUrlGrant,
   type Grants,
 } from "@stackforge/host-core";
 import { hostError } from "@stackforge/contracts/host-api";
-import { NIGHTLY_CRON } from "@stackforge/host-core/install";
 import { HostSession, MAIN, type HostTransport } from "./runtime/host.ts";
 import { tableSql } from "./runtime/migrations.ts";
 import { Registry, type Source } from "./runtime/registry.ts";

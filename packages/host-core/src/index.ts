@@ -87,6 +87,7 @@ export {
   HostState,
   LEASE_SECONDS,
   MAX_TIMER_ATTEMPTS,
+  NIGHTLY_CRON,
   type CronFire,
   type CronJob,
   type DueMessage,
