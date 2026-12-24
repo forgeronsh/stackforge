@@ -1,0 +1,317 @@
+//! The revocation list on a server, as shared cases: `fixtures/install/revocations-parity.json`
+//! holds each case and what C9 says of it, read by this file for sf-install and by
+//! `revocations.test.ts` of host-core for Forgeron Cloud's Organization Host. Run with
+//! `SF_REGENERATE=1` to write the file again from the cases below.
+
+#![cfg(test)]
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use chrono::{DateTime, Utc};
+use ed25519_dalek::{Signer as _, SigningKey};
+use serde_json::{Value, json};
+use sf_install::revocations::{accept, key_of, revocation_of, shown_level, still_good};
+use sf_install::seal::{ed25519_spki, pre_auth_encoding};
+use sf_install::{Policy, Release};
+
+const NOW: &str = "2026-12-17T12:00:00Z";
+const DIGEST: &str = "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f";
+const APPROVAL: &str = "pap_01JFXAAAAAAAAAAAAAAPARTNER";
+const REVOCATIONS: &str = "application/vnd.stackforge.revocations+json";
+
+fn key(seed: u8) -> SigningKey {
+    SigningKey::from_bytes(&[seed; 32])
+}
+
+fn root() -> Value {
+    let authority = |id: &str, role: &str, seed: u8, until: Option<&str>| {
+        let mut a = json!({
+            "id": id,
+            "role": role,
+            "key": { "alg": "ed25519", "spki": ed25519_spki(&key(seed).verifying_key()) },
+            "validFrom": "2026-12-01T00:00:00Z"
+        });
+        if let Some(until) = until {
+            a["validUntil"] = json!(until);
+        }
+        a
+    };
+    json!({
+        "format": "stackforge.trust-root/1",
+        "version": 1,
+        "issuedAt": "2026-12-01T00:00:00Z",
+        "expiresAt": "2027-12-01T00:00:00Z",
+        "authorities": [
+            authority("forgeron-revocation-test", "revocation", 25, None),
+            authority("forgeron-revocation-old", "revocation", 27, Some("2026-12-10T00:00:00Z")),
+            authority("forgeron-review-test", "review", 11, None),
+        ],
+        "logs": []
+    })
+}
+
+fn signed(payload: &Value, payload_type: &str, keyid: &str, seed: u8) -> Value {
+    let bytes = serde_json::to_vec(payload).unwrap();
+    let sig = key(seed).sign(&pre_auth_encoding(payload_type, &bytes));
+    json!({
+        "payloadType": payload_type,
+        "payload": STANDARD.encode(&bytes),
+        "signatures": [{ "keyid": keyid, "sig": STANDARD.encode(sig.to_bytes()) }]
+    })
+}
+
+fn list(sequence: u64, entries: &[(&str, &str, &str)]) -> Value {
+    let entries: Vec<Value> = entries
+        .iter()
+        .map(|(kind, subject, reason)| {
+            json!({ "kind": kind, "subject": subject, "reason": reason, "revokedAt": "2026-12-17T11:00:00Z" })
+        })
+        .collect();
+    json!({
+        "format": "stackforge.revocations/1",
+        "sequence": sequence,
+        "issuedAt": "2026-12-17T11:00:00Z",
+        "nextUpdate": "2026-12-24T11:00:00Z",
+        "entries": entries
+    })
+}
+
+fn good(entries: &[(&str, &str, &str)]) -> Value {
+    signed(
+        &list(4, entries),
+        REVOCATIONS,
+        "forgeron-revocation-test",
+        25,
+    )
+}
+
+/// A Partner version Forgeron built, with everything it stands on.
+fn release() -> Value {
+    json!({
+        "digest": DIGEST,
+        "appId": "nordlys.crm",
+        "version": "1.0.0",
+        "distribution": "catalog",
+        "sealedBy": ["forgeron-release-test"],
+        "trustLevel": "partner",
+        "partner": {
+            "approval": APPROVAL,
+            "by": "forgeron-review-test",
+            "expiresAt": "2027-06-01T00:00:00Z"
+        },
+        "relies": [
+            format!("bundle:{DIGEST}"),
+            "authority:forgeron-release-test",
+            "device:dev_01JF0000000000000000000ADA",
+        ],
+        "migrations": [],
+        "permissions": {},
+        "receivedAt": "2026-12-16T12:00:00Z"
+    })
+}
+
+fn with(base: Value, fields: Value) -> Value {
+    let mut out = base;
+    for (k, v) in fields.as_object().unwrap() {
+        if v.is_null() {
+            out.as_object_mut().unwrap().remove(k);
+        } else {
+            out[k] = v.clone();
+        }
+    }
+    out
+}
+
+struct Case(&'static str, Value, u64, Value, bool);
+
+fn cases() -> Vec<Case> {
+    let case = |name, envelope| Case(name, envelope, 3, release(), false);
+    let of = |name, envelope, fields| Case(name, envelope, 3, with(release(), fields), false);
+    let one = [("device", "dev_01JF0000000000000000000BEN", "policy")];
+    let bundle = ("bundle", DIGEST, "malware");
+    let development = json!({ "distribution": "development", "expiresAt": "2026-12-20T12:00:00Z" });
+    let mut forged = good(&[bundle]);
+    forged["payload"] = signed(&list(9, &[]), REVOCATIONS, "x", 25)["payload"].clone();
+    vec![
+        case("a-list-that-names-something-else", good(&one)),
+        case("a-revoked-bundle", good(&[bundle])),
+        case(
+            "a-revoked-device",
+            good(&[("device", "dev_01JF0000000000000000000ADA", "key-compromise")]),
+        ),
+        case(
+            "the-bundle-comes-before-its-key",
+            good(&[
+                ("authority", "forgeron-release-test", "key-compromise"),
+                bundle,
+            ]),
+        ),
+        of(
+            "a-version-kept-before-what-it-stands-on-was",
+            good(&[("authority", "forgeron-release-test", "superseded")]),
+            json!({ "relies": null }),
+        ),
+        case(
+            "a-revoked-partner-approval",
+            good(&[("partner-approval", APPROVAL, "policy")]),
+        ),
+        case(
+            "a-revoked-review-key",
+            good(&[("authority", "forgeron-review-test", "key-compromise")]),
+        ),
+        of(
+            "a-partner-approval-that-ended",
+            good(&[]),
+            json!({ "partner": {
+                "approval": APPROVAL, "by": "forgeron-review-test", "expiresAt": NOW
+            } }),
+        ),
+        of(
+            "a-development-version-without-developer-mode",
+            good(&[]),
+            development.clone(),
+        ),
+        Case(
+            "a-development-version-in-developer-mode",
+            good(&[]),
+            3,
+            with(release(), development),
+            true,
+        ),
+        Case(
+            "a-development-version-that-ended",
+            good(&[]),
+            3,
+            with(
+                release(),
+                json!({ "distribution": "development", "expiresAt": NOW }),
+            ),
+            true,
+        ),
+        of(
+            "an-unverified-version-without-developer-mode",
+            good(&[]),
+            json!({ "distribution": "unverified" }),
+        ),
+        Case("the-first-list", good(&[]), 0, release(), false),
+        Case("the-same-list-again", good(&[]), 4, release(), false),
+        Case("an-older-list", good(&[bundle]), 9, release(), false),
+        case(
+            "a-list-by-a-review-key",
+            signed(&list(4, &[]), REVOCATIONS, "forgeron-review-test", 11),
+        ),
+        case(
+            "a-list-by-a-stranger",
+            signed(&list(4, &[]), REVOCATIONS, "forgeron-revocation-test", 13),
+        ),
+        case(
+            "a-list-by-a-key-out-of-its-window",
+            signed(&list(4, &[]), REVOCATIONS, "forgeron-revocation-old", 27),
+        ),
+        case("a-list-changed-after-it-was-signed", forged),
+        case(
+            "another-signed-document",
+            signed(
+                &list(4, &[]),
+                "application/vnd.stackforge.clearance+json",
+                "forgeron-revocation-test",
+                25,
+            ),
+        ),
+        case(
+            "a-malformed-list",
+            signed(
+                &json!({ "sequence": 4 }),
+                REVOCATIONS,
+                "forgeron-revocation-test",
+                25,
+            ),
+        ),
+        case("not-an-envelope", json!({ "entries": [] })),
+    ]
+}
+
+fn path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/install/revocations-parity.json")
+}
+
+/// What sf-install says of a case, in the file's words.
+fn run(root: &Value, case: &Value) -> Value {
+    let root: sf_contract::trust_root::TrustRoot = serde_json::from_value(root.clone()).unwrap();
+    let now = DateTime::parse_from_rfc3339(case["now"].as_str().unwrap())
+        .unwrap()
+        .with_timezone(&Utc);
+    let list = match accept(
+        &case["envelope"],
+        &root,
+        case["held"].as_u64().unwrap(),
+        now,
+    ) {
+        Ok(list) => list,
+        Err(refusal) => return json!({ "refused": refusal.code }),
+    };
+    let release: Release = serde_json::from_value(case["release"].clone()).unwrap();
+    let policy = Policy {
+        root,
+        revoked: list.entries.iter().map(key_of).collect::<BTreeSet<_>>(),
+        organization: "moreau".into(),
+        developer_mode: case["developerMode"].as_bool().unwrap(),
+        only_trusted: false,
+        official_builds_only: false,
+        instance: None,
+        isolation: None,
+    };
+    let by = revocation_of(&release, &list.entries);
+    let (level, note) = shown_level(&release, &policy.revoked, now);
+    json!({
+        "sequence": list.sequence,
+        "revokedBy": by.map(key_of),
+        "reason": by.map(|e| e.reason.to_string()),
+        "goesLive": still_good(&release, &policy, now).map_or_else(|r| r.code.to_string(), |()| "ok".to_owned()),
+        "level": level.as_str(),
+        "note": note
+    })
+}
+
+#[test]
+fn both_runtimes_read_revocations_alike() {
+    if std::env::var_os("SF_REGENERATE").is_some() {
+        let root = root();
+        let written: Vec<Value> = cases()
+            .into_iter()
+            .map(|Case(name, envelope, held, release, developer_mode)| {
+                let mut case = json!({
+                    "name": name,
+                    "envelope": envelope,
+                    "held": held,
+                    "now": NOW,
+                    "release": release,
+                    "developerMode": developer_mode
+                });
+                case["expected"] = run(&root, &case);
+                case
+            })
+            .collect();
+        let file = json!({
+            "description": "The revocation list on a server (C9), the same in sf-install and the Organization Host. Regenerate with SF_REGENERATE=1 cargo test -p sf-install --test revocations_parity.",
+            "root": root,
+            "cases": written
+        });
+        let text = format!("{}\n", serde_json::to_string_pretty(&file).unwrap());
+        std::fs::write(path(), text).unwrap();
+    }
+    let file: Value = serde_json::from_slice(&std::fs::read(path()).unwrap()).unwrap();
+    let cases = file["cases"].as_array().unwrap();
+    assert!(cases.len() >= 22);
+    for case in cases {
+        assert_eq!(
+            run(&file["root"], case),
+            case["expected"],
+            "{}",
+            case["name"]
+        );
+    }
+}

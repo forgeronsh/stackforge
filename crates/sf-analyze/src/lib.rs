@@ -35,7 +35,7 @@ pub const ANALYZER_NAME: &str = "sf-analyze";
 pub const ANALYZER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The permission catalog the checks of app.ts use: `(id, level, takes targets)`.
-pub fn permission_catalog() -> &'static [(&'static str, &'static str, bool)] {
+pub fn permission_catalog() -> &'static [(&'static str, &'static str, bool, bool)] {
     catalog::PERMISSIONS
 }
 

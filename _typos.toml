@@ -11,4 +11,4 @@ iy = "iy"
 cose = "cose"
 
 [files]
-extend-exclude = ["LICENSE", "bun.lock", "Cargo.lock", "packages/provider-cloudflare/src/kit-css.ts", "packages/ui/src/components/forgeron", "crates/sf-serve/src/codemode-runner.mjs"]
+extend-exclude = ["LICENSE", "bun.lock", "Cargo.lock", "packages/provider-cloudflare/src/kit-css.ts", "packages/ui/src/components/forgeron", "crates/sf-serve/src/codemode-runner.mjs", "fixtures/install/*.json"]

@@ -288,4 +288,21 @@ fn deploys_an_app_then_rolls_it_back() {
     let (code, events) = stackforge(&cloud, home.path(), dir, &["submissions"]);
     assert_eq!(code, 0);
     assert_eq!(end(&events)["submissions"][0]["state"], "published");
+    // Who the Organization vouches for, and its developer mode: the owner's calls.
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["org", "developers", "list"]);
+    assert_eq!(code, 0, "{events:?}");
+    assert_eq!(end(&events)["developers"], serde_json::json!([]));
+    let (code, _) = stackforge(
+        &cloud,
+        home.path(),
+        dir,
+        &["org", "developers", "add", "@nobody"],
+    );
+    assert_eq!(code, 1);
+    for (set, on) in [("on", true), ("off", false)] {
+        let args = ["org", "developer-mode", set];
+        let (code, events) = stackforge(&cloud, home.path(), dir, &args);
+        assert_eq!(code, 0, "{events:?}");
+        assert_eq!(end(&events)["developerMode"]["enabled"], on);
+    }
 }

@@ -11,7 +11,12 @@ import { euStub } from "./jurisdiction.ts";
 import { appCookie, cookieIn } from "./http.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { AuditEvent } from "@stackforge/contracts/host-api";
-import type { TrustRoot } from "@stackforge/contracts/trust";
+import {
+  revokedSet,
+  type Revocation,
+  type Revocations,
+  type TrustRoot,
+} from "@stackforge/contracts/trust";
 import {
   resolveBridge,
   type ConsumedBridge,
@@ -20,14 +25,18 @@ import {
 import {
   InstallError,
   Installer,
+  acceptRevocations,
   emptyInstallState,
   parseRelease,
+  revocationOf,
   sealedBuildRule,
+  shownLevel,
   type HistoryEntry,
   type InstallRuntime,
   type InstallState,
   type Outcome,
   type Release,
+  type SealPolicy,
   type SecretDeclaration,
   type Update,
 } from "@stackforge/host-core/install";
@@ -143,6 +152,13 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sf_challenge (challenge TEXT PRIMARY KEY, purpose TEXT NOT NULL,
     session TEXT, expires INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_org_config (k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
+  // Forgeron's revocation list as it was signed. Not in a backup: a restore must not bring back
+  // an older one.
+  `CREATE TABLE IF NOT EXISTS sf_revocations (one INTEGER PRIMARY KEY CHECK (one = 1),
+    sequence INTEGER NOT NULL, list TEXT NOT NULL, received TEXT NOT NULL)`,
+  // The admins still to be told of a revocation. Gone once the mail left.
+  `CREATE TABLE IF NOT EXISTS sf_revoked_notice (app TEXT NOT NULL, version TEXT NOT NULL,
+    reason TEXT NOT NULL, PRIMARY KEY (app, version, reason))`,
   `CREATE TABLE IF NOT EXISTS sf_deploy (id TEXT PRIMARY KEY, app TEXT NOT NULL, at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_install (app TEXT PRIMARY KEY, state TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_install_history (seq INTEGER PRIMARY KEY, app TEXT NOT NULL,
@@ -304,6 +320,12 @@ export interface OpenSession {
 /** A path an app may open at on the Organization's address: `/`, or `/<name>`. */
 const ADDRESS_PATH = /^\/(?:[a-z][a-z0-9-]{0,38})?$/;
 
+/** Whether the live version is a development one past its end: it stops answering (C9). */
+function expired(state: InstallState | null): boolean {
+  const live = state?.current;
+  return live?.distribution === "development" && Date.parse(live.expiresAt ?? "") <= Date.now();
+}
+
 /** The `system.address` paths of a live version's permissions. */
 function addressPaths(state: unknown): string[] {
   const current = (state as InstallState | null)?.current;
@@ -317,13 +339,30 @@ export interface OrganizationConfig {
   /** Its handle: `moreau` serves `<app>.moreau.<domain>`. */
   handle: string;
   root: TrustRoot;
-  /** Revoked things as `<kind>:<subject>`. */
-  revoked?: string[];
+  /**
+   * Turned on by its owner: development versions install (C9). Off by default; `developerModeSet`
+   * says who changed it last.
+   */
   developerMode?: boolean;
+  developerModeSet?: { by: string; at: string };
   /** Set by an admin: only Official and Partner versions install (SF6020). */
   onlyTrusted?: boolean;
   /** Set by an admin: only versions Forgeron Cloud built install (SF6033). */
   officialBuildsOnly?: boolean;
+  /** Isolation mode (SF6038): the exceptional permissions it still opens. Absent: off. */
+  isolation?: string[];
+  /**
+   * Which of the organization's instances this is (`inst_…`): made once, at its first use, and
+   * kept whatever its keys become. A Clearance may name it.
+   */
+  instance?: string;
+}
+
+/** An installed version something was revoked under, and why. */
+export interface RevokedVersion {
+  app: string;
+  version: string;
+  reason: string;
 }
 
 /** How an install request ended. */
@@ -343,6 +382,7 @@ export type InstallResult =
   | { ok: false; code: string; message: string; details: string[] };
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
+const rfc3339 = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 /** The bindings of an Org Host: the hosts', and the secret its backups are sealed under. */
 export interface OrgBindings extends HostBindings {
@@ -930,10 +970,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
    * written.
    */
   installApp(app: string, access: unknown, address?: string | null): void {
-    // Its address in the Organization: by default the app's name, `crm` for `moreau.crm`, with
-    // no hyphen (`my-crm` is `mycrm`): the hyphen of an address separates app and Organization.
-    const slug = address ?? app.slice(app.indexOf(".") + 1).replaceAll("-", "");
-    if (!NAME.test(slug)) throw new Error(`\`${slug}\` is not an address.`);
+    const slug = this.#freeAddress(app, address);
     this.ctx.storage.sql.exec(
       "INSERT OR REPLACE INTO sf_app (app, access, slug) VALUES (?, ?, ?)",
       app,
@@ -943,6 +980,28 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     if (this.#rows("SELECT 1 FROM app_access WHERE app = ? LIMIT 1", app).length > 0) return;
     for (const [subject, grant] of Object.entries(AppAccess.fromManifest(access).defaultGrants()))
       if (grant) this.setGrant(app, subject, grant);
+  }
+
+  /** The address `app` has since its first install, `undefined` before. */
+  #addressOf(app: string): string | undefined {
+    return this.#rows("SELECT slug FROM sf_app WHERE app = ?", app)[0]?.[0] as string | undefined;
+  }
+
+  /**
+   * The address of `app` in the Organization: by default its name, `crm` for `moreau.crm`, with no
+   * hyphen (`my-crm` is `mycrm`): the hyphen of an address separates app and Organization. An
+   * address stays with the app that has it: `sam.admin` never takes Administration's.
+   */
+  #freeAddress(app: string, address?: string | null): string {
+    const slug = address ?? app.slice(app.indexOf(".") + 1).replaceAll("-", "");
+    if (!NAME.test(slug)) throw new Error(`\`${slug}\` is not an address.`);
+    const held = this.#rows("SELECT app FROM sf_app WHERE slug = ? AND app <> ?", slug, app)[0];
+    if (held !== undefined)
+      throw new InstallError(
+        "SF7009",
+        `The address \`${slug}\` belongs to ${String(held[0])} here: give ${app} another name.`,
+      );
+    return slug;
   }
 
   /**
@@ -1059,11 +1118,12 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   }
 
   #installed(row: unknown[]): InstalledApp {
+    const state = row[3] === null ? null : (JSON.parse(String(row[3])) as InstallState);
     return {
       app: String(row[0]),
       slug: String(row[1]),
-      digest: row[2] === null ? null : String(row[2]),
-      paths: addressPaths(row[3] === null ? null : JSON.parse(String(row[3]))),
+      digest: row[2] === null || expired(state) ? null : String(row[2]),
+      paths: addressPaths(state),
     };
   }
 
@@ -1582,37 +1642,212 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
 
   /** An admin turns "only apps built by Forgeron Cloud" on or off. */
   setOfficialBuildsOnly(value: boolean): void {
-    const config = this.#organization();
-    config.officialBuildsOnly = value;
-    this.ctx.storage.sql.exec(
-      "INSERT OR REPLACE INTO sf_org_config (k, v) VALUES ('organization', ?)",
-      JSON.stringify(config),
-    );
+    this.#configure({ officialBuildsOnly: value });
   }
 
   /** An admin turns "only Official and Partner apps" on or off. */
   setOnlyTrusted(value: boolean): void {
-    const config = this.#organization();
-    config.onlyTrusted = value;
+    this.#configure({ onlyTrusted: value });
+  }
+
+  /** Isolation mode, and the exceptional permissions it still opens. */
+  isolation(): { on: boolean; allow: string[] } {
+    const { isolation } = this.#organization();
+    return { on: isolation !== undefined, allow: isolation ?? [] };
+  }
+
+  /** An admin turns isolation mode on or off. Installed versions keep running. */
+  setIsolation({ on, allow }: { on: boolean; allow: string[] }): void {
+    this.#configure({ isolation: on ? [...new Set(allow)].sort() : undefined });
+  }
+
+  /** The instance's own id, made the first time it is asked for. */
+  instance(): string {
+    const { instance } = this.#organization();
+    if (instance !== undefined) return instance;
+    const made = `inst_${ulid(Date.now(), crypto.getRandomValues(new Uint8Array(10)))}`;
+    this.#configure({ instance: made });
+    return made;
+  }
+
+  /** Changes some settings of the Organization. */
+  #configure(change: {
+    [K in keyof OrganizationConfig]?: OrganizationConfig[K] | undefined;
+  }): void {
     this.ctx.storage.sql.exec(
       "INSERT OR REPLACE INTO sf_org_config (k, v) VALUES ('organization', ?)",
-      JSON.stringify(config),
+      JSON.stringify({ ...this.#organization(), ...change }),
     );
+  }
+
+  /** Whether development versions install here. */
+  developerMode(): { enabled: boolean; by: string | null; at: string | null } {
+    const { developerMode = false, developerModeSet: set } = this.#organization();
+    return { enabled: developerMode, by: set?.by ?? null, at: set?.at ?? null };
+  }
+
+  /** The Organization's owner, `by` (their account), turns developer mode on or off. */
+  setDeveloperMode(enabled: boolean, by: string): void {
+    this.#configure({
+      developerMode: enabled,
+      developerModeSet: { by, at: rfc3339(Date.now()) },
+    });
+  }
+
+  /** Forgeron's revocation list as this Organization holds it, `null` before the first one. */
+  revocations(): Revocations | null {
+    const row = this.#rows("SELECT list FROM sf_revocations")[0];
+    return row ? (JSON.parse(String(row[0])) as Revocations) : null;
+  }
+
+  /**
+   * Takes Forgeron's revocation list, signed by its revocation key, when it is newer than the one
+   * held. The versions it takes down stop installing, waiting and coming back; one that is live
+   * is what {@link reactToRevocation} makes of it (`flagged`). The admins are mailed once for
+   * each; a mail that did not leave goes with the next list, at most a day later.
+   */
+  async receiveRevocations(
+    envelope: unknown,
+  ): Promise<
+    | { ok: true; sequence: number; flagged: RevokedVersion[] }
+    | { ok: false; code: string; message: string }
+  > {
+    const received = await this.#takeRevocations(envelope);
+    if (received.ok) await this.#tellRevoked();
+    return received;
+  }
+
+  #takeRevocations(
+    envelope: unknown,
+  ): Promise<
+    | { ok: true; sequence: number; flagged: RevokedVersion[] }
+    | { ok: false; code: string; message: string }
+  > {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const held = this.revocations();
+      const now = rfc3339(Date.now());
+      const { root } = this.#organization();
+      const accepted = await acceptRevocations(envelope, root, held?.sequence ?? 0, now);
+      if (!accepted.ok) {
+        const { code, message } = accepted;
+        return { ok: false as const, code, message };
+      }
+      const { list } = accepted;
+      const flagged: RevokedVersion[] = [];
+      this.ctx.storage.transactionSync(() => {
+        this.ctx.storage.sql.exec(
+          "INSERT OR REPLACE INTO sf_revocations (one, sequence, list, received) VALUES (1, ?, ?, ?)",
+          list.sequence,
+          JSON.stringify(list),
+          now,
+        );
+        for (const [app, text] of this.#rows("SELECT app, state FROM sf_install")) {
+          const live = (JSON.parse(String(text)) as InstallState).current;
+          const entry = live === null ? null : revocationOf(live, list.entries);
+          if (live === null || entry === null) continue;
+          if (revocationOf(live, held?.entries ?? []) !== null) continue;
+          flagged.push({ app: String(app), version: live.version, reason: entry.reason });
+          this.reactToRevocation(String(app), live, entry, now);
+        }
+      });
+      return { ok: true as const, sequence: list.sequence, flagged };
+    });
+  }
+
+  /**
+   * What becomes of a version in service when Forgeron revokes something it stands on: it keeps
+   * serving, flagged with the reason in Administration and in its history, and its admins are
+   * mailed. The one place to change to make some reasons do more.
+   */
+  protected reactToRevocation(app: string, live: Release, entry: Revocation, at: string): void {
+    const { kind, subject, reason } = entry;
+    const { version, digest } = live;
+    this.#history(app, [{ at, action: "revoked", version, digest, kind, subject, reason }]);
+    this.ctx.storage.sql.exec(
+      "INSERT OR IGNORE INTO sf_revoked_notice (app, version, reason) VALUES (?, ?, ?)",
+      app,
+      version,
+      reason,
+    );
+  }
+
+  /** Mails the admins what was revoked since the last mail that left. */
+  async #tellRevoked(): Promise<void> {
+    const waiting = this.#rows(
+      "SELECT app, version, reason FROM sf_revoked_notice ORDER BY app, version, reason",
+    ).map(([app, version, reason]) => ({
+      app: String(app),
+      version: String(version),
+      reason: String(reason),
+    }));
+    const admins = this.people().filter((p) => !p.disabled && p.teams.includes("admin"));
+    if (waiting.length === 0 || admins.length === 0) return;
+    try {
+      await this.mailRevoked(
+        this.#handle(),
+        admins.map((p) => p.email),
+        waiting,
+      );
+    } catch (error) {
+      console.error(JSON.stringify({ revoked: "not mailed", error: String(error) }));
+      return;
+    }
+    for (const { app, version, reason } of waiting)
+      this.ctx.storage.sql.exec(
+        "DELETE FROM sf_revoked_notice WHERE app = ? AND version = ? AND reason = ?",
+        app,
+        version,
+        reason,
+      );
+  }
+
+  /** Reads Forgeron's list again, when it can be reached; `checkTrust` then reads what is held. */
+  async refreshRevocations(): Promise<void> {
+    try {
+      const envelope = await this.latestRevocations();
+      if (envelope !== null) await this.receiveRevocations(envelope);
+    } catch (error) {
+      console.error(JSON.stringify({ revocations: "not refreshed", error: String(error) }));
+    }
+  }
+
+  /** What this Organization accepts, as the installer checks it. */
+  #policy(): SealPolicy {
+    const org = this.#organization();
+    const list = this.revocations();
+    return {
+      root: org.root,
+      revoked: list === null ? new Set() : revokedSet(list),
+      organization: org.handle,
+      instance: this.instance(),
+      developerMode: org.developerMode ?? false,
+      onlyTrusted: org.onlyTrusted ?? false,
+      officialBuildsOnly: org.officialBuildsOnly ?? false,
+      isolation: org.isolation,
+    };
   }
 
   /**
    * Adds Forgeron's authorities the Organization does not trust yet (a release-ca or review key
    * made after it was created), as a phone's root store gains the vendor's new keys. Only
-   * Forgeron's own roles: an organization authority is never added this way. Gives the ids added.
+   * Forgeron's own roles: an organization authority is never added this way. The identity-ca is
+   * the one the accounts sign with now: a root made before its key changed takes the new one, or
+   * no developer's certificate would verify here. Gives the ids added or changed.
    */
   trustForgeronAuthorities(authorities: TrustRoot["authorities"]): string[] {
     const row = this.#rows("SELECT v FROM sf_org_config WHERE k = 'organization'")[0];
     if (!row) return [];
     const config = JSON.parse(String(row[0])) as OrganizationConfig;
-    const known = new Set(config.root.authorities.map((a) => a.id));
-    const added = authorities.filter((a) => a.role !== "organization" && !known.has(a.id));
+    const known = new Map(config.root.authorities.map((a) => [a.id, a]));
+    const added = authorities.filter((a) => {
+      const held = known.get(a.id);
+      if (a.role === "identity-ca" && held?.role === a.role) return held.key.spki !== a.key.spki;
+      return a.role !== "organization" && held === undefined;
+    });
     if (added.length === 0) return [];
-    config.root = { ...config.root, authorities: [...config.root.authorities, ...added] };
+    const changed = new Set(added.map((a) => a.id));
+    const kept = config.root.authorities.filter((a) => !changed.has(a.id));
+    config.root = { ...config.root, authorities: [...kept, ...added] };
     this.ctx.storage.sql.exec(
       "INSERT OR REPLACE INTO sf_org_config (k, v) VALUES ('organization', ?)",
       JSON.stringify(config),
@@ -1836,7 +2071,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
               receivedAt: live.receivedAt,
               liveSince: live.liveSince ?? null,
               sealedBy: live.sealedBy,
-              trust: live.trustLevel ?? null,
+              trust:
+                live.trustLevel === undefined
+                  ? null
+                  : shownLevel(live, this.#policy().revoked, rfc3339(Date.now())).level,
               permissions: live.permissions as PermissionFacts,
               bridges: {
                 provides: Object.keys(bridges?.provides ?? {}),
@@ -1995,7 +2233,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         this.#runtime(org.handle, app),
         sealedBuildRule(builders),
       );
-      const now = new Date(Date.now()).toISOString().replace(/\.\d{3}Z$/, "Z");
+      const now = rfc3339(Date.now());
       let outcome: Outcome | void;
       try {
         outcome = await step(installer, now);
@@ -2024,11 +2262,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           live.digest,
         );
         // Grants are made at the first install and kept after; the levels follow the version.
-        this.installApp(
-          app,
-          live.access,
-          this.#rows("SELECT slug FROM sf_app WHERE app = ?", app)[0]?.[0] as string | undefined,
-        );
+        this.installApp(app, live.access, this.#addressOf(app));
       }
       const result: InstallResult = { ok: true, app, outcome: outcome ? outcome.kind : "live" };
       if (outcome?.kind === "live")
@@ -2058,6 +2292,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       restorePoint: async () => host().restorePoint(["main"]),
       restore: async (point) => host().restore(point as Record<string, RestorePoint>),
       serve: async (release) => {
+        this.#freeAddress(app, this.#addressOf(app));
         const sqls = release.migrations.map((m) => m.sql);
         const migrated = await host().configure({
           setup: {
@@ -2112,7 +2347,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       consumed.app,
     )[0];
     const state = row?.[0] == null ? null : (JSON.parse(String(row[0])) as InstallState);
-    const live = state?.current ?? null;
+    const live = expired(state) ? null : (state?.current ?? null);
     const provides =
       live === null || row?.[1] == null
         ? undefined
@@ -2163,17 +2398,6 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     }
     if (!/^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(app))
       return { ok: false, code: "SF6003", message: "manifest.json has no app.id.", details: [] };
-    const policy = () => {
-      const org = this.#organization();
-      return {
-        root: org.root,
-        revoked: new Set(org.revoked ?? []),
-        organization: org.handle,
-        developerMode: org.developerMode ?? false,
-        onlyTrusted: org.onlyTrusted ?? false,
-        officialBuildsOnly: org.officialBuildsOnly ?? false,
-      };
-    };
     // Its code is kept by digest before the version can serve: files that match their
     // bundle.json only, so a digest always names its own code (the seals are the installer's).
     const store = this.codeStore();
@@ -2181,7 +2405,9 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       await keepCode(store, map);
       await keepAssets(store, map);
     }
-    return this.#installing(app, (installer, now) => installer.receive(map, update, policy(), now));
+    return this.#installing(app, (installer, now) =>
+      installer.receive(map, update, this.#policy(), now),
+    );
   }
 
   /**
@@ -2261,8 +2487,12 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         setOnlyTrusted: (v) => this.setOnlyTrusted(v),
         officialBuildsOnly: () => this.officialBuildsOnly(),
         setOfficialBuildsOnly: (v) => this.setOfficialBuildsOnly(v),
+        isolation: () => this.isolation(),
+        setIsolation: (v) => this.setIsolation(v),
+        refreshRevocations: () => this.refreshRevocations(),
         installState: (a) => this.installState(a),
         installHistory: (a) => this.installHistory(a),
+        revocations: () => this.revocations(),
         approveInstall: (a, b) => this.approveInstall(a, b),
         declineInstall: (a, b) => this.declineInstall(a, b),
         rollbackInstall: (a, t, r) => this.rollbackInstall(a, t, r),
@@ -2333,6 +2563,18 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     _invitation: { email: string; token: string; by: string; teams: string[] },
   ): Promise<void> {}
 
+  /** Mails the admins the installed versions a revocation reaches; here no mail goes out. */
+  protected async mailRevoked(
+    _handle: string,
+    _admins: string[],
+    _versions: RevokedVersion[],
+  ): Promise<void> {}
+
+  /** Forgeron's list as the control plane has it now (a signed envelope), `null` without one. */
+  protected async latestRevocations(): Promise<unknown> {
+    return null;
+  }
+
   /** The handle of the Organization, or an empty one before it is set up. */
   protected handle(): string {
     return this.#handle();
@@ -2355,7 +2597,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
 
   /** An admin approves the version of `app` waiting for more access. */
   approveInstall(app: string, by: string): Promise<InstallResult> {
-    return this.#installing(app, (installer, now) => installer.approve(by, now));
+    return this.#installing(app, (installer, now) => installer.approve(by, this.#policy(), now));
   }
 
   /** An admin refuses the version of `app` waiting for more access. */
@@ -2372,7 +2614,9 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     to: string,
     restore: "code-only" | "before-migration" = "code-only",
   ): Promise<InstallResult> {
-    return this.#installing(app, (installer, now) => installer.rollback(to, restore, now));
+    return this.#installing(app, (installer, now) =>
+      installer.rollback(to, restore, this.#policy(), now),
+    );
   }
 
   /** Remembers a deploy of this Organization, for its console's Builds page to list. */

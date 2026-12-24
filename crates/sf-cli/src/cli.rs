@@ -78,8 +78,9 @@ pub enum Command {
     Publish(PublishArgs),
     /// Ask for a place in the Marketplace for your app's latest release
     Submit(SubmitArgs),
-    /// Have Forgeron countersign a bundle you built yourself
-    Countersign(CountersignArgs),
+    /// Seal a bundle you built yourself: by you, and by Forgeron, which checks and dates it
+    #[command(alias = "countersign")]
+    Seal(SealArgs),
     /// What you submitted to the Marketplace, and what Forgeron decided
     Submissions,
     /// Run a program confined to some folders, without network (the cloud builder's)
@@ -106,6 +107,51 @@ pub enum OrgCommand {
     Create(OrgCreateArgs),
     /// The Organizations your account owns
     List,
+    /// The developers whose versions an Organization takes: list them, add one, remove one
+    #[command(subcommand)]
+    Developers(OrgDevelopersCommand),
+    /// Whether development and unsealed versions install in an Organization; `on` or `off` sets it
+    DeveloperMode(OrgDeveloperModeArgs),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum OrgDevelopersCommand {
+    /// Who the Organization counts among its developers
+    List(OrgArgs),
+    /// Vouch for a developer: what they seal for the Organization then installs in it
+    Add(OrgDeveloperArgs),
+    /// Take that back: no new version of theirs installs; those installed keep running
+    Remove(OrgDeveloperArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct OrgArgs {
+    /// The Organization (default: your account's only one)
+    #[arg(long, env = "STACKFORGE_ORG")]
+    pub org: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgDeveloperArgs {
+    /// The developer's handle in Forgeron Cloud
+    pub handle: String,
+    #[command(flatten)]
+    pub org: OrgArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgDeveloperModeArgs {
+    /// Turn it on or off (default: say what it is)
+    #[arg(value_enum)]
+    pub set: Option<OnOff>,
+    #[command(flatten)]
+    pub org: OrgArgs,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum OnOff {
+    On,
+    Off,
 }
 
 #[derive(Debug, Args)]
@@ -127,7 +173,7 @@ pub struct OrgCreateArgs {
 pub enum DeveloperCommand {
     /// Join the Developer Program: your apps can then go to the Marketplace
     Join(JoinArgs),
-    /// Make a service key for a CI job: it uploads a bundle and has it countersigned, nothing else
+    /// Make a service key for a CI job: it uploads a bundle and has it sealed, nothing else
     Key(KeyArgs),
     /// The service keys of your account
     Keys,
@@ -182,12 +228,12 @@ pub struct SubmitArgs {
 }
 
 #[derive(Debug, Args)]
-pub struct CountersignArgs {
+pub struct SealArgs {
     /// The project folder, if not the current one
     #[arg(long, short = 'C')]
     pub dir: Option<PathBuf>,
 
-    /// The .sfb to countersign (default: the one `stackforge build` wrote)
+    /// The .sfb to seal (default: the one `stackforge build` wrote)
     #[arg(long)]
     pub bundle: Option<PathBuf>,
 

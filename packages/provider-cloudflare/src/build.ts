@@ -258,6 +258,7 @@ export async function inspectBundle(
               .replace(/\.\d{3}Z$/, "Z"),
           }
         : {}),
+      builtAt: build.at,
     },
   };
   return { ok: true, digest, statement, files };

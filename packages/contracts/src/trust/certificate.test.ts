@@ -1,4 +1,6 @@
 import { X509Certificate } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
@@ -123,5 +125,70 @@ describe("the Identity certificate", () => {
       issuer: ca.issuer,
     });
     expect(readIdentityCertificate(der)).not.toBeNull();
+  });
+});
+
+// Certificates the Rust reader (sf-install) and both seal checks are tested on, issued here from
+// fixed keys: seeds 23 (the identity-ca), 13 (a stranger) and 21 (the developer's device).
+// `SF_REGENERATE=1` writes the file again.
+describe("the certificates of fixtures/install", () => {
+  const PATH = fileURLToPath(
+    new URL("../../../../fixtures/install/identity-certificates.json", import.meta.url),
+  );
+  const seeded = async (seed: number) => {
+    const head = Uint8Array.from(atob("MC4CAQAwBQYDK2VwBCIEIA=="), (c) => c.charCodeAt(0));
+    const pkcs8 = Uint8Array.from([...head, ...new Uint8Array(32).fill(seed)]);
+    const key = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"]);
+    const { x = "" } = (await crypto.subtle.exportKey("jwk", key)) as { x?: string };
+    const raw = atob(x.replaceAll("-", "+").replaceAll("_", "/"));
+    return { key, publicKey: Uint8Array.from(raw, (c) => c.charCodeAt(0)) };
+  };
+  const issue = async (
+    ca: { id: string; seed: number },
+    days: [string, string],
+    subject: Identity["subject"] = identity.subject,
+    organizations: Identity["organizations"] = [],
+  ) => {
+    const { key, publicKey } = await seeded(ca.seed);
+    const der = await issueIdentityCertificate({
+      identity: { ...identity, subject, organizations, issuedAt: days[0], expiresAt: days[1] },
+      publicKey: (await seeded(21)).publicKey,
+      issuer: {
+        id: ca.id,
+        publicKey,
+        sign: async (tbs) =>
+          new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, key, tbs)),
+      },
+      serial: new Uint8Array(16).fill(0x5a),
+    });
+    return toBase64(der);
+  };
+
+  it("are what the issuer gives", async () => {
+    const ca = { id: "forgeron-identity-test", seed: 23 };
+    const week: [string, string] = ["2026-12-15T09:00:00Z", "2026-12-22T09:00:00Z"];
+    const lastWeek: [string, string] = ["2026-12-01T09:00:00Z", "2026-12-08T09:00:00Z"];
+    const moreau = [{ handle: "moreau", countersign: "cs_01JF0000000000000000000ADA" }];
+    const dupont = [{ handle: "dupont", countersign: "cs_01JF0000000000000000000BEN" }];
+    const certificates = {
+      developer: await issue(ca, week),
+      "of-the-organization": await issue(ca, week, identity.subject, moreau),
+      "of-another-organization": await issue(ca, week, identity.subject, dupont),
+      "of-the-organization-expired": await issue(ca, lastWeek, identity.subject, moreau),
+      expired: await issue(ca, lastWeek),
+      "not-yet-valid": await issue(ca, ["2026-12-18T09:00:00Z", "2026-12-25T09:00:00Z"]),
+      "by-a-stranger": await issue({ ...ca, seed: 13 }, week),
+      "by-an-unknown-authority": await issue({ id: "somebody", seed: 23 }, week),
+      "of-a-ci-job": await issue(ca, week, {
+        kind: "ci",
+        provider: "github",
+        repository: "nordlys/crm",
+        workflow: "release.yml",
+        ref: "refs/heads/main",
+      }),
+    };
+    if (process.env.SF_REGENERATE !== undefined)
+      writeFileSync(PATH, `${JSON.stringify(certificates, null, 2)}\n`);
+    expect(JSON.parse(readFileSync(PATH, "utf8"))).toEqual(certificates);
   });
 });

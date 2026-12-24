@@ -47,6 +47,7 @@
             "admin.apps.versions",
             "admin.trust.get",
             "admin.trust.set",
+            "admin.trust.check",
             "admin.apps.approve",
             "admin.apps.decline",
             "admin.apps.rollback",

@@ -1,0 +1,20 @@
+{
+  "format": "stackforge.clearance/2",
+  "id": "clr_01JFXAAAAAAAAAAAAAAPAYRMKK",
+  "publishers": [
+    {
+      "kind": "person",
+      "account": "acct_01JFXAAAAAAAAAAAAAAAAAAPER",
+      "handle": "lea"
+    },
+    {
+      "kind": "organization",
+      "handle": "moreau"
+    }
+  ],
+  "permissions": [
+    "feature.ai-gateway"
+  ],
+  "issuedAt": "2026-12-17T09:00:00Z",
+  "expiresAt": "2027-12-17T09:00:00Z"
+}

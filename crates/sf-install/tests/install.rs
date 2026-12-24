@@ -51,6 +51,9 @@ fn policy(developer_mode: bool) -> Policy {
         organization: ORG.into(),
         developer_mode,
         only_trusted: false,
+        official_builds_only: false,
+        instance: None,
+        isolation: None,
     }
 }
 
@@ -494,7 +497,9 @@ fn a_version_adding_email_send_waits_for_an_admin() {
     );
     assert_eq!(inst.state().last_seq, 2);
 
-    let approved = inst.approve("acct_admin", &mut rt, now()).unwrap();
+    let approved = inst
+        .approve("acct_admin", &policy(false), &mut rt, now())
+        .unwrap();
     assert_eq!(live_version(&approved), "1.1.0");
     assert!(inst.state().pending.is_none());
     assert_eq!(
@@ -577,7 +582,7 @@ fn rollback_comes_back_to_the_version_before_with_its_data() {
     // The tags migration only added: 1.0.0 still runs on the new schema, so going back is a
     // code switch that keeps every row.
     let back = inst
-        .rollback("1.0.0", Rollback::CodeOnly, &mut rt, now())
+        .rollback("1.0.0", Rollback::CodeOnly, &policy(false), &mut rt, now())
         .unwrap();
     assert_eq!(live_version(&back), "1.0.0");
     assert_eq!(rt.running_version().as_deref(), Some("1.0.0"));
@@ -630,7 +635,13 @@ fn rollback_comes_back_to_the_version_before_with_its_data() {
 
     // Asked for, the restore point brings the data back to before the tags migration.
     let restored = inst
-        .rollback("1.0.0", Rollback::BeforeMigration, &mut rt, now())
+        .rollback(
+            "1.0.0",
+            Rollback::BeforeMigration,
+            &policy(false),
+            &mut rt,
+            now(),
+        )
         .unwrap();
     assert_eq!(live_version(&restored), "1.0.0");
     let rows: Vec<String> = {
@@ -687,7 +698,7 @@ fn a_rollback_on_the_same_schema_needs_no_restore() {
         .execute("INSERT INTO notes VALUES ('kept', 'x')", [])
         .unwrap();
     let back = inst
-        .rollback("1.0.0", Rollback::CodeOnly, &mut rt, now())
+        .rollback("1.0.0", Rollback::CodeOnly, &policy(false), &mut rt, now())
         .unwrap();
     assert_eq!(live_version(&back), "1.0.0");
     let n: i64 = rt
@@ -890,12 +901,18 @@ fn a_destructive_migration_needs_its_mark_and_confirmation() {
 
     // 1.0.0 reads the dropped column: going back needs the restore point.
     let refused = inst
-        .rollback("1.0.0", Rollback::CodeOnly, &mut rt, now())
+        .rollback("1.0.0", Rollback::CodeOnly, &policy(false), &mut rt, now())
         .unwrap_err();
     assert_eq!(refused.code, "SF7008");
     assert_eq!(refused.details, ["undoes 20261217090000_drop_body.sql"]);
-    inst.rollback("1.0.0", Rollback::BeforeMigration, &mut rt, now())
-        .unwrap();
+    inst.rollback(
+        "1.0.0",
+        Rollback::BeforeMigration,
+        &policy(false),
+        &mut rt,
+        now(),
+    )
+    .unwrap();
     let body: String = rt
         .conn()
         .query_row("SELECT body FROM notes WHERE id = 'n1'", [], |r| r.get(0))
@@ -991,7 +1008,8 @@ fn exceptional_access_needs_a_clearance_from_review() {
         inst.receive(&path, &Update::default(), &policy, &mut rt, now())
             .unwrap_err()
             .code,
-        "SF6006"
+        "SF6037",
+        "the organization's own key does not stand for a build made by Forgeron"
     );
 
     const SYSTEM: &str = "forgeron.administration";
@@ -1032,7 +1050,7 @@ fn exceptional_access_needs_a_clearance_from_review() {
             .code,
         "SF6007"
     );
-    // A Clearance, even a valid one, is for Forgeron's system apps only (P2-12).
+    // A Clearance, even a valid one, does not replace the build Forgeron makes.
     let for_notes = Update {
         clearances: vec![clearance(APP, ORG)],
         ..Update::default()
@@ -1041,7 +1059,7 @@ fn exceptional_access_needs_a_clearance_from_review() {
         inst.receive(&path, &for_notes, &policy, &mut rt, now())
             .unwrap_err()
             .code,
-        "SF6006"
+        "SF6037"
     );
     let granted = Update {
         clearances: vec![clearance(SYSTEM, ORG)],
@@ -1126,7 +1144,11 @@ fn a_version_breaking_a_promise_of_the_live_one_waits_for_an_admin() {
     assert!(added[0].starts_with("SF2004 note.archive:"), "{added:?}");
     assert_eq!(rt.running_version().as_deref(), Some("1.1.0"));
     assert_eq!(
-        live_version(&inst.approve("acct_admin", &mut rt, now()).unwrap()),
+        live_version(
+            &inst
+                .approve("acct_admin", &policy(false), &mut rt, now())
+                .unwrap()
+        ),
         "1.2.0"
     );
 }

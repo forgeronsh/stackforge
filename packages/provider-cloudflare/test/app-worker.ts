@@ -56,7 +56,7 @@ import { sealRecordedBuild } from "../src/seal.ts";
 import type { LogObject } from "../src/log.ts";
 export { LogObject } from "../src/log.ts";
 // The Seal Worker, reached by the deploys through `SF_SEAL` (a binding to this same worker).
-export { default as SealService } from "../src/seal-worker.ts";
+export { default as SealService, RevocationsObject } from "../src/seal-worker.ts";
 import { DeployObject as BaseDeploy, type BlobStore, type DeployOrgHost } from "../src/deploys.ts";
 
 interface Env extends HostBindings {
@@ -146,6 +146,16 @@ export class OrgHostObject extends BaseOrgHost {
       }),
     );
     return { ok: true as const, version: "0.1.0" };
+  }
+
+  protected override async mailRevoked(org: string, admins: string[], versions: unknown[]) {
+    for (const to of admins)
+      outbox.push({ org, to, subject: "Revoked", text: JSON.stringify(versions) });
+  }
+
+  protected override async latestRevocations(): Promise<unknown> {
+    const ns = (this.env as Env).SF_CONTROL;
+    return ns === undefined ? null : ns.get(ns.idFromName("control")).revocations();
   }
 
   protected override backupStore(): BackupStore | null {

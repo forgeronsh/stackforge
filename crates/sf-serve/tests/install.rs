@@ -48,6 +48,9 @@ fn policy() -> Policy {
         organization: "acme".into(),
         developer_mode: false,
         only_trusted: false,
+        official_builds_only: false,
+        instance: None,
+        isolation: None,
     }
 }
 

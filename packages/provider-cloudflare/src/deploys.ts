@@ -7,19 +7,14 @@
  */
 import { euStub } from "./jurisdiction.ts";
 import { DurableObject } from "cloudflare:workers";
-import {
-  BUNDLE_SIGNATURE,
-  SIGNATURE_FORMAT,
-  type SignatureEnvelope,
-  type SignatureEntry,
-} from "@stackforge/contracts/bundle";
+import type { SignatureEntry } from "@stackforge/contracts/bundle";
 import type { Deploy, DeployEvent, DeployRequest, DeployState } from "@stackforge/contracts/deploy";
 import { DEPLOY_TRANSITIONS } from "@stackforge/contracts/deploy";
 import { toBase64 } from "@stackforge/host-core";
 
 import type { BuildRequest, BuildEvent } from "./build.ts";
 import type { BuildObject } from "./builds.ts";
-import type { BuildSeal } from "./seal.ts";
+import { addSeal } from "./seal.ts";
 import type SealService from "./seal-worker.ts";
 import type { InstallResult, OrgHostObject } from "./org.ts";
 import { appOrigin } from "./address.ts";
@@ -61,7 +56,13 @@ export type DeployBuild = Remote<
 export type DeployOrgHost = Remote<
   Pick<
     OrgHostObject,
-    "install" | "installState" | "installHistory" | "rollbackInstall" | "recordDeploy"
+    | "install"
+    | "installState"
+    | "installHistory"
+    | "rollbackInstall"
+    | "recordDeploy"
+    | "developerMode"
+    | "setDeveloperMode"
   >
 >;
 
@@ -443,7 +444,7 @@ export class DeployObject extends DurableObject<DeployBindings> {
     }
     for (const step of ["install-deps", "analyze", "build"] as const) this.#step(step, "done");
     // The developer built it too and says which bundle they got: the rebuild must be the same
-    // (C9, Builds optional), or Forgeron Cloud would countersign a bundle it did not check.
+    // (C9, Builds optional), or Forgeron Cloud would seal a bundle it did not check.
     const asked = JSON.parse(String(row.request)) as DeployRequest;
     const built = asked.from.kind === "source" ? asked.from.built?.digest : undefined;
     if (built !== undefined && status.digest !== built) {
@@ -577,19 +578,12 @@ export class DeployObject extends DurableObject<DeployBindings> {
       this.#fail("SF7009", "The sealed bundle is gone.", "check");
       return;
     }
-    const signature = JSON.parse(
-      new TextDecoder().decode(files[BUNDLE_SIGNATURE]),
-    ) as SignatureEnvelope;
     const publisher = JSON.parse(String(row.publisher)) as SignatureEntry;
-    const envelope = {
-      format: SIGNATURE_FORMAT,
-      subject: signature.subject,
-      signatures: [publisher, ...(signature.signatures as (SignatureEntry | BuildSeal)[])],
-    };
-    files[BUNDLE_SIGNATURE] = new TextEncoder().encode(JSON.stringify(envelope));
     const confirmed = JSON.parse(String(row.confirmed)) as string[];
-    const result = await this.orgHost(String(row.organization)).install(files, {
+    const sealed = addSeal(files, publisher);
+    const result = await this.orgHost(String(row.organization)).install(sealed, {
       confirmed,
+      publisher: String(row.account),
     });
     this.#installed(result);
   }

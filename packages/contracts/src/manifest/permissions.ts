@@ -19,6 +19,12 @@ interface PermissionInfo {
   summary: string;
   /** True when the permission names what it reaches in `targets` (hosts, channels). */
   targets?: true;
+  /**
+   * An exceptional permission (level `system`) is honored only in a version Forgeron built
+   * itself. `false` lifts that for one that opens no access to people, settings or records.
+   * Say nothing and the build is required.
+   */
+  forgeronBuild?: false;
 }
 
 export const PERMISSIONS = {
@@ -78,15 +84,33 @@ export type KnownPermission = keyof typeof PERMISSIONS;
 
 /**
  * Features Forgeron Cloud opens to one organization (early, premium, enterprise):
- * `feature.<name>`. Always a Clearance, so always system.
+ * `feature.<name>`. Always a Clearance, so always system. They open a capability of Forgeron Cloud,
+ * never people, settings or records: the developer's own build may use them.
  */
 export const FEATURE_PREFIX = "feature.";
+const FEATURE: PermissionInfo = {
+  level: "system",
+  summary: "Use a feature Forgeron Cloud opened to the organization",
+  forgeronBuild: false,
+};
 
 /** The level of a permission, or undefined when the catalog does not know it. */
 export function permissionLevel(id: string): PermissionLevel | undefined {
-  if (id.startsWith(FEATURE_PREFIX) && id.length > FEATURE_PREFIX.length) return "system";
-  return Object.hasOwn(PERMISSIONS, id) ? PERMISSIONS[id as KnownPermission].level : undefined;
+  return infoOf(id)?.level;
 }
+
+function infoOf(id: string): PermissionInfo | undefined {
+  if (id.startsWith(FEATURE_PREFIX) && id.length > FEATURE_PREFIX.length) return FEATURE;
+  return Object.hasOwn(PERMISSIONS, id) ? PERMISSIONS[id as KnownPermission] : undefined;
+}
+
+/** Whether only a Clearance opens this permission (`system.*`, `feature.*`), known or not. */
+export const isExceptional = (id: string): boolean =>
+  id.startsWith("system.") || id.startsWith(FEATURE_PREFIX);
+
+/** Whether this permission is honored only in a version Forgeron built; an unknown one is. */
+export const needsForgeronBuild = (id: string): boolean =>
+  isExceptional(id) && infoOf(id)?.forgeronBuild !== false;
 
 export function permissionNeedsTargets(id: string): boolean {
   return Object.hasOwn(PERMISSIONS, id) && "targets" in PERMISSIONS[id as KnownPermission];

@@ -43,6 +43,7 @@ use crate::install::{self, InstallConfig, LiveApp};
 use crate::manifest::AppBundle;
 use crate::mcp::{MCP_LABEL, McpApp, McpSite};
 use crate::sign_in::{AppGate, AppInfo, Org, SIGN_IN_LABEL, SentMail, SignInConfig, SignInSite};
+use crate::trust::ServerTrust;
 
 /// One app of the server.
 #[derive(Debug, Clone)]
@@ -651,13 +652,26 @@ impl Server {
         if let Some(admin) = &admin {
             admin.set_installed(installed.clone());
         }
+        let org_admin = admin;
         let mut admin = None;
         if let Some(install) = &config.install {
             let socket = install
                 .admin_socket
                 .clone()
                 .unwrap_or_else(|| sockets.join("admin.sock"));
-            match install::serve_admin(&socket, installed, install.policy.clone()) {
+            let served = ServerTrust::open(install.policy.clone(), &config.state_dir)
+                .map(Arc::new)
+                .map_err(|source| DevError::State {
+                    path: config.state_dir.join("trust.json"),
+                    source,
+                })
+                .and_then(|trust| {
+                    if let Some(org_admin) = &org_admin {
+                        org_admin.set_trust(Arc::clone(&trust));
+                    }
+                    install::serve_admin(&socket, installed, trust)
+                });
+            match served {
                 Ok(task) => admin = Some(task),
                 Err(source) => {
                     for app in apps {

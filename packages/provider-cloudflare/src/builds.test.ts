@@ -156,7 +156,8 @@ describe("the Builds service", () => {
       },
       "2026-12-17T12:00:00Z",
     );
-    expect(verdict).toMatchObject({ ok: true, distribution: "internal" });
+    // Forgeron's seal is recognized; the developer has yet to put theirs beside it.
+    expect(verdict).toMatchObject({ ok: false, code: "SF6036" });
   });
 
   it("records a failed build with its reason, and seals nothing", async () => {

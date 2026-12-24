@@ -17,6 +17,7 @@ pub mod mcp;
 pub mod people;
 pub mod serve;
 pub mod sign_in;
+mod trust;
 pub mod vault;
 
 /// The host id in the tickets of a runtime that has no instance Identity yet (C9 `instance`).

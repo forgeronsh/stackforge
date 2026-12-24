@@ -245,6 +245,8 @@ pub enum HostCallOp {
     AdminTrustGet,
     #[serde(rename = "admin.trust.set")]
     AdminTrustSet,
+    #[serde(rename = "admin.trust.check")]
+    AdminTrustCheck,
     #[serde(rename = "admin.apps.approve")]
     AdminAppsApprove,
     #[serde(rename = "admin.apps.decline")]
@@ -324,6 +326,7 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AdminAppsVersions => f.write_str("admin.apps.versions"),
             Self::AdminTrustGet => f.write_str("admin.trust.get"),
             Self::AdminTrustSet => f.write_str("admin.trust.set"),
+            Self::AdminTrustCheck => f.write_str("admin.trust.check"),
             Self::AdminAppsApprove => f.write_str("admin.apps.approve"),
             Self::AdminAppsDecline => f.write_str("admin.apps.decline"),
             Self::AdminAppsRollback => f.write_str("admin.apps.rollback"),
@@ -381,6 +384,7 @@ impl ::std::str::FromStr for HostCallOp {
             "admin.apps.versions" => Ok(Self::AdminAppsVersions),
             "admin.trust.get" => Ok(Self::AdminTrustGet),
             "admin.trust.set" => Ok(Self::AdminTrustSet),
+            "admin.trust.check" => Ok(Self::AdminTrustCheck),
             "admin.apps.approve" => Ok(Self::AdminAppsApprove),
             "admin.apps.decline" => Ok(Self::AdminAppsDecline),
             "admin.apps.rollback" => Ok(Self::AdminAppsRollback),

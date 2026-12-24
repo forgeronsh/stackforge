@@ -49,26 +49,40 @@ export async function notesBundle(version: string, app?: string): Promise<Uint8A
   return writeZip(files);
 }
 
-/** The build key of test/sealed.ts (seed 9), PKCS #8, base64. */
-export const BUILD_KEY = Buffer.from([
-  0x30,
-  0x2e,
-  0x02,
-  0x01,
-  0x00,
-  0x30,
-  0x05,
-  0x06,
-  0x03,
-  0x2b,
-  0x65,
-  0x70,
-  0x04,
-  0x22,
-  0x04,
-  0x20,
-  ...new Array<number>(32).fill(9),
-]).toString("base64");
+/** A key of test/sealed.ts by its seed, PKCS #8, base64. */
+const keyOf = (seed: number) =>
+  Buffer.from([
+    ...[0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22],
+    ...[0x04, 0x20],
+    ...new Array<number>(32).fill(seed),
+  ]).toString("base64");
+
+/** The build key of test/sealed.ts, and the revocation key. */
+export const BUILD_KEY = keyOf(9);
+const REVOCATION_KEY = keyOf(17);
+
+/** The device's own signature on the release statement Forgeron Cloud asks it to seal. */
+export async function publisherSeal(
+  dev: { device: string; signBytes(message: Uint8Array<ArrayBuffer>): Promise<Uint8Array> },
+  statement: string,
+) {
+  const payload = Buffer.from(statement, "base64");
+  const payloadType = "application/vnd.in-toto+json";
+  const head = Buffer.from(`DSSEv1 ${payloadType.length} ${payloadType} ${payload.length} `);
+  const sig = await dev.signBytes(new Uint8Array(Buffer.concat([head, payload])));
+  return {
+    entry: {
+      role: "publisher",
+      mediaType: "application/vnd.dev.sigstore.bundle.v0.3+json",
+      verificationMaterial: { publicKey: { hint: dev.device }, tlogEntries: [] },
+      dsseEnvelope: {
+        payload: statement,
+        payloadType,
+        signatures: [{ sig: Buffer.from(sig).toString("base64"), keyid: dev.device }],
+      },
+    },
+  };
+}
 
 /**
  * Forgeron Cloud with accounts, Organizations, builds and deploys, the Organizations trusting
@@ -98,6 +112,7 @@ export async function deployCloud(
       SF_BUILD: "BuildObject",
       SF_DEPLOY: "DeployObject",
       SF_LOG: "LogObject",
+      SF_REVOCATIONS: "RevocationsObject",
     },
     text: {
       APP: "{}",
@@ -107,6 +122,8 @@ export async function deployCloud(
       SF_RELEASE_ID: "forgeron-release-test",
       SF_RELEASE_KEY: BUILD_KEY,
       SF_LOG_KEY: BUILD_KEY,
+      SF_REVOCATION_ID: "forgeron-revocation-test",
+      SF_REVOCATION_KEY: REVOCATION_KEY,
       ...more,
     },
     loaders: ["LOADER"],
