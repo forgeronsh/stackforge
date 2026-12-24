@@ -281,9 +281,13 @@ async function app(
       url.pathname.slice(FILE_URL_PATH.length),
       Date.now(),
     );
-    return claims === null
-      ? json(403, "FORBIDDEN", "This file address is wrong or has expired.")
-      : serveFileUrl(request, claims, door.files.bucket);
+    if (claims === null)
+      return json(403, "FORBIDDEN", "This file address is wrong or has expired.");
+    if (claims.m !== "UPLOAD") return serveFileUrl(request, claims, door.files.bucket);
+    const host = door.appHost(`${place.storage}/${installed.app}`);
+    return host.id.toString() === claims.h
+      ? serveFileUrl(request, claims, door.files.bucket, host)
+      : json(403, "FORBIDDEN", "This file address is another app's.");
   }
 
   const token = cookie(request, sessionCookie);
@@ -364,6 +368,7 @@ async function app(
         : new Request(url, { ...requestInit(request), headers: withoutPlatformCookies(request) }),
     host: door.appHost(hostName),
     hostName,
+    address: place.address,
     capability: door.capability,
     code: door.code(place.storage, installed.app, installed.digest),
     person: resolved.person,

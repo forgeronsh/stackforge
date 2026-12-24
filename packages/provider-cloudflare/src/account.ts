@@ -169,13 +169,19 @@ async function organizationsApi(
     case "/v1/organizations/backups":
     case "/v1/organizations/backup":
     case "/v1/organizations/restore": {
+      // The address of an instance: the Organization's handle for its main one.
       const handle = text(body.handle);
+      const place = await control.place(handle);
       const owned = await control.organizations(signed.account);
-      if (door.orgHost === undefined || !owned.some((o) => o.handle === handle))
+      if (
+        door.orgHost === undefined ||
+        place === null ||
+        !owned.some((o) => o.handle === place.organization)
+      )
         return answer({ ok: false, reason: "unknown_organization" });
       const [action] = url.pathname.split("/").slice(-1);
       return answer(
-        await backupCall(door.orgHost(handle), handle, action ?? "", body, signed.handle),
+        await backupCall(door.orgHost(place.storage), handle, action ?? "", body, signed.handle),
       );
     }
     default:
@@ -287,7 +293,14 @@ export async function accountService(
       return json(403, "SF6035", "A service key only uploads a bundle and has it sealed.");
     }
     if (DEPLOY_PATHS.some((p) => path.startsWith(p)) && door.deploys && control !== undefined)
-      return deployApi(request, url, accounts, control, door.deploys, door.domain);
+      return deployApi(
+        request,
+        url,
+        accounts,
+        control,
+        { ...door.deploys, ...(door.mail === undefined ? {} : { mail: door.mail }) },
+        door.domain,
+      );
     if (
       (path === "/v1/developer" ||
         path === "/v1/submissions" ||
@@ -818,7 +831,7 @@ export async function accountService(
     const org = text(form.get("org"));
     const state = text(form.get("state"));
     const challenge = text(form.get("challenge"));
-    if (!NAME.test(org) || (await control.nameOf(org)) === null || !STATE.test(state))
+    if ((await control.nameOf(org)) === null || !STATE.test(state))
       return json(400, "BAD_REQUEST", "This sign-in request is not valid.");
     if (form.get("answer") !== "approve")
       return redirect(`${orgOrigin(org, domain)}/`, NO_STORE, 303);

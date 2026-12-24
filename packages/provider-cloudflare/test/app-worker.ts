@@ -552,6 +552,7 @@ export default {
       request,
       host,
       hostName,
+      address: url.searchParams.get("address") ?? "moreau",
       capability: (props) => ctx.exports.HostCapability({ props }),
       later: (work) => ctx.waitUntil(work),
       code: codeOf(env),

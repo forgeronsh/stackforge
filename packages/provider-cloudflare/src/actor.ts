@@ -1,3 +1,5 @@
+import { MAIN_INSTANCE, instanceOf } from "./address.ts";
+
 /** Who a request is for, as an app reads it. */
 /** What the directory says of a person. */
 export interface PersonAbout {
@@ -28,3 +30,9 @@ export function actorHeader(p: {
     assurance: p.assurance,
   }).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
+
+/** Which instance the app runs in, for `ctx.instance`: said beside the main one only. */
+export const instanceHeader = (address: string): Record<string, string> => {
+  const name = instanceOf(address);
+  return name === MAIN_INSTANCE ? {} : { "x-stackforge-instance": name };
+};

@@ -255,7 +255,12 @@ async fn blob(
     };
     raw.insert("op".into(), json!(op));
     raw.insert("args".into(), args);
-    let result = run(&state, Value::Object(raw), method == Method::PUT).await;
+    let result = run(
+        &state,
+        Value::Object(raw),
+        matches!(method, Method::PUT | Method::GET),
+    )
+    .await;
     let value = match result {
         Ok(value) => value,
         Err(error) => return json_reply(&Err(error)),

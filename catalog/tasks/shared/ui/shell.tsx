@@ -25,6 +25,8 @@ import "@stackforge/ui/styles.css";
 import { Link, useLauncher, useLocation } from "@stackforge/sdk/pages";
 import type { ReactNode } from "react";
 
+import "./tasks.css";
+
 const PLACES = [
   {
     items: [

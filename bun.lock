@@ -66,7 +66,7 @@
     },
     "catalog/tasks": {
       "name": "tasks",
-      "version": "0.2.4",
+      "version": "0.3.1",
       "dependencies": {
         "@forgeron/icons": "https://github.com/forgeronsh/icons/releases/download/v0.2.1/forgeron-icons-0.2.1.tgz",
         "@stackforge/sdk": "workspace:*",
@@ -207,6 +207,7 @@
       "devDependencies": {
         "@cloudflare/workers-types": "5.20261216.1",
         "@stackforge/conformance": "workspace:*",
+        "@stackforge/testing": "workspace:*",
         "@stackforge/tsconfig": "workspace:*",
         "@types/node": "24.19.2",
         "@types/react": "19.3.0",

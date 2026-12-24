@@ -56,6 +56,12 @@ export function readPlace(label: string): { organization: string; instance: stri
   return INSTANCE_NAME.test(instance) ? { organization, instance } : null;
 }
 
+/** What the main instance goes by where instances are named; no other takes it. */
+export const MAIN_INSTANCE = "main";
+
+/** The name of the instance at an address label: `lyon` in `moreau--lyon`, or `main`. */
+export const instanceOf = (address: string) => readPlace(address)?.instance ?? MAIN_INSTANCE;
+
 /** The domains Forgeron Cloud answers under. */
 export interface Domains {
   /** The Organizations and their apps. */
@@ -114,6 +120,9 @@ function under(hostname: string, domain: string): Extract<Address, { kind: "org"
 
 /** The sign-in address of an Organization. */
 export const orgOrigin = (org: string, domain: string) => `https://${org}.${domain}`;
+
+/** The address name an app gets by default: `crm` for `moreau.crm`, `mycrm` for `moreau.my-crm`. */
+export const defaultAddress = (app: string) => app.slice(app.indexOf(".") + 1).replaceAll("-", "");
 
 /** The address of an app of an Organization. */
 export const appOrigin = (app: string, org: string, domain: string) =>

@@ -15,6 +15,7 @@ function platform(broken: string[] = []): typeof fetch {
     if (broken.some((p) => url.pathname.startsWith(p))) return page(503);
     if (url.pathname === "/v1/operator/smoke-sessions")
       return Response.json({ ok: true, tokens: { "forgeron.hub": "h", "forgeron.admin": "a" } });
+    if (url.pathname === "/v1/operator/smoke-files") return Response.json({ ok: true });
     const cookie = new Headers(init?.headers).get("cookie") ?? "";
     if (url.pathname.startsWith("/admin/api/"))
       return cookie.includes("=a") ? page(200, "application/json") : page(401, "application/json");

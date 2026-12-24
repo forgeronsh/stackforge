@@ -1,4 +1,6 @@
-import type { HostState } from "./state.ts";
+import { hostError } from "@stackforge/contracts/host-api";
+
+import { Failure } from "./database.ts";
 
 /**
  * Files (the `blob` resource): the limits an app declares, and where the bytes are kept. The host
@@ -55,6 +57,13 @@ export interface FileInfo {
   metadata: Record<string, string>;
 }
 
+/** A part of an upload that the file store holds. */
+export interface SentPart {
+  part: number;
+  size: number;
+  etag: string;
+}
+
 /** The ops `blob.*` on an object store. `resource` is the name of the declared store. */
 export interface FileStore {
   head(resource: string, key: string): Promise<FileInfo | null>;
@@ -62,6 +71,8 @@ export interface FileStore {
     resource: string,
     key: string,
     range?: { offset: number; length?: number },
+    /** Past this many bytes to answer, a {@link Failure} (`too_large`) instead of the bytes. */
+    max?: number,
   ): Promise<{ info: FileInfo; body: Uint8Array } | null>;
   /** Writes the file; null when a precondition (`if_match`, `if_none_match`) is not met. */
   put(
@@ -80,39 +91,41 @@ export interface FileStore {
     resource: string,
     query: { prefix: string; delimiter?: string; cursor: string | null; limit: number },
   ): Promise<{ objects: FileInfo[]; prefixes: string[]; cursor: string | null }>;
+  /** Opens an upload in parts; what it returns names it in the calls below. */
+  startUpload(
+    resource: string,
+    file: { key: string; contentType: string | null; metadata: Record<string, string> },
+  ): Promise<string>;
+  /** Keeps a part, in place of the one of the same number; returns its etag. */
+  putPart(
+    resource: string,
+    key: string,
+    upload: string,
+    part: number,
+    body: Uint8Array,
+  ): Promise<string>;
+  /** Makes the file of its parts; throws `PartsLost` when the store lacks one. */
+  finishUpload(resource: string, key: string, upload: string, parts: SentPart[]): Promise<FileInfo>;
+  /** Forgets an upload and its parts; nothing when it is gone already. */
+  dropUpload(resource: string, key: string, upload: string): Promise<void>;
 }
 
-/** `store`, after the files of the host's SQLite have moved into it (once per host instance). */
-export function withLegacyFiles(store: FileStore, state: HostState): FileStore {
-  let moved: Promise<void> | null = null;
-  const move = async () => {
-    for (;;) {
-      const batch = state.takeLegacyBlobs(20);
-      if (batch.length === 0) return;
-      for (const file of batch) {
-        const saved = await store.put(file.resource, {
-          key: file.key,
-          body: file.body,
-          contentType: file.contentType,
-          metadata: file.metadata,
-        });
-        if (saved === null) throw new Error("A file could not move to the object store.");
-        state.dropLegacyBlob(file.resource, file.key);
-      }
-    }
-  };
-  const ready = () => {
-    moved ??= move().catch((error: unknown) => {
-      moved = null;
-      throw error;
-    });
-    return moved;
-  };
-  return {
-    head: async (r, k) => (await ready(), store.head(r, k)),
-    get: async (r, k, range) => (await ready(), store.get(r, k, range)),
-    put: async (r, f) => (await ready(), store.put(r, f)),
-    delete: async (r, k) => (await ready(), store.delete(r, k)),
-    list: async (r, q) => (await ready(), store.list(r, q)),
-  };
+/** Where a range starts and how many bytes it holds in a file of `size` bytes. */
+export function clip(
+  size: number,
+  range?: { offset: number; length?: number },
+): { offset: number; length: number } {
+  const offset = Math.min(range?.offset ?? 0, size);
+  return { offset, length: Math.min(range?.length ?? size, size - offset) };
+}
+
+/** Refuses to answer more bytes at once than `max`. */
+export function checkRead(length: number, max: number | undefined): void {
+  if (max !== undefined && length > max)
+    throw new Failure(
+      hostError(
+        "too_large",
+        `A read answers at most ${max} bytes: ask for a range, or hand out an address (blob.url).`,
+      ),
+    );
 }

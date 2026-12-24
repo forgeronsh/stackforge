@@ -178,9 +178,9 @@ async function source(version: string, app?: string) {
 }
 
 /** `stackforge deploy`, as the CLI drives it: create, upload, start, follow, seal. */
-async function deploy(dev: Dev, version: string, built?: string, app = "lea.notes") {
+async function deploy(dev: Dev, version: string, built?: string, app = "lea.notes", to = "moreau") {
   const { files, listed } = await source(version, app);
-  const created = await dev.call("POST", `/v1/orgs/moreau/apps/${app}/deploys`, {
+  const created = await dev.call("POST", `/v1/orgs/${to}/apps/${app}/deploys`, {
     format: "stackforge.deploy-request/1",
     organization: "moreau",
     app,
@@ -587,6 +587,103 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     await org("setIsolation", { on: false, allow: [] });
     expect((await org("isolation")).result).toEqual({ on: false, allow: [] });
     expect((await org("instance")).result).toBe(instance);
+  });
+
+  it("opens another instance of an Organization, where a version is tried then promoted", async () => {
+    const lea = devs.get("lea")!;
+    const sam = devs.get("sam")!;
+    const instances = "/v1/orgs/moreau/instances";
+    const lyon = { name: "lyon", title: "Agence de Lyon", adminEmail: "lyon@moreau.test" };
+    const main = {
+      name: "main",
+      title: "Moreau Studio",
+      address: "moreau",
+      url: "https://moreau.forgeron.test/",
+    };
+    expect((await lea.call("GET", instances)).body).toEqual({
+      organization: "moreau",
+      instances: [main],
+    });
+    expect((await sam.call("POST", instances, lyon)).status).toBe(403);
+    for (const wrong of [{ name: "main" }, { name: "ly-on" }, { title: "" }, { adminEmail: "x" }])
+      expect((await lea.call("POST", instances, { ...lyon, ...wrong })).status).toBe(400);
+    expect((await lea.call("GET", "/v1/orgs/moreau--lyon/apps/lea.notes")).status).toBe(404);
+
+    await worker.fetch("/__test/mail");
+    const opened = await lea.call("POST", instances, lyon);
+    expect(opened).toMatchObject({
+      status: 201,
+      body: { address: "moreau--lyon", url: "https://moreau--lyon.forgeron.test/" },
+    });
+    expect((await lea.call("POST", instances, lyon)).status).toBe(400);
+    const [mail] = (await (await worker.fetch("/__test/mail")).json()) as Record<string, string>[];
+    expect(mail).toMatchObject({ to: "lyon@moreau.test" });
+    expect(mail?.text).toContain("https://moreau--lyon.forgeron.test/invite?token=");
+    expect((await lea.call("GET", instances)).body.instances).toMatchObject([
+      main,
+      { name: "lyon", address: "moreau--lyon" },
+    ]);
+    const home = await at("https://moreau--lyon.forgeron.test/", {
+      headers: { accept: "text/html" },
+    });
+    expect(home.status).toBe(200);
+    expect((await at("https://moreau--paris.forgeron.test/")).status).toBe(404);
+
+    // Deployed there only, at its address, with the seals of the Organization.
+    const before = (await lea.call("GET", "/v1/orgs/moreau/apps/lea.notes")).body.live;
+    const tried = await deploy(lea, "2.0.0", undefined, "lea.notes", "moreau--lyon");
+    expect(tried.sealed.body).toMatchObject({ state: "live", organization: "moreau" });
+    expect((await lea.call("GET", "/v1/orgs/moreau--lyon/apps/lea.notes")).body).toMatchObject({
+      address: "https://notes-moreau--lyon.forgeron.test/",
+      live: { version: "2.0.0", digest: tried.bundle },
+      kept: [],
+    });
+    expect((await lea.call("GET", "/v1/orgs/moreau/apps/lea.notes")).body.live).toEqual(before);
+    expect((await at("https://notes-moreau--lyon.forgeron.test/api/x")).status).toBe(401);
+
+    // The same sealed version in the main instance, without a build.
+    const promote = (from: string) =>
+      lea.call("POST", "/v1/orgs/moreau/apps/lea.notes/promotions", { from });
+    for (const from of ["moreau", "moreau--paris", "evecorp"])
+      expect((await promote(from)).status).toBe(400);
+    const promoted = await promote("moreau--lyon");
+    expect(promoted).toMatchObject({
+      status: 201,
+      body: { state: "live", version: "2.0.0", bundle: { digest: tried.bundle } },
+    });
+    expect((await lea.call("GET", "/v1/orgs/moreau/apps/lea.notes")).body.live).toMatchObject({
+      version: "2.0.0",
+      digest: tried.bundle,
+    });
+    // A promoted version is kept with its seals, as one deployed there.
+    const kept = "/v1/orgs/moreau/apps/lea.notes/versions/2.0.0/bundle";
+    expect((await lea.call("GET", kept)).status).toBe(200);
+
+    // Its settings and its backups are its own.
+    const mode = "/v1/orgs/moreau--lyon/developer-mode";
+    expect((await lea.call("GET", mode)).body).toMatchObject({ enabled: false });
+    const saved = await lea.call("POST", "/v1/organizations/backup", { handle: "moreau--lyon" });
+    expect(String(saved.body.key)).toMatch(/^inst_/);
+    expect(
+      (await lea.call("POST", "/v1/organizations/backups", { handle: "moreau--paris" })).body,
+    ).toEqual({ ok: false, reason: "unknown_organization" });
+
+    // Deleted, it takes nothing of the main one along.
+    expect((await sam.call("DELETE", `${instances}/lyon`)).status).toBe(403);
+    expect((await lea.call("DELETE", `${instances}/main`)).status).toBe(404);
+    expect((await lea.call("DELETE", `${instances}/lyon`)).status).toBe(200);
+    expect((await lea.call("GET", instances)).body.instances).toEqual([main]);
+    expect((await lea.call("GET", kept)).status).toBe(200);
+    // An Organization goes with its instances.
+    const eve = devs.get("eve")!;
+    await eve.call("POST", "/v1/orgs/evecorp/instances", { ...lyon, name: "test" });
+    await eve.call("POST", "/v1/organizations/delete", { handle: "evecorp" });
+    await eve.call("POST", "/v1/organizations/create", {
+      handle: "evecorp",
+      name: "Eve Corp",
+      adminEmail: "eve@evecorp.test",
+    });
+    expect((await eve.call("GET", "/v1/orgs/evecorp/instances")).body.instances).toHaveLength(1);
   });
 
   it("moves the date of a theft earlier, never later", async () => {

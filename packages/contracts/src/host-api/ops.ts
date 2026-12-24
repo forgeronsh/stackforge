@@ -37,6 +37,15 @@ export const limits = {
   blob_key_bytes: 1024,
   /** The longest an address from blob.url works, in seconds. */
   blob_url_seconds: 3600,
+  /** The most bytes one blob.get answers: past it, read ranges or hand out an address. */
+  blob_read_bytes: 16_777_216,
+  /** The largest file, sent in parts (blob.upload). */
+  blob_file_bytes: 549_755_813_888,
+  /** The size of a part, unless the file would then need more than `blob_parts` of them. */
+  blob_part_bytes: 8_388_608,
+  blob_parts: 10_000,
+  /** The longest an upload in parts stays open, in seconds. */
+  blob_upload_seconds: 604_800,
   /** Queues: messages of 128 KB, batches of 100. */
   queue_message_bytes: 131_072,
   queue_batch: 100,
@@ -101,6 +110,30 @@ const QueryResult = z.strictObject({
 const KvKey = z.string().min(1).max(limits.kv_key_bytes);
 const Encoding = z.enum(["utf8", "base64"]);
 const BlobKey = z.string().min(1).max(limits.blob_key_bytes);
+
+const BlobUploadId = z.strictObject({ id: z.string().min(1).max(128) });
+
+/** A file on its way, sent in parts of the same size (the last may be shorter). */
+const BlobUpload = z.strictObject({
+  id: z.string(),
+  key: BlobKey,
+  /** Null when it was not known at the start (a stream). */
+  size: z.int().nonnegative().nullable(),
+  part_bytes: z.int().positive(),
+  /** How many parts make the file; null when its size is not known. */
+  parts: z.int().nonnegative().nullable(),
+  /** The parts the host has, in order: an interrupted upload sends the others. */
+  received: z.array(z.int().positive()),
+  /** The file is whole and in place: nothing is left to send. */
+  complete: z.boolean(),
+  expires_at: Timestamp,
+  /**
+   * Where the parts go, straight from a browser: `PUT ?part=<n>`, then `POST` to finish; `GET`
+   * says what arrived, `DELETE` gives up. Null when the size is not known or when this host
+   * hands out no addresses: the parts then go through `blob.upload_part`.
+   */
+  url: z.string().nullable(),
+});
 
 const BlobObject = z.strictObject({
   key: BlobKey,
@@ -431,12 +464,55 @@ export const operations = {
       expires_seconds: z.int().min(1).max(limits.blob_url_seconds).default(300),
       /** For PUT: the media type the upload must declare (checked against the app's types). */
       content_type: z.string().min(1).max(255).optional(),
+      /** For GET: the browser saves the file under this name instead of showing it. */
+      filename: z.string().min(1).max(255).optional(),
     }),
     result: z.strictObject({
       url: z.string(),
       method: z.enum(["GET", "PUT"]),
       expires_at: Timestamp,
     }),
+  },
+  /**
+   * Opens an upload in parts, for a file of any size up to `blob_file_bytes`. The declared size
+   * and type are checked now, each part's size when it arrives. The file shows only once every
+   * part is there; an upload left behind goes by itself when it expires.
+   */
+  "blob.upload": {
+    kind: "blob",
+    args: z.strictObject({
+      key: BlobKey,
+      size: z.int().nonnegative().max(limits.blob_file_bytes).optional(),
+      content_type: z.string().min(1).max(255).optional(),
+      metadata: Metadata.optional(),
+      /** Refuse, now and at the end, when the key already holds a file. */
+      if_none_match: z.literal("*").optional(),
+      expires_seconds: z.int().min(60).max(limits.blob_upload_seconds).default(86_400),
+    }),
+    result: z.strictObject({ upload: BlobUpload }),
+  },
+  /** Where an upload stands, with its address; null when it is unknown, given up or expired. */
+  "blob.upload_status": {
+    kind: "blob",
+    args: BlobUploadId,
+    result: z.strictObject({ upload: BlobUpload.nullable() }),
+  },
+  /** One part sent by the app itself; the same number again replaces it. */
+  "blob.upload_part": {
+    kind: "blob",
+    args: BlobUploadId.extend({ part: z.int().min(1).max(limits.blob_parts), body: Base64 }),
+    result: z.strictObject({ etag: z.string() }),
+  },
+  /** Puts the file in place; `precondition_failed` while a part is missing. Safe to repeat. */
+  "blob.upload_complete": {
+    kind: "blob",
+    args: BlobUploadId,
+    result: z.strictObject({ object: BlobObject }),
+  },
+  "blob.upload_abort": {
+    kind: "blob",
+    args: BlobUploadId,
+    result: z.strictObject({ aborted: z.boolean() }),
   },
   "blob.delete": {
     kind: "blob",

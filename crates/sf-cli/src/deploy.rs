@@ -17,10 +17,11 @@ use sf_term::{Step, Term};
 use sha2::{Digest as _, Sha256};
 
 use crate::build::{self, Made};
-use crate::cli::{DeployArgs, RollbackArgs, StatusArgs};
+use crate::cli::{DeployArgs, PromoteArgs, RollbackArgs, StatusArgs};
 use crate::codes;
 use crate::failure::Failure;
 use crate::identity::{failure, settings};
+use crate::instance::{self, Target};
 use crate::project::Project;
 
 /// Folders never sent, whatever is in them: dependencies are installed from the lockfile.
@@ -482,15 +483,21 @@ pub fn run(term: &Term, args: &DeployArgs, verbose: bool) -> Result<Exit, Failur
     let dir = args.dir.clone().unwrap_or_else(|| PathBuf::from("."));
     let mut project = Project::find(&dir)?;
     let cloud = Cloud::new()?;
-    let org = cloud.organization(args.org.as_deref())?;
+    let to = instance::target(
+        &cloud,
+        args.org.as_deref(),
+        &args.instance,
+        Some(&project.root),
+    )?;
+    let org = &to.address;
     cloud.own(term, &mut project)?;
     term.header(
         "deploy",
         &format!("{} → {org}", project.id),
-        json!({ "app": project.id, "organization": org, "dev": args.dev }),
+        json!({ "app": project.id, "organization": to.organization, "instance": org, "dev": args.dev }),
     );
     if args.dev {
-        return dev(term, &cloud, &org, project, args, verbose);
+        return dev(term, &cloud, &to, project, args, verbose);
     }
 
     let step = term.step("Upload", "the files Forgeron Cloud does not have");
@@ -527,7 +534,7 @@ pub fn run(term: &Term, args: &DeployArgs, verbose: bool) -> Result<Exit, Failur
         .collect();
     let mut request = json!({
         "format": "stackforge.deploy-request/1",
-        "organization": org,
+        "organization": to.organization,
         "app": project.id,
         "from": { "kind": "source", "files": listed, "lockfile": lockfile, "distribution": "internal" },
         "cli": { "version": crate::cli::VERSION },
@@ -593,9 +600,9 @@ pub fn run(term: &Term, args: &DeployArgs, verbose: bool) -> Result<Exit, Failur
         term,
         &cloud,
         &id,
-        &org,
-        &project,
-        args,
+        org,
+        &project.id,
+        &args.confirm_migrations,
         Drawing::new(term, verbose),
     )
 }
@@ -605,11 +612,12 @@ pub fn run(term: &Term, args: &DeployArgs, verbose: bool) -> Result<Exit, Failur
 fn dev(
     term: &Term,
     cloud: &Cloud,
-    org: &str,
+    to: &Target,
     mut project: Project,
     args: &DeployArgs,
     verbose: bool,
 ) -> Result<Exit, Failure> {
+    let org = &to.address;
     project.version = dev_version(&project.version, sf_identity::now().timestamp());
     let out = build::default_out(&project).with_file_name("dev.sfb");
     let packed = match build::make(term, &project, &out, true)? {
@@ -631,7 +639,7 @@ fn dev(
     };
     let mut request = json!({
         "format": "stackforge.deploy-request/1",
-        "organization": org,
+        "organization": to.organization,
         "app": project.id,
         "from": {
             "kind": "bundle",
@@ -672,7 +680,7 @@ fn dev(
     term.ok(step, &human_bytes(file.size));
     let own = OwnBuild {
         digest: &packed.digest,
-        organization: org,
+        organization: &to.organization,
         app: &project.id,
         version: &project.version,
     };
@@ -682,7 +690,15 @@ fn dev(
     for step in ["install-deps", "analyze", "build"] {
         drawing.drawn.push(step.to_owned());
     }
-    follow(term, cloud, &id, org, &project, args, drawing)
+    follow(
+        term,
+        cloud,
+        &id,
+        org,
+        &project.id,
+        &args.confirm_migrations,
+        drawing,
+    )
 }
 
 /// The number of a development version: before the version it prepares, after the ones already
@@ -731,8 +747,8 @@ fn follow(
     cloud: &Cloud,
     id: &str,
     org: &str,
-    project: &Project,
-    args: &DeployArgs,
+    app: &str,
+    accepted: &[String],
     mut drawing: Drawing<'_>,
 ) -> Result<Exit, Failure> {
     let own = drawing.own;
@@ -795,10 +811,8 @@ fn follow(
                             .collect()
                     })
                     .unwrap_or_default();
-                let missing: Vec<&String> = wanted
-                    .iter()
-                    .filter(|w| !args.confirm_migrations.contains(w))
-                    .collect();
+                let missing: Vec<&String> =
+                    wanted.iter().filter(|w| !accepted.contains(w)).collect();
                 if missing.is_empty() {
                     cloud.post_ok(
                         &format!("/v1/deploys/{id}/confirm"),
@@ -827,7 +841,7 @@ fn follow(
                     .iter()
                     .map(|m| format!("--confirm-migrations {m}"))
                     .collect();
-                finding = finding.help(format!("deploy again with {}", flags.join(" ")));
+                finding = finding.help(format!("run it again with {}", flags.join(" ")));
                 let _cancelled = cloud.post(&format!("/v1/deploys/{id}/cancel"), &json!({}));
                 return Err(Failure::new(finding));
             }
@@ -849,7 +863,7 @@ fn follow(
             }
             "live" => {
                 drawing.stop(true);
-                let status = cloud.get(&format!("/v1/orgs/{org}/apps/{}", project.id))?;
+                let status = cloud.get(&format!("/v1/orgs/{org}/apps/{}", app))?;
                 let address = status
                     .get("address")
                     .and_then(Value::as_str)
@@ -862,7 +876,7 @@ fn follow(
                 term.line(&format!(
                     "  {} {} is live in {org}",
                     term.paint().green("●"),
-                    term.paint().bold(&format!("{} {version}", project.id))
+                    term.paint().bold(&format!("{} {version}", app))
                 ));
                 if own.is_some() {
                     term.line(&format!(
@@ -896,15 +910,58 @@ fn follow(
     }
 }
 
+/// `stackforge promote`: the version live in one instance, as it is sealed, in another.
+pub fn promote(term: &Term, args: &PromoteArgs) -> Result<Exit, Failure> {
+    let dir = args.dir.clone().unwrap_or_else(|| PathBuf::from("."));
+    let app = match &args.app {
+        Some(app) => app.clone(),
+        None => Project::find(&dir)?.id,
+    };
+    let cloud = Cloud::new()?;
+    let org = cloud.organization(args.org.org.as_deref())?;
+    let at = |instance: &str| Target::new(&org, instance).address;
+    let (from, to) = (at(&args.from), at(&args.to));
+    term.header(
+        "promote",
+        &format!("{app}: {from} → {to}"),
+        json!({ "app": app, "organization": org, "from": from, "to": to }),
+    );
+    let deploy = cloud.post_ok(
+        &format!("/v1/orgs/{to}/apps/{app}/promotions"),
+        &json!({ "from": from }),
+    )?;
+    let id = deploy.get("id").and_then(Value::as_str).unwrap_or_default();
+    let mut drawing = Drawing::new(term, false);
+    // Done where it was first deployed.
+    for step in ["install-deps", "analyze", "build", "seal"] {
+        drawing.drawn.push(step.to_owned());
+    }
+    follow(
+        term,
+        &cloud,
+        id,
+        &to,
+        &app,
+        &args.confirm_migrations,
+        drawing,
+    )
+}
+
 pub fn rollback(term: &Term, args: &RollbackArgs) -> Result<Exit, Failure> {
     let dir = args.dir.clone().unwrap_or_else(|| PathBuf::from("."));
     let project = Project::find(&dir)?;
     let cloud = Cloud::new()?;
-    let org = cloud.organization(args.org.as_deref())?;
+    let to = instance::target(
+        &cloud,
+        args.org.as_deref(),
+        &args.instance,
+        Some(&project.root),
+    )?;
+    let org = &to.address;
     term.header(
         "rollback",
         &format!("{} → {}", project.id, args.version),
-        json!({ "app": project.id, "organization": org, "to": args.version }),
+        json!({ "app": project.id, "organization": to.organization, "instance": org, "to": args.version }),
     );
     let step = term.step("Rollback", &format!("to {}, no rebuild", args.version));
     let restore = if args.restore_data {
@@ -945,12 +1002,18 @@ pub fn status(term: &Term, args: &StatusArgs) -> Result<Exit, Failure> {
     let dir = args.dir.clone().unwrap_or_else(|| PathBuf::from("."));
     let project = Project::find(&dir)?;
     let cloud = Cloud::new()?;
-    let org = cloud.organization(args.org.as_deref())?;
+    let to = instance::target(
+        &cloud,
+        args.org.as_deref(),
+        &args.instance,
+        Some(&project.root),
+    )?;
+    let org = &to.address;
     let app = cloud.get(&format!("/v1/orgs/{org}/apps/{}", project.id))?;
     term.header(
         "status",
         &format!("{} in {org}", project.id),
-        json!({ "app": project.id, "organization": org }),
+        json!({ "app": project.id, "organization": to.organization, "instance": org }),
     );
     let version = |v: Option<&Value>| {
         v.and_then(|v| v.get("version"))

@@ -64,7 +64,7 @@ import {
   type AppTelemetry,
   type TelemetryOp,
 } from "./admin.ts";
-import { LABEL_MAX, NAME, mainPlace, type Place } from "./address.ts";
+import { LABEL_MAX, NAME, defaultAddress, mainPlace, type Place } from "./address.ts";
 import {
   OAuthStore,
   type Bearer,
@@ -404,9 +404,6 @@ export interface OrganizationConfig {
    */
   instance?: string;
 }
-
-/** The address an app takes at its first install: its name without hyphens. */
-const addressFor = (app: string) => app.slice(app.indexOf(".") + 1).replaceAll("-", "");
 
 const placeOf = ({ handle, address = handle, storage = handle }: OrganizationConfig): Place => ({
   organization: handle,
@@ -1072,7 +1069,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
    * address stays with the app that has it: `sam.admin` never takes Administration's.
    */
   #freeAddress(app: string, address?: string | null): string {
-    const slug = address ?? addressFor(app);
+    const slug = address ?? defaultAddress(app);
     if (!NAME.test(slug)) throw new Error(`\`${slug}\` is not an address.`);
     const held = this.#rows("SELECT app FROM sf_app WHERE slug = ? AND app <> ?", slug, app)[0];
     if (held !== undefined)
@@ -2483,7 +2480,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       restorePoint: async () => host().restorePoint(["main"]),
       restore: async (point) => host().restore(point as Record<string, RestorePoint>),
       serve: async (release) => {
-        this.#freeAddress(app, this.#addressOf(app));
+        const slug = this.#freeAddress(app, this.#addressOf(app));
         const sqls = release.migrations.map((m) => m.sql);
         const migrated = await host().configure({
           setup: {
@@ -2503,6 +2500,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           migrations: Object.fromEntries(databases(release).map((name) => [name, sqls])),
           name: `${storage}/${app}`,
           address,
+          slug,
           crons: release.crons,
           digest: release.digest,
           realtime: release.realtime,
@@ -2566,6 +2564,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return {
       ok: true,
       host: `${this.#place().storage}/${consumed.app}`,
+      address: this.#place().address,
       digest: String(row?.[1]),
       action: target.action,
       person: resolved,
@@ -2593,7 +2592,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     if (!/^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(app))
       return { ok: false, code: "SF6003", message: "manifest.json has no app.id.", details: [] };
     // A label of an address is bounded: past it, the app would be installed and never answer.
-    const label = `${this.#addressOf(app) ?? addressFor(app)}-${this.#place().address}`;
+    const label = `${this.#addressOf(app) ?? defaultAddress(app)}-${this.#place().address}`;
     if (label.length > LABEL_MAX)
       return {
         ok: false,

@@ -26,7 +26,15 @@ import {
   type TrustRecord,
 } from "./runtime/engine.ts";
 import type { LogEntry } from "./runtime/telemetry.ts";
-import { AppAccess, Failure, outsideFetch, subjectsOf, type Grants } from "@stackforge/host-core";
+import {
+  AppAccess,
+  Failure,
+  fileLimits,
+  outsideFetch,
+  subjectsOf,
+  type FileUrlGrant,
+  type Grants,
+} from "@stackforge/host-core";
 import { hostError } from "@stackforge/contracts/host-api";
 import { HostSession, MAIN, type HostTransport } from "./runtime/host.ts";
 import { tableSql } from "./runtime/migrations.ts";
@@ -45,6 +53,8 @@ export interface TestAppOptions {
   personSecrets?: Record<string, Record<string, string>>;
   /** Data domains whose owner approved the app; default: every domain app.ts asks for. */
   agreements?: string[];
+  /** The Organization's instance the app runs in (`ctx.instance`); default: `main`. */
+  instance?: string;
   /** The start of the clock; default 2027-01-01T09:00:00Z. */
   now?: string;
   /**
@@ -130,6 +140,11 @@ export interface TestApp {
     input: z.input<I>,
     run?: { runId?: string },
   ): Promise<void>;
+  /**
+   * What a browser gets at an address the app handed out (`files.url`, `files.upload`): pass it
+   * to `uploadFile` as `fetch` to send a file as the page does. An address expires with `clock`.
+   */
+  fetch(url: string, init?: RequestInit): Promise<Response>;
   /** Replaces names of the context (a service, a table) for the next calls. */
   override(values: Record<string, unknown>): void;
   readonly events: {
@@ -218,6 +233,8 @@ export function testApp(options: TestAppOptions): TestApp {
   const grants =
     options.grants?.only ?? requested.filter((p) => !(options.grants?.except ?? []).includes(p));
 
+  const fileAccess = fileLimits({ resources: registry.app.resources });
+  const addresses = new Map<string, FileUrlGrant>();
   const host = new HostFake(
     {
       recording: "host-api/1",
@@ -266,6 +283,12 @@ export function testApp(options: TestAppOptions): TestApp {
         name: id,
       }),
       ...(options.org === undefined ? {} : { admin: options.org.admin }),
+      ...(fileAccess === null ? {} : { files: fileAccess }),
+      fileUrl: (grant) => {
+        const url = `https://files.test/_sf/files/${addresses.size + 1}`;
+        addresses.set(url, grant);
+        return url;
+      },
       ...(options.fetch === undefined
         ? {}
         : { outside: outsideFetch(async (url, init) => options.fetch!(url, init)) }),
@@ -363,6 +386,8 @@ export function testApp(options: TestAppOptions): TestApp {
   );
   const accessGrants = options.access ?? appAccess.defaultGrants();
 
+  const where = options.instance === undefined ? {} : { instance: options.instance };
+
   const tableOf = (table: string | TableDefinition) => {
     const name = typeof table === "string" ? table : table.name;
     const found = registry.tables.get(name);
@@ -378,6 +403,7 @@ export function testApp(options: TestAppOptions): TestApp {
     const caller = (): Caller => ({
       person,
       requestId: `req_${String((counter += 1)).padStart(4, "0")}`,
+      ...where,
       ...(ticket === undefined ? {} : { ticket }),
     });
     const self: TestApp = {
@@ -444,6 +470,7 @@ export function testApp(options: TestAppOptions): TestApp {
           {
             person: { kind: "job", id: job.name, levels: [] },
             requestId: `job_${String((counter += 1)).padStart(4, "0")}`,
+            ...where,
           },
         ),
       runSchedule: (schedule, input, run = {}) =>
@@ -454,8 +481,27 @@ export function testApp(options: TestAppOptions): TestApp {
           {
             person: { kind: "job", id: schedule.name, levels: [] },
             requestId: `job_${String((counter += 1)).padStart(4, "0")}`,
+            ...where,
           },
         ),
+      fetch: async (url, init) => {
+        const grant = addresses.get(url.split("?")[0]!);
+        if (grant === undefined || Date.parse(grant.expiresAt) <= now.getTime())
+          return Response.json(
+            {
+              error: { code: "FORBIDDEN", message: "This file address is wrong or has expired." },
+            },
+            { status: 403 },
+          );
+        // As a browser does: a body says its size, and its type when it has one.
+        const sent = new Response(init?.body ?? null);
+        const headers = new Headers(init?.headers);
+        const body = init?.body == null ? null : new Uint8Array(await sent.arrayBuffer());
+        const type = sent.headers.get("content-type");
+        if (type !== null && !headers.has("content-type")) headers.set("content-type", type);
+        if (body !== null) headers.set("content-length", String(body.length));
+        return host.file(new Request(url, { ...init, headers, body }), grant);
+      },
       override: (values) => {
         overrides = { ...overrides, ...values };
       },

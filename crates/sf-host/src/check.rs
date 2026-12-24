@@ -192,6 +192,29 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
                 )),
             }
         }
+        "blob.upload" => {
+            typed::<ops::HostOpsBlobUploadArgs>(args)?;
+            ok(within(
+                int(args, "size"),
+                0,
+                i64::try_from(limits::BLOB_FILE_BYTES).unwrap_or(i64::MAX),
+            ) && within(
+                int(args, "expires_seconds"),
+                60,
+                limits::BLOB_UPLOAD_SECONDS,
+            ))
+        }
+        "blob.upload_status" => typed::<ops::HostOpsBlobUploadStatusArgs>(args),
+        "blob.upload_part" => {
+            typed::<ops::HostOpsBlobUploadPartArgs>(args)?;
+            ok(within(
+                int(args, "part"),
+                1,
+                i64::try_from(limits::BLOB_PARTS).unwrap_or(i64::MAX),
+            ))
+        }
+        "blob.upload_complete" => typed::<ops::HostOpsBlobUploadCompleteArgs>(args),
+        "blob.upload_abort" => typed::<ops::HostOpsBlobUploadAbortArgs>(args),
         "blob.delete" => {
             typed::<ops::HostOpsBlobDeleteArgs>(args)?;
             ok((1..=1000).contains(&len(args, "keys")))

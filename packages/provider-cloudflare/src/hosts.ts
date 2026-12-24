@@ -3,7 +3,7 @@
  * host-core on its own SQLite, and a Database object per database resource, so that the SQL of
  * an app never reaches the host's tables. The platform worker exports these classes.
  */
-import { actorHeader, type PersonAbout } from "./actor.ts";
+import { instanceHeader, actorHeader, type PersonAbout } from "./actor.ts";
 import { euStub } from "./jurisdiction.ts";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import {
@@ -35,6 +35,7 @@ import {
   Host,
   HostState,
   type DueMessage,
+  isUploadTable,
   outsideFetch,
   type Actor,
   type Assurance,
@@ -42,11 +43,14 @@ import {
   type BridgeCall,
   type CronJob,
   type DatabaseAccess,
+  type FileInfo,
   type OutgoingNotification,
   type HostDeps,
   type HostSetup,
   type ListedPerson,
   type Outside,
+  type SentPart,
+  type UploadState,
   TELEMETRY_TABLES,
   Telemetry,
   runOfPath,
@@ -81,8 +85,8 @@ import {
   type TableDump,
 } from "./dump.ts";
 import { BackupParts, type BackupStore, type SavedTables } from "./backup.ts";
-import { appOrigin, consoleDomainOf, type Domains } from "./address.ts";
-import { FILE_URL_PATH, signFileUrl } from "./file-url.ts";
+import { appOrigin, consoleDomainOf, defaultAddress, type Domains } from "./address.ts";
+import { FILE_URL_PATH, signFileUrl, type UploadAnswer } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
 import { MailQueue, isMailQueueTable, type AppMailer } from "./mail-queue.ts";
 import { durableSql } from "./sql.ts";
@@ -161,6 +165,8 @@ export interface AppHostConfig {
    * capability of a job is bound to it.
    */
   name?: string;
+  /** The app's own name in its address; absent in a config from before, the default one. */
+  slug?: string;
   /** The label of the instance's address; absent, the first part of `name` (the main one). */
   address?: string;
   /** The crons of the manifest (`jobs`). */
@@ -216,8 +222,8 @@ export interface AppData {
 
 /**
  * The host's tables a backup keeps: the audit is never rewound, tickets and the counts of rate
- * limits are short-lived, and a mail that waits to leave would leave again after a restore. Logs
- * and counters say what happened here: a restore changes neither.
+ * limits are short-lived, a mail that waits to leave would leave again after a restore, and a file
+ * half sent is not a file. Logs and counters say what happened here: a restore changes neither.
  */
 const backedUp = (table: string) =>
   table !== "sf_audit" &&
@@ -225,7 +231,8 @@ const backedUp = (table: string) =>
   table !== "sf_rate" &&
   table !== "sf_rt_joined" &&
   !(TELEMETRY_TABLES as readonly string[]).includes(table) &&
-  !isMailQueueTable(table);
+  !isMailQueueTable(table) &&
+  !isUploadTable(table);
 
 /** Of which backup an export or a restore is part. */
 export interface BackupOf {
@@ -682,6 +689,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
           "content-type": "application/json",
           "x-stackforge-request-id": requestId,
           "x-stackforge-actor": actorHeader({ ...person, ...(await this.#about(person.id)) }),
+          ...instanceHeader(config.address ?? ""),
         },
         body: JSON.stringify({ channel: where.ch, key: where.key ?? null }),
       }),
@@ -1201,6 +1209,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
           headers: {
             "content-type": "application/json",
             "x-stackforge-request-id": requestId,
+            ...instanceHeader(this.#config?.address ?? ""),
           },
           body: JSON.stringify(body),
           // One job that never ends must not keep the others waiting.
@@ -1328,6 +1337,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (bucket === undefined || domain === undefined || secret === undefined) return {};
     if (org === undefined || app === undefined || org === "" || app === "") return {};
     const host = this.ctx.id.toString();
+    const slug = config.slug ?? defaultAddress(app);
     return {
       fileUrl: async (grant) => {
         const token = await signFileUrl(secret, {
@@ -1338,8 +1348,10 @@ export class AppHostObject extends DurableObject<HostBindings> {
           e: Date.parse(grant.expiresAt),
           ...(grant.contentType === undefined ? {} : { t: grant.contentType }),
           ...(grant.method === "PUT" && config.setup.files ? { l: config.setup.files } : {}),
+          ...(grant.upload === undefined ? {} : { u: grant.upload }),
+          ...(grant.filename === undefined ? {} : { n: grant.filename }),
         });
-        return `${appOrigin(app, org, domain)}${FILE_URL_PATH}${token}`;
+        return `${appOrigin(slug, org, domain)}${FILE_URL_PATH}${token}`;
       },
     };
   }
@@ -1406,6 +1418,51 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const actor = await this.#signedActor(ticket, config.setup.app.id);
     if (actor?.kind !== "user" || actor.id === null) return false;
     return people[actor.id]?.disabled ?? true;
+  }
+
+  // The uploads a browser sends in parts to its signed address: the front door writes the bytes to
+  // the bucket, and asks here what may come before, and notes here what came after.
+
+  uploadStatus(id: string): UploadState | null {
+    return this.#open()?.uploads.status(id) ?? null;
+  }
+
+  uploadExpects(
+    id: string,
+    part: number,
+    size: number,
+  ): Promise<UploadAnswer<{ resource: string; key: string; store: string }>> {
+    return this.#answer((host) => {
+      const { resource, key, store } = host.uploads.expect(id, part, size);
+      return { resource, key, store };
+    });
+  }
+
+  uploadArrived(id: string, sent: SentPart): boolean {
+    return this.#open()?.uploads.arrived(id, sent) ?? false;
+  }
+
+  uploadComplete(id: string): Promise<UploadAnswer<FileInfo>> {
+    return this.#answer((host) => host.uploads.complete(id));
+  }
+
+  async uploadAbort(id: string): Promise<boolean> {
+    return (await this.#open()?.uploads.abort(id)) ?? false;
+  }
+
+  async #answer<T>(work: (host: Host) => T | Promise<T>): Promise<UploadAnswer<T>> {
+    const host = this.#open();
+    if (host === null)
+      return {
+        ok: false,
+        error: hostError("unavailable", "No app is installed on this host yet."),
+      };
+    try {
+      return { ok: true, result: await work(host) };
+    } catch (error) {
+      if (Failure.is(error)) return { ok: false, error: error.error };
+      throw error;
+    }
   }
 
   /** Writes a change the runtime made for this app (a person's own secret) to its audit log. */
@@ -1592,6 +1649,8 @@ export class HostCapability extends WorkerEntrypoint<HostBindings, CapabilityPro
 /** Where a bridge call goes: the provider's host (`<org>/<app>`), code and action, and the person. */
 export interface BridgeTarget {
   host: string;
+  /** The address label of the instance both apps are in. */
+  address: string;
   digest: string;
   action: string;
   person: {

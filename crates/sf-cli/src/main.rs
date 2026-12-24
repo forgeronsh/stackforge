@@ -15,6 +15,7 @@ mod failure;
 mod host;
 mod hostfile;
 mod identity;
+mod instance;
 mod jobs;
 mod observe;
 mod org;
@@ -37,7 +38,8 @@ use sf_core::exit::Exit;
 use sf_term::{Mode, Term};
 
 use crate::cli::{
-    AuditCommand, Cli, Command, DeveloperCommand, OrgCommand, SecretsCommand, TrustCommand,
+    AuditCommand, Cli, Command, DeveloperCommand, InstanceCommand, OrgCommand, SecretsCommand,
+    TrustCommand,
 };
 use crate::failure::Failure;
 
@@ -76,6 +78,11 @@ fn main() -> ExitCode {
         Command::Org(OrgCommand::Backups(args)) => org::backups(&term, &args),
         Command::Org(OrgCommand::Backup(args)) => org::backup(&term, &args),
         Command::Org(OrgCommand::Restore(args)) => org::restore(&term, &args),
+        Command::Instance(InstanceCommand::Create(args)) => instance::create(&term, &args),
+        Command::Instance(InstanceCommand::List(args)) => instance::list(&term, &args),
+        Command::Instance(InstanceCommand::Use(args)) => instance::choose(&term, &args),
+        Command::Instance(InstanceCommand::Delete(args)) => instance::delete(&term, &args),
+        Command::Promote(args) => deploy::promote(&term, &args),
         Command::Deploy(args) => deploy::run(&term, &args, cli.verbose),
         Command::Rollback(args) => deploy::rollback(&term, &args),
         Command::Status(args) => deploy::status(&term, &args),

@@ -211,6 +211,8 @@ export async function operatorApi(
             ? [await control.reconcileOrganization(body.handle)]
             : await control.reconcile(),
       });
+    case "/v1/operator/smoke-files":
+      return reply(await control.smokeFiles());
     case "/v1/operator/smoke-sessions":
       return reply(
         await control.smokeSessions(
@@ -224,11 +226,18 @@ export async function operatorApi(
     case "/v1/operator/organizations/backup":
     case "/v1/operator/organizations/restore": {
       const handle = typeof body.handle === "string" ? body.handle : "";
-      if (more.orgHost === undefined || (await control.describe(handle)) === null)
+      const place = await control.place(handle);
+      if (more.orgHost === undefined || place === null)
         return json(404, "NOT_FOUND", "No such Organization.");
       const [action] = url.pathname.split("/").slice(-1);
       return reply(
-        await backupCall(more.orgHost(handle), handle, action ?? "", body, "forgeron-operator"),
+        await backupCall(
+          more.orgHost(place.storage),
+          handle,
+          action ?? "",
+          body,
+          "forgeron-operator",
+        ),
       );
     }
     case "/v1/operator/organizations/recreate": {

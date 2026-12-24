@@ -147,6 +147,73 @@ describe("the platform worker", () => {
     expect(kept).toEqual([codeKey(acme.digest)]);
   });
 
+  it("receives a file in parts at its address, with no session, and serves it by ranges", async () => {
+    const PART = 8 * 1024 ** 2;
+    const v = await sealedBundle({
+      org: "acme",
+      app: "local.files",
+      version: "1.0.0",
+      migrations: [],
+      worker: CACHE_APP,
+      resources: { blob: { why: "Keeps films.", maxSize: "20MB", types: ["video/*"] } },
+    });
+    const done = await worker.fetch("/__test/install?org=acme", {
+      method: "POST",
+      body: JSON.stringify({ files: v.files }),
+    });
+    expect(await done.json()).toMatchObject({ ok: true, outcome: "live" });
+    const call = async (op: string, args: object) => {
+      const reply = await worker.fetch("/__test/call?host=acme/local.files", {
+        method: "POST",
+        body: JSON.stringify({ op, resource: "main", args }),
+      });
+      return (await reply.json()) as { ok: boolean; result: Record<string, unknown> };
+    };
+
+    const film = Uint8Array.from({ length: PART + 10 }, (_, i) => i % 251);
+    const opened = await call("blob.upload", {
+      key: "film.mp4",
+      size: film.length,
+      content_type: "video/mp4",
+    });
+    const upload = opened.result.upload as { id: string; url: string; parts: number };
+    expect(upload.parts).toBe(2);
+    expect(upload.url).toMatch(/^https:\/\/files-acme\.forgeron\.test\/_sf\/files\//);
+    // Another app's page sends it: the address is its right, not a session.
+    const send = (part: number, body: Uint8Array<ArrayBuffer>) =>
+      at(`${upload.url}?part=${part}`, {
+        method: "PUT",
+        body,
+        headers: { origin: "https://acme.forgeron.test" },
+      });
+    expect((await send(1, film.slice(0, 9))).status).toBe(400);
+    expect((await send(2, film.slice(PART))).status).toBe(200);
+    expect(await (await at(upload.url)).json()).toMatchObject({
+      upload: { received: [2], complete: false },
+    });
+    expect((await at(upload.url, { method: "POST" })).status).toBe(409);
+    expect((await send(1, film.slice(0, PART))).status).toBe(200);
+    const finished = await at(upload.url, { method: "POST" });
+    expect(finished.status).toBe(201);
+    expect(await finished.json()).toMatchObject({
+      object: { key: "film.mp4", size: film.length, content_type: "video/mp4" },
+    });
+    expect((await at(upload.url, { method: "POST" })).status).toBe(201);
+
+    const { url } = (await call("blob.url", { key: "film.mp4", method: "GET" })).result as {
+      url: string;
+    };
+    const range = await at(url, { headers: { range: `bytes=${PART - 2}-${PART + 1}` } });
+    expect(range.status).toBe(206);
+    expect(new Uint8Array(await range.arrayBuffer())).toEqual(film.slice(PART - 2, PART + 2));
+    const whole = new Uint8Array(await (await at(url)).arrayBuffer());
+    expect(Buffer.compare(whole, film)).toBe(0);
+    // Too big for the app: refused before a byte is sent.
+    expect(
+      await call("blob.upload", { key: "b", size: 30 * 1024 ** 2, content_type: "video/mp4" }),
+    ).toMatchObject({ ok: false, error: { kind: "too_large" } });
+  }, 30_000);
+
   it("serves an installed app through the Worker Loader", async () => {
     const reply = await at("https://cache-acme.forgeron.test/state", { cookie: acme.cookie });
     expect(reply.status).toBe(200);
