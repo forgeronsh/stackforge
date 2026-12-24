@@ -112,6 +112,8 @@ pub struct HostOps {
     pub queue_send: HostOpsQueueSend,
     #[serde(rename = "queue.send_batch")]
     pub queue_send_batch: HostOpsQueueSendBatch,
+    #[serde(rename = "rate.take")]
+    pub rate_take: HostOpsRateTake,
     #[serde(rename = "realtime.publish")]
     pub realtime_publish: HostOpsRealtimePublish,
     #[serde(rename = "schedule.at")]
@@ -14494,6 +14496,117 @@ pub struct HostOpsQueueSendBatchResult {
 pub struct HostOpsQueueSendResult {
     pub deduplicated: bool,
     pub message_id: ::std::string::String,
+}
+#[doc = "`HostOpsRateTake`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsRateTake {
+    pub args: HostOpsRateTakeArgs,
+    pub result: HostOpsRateTakeResult,
+}
+#[doc = "`HostOpsRateTakeArgs`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsRateTakeArgs {
+    pub key: HostOpsRateTakeArgsKey,
+    pub max: ::std::num::NonZeroU64,
+    pub window_seconds: ::std::num::NonZeroU64,
+}
+#[doc = "`HostOpsRateTakeArgsKey`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsRateTakeArgsKey(::std::string::String);
+impl ::std::ops::Deref for HostOpsRateTakeArgsKey {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsRateTakeArgsKey> for ::std::string::String {
+    fn from(value: HostOpsRateTakeArgsKey) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsRateTakeArgsKey {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 512usize {
+            return Err("longer than 512 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsRateTakeArgsKey {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsRateTakeArgsKey {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsRateTakeArgsKey {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsRateTakeArgsKey {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsRateTakeResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsRateTakeResult {
+    pub allowed: bool,
+    pub remaining: i64,
+    pub retry_after: i64,
 }
 #[doc = "`HostOpsRealtimePublish`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]

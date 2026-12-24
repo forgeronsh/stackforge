@@ -259,6 +259,7 @@ export function testApp(options: TestAppOptions): TestApp {
       network: registry.app.permissions?.["network.fetch"]?.targets ?? [],
     },
     {
+      now: () => now.toISOString(),
       person: (id) => ({
         email: `${id.toLowerCase().replace(/[^a-z0-9._-]/g, "-")}@people.test`,
         name: id,

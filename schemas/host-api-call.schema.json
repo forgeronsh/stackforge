@@ -39,6 +39,7 @@
             "person.preferences.get",
             "person.preferences.put",
             "audit.record",
+            "rate.take",
             "telemetry.write",
             "admin.members.list",
             "admin.members.invite",

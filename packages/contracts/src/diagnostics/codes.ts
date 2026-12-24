@@ -214,6 +214,12 @@ export const CODES = {
     severity: "warning",
     fixes: [],
   },
+  SF1039: {
+    title: "The app declares something Stackforge does not support yet",
+    severity: "error",
+    fixes: [],
+  },
+  SF1040: { title: "A rate limit cannot be applied as written", severity: "error", fixes: [] },
   SF2001: { title: "The manifest does not match its JSON Schema", severity: "error", fixes: [] },
   SF2002: {
     title: "The manifest breaks a rule across its fields",
