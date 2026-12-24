@@ -740,6 +740,48 @@ export interface Instance {
   readonly main: boolean;
 }
 
+/** What `workflows` needs of a `workflow()`. */
+interface WorkflowOf<I extends z.ZodType, O extends z.ZodType | undefined> {
+  readonly name: string;
+  readonly options: { readonly input: I; readonly output?: O };
+}
+
+export interface RunState<T = unknown> {
+  id: string;
+  /**
+   * `ready`: about to go on, or to be tried again. `waiting`: stopped in a sleep or a wait.
+   */
+  state: "ready" | "running" | "waiting" | "done" | "failed" | "cancelled";
+  /** What it gave back, once it is done. */
+  output: T | null;
+  /** Why it failed, the last time. */
+  error: string | null;
+}
+
+/** The workflows of the app, from an action, a job, a handler or a step. */
+export interface Workflows {
+  /**
+   * Starts one with the writes of this code: when they are not saved, nothing starts. With a
+   * `key`, one run per key: a second start gives the first one back (`started: false`), while it
+   * goes on and for a week after. With an `order`, the runs of the same order go one by one.
+   */
+  start<I extends z.ZodType>(
+    workflow: WorkflowOf<I, any>,
+    input: z.input<I>,
+    options?: { key?: string; order?: string; at?: Date },
+  ): Promise<{ id: string; started: boolean }>;
+  /** Where one is; `null` when there is none, or it ended long ago (a week, a month if it failed). */
+  get<O extends z.ZodType | undefined>(
+    workflow: WorkflowOf<any, O>,
+    by: { id: string } | { key: string },
+  ): Promise<RunState<O extends z.ZodType ? z.output<O> : unknown> | null>;
+  /** Stops one for good, with the writes of this code; says whether it was still going on. */
+  cancel(
+    workflow: { readonly name: string },
+    by: { id: string } | { key: string },
+  ): Promise<boolean>;
+}
+
 /** The built-ins of the context. */
 export interface BaseContext {
   readonly clock: Clock;
@@ -763,6 +805,7 @@ export interface BaseContext {
   readonly directory: Directory;
   readonly admin: Administration;
   readonly timers: Timers;
+  readonly workflows: Workflows;
   readonly secrets: Secrets;
   readonly http: Http;
   readonly kv: Kv;

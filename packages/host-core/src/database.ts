@@ -35,7 +35,7 @@ const forbidden =
   /^\s*(create|alter|drop|attach|detach|pragma|vacuum|reindex|begin|commit|rollback|savepoint|release)\b/i;
 
 /** The host's own tables beside the app's: its migrations, its runs. */
-const hidden = /\b_sf_(run|step|host)\b/i;
+const hidden = /\b_sf_(run|step|wait|signal|host)\b/i;
 
 /**
  * What every database holds besides the app's own tables, made before its migrations: the last

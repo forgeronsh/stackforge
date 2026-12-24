@@ -36,8 +36,8 @@ import { MAIN, fromHostError, sqlParam, sqlValue, type HostSession } from "./hos
 type Statement = { sql: string; params: SqlValue[] };
 type Read = Statement & { digest: string; after?: number };
 type Work = NonNullable<OpArgs<"database.batch">["work"]>;
-/** What a batch says of the run it is part of: a step it saves, or that these are its last writes. */
-export type Progress = Pick<Work, "run" | "step" | "end">;
+/** What a batch says of the run it is part of: a step it saves, a stop, or that it is the end. */
+export type Progress = Pick<Work, "run" | "step" | "waits" | "park" | "end" | "output" | "error">;
 
 /** The batch was decided on rows that changed meanwhile. The engine runs the code again. */
 export class WriteConflict extends StackforgeError {
@@ -57,6 +57,8 @@ export class Writes {
   /** The runs to start with the writes, and the timers that no longer have to run. */
   #start: NonNullable<Work["start"]> = [];
   #cancel: NonNullable<Work["cancel"]> = [];
+  /** The events that workflows of the app wait for. */
+  #signal: NonNullable<Work["signal"]> = [];
   readonly #session: HostSession;
   /** The reads since the last batch, one per statement and rows; `revision` is the first one's. */
   readonly #reads = new Map<string, Read>();
@@ -88,7 +90,8 @@ export class Writes {
 
   /** Whether something waits for the next batch. */
   get waits(): boolean {
-    return this.pending.length + this.#start.length + this.#cancel.length > 0;
+    const kept = [this.pending, this.#start, this.#cancel, this.#signal];
+    return kept.some((list) => list.length > 0);
   }
 
   #starts(): void {
@@ -105,10 +108,20 @@ export class Writes {
     return moved;
   }
 
-  /** Cancels a timer with the writes; says whether it was one that waits here. */
-  cancel(name: string, by: { id: string } | { key: string }): boolean {
+  /** Tells an event, with the writes, to the workflows that wait for it. */
+  signal(event: NonNullable<Work["signal"]>[number]): void {
+    this.#signal.push(event);
+  }
+
+  /** Whether the writes start the run of this id. */
+  starts(id: string): boolean {
+    return this.#start.some((run) => run.id === id);
+  }
+
+  /** Cancels a timer or a workflow with the writes; says whether it was one that waits here. */
+  cancel(name: string, by: { id: string } | { key: string }, kind?: "workflow"): boolean {
     this.#starts();
-    this.#cancel.push({ name, ...by });
+    this.#cancel.push({ name, ...by, ...(kind === undefined ? {} : { kind }) });
     return this.#forget(name, by);
   }
 
@@ -167,15 +180,17 @@ export class Writes {
    * run, `progress` goes with it: the host saves the writes and how far the run is together.
    */
   async flush(progress: Progress = {}): Promise<void> {
-    const moves = progress.step !== undefined || progress.end === true;
-    if (!this.waits && !moves) return;
+    const { run: _, ...moves } = progress;
+    if (!this.waits && Object.keys(moves).length === 0) return;
     const statements = this.pending.splice(0, this.pending.length);
     const start = this.#start.splice(0);
     const cancel = this.#cancel.splice(0);
+    const signal = this.#signal.splice(0);
     const work: Work = {
       ...progress,
       ...(start.length === 0 ? {} : { start }),
       ...(cancel.length === 0 ? {} : { cancel }),
+      ...(signal.length === 0 ? {} : { signal }),
     };
     const revision = this.#revision;
     const queries = [...this.#reads.values()];

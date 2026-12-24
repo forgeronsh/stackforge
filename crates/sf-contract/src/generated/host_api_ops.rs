@@ -1347,7 +1347,7 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsAdminAppsVersionsArgsApp {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminAppsVersionsResult {
-    pub history: ::std::vec::Vec<Schema12>,
+    pub history: ::std::vec::Vec<Schema15>,
     pub kept: ::std::vec::Vec<HostOpsAdminAppsVersionsResultKeptItem>,
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub live: ::std::option::Option<HostOpsAdminAppsVersionsResultLive>,
@@ -2026,7 +2026,7 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsAdminAuditSearchArgsPerson {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminAuditSearchResult {
-    pub events: ::std::vec::Vec<Schema13>,
+    pub events: ::std::vec::Vec<Schema16>,
     pub more: bool,
 }
 #[doc = "`HostOpsAdminErrorsList`"]
@@ -2194,6 +2194,8 @@ pub enum HostOpsAdminErrorsListResultErrorsItemKind {
     Timer,
     #[serde(rename = "queue")]
     Queue,
+    #[serde(rename = "workflow")]
+    Workflow,
 }
 impl ::std::convert::TryFrom<&str> for HostOpsAdminErrorsListResultErrorsItemKind {
     type Error = self::error::ConversionError;
@@ -2219,6 +2221,7 @@ impl ::std::fmt::Display for HostOpsAdminErrorsListResultErrorsItemKind {
             Self::Cron => f.write_str("cron"),
             Self::Timer => f.write_str("timer"),
             Self::Queue => f.write_str("queue"),
+            Self::Workflow => f.write_str("workflow"),
         }
     }
 }
@@ -2233,6 +2236,7 @@ impl ::std::str::FromStr for HostOpsAdminErrorsListResultErrorsItemKind {
             "cron" => Ok(Self::Cron),
             "timer" => Ok(Self::Timer),
             "queue" => Ok(Self::Queue),
+            "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }
     }
@@ -2477,6 +2481,8 @@ pub enum HostOpsAdminLogsRunResultDetailRunKind {
     Timer,
     #[serde(rename = "queue")]
     Queue,
+    #[serde(rename = "workflow")]
+    Workflow,
 }
 impl ::std::convert::TryFrom<&str> for HostOpsAdminLogsRunResultDetailRunKind {
     type Error = self::error::ConversionError;
@@ -2502,6 +2508,7 @@ impl ::std::fmt::Display for HostOpsAdminLogsRunResultDetailRunKind {
             Self::Cron => f.write_str("cron"),
             Self::Timer => f.write_str("timer"),
             Self::Queue => f.write_str("queue"),
+            Self::Workflow => f.write_str("workflow"),
         }
     }
 }
@@ -2516,6 +2523,7 @@ impl ::std::str::FromStr for HostOpsAdminLogsRunResultDetailRunKind {
             "cron" => Ok(Self::Cron),
             "timer" => Ok(Self::Timer),
             "queue" => Ok(Self::Queue),
+            "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }
     }
@@ -2526,7 +2534,7 @@ impl ::std::str::FromStr for HostOpsAdminLogsRunResultDetailRunKind {
 pub struct HostOpsAdminLogsRunResultDetailRunLinesItem {
     pub at: ::chrono::DateTime<::chrono::offset::Utc>,
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
-    pub fields: ::std::collections::HashMap<::std::string::String, Schema11>,
+    pub fields: ::std::collections::HashMap<::std::string::String, Schema14>,
     pub level: HostOpsAdminLogsRunResultDetailRunLinesItemLevel,
     pub message: HostOpsAdminLogsRunResultDetailRunLinesItemMessage,
 }
@@ -2828,6 +2836,8 @@ pub enum HostOpsAdminLogsSearchArgsKind {
     Timer,
     #[serde(rename = "queue")]
     Queue,
+    #[serde(rename = "workflow")]
+    Workflow,
 }
 impl ::std::convert::TryFrom<&str> for HostOpsAdminLogsSearchArgsKind {
     type Error = self::error::ConversionError;
@@ -2853,6 +2863,7 @@ impl ::std::fmt::Display for HostOpsAdminLogsSearchArgsKind {
             Self::Cron => f.write_str("cron"),
             Self::Timer => f.write_str("timer"),
             Self::Queue => f.write_str("queue"),
+            Self::Workflow => f.write_str("workflow"),
         }
     }
 }
@@ -2867,6 +2878,7 @@ impl ::std::str::FromStr for HostOpsAdminLogsSearchArgsKind {
             "cron" => Ok(Self::Cron),
             "timer" => Ok(Self::Timer),
             "queue" => Ok(Self::Queue),
+            "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }
     }
@@ -3173,6 +3185,8 @@ pub enum HostOpsAdminLogsSearchResultRunsItemKind {
     Timer,
     #[serde(rename = "queue")]
     Queue,
+    #[serde(rename = "workflow")]
+    Workflow,
 }
 impl ::std::convert::TryFrom<&str> for HostOpsAdminLogsSearchResultRunsItemKind {
     type Error = self::error::ConversionError;
@@ -3198,6 +3212,7 @@ impl ::std::fmt::Display for HostOpsAdminLogsSearchResultRunsItemKind {
             Self::Cron => f.write_str("cron"),
             Self::Timer => f.write_str("timer"),
             Self::Queue => f.write_str("queue"),
+            Self::Workflow => f.write_str("workflow"),
         }
     }
 }
@@ -3212,6 +3227,7 @@ impl ::std::str::FromStr for HostOpsAdminLogsSearchResultRunsItemKind {
             "cron" => Ok(Self::Cron),
             "timer" => Ok(Self::Timer),
             "queue" => Ok(Self::Queue),
+            "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }
     }
@@ -3222,7 +3238,7 @@ impl ::std::str::FromStr for HostOpsAdminLogsSearchResultRunsItemKind {
 pub struct HostOpsAdminLogsSearchResultRunsItemLinesItem {
     pub at: ::chrono::DateTime<::chrono::offset::Utc>,
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
-    pub fields: ::std::collections::HashMap<::std::string::String, Schema11>,
+    pub fields: ::std::collections::HashMap<::std::string::String, Schema14>,
     pub level: HostOpsAdminLogsSearchResultRunsItemLinesItemLevel,
     pub message: HostOpsAdminLogsSearchResultRunsItemLinesItemMessage,
 }
@@ -4902,6 +4918,8 @@ pub enum HostOpsAdminMetricsGetResultNamesItemKind {
     Timer,
     #[serde(rename = "queue")]
     Queue,
+    #[serde(rename = "workflow")]
+    Workflow,
 }
 impl ::std::convert::TryFrom<&str> for HostOpsAdminMetricsGetResultNamesItemKind {
     type Error = self::error::ConversionError;
@@ -4927,6 +4945,7 @@ impl ::std::fmt::Display for HostOpsAdminMetricsGetResultNamesItemKind {
             Self::Cron => f.write_str("cron"),
             Self::Timer => f.write_str("timer"),
             Self::Queue => f.write_str("queue"),
+            Self::Workflow => f.write_str("workflow"),
         }
     }
 }
@@ -4941,6 +4960,7 @@ impl ::std::str::FromStr for HostOpsAdminMetricsGetResultNamesItemKind {
             "cron" => Ok(Self::Cron),
             "timer" => Ok(Self::Timer),
             "queue" => Ok(Self::Queue),
+            "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }
     }
@@ -10144,7 +10164,7 @@ pub struct HostOpsBridgeCall {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsBridgeCallArgs {
-    pub input: Schema7,
+    pub input: Schema10,
 }
 #[doc = "`HostOpsBridgeCallResult`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, PartialEq)]
@@ -10161,7 +10181,7 @@ pub struct HostOpsBridgeCallResult {
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub output: ::std::option::Option<Schema8>,
+    pub output: ::std::option::Option<Schema11>,
 }
 #[doc = "`HostOpsBridgeCallResultError`"]
 #[derive(
@@ -10919,7 +10939,27 @@ pub struct HostOpsDatabaseBatchArgsWork {
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
+    pub error: ::std::option::Option<HostOpsDatabaseBatchArgsWorkError>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub output: ::std::option::Option<Schema1>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub park: ::std::option::Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub run: ::std::option::Option<HostOpsDatabaseBatchArgsWorkRun>,
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub signal: ::std::vec::Vec<HostOpsDatabaseBatchArgsWorkSignalItem>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub start: ::std::vec::Vec<HostOpsDatabaseBatchArgsWorkStartItem>,
     #[serde(
@@ -10928,6 +10968,8 @@ pub struct HostOpsDatabaseBatchArgsWork {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub step: ::std::option::Option<HostOpsDatabaseBatchArgsWorkStep>,
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub waits: ::std::vec::Vec<HostOpsDatabaseBatchArgsWorkWaitsItem>,
 }
 #[doc = "`HostOpsDatabaseBatchArgsWorkCancelItem`"]
 #[derive(
@@ -10955,6 +10997,12 @@ pub struct HostOpsDatabaseBatchArgsWorkCancelItem {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub key: ::std::option::Option<HostOpsDatabaseBatchArgsWorkCancelItemKey>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub kind: ::std::option::Option<HostOpsDatabaseBatchArgsWorkCancelItemKind>,
     pub name: HostOpsDatabaseBatchArgsWorkCancelItemName,
 }
 #[doc = "`HostOpsDatabaseBatchArgsWorkCancelItemId`"]
@@ -11071,6 +11119,57 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseBatchArgsWorkCancelItemKe
             })
     }
 }
+#[doc = "`HostOpsDatabaseBatchArgsWorkCancelItemKind`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsDatabaseBatchArgsWorkCancelItemKind {
+    #[serde(rename = "timer")]
+    Timer,
+    #[serde(rename = "workflow")]
+    Workflow,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseBatchArgsWorkCancelItemKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsDatabaseBatchArgsWorkCancelItemKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseBatchArgsWorkCancelItemKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Timer => f.write_str("timer"),
+            Self::Workflow => f.write_str("workflow"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseBatchArgsWorkCancelItemKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "timer" => Ok(Self::Timer),
+            "workflow" => Ok(Self::Workflow),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
 #[doc = "`HostOpsDatabaseBatchArgsWorkCancelItemName`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
@@ -11118,6 +11217,60 @@ impl ::std::str::FromStr for HostOpsDatabaseBatchArgsWorkCancelItemName {
     }
 }
 impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseBatchArgsWorkCancelItemName {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseBatchArgsWorkError`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseBatchArgsWorkError(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseBatchArgsWorkError {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseBatchArgsWorkError> for ::std::string::String {
+    fn from(value: HostOpsDatabaseBatchArgsWorkError) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseBatchArgsWorkError {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 4096usize {
+            return Err("longer than 4096 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsDatabaseBatchArgsWorkError {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseBatchArgsWorkError {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseBatchArgsWorkError {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseBatchArgsWorkError {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -11202,6 +11355,70 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseBatchArgsWorkRunId {
             })
     }
 }
+#[doc = "`HostOpsDatabaseBatchArgsWorkSignalItem`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsDatabaseBatchArgsWorkSignalItem {
+    pub name: HostOpsDatabaseBatchArgsWorkSignalItemName,
+    pub payload: Schema2,
+}
+#[doc = "`HostOpsDatabaseBatchArgsWorkSignalItemName`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseBatchArgsWorkSignalItemName(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseBatchArgsWorkSignalItemName {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseBatchArgsWorkSignalItemName> for ::std::string::String {
+    fn from(value: HostOpsDatabaseBatchArgsWorkSignalItemName) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseBatchArgsWorkSignalItemName {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsDatabaseBatchArgsWorkSignalItemName {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseBatchArgsWorkSignalItemName {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseBatchArgsWorkSignalItemName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseBatchArgsWorkSignalItemName {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
 #[doc = "`HostOpsDatabaseBatchArgsWorkStartItem`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -11213,7 +11430,7 @@ pub struct HostOpsDatabaseBatchArgsWorkStartItem {
     )]
     pub at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     pub id: HostOpsDatabaseBatchArgsWorkStartItemId,
-    pub input: Schema1,
+    pub input: Schema3,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -11222,6 +11439,12 @@ pub struct HostOpsDatabaseBatchArgsWorkStartItem {
     pub key: ::std::option::Option<HostOpsDatabaseBatchArgsWorkStartItemKey>,
     pub kind: HostOpsDatabaseBatchArgsWorkStartItemKind,
     pub name: HostOpsDatabaseBatchArgsWorkStartItemName,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub order: ::std::option::Option<HostOpsDatabaseBatchArgsWorkStartItemOrder>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -11367,6 +11590,8 @@ pub enum HostOpsDatabaseBatchArgsWorkStartItemKind {
     Event,
     #[serde(rename = "timer")]
     Timer,
+    #[serde(rename = "workflow")]
+    Workflow,
 }
 impl ::std::convert::TryFrom<&str> for HostOpsDatabaseBatchArgsWorkStartItemKind {
     type Error = self::error::ConversionError;
@@ -11387,6 +11612,7 @@ impl ::std::fmt::Display for HostOpsDatabaseBatchArgsWorkStartItemKind {
         match *self {
             Self::Event => f.write_str("event"),
             Self::Timer => f.write_str("timer"),
+            Self::Workflow => f.write_str("workflow"),
         }
     }
 }
@@ -11396,6 +11622,7 @@ impl ::std::str::FromStr for HostOpsDatabaseBatchArgsWorkStartItemKind {
         match value {
             "event" => Ok(Self::Event),
             "timer" => Ok(Self::Timer),
+            "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }
     }
@@ -11447,6 +11674,63 @@ impl ::std::str::FromStr for HostOpsDatabaseBatchArgsWorkStartItemName {
     }
 }
 impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseBatchArgsWorkStartItemName {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseBatchArgsWorkStartItemOrder`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseBatchArgsWorkStartItemOrder(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseBatchArgsWorkStartItemOrder {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseBatchArgsWorkStartItemOrder> for ::std::string::String {
+    fn from(value: HostOpsDatabaseBatchArgsWorkStartItemOrder) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseBatchArgsWorkStartItemOrder {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 256usize {
+            return Err("longer than 256 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsDatabaseBatchArgsWorkStartItemOrder {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseBatchArgsWorkStartItemOrder {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseBatchArgsWorkStartItemOrder {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseBatchArgsWorkStartItemOrder {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -11539,6 +11823,12 @@ impl ::std::str::FromStr for HostOpsDatabaseBatchArgsWorkStartItemPersonKind {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsDatabaseBatchArgsWorkStep {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub failed: ::std::option::Option<bool>,
     pub name: HostOpsDatabaseBatchArgsWorkStepName,
     pub value: Schema0,
 }
@@ -11589,6 +11879,176 @@ impl ::std::str::FromStr for HostOpsDatabaseBatchArgsWorkStepName {
     }
 }
 impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseBatchArgsWorkStepName {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseBatchArgsWorkWaitsItem`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsDatabaseBatchArgsWorkWaitsItem {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub event: ::std::option::Option<HostOpsDatabaseBatchArgsWorkWaitsItemEvent>,
+    pub step: HostOpsDatabaseBatchArgsWorkWaitsItemStep,
+}
+#[doc = "`HostOpsDatabaseBatchArgsWorkWaitsItemEvent`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsDatabaseBatchArgsWorkWaitsItemEvent {
+    #[serde(
+        rename = "match",
+        default,
+        skip_serializing_if = "::std::collections::HashMap::is_empty"
+    )]
+    pub match_: ::std::collections::HashMap<
+        ::std::string::String,
+        HostOpsDatabaseBatchArgsWorkWaitsItemEventMatchValue,
+    >,
+    pub name: HostOpsDatabaseBatchArgsWorkWaitsItemEventName,
+}
+#[doc = "`HostOpsDatabaseBatchArgsWorkWaitsItemEventMatchValue`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[serde(untagged)]
+pub enum HostOpsDatabaseBatchArgsWorkWaitsItemEventMatchValue {
+    Null,
+    Boolean(bool),
+    Number(f64),
+    String(::std::string::String),
+}
+impl ::std::convert::From<bool> for HostOpsDatabaseBatchArgsWorkWaitsItemEventMatchValue {
+    fn from(value: bool) -> Self {
+        Self::Boolean(value)
+    }
+}
+impl ::std::convert::From<f64> for HostOpsDatabaseBatchArgsWorkWaitsItemEventMatchValue {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
+}
+#[doc = "`HostOpsDatabaseBatchArgsWorkWaitsItemEventName`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseBatchArgsWorkWaitsItemEventName(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseBatchArgsWorkWaitsItemEventName {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseBatchArgsWorkWaitsItemEventName>
+    for ::std::string::String
+{
+    fn from(value: HostOpsDatabaseBatchArgsWorkWaitsItemEventName) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseBatchArgsWorkWaitsItemEventName {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsDatabaseBatchArgsWorkWaitsItemEventName
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseBatchArgsWorkWaitsItemEventName {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseBatchArgsWorkWaitsItemEventName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseBatchArgsWorkWaitsItemEventName {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseBatchArgsWorkWaitsItemStep`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseBatchArgsWorkWaitsItemStep(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseBatchArgsWorkWaitsItemStep {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseBatchArgsWorkWaitsItemStep> for ::std::string::String {
+    fn from(value: HostOpsDatabaseBatchArgsWorkWaitsItemStep) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseBatchArgsWorkWaitsItemStep {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsDatabaseBatchArgsWorkWaitsItemStep {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseBatchArgsWorkWaitsItemStep {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseBatchArgsWorkWaitsItemStep {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseBatchArgsWorkWaitsItemStep {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -12697,17 +13157,7 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseQueryResultRowsItemItemVa
     }
 }
 #[doc = "`HostOpsDatabaseRun`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsDatabaseRun {
     pub args: HostOpsDatabaseRunArgs,
@@ -12965,40 +13415,32 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseRunArgsVariant1Name {
     }
 }
 #[doc = "`HostOpsDatabaseRunResult`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsDatabaseRunResult {
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub run: ::std::option::Option<HostOpsDatabaseRunResultRun>,
 }
 #[doc = "`HostOpsDatabaseRunResultRun`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsDatabaseRunResultRun {
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     pub attempts: i64,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub error: ::std::option::Option<::std::string::String>,
     pub id: ::std::string::String,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub output: ::std::option::Option<Schema4>,
     pub state: HostOpsDatabaseRunResultRunState,
 }
 #[doc = "`HostOpsDatabaseRunResultRunState`"]
@@ -13019,10 +13461,14 @@ pub enum HostOpsDatabaseRunResultRunState {
     Ready,
     #[serde(rename = "running")]
     Running,
+    #[serde(rename = "waiting")]
+    Waiting,
     #[serde(rename = "done")]
     Done,
     #[serde(rename = "failed")]
     Failed,
+    #[serde(rename = "cancelled")]
+    Cancelled,
 }
 impl ::std::convert::TryFrom<&str> for HostOpsDatabaseRunResultRunState {
     type Error = self::error::ConversionError;
@@ -13043,8 +13489,10 @@ impl ::std::fmt::Display for HostOpsDatabaseRunResultRunState {
         match *self {
             Self::Ready => f.write_str("ready"),
             Self::Running => f.write_str("running"),
+            Self::Waiting => f.write_str("waiting"),
             Self::Done => f.write_str("done"),
             Self::Failed => f.write_str("failed"),
+            Self::Cancelled => f.write_str("cancelled"),
         }
     }
 }
@@ -13054,8 +13502,10 @@ impl ::std::str::FromStr for HostOpsDatabaseRunResultRunState {
         match value {
             "ready" => Ok(Self::Ready),
             "running" => Ok(Self::Running),
+            "waiting" => Ok(Self::Waiting),
             "done" => Ok(Self::Done),
             "failed" => Ok(Self::Failed),
+            "cancelled" => Ok(Self::Cancelled),
             _ => Err("invalid value".into()),
         }
     }
@@ -18063,7 +18513,7 @@ pub struct HostOpsPersonPreferencesGetArgs {}
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsPersonPreferencesGetResult {
-    pub value: Schema9,
+    pub value: Schema12,
 }
 #[doc = "`HostOpsPersonPreferencesPut`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
@@ -18076,7 +18526,7 @@ pub struct HostOpsPersonPreferencesPut {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsPersonPreferencesPutArgs {
-    pub value: Schema10,
+    pub value: Schema13,
 }
 #[doc = "`HostOpsPersonPreferencesPutResult`"]
 #[derive(
@@ -18105,7 +18555,7 @@ pub struct HostOpsQueueSend {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsQueueSendArgs {
-    pub body: Schema2,
+    pub body: Schema5,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -18190,7 +18640,7 @@ pub struct HostOpsQueueSendBatchArgs {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsQueueSendBatchArgsMessagesItem {
-    pub body: Schema2,
+    pub body: Schema5,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -18416,7 +18866,7 @@ pub struct HostOpsRealtimePublish {
 #[serde(deny_unknown_fields)]
 pub struct HostOpsRealtimePublishArgs {
     #[serde(default = "defaults::host_ops_realtime_publish_args_data")]
-    pub data: Schema6,
+    pub data: Schema9,
     pub event: HostOpsRealtimePublishArgsEvent,
     #[serde(
         default,
@@ -18576,7 +19026,7 @@ pub struct HostOpsScheduleAtArgs {
     )]
     pub key: ::std::option::Option<HostOpsScheduleAtArgsKey>,
     #[serde(default = "defaults::host_ops_schedule_at_args_payload")]
-    pub payload: Schema3,
+    pub payload: Schema6,
     pub run_at: ::chrono::DateTime<::chrono::offset::Utc>,
 }
 #[doc = "`HostOpsScheduleAtArgsKey`"]
@@ -18894,7 +19344,7 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsStepGetArgsStep {
 #[serde(deny_unknown_fields)]
 pub struct HostOpsStepGetResult {
     pub found: bool,
-    pub value: Schema4,
+    pub value: Schema7,
 }
 #[doc = "`HostOpsStepPut`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
@@ -18909,7 +19359,7 @@ pub struct HostOpsStepPut {
 pub struct HostOpsStepPutArgs {
     pub run_id: HostOpsStepPutArgsRunId,
     pub step: HostOpsStepPutArgsStep,
-    pub value: Schema5,
+    pub value: Schema8,
 }
 #[doc = "`HostOpsStepPutArgsRunId`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -19444,7 +19894,7 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsTelemetryWriteArgsErrorType {
 pub struct HostOpsTelemetryWriteArgsLinesItem {
     pub at: ::chrono::DateTime<::chrono::offset::Utc>,
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
-    pub fields: ::std::collections::HashMap<::std::string::String, Schema11>,
+    pub fields: ::std::collections::HashMap<::std::string::String, Schema14>,
     pub level: HostOpsTelemetryWriteArgsLinesItemLevel,
     pub message: HostOpsTelemetryWriteArgsLinesItemMessage,
 }
@@ -19838,6 +20288,105 @@ impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Sch
         Self::Object(value)
     }
 }
+#[doc = "`Schema14`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum Schema14 {
+    String(::std::string::String),
+    Number(f64),
+    Boolean(bool),
+    Null,
+    Array(::std::vec::Vec<Schema14>),
+    Object(::std::collections::HashMap<::std::string::String, Schema14>),
+}
+impl ::std::convert::From<f64> for Schema14 {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<bool> for Schema14 {
+    fn from(value: bool) -> Self {
+        Self::Boolean(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<Schema14>> for Schema14 {
+    fn from(value: ::std::vec::Vec<Schema14>) -> Self {
+        Self::Array(value)
+    }
+}
+impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Schema14>>
+    for Schema14
+{
+    fn from(value: ::std::collections::HashMap<::std::string::String, Schema14>) -> Self {
+        Self::Object(value)
+    }
+}
+#[doc = "`Schema15`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum Schema15 {
+    String(::std::string::String),
+    Number(f64),
+    Boolean(bool),
+    Null,
+    Array(::std::vec::Vec<Schema15>),
+    Object(::std::collections::HashMap<::std::string::String, Schema15>),
+}
+impl ::std::convert::From<f64> for Schema15 {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<bool> for Schema15 {
+    fn from(value: bool) -> Self {
+        Self::Boolean(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<Schema15>> for Schema15 {
+    fn from(value: ::std::vec::Vec<Schema15>) -> Self {
+        Self::Array(value)
+    }
+}
+impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Schema15>>
+    for Schema15
+{
+    fn from(value: ::std::collections::HashMap<::std::string::String, Schema15>) -> Self {
+        Self::Object(value)
+    }
+}
+#[doc = "`Schema16`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum Schema16 {
+    String(::std::string::String),
+    Number(f64),
+    Boolean(bool),
+    Null,
+    Array(::std::vec::Vec<Schema16>),
+    Object(::std::collections::HashMap<::std::string::String, Schema16>),
+}
+impl ::std::convert::From<f64> for Schema16 {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<bool> for Schema16 {
+    fn from(value: bool) -> Self {
+        Self::Boolean(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<Schema16>> for Schema16 {
+    fn from(value: ::std::vec::Vec<Schema16>) -> Self {
+        Self::Array(value)
+    }
+}
+impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Schema16>>
+    for Schema16
+{
+    fn from(value: ::std::collections::HashMap<::std::string::String, Schema16>) -> Self {
+        Self::Object(value)
+    }
+}
 #[doc = "`Schema2`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(untagged)]
@@ -20128,11 +20677,11 @@ pub mod defaults {
     pub(super) fn host_ops_people_search_args_query() -> super::HostOpsPeopleSearchArgsQuery {
         super::HostOpsPeopleSearchArgsQuery("".to_string())
     }
-    pub(super) fn host_ops_realtime_publish_args_data() -> super::Schema6 {
-        super::Schema6::Null
+    pub(super) fn host_ops_realtime_publish_args_data() -> super::Schema9 {
+        super::Schema9::Null
     }
-    pub(super) fn host_ops_schedule_at_args_payload() -> super::Schema3 {
-        super::Schema3::Null
+    pub(super) fn host_ops_schedule_at_args_payload() -> super::Schema6 {
+        super::Schema6::Null
     }
 }
 #[doc = " Error types."]

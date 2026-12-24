@@ -1,11 +1,13 @@
 //! The runs of an app: the work it asked for and that must happen, whatever stops in between. An
-//! event for a handler, a timer, a firing of a cron. They live in the app's own database, beside
+//! event for a handler, a timer, a firing of a cron, a workflow. They live in the app's own database, beside
 //! its tables, so that one transaction saves the rows an action writes and the work it starts,
 //! or the rows of a step and the step itself. host-core's `work.ts` keeps the same tables and
 //! gives the same answers.
 //!
-//! A run waits (`ready`, with the time it wakes), is handed to the app (`running`) and ends
-//! (`done`, or `failed` after its last try). Each time it is handed over it gets a new
+//! A run waits for its turn (`ready`, with the time it wakes), is handed to the app (`running`)
+//! and ends (`done`, `cancelled`, or `failed` after its last try). A workflow can also stop until
+//! a time or an event (`waiting`): what it waits for becomes a step when it is handed over again,
+//! so the app finds its steps in one order, always the same. Each time it is handed over it gets a new
 //! `attempt`: what an older attempt still sends is refused, so two copies of a run never both
 //! write.
 
@@ -16,7 +18,7 @@ use sf_core::host::{ErrorKind, HostError, OpResult, limits};
 /// Runs of one app handed over at the same time, at most: a slow one does not hold the others.
 pub const PARALLEL_RUNS: usize = 10;
 
-pub(crate) const SCHEMA: &str = "
+const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS _sf_run (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE,
   kind TEXT NOT NULL, name TEXT NOT NULL, key TEXT, input TEXT NOT NULL, person TEXT,
   state TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0,
@@ -27,7 +29,44 @@ CREATE INDEX IF NOT EXISTS _sf_run_running ON _sf_run (id) WHERE state = 'runnin
 CREATE INDEX IF NOT EXISTS _sf_run_ended ON _sf_run (state, ended_at) WHERE ended_at IS NOT NULL;
 CREATE TABLE IF NOT EXISTS _sf_step (run TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL,
   PRIMARY KEY (run, name));
+CREATE TABLE IF NOT EXISTS _sf_wait (run TEXT NOT NULL, step TEXT NOT NULL, event TEXT,
+  match TEXT, at INTEGER, due INTEGER, value TEXT, signal INTEGER, given INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (run, step));
+CREATE INDEX IF NOT EXISTS _sf_wait_event ON _sf_wait (event) WHERE due IS NULL;
+CREATE TABLE IF NOT EXISTS _sf_signal (seq INTEGER PRIMARY KEY, name TEXT NOT NULL,
+  payload TEXT NOT NULL);
 ";
+
+/// Columns that came after the tables: an app installed before gets them here.
+const ADDED: [(&str, &str, &str); 5] = [
+    ("_sf_run", "since", "INTEGER NOT NULL DEFAULT 0"),
+    ("_sf_run", "output", "TEXT"),
+    ("_sf_run", "sequence", "TEXT"),
+    ("_sf_step", "kind", "TEXT NOT NULL DEFAULT 'run'"),
+    ("_sf_step", "failed", "INTEGER NOT NULL DEFAULT 0"),
+];
+const ADDED_INDEXES: &str = "
+CREATE INDEX IF NOT EXISTS _sf_run_sequence ON _sf_run (name, sequence) WHERE sequence IS NOT NULL
+  AND ended_at IS NULL;
+CREATE INDEX IF NOT EXISTS _sf_run_workflow ON _sf_run (since) WHERE kind = 'workflow'
+  AND ended_at IS NULL;
+";
+
+/// Makes the tables of the runs, or brings those of an older host up to date.
+pub(crate) fn prepare(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(SCHEMA)?;
+    for (table, column, kind) in ADDED {
+        let known: bool = db.query_row(
+            "SELECT count(*) > 0 FROM pragma_table_info(?1) WHERE name = ?2",
+            [table, column],
+            |row| row.get(0),
+        )?;
+        if !known {
+            db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))?;
+        }
+    }
+    db.execute_batch(ADDED_INDEXES)
+}
 
 const SECOND: i64 = 1000;
 const DAY: i64 = 86_400 * SECOND;
@@ -50,7 +89,7 @@ pub struct Attempt {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LeasedRun {
     pub id: String,
-    /// `event`, `timer` or `cron`.
+    /// `event`, `timer`, `cron` or `workflow`.
     pub kind: String,
     pub name: String,
     pub input: Value,
@@ -60,8 +99,8 @@ pub struct LeasedRun {
     /// How many times it was handed over since its last saved step, this one included.
     pub tries: i64,
     pub scheduled_at: String,
-    /// The steps saved so far, in their order.
-    pub steps: Vec<(String, Value)>,
+    /// The steps saved so far, in their order, as the callback carries them.
+    pub steps: Vec<Value>,
 }
 
 impl LeasedRun {
@@ -120,6 +159,39 @@ fn parsed(cell: &str) -> Value {
     serde_json::from_str(cell).unwrap_or(Value::Null)
 }
 
+fn step_text(value: &Value) -> Result<String, HostError> {
+    let text = value.to_string();
+    if text.len() <= limits::STEP_VALUE_BYTES {
+        return Ok(text);
+    }
+    Err(HostError::new(
+        ErrorKind::TooLarge,
+        format!(
+            "A step value holds at most {} bytes.",
+            limits::STEP_VALUE_BYTES
+        ),
+    ))
+}
+
+/// The fields to match, always written the same way: two waits for the same thing are told so.
+fn sorted(fields: &Value) -> String {
+    let mut fields: Vec<(&String, &Value)> = fields.as_object().into_iter().flatten().collect();
+    fields.sort_by_key(|(field, _)| *field);
+    json!(fields).to_string()
+}
+
+/// Whether an event has the fields a wait asks for.
+fn matches(fields: Option<&str>, payload: &Value) -> bool {
+    let Some(fields) = fields else { return true };
+    let fields: Vec<(String, Value)> = serde_json::from_str(fields).unwrap_or_default();
+    fields.iter().all(|(field, value)| {
+        payload.get(field).is_some_and(|found| {
+            // 1 and 1.0 are one number, as in the app's own language.
+            found == value || (found.is_number() && found.as_f64() == value.as_f64())
+        })
+    })
+}
+
 /// The runs of a database, inside a transaction its owner opened.
 pub(crate) struct Work<'a>(pub &'a Connection);
 
@@ -146,22 +218,28 @@ impl Work<'_> {
             id: text(run, "id").unwrap_or_default().to_owned(),
             attempt: run.get("attempt").and_then(Value::as_i64).unwrap_or(0),
         });
-        let step = work.get("step");
-        let end = work.get("end").and_then(Value::as_bool) == Some(true);
+        let (step, waits) = (work.get("step"), work.get("waits"));
+        let says = |key: &str| work.get(key).and_then(Value::as_bool) == Some(true);
+        let (end, park) = (says("end"), says("park"));
         match &run {
             Some(run) => {
                 self.holds(run)?;
                 if let Some(step) = step {
                     self.step(&run.id, step)?;
                 }
+                for wait in list(work, "waits") {
+                    self.wait(&run.id, wait, now)?;
+                }
                 if end {
-                    self.end(&run.id, "done", None, now)?;
+                    self.close(&run.id, work, now)?;
+                } else if park {
+                    self.park(&run.id, now)?;
                 }
             }
-            None if step.is_some() || end => {
+            None if step.is_some() || waits.is_some() || park || end => {
                 return Err(HostError::new(
                     ErrorKind::MalformedCall,
-                    "A step, or an end, needs its run.",
+                    "A step, a wait or an end needs its run.",
                 ));
             }
             None => {}
@@ -171,6 +249,20 @@ impl Work<'_> {
                 Some(id) => ("id", Some(id)),
                 None => ("key", text(timer, "key")),
             };
+            if text(timer, "kind") == Some("workflow") {
+                let live: Vec<String> = self.rows(
+                    &format!(
+                        "SELECT id FROM _sf_run WHERE kind = 'workflow' AND name = ?1 AND {column} = ?2 AND ended_at IS NULL"
+                    ),
+                    params![text(timer, "name"), value],
+                    |row| row.get(0),
+                )?;
+                // In hand, its attempt is over: what it still sends is refused.
+                for id in live {
+                    self.end(&id, "cancelled", None, now)?;
+                }
+                continue;
+            }
             self.exec(
                 &format!(
                     "DELETE FROM _sf_run WHERE state = 'ready' AND kind = 'timer' AND name = ?1 AND {column} = ?2"
@@ -180,6 +272,9 @@ impl Work<'_> {
         }
         for run in list(work, "start") {
             self.start(run, now)?;
+        }
+        for event in list(work, "signal") {
+            self.signal(event, now)?;
         }
         Ok(())
     }
@@ -209,19 +304,12 @@ impl Work<'_> {
 
     fn step(&self, run: &str, step: &Value) -> Result<(), HostError> {
         let name = text(step, "name").unwrap_or_default();
-        let value = step.get("value").unwrap_or(&Value::Null).to_string();
-        if value.len() > limits::STEP_VALUE_BYTES {
-            return Err(HostError::new(
-                ErrorKind::TooLarge,
-                format!(
-                    "A step value holds at most {} bytes.",
-                    limits::STEP_VALUE_BYTES
-                ),
-            ));
-        }
+        let value = step_text(step.get("value").unwrap_or(&Value::Null))?;
+        let failed = step.get("failed").and_then(Value::as_bool) == Some(true);
+        self.room(run)?;
         let saved = self.exec(
-            "INSERT OR IGNORE INTO _sf_step (run, name, value) VALUES (?1, ?2, ?3)",
-            params![run, name, value],
+            "INSERT OR IGNORE INTO _sf_step (run, name, value, failed) VALUES (?1, ?2, ?3, ?4)",
+            params![run, name, value, failed],
         )?;
         // Two steps of one name side by side: the second must not write its rows as well.
         if saved == 0 {
@@ -232,6 +320,178 @@ impl Work<'_> {
         }
         // It moved on: this attempt counts as the first since the step.
         self.exec("UPDATE _sf_run SET tries = 1 WHERE id = ?1", [run])?;
+        Ok(())
+    }
+
+    fn one<T: rusqlite::types::FromSql>(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+    ) -> Result<T, HostError> {
+        self.0
+            .query_row(sql, params, |row| row.get(0))
+            .map_err(|e| failed(&e))
+    }
+
+    /// Refuses one more step, or wait, to a run that has too many: a loop that never ends.
+    fn room(&self, run: &str) -> Result<(), HostError> {
+        let count: usize = self.one(
+            "SELECT (SELECT count(*) FROM _sf_step WHERE run = ?1)
+               + (SELECT count(*) FROM _sf_wait WHERE run = ?1 AND given = 0)",
+            [run],
+        )?;
+        if count < limits::RUN_STEPS {
+            return Ok(());
+        }
+        Err(HostError::new(
+            ErrorKind::TooLarge,
+            format!(
+                "A run has at most {} steps: start another one.",
+                limits::RUN_STEPS
+            ),
+        ))
+    }
+
+    /// Keeps what a run waits for. An event that came since the run started may already answer.
+    fn wait(&self, run: &str, wait: &Value, now: i64) -> Result<(), HostError> {
+        let step = text(wait, "step").unwrap_or_default();
+        let known: bool = self.one(
+            "SELECT EXISTS (SELECT 1 FROM _sf_wait WHERE run = ?1 AND step = ?2)
+               OR EXISTS (SELECT 1 FROM _sf_step WHERE run = ?1 AND name = ?2)",
+            [run, step],
+        )?;
+        if known {
+            return Ok(());
+        }
+        self.room(run)?;
+        let event = wait.get("event");
+        let name = event.and_then(|e| text(e, "name"));
+        let fields = event.and_then(|e| e.get("match")).map(sorted);
+        self.exec(
+            "INSERT INTO _sf_wait (run, step, event, match, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![run, step, name, fields, text(wait, "at").and_then(millis)],
+        )?;
+        let Some(name) = name else { return Ok(()) };
+        let after: i64 = self.one(
+            "SELECT max((SELECT since FROM _sf_run WHERE id = ?1), coalesce((SELECT max(signal)
+               FROM _sf_wait WHERE run = ?1 AND event = ?2 AND match IS ?3), 0))",
+            params![run, name, fields],
+        )?;
+        let came: Vec<(i64, String)> = self.rows(
+            "SELECT seq, payload FROM _sf_signal WHERE name = ?1 AND seq > ?2 ORDER BY seq",
+            params![name, after],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let first = came
+            .iter()
+            .find(|(_, payload)| matches(fields.as_deref(), &parsed(payload)));
+        if let Some((signal, payload)) = first {
+            self.answer(run, step, *signal, payload, now)?;
+        }
+        Ok(())
+    }
+
+    fn answer(
+        &self,
+        run: &str,
+        step: &str,
+        signal: i64,
+        payload: &str,
+        now: i64,
+    ) -> Result<(), HostError> {
+        self.exec(
+            "UPDATE _sf_wait SET due = ?3, value = ?4, signal = ?5 WHERE run = ?1 AND step = ?2",
+            params![run, step, now, payload, signal],
+        )?;
+        Ok(())
+    }
+
+    /// The run stops until one of its waits is over.
+    fn park(&self, run: &str, now: i64) -> Result<(), HostError> {
+        let (open, next): (i64, Option<i64>) = self
+            .0
+            .query_row(
+                "SELECT count(*), min(CASE WHEN due IS NULL THEN at ELSE ?2 END) FROM _sf_wait
+                 WHERE run = ?1 AND given = 0",
+                params![run, now],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|e| failed(&e))?;
+        if open == 0 {
+            return Err(HostError::new(
+                ErrorKind::MalformedCall,
+                "A run that stops waits for something.",
+            ));
+        }
+        self.exec(
+            "UPDATE _sf_run SET state = 'waiting', tries = 0, wake = ?2 WHERE id = ?1",
+            params![run, next],
+        )?;
+        Ok(())
+    }
+
+    /// An event of the app, for the workflows that wait for it now or will in their course.
+    fn signal(&self, event: &Value, now: i64) -> Result<(), HostError> {
+        let name = text(event, "name").unwrap_or_default();
+        let payload = event.get("payload").unwrap_or(&Value::Null);
+        let written = payload.to_string();
+        if written.len() > limits::QUEUE_MESSAGE_BYTES {
+            return Err(HostError::new(
+                ErrorKind::TooLarge,
+                format!(
+                    "An event holds at most {} bytes.",
+                    limits::QUEUE_MESSAGE_BYTES
+                ),
+            ));
+        }
+        let live: bool = self.one(
+            "SELECT EXISTS (SELECT 1 FROM _sf_run WHERE kind = 'workflow' AND ended_at IS NULL)",
+            [],
+        )?;
+        if !live {
+            return Ok(());
+        }
+        self.exec(
+            "INSERT INTO _sf_signal (name, payload) VALUES (?1, ?2)",
+            [name, &written],
+        )?;
+        let seq: i64 = self.one("SELECT max(seq) FROM _sf_signal", [])?;
+        // Late, the event is not for this wait: its time was over before.
+        let waits: Vec<(String, String, Option<String>)> = self.rows(
+            "SELECT run, step, match FROM _sf_wait WHERE event = ?1 AND due IS NULL
+             AND (at IS NULL OR at > ?2)",
+            params![name, now],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        for (run, step, fields) in waits {
+            if !matches(fields.as_deref(), payload) {
+                continue;
+            }
+            self.answer(&run, &step, seq, &written, now)?;
+            self.exec(
+                "UPDATE _sf_run SET wake = ?2 WHERE id = ?1 AND state = 'waiting'",
+                params![run, now],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The waits that are over become steps, in the order they ended.
+    fn give(&self, run: &str, now: i64) -> Result<(), HostError> {
+        self.exec(
+            "UPDATE _sf_wait SET due = at, value = 'null' WHERE run = ?1 AND due IS NULL AND at <= ?2",
+            params![run, now],
+        )?;
+        self.exec(
+            "INSERT INTO _sf_step (run, name, value, kind)
+             SELECT run, step, value, CASE WHEN event IS NULL THEN 'sleep' ELSE 'event' END
+             FROM _sf_wait WHERE run = ?1 AND given = 0 AND due IS NOT NULL ORDER BY due, rowid",
+            [run],
+        )?;
+        self.exec(
+            "UPDATE _sf_wait SET given = 1, value = NULL WHERE run = ?1 AND due IS NOT NULL",
+            [run],
+        )?;
         Ok(())
     }
 
@@ -260,9 +520,18 @@ impl Work<'_> {
             )?;
         }
         let at = text(run, "at").and_then(millis).unwrap_or(now);
+        let order = text(run, "order");
+        // Behind another run of its sequence, it has no time to wake: the end of that one gives it.
+        let behind: bool = order.is_some()
+            && self.one(
+                "SELECT EXISTS (SELECT 1 FROM _sf_run WHERE name = ?1 AND sequence = ?2 AND ended_at IS NULL)",
+                params![name, order],
+            )?;
         self.exec(
-            "INSERT OR IGNORE INTO _sf_run (id, kind, name, key, input, person, state, wake, due_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'ready', ?7, ?7)",
+            "INSERT OR IGNORE INTO _sf_run (id, kind, name, key, input, person, state, wake, due_at,
+               sequence, since)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'ready', ?8, ?7, ?9,
+               coalesce((SELECT max(seq) FROM _sf_signal), 0))",
             params![
                 text(run, "id"),
                 text(run, "kind"),
@@ -270,7 +539,9 @@ impl Work<'_> {
                 key,
                 input,
                 run.get("person").map(Value::to_string),
-                at
+                at,
+                (!behind).then_some(at),
+                order
             ],
         )?;
         Ok(())
@@ -286,16 +557,23 @@ impl Work<'_> {
             .0
             .query_row(
                 &format!(
-                    "SELECT id, state, wake, tries FROM _sf_run WHERE name = ?1 AND {column} = ?2"
+                    "SELECT id, state, wake, tries, output, error FROM _sf_run WHERE name = ?1 AND {column} = ?2"
                 ),
                 params![text(by, "name"), value],
                 |row| {
-                    Ok(json!({
+                    let mut run = json!({
                         "id": row.get::<_, String>(0)?,
                         "state": row.get::<_, String>(1)?,
                         "at": row.get::<_, Option<i64>>(2)?.map(iso),
                         "attempts": row.get::<_, i64>(3)?,
-                    }))
+                    });
+                    let output = row.get::<_, Option<String>>(4)?.map(|o| parsed(&o));
+                    let error = row.get::<_, Option<String>>(5)?.map(Value::from);
+                    if let Some(run) = run.as_object_mut() {
+                        run.extend(output.map(|o| ("output".to_owned(), o)));
+                        run.extend(error.map(|e| ("error".to_owned(), e)));
+                    }
+                    Ok(run)
                 },
             )
             .optional()
@@ -349,10 +627,25 @@ impl Work<'_> {
                 "UPDATE _sf_run SET state = 'running', attempt = ?2, tries = tries + 1, wake = NULL WHERE id = ?1",
                 params![run.id, run.attempt],
             )?;
+            if run.kind == "workflow" {
+                self.give(&run.id, now)?;
+            }
             run.steps = self.rows(
-                "SELECT name, value FROM _sf_step WHERE run = ?1 ORDER BY rowid",
+                "SELECT name, value, kind, failed FROM _sf_step WHERE run = ?1 ORDER BY rowid",
                 [&run.id],
-                |row| Ok((row.get(0)?, parsed(&row.get::<_, String>(1)?))),
+                |row| {
+                    let mut step = json!({
+                        "name": row.get::<_, String>(0)?,
+                        "value": parsed(&row.get::<_, String>(1)?),
+                    });
+                    let kind = Some(row.get::<_, String>(2)?).filter(|kind| kind != "run");
+                    let failed = Some(row.get::<_, bool>(3)?).filter(|failed| *failed);
+                    if let Some(step) = step.as_object_mut() {
+                        step.extend(kind.map(|k| ("kind".to_owned(), json!(k))));
+                        step.extend(failed.map(|f| ("failed".to_owned(), json!(f))));
+                    }
+                    Ok(step)
+                },
             )?;
             leased.push(run);
         }
@@ -466,14 +759,43 @@ impl Work<'_> {
         )
     }
 
+    /// The app ends the run with its last writes.
+    fn close(&self, id: &str, work: &Value, now: i64) -> Result<(), HostError> {
+        let error = text(work, "error");
+        let state = if error.is_some() { "failed" } else { "done" };
+        self.end(id, state, error, now)?;
+        if let Some(output) = work.get("output") {
+            self.exec(
+                "UPDATE _sf_run SET output = ?2 WHERE id = ?1",
+                params![id, step_text(output)?],
+            )?;
+        }
+        Ok(())
+    }
+
     fn end(&self, id: &str, state: &str, error: Option<&str>, now: i64) -> Result<(), HostError> {
         self.exec(
             "UPDATE _sf_run SET state = ?2, wake = NULL, ended_at = ?3, error = ?4 WHERE id = ?1",
             params![id, state, now, error],
         )?;
+        self.exec("DELETE FROM _sf_wait WHERE run = ?1", [id])?;
+        // The next of its sequence takes its turn.
+        self.exec(
+            "UPDATE _sf_run SET wake = max(due_at, ?2) WHERE seq = (
+               SELECT min(n.seq) FROM _sf_run r JOIN _sf_run n ON n.name = r.name
+                 AND n.sequence = r.sequence AND n.ended_at IS NULL WHERE r.id = ?1)
+             AND state = 'ready' AND wake IS NULL",
+            params![id, now],
+        )?;
+        // No event is kept for a run that is over; the last one stays, so that the count goes on.
+        self.exec(
+            "DELETE FROM _sf_signal WHERE seq < coalesce((SELECT min(since) FROM _sf_run
+               WHERE kind = 'workflow' AND ended_at IS NULL), (SELECT max(seq) FROM _sf_signal))",
+            [],
+        )?;
         // What ended long ago goes a little at a time, with those that end now.
         let old: Vec<String> = self.rows(
-            "SELECT id FROM _sf_run WHERE state = 'done' AND ended_at <= ?1
+            "SELECT id FROM _sf_run WHERE state IN ('done', 'cancelled') AND ended_at <= ?1
              UNION ALL SELECT id FROM _sf_run WHERE state = 'failed' AND ended_at <= ?2 LIMIT 5",
             params![now - KEEP_DONE, now - KEEP_FAILED],
             |row| row.get(0),
