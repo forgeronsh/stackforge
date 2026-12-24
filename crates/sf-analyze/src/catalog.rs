@@ -1,49 +1,7 @@
-//! The permission catalog of the manifest contract (`packages/contracts/src/manifest/
-//! permissions.ts`), for the checks the Static Analyser makes on app.ts. `tests/catalog.rs` reads
-//! the TypeScript file with this crate and fails when the two differ.
+//! What the Static Analyser checks app.ts against: the permission catalog of the contract, and
+//! which permission each client, channel and interface needs.
 
-/// `(id, level, takes targets)`.
-pub const PERMISSIONS: &[(&str, &str, bool)] = &[
-    ("notifications.in-app", "standard", false),
-    ("actions.on-behalf", "standard", false),
-    ("email.send", "sensitive", false),
-    ("sms.send", "sensitive", false),
-    ("chat.send", "sensitive", false),
-    ("network.fetch", "sensitive", true),
-    ("directory.members.read", "sensitive", false),
-    ("directory.teams.read", "sensitive", false),
-    ("ai.tokens", "sensitive", false),
-    ("jobs.background", "sensitive", false),
-    ("mcp.expose", "sensitive", false),
-    ("bridges.consume", "sensitive", false),
-    ("connectors.use", "sensitive", false),
-    ("system.settings.write", "system", false),
-    ("system.members.manage", "system", false),
-    ("system.roles.manage", "system", false),
-    ("system.usage.manage", "system", false),
-    ("system.apps.manage", "system", false),
-    ("system.audit.read", "system", false),
-    ("system.logs.read", "system", false),
-    ("system.auth.manage", "system", false),
-    ("system.address", "system", true),
-];
-
-pub const FEATURE_PREFIX: &str = "feature.";
-
-/// The level of a permission, or `None` when the catalog does not know it.
-pub fn level(id: &str) -> Option<&'static str> {
-    if id.len() > FEATURE_PREFIX.len() && id.starts_with(FEATURE_PREFIX) {
-        return Some("system");
-    }
-    PERMISSIONS
-        .iter()
-        .find(|(p, _, _)| *p == id)
-        .map(|(_, l, _)| *l)
-}
-
-pub fn needs_targets(id: &str) -> bool {
-    PERMISSIONS.iter().any(|(p, _, t)| *p == id && *t)
-}
+pub use sf_contract::permissions::{PERMISSIONS, level, needs_targets};
 
 /// The permission a message channel needs (`CHANNEL_PERMISSION` of the manifest rules).
 pub fn channel_permission(channel: &str) -> Option<&'static str> {

@@ -16,6 +16,11 @@
 //! - `POST /v1/invitations` with `{ "email", "teams" }`: the link of the invitation.
 //! - `POST /v1/apps/{app}/approve` and `/decline` with `{ "by": "<account>" }`.
 //! - `POST /v1/apps/{app}/rollbacks` with a `rollback-request` (`{ to, restore }`).
+//! - `POST /v1/revocations` with Forgeron's signed list (what `GET /v1/revocations` of Forgeron
+//!   Cloud gives): kept when it is newer. What it takes down no longer installs or comes back;
+//!   the live versions it names come back in `flagged`, with the reason, and keep serving.
+//! - `POST /v1/developer-mode` with `{ "enabled": true, "by": "<account>" }`: development
+//!   versions install (C9). Only the server's operator reaches this socket.
 //!
 //! Errors are C7's `ApiError`.
 
@@ -34,14 +39,14 @@ use sf_core::host::Actor;
 use sf_front::{BoxFuture, Front, Lease, Upstream};
 use sf_host::{Clock, SignedTickets};
 use sf_install::{Installer, Outcome, Policy, Refusal, Release, Rollback, Runtime, Update};
+use sf_supervisor::StartError;
 use sf_supervisor::slot::{Policy as SlotPolicy, Slot, SlotEvent, SlotMetrics};
-use sf_supervisor::{Launch, StartError};
 use tokio::net::UnixListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle as Task;
 
 use crate::admin::OrgAdmin;
-use crate::app;
+use crate::app::{self, Fence};
 use crate::bridges::{BridgeApp, ServerBridges};
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::floor::Floor;
@@ -49,6 +54,7 @@ use crate::manifest::AppBundle;
 use crate::serve::{AppConfig, IntegrityWatch, ServeEvent};
 use crate::server::Gauges;
 use crate::sign_in::{AppGate, Org};
+use crate::trust::{ServerTrust, Setting};
 
 fn now() -> chrono::DateTime<chrono::Utc> {
     chrono::DateTime::from(std::time::SystemTime::now())
@@ -84,6 +90,7 @@ pub(crate) struct LiveApp {
     home: PathBuf,
     host_socket: PathBuf,
     app_socket: PathBuf,
+    fence: Fence,
     launcher: PathBuf,
     js_runtime: PathBuf,
     slot_policy: SlotPolicy,
@@ -258,15 +265,15 @@ impl LiveApp {
         if let Ok(mut host) = self.host.write() {
             *host = Some(Arc::clone(&opened.host));
         }
-        let launch = Launch {
-            runtime: self.js_runtime.clone(),
-            args: vec![
-                self.launcher.display().to_string(),
-                bundle.entry.display().to_string(),
-            ],
-            cwd: live,
-            env: app::app_env(&self.host_socket, opened.token, &self.app_socket, false),
-        };
+        let launch = app::launch(
+            &self.fence,
+            &self.js_runtime,
+            &self.launcher,
+            (&live, &bundle.entry),
+            (&self.host_socket, &self.app_socket),
+            opened.token,
+        )
+        .map_err(|e| e.to_string())?;
         let mut policy = self.slot_policy.clone();
         if self.always_on {
             policy.idle_stop = None;
@@ -404,6 +411,7 @@ pub(crate) struct Ground {
     pub sockets: PathBuf,
     pub launcher: PathBuf,
     pub js_runtime: PathBuf,
+    pub fence: Fence,
     pub slot_policy: SlotPolicy,
     pub integrity: IntegrityWatch,
     pub sink: Arc<dyn Fn(ServeEvent) + Send + Sync>,
@@ -449,13 +457,16 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
         SignedTickets::new(b.instance.clone(), spec.name.clone(), Clock::System)
             .map_err(DevError::Random)?,
     );
+    let (host_socket, app_socket) =
+        app::app_sockets(&b.sockets, &spec.name).map_err(state_error)?;
     let live = Arc::new(LiveApp {
         name: spec.name.clone(),
         secrets: spec.secrets.clone(),
         always_on: spec.always_on,
         home: home.clone(),
-        host_socket: b.sockets.join(format!("{}.host.sock", spec.name)),
-        app_socket: b.sockets.join(format!("{}.app.sock", spec.name)),
+        host_socket,
+        app_socket,
+        fence: b.fence.clone(),
         launcher: b.launcher.to_path_buf(),
         js_runtime: b.js_runtime.to_path_buf(),
         slot_policy: b.slot_policy.clone(),
@@ -523,7 +534,7 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
 
 struct Admin {
     floor: Arc<Floor>,
-    policy: Policy,
+    trust: Arc<ServerTrust>,
     gauges: Arc<Gauges>,
 }
 
@@ -532,6 +543,7 @@ pub(crate) fn serve_admin(
     socket: &Path,
     floor: Arc<Floor>,
     config: &InstallConfig,
+    trust: Arc<ServerTrust>,
     gauges: Arc<Gauges>,
 ) -> Result<Task<()>, DevError> {
     let _removed = std::fs::remove_file(socket);
@@ -576,6 +588,8 @@ pub(crate) fn serve_admin(
         .route("/v1/apps/{app}/approve", post(approve))
         .route("/v1/apps/{app}/decline", post(decline))
         .route("/v1/apps/{app}/rollbacks", post(rollback))
+        .route("/v1/revocations", post(revocations))
+        .route("/v1/developer-mode", post(developer_mode))
         .layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: axum::middleware::Next| {
                 let still = still.clone();
@@ -595,7 +609,7 @@ pub(crate) fn serve_admin(
         .layer(guard)
         .with_state(Arc::new(Admin {
             floor,
-            policy: config.policy.clone(),
+            trust,
             gauges,
         }));
     Ok(tokio::spawn(async move {
@@ -617,9 +631,8 @@ fn api_error(status: StatusCode, code: &str, message: &str, details: &[String]) 
 fn refused(refusal: &Refusal) -> Response {
     let status = match refusal.code {
         "SF7006" | "SF7008" => StatusCode::CONFLICT,
-        "SF6002" | "SF6003" | "SF6004" | "SF6005" | "SF6006" | "SF6007" | "SF6008" | "SF6009" => {
-            StatusCode::UNPROCESSABLE_ENTITY
-        }
+        "SF6002" | "SF6003" | "SF6004" | "SF6005" | "SF6006" | "SF6007" | "SF6008" | "SF6009"
+        | "SF6019" | "SF6020" | "SF6033" => StatusCode::UNPROCESSABLE_ENTITY,
         _ => StatusCode::CONFLICT,
     };
     api_error(status, refusal.code, &refusal.message, &refusal.details)
@@ -656,6 +669,11 @@ async fn with_installer(
 ) -> Response {
     let handle = tokio::runtime::Handle::current();
     let done = tokio::task::spawn_blocking(move || app.act_on(handle, work)).await;
+    answer(done)
+}
+
+/// The answer of a piece of work done off the async threads.
+fn answer(done: Result<Result<Value, Refusal>, tokio::task::JoinError>) -> Response {
     match done {
         Ok(Ok(body)) => (StatusCode::OK, axum::Json(body)).into_response(),
         Ok(Err(refusal)) => refused(&refusal),
@@ -748,7 +766,8 @@ async fn install(
             &[],
         );
     };
-    let update = match package.map(|p| update_of(&p, &admin.policy)).transpose() {
+    let policy = admin.trust.policy();
+    let update = match package.map(|p| update_of(&p, &policy)).transpose() {
         Ok(Some(update)) => update,
         Ok(None) => Update {
             confirmed: options.confirmed,
@@ -769,7 +788,6 @@ async fn install(
             );
         }
     };
-    let policy = admin.policy.clone();
     let incoming = app.home.join("install").join("incoming");
     let received = with_installer(Arc::clone(&app), move |installer, runtime| {
         std::fs::create_dir_all(&incoming).map_err(|e| Refusal::io("receive the bundle", &e))?;
@@ -938,6 +956,7 @@ fn update_of(package: &Value, policy: &Policy) -> Result<Update, Response> {
         clearances,
         digest: Some(parsed.bundle.digest.to_string()),
         signature: serde_json::to_vec(&parsed.signature).ok(),
+        publisher: None,
     })
 }
 
@@ -957,7 +976,7 @@ async fn approve(
     };
     with_installer(app, move |installer, runtime| {
         installer
-            .approve(&body.by, runtime, now())
+            .approve(&body.by, &admin.trust.policy(), runtime, now())
             .map(|o| outcome_json(&o))
     })
     .await
@@ -1009,8 +1028,50 @@ async fn rollback(
     };
     with_installer(app, move |installer, runtime| {
         installer
-            .rollback(&to, restore, runtime, now())
+            .rollback(&to, restore, &admin.trust.policy(), runtime, now())
             .map(|o| outcome_json(&o))
     })
     .await
+}
+
+/// Forgeron's revocation list, from the server's agent or its operator.
+async fn revocations(
+    State(admin): State<Arc<Admin>>,
+    axum::Json(envelope): axum::Json<Value>,
+) -> Response {
+    let work = tokio::task::spawn_blocking(move || {
+        let (sequence, held) = admin.trust.receive(&envelope, now())?;
+        let entries = admin.trust.revoked();
+        let mut flagged = Vec::new();
+        for (name, app) in &admin.floor.installed.all() {
+            let installer = match app.installer.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if let Some((version, entry)) = installer.flag_revoked(&held, &entries, now()) {
+                flagged.push(json!({ "app": name, "version": version, "reason": entry.reason }));
+            }
+        }
+        Ok(json!({ "sequence": sequence, "flagged": flagged }))
+    });
+    answer(work.await)
+}
+
+#[derive(serde::Deserialize)]
+struct DeveloperMode {
+    enabled: bool,
+    by: String,
+}
+
+async fn developer_mode(
+    State(admin): State<Arc<Admin>>,
+    axum::Json(body): axum::Json<DeveloperMode>,
+) -> Response {
+    let work = tokio::task::spawn_blocking(move || {
+        admin
+            .trust
+            .set(Setting::DeveloperMode, body.enabled, &body.by, now())
+            .map(|()| json!({ "enabled": body.enabled }))
+    });
+    answer(work.await)
 }

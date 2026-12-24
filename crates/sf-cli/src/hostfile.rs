@@ -75,6 +75,9 @@ pub struct Server {
     pub metrics_listen: Option<SocketAddr>,
     /// The JavaScript runtime of the apps (default: Bun, as found on this machine).
     pub js_runtime: Option<PathBuf>,
+    /// Whether each app is confined to its own files and the host (Linux 6.7 or later).
+    #[serde(default = "yes")]
+    pub isolate_apps: bool,
     /// An app without a request for this long sleeps; 0 never lets one sleep.
     pub idle_minutes: Option<u64>,
 }
@@ -155,6 +158,10 @@ pub struct Backup {
     /// A command run after each one, with its path as last argument.
     #[serde(default)]
     pub after: Vec<String>,
+}
+
+const fn yes() -> bool {
+    true
 }
 
 fn daily() -> String {
@@ -327,6 +334,38 @@ impl HostFile {
         })
     }
 
+    /// This program, which confines the apps; tried first, so that a system that cannot do it is
+    /// known at once, not at the first request.
+    fn sandbox(&self, path: &Path) -> Result<Option<PathBuf>, Failure> {
+        if !self.server.isolate_apps {
+            return Ok(None);
+        }
+        let own = std::env::current_exe()
+            .map_err(|e| Failure::bug(format!("cannot find this program: {e}")))?;
+        let tried = std::process::Command::new(&own)
+            .args(["sandbox", "--app", "--"])
+            .arg(&own)
+            .arg("--version")
+            .output()
+            .map_err(|e| Failure::io(&own, &e))?;
+        // Confined, it may not read itself where it is installed: only the walls count.
+        let words = [tried.stdout, tried.stderr].concat();
+        if String::from_utf8_lossy(&words).contains(codes::NO_SANDBOX) {
+            return Err(Failure::new(
+                Finding::error(
+                    codes::NO_SANDBOX,
+                    "This system cannot confine the apps to their own files.",
+                )
+                .note("without it, the code of an app reads what the server reads: keys, other apps' data")
+                .help(format!(
+                    "use Linux 6.7 or later with Landlock, or write isolate_apps = false under [server] in {}",
+                    path.display()
+                )),
+            ));
+        }
+        Ok(Some(own))
+    }
+
     fn smtp(&self) -> Result<Option<SmtpConfig>, Failure> {
         let Some(mail) = &self.mail else {
             return Ok(None);
@@ -408,6 +447,9 @@ impl HostFile {
                     organization: self.organization.handle.clone(),
                     developer_mode: self.trust.developer_mode,
                     only_trusted: false,
+                    instance: Some(self.instance.id.clone()),
+                    official_builds_only: false,
+                    isolation: None,
                 },
                 admin_socket: Some(self.admin_socket()),
                 admin_token: Some(token.trim().to_owned()),
@@ -425,6 +467,7 @@ impl HostFile {
                 mail: self.smtp()?,
                 metrics_listen: self.server.metrics_listen,
                 backup: self.backup(path)?,
+                sandbox: self.sandbox(path)?,
             }),
         })
     }

@@ -199,10 +199,16 @@ describe("backups of an Organization", () => {
     await org("addPerson", { name: "Zed", email: "zed@globex.test" });
     await org("putTeam", "sales", "Sales");
 
+    // Its safeguards and its id are of today, whatever a backup says.
+    await org("setIsolation", { on: true, allow: ["feature.voice"] });
+    const instance = await org("instance");
+
     // The Organization as it was just before is kept too.
     const restored = (await org("restoreBackup", key)) as { before: string };
     expect(restored).toEqual({ ok: true, apps: 1, before: expect.any(String) });
     expect(await org("listBackups")).toEqual([key, restored.before]);
+    expect(await org("isolation")).toEqual({ on: true, allow: ["feature.voice"] });
+    expect(await org("instance")).toBe(instance);
     // Every session ended: the app's cookie no longer lets anyone in.
     expect((await say(cookie, "Cy")).status).toBe(401);
     const again = await signIn(eve);

@@ -4,9 +4,14 @@ import { addressOf, appOrigin, orgOrigin } from "./address.ts";
 
 describe("addresses", () => {
   it("reads the console, an Organization and an app, one label under the domain", () => {
-    expect(addressOf("console.forgeron.sh", "forgeron.sh")).toEqual({ kind: "console" });
-    expect(addressOf("edicia.forgeron.sh", "forgeron.sh")).toEqual({ kind: "org", org: "edicia" });
-    expect(addressOf("crm-edicia.forgeron.sh", "forgeron.sh")).toEqual({
+    expect(addressOf("console.forgeron.sh", { domain: "forgeron.sh" })).toEqual({
+      kind: "console",
+    });
+    expect(addressOf("edicia.forgeron.sh", { domain: "forgeron.sh" })).toEqual({
+      kind: "org",
+      org: "edicia",
+    });
+    expect(addressOf("crm-edicia.forgeron.sh", { domain: "forgeron.sh" })).toEqual({
       kind: "app",
       app: "crm",
       org: "edicia",
@@ -23,7 +28,36 @@ describe("addresses", () => {
       "forgeron.sh",
       "edicia.forgeron.dev",
     ])
-      expect({ host, address: addressOf(host, "forgeron.sh") }).toEqual({ host, address: null });
+      expect({ host, address: addressOf(host, { domain: "forgeron.sh" }) }).toEqual({
+        host,
+        address: null,
+      });
+  });
+
+  it("keeps the console on its own domain, and leads a former address to the new one", () => {
+    const domains = {
+      domain: "forgeron.run",
+      consoleDomain: "forgeron.sh",
+      formerDomains: ["forgeron.sh"],
+    };
+    const read = (host: string) => addressOf(host, domains);
+    expect(read("console.forgeron.sh")).toEqual({ kind: "console" });
+    expect(read("edicia.forgeron.run")).toEqual({ kind: "org", org: "edicia" });
+    expect(read("crm-edicia.forgeron.run")).toEqual({ kind: "app", app: "crm", org: "edicia" });
+    expect(read("forgeron.run")).toEqual({ kind: "apex" });
+    expect(read("edicia.forgeron.sh")).toEqual({
+      kind: "moved",
+      org: "edicia",
+      hostname: "edicia.forgeron.run",
+    });
+    expect(read("crm-edicia.forgeron.sh")).toEqual({
+      kind: "moved",
+      org: "edicia",
+      hostname: "crm-edicia.forgeron.run",
+    });
+    // Nothing under the Organizations' domain passes for the console.
+    expect(read("console.forgeron.run")).toBeNull();
+    expect(read("forgeron.sh")).toBeNull();
   });
 
   it("writes the addresses it reads", () => {

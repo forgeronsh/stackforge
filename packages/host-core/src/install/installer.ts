@@ -13,7 +13,7 @@
  *   the server; in Forgeron Cloud the build already ran it, and its seal says so.
  */
 import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
-import { compareSemver, type TrustEnvelope, type TrustLevel } from "@stackforge/contracts/trust";
+import { compareSemver, type TrustEnvelope } from "@stackforge/contracts/trust";
 import { migrationsDigest } from "@stackforge/contracts/deploy";
 import {
   bridgeBreaks,
@@ -29,7 +29,15 @@ import {
   type Migration,
   type SecretDeclaration,
 } from "./release.ts";
-import { verifySeals, type Distribution, type InstallRefusal, type SealPolicy } from "./seal.ts";
+import { staleRefusal } from "./revocations.ts";
+import {
+  verifySeals,
+  type Distribution,
+  type InstallRefusal,
+  type Publisher,
+  type SealedRelease,
+  type SealPolicy,
+} from "./seal.ts";
 import { fileLimits, type FileLimits } from "../files.ts";
 import { outlineOf, type ManifestOutline } from "./outline.ts";
 import type { CronJob } from "../state.ts";
@@ -38,17 +46,10 @@ import type { CronJob } from "../state.ts";
 export const KEPT_RELEASES = 10;
 
 /** One version of the app, as the server keeps it. */
-export interface Release {
-  digest: string;
+export interface Release extends SealedRelease {
   appId: string;
-  version: string;
-  distribution: Distribution;
-  sealedBy: string[];
-  /** Official, Partner or Developer (C9). Versions kept before the levels existed read as Developer. */
-  trustLevel?: TrustLevel;
-  /** SF6017 or SF6018 when a Partner approval did not apply. */
-  trustNote?: "SF6017" | "SF6018";
-  expiresAt: string | null;
+  /** The developer whose device sealed it, proven by their Identity certificate. */
+  publisher?: Publisher;
   migrations: Migration[];
   permissions: Record<string, unknown>;
   bridges: unknown;
@@ -145,6 +146,11 @@ export interface Update {
   /** The destructive migrations the developer confirmed. */
   confirmed?: string[];
   clearances?: TrustEnvelope[];
+  /**
+   * The account the deploy came from: the bundle must carry its seal, with an Identity
+   * certificate that proves it (SF6004 otherwise).
+   */
+  publisher?: string;
 }
 
 export type Outcome =
@@ -168,6 +174,9 @@ export type MigrationRule = (args: {
   ran: Migration[];
   pending: Migration[];
   sealedBy: string[];
+  distribution: Distribution;
+  /** The developer whose certificate the seal proved. */
+  publisher: Publisher | null;
 }) => InstallRefusal | { destructive: string[] };
 
 /**
@@ -175,11 +184,17 @@ export type MigrationRule = (args: {
  * the rule of automatic updates before it sealed the version. So new migrations install only
  * with a build seal by one of `builders` (the release-ca authorities of the root), and those
  * marked destructive wait for their confirmation.
+ *
+ * Nothing checked the migrations of a version its developer sealed alone: those of a first
+ * install run, on empty data; later, each one waits for a confirmation, as a destructive one.
  */
 export const sealedBuildRule =
   (builders: readonly string[]): MigrationRule =>
-  ({ pending, sealedBy }) => {
-    if (pending.length > 0 && !sealedBy.some((id) => builders.includes(id)))
+  ({ ran, pending, sealedBy, publisher }) => {
+    const built = sealedBy.some((id) => builders.includes(id));
+    if (!built && publisher !== null)
+      return { destructive: ran.length === 0 ? [] : pending.map((m) => m.name) };
+    if (pending.length > 0 && !built)
       return {
         code: "SF7009",
         message:
@@ -260,6 +275,11 @@ export class Installer {
       now,
     );
     if (!sealed.ok) return fail(sealed.code, sealed.message);
+    if (update.publisher !== undefined && sealed.publisher?.account !== update.publisher)
+      fail(
+        "SF6004",
+        "The seal of the developer who deploys is missing, or their certificate expired.",
+      );
     if (
       update.migrations !== undefined &&
       update.migrations !== (await migrationsDigest(p.migrations))
@@ -294,6 +314,8 @@ export class Installer {
       ran: p.migrations.slice(0, p.migrations.length - pending.length),
       pending,
       sealedBy: sealed.sealedBy,
+      distribution: sealed.distribution,
+      publisher: sealed.publisher,
     });
     if ("code" in ruled) return fail(ruled.code, ruled.message);
     const confirmed = update.confirmed ?? [];
@@ -308,6 +330,9 @@ export class Installer {
       sealedBy: sealed.sealedBy,
       trustLevel: sealed.level,
       ...(sealed.levelNote === null ? {} : { trustNote: sealed.levelNote }),
+      relies: sealed.relies,
+      ...(sealed.publisher === null ? {} : { publisher: sealed.publisher }),
+      ...(sealed.partner === null ? {} : { partner: sealed.partner }),
       expiresAt: sealed.expiresAt,
       migrations: p.migrations,
       permissions: p.permissions,
@@ -345,9 +370,14 @@ export class Installer {
     return outcome;
   }
 
-  /** An admin approves the version waiting for more access: it installs now. */
-  async approve(by: string, now: string): Promise<Outcome> {
+  /**
+   * An admin approves the version waiting for more access: it installs now, unless something it
+   * stands on was revoked, or it expired, while it waited.
+   */
+  async approve(by: string, policy: SealPolicy, now: string): Promise<Outcome> {
     const pending = this.state.pending ?? fail("SF7009", "No version is waiting for an approval.");
+    const stale = staleRefusal(pending.release, policy, now);
+    if (stale) fail(stale.code, stale.message);
     const outcome = await this.#activate(pending.release, now, by);
     this.state.pending = null;
     return outcome;
@@ -363,11 +393,12 @@ export class Installer {
   /**
    * Goes back to a kept version (by version or digest). If it expects an older schema over a
    * destructive migration, only `before-migration` goes, by restoring the point taken before the
-   * first migration it lacks (SF7008 otherwise).
+   * first migration it lacks (SF7008 otherwise). Never to a version that was revoked (SF6005).
    */
   async rollback(
     to: string,
     restore: "code-only" | "before-migration",
+    policy: SealPolicy,
     now: string,
   ): Promise<Outcome> {
     const s = this.state;
@@ -375,6 +406,8 @@ export class Installer {
     const position = s.kept.findIndex((r) => r.version === to || r.digest === to);
     const target =
       s.kept[position] ?? fail("SF7009", `The server does not keep the version ${to}.`);
+    const stale = staleRefusal(target, policy, now);
+    if (stale) fail(stale.code, stale.message);
     const prefix = s.applied.slice(0, target.migrations.length);
     if (
       prefix.length !== target.migrations.length ||

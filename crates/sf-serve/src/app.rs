@@ -14,6 +14,7 @@ use sf_host::{
     Clock, Host, HostEvent, RunEnd, RunStart, SignedTickets, Storage, Telemetry, TicketBook,
 };
 use sf_jobs::{CronJob, Jobs};
+use sf_supervisor::Launch;
 use tokio::net::UnixListener;
 use tokio::task::JoinHandle as Task;
 
@@ -189,6 +190,82 @@ pub(crate) fn open_host(
         host,
         server,
         token,
+    })
+}
+
+/// Runs a server's processes confined: the program that confines itself then becomes another
+/// (`stackforge sandbox`). Without one, a process has the server's own reach.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Fence(pub Option<PathBuf>);
+
+impl Fence {
+    /// The program and arguments that run `program` with `args`, reading and writing only these.
+    pub(crate) fn around(
+        &self,
+        program: &Path,
+        args: Vec<String>,
+        read: &[&Path],
+        write: &[&Path],
+    ) -> (PathBuf, Vec<String>) {
+        let Some(sandbox) = &self.0 else {
+            return (program.to_path_buf(), args);
+        };
+        let mut all = vec!["sandbox".to_owned(), "--app".to_owned()];
+        for path in read.iter().chain([&program]) {
+            all.extend(["--read".to_owned(), path.display().to_string()]);
+        }
+        for path in write {
+            all.extend(["--write".to_owned(), path.display().to_string()]);
+        }
+        all.extend(["--".to_owned(), program.display().to_string()]);
+        all.extend(args);
+        (sandbox.clone(), all)
+    }
+}
+
+/// The sockets of an app: the host's, and the app's in a folder of its own, the only one it may
+/// write to (its scratch files go there too). That folder's name is drawn at each start: another
+/// app of the server cannot find it, so cannot speak to this one behind the front door's back.
+pub(crate) fn app_sockets(sockets: &Path, name: &str) -> std::io::Result<(PathBuf, PathBuf)> {
+    let mut own = [0; 8];
+    getrandom::fill(&mut own).map_err(std::io::Error::other)?;
+    Ok((
+        sockets.join(format!("{name}.host.sock")),
+        sockets
+            .join(format!("{:016x}", u64::from_be_bytes(own)))
+            .join("app.sock"),
+    ))
+}
+
+/// How a server starts an app: `entry` in `folder`, the version's own.
+pub(crate) fn launch(
+    fence: &Fence,
+    js_runtime: &Path,
+    launcher: &Path,
+    (folder, entry): (&Path, &Path),
+    (host_socket, app_socket): (&Path, &Path),
+    token: String,
+) -> std::io::Result<Launch> {
+    let own = app_socket.parent().unwrap_or(Path::new("/"));
+    // What a run left there ends with it.
+    let _absent = std::fs::remove_dir_all(own);
+    std::fs::create_dir_all(own)?;
+    let mut env = app_env(host_socket, token, app_socket, false);
+    env.insert("TMPDIR".into(), own.display().to_string());
+    // The version's folder may be a link: the rule is on what it names.
+    let folder = std::fs::canonicalize(folder)?;
+    let (runtime, args) = fence.around(
+        js_runtime,
+        vec![launcher.display().to_string(), entry.display().to_string()],
+        &[launcher.parent().unwrap_or(launcher), &folder],
+        &[own],
+    );
+    Ok(Launch {
+        runtime,
+        args,
+        cwd: folder,
+        env,
+        inherit_env: false,
     })
 }
 

@@ -41,6 +41,24 @@ export const safeReturn = (value: string | null): string =>
 export const redirect = (location: string, headers: HeadersInit = {}, status = 302) =>
   new Response(null, { status, headers: { location, ...headers } });
 
+/**
+ * An app's answer with cookies of its own address only: without `Domain`, a cookie never reaches
+ * another Organization's app under the same domain; and none takes a name of the platform's.
+ */
+export function ownCookies(response: Response): Response {
+  const set = response.headers.getSetCookie();
+  if (set.length === 0) return response;
+  const own = new Response(response.body, response);
+  own.headers.delete("set-cookie");
+  for (const line of set) {
+    if (line.trimStart().toLowerCase().startsWith("__host-sf_")) continue;
+    const [pair = "", ...attributes] = line.split(";");
+    const kept = attributes.filter((a) => !/^\s*domain\s*(?:=|$)/i.test(a));
+    own.headers.append("set-cookie", [pair, ...kept].join(";"));
+  }
+  return own;
+}
+
 /** A POST of the platform comes from a page of the same address, never from another site. */
 export const sameOrigin = (request: Request, url: URL): boolean =>
   request.headers.get("origin") === url.origin;

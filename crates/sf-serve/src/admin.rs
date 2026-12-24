@@ -9,20 +9,22 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde_json::{Value, json};
+use sf_contract::revocations::Revocation;
 use sf_core::access::app::{AppAccess, Grant};
 use sf_core::access::platform::admin_op_permission;
 use sf_core::access::subject::{ADMIN_TEAM, Subject};
 use sf_core::host::{ErrorKind, HostError, OpResult};
 use sf_front::ByLabel;
-use sf_install::{Refusal, Release, Rollback};
+use sf_install::{Refusal, Release, Rollback, revocations};
 use sf_members::MemberError;
 
 use crate::install::LiveApp;
 use crate::manifest::SecretDecl;
 use crate::sign_in::Org;
+use crate::trust::{ServerTrust, Setting};
 
 /// One app the server runs: where its code and its host's state are.
 #[derive(Debug, Clone)]
@@ -39,6 +41,8 @@ pub(crate) struct OrgAdmin {
     apps: Vec<AdminApp>,
     /// The installed apps, which come and go while the server runs.
     installed: ByLabel<Arc<LiveApp>>,
+    /// What the server trusts, when its apps are installed from sealed bundles.
+    trust: OnceLock<Arc<ServerTrust>>,
 }
 
 impl OrgAdmin {
@@ -53,7 +57,19 @@ impl OrgAdmin {
             state_dir: state_dir.to_path_buf(),
             apps,
             installed,
+            trust: OnceLock::new(),
         })
+    }
+
+    /// What the server trusts, once its admin socket is about to answer.
+    pub(crate) fn set_trust(&self, trust: Arc<ServerTrust>) {
+        let _set = self.trust.set(trust);
+    }
+
+    fn trust(&self) -> Result<&Arc<ServerTrust>, HostError> {
+        self.trust
+            .get()
+            .ok_or_else(|| refused("This server does not install its apps from sealed bundles."))
     }
 
     /// The hook of one app's host: the app itself cannot be switched from its own call.
@@ -189,12 +205,35 @@ impl sf_host::Admin for AdminFor {
             "admin.secrets.set" | "admin.secrets.delete" => {
                 secret_change(admin, op, text("app"), text("name"), args, by)
             }
-            "admin.trust.get" => {
-                Ok(json!({ "only_trusted": false, "official_builds_only": false }))
+            "admin.trust.get" => Ok(trust_json(admin)),
+            "admin.trust.set" => {
+                let trust = admin.trust()?;
+                for (key, setting) in [
+                    ("only_trusted", Setting::OnlyTrusted),
+                    ("official_builds_only", Setting::OfficialBuildsOnly),
+                ] {
+                    if let Some(on) = args.get(key).and_then(Value::as_bool) {
+                        trust
+                            .set(setting, on, by, now())
+                            .map_err(|r| install_refusal(&r))?;
+                    }
+                }
+                if let Some(isolation) = args.get("isolation") {
+                    let on = isolation.get("on").and_then(Value::as_bool) == Some(true);
+                    let allow = isolation.get("allow").and_then(Value::as_array);
+                    let allow = allow
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect();
+                    trust
+                        .isolate(on, allow, by, now())
+                        .map_err(|r| install_refusal(&r))?;
+                }
+                Ok(trust_json(admin))
             }
-            "admin.trust.set" => Err(refused(
-                "Only Official and Partner apps is a Forgeron Cloud setting for now.",
-            )),
+            "admin.trust.check" => Ok(trust_check(admin)),
             _ => Err(HostError::new(
                 ErrorKind::UnknownOp,
                 "Not an Administration op.",
@@ -531,17 +570,83 @@ fn set_access(admin: &OrgAdmin, args: &Value) -> OpResult {
     Ok(json!({}))
 }
 
-fn version_json(r: &Release) -> Value {
+/// What the admins ask of every version (`admin.trust.*`).
+fn trust_json(admin: &OrgAdmin) -> Value {
+    let policy = admin.trust.get().map(|t| t.policy());
     json!({
+        "only_trusted": policy.as_ref().is_some_and(|p| p.only_trusted),
+        "official_builds_only": policy.as_ref().is_some_and(|p| p.official_builds_only),
+        "isolation": {
+            "on": policy.as_ref().is_some_and(|p| p.isolation.is_some()),
+            "allow": policy.and_then(|p| p.isolation).unwrap_or_default(),
+        },
+    })
+}
+
+/// Every installed version against the revocation list this server holds.
+fn trust_check(admin: &OrgAdmin) -> Value {
+    let list = admin.trust.get().and_then(|t| t.list());
+    let entries = list.as_ref().map_or(&[][..], |l| l.entries.as_slice());
+    let mut versions = Vec::new();
+    for app in &admin.apps() {
+        let Some(live) = admin.installed(&app.label) else {
+            continue;
+        };
+        let (state, _) = live.versions();
+        let mut add = |r: &Release, at: &str| {
+            versions.push(json!({
+                "app": app.label,
+                "version": r.version,
+                "digest": r.digest,
+                "state": at,
+                "revoked": revoked_json(r, entries),
+            }));
+        };
+        if let Some(current) = &state.current {
+            add(current, "live");
+        }
+        for kept in &state.kept {
+            add(kept, "kept");
+        }
+        if let Some(waiting) = &state.pending {
+            add(&waiting.release, "waiting");
+        }
+    }
+    json!({
+        "sequence": list.as_ref().map_or(0, |l| l.sequence.get()),
+        "issued_at": list.as_ref().map(|l| l.issued_at),
+        "next_update": list.as_ref().map(|l| l.next_update),
+        "stale": list.as_ref().is_some_and(|l| revocations::stale(l, now())),
+        "versions": versions,
+    })
+}
+
+/// What was revoked under a version, and why.
+fn revoked_json(r: &Release, revoked: &[Revocation]) -> Option<Value> {
+    revocations::revocation_of(r, revoked).map(
+        |e| json!({ "kind": e.kind, "subject": e.subject, "reason": e.reason, "at": e.revoked_at }),
+    )
+}
+
+/// A version as an admin sees it now: its level, and what was revoked under it since.
+fn version_json(r: &Release, revoked: &[Revocation]) -> Value {
+    let keys = revoked.iter().map(revocations::key_of).collect();
+    let (level, note) = revocations::shown_level(r, &keys, now());
+    let gone = revoked_json(r, revoked);
+    let mut out = json!({
         "version": r.version,
         "digest": r.digest,
         "received_at": r.received_at,
         "live_since": r.live_since,
         "sealed_by": r.sealed_by,
         "distribution": r.distribution.as_str(),
-        "trust_level": r.trust_level.as_str(),
-        "trust_note": r.trust_note,
-    })
+        "trust_level": level.as_str(),
+    });
+    if let Some(fields) = out.as_object_mut() {
+        fields.extend(note.map(|n| ("trust_note".to_owned(), json!(n))));
+        fields.extend(gone.map(|g| ("revoked".to_owned(), g)));
+    }
+    out
 }
 
 fn targets(permission: &Value) -> BTreeSet<String> {
@@ -585,6 +690,8 @@ fn versions(admin: &OrgAdmin, label: &str) -> OpResult {
         .installed(label)
         .ok_or_else(|| refused(format!("{label} is not installed from sealed bundles.")))?;
     let (state, history) = live.versions();
+    let revoked = admin.trust.get().map(|t| t.revoked()).unwrap_or_default();
+    let version_json = |r: &Release| version_json(r, &revoked);
     let empty = BTreeMap::new();
     let current = state.current.as_ref().map_or(&empty, |r| &r.permissions);
     let waiting = state.pending.as_ref().map(|p| {
@@ -609,9 +716,10 @@ fn switch(admin: &OrgAdmin, op: &str, label: &str, args: &Value, by: &str) -> Op
         .ok_or_else(|| refused(format!("{label} is not installed from sealed bundles.")))?;
     let now = now();
     let by = by.to_owned();
+    let policy = admin.trust()?.policy();
     let result = match op {
         "admin.apps.approve" => live.act(|installer, runtime| {
-            let outcome = installer.approve(&by, runtime, now)?;
+            let outcome = installer.approve(&by, &policy, runtime, now)?;
             Ok(json!({ "version": live_version(&outcome, installer) }))
         }),
         "admin.apps.decline" => live.act(|installer, _| {
@@ -627,7 +735,7 @@ fn switch(admin: &OrgAdmin, op: &str, label: &str, args: &Value, by: &str) -> Op
                 Rollback::CodeOnly
             };
             live.act(|installer, runtime| {
-                let outcome = installer.rollback(to, restore, runtime, now)?;
+                let outcome = installer.rollback(to, restore, &policy, runtime, now)?;
                 Ok(json!({ "version": live_version(&outcome, installer) }))
             })
         }

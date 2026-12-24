@@ -199,8 +199,8 @@ export interface HostDeps {
   realtime?(channel: string, key: string | undefined, event: string, data: Json): number;
   /** Makes an app's call outside (`http.fetch`), once checked. Absent: nothing is reachable. */
   outside?: Outside;
-  /** The platform's own domain, which no app reaches through `http.fetch`. */
-  ownDomain?: string;
+  /** The platform's own domains, which no app reaches through `http.fetch`. */
+  ownDomains?: readonly string[];
 }
 
 /** A database executor on one database of this host, sync on SQLite in memory. */
@@ -648,10 +648,10 @@ export class Host {
     const args = operations["http.fetch"].args.parse(call.args);
     const url = new URL(args.url);
     const audited: Call = { ...call, resource: url.hostname };
-    const { outside, ownDomain } = this.#deps;
+    const { outside, ownDomains } = this.#deps;
     const refused = refusedAddress(url, this.#setup.network ?? [], {
       development: this.#setup.integrity === "development",
-      ...(ownDomain === undefined ? {} : { ownDomain }),
+      ...(ownDomains === undefined ? {} : { ownDomains }),
     });
     if (refused !== null) {
       this.#record(audited, "deny", "permission_denied", actor, undefined, permission);

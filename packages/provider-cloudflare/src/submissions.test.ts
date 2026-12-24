@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BundleSchema, bundleDigest } from "@stackforge/contracts/bundle";
 import { readZip } from "./zip.ts";
 import { create } from "../test/authenticator.ts";
-import { deployCloud, notesBundle } from "../test/deploy.ts";
+import { deployCloud, notesBundle, publisherSeal } from "../test/deploy.ts";
 import type { Workerd } from "./testing.ts";
 
 let worker: Workerd;
@@ -101,16 +101,10 @@ async function developer(handle: string) {
     "sign",
     "verify",
   ])) as CryptoKeyPair;
+  const signBytes = async (message: Uint8Array<ArrayBuffer>) =>
+    new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, pair.privateKey, message));
   const sign = async (message: string) =>
-    toBase64Url(
-      new Uint8Array(
-        await crypto.subtle.sign(
-          { name: "Ed25519" },
-          pair.privateKey,
-          new TextEncoder().encode(message),
-        ),
-      ),
-    );
+    toBase64Url(await signBytes(new TextEncoder().encode(message)));
   const publicKey = toBase64Url(
     new Uint8Array((await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer),
   );
@@ -164,7 +158,7 @@ async function developer(handle: string) {
       body: (await reply.json()) as Record<string, unknown> & { error?: { code: string } },
     };
   };
-  return { call, console: console_ };
+  return { call, console: console_, device, signBytes };
 }
 
 type Dev = Awaited<ReturnType<typeof developer>>;
@@ -187,7 +181,7 @@ async function source(version: string) {
   };
 }
 
-/** `stackforge publish`, as the CLI drives it: open, upload, start, follow to the profile. */
+/** `stackforge publish`, as the CLI drives it: open, upload, start, follow, seal what was built. */
 async function publish(dev: Dev, version: string, app = "lea.notes") {
   const { files, listed } = await source(version);
   const opened = await dev.call("POST", "/v1/submissions", {
@@ -208,6 +202,12 @@ async function publish(dev: Dev, version: string, app = "lea.notes") {
   for (let i = 0; i < 100 && state.state === "building"; i++) {
     await new Promise((resolve) => setTimeout(resolve, 100));
     state = (await dev.call("GET", `/v1/submissions/${id}`)).body;
+  }
+  if (state.state === "waiting-seal") {
+    const { seal } = state.needs as { seal: { statement: string } };
+    state = (
+      await dev.call("POST", `/v1/submissions/${id}/seal`, await publisherSeal(dev, seal.statement))
+    ).body;
   }
   return { id, state };
 }

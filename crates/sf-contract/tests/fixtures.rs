@@ -177,10 +177,16 @@ const IN_BUNDLE: &[(&str, &str)] = &[
 
 /// Invalid fixtures the generated types accept, with the rule they cannot hold. The JSON Schema
 /// refuses them; a reader that must refuse them validates against it.
-const TYPE_GAPS: &[(&str, &str)] = &[(
-    "diagnostics/invalid/fix-without-edits.json",
-    "typify does not carry minItems: a fix with no edit reads",
-)];
+const TYPE_GAPS: &[(&str, &str)] = &[
+    (
+        "clearance/invalid/nobody-named.json",
+        "typify does not carry minItems: sf-install refuses the empty lists",
+    ),
+    (
+        "diagnostics/invalid/fix-without-edits.json",
+        "typify does not carry minItems: a fix with no edit reads",
+    ),
+];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")

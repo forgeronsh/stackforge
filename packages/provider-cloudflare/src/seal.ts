@@ -4,10 +4,14 @@
  * Builds service built: the digest it seals is the one the build produced, never one it is told.
  */
 import {
+  BUNDLE_SIGNATURE,
   IN_TOTO_PAYLOAD_TYPE,
   ReleaseStatementSchema,
+  SIGNATURE_FORMAT,
   SIGSTORE_BUNDLE_MEDIA_TYPE,
   type ReleaseStatement,
+  type SignatureEntry,
+  type SignatureEnvelope,
 } from "@stackforge/contracts/bundle";
 import { isReservedAppId, preAuthEncoding } from "@stackforge/contracts/trust";
 
@@ -30,6 +34,18 @@ export interface BuildSeal {
     payloadType: typeof IN_TOTO_PAYLOAD_TYPE;
     signatures: [{ sig: string; keyid: string }];
   };
+}
+
+/** The files of a bundle Forgeron sealed, its developer's seal added to signature.json. */
+export function addSeal(
+  files: Record<string, Uint8Array<ArrayBuffer>>,
+  publisher: SignatureEntry,
+): Record<string, Uint8Array<ArrayBuffer>> {
+  const { subject, signatures } = JSON.parse(
+    new TextDecoder().decode(files[BUNDLE_SIGNATURE]),
+  ) as SignatureEnvelope;
+  const envelope = { format: SIGNATURE_FORMAT, subject, signatures: [publisher, ...signatures] };
+  return { ...files, [BUNDLE_SIGNATURE]: new TextEncoder().encode(JSON.stringify(envelope)) };
 }
 
 export type SealRefusal =
@@ -163,7 +179,7 @@ export type CountersignRefusal =
   | SealRefusal;
 
 /**
- * Forgeron's production countersign of a bundle built elsewhere (the developer's workstation, CI
+ * Forgeron's production seal on a bundle built elsewhere (the developer's workstation, CI
  * or a service key): the Seal Worker reads the archive itself (never a digest or a statement it
  * is given), checks it is a whole app bundle of `app`, that the Static Analyser's run the CLI
  * reports was clean and ended in this very bundle, and that it asks for no `system.*` or

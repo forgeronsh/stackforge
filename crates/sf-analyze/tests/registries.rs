@@ -62,8 +62,8 @@ fn the_permission_catalog_matches_permissions_ts() {
         .split("} as const")
         .next()
         .unwrap();
-    // Each entry: `"id": { level: "x", ... targets: true }`, on one line or several.
-    let mut found: Vec<(String, String, bool)> = Vec::new();
+    // Each entry: `"id": { level: "x", ... targets: true, forgeronBuild: false }`.
+    let mut found: Vec<(String, String, bool, bool)> = Vec::new();
     for chunk in body.split("\n  \"").skip(1) {
         let id = chunk.split('"').next().unwrap().to_owned();
         let level = chunk
@@ -74,11 +74,27 @@ fn the_permission_catalog_matches_permissions_ts() {
             .next()
             .unwrap()
             .to_owned();
-        found.push((id, level, chunk.contains("targets: true")));
+        let build = level == "system" && !chunk.contains("forgeronBuild: false");
+        found.push((id, level, chunk.contains("targets: true"), build));
     }
-    let ours: Vec<(String, String, bool)> = sf_analyze::permission_catalog()
+    let ours: Vec<(String, String, bool, bool)> = sf_analyze::permission_catalog()
         .iter()
-        .map(|(id, level, targets)| ((*id).to_owned(), (*level).to_owned(), *targets))
+        .map(|(id, level, targets, build)| {
+            ((*id).to_owned(), (*level).to_owned(), *targets, *build)
+        })
         .collect();
     assert_eq!(ours, found);
+    // The features' own line, outside the list.
+    let feature = ts
+        .split("const FEATURE: PermissionInfo = {")
+        .nth(1)
+        .unwrap();
+    let feature = feature.split("};").next().unwrap();
+    assert_eq!(
+        sf_contract::permissions::needs_forgeron_build("feature.ai-gateway"),
+        !feature.contains("forgeronBuild: false")
+    );
+    assert!(sf_contract::permissions::needs_forgeron_build(
+        "system.unheard-of"
+    ));
 }

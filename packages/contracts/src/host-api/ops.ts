@@ -205,6 +205,14 @@ const AccessGrant = z.discriminatedUnion("kind", [
 /** An app of the Organization, by its address label (`notes` for notes.<domain>). */
 const AppId = z.string().min(1).max(63);
 
+/** What Forgeron revoked under a version, and why. */
+const Revoked = z.strictObject({
+  kind: z.string(),
+  subject: z.string(),
+  reason: z.string(),
+  at: Timestamp,
+});
+
 /** A version of an app as the admin sees it (C7 install state). */
 const AdminVersion = z.strictObject({
   version: z.string(),
@@ -215,8 +223,25 @@ const AdminVersion = z.strictObject({
   distribution: z.string(),
   /** Official, Partner or Developer (C9): the badge shown beside the version. */
   trust_level: z.enum(["official", "partner", "developer"]).optional(),
-  /** SF6017 or SF6018 when a Partner approval did not apply. */
+  /** SF6017 or SF6018 when a Partner approval did not apply, or ended since. */
   trust_note: z.string().optional(),
+  /**
+   * Set when Forgeron revoked something this version stands on (SF6005). A live version keeps
+   * serving: an admin decides, from the reason.
+   */
+  revoked: Revoked.optional(),
+});
+
+/** What the admins ask of every version that installs here. */
+const TrustPolicy = z.strictObject({
+  only_trusted: z.boolean(),
+  official_builds_only: z.boolean(),
+  /**
+   * Isolation mode: only versions Forgeron built install, no development or unsigned one does,
+   * and an exceptional permission (`system.*`, `feature.*`) is refused unless `allow` lists it.
+   * Official apps are not concerned.
+   */
+  isolation: z.strictObject({ on: z.boolean(), allow: z.array(z.string()).max(64) }),
 });
 
 /** One permission of a waiting version, against the live one. */
@@ -791,24 +816,44 @@ export const operations = {
       history: z.array(z.json()),
     }),
   },
-  /** Whether only Official and Partner versions install here (off by default). */
-  "admin.trust.get": {
-    kind: "admin",
-    args: z.strictObject({}),
-    result: z.strictObject({ only_trusted: z.boolean(), official_builds_only: z.boolean() }),
-  },
+  /** What the admins ask of every version that installs here (everything off by default). */
+  "admin.trust.get": { kind: "admin", args: z.strictObject({}), result: TrustPolicy },
   /**
    * Turns "only Official and Partner apps" on or off, and, when given, "only apps built by
-   * Forgeron Cloud" (a version a developer built themselves and Forgeron counter-signed is then
-   * refused). Apps already installed keep running.
+   * Forgeron Cloud" and isolation mode. Apps already installed keep running.
    */
   "admin.trust.set": {
     kind: "admin",
     args: z.strictObject({
       only_trusted: z.boolean(),
       official_builds_only: z.boolean().optional(),
+      isolation: TrustPolicy.shape.isolation.optional(),
     }),
-    result: z.strictObject({ only_trusted: z.boolean(), official_builds_only: z.boolean() }),
+    result: TrustPolicy,
+  },
+  /**
+   * Checks every installed version (live, kept, waiting) against Forgeron's latest revocation
+   * list, read again first where the server can. `sequence` is 0 while it holds none.
+   */
+  "admin.trust.check": {
+    kind: "admin",
+    args: z.strictObject({}),
+    result: z.strictObject({
+      sequence: z.int().min(0),
+      issued_at: Timestamp.nullable(),
+      next_update: Timestamp.nullable(),
+      /** The list is more than 30 days late: what was revoked since is not known (SF6010). */
+      stale: z.boolean(),
+      versions: z.array(
+        z.strictObject({
+          app: AppId,
+          version: z.string(),
+          digest: z.string(),
+          state: z.enum(["live", "kept", "waiting"]),
+          revoked: Revoked.nullable(),
+        }),
+      ),
+    }),
   },
   /** Puts the waiting version live, as the admin of the ticket. */
   "admin.apps.approve": {

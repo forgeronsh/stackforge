@@ -213,7 +213,7 @@ pub fn admin_op_permission(op: &str) -> Option<&'static str> {
         "admin.teams.put" | "admin.teams.set_member" => "teams.write",
         "admin.apps.list" => "access.read",
         "admin.apps.set_access" => "access.write",
-        "admin.apps.versions" | "admin.trust.get" => "apps.read",
+        "admin.apps.versions" | "admin.trust.get" | "admin.trust.check" => "apps.read",
         "admin.apps.approve" | "admin.apps.decline" | "admin.trust.set" => "apps.approve",
         "admin.apps.rollback" => "apps.publish",
         "admin.marketplace.list" | "admin.marketplace.request" => "marketplace.read",

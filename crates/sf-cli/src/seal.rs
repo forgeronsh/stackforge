@@ -18,7 +18,7 @@ use sf_diagnostics::Finding;
 use sf_install::seal::{ed25519_spki, permission_ids, pre_auth_encoding};
 use sf_term::Term;
 
-use crate::cli::{InitRootArgs, SealArgs};
+use crate::cli::{InitRootArgs, TrustSealArgs};
 use crate::codes;
 use crate::failure::Failure;
 
@@ -347,7 +347,7 @@ pub fn clearances(
 }
 
 /// `stackforge trust seal`: for an Organization that keeps its keys off its servers.
-pub fn run_seal(term: &Term, args: &SealArgs) -> Result<Exit, Failure> {
+pub fn run_seal(term: &Term, args: &TrustSealArgs) -> Result<Exit, Failure> {
     let mut files = read_bundle(&args.bundle)?;
     let release = seal(&mut files, &Keys::at(&args.keys), &args.org)?;
     let out = args

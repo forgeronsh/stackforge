@@ -12,6 +12,12 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 
 import type { BuildObject } from "./builds.ts";
 import type { LogObject } from "./log.ts";
+import type {
+  NewRevocation,
+  RevocationRefusal,
+  RevocationsObject,
+  SignedRevocations,
+} from "./revocations.ts";
 import { localSigner, type Signer } from "./signer.ts";
 import {
   countersignBundle,
@@ -38,6 +44,8 @@ export interface SealBindings {
   SF_OFFICIAL_ID?: string;
   /** The official authority's private key, Ed25519 PKCS #8 in base64: a secret. */
   SF_OFFICIAL_KEY?: string;
+  /** Forgeron's revocation list, which this Worker signs (`SF_REVOCATION_KEY`, `_ID`). */
+  SF_REVOCATIONS?: DurableObjectNamespace<RevocationsObject>;
 }
 
 /** Why the Seal Worker did not seal. */
@@ -131,6 +139,23 @@ export default class SealService extends WorkerEntrypoint<SealBindings> {
     return reply;
   }
 
+  /** Revokes something for every server (C9): the new list, signed by the revocation key. */
+  async revoke(
+    entry: NewRevocation,
+  ): Promise<({ ok: true } & SignedRevocations) | { ok: false; reason: RevocationRefusal }> {
+    return (await this.#revocations()?.add(entry)) ?? { ok: false, reason: "not_configured" };
+  }
+
+  /** The revocation list now; `null` while this Worker has no revocation key. */
+  async revocations(): Promise<SignedRevocations | null> {
+    return (await this.#revocations()?.current()) ?? null;
+  }
+
+  #revocations(): DurableObjectStub<RevocationsObject> | undefined {
+    const ns = this.env.SF_REVOCATIONS;
+    return ns?.get(ns.idFromName("revocations"));
+  }
+
   /** The log's public read API (`/checkpoint`, `/tile/…`), for the platform to serve. */
   override async fetch(request: Request): Promise<Response> {
     const logs = this.env.SF_LOG;
@@ -140,3 +165,4 @@ export default class SealService extends WorkerEntrypoint<SealBindings> {
 }
 
 export { LogObject } from "./log.ts";
+export { RevocationsObject } from "./revocations.ts";

@@ -44,7 +44,7 @@ const LEFT_OUT: [&str; 9] = [
     "admin.sock",
     HELD,
     "codemode",
-    "launcher.mjs",
+    "launcher",
     "outbox",
     "removed",
     RESTORING,

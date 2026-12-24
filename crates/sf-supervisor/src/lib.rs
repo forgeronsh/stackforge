@@ -9,7 +9,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::{Child, ChildStdin, Command};
 
 /// The launcher, written into the host's state folder before the app starts.
 pub const LAUNCHER: &str = include_str!("launcher.mjs");
@@ -30,7 +30,14 @@ pub struct Launch {
     pub args: Vec<String>,
     pub cwd: PathBuf,
     pub env: BTreeMap<String, String>,
+    /// Whether it gets the environment of this process too: on a computer, never on a server,
+    /// where it may hold secrets.
+    pub inherit_env: bool,
 }
+
+/// What a process gets of this one's environment in any case: where programs are, and the words
+/// and the time of the machine.
+const KEPT: [&str; 5] = ["PATH", "LANG", "LC_ALL", "TZ", "TMPDIR"];
 
 /// Why the app could not start.
 #[derive(Debug, thiserror::Error)]
@@ -69,6 +76,9 @@ pub fn write_launcher(dir: &Path) -> Result<PathBuf, StartError> {
 /// A running app process.
 pub struct AppProcess {
     child: Child,
+    /// Nothing is written there: it closes when this process dies, however it dies, and the
+    /// launcher then exits. Kept apart from `child`, whose `wait` would close it.
+    alive: Option<ChildStdin>,
 }
 
 impl AppProcess {
@@ -84,15 +94,20 @@ impl AppProcess {
         command
             .args(&launch.args)
             .current_dir(&launch.cwd)
-            .envs(&launch.env)
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        if !launch.inherit_env {
+            command.env_clear();
+            command.envs(KEPT.iter().filter_map(|k| Some((k, std::env::var_os(k)?))));
+        }
+        command.envs(&launch.env).env("STACKFORGE_PARENT_PIPE", "1");
         let mut child = command.spawn().map_err(|source| StartError::Spawn {
             runtime: launch.runtime.display().to_string(),
             source,
         })?;
+        let alive = child.stdin.take();
         if let Some(out) = child.stdout.take() {
             let on_line = on_line.clone();
             tokio::spawn(async move {
@@ -110,7 +125,7 @@ impl AppProcess {
                 }
             });
         }
-        Ok(Self { child })
+        Ok(Self { child, alive })
     }
 
     #[must_use]
@@ -155,18 +170,12 @@ impl AppProcess {
         }
     }
 
-    /// Stops the process: SIGTERM where there is one, then a kill after `grace`.
+    /// Stops the process: its input closes, which the launcher takes as the end (no signal, which
+    /// needs a program that a small container lacks), then a kill after `grace`.
     pub async fn stop(mut self, grace: Duration) {
-        #[cfg(unix)]
-        if let Some(pid) = self.child.id() {
-            let _status = Command::new("kill")
-                .arg("-TERM")
-                .arg(pid.to_string())
-                .status()
-                .await;
-            if tokio::time::timeout(grace, self.child.wait()).await.is_ok() {
-                return;
-            }
+        drop(self.alive.take());
+        if tokio::time::timeout(grace, self.child.wait()).await.is_ok() {
+            return;
         }
         let _killed = self.child.kill().await;
     }

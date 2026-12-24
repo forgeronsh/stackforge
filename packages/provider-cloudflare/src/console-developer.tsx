@@ -68,6 +68,7 @@ function VisibilityTag({ visibility }: { visibility: Visibility }) {
 const STATE: Record<SubmissionState, [string, Tone]> = {
   uploading: ["Uploading", "gray"],
   building: ["Building", "blue"],
+  "waiting-seal": ["Waiting for your seal", "amber"],
   "in-review": ["In review", "amber"],
   published: ["Published", "green"],
   "changes-requested": ["Changes requested", "amber"],
@@ -93,7 +94,7 @@ const Code = ({ children }: { children: ReactNode }) => <code className="fg-mono
 function steps(s: Submission): { title: string; state: TimelineState; line: ReactNode }[] {
   const profile = s.target === "profile";
   const order: SubmissionState[] = profile
-    ? ["uploading", "building", "published"]
+    ? ["uploading", "building", "waiting-seal", "published"]
     : ["in-review", "published"];
   const at = order.indexOf(s.state);
   const last = order.length - 1;
@@ -529,7 +530,7 @@ export function SubmissionBody({ s, reviewer }: { s: Submission; reviewer?: bool
         title={s.target === "profile" ? "Note" : "Note for the reviewer"}
         line={s.note === "" ? <Faint>None</Faint> : s.note}
       />
-      {!reviewer && ["uploading", "building", "in-review"].includes(s.state) ? (
+      {!reviewer && ["uploading", "building", "waiting-seal", "in-review"].includes(s.state) ? (
         <div className="fg-b-row">
           <Post
             action="/developer/submissions/withdraw"

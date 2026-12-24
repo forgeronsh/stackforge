@@ -29,7 +29,6 @@ use std::time::Duration;
 use sf_core::host::{Actor, TicketIssuer};
 use sf_front::{BoxFuture, ByLabel, Front, Lease, Sites, Upstream};
 use sf_host::{Clock, SignedTickets};
-use sf_supervisor::Launch;
 use sf_supervisor::slot::{Policy, Slot, SlotEvent, SlotMetrics, StopReason};
 use tokio::net::TcpListener;
 use tokio::sync::{oneshot, watch};
@@ -51,6 +50,7 @@ use crate::mcp::{MCP_LABEL, McpApp, McpSite};
 use crate::server::{Gauges, ServerConfig, ServerEvent, StateLock, Traffic};
 use crate::sign_in::{AppGate, AppInfo, Org, SIGN_IN_LABEL, SentMail, SignInConfig, SignInSite};
 use crate::smtp::MailQueue;
+use crate::trust::ServerTrust;
 
 /// One app of the server.
 #[derive(Debug, Clone)]
@@ -91,6 +91,12 @@ pub struct ServeConfig {
     pub sign_in: Option<SignInConfig>,
     /// What a server in production adds; `None`: plain HTTP on a computer.
     pub server: Option<ServerConfig>,
+}
+
+impl ServeConfig {
+    fn fence(&self) -> app::Fence {
+        app::Fence(self.server.as_ref().and_then(|s| s.sandbox.clone()))
+    }
 }
 
 /// Where the runtime finds what its self-check believes (C9).
@@ -636,9 +642,15 @@ impl Server {
             })
         };
         let sockets = app::socket_dir(&config.state_dir);
+        // What another run left, however it ended.
+        let _absent = std::fs::remove_dir_all(&sockets);
         mkdir(&sockets)?;
+        // In a folder of its own: Bun reads the folder of the file it runs, and a confined app
+        // must not see the state folder.
+        let launcher_dir = config.state_dir.join("launcher");
+        mkdir(&launcher_dir)?;
         let launcher =
-            sf_supervisor::write_launcher(&config.state_dir).map_err(|e| ServeError::State {
+            sf_supervisor::write_launcher(&launcher_dir).map_err(|e| ServeError::State {
                 path: config.state_dir.clone(),
                 source: std::io::Error::other(e.to_string()),
             })?;
@@ -680,11 +692,12 @@ impl Server {
                     sockets: sockets.clone(),
                     launcher: launcher.clone(),
                     js_runtime: config.js_runtime.clone(),
+                    fence: config.fence(),
                     slot_policy: config.policy.clone(),
                     integrity: watch.clone(),
                     sink: Arc::clone(&sink),
                     org: org.clone(),
-                    admin,
+                    admin: admin.clone(),
                     bridges: Arc::clone(&bridges),
                     mail: mail.clone(),
                 },
@@ -755,7 +768,19 @@ impl Server {
                 .admin_socket
                 .clone()
                 .unwrap_or_else(|| sockets.join("admin.sock"));
-            match install::serve_admin(&socket, floor, install, Arc::clone(&gauges)) {
+            let served = ServerTrust::open(install.policy.clone(), &config.state_dir)
+                .map(Arc::new)
+                .map_err(|source| DevError::State {
+                    path: config.state_dir.join("trust.json"),
+                    source,
+                })
+                .and_then(|trust| {
+                    if let Some(admin) = &admin {
+                        admin.set_trust(Arc::clone(&trust));
+                    }
+                    install::serve_admin(&socket, floor, install, trust, Arc::clone(&gauges))
+                });
+            match served {
                 Ok(task) => beside.push(task),
                 Err(source) => {
                     stop_installed(&known).await;
@@ -781,6 +806,7 @@ impl Server {
             let code_mode = match config.sign_in.as_ref().map(|s| s.mcp_tools) {
                 Some(McpTools::Classic) => None,
                 _ => Some(Arc::new(CodeMode::new(
+                    config.fence(),
                     config.js_runtime.clone(),
                     config.state_dir.join("codemode"),
                 ))),
@@ -1072,8 +1098,11 @@ fn boot_app(
         path: data.clone(),
         source,
     })?;
-    let host_socket = sockets.join(format!("{}.host.sock", spec.name));
-    let app_socket = sockets.join(format!("{}.app.sock", spec.name));
+    let (host_socket, app_socket) =
+        app::app_sockets(sockets, &spec.name).map_err(|source| DevError::State {
+            path: sockets.to_path_buf(),
+            source,
+        })?;
     let name = spec.name.clone();
     let outer = Arc::clone(sink);
     let app_sink: Sink = Arc::new(move |event| {
@@ -1119,15 +1148,18 @@ fn boot_app(
         },
     )?;
     integrity.adopt(&opened.host);
-    let launch = Launch {
-        runtime: config.js_runtime.clone(),
-        args: vec![
-            launcher.display().to_string(),
-            bundle.entry.display().to_string(),
-        ],
-        cwd: spec.bundle_dir.clone(),
-        env: app::app_env(&host_socket, opened.token, &app_socket, false),
-    };
+    let launch = app::launch(
+        &config.fence(),
+        &config.js_runtime,
+        launcher,
+        (&spec.bundle_dir, &bundle.entry),
+        (&host_socket, &app_socket),
+        opened.token,
+    )
+    .map_err(|source| DevError::State {
+        path: app_socket.clone(),
+        source,
+    })?;
     let mut policy = config.policy.clone();
     if spec.always_on {
         policy.idle_stop = None;

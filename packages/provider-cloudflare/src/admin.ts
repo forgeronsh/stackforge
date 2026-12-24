@@ -29,11 +29,14 @@ import {
   type Grants,
   type MarketplaceStore,
 } from "@stackforge/host-core";
-import type {
-  HistoryEntry,
-  InstallState,
-  Release,
-  SecretDeclaration,
+import { revocationsStale, revokedSet, type Revocations } from "@stackforge/contracts/trust";
+import {
+  revocationOf,
+  shownLevel,
+  type HistoryEntry,
+  type InstallState,
+  type Release,
+  type SecretDeclaration,
 } from "@stackforge/host-core/install";
 
 /** A person of the directory, as the Org Host lists them. */
@@ -91,8 +94,14 @@ export interface AdminOrg {
   setOnlyTrusted(value: boolean): void;
   officialBuildsOnly(): boolean;
   setOfficialBuildsOnly(value: boolean): void;
+  isolation(): { on: boolean; allow: string[] };
+  setIsolation(value: { on: boolean; allow: string[] }): void;
+  /** Reads Forgeron's revocation list again, when it can be reached. */
+  refreshRevocations(): Promise<void>;
   installState(app: string): InstallState | null;
   installHistory(app: string): HistoryEntry[];
+  /** Forgeron's revocation list, `null` before the first one. */
+  revocations(): Revocations | null;
   approveInstall(app: string, by: string): Promise<InstallResult>;
   declineInstall(app: string, by: string): Promise<InstallResult>;
   rollbackInstall(
@@ -173,16 +182,71 @@ const sentence = (error: unknown): string => {
   return body.charAt(0).toUpperCase() + body.slice(1);
 };
 
-const version = (release: Release, live: boolean) => ({
-  version: release.version,
-  digest: release.digest,
-  received_at: release.receivedAt,
-  live_since: live ? (release.liveSince ?? release.receivedAt) : null,
-  sealed_by: release.sealedBy,
-  distribution: release.distribution,
-  trust_level: release.trustLevel ?? "developer",
-  ...(release.trustNote === undefined ? {} : { trust_note: release.trustNote }),
+/** What was revoked under `release`, and why; `null` when nothing was. */
+const revoked = (release: Release, list: Revocations | null) => {
+  const gone = revocationOf(release, list?.entries ?? []);
+  if (gone === null) return null;
+  const { kind, subject, reason, revokedAt } = gone;
+  return { kind, subject, reason, at: revokedAt };
+};
+
+const trustPolicy = (org: AdminOrg) => ({
+  only_trusted: org.onlyTrusted(),
+  official_builds_only: org.officialBuildsOnly(),
+  isolation: org.isolation(),
 });
+
+/** Every installed version against the revocation list held now. */
+const trustCheck = (org: AdminOrg) => {
+  const list = org.revocations();
+  return {
+    sequence: list?.sequence ?? 0,
+    issued_at: list?.issuedAt ?? null,
+    next_update: list?.nextUpdate ?? null,
+    stale: list !== null && revocationsStale(list, new Date().toISOString()),
+    versions: org.apps().flatMap(({ app }) => {
+      const state = org.installState(app);
+      if (state === null) return [];
+      const one = (release: Release, at: "live" | "kept" | "waiting") => ({
+        app,
+        version: release.version,
+        digest: release.digest,
+        state: at,
+        revoked: revoked(release, list),
+      });
+      return [
+        ...(state.current === null ? [] : [one(state.current, "live")]),
+        ...state.kept.map((r) => one(r, "kept")),
+        ...(state.pending === null ? [] : [one(state.pending.release, "waiting")]),
+      ];
+    }),
+  };
+};
+
+/** A version as an admin sees it now: its level, and what was revoked under it since. */
+const version = (release: Release, live: boolean, list: Revocations | null) => {
+  const { level, note } = shownLevel(
+    release,
+    list === null ? new Set() : revokedSet(list),
+    new Date().toISOString(),
+  );
+  const gone = revoked(release, list);
+  return {
+    version: release.version,
+    digest: release.digest,
+    received_at: release.receivedAt,
+    live_since: live ? (release.liveSince ?? release.receivedAt) : null,
+    sealed_by: release.sealedBy,
+    distribution: release.distribution,
+    trust_level: level,
+    ...(note === null ? {} : { trust_note: note }),
+    ...(gone === null
+      ? {}
+      : {
+          revoked: gone,
+        }),
+  };
+};
 
 type Permissions = Record<string, { level?: string; why?: string; targets?: string[] }>;
 
@@ -389,12 +453,13 @@ async function run(
       if (row === null) return refuse(`No app ${args.app} here.`);
       const state = org.installState(row.app);
       if (state === null) return refuse(`${args.app} is not installed from sealed bundles.`);
+      const list = org.revocations();
       return ok({
-        live: state.current ? version(state.current, true) : null,
-        kept: state.kept.map((r) => version(r, false)),
+        live: state.current ? version(state.current, true, list) : null,
+        kept: state.kept.map((r) => version(r, false, list)),
         waiting: state.pending
           ? {
-              version: version(state.pending.release, false),
+              version: version(state.pending.release, false, list),
               added: state.pending.added,
               permissions: permissionChanges(
                 state.current?.permissions as Permissions | undefined,
@@ -406,18 +471,16 @@ async function run(
       });
     }
     case "admin.trust.get":
-      return ok({
-        only_trusted: org.onlyTrusted(),
-        official_builds_only: org.officialBuildsOnly(),
-      });
+      return ok(trustPolicy(org));
     case "admin.trust.set":
       org.setOnlyTrusted(args.only_trusted);
       if (args.official_builds_only !== undefined)
         org.setOfficialBuildsOnly(args.official_builds_only);
-      return ok({
-        only_trusted: args.only_trusted,
-        official_builds_only: org.officialBuildsOnly(),
-      });
+      if (args.isolation !== undefined) org.setIsolation(args.isolation);
+      return ok(trustPolicy(org));
+    case "admin.trust.check":
+      await org.refreshRevocations();
+      return ok(trustCheck(org));
     case "admin.apps.approve":
     case "admin.apps.decline":
     case "admin.apps.rollback": {

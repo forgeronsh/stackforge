@@ -9,7 +9,8 @@
  * - `stackforge publish` sends the source, sealed by the developer's device (their seal over
  *   the list of files: path, digest, size). The submission goes `uploading`, then `building`
  *   (built by Forgeron Cloud from that source and sealed by Forgeron, for every Organization),
- *   then `published`: a release on the developer's profile, private until they share it.
+ *   then `waiting-seal` (the developer's device seals the very bundle that was built), then
+ *   `published`: a release on the developer's profile, private until they share it.
  * - On the profile an app is private (the developer's own Organizations), shared by link,
  *   public, or in the Marketplace. Visibility lives here, not in the seal: changing it never
  *   reseals the bundle.
@@ -58,6 +59,7 @@ export interface DeveloperSeal {
 export type SubmissionState =
   | "uploading"
   | "building"
+  | "waiting-seal"
   | "in-review"
   | "published"
   | "changes-requested"
@@ -66,7 +68,12 @@ export type SubmissionState =
   | "failed";
 
 /** The states a submission still moves from: one per app at a time. */
-const OPEN_STATES: readonly SubmissionState[] = ["uploading", "building", "in-review"];
+const OPEN_STATES: readonly SubmissionState[] = [
+  "uploading",
+  "building",
+  "waiting-seal",
+  "in-review",
+];
 
 /**
  * The decisions of a review, by code (the T-codes of the docs): 2xx publishes, 4xx asks for a
@@ -96,7 +103,7 @@ export interface Developer {
   joined: string;
 }
 
-/** A key for a CI job: it builds and counter-signs, nothing else. The secret is never kept. */
+/** A key for a CI job: it has bundles sealed, nothing else. The secret is never kept. */
 export interface ServiceKey {
   id: string;
   account: string;
@@ -121,6 +128,13 @@ interface Decision {
   at: string;
 }
 
+/** The statement a developer seals: Forgeron's own, in base64, and until when. */
+interface Sealing {
+  bundle: string;
+  statement: string;
+  expiresAt: string;
+}
+
 export interface Submission {
   id: string;
   account: string;
@@ -143,6 +157,8 @@ export interface Submission {
   error: string | null;
   /** The developer's seal over the source list (profile releases). */
   seal: DeveloperSeal | null;
+  /** What the developer has to seal, while it waits for that. */
+  sealing: Sealing | null;
   created: string;
   updated: string;
 }
@@ -199,7 +215,7 @@ export interface PartnerRequest {
   by: string | null;
 }
 
-/** A bundle Forgeron counter-signed for a production, built by the developer. */
+/** A bundle Forgeron sealed for a production, built by the developer. */
 export interface Countersigned {
   digest: string;
   app: string;
@@ -249,6 +265,7 @@ const DEVELOPER_SCHEMA = [
 const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["submission", "target", "TEXT NOT NULL DEFAULT 'marketplace'"],
   ["submission", "seal", "TEXT"],
+  ["submission", "sealing", "TEXT"],
 ];
 
 /** The publisher's name: what a person reads, 1 to 80 characters. */
@@ -293,6 +310,7 @@ function submissionOf(r: Row): Submission {
     decision: parsed(r.decision ?? null, null as Decision | null),
     error: text(r.error ?? null),
     seal: parsed(r.seal ?? null, null as DeveloperSeal | null),
+    sealing: parsed(r.sealing ?? null, null as Sealing | null),
     created: String(r.created),
     updated: String(r.updated),
   };
@@ -410,7 +428,7 @@ export class DeveloperStore {
     fields: Partial<Omit<Submission, "id" | "account" | "app" | "created" | "target">>,
     now: string,
   ): Submission | null {
-    const json = new Set(["files", "missing", "paths", "about", "decision", "seal"]);
+    const json = new Set(["files", "missing", "paths", "about", "decision", "seal", "sealing"]);
     const names = Object.keys(fields);
     if (names.length > 0)
       this.#sql.exec(
