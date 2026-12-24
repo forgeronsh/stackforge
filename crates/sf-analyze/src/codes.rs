@@ -157,6 +157,11 @@ pub const CODES: &[Code] = &[
             "A migration is declared destructive: the update waits for a confirmation",
         )
     },
+    error(
+        "SF1039",
+        "The app declares something Stackforge does not support yet",
+    ),
+    error("SF1040", "A rate limit cannot be applied as written"),
 ];
 
 /// The registry entry of a code this crate emits.

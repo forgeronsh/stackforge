@@ -138,7 +138,6 @@ fn the_skeleton_lists_definitions_as_the_worker_compares_them() {
         skeleton["permissions"],
         json!([
             "email.send",
-            "chat.send",
             "notifications.in-app",
             "jobs.background",
             "mcp.expose",
@@ -205,7 +204,7 @@ fn the_manifest_reads_the_literals_and_resolves_the_defaults() {
     );
     assert_eq!(
         m["messages"]["deal-stale"]["channels"],
-        json!(["in-app", "email", "chat"])
+        json!(["in-app", "email"])
     );
     assert_eq!(
         m["access"]["levels"],
@@ -280,7 +279,7 @@ fn the_broken_app_breaks_every_rule() {
         "SF1001", "SF1002", "SF1003", "SF1004", "SF1005", "SF1006", "SF1007", "SF1008", "SF1009",
         "SF1010", "SF1011", "SF1012", "SF1013", "SF1014", "SF1015", "SF1016", "SF1017", "SF1019",
         "SF1020", "SF1023", "SF1024", "SF1025", "SF1026", "SF1027", "SF1028", "SF1029", "SF1030",
-        "SF1031", "SF1032", "SF1033", "SF1034", "SF1035", "SF1036", "SF1037", "SF1038",
+        "SF1031", "SF1032", "SF1033", "SF1034", "SF1035", "SF1036", "SF1037", "SF1038", "SF1039",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -353,6 +352,108 @@ fn no_app_ts_is_an_error_without_a_place() {
     let d = serde_json::to_value(&analysis.diagnostics).unwrap();
     assert_eq!(d[0]["code"], "SF1022");
     assert_eq!(d[0]["location"], Value::Null);
+}
+
+/// The messages of one code, for an app of these files.
+fn messages(files: &[(&str, &str)], code: &str) -> Vec<String> {
+    let files: Vec<SourceFile> = files
+        .iter()
+        .map(|(path, text)| SourceFile {
+            path: (*path).to_owned(),
+            text: (*text).to_owned(),
+        })
+        .collect();
+    analyze_sources(&files)
+        .unwrap()
+        .diagnostics
+        .iter()
+        .map(|d| serde_json::to_value(d).unwrap())
+        .filter(|d| d["code"] == code)
+        .map(|d| d["message"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn what_no_host_serves_yet_is_refused_and_never_asked_for() {
+    let files = [
+        (
+            "app.ts",
+            r#"import { app } from "@stackforge/sdk";
+export default app({
+  id: "a.b", name: "A", modules: ["deals"],
+  permissions: { "ai.tokens": { level: "sensitive", why: "Sum up." } },
+  connectors: { crm: { provider: "x" } },
+  data: [{ domain: "a.customers", mode: "read", fields: ["name"], why: "Names." }],
+});
+"#,
+        ),
+        (
+            "bridges/deals.bridge.ts",
+            r#"import { bridge } from "@stackforge/sdk";
+export default bridge({ major: 1, provides: { moved: { event: "deal.moved" }, move: { action: "deals.move" } } });
+"#,
+        ),
+        (
+            "modules/deals/handlers/paid.handler.ts",
+            r#"import { handler } from "@stackforge/sdk";
+export const paid = handler({ name: "paid", event: "invoice.paid", mode: "queue", from: "acme.billing" }, async () => {});
+"#,
+        ),
+        (
+            "modules/deals/messages/late.message.ts",
+            r#"import { message, z } from "@stackforge/sdk";
+export const late = message({ name: "late", payload: z.object({}) }, { sms: () => ({ text: "x" }), chat: () => ({ text: "x" }) });
+"#,
+        ),
+    ];
+    let found = messages(&files, "SF1039");
+    for what in [
+        "\"ai.tokens\"",
+        "connectors",
+        "`data`",
+        "(`moved`)",
+        "(`from`)",
+        "the sms channel",
+        "the chat channel",
+    ] {
+        assert_eq!(
+            found.iter().filter(|m| m.contains(what)).count(),
+            1,
+            "{what}: {found:#?}"
+        );
+    }
+    assert_eq!(found.len(), 7, "{found:#?}");
+    // Asking for the permission would not help.
+    assert_eq!(messages(&files, "SF1020"), Vec::<String>::new());
+}
+
+#[test]
+fn a_rate_limit_the_host_would_refuse_is_told_at_build() {
+    let with = |limit: &str| {
+        let text = format!(
+            "import {{ query, z }} from \"@stackforge/sdk\";\nexport const list = query({{ name: \"deals.list\", description: \"Lists.\", access: \"read\", input: z.object({{}}), rateLimit: {limit} }}, async () => []);\n"
+        );
+        messages(&[("modules/deals/queries/list.query.ts", &text)], "SF1040")
+    };
+    for good in [
+        r#"{ per: "person", max: 10, window: "1h" }"#,
+        r#"{ per: "app", max: 1, window: "365d" }"#,
+    ] {
+        assert_eq!(with(good), Vec::<String>::new(), "{good}");
+    }
+    for (bad, what) in [
+        (r#"{ per: "team", max: 10, window: "1h" }"#, "`per`"),
+        (r#"{ per: "app", max: 0, window: "1h" }"#, "`max`"),
+        (r#"{ per: "app", max: 1.5, window: "1h" }"#, "`max`"),
+        (r#"{ per: "app", max: 5, window: "1 hour" }"#, "`window`"),
+        (r#"{ per: "app", max: 5, window: "366d" }"#, "`window`"),
+    ] {
+        let found = with(bad);
+        assert!(
+            found.len() == 1 && found[0].contains(what),
+            "{bad}: {found:?}"
+        );
+    }
 }
 
 #[test]

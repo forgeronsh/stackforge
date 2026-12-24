@@ -17,6 +17,8 @@ use crate::{ANALYZER_NAME, ANALYZER_VERSION, SourceFile};
 /// The format of the manifest this crate writes the static part of.
 pub const MANIFEST_FORMAT: &str = "stackforge.manifest/4";
 const MAX_LINES: usize = 300;
+/// The longest window of a rate limit, `rate_window_seconds` of host-api/1: a year.
+const RATE_WINDOW_SECONDS: i64 = 31_536_000;
 const MESSAGE_CHANNELS: &[&str] = &["in-app", "email", "sms", "chat"];
 
 /// Where a file stands in the project.
@@ -251,6 +253,8 @@ pub fn analyze(files: &[SourceFile]) -> Output {
     check_access(&decls, &levels, &mut findings);
     check_permissions(app, &decls, &mut findings);
     check_modules(app, &decls, &parsed, &mut findings);
+    check_not_ready(app, &decls, &mut findings);
+    check_rate_limits(&decls, &mut findings);
 
     let manifest = build_manifest(app, &decls, &parsed, files);
     let skeleton = build_skeleton(app, &decls, &parsed, &manifest);
@@ -1006,6 +1010,15 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
             );
             continue;
         };
+        if let Some(what) = catalog::not_ready(id) {
+            findings.push(not_ready(
+                app.path,
+                request.range,
+                &format!("\"{id}\" ({what})"),
+                "remove it from the permissions of app.ts",
+            ));
+            continue;
+        }
         match request.get("level").and_then(Node::as_str) {
             Some(level) if level == expected => {}
             Some(level) => findings.push(Finding::new(
@@ -1113,6 +1126,16 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
     }
     let mut seen: HashSet<(&str, &str)> = HashSet::new();
     for (permission, path, range, what) in uses {
+        if catalog::not_ready(permission).is_some() {
+            let help = match permission {
+                "sms.send" | "chat.send" => "use the `email` or `in-app` channel",
+                _ => "remove it",
+            };
+            if seen.insert((permission, path)) {
+                findings.push(not_ready(path, range, &what, help));
+            }
+            continue;
+        }
         if asked.contains(permission) || !seen.insert((permission, path)) {
             continue;
         }
@@ -1138,6 +1161,116 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
             });
         }
         findings.push(finding);
+    }
+}
+
+/// Something app code may write and no host does yet (SF1039).
+fn not_ready(path: &str, range: Range, what: &str, help: &str) -> Finding {
+    Finding::new(
+        "SF1039",
+        path,
+        range,
+        format!("Stackforge does not support {what} yet: it would do nothing"),
+    )
+    .help(help)
+}
+
+/// The options that no host serves yet and that need no permission. Those behind a permission
+/// are in [`catalog::not_ready`]. A block goes when its feature comes.
+fn check_not_ready(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
+    if let Some(app) = app
+        && let Some(node) = app.field("data")
+        && node.as_array().is_none_or(|a| !a.is_empty())
+    {
+        findings.push(not_ready(
+            app.path,
+            node.range,
+            "the shared data domains of `data`",
+            "remove `data`; to read another app's data, consume one of its bridge operations",
+        ));
+    }
+    for d in decls {
+        match d.function {
+            "handler" => {
+                if let Some(node) = d.field("from") {
+                    findings.push(not_ready(
+                        d.path,
+                        node.range,
+                        "a handler of another app's event (`from`)",
+                        "handle an event of this app, or read the other app from a job",
+                    ));
+                }
+            }
+            "bridge" => {
+                for (name, node) in d
+                    .field("provides")
+                    .and_then(Node::as_object)
+                    .unwrap_or_default()
+                {
+                    if node.get("event").is_some() {
+                        findings.push(not_ready(
+                            d.path,
+                            node.range,
+                            &format!("an event in a bridge (`{name}`)"),
+                            "publish an action: `{ action: \"...\" }`",
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The seconds of a window as `rateLimit` writes it (`30s`, `10m`, `1h`, `1d`).
+fn window_seconds(window: &str) -> Option<i64> {
+    let unit = match window.chars().last()? {
+        's' => 1,
+        'm' => 60,
+        'h' => 3600,
+        'd' => 86_400,
+        _ => return None,
+    };
+    let count = window.get(..window.len() - 1)?;
+    if count.starts_with('0') || !count.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    count.parse::<i64>().ok()?.checked_mul(unit)
+}
+
+/// A rate limit the host would refuse to count (SF1040).
+fn check_rate_limits(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
+    for d in decls {
+        // Not a literal: SF1012 says it.
+        let Some(limit) = d.field("rateLimit").filter(|n| n.to_json().is_some()) else {
+            continue;
+        };
+        let json = |key: &str| limit.get(key).and_then(Node::to_json);
+        let per = matches!(
+            limit.get("per").and_then(Node::as_str),
+            Some("person" | "app")
+        );
+        let max = json("max")
+            .and_then(|m| m.as_f64())
+            .is_some_and(|m| (1.0..=9_007_199_254_740_991.0).contains(&m) && m.fract() == 0.0);
+        let window = limit
+            .get("window")
+            .and_then(Node::as_str)
+            .and_then(window_seconds)
+            .is_some_and(|s| s <= RATE_WINDOW_SECONDS);
+        let wrong = if !per {
+            "`per` is \"person\" or \"app\""
+        } else if !max {
+            "`max` is a whole number of calls, 1 or more"
+        } else if !window {
+            "`window` is a number and s, m, h or d, a year at most"
+        } else {
+            continue;
+        };
+        findings.push(
+            Finding::new("SF1040", d.path, limit.range, wrong)
+                .help("write `rateLimit: { per: \"person\", max: 10, window: \"1h\" }`"),
+        );
     }
 }
 

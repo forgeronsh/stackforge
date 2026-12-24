@@ -54,6 +54,35 @@ describe("createWorker serves the app over HTTP", () => {
     expect(((await listed.json()) as { result: unknown[] }).result).toHaveLength(1);
   });
 
+  it("answers 429 and Retry-After past the rate limit of an action", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const { action, z } = await import("./index.ts");
+    const ping = action(
+      {
+        name: "deals.ping",
+        description: "Answers once a minute.",
+        access: "read",
+        input: z.object({}),
+        rateLimit: { per: "app", max: 1, window: "1m" },
+      },
+      () => "pong",
+    );
+    const { host } = serve();
+    const worker = createWorker({
+      definitions: [crmModule, ping],
+      connect: () => ({ call: async (call) => host.call(call) }),
+    });
+    const call = () => worker.fetch(post("/api/deals.ping", {}), { dev: true });
+    expect((await call()).status).toBe(200);
+    const refused = await call();
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("retry-after")).toBe("61");
+    expect(await refused.json()).toMatchObject({
+      ok: false,
+      error: { code: "RATE_LIMITED", retryAfter: 61 },
+    });
+  });
+
   it("accepts a date as an ISO string in the input", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     const { action, z } = await import("./index.ts");

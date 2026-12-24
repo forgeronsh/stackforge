@@ -20,6 +20,7 @@ describe("the host-api/1 suite", () => {
       "notification",
       "people",
       "queue-schedule",
+      "rate",
       "realtime",
       "secrets",
       "steps",
