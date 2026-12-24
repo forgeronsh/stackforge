@@ -339,6 +339,14 @@ export type Notify = <P>(
   payload: P,
 ) => Promise<void>;
 
+/** Where the app runs: one of its Organization's instances. */
+export interface Instance {
+  /** Its name, as `stackforge instance list` shows it: `main`, or `lyon`. */
+  readonly name: string;
+  /** The Organization's main instance; always true with one, and on this computer. */
+  readonly main: boolean;
+}
+
 /** The built-ins of the context. */
 export interface BaseContext {
   readonly clock: Clock;
@@ -347,6 +355,8 @@ export interface BaseContext {
   readonly telemetry: AppTelemetry;
   readonly audit: Audit;
   readonly person: Person;
+  /** The instance this runs in: an app can say that it is not the main one. */
+  readonly instance: Instance;
   readonly requestId: string;
   /** Throws FORBIDDEN unless the policy rule (`"deal.move"`) allows `subject` for this person. */
   authorize(rule: string, subject?: unknown): void;

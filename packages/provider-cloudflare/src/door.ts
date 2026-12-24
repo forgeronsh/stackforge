@@ -364,6 +364,7 @@ async function app(
         : new Request(url, { ...requestInit(request), headers: withoutPlatformCookies(request) }),
     host: door.appHost(hostName),
     hostName,
+    address: place.address,
     capability: door.capability,
     code: door.code(place.storage, installed.app, installed.digest),
     person: resolved.person,

@@ -30,6 +30,7 @@ export type {
   Files,
   Http,
   Ids,
+  Instance,
   JobRun,
   Kv,
   Realtime,

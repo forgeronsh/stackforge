@@ -44,6 +44,8 @@ export interface TestAppOptions {
   personSecrets?: Record<string, Record<string, string>>;
   /** Data domains whose owner approved the app; default: every domain app.ts asks for. */
   agreements?: string[];
+  /** The Organization's instance the app runs in (`ctx.instance`); default: `main`. */
+  instance?: string;
   /** The start of the clock; default 2027-01-01T09:00:00Z. */
   now?: string;
   /**
@@ -362,6 +364,8 @@ export function testApp(options: TestAppOptions): TestApp {
   );
   const accessGrants = options.access ?? appAccess.defaultGrants();
 
+  const where = options.instance === undefined ? {} : { instance: options.instance };
+
   const tableOf = (table: string | TableDefinition) => {
     const name = typeof table === "string" ? table : table.name;
     const found = registry.tables.get(name);
@@ -377,6 +381,7 @@ export function testApp(options: TestAppOptions): TestApp {
     const caller = (): Caller => ({
       person,
       requestId: `req_${String((counter += 1)).padStart(4, "0")}`,
+      ...where,
       ...(ticket === undefined ? {} : { ticket }),
     });
     const self: TestApp = {
@@ -443,6 +448,7 @@ export function testApp(options: TestAppOptions): TestApp {
           {
             person: { kind: "job", id: job.name, levels: [] },
             requestId: `job_${String((counter += 1)).padStart(4, "0")}`,
+            ...where,
           },
         ),
       runSchedule: (schedule, input, run = {}) =>
@@ -453,6 +459,7 @@ export function testApp(options: TestAppOptions): TestApp {
           {
             person: { kind: "job", id: schedule.name, levels: [] },
             requestId: `job_${String((counter += 1)).padStart(4, "0")}`,
+            ...where,
           },
         ),
       override: (values) => {

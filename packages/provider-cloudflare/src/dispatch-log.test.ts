@@ -13,6 +13,7 @@ function make(issue: () => Promise<string>, status = 200): Dispatch {
       body: "{}",
     }),
     host: { issueRequestTicket: issue, endRun: async () => {} } as unknown as Dispatch["host"],
+    address: "moreau",
     hostName: "org/app",
     capability: () => ({}),
     later: () => {},

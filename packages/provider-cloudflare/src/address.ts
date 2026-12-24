@@ -56,6 +56,12 @@ export function readPlace(label: string): { organization: string; instance: stri
   return INSTANCE_NAME.test(instance) ? { organization, instance } : null;
 }
 
+/** What the main instance goes by where instances are named; no other takes it. */
+export const MAIN_INSTANCE = "main";
+
+/** The name of the instance at an address label: `lyon` in `moreau--lyon`, or `main`. */
+export const instanceOf = (address: string) => readPlace(address)?.instance ?? MAIN_INSTANCE;
+
 /** The domains Forgeron Cloud answers under. */
 export interface Domains {
   /** The Organizations and their apps. */

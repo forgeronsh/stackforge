@@ -336,7 +336,8 @@ fn open(args: &VerifyArgs) -> Result<Opened, Failure> {
         return Err(failure);
     };
     let cloud = Cloud::new()?;
-    let org = cloud.organization(args.org.as_deref())?;
+    let to = crate::instance::target(&cloud, args.org.as_deref(), &args.instance, None)?;
+    let org = &to.address;
     let (status, body) = cloud.call(&RawCall {
         method: "GET",
         path: &format!("/v1/orgs/{org}/apps/{app}/versions/{version}/bundle"),
@@ -351,7 +352,7 @@ fn open(args: &VerifyArgs) -> Result<Opened, Failure> {
     Ok(Opened {
         files,
         from: Some(Sent {
-            organization: org,
+            organization: to.organization,
             app: app.to_owned(),
             version: version.to_owned(),
         }),
