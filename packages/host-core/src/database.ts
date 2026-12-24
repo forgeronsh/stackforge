@@ -32,7 +32,7 @@ const forbidden =
   /^\s*(create|alter|drop|attach|detach|pragma|vacuum|reindex|begin|commit|rollback|savepoint|release)\b/i;
 
 /** The host's own tables beside the app's: its migrations, its runs. */
-const hidden = /\b_sf_(run|step|host)\b/i;
+const hidden = /\b_sf_(run|step|wait|signal|host)\b/i;
 
 /** Only an insert has a row id of its own; SQLite would repeat the previous one otherwise. */
 const inserts = /^\s*(insert|replace)\b/i;

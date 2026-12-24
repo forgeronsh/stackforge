@@ -221,6 +221,11 @@
         "why": "Reminds the owner of a deal at the time they picked"
       }
     },
+    "workflows": {
+      "contract-signature": {
+        "why": "Waits for the signature of a contract, a week at most"
+      }
+    },
     "secrets": {
       "PAPPERS_API_KEY": {
         "why": "Company details from the SIREN"

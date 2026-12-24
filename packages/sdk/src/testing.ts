@@ -265,11 +265,12 @@ export function testApp(options: TestAppOptions): TestApp {
           kind: "schedule" as const,
           name,
         })),
-        // Jobs and schedules keep their durable steps under a resource of kind "job".
-        ...[...registry.schedules.keys(), ...registry.jobs.keys()].map((name) => ({
-          kind: "job" as const,
-          name,
-        })),
+        // Jobs, schedules and workflows keep their durable steps under a resource of kind "job".
+        ...[
+          ...registry.schedules.keys(),
+          ...registry.jobs.keys(),
+          ...registry.workflows.keys(),
+        ].map((name) => ({ kind: "job" as const, name })),
         ...registry.secrets.map((name) => ({ kind: "secret" as const, name })),
         ...registry.personSecrets.map((name) => ({
           kind: "secret" as const,

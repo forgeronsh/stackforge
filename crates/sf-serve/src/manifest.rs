@@ -231,6 +231,9 @@ impl AppBundle {
             resources.push(Resource::new(ResourceKind::Schedule, name.clone()));
             resources.push(Resource::new(ResourceKind::Job, name));
         }
+        for name in names(resources_of.and_then(|r| r.get("workflows"))) {
+            resources.push(Resource::new(ResourceKind::Job, name));
+        }
         for name in names(resources_of.and_then(|r| r.get("secrets"))) {
             resources.push(Resource::new(ResourceKind::Secret, name));
         }

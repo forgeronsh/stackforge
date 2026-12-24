@@ -1,12 +1,14 @@
 /**
  * The runs of an app: the work it asked for and that must happen, whatever stops in between. An
- * event for a handler, a timer, a firing of a cron. They live in the app's own database, beside
+ * event for a handler, a timer, a firing of a cron, a workflow. They live in the app's own database, beside
  * its tables, so that one transaction saves the rows an action writes and the work it starts, or
  * the rows of a step and the step itself. sf-host's `work.rs` keeps the same tables and gives the
  * same answers.
  *
- * A run waits (`ready`, with the time it wakes), is handed to the app (`running`) and ends
- * (`done`, or `failed` after its last try). Each time it is handed over it gets a new `attempt`:
+ * A run waits for its turn (`ready`, with the time it wakes), is handed to the app (`running`) and
+ * ends (`done`, `cancelled`, or `failed` after its last try). A workflow can also stop until a time
+ * or an event (`waiting`): what it waits for becomes a step when it is handed over again, so the
+ * app finds its steps in one order, always the same. Each time it is handed over it gets a new `attempt`:
  * what an older attempt still sends is refused, so two copies of a run never both write.
  */
 import {
@@ -49,7 +51,32 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS _sf_run_ended ON _sf_run (state, ended_at) WHERE ended_at IS NOT NULL`,
   `CREATE TABLE IF NOT EXISTS _sf_step (run TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL,
     PRIMARY KEY (run, name))`,
+  // What a workflow waits for. Over: `due` says since when, and `value` what the step gives. The
+  // row stays after, for `signal`: the next wait for the same event wants a later one.
+  `CREATE TABLE IF NOT EXISTS _sf_wait (run TEXT NOT NULL, step TEXT NOT NULL, event TEXT,
+    match TEXT, at INTEGER, due INTEGER, value TEXT, signal INTEGER, given INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (run, step))`,
+  `CREATE INDEX IF NOT EXISTS _sf_wait_event ON _sf_wait (event) WHERE due IS NULL`,
+  // The events that workflows wait for, while one goes on: an event may come before the wait.
+  `CREATE TABLE IF NOT EXISTS _sf_signal (seq INTEGER PRIMARY KEY, name TEXT NOT NULL,
+    payload TEXT NOT NULL)`,
 ];
+/** Columns that came after the tables: an app installed before gets them here. */
+const ADDED = [
+  ["_sf_run", "since", "INTEGER NOT NULL DEFAULT 0"],
+  ["_sf_run", "output", "TEXT"],
+  ["_sf_run", "sequence", "TEXT"],
+  ["_sf_step", "kind", "TEXT NOT NULL DEFAULT 'run'"],
+  ["_sf_step", "failed", "INTEGER NOT NULL DEFAULT 0"],
+] as const;
+const ADDED_INDEXES = [
+  `CREATE INDEX IF NOT EXISTS _sf_run_sequence ON _sf_run (name, sequence) WHERE sequence IS NOT NULL
+    AND ended_at IS NULL`,
+  `CREATE INDEX IF NOT EXISTS _sf_run_workflow ON _sf_run (since) WHERE kind = 'workflow'
+    AND ended_at IS NULL`,
+];
+/** The runs that go on, and the workflows among them: what those two indexes hold. */
+const LIVE = "ended_at IS NULL";
 
 const SECOND = 1000;
 const DAY = 86_400 * SECOND;
@@ -63,12 +90,41 @@ const KEEP = { done: 7 * DAY, failed: 30 * DAY };
 const iso = (ms: number) => new Date(ms).toISOString().replace(".000Z", "Z");
 const parse = (cell: SqlCell | undefined) => JSON.parse(String(cell ?? "null")) as never;
 
+function stepText(value: unknown): string {
+  const text = JSON.stringify(value);
+  if (byteLength(text) > limits.step_value_bytes)
+    throw new Failure(
+      hostError("too_large", `A step value holds at most ${limits.step_value_bytes} bytes.`),
+    );
+  return text;
+}
+
+/** The fields to match, always written the same way: two waits for the same thing are told so. */
+const sorted = (match: Record<string, unknown>) =>
+  JSON.stringify(Object.entries(match).toSorted(([a], [b]) => (a < b ? -1 : 1)));
+
+/** Whether an event has the fields a wait asks for. */
+function matches(match: SqlCell, payload: unknown): boolean {
+  if (match === null) return true;
+  if (payload === null || typeof payload !== "object") return false;
+  return (JSON.parse(String(match)) as [string, unknown][]).every(
+    ([field, value]) =>
+      Object.hasOwn(payload, field) && (payload as Record<string, unknown>)[field] === value,
+  );
+}
+
 export class WorkStore {
   readonly #sql: SqlDriver;
 
   constructor(sql: SqlDriver) {
     this.#sql = sql;
     for (const statement of SCHEMA) sql.exec(statement);
+    for (const [table, column, type] of ADDED) {
+      const made = scalar(sql.exec("SELECT sql FROM sqlite_master WHERE name = ?", [table]));
+      if (!new RegExp(`\\b${column} ${type.split(" ")[0]}\\b`).test(String(made)))
+        sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    }
+    for (const statement of ADDED_INDEXES) sql.exec(statement);
   }
 
   #changes(): number {
@@ -77,20 +133,34 @@ export class WorkStore {
 
   /** Saves the work of a batch, in the batch's own transaction. */
   apply(work: Work, now: number): void {
-    const { run, step, end, cancel = [], start = [] } = work;
+    const { run, step, waits, park, end, cancel = [], start = [], signal = [] } = work;
     if (run !== undefined) this.#holds(run);
-    else if (step !== undefined || end === true)
-      throw new Failure(hostError("malformed_call", "A step, or an end, needs its run."));
-    if (run !== undefined && step !== undefined) this.#step(run.id, step);
-    if (run !== undefined && end === true) this.#end(run.id, "done", null, now);
-    for (const { name, id, key } of cancel) {
+    else if (step !== undefined || waits !== undefined || park === true || end === true)
+      throw new Failure(hostError("malformed_call", "A step, a wait or an end needs its run."));
+    if (run !== undefined) {
+      if (step !== undefined) this.#step(run.id, step);
+      for (const wait of waits ?? []) this.#wait(run.id, wait, now);
+      if (end === true) this.#close(run.id, work, now);
+      else if (park === true) this.#park(run.id, now);
+    }
+    for (const { name, id, key, kind } of cancel) {
       const by = id !== undefined ? "id" : "key";
+      if (kind === "workflow") {
+        const live = this.#sql.exec(
+          `SELECT id FROM _sf_run WHERE kind = 'workflow' AND name = ? AND ${by} = ? AND ${LIVE}`,
+          [name, id ?? key ?? null],
+        ).rows;
+        // In hand, its attempt is over: what it still sends is refused.
+        for (const [found] of live) this.#end(String(found), "cancelled", null, now);
+        continue;
+      }
       this.#sql.exec(
         `DELETE FROM _sf_run WHERE state = 'ready' AND kind = 'timer' AND name = ? AND ${by} = ?`,
         [name, id ?? key ?? null],
       );
     }
     this.start(start, now);
+    for (const { name, payload } of signal) this.#signal(name, payload, now);
   }
 
   /** Refuses what an attempt sends once the run went on without it. */
@@ -105,17 +175,13 @@ export class WorkStore {
       );
   }
 
-  #step(run: string, { name, value }: { name: string; value: unknown }): void {
-    const text = JSON.stringify(value);
-    if (byteLength(text) > limits.step_value_bytes)
-      throw new Failure(
-        hostError("too_large", `A step value holds at most ${limits.step_value_bytes} bytes.`),
-      );
-    this.#sql.exec("INSERT OR IGNORE INTO _sf_step (run, name, value) VALUES (?, ?, ?)", [
-      run,
-      name,
-      text,
-    ]);
+  #step(run: string, { name, value, failed }: NonNullable<Work["step"]>): void {
+    const text = stepText(value);
+    this.#room(run);
+    this.#sql.exec(
+      "INSERT OR IGNORE INTO _sf_step (run, name, value, failed) VALUES (?, ?, ?, ?)",
+      [run, name, text, failed === true ? 1 : 0],
+    );
     // Two steps of one name side by side: the second must not write its rows as well.
     if (this.#changes() === 0)
       throw new Failure(
@@ -123,6 +189,124 @@ export class WorkStore {
       );
     // It moved on: this attempt counts as the first since the step.
     this.#sql.exec("UPDATE _sf_run SET tries = 1 WHERE id = ?", [run]);
+  }
+
+  /** Refuses one more step, or wait, to a run that has too many: a loop that never ends. */
+  #room(run: string): void {
+    const count = scalar(
+      this.#sql.exec(
+        `SELECT (SELECT count(*) FROM _sf_step WHERE run = ?)
+          + (SELECT count(*) FROM _sf_wait WHERE run = ? AND given = 0)`,
+        [run, run],
+      ),
+    );
+    if (Number(count) >= limits.run_steps)
+      throw new Failure(
+        hostError("too_large", `A run has at most ${limits.run_steps} steps: start another one.`),
+      );
+  }
+
+  /** Keeps what a run waits for. An event that came since the run started may already answer. */
+  #wait(run: string, { step, at, event }: NonNullable<Work["waits"]>[number], now: number): void {
+    const known = this.#sql.exec(
+      `SELECT 1 FROM _sf_wait WHERE run = ? AND step = ?
+       UNION ALL SELECT 1 FROM _sf_step WHERE run = ? AND name = ?`,
+      [run, step, run, step],
+    ).rows;
+    if (known.length > 0) return;
+    this.#room(run);
+    const match = event?.match === undefined ? null : sorted(event.match);
+    const name = event?.name ?? null;
+    this.#sql.exec("INSERT INTO _sf_wait (run, step, event, match, at) VALUES (?, ?, ?, ?, ?)", [
+      run,
+      step,
+      name,
+      match,
+      at === undefined ? null : Date.parse(at),
+    ]);
+    if (name === null) return;
+    const after = scalar(
+      this.#sql.exec(
+        `SELECT max((SELECT since FROM _sf_run WHERE id = ?), coalesce((SELECT max(signal) FROM _sf_wait
+          WHERE run = ? AND event = ? AND match IS ?), 0))`,
+        [run, run, name, match],
+      ),
+    );
+    const came = this.#sql.exec(
+      "SELECT seq, payload FROM _sf_signal WHERE name = ? AND seq > ? ORDER BY seq",
+      [name, after],
+    ).rows;
+    const first = came.find(([, payload]) => matches(match, parse(payload)));
+    if (first !== undefined) this.#answer(run, step, Number(first[0]), String(first[1]), now);
+  }
+
+  #answer(run: string, step: string, signal: number, payload: string, now: number): void {
+    this.#sql.exec(
+      "UPDATE _sf_wait SET due = ?, value = ?, signal = ? WHERE run = ? AND step = ?",
+      [now, payload, signal, run, step],
+    );
+  }
+
+  /** The run stops until one of its waits is over. */
+  #park(run: string, now: number): void {
+    const [open, next] = this.#sql.exec(
+      `SELECT count(*), min(CASE WHEN due IS NULL THEN at ELSE ? END) FROM _sf_wait
+       WHERE run = ? AND given = 0`,
+      [now, run],
+    ).rows[0]!;
+    if (Number(open) === 0)
+      throw new Failure(hostError("malformed_call", "A run that stops waits for something."));
+    this.#sql.exec("UPDATE _sf_run SET state = 'waiting', tries = 0, wake = ? WHERE id = ?", [
+      next ?? null,
+      run,
+    ]);
+  }
+
+  /** An event of the app, for the workflows that wait for it now or will in their course. */
+  #signal(name: string, payload: unknown, now: number): void {
+    const text = JSON.stringify(payload);
+    if (byteLength(text) > limits.queue_message_bytes)
+      throw new Failure(
+        hostError("too_large", `An event holds at most ${limits.queue_message_bytes} bytes.`),
+      );
+    const live = this.#sql.exec(
+      `SELECT 1 FROM _sf_run WHERE kind = 'workflow' AND ${LIVE} LIMIT 1`,
+    ).rows;
+    if (live.length === 0) return;
+    this.#sql.exec("INSERT INTO _sf_signal (name, payload) VALUES (?, ?)", [name, text]);
+    const seq = Number(scalar(this.#sql.exec("SELECT max(seq) FROM _sf_signal")));
+    // Late, the event is not for this wait: its time was over before.
+    const waits = this.#sql.exec(
+      `SELECT run, step, match FROM _sf_wait WHERE event = ? AND due IS NULL
+       AND (at IS NULL OR at > ?)`,
+      [name, now],
+    ).rows;
+    for (const [run, step, match] of waits) {
+      if (!matches(match ?? null, payload)) continue;
+      this.#answer(String(run), String(step), seq, text, now);
+      this.#sql.exec("UPDATE _sf_run SET wake = ? WHERE id = ? AND state = 'waiting'", [
+        now,
+        run ?? null,
+      ]);
+    }
+  }
+
+  /** The waits that are over become steps, in the order they ended. */
+  #give(run: string, now: number): void {
+    this.#sql.exec(
+      `UPDATE _sf_wait SET due = at, value = 'null' WHERE run = ? AND due IS NULL AND at <= ?`,
+      [run, now],
+    );
+    this.#sql.exec(
+      `INSERT INTO _sf_step (run, name, value, kind)
+       SELECT run, step, value, CASE WHEN event IS NULL THEN 'sleep' ELSE 'event' END
+       FROM _sf_wait WHERE run = ? AND given = 0 AND due IS NOT NULL ORDER BY due, rowid`,
+      [run],
+    );
+    this.#sql.exec(
+      "UPDATE _sf_wait SET given = 1, value = NULL WHERE run = ? AND due IS NOT NULL",
+      [run],
+    );
   }
 
   /**
@@ -145,9 +329,18 @@ export class WorkStore {
         this.#sql.exec("UPDATE _sf_run SET key = NULL WHERE name = ? AND key = ?", of);
       }
       const at = run.at === undefined ? now : Date.parse(run.at);
+      const order = run.order ?? null;
+      // Behind another run of its sequence, it has no time to wake: the end of that one gives it.
+      const behind =
+        order !== null &&
+        this.#sql.exec(
+          `SELECT 1 FROM _sf_run WHERE name = ? AND sequence = ? AND ${LIVE} LIMIT 1`,
+          [run.name, order],
+        ).rows.length > 0;
       this.#sql.exec(
-        `INSERT OR IGNORE INTO _sf_run (id, kind, name, key, input, person, state, wake, due_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'ready', ?, ?)`,
+        `INSERT OR IGNORE INTO _sf_run (id, kind, name, key, input, person, state, wake, due_at,
+          sequence, since)
+         VALUES (?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, coalesce((SELECT max(seq) FROM _sf_signal), 0))`,
         [
           run.id,
           run.kind,
@@ -155,8 +348,9 @@ export class WorkStore {
           run.key ?? null,
           input,
           run.person === undefined ? null : JSON.stringify(run.person),
+          behind ? null : at,
           at,
-          at,
+          order,
         ],
       );
     }
@@ -166,17 +360,19 @@ export class WorkStore {
   find(by: { name: string; id: string } | { name: string; key: string }): OpResult<"database.run"> {
     const [column, value] = "id" in by ? ["id", by.id] : ["key", by.key];
     const row = this.#sql.exec(
-      `SELECT id, state, wake, tries FROM _sf_run WHERE name = ? AND ${column} = ?`,
+      `SELECT id, state, wake, tries, output, error FROM _sf_run WHERE name = ? AND ${column} = ?`,
       [by.name, value],
     ).rows[0];
     if (row === undefined) return { run: null };
-    const [id, state, wake, tries] = row;
+    const [id, state, wake, tries, output, error] = row;
     return {
       run: {
         id: String(id),
         state: String(state) as "ready",
         at: wake === null ? null : iso(Number(wake)),
         attempts: Number(tries),
+        ...(output === null ? {} : { output: parse(output) }),
+        ...(error === null ? {} : { error: String(error) }),
       },
     };
   }
@@ -196,6 +392,7 @@ export class WorkStore {
         "UPDATE _sf_run SET state = 'running', attempt = ?, tries = tries + 1, wake = NULL WHERE id = ?",
         [attempt, id ?? null],
       );
+      if (kind === "workflow") this.#give(String(id), now);
       return {
         run: {
           id: String(id),
@@ -208,8 +405,15 @@ export class WorkStore {
           scheduled_at: iso(Number(dueAt)),
         },
         steps: this.#sql
-          .exec("SELECT name, value FROM _sf_step WHERE run = ? ORDER BY rowid", [id ?? null])
-          .rows.map(([step, value]) => ({ name: String(step), value: parse(value) })),
+          .exec("SELECT name, value, kind, failed FROM _sf_step WHERE run = ? ORDER BY rowid", [
+            id ?? null,
+          ])
+          .rows.map(([step, value, what, failed]) => ({
+            name: String(step),
+            value: parse(value),
+            ...(what === "run" ? {} : { kind: String(what) as "sleep" }),
+            ...(Number(failed) === 0 ? {} : { failed: true }),
+          })),
       };
     });
   }
@@ -281,14 +485,40 @@ export class WorkStore {
     return at === null ? null : Number(at);
   }
 
-  #end(id: string, state: "done" | "failed", error: string | null, now: number): void {
+  /** The app ends the run with its last writes. */
+  #close(id: string, { output, error }: Work, now: number): void {
+    this.#end(id, error === undefined ? "done" : "failed", error ?? null, now);
+    if (output !== undefined)
+      this.#sql.exec("UPDATE _sf_run SET output = ? WHERE id = ?", [stepText(output), id]);
+  }
+
+  #end(
+    id: string,
+    state: "done" | "failed" | "cancelled",
+    error: string | null,
+    now: number,
+  ): void {
     this.#sql.exec(
       "UPDATE _sf_run SET state = ?, wake = NULL, ended_at = ?, error = ? WHERE id = ?",
       [state, now, error, id],
     );
+    this.#sql.exec("DELETE FROM _sf_wait WHERE run = ?", [id]);
+    // The next of its sequence takes its turn.
+    this.#sql.exec(
+      `UPDATE _sf_run SET wake = max(due_at, ?) WHERE seq = (
+         SELECT min(n.seq) FROM _sf_run r JOIN _sf_run n ON n.name = r.name
+           AND n.sequence = r.sequence AND n.ended_at IS NULL WHERE r.id = ?)
+       AND state = 'ready' AND wake IS NULL`,
+      [now, id],
+    );
+    // No event is kept for a run that is over; the last one stays, so that the count goes on.
+    this.#sql.exec(
+      `DELETE FROM _sf_signal WHERE seq < coalesce((SELECT min(since) FROM _sf_run
+         WHERE kind = 'workflow' AND ${LIVE}), (SELECT max(seq) FROM _sf_signal))`,
+    );
     // What ended long ago goes a little at a time, with those that end now.
     const old = this.#sql.exec(
-      `SELECT id FROM _sf_run WHERE state = 'done' AND ended_at <= ?
+      `SELECT id FROM _sf_run WHERE state IN ('done', 'cancelled') AND ended_at <= ?
        UNION ALL SELECT id FROM _sf_run WHERE state = 'failed' AND ended_at <= ? LIMIT 5`,
       [now - KEEP.done, now - KEEP.failed],
     ).rows;

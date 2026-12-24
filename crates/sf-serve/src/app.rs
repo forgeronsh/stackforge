@@ -426,6 +426,7 @@ pub(crate) async fn advance(app: &App, socket: &Path, run: &LeasedRun) -> Result
     let (kind, source) = match run.kind.as_str() {
         "cron" => ("cron", "cron"),
         "timer" => ("timer", "timer"),
+        "workflow" => ("workflow", "workflow"),
         _ => ("queue", "queue"),
     };
     let mut body = json!({
@@ -440,9 +441,7 @@ pub(crate) async fn advance(app: &App, socket: &Path, run: &LeasedRun) -> Result
             "tries": run.tries,
             "scheduled_at": run.scheduled_at,
         },
-        "steps": run.steps.iter()
-            .map(|(name, value)| json!({ "name": name, "value": value }))
-            .collect::<Vec<_>>(),
+        "steps": run.steps,
     });
     let ticket = TicketIssuer::issue(&*app.tickets, Actor::Job(run.name.clone()));
     let (Some(ticket), Some(map)) = (ticket, body.as_object_mut()) else {

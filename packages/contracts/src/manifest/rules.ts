@@ -125,9 +125,11 @@ export function manifestIssues(manifest: Manifest): Issue[] {
   for (const [name, job] of Object.entries(manifest.jobs))
     module(["jobs", name, "module"], job.module);
   const background =
-    Object.keys(manifest.jobs).length + Object.keys(manifest.resources.schedules).length;
+    Object.keys(manifest.jobs).length +
+    Object.keys(manifest.resources.schedules).length +
+    Object.keys(manifest.resources.workflows ?? {}).length;
   if (background > 0 && !("jobs.background" in manifest.permissions)) {
-    add(["jobs"], `Jobs and schedules need the permission "jobs.background".`);
+    add(["jobs"], `Jobs, schedules and workflows need the permission "jobs.background".`);
   }
 
   for (const [name, event] of Object.entries(manifest.events.emits)) {
