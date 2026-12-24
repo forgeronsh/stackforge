@@ -3,6 +3,7 @@
  * host-core on its own SQLite, and a Database object per database resource, so that the SQL of
  * an app never reaches the host's tables. The platform worker exports these classes.
  */
+import { actorHeader, type PersonAbout } from "./actor.ts";
 import { euStub } from "./jurisdiction.ts";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import {
@@ -471,11 +472,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
         headers: {
           "content-type": "application/json",
           "x-stackforge-request-id": requestId,
-          "x-stackforge-actor": JSON.stringify({
-            kind: "user",
-            id: person.id,
-            levels: person.levels,
-          }),
+          "x-stackforge-actor": actorHeader({ ...person, ...(await this.#about(person.id)) }),
         },
         body: JSON.stringify({ channel: where.ch, key: where.key ?? null }),
       }),
@@ -483,6 +480,21 @@ export class AppHostObject extends DurableObject<HostBindings> {
     // An app that broke did not refuse: the page is told to try again.
     if (response.status >= 500) throw new Error(`authorize answered ${response.status}`);
     return allowed(await response.json());
+  }
+
+  /** What the directory says of a person, for the header of a call the host makes for them. */
+  async #about(id: string): Promise<{ about?: PersonAbout }> {
+    await this.#refreshDirectory();
+    const p = this.#directory?.people[id];
+    if (p === undefined) return {};
+    return {
+      about: {
+        name: p.name ?? id,
+        teams: p.teams,
+        locale: p.locale ?? null,
+        timeZone: p.time_zone ?? null,
+      },
+    };
   }
 
   /**

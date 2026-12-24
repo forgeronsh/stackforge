@@ -42,6 +42,7 @@ const KEY = "https://cache.forgeron.test/shared";
 export default {
   async fetch(request) {
     const url = new URL(request.url);
+    if (url.pathname === "/who") return new Response(request.headers.get("x-stackforge-actor"));
     if (url.pathname === "/put") {
       await caches.default.put(KEY, new Response("default of " + url.hostname));
       await (await caches.open("named")).put(KEY, new Response("named of " + url.hostname));
@@ -115,7 +116,7 @@ async function installed(handle: string): Promise<string> {
 /** Signs an admin of `handle` into the cache app by the handshake; the app's cookie. */
 async function signedIn(handle: string): Promise<string> {
   const person = (await org(handle, "addPerson", {
-    name: "Eve",
+    name: "Ève Łuc",
     email: `eve@${handle}.test`,
   })) as string;
   await org(handle, "addToTeam", person, "admin");
@@ -149,6 +150,23 @@ describe("the platform worker", () => {
     const reply = await at("https://cache-acme.forgeron.test/state", { cookie: acme.cookie });
     expect(reply.status).toBe(200);
     expect(await reply.json()).toMatchObject({ internet: "refused" });
+  });
+
+  it("tells the app who is asking: name, teams, levels, language and time zone", async () => {
+    const reply = await at("https://cache-acme.forgeron.test/who", {
+      cookie: acme.cookie,
+      headers: { "x-stackforge-actor": '{"id":"forged"}' },
+    });
+    expect(await reply.json()).toEqual({
+      kind: "user",
+      id: expect.stringMatching(/^per_/),
+      name: "Ève Łuc",
+      teams: ["admin"],
+      locale: null,
+      time_zone: null,
+      levels: expect.arrayContaining(["read"]),
+      assurance: { method: "passkey", at: expect.any(Number) },
+    });
   });
 
   it("serves the app's pages and public files by the Local Runtime's rules", async () => {

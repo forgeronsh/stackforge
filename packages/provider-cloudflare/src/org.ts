@@ -7,6 +7,7 @@
  * alike. Proving who a person is (passkey, mail code, company sign-in) is the sign-in's work
  * (C10): this object only starts the session once it is proven.
  */
+import type { PersonAbout } from "./actor.ts";
 import { euStub } from "./jurisdiction.ts";
 import { appCookie, cookieIn } from "./http.ts";
 import { DurableObject } from "cloudflare:workers";
@@ -197,6 +198,8 @@ export interface ResolvedPerson {
   /** The levels the person holds in this app, sorted (`ctx.person.levels`). */
   levels: string[];
   assurance: Assurance;
+  /** What the directory says of them, for `ctx.person`. */
+  about?: PersonAbout;
 }
 
 export type Refusal = SessionRefusal | "unknown_session" | "app_not_installed";
@@ -1411,9 +1414,21 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         session: org.id,
         levels: found.access.levelsOf(subjectsOf(this.#teams(org.person)), found.grants),
         assurance: org.s.assurance,
+        about: this.#about(org.person),
       },
     };
   }
+
+  #about(person: string): PersonAbout {
+    const row = this.person(person);
+    return {
+      name: row?.name ?? person,
+      teams: row?.teams ?? [],
+      locale: row?.locale ?? null,
+      timeZone: row?.timeZone ?? null,
+    };
+  }
+
   // --- the MCP address (oauth.ts): sign-in, clients, grants ---
 
   #oauthStore?: OAuthStore;
@@ -1561,7 +1576,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     if (!found) return null;
     const levels = found.access.levelsOf(subjectsOf(this.#teams(person)), found.grants);
     if (levels.length === 0) return null;
-    return { kind: "user", id: person, session, levels, assurance };
+    return { kind: "user", id: person, session, levels, assurance, about: this.#about(person) };
   }
 
   // --- installing versions (C7): the same rules as sf-install ---
