@@ -39,6 +39,7 @@ use crate::McpTools;
 use crate::acme::{Challenges, Keeper};
 use crate::admin::{AdminApp, OrgAdmin};
 use crate::app;
+use crate::backup::Backups;
 use crate::bridges::{BridgeApp, ServerBridges};
 use crate::codemode::CodeMode;
 use crate::dev::{DevError, DevEvent, Sink};
@@ -462,6 +463,10 @@ pub fn serve(
         path: config.state_dir.clone(),
         source,
     })?;
+    crate::backup::settled(&config.state_dir).map_err(|source| ServeError::State {
+        path: config.state_dir.clone(),
+        source,
+    })?;
     let traffic = Arc::new(Traffic::default());
     let seen = Arc::clone(&traffic);
     let sink: Arc<dyn Fn(ServeEvent) + Send + Sync> = Arc::new(move |event| {
@@ -730,6 +735,10 @@ impl Server {
                 }
             }
         }
+        let backups = production
+            .backup
+            .clone()
+            .map(|backup| Arc::new(Backups::new(backup, config.state_dir.clone())));
         let slots = known.slots.clone();
         let gauges = Arc::new(Gauges {
             instance: production.instance.clone(),
@@ -738,6 +747,7 @@ impl Server {
             traffic,
             mail: mail.clone(),
             certs: production.tls.is_https().then(|| Arc::clone(&certs)),
+            backups: backups.clone(),
             integrity: watch.clone(),
         });
         if let Some((floor, install)) = floor {
@@ -819,6 +829,12 @@ impl Server {
             let mail_sink = Arc::clone(&sink);
             beside.push(tokio::spawn(Arc::clone(queue).run(move |event| {
                 mail_sink(ServeEvent::Server(ServerEvent::Mail(event)));
+            })));
+        }
+        if let Some(backups) = backups {
+            let backup_sink = Arc::clone(&sink);
+            beside.push(tokio::spawn(backups.run(move |event| {
+                backup_sink(ServeEvent::Server(ServerEvent::Backup(event)));
             })));
         }
         if let Some(listener) = metrics_listener {
