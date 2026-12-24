@@ -21,7 +21,7 @@ pub(crate) struct Disk {
     temporary: bool,
 }
 
-fn random_name() -> io::Result<String> {
+pub(crate) fn random_name() -> io::Result<String> {
     let mut bytes = [0_u8; 16];
     getrandom::fill(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
     Ok(crate::hex(&bytes))

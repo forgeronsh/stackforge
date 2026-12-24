@@ -39,6 +39,7 @@ export const RunKind = z.enum([
   "cron",
   "timer",
   "queue",
+  "webhook",
   "workflow",
 ]);
 export type RunKind = z.infer<typeof RunKind>;

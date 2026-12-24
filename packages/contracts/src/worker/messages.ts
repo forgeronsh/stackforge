@@ -44,6 +44,7 @@ export const DefinitionKind = z.enum([
   "value_object",
   "event",
   "schedule",
+  "webhook",
   "workflow",
   "bridge",
 ]);

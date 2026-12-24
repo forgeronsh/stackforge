@@ -116,6 +116,7 @@ export function event<P extends z.ZodType>(options: EventOptions<P>): EventDefin
 
 export interface HandlerOptions {
   name: string;
+  description?: string;
   event: string;
   /**
    * sync: inside the action that emits, in its batch. queue: after it succeeded, from the app's

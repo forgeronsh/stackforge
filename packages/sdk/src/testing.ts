@@ -15,6 +15,7 @@ import type { JobDefinition, ScheduleDefinition, ScreenDefinition } from "./decl
 import { definitionOf, type Branded } from "./definition.ts";
 import { isStackforgeError } from "./errors.ts";
 import type { OperationDefinition } from "./operations.ts";
+import type { WebhookDefinition } from "./trigger.ts";
 import { shapeOf, toJson, unwrap } from "./runtime/codec.ts";
 import { Writes } from "./runtime/database.ts";
 import { tableRepo } from "./runtime/table-repo.ts";
@@ -151,6 +152,11 @@ export interface TestApp {
    */
   nightly(): Promise<void>;
   runJob(job: JobDefinition, run?: { runId?: string }): Promise<void>;
+  /** Hands a webhook what its service would send, as if its signature had been checked. */
+  runWebhook(
+    webhook: WebhookDefinition,
+    delivery: { data: unknown; event?: string; id?: string },
+  ): Promise<void>;
   runSchedule<I extends z.ZodType>(
     schedule: ScheduleDefinition<I>,
     input: z.input<I>,
@@ -276,10 +282,11 @@ export function testApp(options: TestAppOptions): TestApp {
           kind: "schedule" as const,
           name,
         })),
-        // Jobs, schedules and workflows keep their durable steps under a resource of kind "job".
+        // Jobs, schedules, webhooks and workflows keep their durable steps under a resource of kind "job".
         ...[
           ...registry.schedules.keys(),
           ...registry.jobs.keys(),
+          ...registry.webhooks.keys(),
           ...registry.workflows.keys(),
         ].map((name) => ({ kind: "job" as const, name })),
         ...registry.secrets.map((name) => ({ kind: "secret" as const, name })),
@@ -510,6 +517,15 @@ export function testApp(options: TestAppOptions): TestApp {
             ...where,
           },
         ),
+      runWebhook: (webhook, { data, event = null, id = null }) => {
+        const requestId = `job_${String((counter += 1)).padStart(4, "0")}`;
+        return engine.runWebhook(
+          webhook.name,
+          { id, event, data: JSON.parse(JSON.stringify(data)) },
+          { runId: id ?? requestId, scheduledAt: now },
+          { person: { kind: "job", id: webhook.name, levels: [] }, requestId, ...where },
+        );
+      },
       runSchedule: (schedule, input, run = {}) =>
         engine.runSchedule(
           schedule.name,

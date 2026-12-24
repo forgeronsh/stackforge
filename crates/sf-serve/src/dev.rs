@@ -495,6 +495,10 @@ impl Runtime {
                 let current = Arc::clone(&files_host);
                 move || current.read().ok().and_then(|h| h.clone())
             }))),
+            hooks: Some(Arc::new(crate::hooks::HostHooks::new({
+                let current = Arc::clone(&files_host);
+                move || current.read().ok().and_then(|h| h.clone())
+            }))),
             runs: Some(Arc::new(crate::runs::HostRuns::new({
                 let current = Arc::clone(&files_host);
                 move || current.read().ok().and_then(|h| h.clone())
@@ -619,6 +623,7 @@ impl Runtime {
             &self.sink,
             app::Extras {
                 mailer: None,
+                webhooks: bundle.webhooks.clone(),
                 admin: None,
                 inbox: None,
                 realtime: Some(Arc::clone(&self.realtime)),

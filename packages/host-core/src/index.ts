@@ -166,6 +166,14 @@ export {
   type TelemetryOptions,
 } from "./telemetry.ts";
 export {
+  receiveWebhook,
+  WEBHOOK_BYTES,
+  WEBHOOKS_PATH,
+  type Delivery,
+  type Received,
+  type WebhookAnswer,
+} from "./webhooks.ts";
+export {
   PARALLEL_RUNS,
   WorkStore,
   type Attempt,
