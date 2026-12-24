@@ -21,6 +21,7 @@ const MAGIC: &[u8] = b"SFBACKUP1\n";
 const INFO: &[u8] = b"stackforge-backup/1";
 const CHUNK: usize = 1024 * 1024;
 const TAG: usize = 16;
+const SALT: usize = 32;
 const LAST: u32 = 1 << 31;
 /// The largest head of an entry.
 const HEAD: u32 = 1024 * 1024;
@@ -97,7 +98,7 @@ struct Sealer<W: Write> {
 
 impl<W: Write> Sealer<W> {
     fn new(mut out: W, key: &RecoveryKey) -> Result<Self> {
-        let mut salt = [0; 32];
+        let mut salt = [0; SALT];
         getrandom::fill(&mut salt).map_err(Error::other)?;
         out.write_all(MAGIC)?;
         out.write_all(&salt)?;
@@ -166,8 +167,11 @@ impl<R: Read> Opener<R> {
         if magic != MAGIC {
             return Err(damaged("not a Stackforge backup"));
         }
-        let mut salt = [0; 32];
-        from.read_exact(&mut salt)?;
+        let mut salt = Vec::with_capacity(SALT);
+        from.by_ref().take(SALT as u64).read_to_end(&mut salt)?;
+        if salt.len() != SALT {
+            return Err(damaged("the backup is cut"));
+        }
         Ok(Self {
             from,
             key: key.cipher(&salt)?,
