@@ -107,6 +107,7 @@ export async function deployCloud(
       SF_RELEASE_ID: "forgeron-release-test",
       SF_RELEASE_KEY: BUILD_KEY,
       SF_LOG_KEY: BUILD_KEY,
+      SF_BACKUP_KEY: Buffer.alloc(32, 7).toString("base64"),
       ...more,
     },
     loaders: ["LOADER"],

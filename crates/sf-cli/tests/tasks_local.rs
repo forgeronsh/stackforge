@@ -109,7 +109,15 @@ fn build_and_dev_the_tasks_app() {
 
     // A new team key: the issues follow it, the old keys still open them.
     post("teams.update", json!({ "teamId": team_id, "key": "DEP" }));
-    let moved = get("issues.get", json!({ "issue": "OPS-1" }));
+    // A queued handler does it, right after the action.
+    let mut moved = Value::Null;
+    for _ in 0..50 {
+        moved = get("issues.get", json!({ "issue": "OPS-1" }));
+        if moved["issue"]["key"] == "DEP-1" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
     assert_eq!(moved["issue"]["key"], "DEP-1", "{moved}");
     let next = post(
         "issues.create",

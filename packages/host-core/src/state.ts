@@ -1,5 +1,5 @@
 /**
- * The host's own state for one app (kv, blobs, queue deduplication, timers, durable steps, mail
+ * The host's own state for one app (kv, blobs, queues, timers, durable steps, mail
  * keys), in SQLite tables of the host, never in a database the app can query.
  */
 import { hostError, limits } from "@stackforge/contracts/host-api";
@@ -13,11 +13,14 @@ import { scalar, type SqlCell, type SqlDriver } from "./driver.ts";
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sf_kv (resource TEXT NOT NULL, key TEXT NOT NULL, value BLOB NOT NULL,
     metadata TEXT, expires_at TEXT, PRIMARY KEY (resource, key))`,
+  `CREATE INDEX IF NOT EXISTS sf_kv_expires ON sf_kv (expires_at) WHERE expires_at IS NOT NULL`,
   `CREATE TABLE IF NOT EXISTS sf_blob (resource TEXT NOT NULL, key TEXT NOT NULL, body BLOB NOT NULL,
     content_type TEXT, metadata TEXT NOT NULL, uploaded_at TEXT NOT NULL, etag TEXT NOT NULL,
     PRIMARY KEY (resource, key))`,
-  `CREATE TABLE IF NOT EXISTS sf_queue (id TEXT PRIMARY KEY, queue TEXT NOT NULL, body TEXT NOT NULL,
-    dedup_key TEXT, deliver_at TEXT NOT NULL, UNIQUE (queue, dedup_key))`,
+  `CREATE TABLE IF NOT EXISTS sf_message (id TEXT PRIMARY KEY, queue TEXT NOT NULL, body TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0, enqueued_at TEXT NOT NULL, visible_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sf_message_key (queue TEXT NOT NULL, key TEXT NOT NULL, id TEXT NOT NULL,
+    at TEXT NOT NULL, PRIMARY KEY (queue, key))`,
   `CREATE TABLE IF NOT EXISTS sf_timer (resource TEXT NOT NULL, slot TEXT NOT NULL, id TEXT NOT NULL,
     key TEXT, run_at TEXT NOT NULL, payload TEXT, attempts INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (resource, slot))`,
@@ -39,8 +42,20 @@ const json = <T>(cell: SqlCell): T | null =>
 const plusSeconds = (at: string, seconds: number): string =>
   new Date(Date.parse(at) + seconds * 1000).toISOString().replace(".000Z", "Z");
 
-/** A timer is given up after this many attempts (as sf-jobs does). */
+/** A timer, or a message, is given up after this many attempts (as sf-jobs does). */
 export const MAX_TIMER_ATTEMPTS = 5;
+/** How long a delivered message stays hidden before it comes back, unless acknowledged. */
+export const LEASE_SECONDS = 30;
+/** Two sends with the same dedup key within this window enqueue one message. */
+const DEDUP_SECONDS = 86_400;
+
+/** A message of a queue, as the host hands it to the app. */
+export interface DueMessage {
+  id: string;
+  body: unknown;
+  attempts: number;
+  enqueued_at: string;
+}
 
 /** A timer whose time has come, as the host hands it to the app. */
 export interface DueTimer {
@@ -122,6 +137,12 @@ export class HostState {
           a.metadata === undefined ? null : JSON.stringify(a.metadata),
           expires,
         ],
+      );
+      // What expired is no longer read; it goes a little at a time, with the writes.
+      this.#sql.exec(
+        `DELETE FROM sf_kv WHERE rowid IN
+           (SELECT rowid FROM sf_kv WHERE expires_at <= ? ORDER BY expires_at LIMIT 20)`,
+        [now],
       );
       return {};
     }
@@ -308,19 +329,80 @@ export class HostState {
         ),
       );
     }
-    const dedup = (m.dedup_key as string | undefined) ?? null;
-    if (dedup !== null) {
+    const now = this.#clock.now();
+    const dedup = m.dedup_key as string | undefined;
+    if (dedup !== undefined) {
+      this.#sql.exec("DELETE FROM sf_message_key WHERE julianday(at) <= julianday(?)", [
+        plusSeconds(now, -DEDUP_SECONDS),
+      ]);
       const known = scalar(
-        this.#sql.exec("SELECT id FROM sf_queue WHERE queue = ? AND dedup_key = ?", [queue, dedup]),
+        this.#sql.exec("SELECT id FROM sf_message_key WHERE queue = ? AND key = ?", [queue, dedup]),
       );
       if (known !== null) return { message_id: String(known), deduplicated: true };
     }
     const id = this.#clock.nextId("msg");
     this.#sql.exec(
-      "INSERT INTO sf_queue (id, queue, body, dedup_key, deliver_at) VALUES (?, ?, ?, ?, ?)",
-      [id, queue, body, dedup, plusSeconds(this.#clock.now(), (m.delay_seconds as number) ?? 0)],
+      "INSERT INTO sf_message (id, queue, body, enqueued_at, visible_at) VALUES (?, ?, ?, ?, ?)",
+      [id, queue, body, now, plusSeconds(now, (m.delay_seconds as number | undefined) ?? 0)],
     );
+    if (dedup !== undefined)
+      this.#sql.exec("INSERT INTO sf_message_key (queue, key, id, at) VALUES (?, ?, ?, ?)", [
+        queue,
+        dedup,
+        id,
+        now,
+      ]);
     return { message_id: id, deduplicated: false };
+  }
+
+  /**
+   * The messages that are due, by queue, oldest first, `limit` at most. Each is hidden for
+   * {@link LEASE_SECONDS}: one that is neither acknowledged nor retried comes back,
+   * {@link MAX_TIMER_ATTEMPTS} times in all; `dropped` lists those given up now.
+   */
+  leaseMessages(
+    now: string,
+    limit = 100,
+  ): { batches: Map<string, DueMessage[]>; dropped: { id: string; queue: string }[] } {
+    const spent = "attempts >= ? AND julianday(visible_at) <= julianday(?)";
+    const dropped = this.#sql
+      .exec(`SELECT id, queue FROM sf_message WHERE ${spent}`, [MAX_TIMER_ATTEMPTS, now])
+      .rows.map(([id, queue]) => ({ id: String(id), queue: String(queue) }));
+    if (dropped.length > 0)
+      this.#sql.exec(`DELETE FROM sf_message WHERE ${spent}`, [MAX_TIMER_ATTEMPTS, now]);
+    const batches = new Map<string, DueMessage[]>();
+    for (const [id, queue, body, attempts, at] of this.#sql.exec(
+      `SELECT id, queue, body, attempts, enqueued_at FROM sf_message
+       WHERE julianday(visible_at) <= julianday(?) ORDER BY julianday(visible_at), rowid LIMIT ?`,
+      [now, limit],
+    ).rows) {
+      this.#sql.exec("UPDATE sf_message SET attempts = attempts + 1, visible_at = ? WHERE id = ?", [
+        plusSeconds(now, LEASE_SECONDS),
+        String(id),
+      ]);
+      const batch = batches.get(String(queue)) ?? [];
+      batch.push({
+        id: String(id),
+        body: json<unknown>(body ?? null),
+        attempts: Number(attempts) + 1,
+        enqueued_at: String(at),
+      });
+      batches.set(String(queue), batch);
+    }
+    return { batches, dropped };
+  }
+
+  /** The app handled a message. */
+  messageDone(id: string): void {
+    this.#sql.exec("DELETE FROM sf_message WHERE id = ?", [id]);
+  }
+
+  /** The app asked for a message again in `seconds`. */
+  messageRetry(id: string, now: string, seconds: number): void {
+    this.#sql.exec("UPDATE sf_message SET visible_at = ? WHERE id = ?", [
+      plusSeconds(now, Math.max(0, seconds)),
+      id,
+    ]);
   }
 
   // --- timers ---
@@ -358,12 +440,12 @@ export class HostState {
     return { cancelled: Number(scalar(this.#sql.exec("SELECT changes()"))) > 0 };
   }
 
-  /** The earliest timer or cron, for the host to set its alarm. */
+  /** The earliest message, timer or cron, for the host to set its alarm. */
   nextWake(): string | null {
     return text(
       scalar(
         this.#sql.exec(
-          "SELECT min(at) FROM (SELECT min(run_at) AS at FROM sf_timer UNION ALL SELECT min(next_at) FROM sf_cron WHERE next_at <> '')",
+          "SELECT min(at) FROM (SELECT min(run_at) AS at FROM sf_timer UNION ALL SELECT min(visible_at) FROM sf_message UNION ALL SELECT min(next_at) FROM sf_cron WHERE next_at <> '')",
         ),
       ),
     );

@@ -10,12 +10,16 @@ const AuditEntry = z.strictObject({
   reason: z.string().nullable(),
   data_domain: z.string().nullable(),
   actor_id: z.string().nullable(),
+  /** For `audit.record`: the event's name and what the app says of it. Absent: not checked. */
+  resource: z.string().optional(),
+  details: z.string().optional(),
 });
 
 /**
  * One call and what its reply must hold. `expect` is matched as a subset (see `matches`); the
  * strings `<string>` and `<any>` match any string and any value, `$name` a value saved by an
- * earlier step (`save`, a JSON pointer into the reply), in the call too.
+ * earlier step (`save`, a JSON pointer into the reply), in the call too. In a call, `<x*1000>` is
+ * a thousand times `x`.
  */
 export const Step = z.strictObject({
   call: z.record(z.string(), z.unknown()),
