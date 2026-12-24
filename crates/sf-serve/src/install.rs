@@ -34,14 +34,14 @@ use sf_core::host::Actor;
 use sf_front::{BoxFuture, Front, Lease, Upstream};
 use sf_host::{Clock, SignedTickets};
 use sf_install::{Installer, Outcome, Policy, Refusal, Release, Rollback, Runtime, Update};
+use sf_supervisor::StartError;
 use sf_supervisor::slot::{Policy as SlotPolicy, Slot, SlotEvent, SlotMetrics};
-use sf_supervisor::{Launch, StartError};
 use tokio::net::UnixListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle as Task;
 
 use crate::admin::OrgAdmin;
-use crate::app;
+use crate::app::{self, Fence};
 use crate::bridges::{BridgeApp, ServerBridges};
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::floor::Floor;
@@ -84,6 +84,7 @@ pub(crate) struct LiveApp {
     home: PathBuf,
     host_socket: PathBuf,
     app_socket: PathBuf,
+    fence: Fence,
     launcher: PathBuf,
     js_runtime: PathBuf,
     slot_policy: SlotPolicy,
@@ -258,15 +259,15 @@ impl LiveApp {
         if let Ok(mut host) = self.host.write() {
             *host = Some(Arc::clone(&opened.host));
         }
-        let launch = Launch {
-            runtime: self.js_runtime.clone(),
-            args: vec![
-                self.launcher.display().to_string(),
-                bundle.entry.display().to_string(),
-            ],
-            cwd: live,
-            env: app::app_env(&self.host_socket, opened.token, &self.app_socket, false),
-        };
+        let launch = app::launch(
+            &self.fence,
+            &self.js_runtime,
+            &self.launcher,
+            (&live, &bundle.entry),
+            (&self.host_socket, &self.app_socket),
+            opened.token,
+        )
+        .map_err(|e| e.to_string())?;
         let mut policy = self.slot_policy.clone();
         if self.always_on {
             policy.idle_stop = None;
@@ -403,6 +404,7 @@ pub(crate) struct Ground {
     pub sockets: PathBuf,
     pub launcher: PathBuf,
     pub js_runtime: PathBuf,
+    pub fence: Fence,
     pub slot_policy: SlotPolicy,
     pub integrity: IntegrityWatch,
     pub sink: Arc<dyn Fn(ServeEvent) + Send + Sync>,
@@ -448,13 +450,16 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
         SignedTickets::new(b.instance.clone(), spec.name.clone(), Clock::System)
             .map_err(DevError::Random)?,
     );
+    let (host_socket, app_socket) =
+        app::app_sockets(&b.sockets, &spec.name).map_err(state_error)?;
     let live = Arc::new(LiveApp {
         name: spec.name.clone(),
         secrets: spec.secrets.clone(),
         always_on: spec.always_on,
         home: home.clone(),
-        host_socket: b.sockets.join(format!("{}.host.sock", spec.name)),
-        app_socket: b.sockets.join(format!("{}.app.sock", spec.name)),
+        host_socket,
+        app_socket,
+        fence: b.fence.clone(),
         launcher: b.launcher.to_path_buf(),
         js_runtime: b.js_runtime.to_path_buf(),
         slot_policy: b.slot_policy.clone(),

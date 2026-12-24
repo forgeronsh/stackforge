@@ -634,6 +634,7 @@ impl Runtime {
             ],
             cwd: self.config.project_root.clone(),
             env,
+            inherit_env: true,
         };
         let ready = Arc::new(AtomicBool::new(false));
         let slot = Slot::new(

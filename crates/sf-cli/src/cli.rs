@@ -92,7 +92,7 @@ pub enum Command {
     Countersign(CountersignArgs),
     /// What you submitted to the Marketplace, and what Forgeron decided
     Submissions,
-    /// Run a program confined to some folders, without network (the cloud builder's)
+    /// Run a program confined to some folders, without network (the cloud builder's, a server's apps)
     #[command(hide = true)]
     Sandbox(SandboxArgs),
 }
@@ -105,6 +105,9 @@ pub struct SandboxArgs {
     /// A folder the program may write
     #[arg(long, value_name = "PATH")]
     pub write: Vec<std::path::PathBuf>,
+    /// An app of a server: no socket but a Unix one either
+    #[arg(long)]
+    pub app: bool,
     /// The program and its arguments
     #[arg(last = true, required = true)]
     pub command: Vec<String>,

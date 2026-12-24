@@ -1,7 +1,7 @@
 [package]
 name = "sf-sandbox"
 version = "0.0.0"
-description = "Confines a process before it runs an app's code: its files and no network (Landlock)."
+description = "Confines a process before it runs an app's code: its files and no network (Landlock, seccomp)."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -12,6 +12,8 @@ thiserror.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock.workspace = true
+libc.workspace = true
+seccompiler.workspace = true
 
 [lints]
 workspace = true
