@@ -1,10 +1,11 @@
 # Deploys Forgeron Cloud's platform Worker (packages/provider-cloudflare, wrangler.jsonc, loader
-# mode) to forgeron.sh, from main: on every push that changes what the Worker runs, and by hand
-# (Actions, Deploy Forgeron Cloud, Run workflow).
+# mode) to forgeron.sh (the console) and forgeron.run (the Organizations), from main: on every push
+# that changes what the Worker runs, and by hand (Actions, Deploy Forgeron Cloud, Run workflow).
 #
 # Secrets: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, repository secrets (the token needs
 # Workers Scripts Edit and Workers R2 Storage Edit on the account, Workers Routes Edit on the
-# forgeron.sh zone). Without them the job says so and deploys nothing.
+# forgeron.sh and forgeron.run zones; the routes of forgeron.run name their zone by id, which
+# needs no Zone Read there). Without them the job says so and deploys nothing.
 #
 # After the deploy, a smoke test (scripts/smoke-cloud.ts) sends real requests to the test
 # Organization `smokeci` (its page, /admin/api, /mcp), with a session the operator API mints for it.
@@ -43,6 +44,7 @@ jobs:
       contents: read
     env:
       WRANGLER_SEND_METRICS: "false"
+      SMOKE_DOMAINS: --domain forgeron.run --console-domain forgeron.sh --former-domain forgeron.sh
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -54,7 +56,7 @@ jobs:
       - name: Check the configuration
         working-directory: packages/provider-cloudflare
         run: bunx wrangler@4.176.0 deploy --env "" --dry-run
-      - name: Deploy to forgeron.sh
+      - name: Deploy to forgeron.sh and forgeron.run
         working-directory: packages/provider-cloudflare
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -67,6 +69,9 @@ jobs:
               exit 1
             fi
           done
+          # The routes first: a token that cannot write one stops here, with the old version live,
+          # not after a version that sends people to an address without a route.
+          bunx wrangler@4.176.0 triggers deploy --env ""
           bunx wrangler@4.176.0 deploy --env ""
       - name: Smoke test production
         id: smoke
@@ -82,7 +87,7 @@ jobs:
           fi
           # A new version takes a few seconds to reach every location: try three times.
           for attempt in 1 2 3; do
-            if bun scripts/smoke-cloud.ts; then exit 0; fi
+            if bun scripts/smoke-cloud.ts $SMOKE_DOMAINS; then exit 0; fi
             echo "Smoke test failed (attempt $attempt of 3)."
             sleep 20
           done
@@ -103,4 +108,5 @@ jobs:
           SF_OPERATOR_TOKEN: ${{ secrets.SF_OPERATOR_TOKEN }}
         run: |
           sleep 20
-          bun scripts/smoke-cloud.ts || echo "::error title=Still failing::production fails the smoke test even after the rollback: look at it now."
+          # The version before the move to forgeron.run answers on forgeron.sh alone.
+          bun scripts/smoke-cloud.ts $SMOKE_DOMAINS || bun scripts/smoke-cloud.ts --domain forgeron.sh || echo "::error title=Still failing::production fails the smoke test even after the rollback: look at it now."
