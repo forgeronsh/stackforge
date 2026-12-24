@@ -68,7 +68,7 @@
   gap: 8px;
   margin: 0 12px 12px;
   padding: 8px 8px 8px 14px;
-  border: 1px solid var(--line-2);
+  border: 1px solid transparent;
   border-radius: var(--r3);
   background: var(--surface);
   box-shadow: var(--elev-float);

@@ -9,7 +9,7 @@
   width: 100%;
   margin: 0 auto;
   text-align: left;
-  font: 13px/1.45 var(--ui);
+  font: 14px/1.45 var(--ui);
   color: var(--ink);
 }
 .fg-billing-top {
@@ -43,9 +43,7 @@
 }
 .fg-plan.fg-on {
   border-color: var(--ink);
-  box-shadow:
-    0 0 0 1px var(--ink),
-    0 2px 0 1px var(--edge-ink);
+  box-shadow: var(--elev-drop);
 }
 .fg-plan > .fg-btn {
   width: 100%;
@@ -56,7 +54,7 @@
   font-variant-numeric: tabular-nums;
 }
 .fg-price small {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 400;
   color: var(--ink-3);
   letter-spacing: 0;

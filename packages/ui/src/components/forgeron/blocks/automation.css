@@ -11,7 +11,7 @@
   box-shadow: var(--elev-slab);
   overflow: hidden;
   text-align: left;
-  font: 13px/1.45 var(--ui);
+  font: 14px/1.45 var(--ui);
   color: var(--ink);
   width: 100%;
 }
@@ -44,9 +44,7 @@
 }
 .fg-node.fg-on {
   border-color: var(--ink);
-  box-shadow:
-    0 0 0 1px var(--ink),
-    0 2px 0 1px var(--edge-ink);
+  box-shadow: var(--elev-drop);
 }
 .fg-node-h {
   display: flex;
@@ -64,7 +62,7 @@
   display: block;
   padding: 7px 10px;
   border-top: 1px solid var(--line);
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-3);
 }
 .fg-node-ic {
@@ -75,7 +73,7 @@
   border: 1px solid var(--line-2);
   border-radius: var(--r1);
   background: var(--surface);
-  box-shadow: var(--elev-key);
+  box-shadow: var(--elev-part);
 }
 .fg-wire {
   position: relative;
@@ -143,7 +141,7 @@
 }
 .fg-stat4 span {
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 13px;
 }
 .fg-stat4 b {
   display: block;
@@ -158,7 +156,7 @@
 }
 .fg-run > :last-child {
   margin-left: auto;
-  font-size: 12px;
+  font-size: 13px;
 }
 .fg-run[data-new] {
   animation: var(--motion-enter);

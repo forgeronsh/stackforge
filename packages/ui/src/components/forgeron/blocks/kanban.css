@@ -6,34 +6,34 @@
 .fg-kb {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr)) 150px;
-  gap: 8px;
-  padding: 10px;
+  gap: 12px;
+  padding: 12px;
   align-items: start;
 }
 .fg-kb-col {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 6px;
-  border: 1px solid var(--line);
-  border-radius: var(--r3);
-  background: var(--fill-1);
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r2);
+  background: none;
   min-width: 0;
   min-height: 60px;
   transition: background-color var(--t2);
   --nest-r: var(--r3);
   --nest-pad: 7px;
-  --r-in: max(var(--r-min, 2px), calc(var(--nest-r) - var(--nest-pad)));
+  --r-in: max(var(--r-min, 4px), calc(var(--nest-r) - var(--nest-pad)));
 }
 .fg-kb-col[data-over] {
-  background: var(--fill-2);
+  background: var(--fill-1);
 }
 .fg-kb-h {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 26px;
-  padding: 0 4px 0 6px;
+  height: 24px;
+  padding: 0 2px 0 4px;
   font-weight: 500;
 }
 .fg-kb-h > :last-child {
@@ -46,12 +46,12 @@
 .fg-kb-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   padding: 10px;
   border: 1px solid var(--line-2);
-  border-radius: var(--r-in, var(--r2));
+  border-radius: var(--r2);
   background: var(--surface);
-  box-shadow: var(--elev-slab);
+  box-shadow: var(--elev-part);
   cursor: grab;
   user-select: none;
   -webkit-user-select: none;
@@ -67,15 +67,15 @@
   border-color: var(--ink-3);
 }
 .fg-kb-card:active {
-  transform: translateY(1px);
-  box-shadow: var(--elev-key);
+  box-shadow: none;
 }
 .fg-kb-card-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font: 11.5px var(--mono);
+  font: 12px var(--mono);
   color: var(--ink-3);
+  min-height: var(--h-mark);
 }
 .fg-kb-card-t {
   font-weight: 500;
@@ -84,6 +84,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
 }
 /* The card in the hand: it floats over the page, tilted, framed in ink. */
 .fg-kb-ghost {
@@ -93,10 +94,7 @@
   pointer-events: none;
   transform: rotate(-1.5deg);
   border-color: var(--ink);
-  box-shadow:
-    0 0 0 1px var(--ink),
-    0 1px 0 1px var(--ink-edge, var(--edge-ink)),
-    0 18px 28px -14px var(--elev-drop, rgba(0, 0, 0, 0.3));
+  box-shadow: var(--elev-drop);
   cursor: grabbing;
 }
 /* The slot the card will land in: pressed in, dotted, a faint sheen passing over the dots. */
@@ -107,7 +105,7 @@
   overflow: hidden;
   border: 1px dashed var(--line-2);
   border-radius: var(--r-in, var(--r2));
-  box-shadow: var(--elev-press);
+  box-shadow: none;
   animation: fg-kb-fade var(--t1);
 }
 .fg-kb-drop::before {
@@ -131,18 +129,19 @@
 .fg-kb-hidden-l {
   padding: 5px 4px;
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 13px;
 }
 .fg-kb-hidden-i {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 7px 10px;
-  border: 1px solid var(--line-2);
-  border-radius: var(--r3);
-  background: var(--surface);
-  box-shadow: var(--elev-slab);
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--r2);
+  background: none;
+  box-shadow: none;
   white-space: nowrap;
+  height: 28px;
 }
 .fg-kb-hidden-i > :last-child {
   margin-left: auto;
@@ -150,10 +149,16 @@
 }
 /* A badge that only holds a glyph: square, the height of the others. */
 .fg-badge-glyph {
-  width: 22px;
+  width: 16px;
   padding: 0;
   justify-content: center;
   flex: none;
+  border-color: transparent;
+  background: none;
+}
+.fg-badge.fg-c-gray {
+  background: var(--fill-1);
+  color: var(--ink-2);
 }
 .fg-kb-card[data-settle] {
   /* a card lands in place, without a bounce: it settles out of a light blur */

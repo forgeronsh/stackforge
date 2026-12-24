@@ -96,7 +96,11 @@ export function AppMark(props: {
   className?: string;
 }) {
   const size = props.size ?? 32;
-  const style: CSSProperties = { width: size, height: size, fontSize: Math.round(size * 0.44) };
+  const style: CSSProperties = {
+    width: size,
+    height: size,
+    fontSize: Math.max(10, Math.round(size * 0.44)),
+  };
   return (
     <span
       className={cx("fg-ws-mark", props.system && "fg-ws-mark-sys", props.className)}
@@ -161,9 +165,9 @@ export function AppSwitcher(props: AppSwitcherProps) {
         onClick={() => setOpen((o) => !o)}
       >
         {here ? (
-          <AppMark app={here} size={22} system={isSystem(here.id)} />
+          <AppMark app={here} size={here.icon ? 20 : 18} system={isSystem(here.id)} />
         ) : (
-          <Avatar name={props.organization} size={22} variant="ink" />
+          <Avatar name={props.organization} size={18} variant="ink" />
         )}
         <b>{here ? here.name : props.organization}</b>
         <Icon icon={ArrowDown01Icon} size={12} variant="mono" className="fg-faint" />

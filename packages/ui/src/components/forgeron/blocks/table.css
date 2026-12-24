@@ -21,21 +21,23 @@
   color: var(--ink);
 }
 .fg-table th {
-  height: 32px;
-  padding: 0 10px;
+  height: 34px;
+  padding: 0 12px;
   text-align: left;
   font-weight: 500;
   color: var(--ink-2);
-  background: var(--surface);
+  background: var(--fill-1);
   border-bottom: 1px solid var(--line);
-  border-right: 1px solid var(--line);
+  border-right: 0;
   white-space: nowrap;
+  font-size: 13px;
+  border-bottom-color: var(--line-2);
 }
 .fg-table td {
-  height: 36px;
-  padding: 0 10px;
+  height: 40px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--line);
-  border-right: 1px solid var(--line);
+  border-right: 0;
   white-space: nowrap;
   transition:
     background-color var(--t1),
@@ -66,7 +68,7 @@
 }
 .fg-table tfoot td {
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 13px;
   border-bottom: 0;
 }
 .fg-table tbody:last-child tr:last-child td {
@@ -76,14 +78,14 @@
   caption-side: bottom;
   padding: 10px;
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 13px;
 }
 .fg-table-plain th,
 .fg-table-plain td {
   border-right: 0;
 }
 .fg-table-plain th {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
   height: 28px;
 }
@@ -113,7 +115,7 @@
 }
 .fg-table th[aria-sort] .fg-th::after {
   content: "↑";
-  font: 11px/1 var(--mono);
+  font: 12px/1 var(--mono);
   color: var(--ink);
 }
 .fg-table th[aria-sort="descending"] .fg-th::after {
@@ -137,13 +139,14 @@
 .fg-fchip {
   display: inline-flex;
   align-items: center;
-  height: 26px;
+  height: var(--h-compact);
   border: 1px solid var(--line-2);
-  border-radius: var(--r2);
+  border-radius: 5px;
   background: var(--surface);
-  box-shadow: var(--elev-key);
+  box-shadow: var(--elev-part);
   overflow: hidden;
   white-space: nowrap;
+  font-size: 13px;
 }
 .fg-fchip > span,
 .fg-fchip > button {
@@ -186,4 +189,13 @@
   border-radius: 0;
   box-shadow: none;
   background: none;
+}
+.fg-table td .fg-check {
+  display: flex;
+}
+.fg-table th .fg-check {
+  display: flex;
+}
+.fg-tab:hover:not([aria-selected="true"]) {
+  background: var(--fill-2);
 }

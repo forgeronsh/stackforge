@@ -10,7 +10,7 @@
   width: 100%;
   margin: 0 auto;
   text-align: left;
-  font: 13px/1.45 var(--ui);
+  font: 14px/1.45 var(--ui);
   color: var(--ink);
 }
 
@@ -24,7 +24,7 @@
   border: 1px solid var(--line-2);
   border-radius: var(--r2);
   background: var(--surface);
-  box-shadow: var(--elev-key);
+  box-shadow: var(--elev-part);
   color: var(--ink-2);
 }
 /* In a preview: a large dithered plate, the icon in the middle, the kind under it. */
@@ -61,8 +61,8 @@
 .fg-fbar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: var(--gap-line);
+  padding: 9px 12px;
   border-bottom: 1px solid var(--line);
 }
 .fg-fbar > .fg-sp {
@@ -71,7 +71,7 @@
 .fg-ftable {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .fg-ftable th {
   padding: 8px 12px;
@@ -132,7 +132,7 @@
   border: 1px solid var(--line-2);
   border-radius: var(--r3);
   background: var(--surface);
-  box-shadow: var(--elev-key);
+  box-shadow: var(--elev-slab);
   font: inherit;
   color: inherit;
   text-align: left;
@@ -145,13 +145,14 @@
 .fg-fcard[aria-pressed="true"] {
   border-color: var(--ink);
   box-shadow:
-    var(--elev-key),
-    0 0 0 1px var(--ink);
+    inset 0 0 0 1px var(--ink),
+    var(--elev-press);
+  background: var(--fill-1);
 }
 .fg-fcard:focus-visible {
   outline: none;
   box-shadow:
-    var(--elev-key),
+    var(--elev-slab),
     0 0 0 3px var(--ring);
 }
 .fg-fcard .fg-ftype-lg {
@@ -161,7 +162,7 @@
   padding: 0 4px;
   overflow: hidden;
   font-weight: 500;
-  font-size: 12.5px;
+  font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -184,7 +185,7 @@
   grid-template-columns: auto 1fr;
   gap: 6px 12px;
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
 }
 .fg-fpanel dt {
   color: var(--ink-3);
@@ -242,7 +243,7 @@
 .fg-upl-name {
   overflow: hidden;
   font-weight: 500;
-  font-size: 12.5px;
+  font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -251,7 +252,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-2);
 }
 .fg-upl-meta > [data-slot="progress"],
@@ -293,7 +294,7 @@
   gap: 2px;
   height: 14px;
   padding: 2px;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--ctl);
   border-radius: var(--r2);
   background: var(--fill-1);
   box-shadow: var(--elev-field);
@@ -324,18 +325,18 @@
   padding: 8px 10px;
   border: 1px solid transparent;
   border-radius: var(--r2);
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-2);
 }
 .fg-store-key:hover {
-  border-color: var(--line-2);
-  background: var(--surface);
-  box-shadow: var(--elev-key);
+  border-color: transparent;
+  background: var(--fill-2);
+  box-shadow: none;
 }
 .fg-store-key b {
   color: var(--ink);
   font-weight: 600;
-  font-size: 13px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 .fg-store-key > span {
@@ -356,7 +357,7 @@
   height: 44px;
   padding: 0 16px;
   border-bottom: 1px solid var(--line);
-  font-size: 12.5px;
+  font-size: 13px;
   animation: fg-files-in var(--t2, 180ms) var(--ease) both;
 }
 .fg-store-list li:last-child {
@@ -384,7 +385,7 @@
   border: 1px solid var(--line-2);
   border-radius: var(--r3);
   background: var(--surface);
-  box-shadow: var(--elev-key);
+  box-shadow: none;
   animation: fg-files-in var(--t2, 180ms) var(--ease) both;
 }
 .fg-att-card > .fg-b-col {
@@ -393,7 +394,7 @@
 .fg-att-card b {
   overflow: hidden;
   font-weight: 500;
-  font-size: 12.5px;
+  font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -443,4 +444,12 @@
   .fg-store-bar > i {
     transition: none;
   }
+}
+
+/* beside the details panel, a narrow browser scrolls its list and wraps its bar instead of running under it */
+.fg-fbrowser > :first-child {
+  overflow-x: auto;
+}
+.fg-fbar {
+  flex-wrap: wrap;
 }

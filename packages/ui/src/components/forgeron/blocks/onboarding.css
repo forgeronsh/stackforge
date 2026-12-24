@@ -58,7 +58,6 @@
   background: var(--fill-1);
 }
 .fg-opts label:active {
-  transform: translateY(1px);
 }
 .fg-opts input {
   position: absolute;
@@ -77,13 +76,14 @@
 .fg-opts span {
   grid-column: 2;
   color: var(--ink-3);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .fg-opts label:has(input:checked) {
   border-color: var(--ink);
   box-shadow:
-    0 0 0 1px var(--ink),
-    0 2px 0 1px var(--edge-ink);
+    inset 0 0 0 1px var(--ink),
+    var(--elev-press);
+  background: var(--fill-1);
 }
 .fg-opts label:has(input:focus-visible) {
   outline: 2px solid var(--ink);

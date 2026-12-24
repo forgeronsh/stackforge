@@ -11,7 +11,7 @@
   padding: 16px;
   gap: 12px;
   border: 1px solid var(--line-2);
-  font: 13px/1.45 var(--ui);
+  font: 14px/1.45 var(--ui);
   color: var(--ink);
   text-align: left;
 }
@@ -31,7 +31,7 @@
   background: var(--ink);
   color: var(--inv);
   font: 500 16px/1 var(--px);
-  box-shadow: var(--elev-key-ink);
+  box-shadow: var(--elev-part-ink);
 }
 .fg-consent-trust {
   display: flex;
@@ -73,7 +73,7 @@
   border-bottom: 0;
 }
 .fg-consent-perms .fg-faint {
-  font-size: 12px;
+  font-size: 13px;
 }
 .fg-consent-dot {
   flex: none;

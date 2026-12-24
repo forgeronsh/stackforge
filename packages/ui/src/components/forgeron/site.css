@@ -32,7 +32,9 @@
   justify-content: center;
 }
 .fg-site-head-nav [aria-current="page"] {
-  box-shadow: var(--shadow-key);
+  box-shadow:
+    inset 0 0 0 1px var(--rim),
+    var(--shadow-key);
   background: var(--surface);
 }
 .fg-site-head-act {
@@ -154,7 +156,7 @@
   grid-template-columns: 1.4fr repeat(var(--fg-foot-cols, 2), minmax(0, 1fr));
   gap: var(--space-6);
   padding: var(--space-12)
-    calc(max(0px, (100% - var(--site-w, 100%)) / 2) + var(--site-pad, var(--gutter)));
+    calc(max(0px, (100% - var(--site-w, var(--rail))) / 2) + var(--site-pad, var(--gutter)));
 }
 .fg-site-foot-about {
   display: flex;
@@ -195,7 +197,8 @@
 }
 .fg-site-wordmark {
   display: block;
-  padding: 0 calc(max(0px, (100% - var(--site-w, 100%)) / 2) + var(--site-pad, var(--gutter)));
+  padding: 0
+    calc(max(0px, (100% - var(--site-w, var(--rail))) / 2) + var(--site-pad, var(--gutter)));
   color: var(--line-strong);
   overflow: hidden;
 }
@@ -215,7 +218,7 @@
   align-items: center;
   gap: var(--space-4);
   padding: var(--space-4)
-    calc(max(0px, (100% - var(--site-w, 100%)) / 2) + var(--site-pad, var(--gutter)));
+    calc(max(0px, (100% - var(--site-w, var(--rail))) / 2) + var(--site-pad, var(--gutter)));
   border-top: 1px solid var(--line);
   color: var(--ink-dim);
 }

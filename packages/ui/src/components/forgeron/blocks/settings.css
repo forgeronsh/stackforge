@@ -11,7 +11,7 @@
   box-shadow: var(--elev-slab);
   overflow: hidden;
   text-align: left;
-  font: 13px/1.45 var(--ui);
+  font: 14px/1.45 var(--ui);
   color: var(--ink);
   width: 100%;
 }
@@ -50,7 +50,7 @@
   display: flex;
   align-items: center;
   gap: 20px;
-  padding: 12px 14px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--line);
 }
 .fg-frow:last-child {
@@ -67,7 +67,7 @@
 }
 .fg-frow p {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-2);
 }
 .fg-frow-control {

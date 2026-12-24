@@ -62,21 +62,25 @@ export function anvilPath(n: number, mode: AnvilMode = "solid"): string {
 export interface LogoProps extends Omit<ComponentProps<"span">, "className" | "children"> {
   /** `symbol`: the anvil alone; `horizontal`: the anvil and the "forgeron" wordmark. */
   variant?: "symbol" | "horizontal";
-  /** Height of the anvil in px; the wordmark is half as tall. */
+  /** Height of the anvil in px; the wordmark is as tall. */
   size?: number;
+  /** The anvil in the colour of the name instead of orange: for brand grounds. */
+  mono?: boolean;
   className?: string;
 }
 
-/** The pixel logo, in `currentColor` (`ink` by default): the anvil on a 12-pixel grid and the pixel wordmark. */
-export function Logo({ variant = "horizontal", size = 22, className, ...rest }: LogoProps) {
-  const word = Math.round(size * 0.5);
+/** The pixel logo: the orange anvil, the name in `currentColor` (`ink` by default). The anvil sits on a 12-pixel grid and the pixel wordmark. */
+export function Logo({ variant = "horizontal", size = 22, mono, className, ...rest }: LogoProps) {
+  // The lockup of the logo motion: the name bold, as tall as the anvil, 55 by 7 pixels.
+  const gap = Math.round((size * 10) / 21);
   return (
     <span
       data-slot="logo"
-      className={cx("fg-logo", className)}
+      className={cx("fg-logo", mono && "fg-logo-mono", className)}
       role="img"
       aria-label="Forgeron"
       {...rest}
+      style={{ gap, ...rest.style }}
     >
       <span className="fg-logo-mark" style={{ width: size, height: size }}>
         <svg viewBox="0 0 12 12" fill="currentColor" shapeRendering="crispEdges" aria-hidden="true">
@@ -84,8 +88,8 @@ export function Logo({ variant = "horizontal", size = 22, className, ...rest }: 
         </svg>
       </span>
       {variant === "horizontal" ? (
-        <span className="fg-logo-word" style={{ height: word, width: Math.round(word * (47 / 7)) }}>
-          <PixelText text="forgeron" />
+        <span className="fg-logo-word" style={{ height: size, width: Math.round((size * 55) / 7) }}>
+          <PixelText text="forgeron" bold />
         </span>
       ) : null}
     </span>
