@@ -383,6 +383,25 @@ fn deploys_an_app_then_rolls_it_back() {
         assert_eq!(code, 0, "{events:?}");
         assert_eq!(end(&events)["developerMode"]["enabled"], on);
     }
+    // Isolation mode: closed to every exceptional permission but those named.
+    let args = ["org", "isolation", "on", "--allow", "feature.voice"];
+    let (code, events) = stackforge(&cloud, home.path(), dir, &args);
+    assert_eq!(code, 0, "{events:?}");
+    let isolated = serde_json::json!({ "on": true, "allow": ["feature.voice"] });
+    assert_eq!(end(&events)["isolation"], isolated);
+    let args = ["org", "isolation", "on", "--allow", "db.read"];
+    assert_eq!(stackforge(&cloud, home.path(), dir, &args).0, 1);
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["org", "isolation", "off"]);
+    assert_eq!(code, 0, "{events:?}");
+    assert_eq!(end(&events)["isolation"]["on"], false);
+    // The Organization joins the Developer Program; Forgeron granted nothing in advance.
+    let args = ["developer", "join", "--org", "moreau", "--name", "Moreau"];
+    let (code, events) = stackforge(&cloud, home.path(), dir, &args);
+    assert_eq!(code, 0, "{events:?}");
+    assert_eq!(end(&events)["developer"]["handle"], "moreau");
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["developer", "clearances"]);
+    assert_eq!(code, 0, "{events:?}");
+    assert_eq!(end(&events)["clearances"], serde_json::json!([]));
 }
 
 /// `stackforge verify`, on the versions deployed by [`deploys_an_app_then_rolls_it_back`].

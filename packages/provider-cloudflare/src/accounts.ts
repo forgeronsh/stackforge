@@ -941,6 +941,7 @@ export class AccountsObject extends DurableObject<AccountBindings> {
       member: { account: owner, handle },
       credential: String(passkey?.[0] ?? owner).slice(0, 200),
       proof: null,
+      publishes: true,
       at: iso(nowSeconds()),
       issuer: await this.#identityCa(),
     });
@@ -958,31 +959,60 @@ export class AccountsObject extends DurableObject<AccountBindings> {
     return this.#attestations.list(organization);
   }
 
+  /** The Organizations that let `account` publish in their name, and the owner who said so. */
+  publishesFor(account: string): Owned[] {
+    return this.#attestations.publishesFor(account);
+  }
+
+  /** The account behind `handle`, `null` for none. */
+  accountOf(handle: string): string | null {
+    const row = this.#rows("SELECT id FROM account WHERE handle = ?", handle)[0];
+    return row ? String(row[0]) : null;
+  }
+
   /**
    * The owner of an Organization vouches for the developer `handle`, by a call their device
-   * signed (`proof`, already checked).
+   * signed (`proof`, already checked). With `publishes`, they also publish in its name. When that
+   * changes, a new Countersign replaces the one held: `replaced`, for the revocation list.
    */
   async vouch(
     organization: Owned,
     handle: string,
     proof: { device: string },
-  ): Promise<{ ok: true; developer: Attestation } | { ok: false; reason: "unknown_handle" }> {
-    const row = this.#rows("SELECT id FROM account WHERE handle = ?", handle)[0];
-    if (!row) return { ok: false, reason: "unknown_handle" };
-    const account = String(row[0]);
+    publishes = false,
+  ): Promise<
+    | { ok: true; developer: Attestation; replaced: string | null }
+    | { ok: false; reason: "unknown_handle" }
+  > {
+    const account = this.accountOf(handle);
+    if (account === null) return { ok: false, reason: "unknown_handle" };
+    const issuer = await this.#identityCa();
+    const held = this.developersOf(organization).find((d) => d.account === account);
+    const replaced =
+      held !== undefined && held.publishes !== publishes
+        ? this.#attestations.end(organization, account, iso(nowSeconds()))
+        : null;
     const countersign = await this.#attestations.give({
       id: this.#id("cs_"),
       organization,
       member: { account, handle },
       credential: proof.device,
       proof,
+      publishes,
       at: iso(nowSeconds()),
-      issuer: await this.#identityCa(),
+      issuer,
     });
     const developer = this.developersOf(organization).find((d) => d.countersign === countersign);
     return {
       ok: true,
-      developer: developer ?? { countersign, account, handle, since: iso(nowSeconds()) },
+      developer: developer ?? {
+        countersign,
+        account,
+        handle,
+        since: iso(nowSeconds()),
+        publishes,
+      },
+      replaced,
     };
   }
 

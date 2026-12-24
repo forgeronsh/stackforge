@@ -14,6 +14,9 @@
 // The revocation list (src/revocations.ts) is signed with SF_REVOCATION_KEY, made by
 // `bun scripts/production-secrets.ts --revocation`; without it, nothing can be revoked.
 //
+// What Forgeron grants in advance (src/grants.ts) is signed with SF_REVIEW_KEY, made by
+// `bun scripts/production-secrets.ts --review`; without it, no Clearance nor Partner approval.
+//
 // SF_BUILD is the Builds service's Durable Object: deploy that Worker (forgeron-builds) first.
 {
   "name": "forgeron-seal",
@@ -25,6 +28,7 @@
     "SF_RELEASE_ID": "forgeron-release-1",
     "SF_OFFICIAL_ID": "forgeron-official-1",
     "SF_REVOCATION_ID": "forgeron-revocation-1",
+    "SF_REVIEW_ID": "forgeron-review-3",
     "SF_LOG_ORIGIN": "log.forgeron.sh/builds",
   },
   "durable_objects": {

@@ -19,10 +19,16 @@
  *   GET  /v1/orgs/{org}/apps/{app}/errors                  its errors, grouped
  *   GET  /v1/orgs/{org}/apps/{app}/versions/{version}/bundle   its sealed .sfb
  *   GET  /v1/orgs/{org}/developers             who the Organization counts among its developers
- *   POST /v1/orgs/{org}/developers {handle}    its owner vouches for a developer (Countersign)
+ *   POST /v1/orgs/{org}/developers {handle, publishes}   its owner vouches for a developer
+ *                                              (Countersign), who may also publish in its name
  *   DELETE /v1/orgs/{org}/developers/{handle}  they leave: no new version of theirs installs
  *   GET  /v1/orgs/{org}/developer-mode         whether development versions install
  *   POST /v1/orgs/{org}/developer-mode {enabled}   its owner turns that on or off
+ *   GET  /v1/orgs/{org}/isolation              whether isolation mode is on, and what it opens
+ *   POST /v1/orgs/{org}/isolation {on, allow}  its owner turns it on or off
+ *   GET  /v1/orgs/{org}/developer              its own place in the Developer Program
+ *   POST /v1/orgs/{org}/developer {name}       it joins, to publish in its own name
+ *   POST /v1/orgs/{org}/partner {note}         it asks to become a Partner
  *
  * The owner of an Organization and the developers it vouches for deploy to it; only its owner
  * vouches, and turns developer mode on.
@@ -40,6 +46,7 @@ import {
   deployRequestProblems,
 } from "@stackforge/contracts/deploy";
 import { MetricsFilter, RunFilter } from "@stackforge/contracts/host-api";
+import { isExceptional } from "@stackforge/contracts/manifest";
 import { preAuthEncoding } from "@stackforge/contracts/trust";
 import { fromBase64, ulid } from "@stackforge/host-core";
 
@@ -48,6 +55,7 @@ import type { TelemetryOp } from "./admin.ts";
 import type { Owned } from "./attestations.ts";
 import type { ControlObject } from "./control.ts";
 import { appOrigin } from "./address.ts";
+import { organizationPublisher } from "./developer.ts";
 import { blobKey, type BlobStore, type DeployObject, type DeployOrgHost } from "./deploys.ts";
 import { NO_STORE } from "./http.ts";
 import { writeZip } from "./zip.ts";
@@ -69,6 +77,8 @@ export const BLOB_BYTES = 64 * 1024 * 1024;
 const JSON_BYTES = 8 * 1024 * 1024;
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
+/** What only the owner of an Organization reads and sets, under `/v1/orgs/{org}/`. */
+const OWNER_ONLY = ["developers", "developer-mode", "isolation", "developer", "partner"];
 const DEPLOY_ID = /^dep_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 /** An `ApiError` (C7). */
@@ -243,9 +253,10 @@ function telemetryRead(
 export async function endCountersign(
   control: DurableObjectStub<ControlObject>,
   subject: string,
+  reason: "left-organization" | "superseded" = "left-organization",
 ): Promise<boolean> {
   try {
-    const entry = { kind: "countersign", subject, reason: "left-organization" } as const;
+    const entry = { kind: "countersign", subject, reason } as const;
     return (await control.revoke(entry)).ok;
   } catch (error) {
     console.error(JSON.stringify({ countersign: subject, error: String(error) }));
@@ -319,8 +330,8 @@ export async function deployApi(
     return ok({ digest, size: raw.length });
   }
 
-  // /v1/orgs/{org}/developers[/{handle}], /v1/orgs/{org}/developer-mode
-  if (parts[0] === "orgs" && (parts[2] === "developers" || parts[2] === "developer-mode")) {
+  // /v1/orgs/{org}/developers[/{handle}], and what else only its owner sets
+  if (parts[0] === "orgs" && OWNER_ONLY.includes(parts[2] ?? "")) {
     const org = parts[1] ?? "";
     const organization = await control.owned(org);
     if (organization === null || organization.owner !== signed.account)
@@ -334,19 +345,56 @@ export async function deployApi(
       await host.setDeveloperMode(given.enabled, signed.account);
       return ok(await host.developerMode());
     }
+    if (parts[2] === "isolation" && parts.length === 3) {
+      const host = door.orgHost(org);
+      if (request.method === "GET") return ok(await host.isolation());
+      const allow = given.allow ?? [];
+      if (request.method !== "POST" || typeof given.on !== "boolean" || !Array.isArray(allow))
+        return apiError(400, "SF7001", "GET, or POST {on: true or false, allow: [permission]}.");
+      const unknown = allow.find((p) => typeof p !== "string" || !isExceptional(p));
+      if (unknown !== undefined)
+        return apiError(
+          400,
+          "SF7001",
+          `${String(unknown).slice(0, 100)} is not an exceptional permission (system.* or feature.*).`,
+        );
+      await host.setIsolation({ on: given.on, allow: given.on ? (allow as string[]) : [] });
+      return ok(await host.isolation());
+    }
+    if (parts[2] === "developer" && parts.length === 3) {
+      if (request.method === "POST") {
+        const joined = await control.joinAsOrganization(
+          org,
+          signed.account,
+          typeof given.name === "string" ? given.name : "",
+        );
+        if (!joined.ok) return apiError(400, "SF7001", joined.message);
+      } else if (request.method !== "GET") return apiError(405, "SF7001", "GET, or POST {name}.");
+      const place = await control.organizationDeveloper(org);
+      return ok({ joined: place !== null, ...(place ?? { developer: null, partner: null }) });
+    }
+    if (parts[2] === "partner" && parts.length === 3) {
+      if (request.method !== "POST") return apiError(405, "SF7001", "POST {note}.");
+      const asked = await control.requestPartner(
+        organizationPublisher(organization),
+        typeof given.note === "string" ? given.note : "",
+      );
+      return asked.ok ? ok(asked.request, 201) : apiError(403, asked.code, asked.message);
+    }
     if (parts[2] === "developers" && parts.length === 3) {
       if (request.method === "GET")
         return ok({ organization: org, developers: await accounts.developersOf(organization) });
       if (request.method !== "POST" || typeof given.handle !== "string")
-        return apiError(400, "SF7001", "GET, or POST {handle}.");
+        return apiError(400, "SF7001", "GET, or POST {handle, publishes}.");
       const vouched = await accounts.vouch(
         organization,
         given.handle.replace(/^@/, ""),
         call.proof,
+        given.publishes === true,
       );
-      return vouched.ok
-        ? ok(vouched.developer, 201)
-        : apiError(404, "SF7001", `There is no developer @${given.handle}.`);
+      if (!vouched.ok) return apiError(404, "SF7001", `There is no developer @${given.handle}.`);
+      if (vouched.replaced !== null) await endCountersign(control, vouched.replaced, "superseded");
+      return ok(vouched.developer, 201);
     }
     if (parts[2] === "developers" && parts.length === 4 && request.method === "DELETE") {
       const handle = decodeURIComponent(parts[3] ?? "").replace(/^@/, "");

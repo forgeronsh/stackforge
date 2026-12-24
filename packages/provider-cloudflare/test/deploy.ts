@@ -27,14 +27,19 @@ function filesOf(dir: string, prefix = ""): ZipEntry[] {
 
 /**
  * The notes bundle of the fixtures (`lea.notes`) at `version`, unsealed, zipped; under another
- * app id when `app` is given.
+ * app id when `app` is given, asking for `permissions` more.
  */
-export async function notesBundle(version: string, app?: string): Promise<Uint8Array> {
+export async function notesBundle(
+  version: string,
+  app?: string,
+  permissions: Record<string, unknown> = {},
+): Promise<Uint8Array> {
   const files = filesOf(join(root, "fixtures/bundle/valid/notes"));
   const manifest = files.find((f) => f.path === "manifest.json")!;
   const parsed = JSON.parse(new TextDecoder().decode(manifest.bytes));
   parsed.app.version = version;
   if (app !== undefined) parsed.app.id = app;
+  Object.assign(parsed.permissions, permissions);
   manifest.bytes = new TextEncoder().encode(JSON.stringify(parsed));
   const index = files.find((f) => f.path === "bundle.json")!;
   const bundle = JSON.parse(new TextDecoder().decode(index.bytes));
@@ -57,9 +62,10 @@ const keyOf = (seed: number) =>
     ...new Array<number>(32).fill(seed),
   ]).toString("base64");
 
-/** The build key of test/sealed.ts, and the revocation key. */
+/** The build, revocation and review keys of test/sealed.ts. */
 export const BUILD_KEY = keyOf(9);
 const REVOCATION_KEY = keyOf(17);
+const REVIEW_KEY = keyOf(19);
 
 /** The device's own signature on the release statement Forgeron Cloud asks it to seal. */
 export async function publisherSeal(
@@ -126,6 +132,8 @@ export async function deployCloud(
       SF_LOG_KEY: BUILD_KEY,
       SF_REVOCATION_ID: "forgeron-revocation-test",
       SF_REVOCATION_KEY: REVOCATION_KEY,
+      SF_REVIEW_ID: "forgeron-review-test",
+      SF_REVIEW_KEY: REVIEW_KEY,
       SF_BACKUP_KEY: Buffer.alloc(32, 7).toString("base64"),
       ...more,
     },

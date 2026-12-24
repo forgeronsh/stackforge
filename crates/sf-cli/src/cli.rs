@@ -409,6 +409,9 @@ pub enum OrgCommand {
     Developers(OrgDevelopersCommand),
     /// Whether development and unsealed versions install in an Organization; `on` or `off` sets it
     DeveloperMode(OrgDeveloperModeArgs),
+    /// Isolation mode: only versions Forgeron built install, with no exceptional permission but
+    /// those you allow; `on` or `off` sets it
+    Isolation(OrgIsolationArgs),
     /// The backups Forgeron Cloud keeps of an Organization: one a night, for 30 days
     Backups(OrgHandleArgs),
     /// Back up an Organization now
@@ -422,7 +425,7 @@ pub enum OrgDevelopersCommand {
     /// Who the Organization counts among its developers
     List(OrgArgs),
     /// Vouch for a developer: what they seal for the Organization then installs in it
-    Add(OrgDeveloperArgs),
+    Add(OrgDeveloperAddArgs),
     /// Take that back: no new version of theirs installs; those installed keep running
     Remove(OrgDeveloperArgs),
 }
@@ -438,6 +441,27 @@ pub struct OrgArgs {
 pub struct OrgDeveloperArgs {
     /// The developer's handle in Forgeron Cloud
     pub handle: String,
+    #[command(flatten)]
+    pub org: OrgArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgDeveloperAddArgs {
+    #[command(flatten)]
+    pub developer: OrgDeveloperArgs,
+    /// They also publish in the Organization's name, once it is in the Developer Program
+    #[arg(long)]
+    pub publish: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgIsolationArgs {
+    /// Turn it on or off (default: say what it is)
+    #[arg(value_enum)]
+    pub set: Option<OnOff>,
+    /// An exceptional permission it still opens, like feature.voice; repeat it for several
+    #[arg(long, value_name = "PERMISSION", requires = "set")]
+    pub allow: Vec<String>,
     #[command(flatten)]
     pub org: OrgArgs,
 }
@@ -496,6 +520,10 @@ pub struct OrgCreateArgs {
 pub enum DeveloperCommand {
     /// Join the Developer Program: your apps can then go to the Marketplace
     Join(JoinArgs),
+    /// Ask Forgeron for the Partner badge, given to publishers who maintain their apps well
+    Partner(PartnerArgs),
+    /// The exceptional permissions Forgeron granted you in advance
+    Clearances(ClearancesArgs),
     /// Make a service key for a CI job: it uploads a bundle and has it sealed, nothing else
     Key(KeyArgs),
     /// The service keys of your account
@@ -522,6 +550,26 @@ pub struct JoinArgs {
     /// The publisher's name the Marketplace shows under your apps
     #[arg(long)]
     pub name: String,
+    /// Join for this Organization of yours, which then publishes in its own name
+    #[arg(long)]
+    pub org: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct PartnerArgs {
+    /// Who is behind your apps and how you maintain them: the reviewer reads it
+    #[arg(long)]
+    pub note: String,
+    /// Ask for this Organization of yours
+    #[arg(long)]
+    pub org: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct ClearancesArgs {
+    /// Write the signed documents to this file, for a server that does not reach Forgeron Cloud
+    #[arg(long, value_name = "FILE")]
+    pub save: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]

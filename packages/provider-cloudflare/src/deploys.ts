@@ -71,6 +71,8 @@ export type DeployOrgHost = Remote<
     | "readTelemetry"
     | "developerMode"
     | "setDeveloperMode"
+    | "isolation"
+    | "setIsolation"
   >
 >;
 

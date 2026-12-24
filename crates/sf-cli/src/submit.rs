@@ -12,7 +12,9 @@ use sf_core::exit::Exit;
 use sf_diagnostics::Finding;
 use sf_term::Term;
 
-use crate::cli::{JoinArgs, KeyArgs, PublishArgs, RevokeArgs, SealArgs, SubmitArgs};
+use crate::cli::{
+    ClearancesArgs, JoinArgs, KeyArgs, PartnerArgs, PublishArgs, RevokeArgs, SealArgs, SubmitArgs,
+};
 use crate::codes;
 use crate::deploy::{
     Cloud, LOCKFILES, MAX_BYTES, MAX_FILES, POLL, answer, human_bytes, publisher_seal,
@@ -49,7 +51,8 @@ pub fn join(term: &Term, args: &JoinArgs) -> Result<Exit, Failure> {
     let cloud = Cloud::new()?;
     term.header("developer join", &args.name, json!({ "name": args.name }));
     let step = term.step("Join", "the Developer Program");
-    let joined = match cloud.post_ok("/v1/developer", &json!({ "name": args.name })) {
+    let path = publisher_path(args.org.as_deref(), "developer");
+    let joined = match cloud.post_ok(&path, &json!({ "name": args.name })) {
         Ok(joined) => joined,
         Err(error) => {
             term.fail(step, "refused");
@@ -66,6 +69,78 @@ pub fn join(term: &Term, args: &JoinArgs) -> Result<Exit, Failure> {
         "puts an app of yours on your profile, private until you share it",
     );
     Ok(term.end(Exit::Done, json!({ "developer": joined.get("developer") })))
+}
+
+/// The address of `what` for the account, or for the Organization `org`.
+fn publisher_path(org: Option<&str>, what: &str) -> String {
+    org.map_or_else(
+        || format!("/v1/{what}"),
+        |org| format!("/v1/orgs/{org}/{what}"),
+    )
+}
+
+/// `stackforge developer partner --note <why> [--org <handle>]`.
+pub fn partner(term: &Term, args: &PartnerArgs) -> Result<Exit, Failure> {
+    let cloud = Cloud::new()?;
+    let who = args.org.as_deref().unwrap_or("your account");
+    term.header(
+        "developer partner",
+        who,
+        json!({ "organization": args.org }),
+    );
+    let step = term.step("Ask", "for the Partner badge");
+    let path = publisher_path(args.org.as_deref(), "partner");
+    let request = match cloud.post_ok(&path, &json!({ "note": args.note })) {
+        Ok(request) => request,
+        Err(error) => {
+            term.fail(step, "refused");
+            return Err(error);
+        }
+    };
+    term.ok(step, "Forgeron reads your request");
+    Ok(term.end(Exit::Done, json!({ "request": request })))
+}
+
+/// `stackforge developer clearances [--save <file>]`.
+pub fn clearances(term: &Term, args: &ClearancesArgs) -> Result<Exit, Failure> {
+    let cloud = Cloud::new()?;
+    let answer = cloud.get("/v1/clearances")?;
+    let granted = answer
+        .get("clearances")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    term.header("developer clearances", "", json!({}));
+    if granted.is_empty() {
+        term.line("  Forgeron granted you no exceptional permission.");
+    }
+    for one in &granted {
+        let text = |path: &str| {
+            one.pointer(path)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+        };
+        let permissions: Vec<&str> = one
+            .pointer("/clearance/permissions")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        term.line(&format!(
+            "  {}  {}  until {}",
+            text("/clearance/id"),
+            permissions.join(", "),
+            text("/clearance/expiresAt"),
+        ));
+    }
+    if let Some(path) = &args.save {
+        let envelopes: Vec<&Value> = granted.iter().filter_map(|c| c.get("envelope")).collect();
+        let text = format!("{:#}\n", json!(envelopes));
+        std::fs::write(path, text).map_err(|e| Failure::io(path, &e))?;
+        term.line(&format!("  Saved to {}", path.display()));
+    }
+    Ok(term.end(Exit::Done, json!({ "clearances": granted })))
 }
 
 /// `stackforge publish`: the app of this folder on your profile, built and sealed by Forgeron.
