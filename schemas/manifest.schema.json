@@ -514,6 +514,24 @@
             "days"
           ],
           "additionalProperties": false
+        },
+        "history": {
+          "type": "object",
+          "properties": {
+            "except": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "days": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 36500
+            }
+          },
+          "additionalProperties": false
         }
       },
       "required": [

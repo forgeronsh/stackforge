@@ -12,6 +12,7 @@ import {
 
 import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
 
+import type { HistoryRules } from "../history.ts";
 import type { CronJob } from "../state.ts";
 import type { InstallRefusal } from "./seal.ts";
 
@@ -175,14 +176,27 @@ function resourcesOf(manifest: Record<string, unknown>): {
       timezone: typeof j.timezone === "string" ? j.timezone : "UTC",
     });
   }
-  if (Object.values(objectOr(manifest.tables)).some((t) => objectOr(t).trash !== undefined)) {
+  const tables = Object.values(objectOr(manifest.tables)).map(objectOr);
+  if (tables.some((t) => t.trash !== undefined || t.history !== undefined)) {
     resources.push({ kind: "job", name: NIGHTLY_CRON.name });
     crons.push(NIGHTLY_CRON);
   }
   return { resources, crons, secrets, realtime: realtimeOf(declared.realtime) };
 }
 
-/** Each night, the SDK deletes for good what stayed long enough in a table's trash. */
+/** The tables that keep a history, as the host makes their triggers. */
+export function historyRules(manifest: Record<string, unknown>): HistoryRules {
+  return Object.fromEntries(
+    Object.entries(objectOr(manifest.tables)).flatMap(([name, table]) => {
+      const { history } = objectOr(table);
+      if (history === undefined) return [];
+      const { except } = objectOr(history);
+      return [[name, { except: Array.isArray(except) ? except.map(String) : [] }]];
+    }),
+  );
+}
+
+/** Each night, the SDK deletes what stayed long enough in the trash or the history of a table. */
 const NIGHTLY_CRON: CronJob = { name: "_sf.nightly", cron: "17 3 * * *", timezone: "UTC" };
 
 /** The channels of `resources.realtime`, as the host checks a join against them. */

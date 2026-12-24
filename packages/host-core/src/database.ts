@@ -6,6 +6,7 @@ import { hostError, limits, type OpResult, type SqlValue } from "@stackforge/con
 
 import { byteLength, fromBase64, toBase64 } from "./bytes.ts";
 import { fingerprint } from "./digest.ts";
+import { HISTORY_TABLES, keepHistory, type HistoryRules } from "./history.ts";
 import { SqlFailure, scalar, type SqlCell, type SqlDriver, type SqlParam } from "./driver.ts";
 import { Failure } from "./failure.ts";
 import { quotaRefusal } from "./quota-text.ts";
@@ -35,6 +36,16 @@ const forbidden =
 
 /** The host's own tables beside the app's: its migrations, its runs. */
 const hidden = /\b_sf_(run|step|host)\b/i;
+
+/**
+ * What every database holds besides the app's own tables, made before its migrations: the last
+ * number of each sequence (`sequences.next`) and the history. The same as `SHARED_TABLES` of sf-host.
+ */
+export const HOST_TABLES: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS _sf_sequence (name TEXT NOT NULL, per TEXT NOT NULL,
+  n INTEGER NOT NULL, PRIMARY KEY (name, per)) WITHOUT ROWID`,
+  ...HISTORY_TABLES,
+];
 
 /** Only an insert has a row id of its own; SQLite would repeat the previous one otherwise. */
 const inserts = /^\s*(insert|replace)\b/i;
@@ -92,10 +103,16 @@ export class AppDatabase {
   }
 
   /** Applies a bundle's migrations, in order, in one transaction. */
-  static migrate(driver: SqlDriver, migrations: readonly string[]): void {
+  static migrate(
+    driver: SqlDriver,
+    migrations: readonly string[],
+    history: HistoryRules = {},
+  ): void {
     driver.transaction(() => {
       dropSearch(driver);
+      for (const sql of HOST_TABLES) driver.exec(sql);
       for (const sql of migrations) driver.exec(sql);
+      keepHistory(driver, history);
     });
   }
 

@@ -1,0 +1,95 @@
+[
+  {
+    "table": "deals",
+    "columns": [
+      "id",
+      "stage",
+      "amount",
+      "draft",
+      "createdAt",
+      "updatedAt",
+      "createdBy",
+      "deletedAt",
+      "deletedBy",
+      "deletedWith"
+    ],
+    "except": [
+      "draft"
+    ],
+    "triggers": {
+      "_sf_history_insert_deals": "CREATE TRIGGER \"_sf_history_insert_deals\" AFTER INSERT ON \"deals\" BEGIN INSERT INTO _sf_history (\"table\", row, at, by, action, kind, changes) SELECT 'deals', NEW.\"id\", n.at, n.by, n.action, c.kind, c.changes FROM (SELECT 'insert' AS kind, '{}' AS changes) AS c, _sf_history_now AS n WHERE c.kind <> 'update' OR c.changes <> '{}'; END",
+      "_sf_history_update_deals": "CREATE TRIGGER \"_sf_history_update_deals\" AFTER UPDATE ON \"deals\" BEGIN INSERT INTO _sf_history (\"table\", row, at, by, action, kind, changes) SELECT 'deals', NEW.\"id\", n.at, n.by, n.action, c.kind, c.changes FROM (SELECT CASE WHEN OLD.\"deletedAt\" IS NULL AND NEW.\"deletedAt\" IS NOT NULL THEN 'trash' WHEN OLD.\"deletedAt\" IS NOT NULL AND NEW.\"deletedAt\" IS NULL THEN 'restore' ELSE 'update' END AS kind, (SELECT json_group_object(v.value ->> 0, json_array(v.value -> 1, v.value -> 2)) FROM json_each(json_array(json_array(json_array('stage', OLD.\"stage\", NEW.\"stage\"), json_array('amount', OLD.\"amount\", NEW.\"amount\")))) AS g, json_each(g.value) AS v WHERE v.value -> 1 IS NOT v.value -> 2) AS changes) AS c, _sf_history_now AS n WHERE c.kind <> 'update' OR c.changes <> '{}'; END",
+      "_sf_history_delete_deals": "CREATE TRIGGER \"_sf_history_delete_deals\" AFTER DELETE ON \"deals\" BEGIN INSERT INTO _sf_history (\"table\", row, at, by, action, kind, changes) SELECT 'deals', OLD.\"id\", n.at, n.by, n.action, c.kind, c.changes FROM (SELECT 'delete' AS kind, (SELECT json_group_object(v.value ->> 0, json_array(v.value -> 1, v.value -> 2)) FROM json_each(json_array(json_array(json_array('stage', OLD.\"stage\", NULL), json_array('amount', OLD.\"amount\", NULL)))) AS g, json_each(g.value) AS v WHERE v.value -> 1 IS NOT v.value -> 2) AS changes) AS c, _sf_history_now AS n WHERE c.kind <> 'update' OR c.changes <> '{}'; END"
+    }
+  },
+  {
+    "table": "it's \"odd\"",
+    "columns": [
+      "id",
+      "na'me",
+      "a \"b\""
+    ],
+    "except": [],
+    "triggers": {
+      "_sf_history_insert_it's \"odd\"": "CREATE TRIGGER \"_sf_history_insert_it's \"\"odd\"\"\" AFTER INSERT ON \"it's \"\"odd\"\"\" BEGIN INSERT INTO _sf_history (\"table\", row, at, by, action, kind, changes) SELECT 'it''s \"odd\"', NEW.\"id\", n.at, n.by, n.action, c.kind, c.changes FROM (SELECT 'insert' AS kind, '{}' AS changes) AS c, _sf_history_now AS n WHERE c.kind <> 'update' OR c.changes <> '{}'; END",
+      "_sf_history_update_it's \"odd\"": "CREATE TRIGGER \"_sf_history_update_it's \"\"odd\"\"\" AFTER UPDATE ON \"it's \"\"odd\"\"\" BEGIN INSERT INTO _sf_history (\"table\", row, at, by, action, kind, changes) SELECT 'it''s \"odd\"', NEW.\"id\", n.at, n.by, n.action, c.kind, c.changes FROM (SELECT 'update' AS kind, (SELECT json_group_object(v.value ->> 0, json_array(v.value -> 1, v.value -> 2)) FROM json_each(json_array(json_array(json_array('na''me', OLD.\"na'me\", NEW.\"na'me\"), json_array('a \"b\"', OLD.\"a \"\"b\"\"\", NEW.\"a \"\"b\"\"\")))) AS g, json_each(g.value) AS v WHERE v.value -> 1 IS NOT v.value -> 2) AS changes) AS c, _sf_history_now AS n WHERE c.kind <> 'update' OR c.changes <> '{}'; END",
+      "_sf_history_delete_it's \"odd\"": "CREATE TRIGGER \"_sf_history_delete_it's \"\"odd\"\"\" AFTER DELETE ON \"it's \"\"odd\"\"\" BEGIN INSERT INTO _sf_history (\"table\", row, at, by, action, kind, changes) SELECT 'it''s \"odd\"', OLD.\"id\", n.at, n.by, n.action, c.kind, c.changes FROM (SELECT 'delete' AS kind, (SELECT json_group_object(v.value ->> 0, json_array(v.value -> 1, v.value -> 2)) FROM json_each(json_array(json_array(json_array('na''me', OLD.\"na'me\", NULL), json_array('a \"b\"', OLD.\"a \"\"b\"\"\", NULL)))) AS g, json_each(g.value) AS v WHERE v.value -> 1 IS NOT v.value -> 2) AS changes) AS c, _sf_history_now AS n WHERE c.kind <> 'update' OR c.changes <> '{}'; END"
+    }
+  },
+  {
+    "table": "wide",
+    "columns": [
+      "id",
+      "f0",
+      "f1",
+      "f2",
+      "f3",
+      "f4",
+      "f5",
+      "f6",
+      "f7",
+      "f8",
+      "f9",
+      "f10",
+      "f11",
+      "f12",
+      "f13",
+      "f14",
+      "f15",
+      "f16",
+      "f17",
+      "f18",
+      "f19",
+      "f20",
+      "f21",
+      "f22",
+      "f23",
+      "f24",
+      "f25",
+      "f26",
+      "f27",
+      "f28",
+      "f29",
+      "f30"
+    ],
+    "except": [],
+    "triggers": {
+      "_sf_history_insert_wide": "CREATE TRIGGER \"_sf_history_insert_wide\" AFTER INSERT ON \"wide\" BEGIN INSERT INTO _sf_history (\"table\", row, at, by, action, kind, changes) SELECT 'wide', NEW.\"id\", n.at, n.by, n.action, c.kind, c.changes FROM (SELECT 'insert' AS kind, '{}' AS changes) AS c, _sf_history_now AS n WHERE c.kind <> 'update' OR c.changes <> '{}'; END",
+      "_sf_history_update_wide": "CREATE TRIGGER \"_sf_history_update_wide\" AFTER UPDATE ON \"wide\" BEGIN INSERT INTO _sf_history (\"table\", row, at, by, action, kind, changes) SELECT 'wide', NEW.\"id\", n.at, n.by, n.action, c.kind, c.changes FROM (SELECT 'update' AS kind, (SELECT json_group_object(v.value ->> 0, json_array(v.value -> 1, v.value -> 2)) FROM json_each(json_array(json_array(json_array('f0', OLD.\"f0\", NEW.\"f0\"), json_array('f1', OLD.\"f1\", NEW.\"f1\"), json_array('f2', OLD.\"f2\", NEW.\"f2\"), json_array('f3', OLD.\"f3\", NEW.\"f3\"), json_array('f4', OLD.\"f4\", NEW.\"f4\"), json_array('f5', OLD.\"f5\", NEW.\"f5\"), json_array('f6', OLD.\"f6\", NEW.\"f6\"), json_array('f7', OLD.\"f7\", NEW.\"f7\"), json_array('f8', OLD.\"f8\", NEW.\"f8\"), json_array('f9', OLD.\"f9\", NEW.\"f9\"), json_array('f10', OLD.\"f10\", NEW.\"f10\"), json_array('f11', OLD.\"f11\", NEW.\"f11\"), json_array('f12', OLD.\"f12\", NEW.\"f12\"), json_array('f13', OLD.\"f13\", NEW.\"f13\"), json_array('f14', OLD.\"f14\", NEW.\"f14\"), json_array('f15', OLD.\"f15\", NEW.\"f15\"), json_array('f16', OLD.\"f16\", NEW.\"f16\"), json_array('f17', OLD.\"f17\", NEW.\"f17\"), json_array('f18', OLD.\"f18\", NEW.\"f18\"), json_array('f19', OLD.\"f19\", NEW.\"f19\"), json_array('f20', OLD.\"f20\", NEW.\"f20\"), json_array('f21', OLD.\"f21\", NEW.\"f21\"), json_array('f22', OLD.\"f22\", NEW.\"f22\"), json_array('f23', OLD.\"f23\", NEW.\"f23\"), json_array('f24', OLD.\"f24\", NEW.\"f24\"), json_array('f25', OLD.\"f25\", NEW.\"f25\"), json_array('f26', OLD.\"f26\", NEW.\"f26\"), json_array('f27', OLD.\"f27\", NEW.\"f27\"), json_array('f28', OLD.\"f28\", NEW.\"f28\"), json_array('f29', OLD.\"f29\", NEW.\"f29\")), json_array(json_array('f30', OLD.\"f30\", NEW.\"f30\")))) AS g, json_each(g.value) AS v WHERE v.value -> 1 IS NOT v.value -> 2) AS changes) AS c, _sf_history_now AS n WHERE c.kind <> 'update' OR c.changes <> '{}'; END",
+      "_sf_history_delete_wide": "CREATE TRIGGER \"_sf_history_delete_wide\" AFTER DELETE ON \"wide\" BEGIN INSERT INTO _sf_history (\"table\", row, at, by, action, kind, changes) SELECT 'wide', OLD.\"id\", n.at, n.by, n.action, c.kind, c.changes FROM (SELECT 'delete' AS kind, (SELECT json_group_object(v.value ->> 0, json_array(v.value -> 1, v.value -> 2)) FROM json_each(json_array(json_array(json_array('f0', OLD.\"f0\", NULL), json_array('f1', OLD.\"f1\", NULL), json_array('f2', OLD.\"f2\", NULL), json_array('f3', OLD.\"f3\", NULL), json_array('f4', OLD.\"f4\", NULL), json_array('f5', OLD.\"f5\", NULL), json_array('f6', OLD.\"f6\", NULL), json_array('f7', OLD.\"f7\", NULL), json_array('f8', OLD.\"f8\", NULL), json_array('f9', OLD.\"f9\", NULL), json_array('f10', OLD.\"f10\", NULL), json_array('f11', OLD.\"f11\", NULL), json_array('f12', OLD.\"f12\", NULL), json_array('f13', OLD.\"f13\", NULL), json_array('f14', OLD.\"f14\", NULL), json_array('f15', OLD.\"f15\", NULL), json_array('f16', OLD.\"f16\", NULL), json_array('f17', OLD.\"f17\", NULL), json_array('f18', OLD.\"f18\", NULL), json_array('f19', OLD.\"f19\", NULL), json_array('f20', OLD.\"f20\", NULL), json_array('f21', OLD.\"f21\", NULL), json_array('f22', OLD.\"f22\", NULL), json_array('f23', OLD.\"f23\", NULL), json_array('f24', OLD.\"f24\", NULL), json_array('f25', OLD.\"f25\", NULL), json_array('f26', OLD.\"f26\", NULL), json_array('f27', OLD.\"f27\", NULL), json_array('f28', OLD.\"f28\", NULL), json_array('f29', OLD.\"f29\", NULL)), json_array(json_array('f30', OLD.\"f30\", NULL)))) AS g, json_each(g.value) AS v WHERE v.value -> 1 IS NOT v.value -> 2) AS changes) AS c, _sf_history_now AS n WHERE c.kind <> 'update' OR c.changes <> '{}'; END"
+    }
+  },
+  {
+    "table": "bare",
+    "columns": [
+      "id",
+      "createdAt"
+    ],
+    "except": [],
+    "triggers": {
+      "_sf_history_insert_bare": "CREATE TRIGGER \"_sf_history_insert_bare\" AFTER INSERT ON \"bare\" BEGIN INSERT INTO _sf_history (\"table\", row, at, by, action, kind, changes) SELECT 'bare', NEW.\"id\", n.at, n.by, n.action, c.kind, c.changes FROM (SELECT 'insert' AS kind, '{}' AS changes) AS c, _sf_history_now AS n WHERE c.kind <> 'update' OR c.changes <> '{}'; END",
+      "_sf_history_update_bare": "CREATE TRIGGER \"_sf_history_update_bare\" AFTER UPDATE ON \"bare\" BEGIN INSERT INTO _sf_history (\"table\", row, at, by, action, kind, changes) SELECT 'bare', NEW.\"id\", n.at, n.by, n.action, c.kind, c.changes FROM (SELECT 'update' AS kind, '{}' AS changes) AS c, _sf_history_now AS n WHERE c.kind <> 'update' OR c.changes <> '{}'; END",
+      "_sf_history_delete_bare": "CREATE TRIGGER \"_sf_history_delete_bare\" AFTER DELETE ON \"bare\" BEGIN INSERT INTO _sf_history (\"table\", row, at, by, action, kind, changes) SELECT 'bare', OLD.\"id\", n.at, n.by, n.action, c.kind, c.changes FROM (SELECT 'delete' AS kind, '{}' AS changes) AS c, _sf_history_now AS n WHERE c.kind <> 'update' OR c.changes <> '{}'; END"
+    }
+  }
+]

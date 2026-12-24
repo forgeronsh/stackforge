@@ -11,6 +11,7 @@ mod database;
 mod disk;
 mod file_access;
 mod files;
+mod history;
 mod http;
 mod instance;
 pub mod integrity;
@@ -41,6 +42,7 @@ pub use clock::Clock;
 pub use database::{Migration, MigrationError};
 pub use disk::{Incoming, IncomingPart, StoredFile};
 pub use files::{FILE_URL_PATH, FileGrant, FileLimits, FileUrls};
+pub use history::HistoryRules;
 pub use http::{Outside, OutsideReply, OutsideRequest};
 pub use instance::{InstanceKey, KeyError, verify_signature};
 pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
@@ -109,6 +111,8 @@ pub struct Resource {
     pub read_only: bool,
     /// For a database: the bundle's migrations, applied in order before the first call.
     pub migrations: Vec<Migration>,
+    /// For a database: its tables that keep a history (`tables.*.history`).
+    pub history: HistoryRules,
     /// For a blob store: the size and the types the manifest declared (none: no limit).
     pub files: Option<FileLimits>,
     /// For a secret: each person gives their own value (`resources.personSecrets`), read with
@@ -125,6 +129,7 @@ impl Resource {
             data_domain: None,
             read_only: false,
             migrations: Vec::new(),
+            history: HistoryRules::new(),
             files: None,
             per_person: false,
         }
@@ -519,6 +524,7 @@ impl Host {
                 path.as_deref(),
                 &resource.name,
                 &resource.migrations,
+                &resource.history,
                 resource.read_only,
             )?;
             events.extend(applied.into_iter().map(|name| HostEvent::Migrated {

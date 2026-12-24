@@ -131,7 +131,7 @@ export class HostFake {
     for (const resource of h.resources) {
       if (resource.kind !== "database") continue;
       const driver = memorySqlite();
-      AppDatabase.migrate(driver, resource.migrations ?? []);
+      AppDatabase.migrate(driver, resource.migrations ?? [], resource.history);
       drivers.push(driver);
       databases.set(
         resource.name,

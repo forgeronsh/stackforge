@@ -23,6 +23,7 @@ import {
   type SortKey,
 } from "./filter.ts";
 import { sqlParam } from "./host.ts";
+import { entries, revert } from "./history.ts";
 import { bury, deletion, empty, unbury } from "./trash.ts";
 import { loads, type Loads } from "./load.ts";
 import { excerptOf } from "./excerpt.ts";
@@ -428,6 +429,16 @@ export function tableRepo(
     async restore(id) {
       needsTrash("restore");
       await unbury(definition, tables, writes, id);
+      return this.get(id) as never;
+    },
+    async history(id, options = {}) {
+      return entries(columns, writes, id, {
+        limit: count("limit", options.limit ?? PAGE, 1, LIST_CAP),
+        before: options.before,
+      }) as never;
+    },
+    async revert(id, { to }) {
+      await revert(columns, writes, id, to, stamp());
       return this.get(id) as never;
     },
     async emptyTrash(filter) {
