@@ -7,8 +7,8 @@
 //!   apps keep beside their databases never change once written: they are listed after the cut,
 //!   and held by a second name, so that one deleted meanwhile is still copied.
 //! - **What is in it**: the state folder, and the files `host.toml` names outside of it. Left
-//!   out: what the server makes again, the removed apps, and the mails that wait (sent again,
-//!   they would arrive twice).
+//!   out: what the server makes again, the removed apps, the mails that wait (sent again,
+//!   they would arrive twice), and the logs of the apps, which say what happened on this server.
 //! - **Encrypted** with the recovery key ([`crate::archive`]): it holds the Vault's key, the
 //!   certificates' keys and the server's own.
 //! - **Restoring** checks the whole file before it touches anything, sets the current state
@@ -171,6 +171,7 @@ fn look(state: &Path, backups: &Path) -> Result<Found, BackupError> {
                         || text.starts_with(ASIDE)
                         || text.starts_with(MAIL_QUEUE)))
                 || relative.ends_with("install/incoming")
+                || (of_an_app(&relative) && text.starts_with(sf_host::TELEMETRY_FILE))
             {
                 continue;
             }
@@ -939,6 +940,9 @@ mod tests {
             .execute_batch("CREATE TABLE file (name TEXT); INSERT INTO file VALUES ('a1');")
             .unwrap();
 
+        // What the app logged stays here: a backup does not hold it.
+        std::fs::write(data.join(sf_host::TELEMETRY_FILE), "").unwrap();
+
         let path = PathBuf::from("apps/notes/data/files/a1");
         let held = Held::take(&state, std::slice::from_ref(&path)).unwrap();
         std::fs::remove_file(state.join(&path)).unwrap();
@@ -955,6 +959,9 @@ mod tests {
         let back = std::fs::read(other.join(&path)).unwrap();
         assert_eq!(back, vec![7_u8; 300_000]);
         assert!(!other.join(HELD).exists());
+        let restored = other.join("apps/notes/data");
+        assert!(restored.join("host.sqlite").exists());
+        assert!(!restored.join(sf_host::TELEMETRY_FILE).exists());
     }
 
     #[test]
