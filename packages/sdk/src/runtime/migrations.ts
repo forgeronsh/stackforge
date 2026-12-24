@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import type { One, TableDefinition } from "../data.ts";
+import { TRASH_COLUMNS, type One, type TableDefinition } from "../data.ts";
 import { shapeOf, storageOf, unwrap } from "./codec.ts";
 
 /*
@@ -26,18 +26,26 @@ export function tableSql(definition: TableDefinition): string[] {
     if (!(extra in shape))
       columns.push(`${quote(extra)} TEXT${extra === "createdBy" ? "" : " NOT NULL"}`);
   }
+  if (definition.trash !== undefined)
+    for (const extra of TRASH_COLUMNS) if (!(extra in shape)) columns.push(`${quote(extra)} TEXT`);
   const statements = [`CREATE TABLE ${quote(definition.name)} (\n  ${columns.join(",\n  ")}\n)`];
   const index = (fields: readonly string[], unique: boolean) => {
     const name = `${definition.name}_${fields.join("_")}${unique ? "_unique" : ""}`;
     statements.push(
-      `CREATE ${unique ? "UNIQUE " : ""}INDEX ${quote(name)} ON ${quote(definition.name)} (${fields.map(quote).join(", ")})`,
+      `CREATE ${unique ? "UNIQUE " : ""}INDEX ${quote(name)} ON ${quote(definition.name)} (${fields.map(quote).join(", ")})${unique && definition.trash !== undefined ? ' WHERE "deletedAt" IS NULL' : ""}`,
     );
   };
   // Without an index on the link, each deletion on the other side reads this whole table.
   const led = new Set([...definition.indexes, ...definition.unique].map((fields) => fields[0]));
   for (const by of new Set(links.map((l) => l.by))) if (!led.has(by)) index([by], false);
   for (const fields of definition.indexes) index(fields, false);
+  // A name in the trash is free again: only the live rows are unique.
   for (const fields of definition.unique) index(fields, true);
+  if (definition.trash !== undefined)
+    for (const column of ["deletedAt", "deletedWith"])
+      statements.push(
+        `CREATE INDEX ${quote(`${definition.name}_${column}`)} ON ${quote(definition.name)} (${quote(column)}) WHERE ${quote(column)} IS NOT NULL`,
+      );
   return statements;
 }
 

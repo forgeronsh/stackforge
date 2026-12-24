@@ -129,6 +129,11 @@ export const TableSchema = z
     description: TextSchema.optional(),
     /** The schema of a row. */
     row: SchemaRefSchema,
+    /**
+     * Deleted rows stay in a trash for this many days. The host fires the cron `_sf.nightly` each
+     * night for an app where a table says so.
+     */
+    trash: z.strictObject({ days: z.int().min(1).max(36_500) }).optional(),
   })
   .meta({ id: "Table" });
 

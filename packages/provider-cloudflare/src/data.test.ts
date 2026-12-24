@@ -41,6 +41,15 @@ export const orphan = action(
   { name: "deals.orphan", description: "Points nowhere.", access: "write", input: z.object({}) },
   (_i, { deals }) => deals.insert({ id: "x", companyId: "nobody", number: 1, hot: false }).then(() => undefined),
 );
+export const notes = table("notes", { row: z.object({ id: z.string() }), trash: { days: 30 } });
+export const note = action(
+  { name: "deals.dropNote", description: "Writes a note and deletes it.", access: "write", input: z.object({ id: z.string() }) },
+  async ({ id }, { notes }) => { await notes.insert({ id }); await notes.delete(id); },
+);
+export const thrown = query(
+  { name: "deals.trash", description: "The trash.", access: "read", input: z.object({}), output: z.any() },
+  async (_i, { notes }) => ({ live: await notes.list(), trash: await notes.list({ trash: "only" }) }),
+);
 export const list = query(
   { name: "deals.companies", description: "Lists.", access: "read", input: z.object({}), output: z.any() },
   (_i, { companies }) =>
@@ -58,6 +67,9 @@ CREATE TABLE "deals" ("id" TEXT PRIMARY KEY NOT NULL, "companyId" TEXT NOT NULL 
   "number" INTEGER NOT NULL, "hot" INTEGER NOT NULL,
   "createdAt" TEXT NOT NULL, "updatedAt" TEXT NOT NULL, "createdBy" TEXT);
 CREATE UNIQUE INDEX "deals_companyId_number_unique" ON "deals" ("companyId", "number");
+CREATE TABLE "notes" ("id" TEXT PRIMARY KEY NOT NULL,
+  "createdAt" TEXT NOT NULL, "updatedAt" TEXT NOT NULL, "createdBy" TEXT,
+  "deletedAt" TEXT, "deletedBy" TEXT, "deletedWith" TEXT);
 `;
 
 let worker: Workerd;
@@ -66,6 +78,23 @@ const run = async (name: string, input: unknown) => {
   const { result, error } = (await reply.json()) as { result?: any; error?: unknown };
   return { status: reply.status, body: result, error };
 };
+
+const open = (now: string) =>
+  worker.fetch("/__test/open", {
+    method: "POST",
+    body: JSON.stringify({
+      recording: "host-api/1",
+      name: "crm",
+      description: "an app with relations and a trash",
+      now,
+      app: { id: "local.crm", version: "0.1.0" },
+      resources: [
+        { kind: "database", name: "main", migrations: [MIGRATION] },
+        { kind: "job", name: "_sf.nightly" },
+      ],
+      crons: [{ name: "_sf.nightly", cron: "17 3 * * *", timezone: "UTC" }],
+    }),
+  });
 
 beforeAll(async () => {
   worker = await startWorkerd({
@@ -78,17 +107,7 @@ beforeAll(async () => {
     text: { APP: await bundle({ "sf-entry": entryOf(["sf-app"]), "sf-app": APP }) },
     loaders: ["LOADER"],
   });
-  await worker.fetch("/__test/open", {
-    method: "POST",
-    body: JSON.stringify({
-      recording: "host-api/1",
-      name: "crm",
-      description: "an app with relations",
-      now: "2027-01-10T06:00:00Z",
-      app: { id: "local.crm", version: "0.1.0" },
-      resources: [{ kind: "database", name: "main", migrations: [MIGRATION] }],
-    }),
-  });
+  await open("2027-01-10T06:00:00Z");
 }, 60_000);
 afterAll(async () => {
   await worker?.dispose();
@@ -131,5 +150,19 @@ describe("the tables of an app in workerd", () => {
       code: "INVALID_INPUT",
       message: expect.stringContaining("does not exist"),
     });
+  });
+
+  it("empties the trash at night, once the days are over", async () => {
+    const trash = async () => (await run("deals.trash", {})).body;
+    const wake = async () => (await worker.fetch("/__test/wake")).json();
+    expect((await run("deals.dropNote", { id: "n1" })).status).toBe(200);
+    expect(await trash()).toMatchObject({ live: [], trash: [{ id: "n1" }] });
+    await wake();
+    await open("2027-02-08T06:00:00Z");
+    expect(await wake()).toMatchObject({ runs: 1 });
+    expect((await trash()).trash).toHaveLength(1);
+    await open("2027-02-10T06:00:00Z");
+    expect(await wake()).toMatchObject({ runs: 1 });
+    expect((await trash()).trash).toEqual([]);
   });
 });

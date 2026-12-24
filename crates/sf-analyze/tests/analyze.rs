@@ -177,6 +177,7 @@ fn the_manifest_reads_the_literals_and_resolves_the_defaults() {
     assert_eq!(m["actions"]["deals.list"]["effect"], "read");
     assert_eq!(m["actions"]["deals.list"]["output"], "deals.list.output");
     assert_eq!(m["tables"]["deals"]["row"], "Deal");
+    assert_eq!(m["tables"]["deals"]["trash"], json!({ "days": 30 }));
     assert_eq!(m["tables"]["companies"]["row"], "Company");
     assert_eq!(m["tables"]["invoices"]["row"], "invoices.row");
     assert_eq!(
