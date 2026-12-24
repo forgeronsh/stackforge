@@ -33,22 +33,11 @@ interface Planning {
 }
 
 export const tracker = service("tracker", (ctx: Context) => {
-  const { db, issues, identifiers, history, ids, clock, person, authorize, events, realtime } = ctx;
+  const { issues, identifiers, history, ids, clock, person, authorize, events, realtime } = ctx;
   const teams = (): Teams => ctx.modules.teams as Teams;
   const planning = (): Planning => ctx.modules.planning as Planning;
 
-  // Writes reach the database when the action ends (one batch), so reads do not see them yet:
-  // what this action already took or filed is kept here, for an action that files several.
-  const taken = new Map<string, number>();
-  const placed = new Map<string, number>();
-  const opened = new Map<string, IssueRow>();
-
   const self = {
-    /** An issue filed earlier in this same action, which the database does not show yet. */
-    remember(issue: IssueRow) {
-      opened.set(issue.id, issue);
-      opened.set(issue.key, issue);
-    },
     teams,
     planning,
     /**
@@ -124,27 +113,16 @@ export const tracker = service("tracker", (ctx: Context) => {
     },
     /** The next free number of a team, and its key, taken for good. */
     async takeKey(team: TeamRow, issueId: string): Promise<{ number: number; key: string }> {
-      const last = (await db
-        .selectFrom("identifiers")
-        .select((eb: any) => eb.fn.max("number").as("n"))
-        .where("teamId", "=", team.id)
-        .executeTakeFirst()) as { n: number | null } | undefined;
-      const number = Math.max(Number(last?.n ?? 0), taken.get(team.id) ?? 0) + 1;
-      taken.set(team.id, number);
+      const [last] = await identifiers.aggregate({ max: ["number"], where: { teamId: team.id } });
+      const number = (last.max.number ?? 0) + 1;
       const key = IssueKey.of("", team.key, number);
       await identifiers.insert({ id: key, issueId, teamId: team.id, number });
       return { number, key };
     },
     /** A sort order after every issue of the team. */
     async lastSortOrder(teamId: string): Promise<number> {
-      const last = (await db
-        .selectFrom("issues")
-        .select((eb: any) => eb.fn.max("sortOrder").as("n"))
-        .where("teamId", "=", teamId)
-        .executeTakeFirst()) as { n: number | null } | undefined;
-      const order = Math.max(Number(last?.n ?? 0), placed.get(teamId) ?? 0) + SPACING;
-      placed.set(teamId, order);
-      return order;
+      const [last] = await issues.aggregate({ max: ["sortOrder"], where: { teamId } });
+      return (last.max.sortOrder ?? 0) + SPACING;
     },
     /** Labels the team's issues may carry, one per group; archived ones only if kept. */
     async checkLabels(team: TeamRow, labelIds: readonly string[], kept: readonly string[] = []) {
@@ -177,7 +155,7 @@ export const tracker = service("tracker", (ctx: Context) => {
      */
     async checkParent(issueId: string, parentRef: string | null): Promise<string | null> {
       if (parentRef === null) return null;
-      const parent: IssueRow = opened.get(parentRef) ?? (await self.find(parentRef));
+      const parent: IssueRow = await self.find(parentRef);
       authorize("team.read", await teams().team(parent.teamId));
       let current: IssueRow | null = parent;
       for (let depth = 0; current !== null; depth += 1) {

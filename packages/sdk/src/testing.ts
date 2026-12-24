@@ -24,7 +24,8 @@ import { definitionOf, type Branded } from "./definition.ts";
 import { isStackforgeError } from "./errors.ts";
 import type { OperationDefinition } from "./operations.ts";
 import { shapeOf, toJson, unwrap } from "./runtime/codec.ts";
-import { Writes, tableRepo } from "./runtime/database.ts";
+import { Writes } from "./runtime/database.ts";
+import { tableRepo } from "./runtime/table-repo.ts";
 import {
   Engine,
   type BusinessRecord,

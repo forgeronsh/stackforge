@@ -7,7 +7,7 @@ export const clearMilestone = handler(
   { name: "clear-milestone", event: "milestone.deleted", mode: "queue" },
   async (payload, { issues }) => {
     const { milestoneId } = payload as { milestoneId: string };
-    const rows: IssueRow[] = await issues.list({ where: { milestoneId } });
-    for (const issue of rows) await issues.update(Issue.create({ ...issue, milestoneId: null }));
+    for await (const issue of issues.each({ where: { milestoneId } }) as AsyncIterable<IssueRow>)
+      await issues.update(Issue.create({ ...issue, milestoneId: null }));
   },
 );

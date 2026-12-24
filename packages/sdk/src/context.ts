@@ -168,16 +168,101 @@ export interface Administration {
   };
 }
 
+type Scalar = string | number | bigint | boolean | Date;
+
+/** What a field may be compared with. Only a list has `has`, only a text has `contains`. */
+export type FieldFilter<V> =
+  NonNullable<V> extends readonly (infer E)[]
+    ? V | { has?: E; hasAny?: readonly E[]; hasAll?: readonly E[] }
+    : NonNullable<V> extends Scalar
+      ?
+          | V
+          | ({
+              eq?: V;
+              /** Another value, or none. */
+              ne?: V;
+              in?: readonly V[];
+              /** None of these values, or none at all. */
+              notIn?: readonly V[];
+            } & (NonNullable<V> extends boolean
+              ? unknown
+              : {
+                  gt?: NonNullable<V>;
+                  gte?: NonNullable<V>;
+                  lt?: NonNullable<V>;
+                  lte?: NonNullable<V>;
+                }) &
+              (NonNullable<V> extends string
+                ? {
+                    /** These letters, whatever the accents and the capitals. */
+                    contains?: string;
+                    startsWith?: string;
+                  }
+                : unknown))
+      : V;
+
+/** The fields the framework adds to every row. */
+interface FrameworkFields {
+  createdAt: Date;
+  updatedAt: Date;
+  createdBy: string | null;
+}
+type Stored<Row> = Row & Omit<FrameworkFields, keyof Row>;
+type FieldOf<Row> = keyof Stored<Row> & string;
+
+/**
+ * Which rows: `{ stage: "new", amount: { gte: 1000 }, OR: [{ ownerId: me }, { ownerId: null }] }`.
+ * Every condition holds. A field set to undefined is refused, as it would match every row.
+ */
+export type Where<Row> = { [F in FieldOf<Row>]?: FieldFilter<Stored<Row>[F]> } & {
+  AND?: readonly Where<Row>[];
+  OR?: readonly Where<Row>[];
+  NOT?: Where<Row>;
+};
+
+/**
+ * The order of the rows, first key first: `{ closeAt: "asc", name: "a-z" }`. `a-z` and `z-a` sort
+ * a text as a dictionary does, without accents or capitals. Rows without a value come last.
+ */
+export type OrderBy<Row> = { [F in FieldOf<Row>]?: "asc" | "desc" | "a-z" | "z-a" };
+
 export interface ListOptions<Row> {
-  where?: Partial<Row>;
-  orderBy?: [keyof Row & string, "asc" | "desc"] | [string, "asc" | "desc"];
-  limit?: number;
+  where?: Where<Row> | undefined;
+  orderBy?: OrderBy<Row> | undefined;
+  /** Without it, more than 1,000 rows are refused: use `page` or `each`. */
+  limit?: number | undefined;
+}
+
+export interface RowPageOptions<Row> {
+  where?: Where<Row> | undefined;
+  orderBy?: OrderBy<Row> | undefined;
+  /** Rows of a page, 1 to 1,000; default 50. */
+  limit?: number | undefined;
+  /** The `next` of the previous page, with the same `orderBy`. */
+  after?: string | null | undefined;
+}
+
+export interface RowPage<Row> {
+  rows: Row[];
+  /** Where the next page starts; null on the last one. */
+  next: string | null;
+}
+
+export interface AggregateOptions<Row> {
+  /** One result per value of these fields. */
+  by?: FieldOf<Row>[];
+  count?: true;
+  sum?: FieldOf<Row>[];
+  avg?: FieldOf<Row>[];
+  min?: FieldOf<Row>[];
+  max?: FieldOf<Row>[];
+  where?: Where<Row> | undefined;
 }
 
 /**
- * A table of the app, under its name in the context. Reads go to the host at once; in an action,
- * writes are kept and sent as one batch when the action returns (all apply or none), so an
- * action never sees half of its own writes elsewhere.
+ * A table of the app, under its name in the context. In an action, writes are kept and sent as
+ * one batch when the action returns (all apply or none); a read after them already sees them,
+ * and nobody else does before the end.
  */
 export interface TableRepo<Row extends { id: string }> {
   /** The row, or NOT_FOUND. */
@@ -185,13 +270,30 @@ export interface TableRepo<Row extends { id: string }> {
   /** The row, or null. */
   find(id: string): Promise<Row | null>;
   list(options?: ListOptions<Row>): Promise<Row[]>;
-  count(where?: Partial<Row>): Promise<number>;
+  /** The rows one page at a time: no row is seen twice or missed while others are added. */
+  page(options?: RowPageOptions<Row>): Promise<RowPage<Row>>;
+  /** Every row, however many: `for await (const deal of deals.each({ where }))`. */
+  each(options?: Omit<RowPageOptions<Row>, "limit" | "after">): AsyncIterable<Row>;
+  count(where?: Where<Row>): Promise<number>;
+  /**
+   * Counts and sums: `aggregate({ by: ["stage"], count: true, sum: ["amount"] })` gives
+   * `[{ stage: "new", count: 12, sum: { amount: 48000 } }]`; without `by`, a single result.
+   */
+  aggregate(options: AggregateOptions<Row>): Promise<any[]>;
   insert(row: Row): Promise<Row>;
+  /** Any number of rows, in a few statements. */
+  insertMany(rows: readonly Row[]): Promise<Row[]>;
   /** Replaces the row with the same id; changes nothing when no row has it. */
   update(row: Row): Promise<Row>;
+  /** Changes the fields given, and those only; NOT_FOUND when no row has this id. */
+  patch(id: string, set: Partial<Omit<Row, "id">>): Promise<Row>;
+  /** Changes the same fields of every row that matches; how many did. */
+  updateMany(options: { where: Where<Row>; set: Partial<Omit<Row, "id">> }): Promise<number>;
   /** Insert or replace. */
   save(row: Row): Promise<Row>;
   delete(id: string): Promise<void>;
+  /** Deletes every row that matches; how many did. An empty `where` is refused. */
+  deleteMany(options: { where: Where<Row> }): Promise<number>;
 }
 
 export interface Events {

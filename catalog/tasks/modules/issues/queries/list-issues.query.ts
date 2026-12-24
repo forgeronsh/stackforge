@@ -22,7 +22,7 @@ export const listIssues = query(
     }),
     output: z.array(Issue),
   },
-  async (input, { db, tracker, finder, person, modules }) => {
+  async (input, { issues, tracker, finder, person, modules }) => {
     const { teamId, creatorId, viewId, archived, trashed, orderBy, limit, ...conditions } = input;
     const teams = (await tracker.readableTeamIds()) as string[];
     const allowed = teamId === undefined ? teams : teams.filter((t) => t === teamId);
@@ -33,37 +33,38 @@ export const listIssues = query(
     );
     const views = modules.views as { filterOf(id: string): Promise<typeof asked> };
     const filters = [asked, ...(viewId ? [await views.filterOf(viewId)] : [])];
-    let q = db
-      .selectFrom("issues")
-      .selectAll()
-      .where("teamId", "in", allowed)
-      .where("trashedAt", trashed ? "is not" : "is", null);
-    if (!trashed) q = q.where("archivedAt", archived ? "is not" : "is", null);
-    for (const filter of filters) q = q.where(await finder.matching(filter));
+    const where = {
+      teamId: { in: allowed },
+      trashedAt: trashed ? { ne: null } : null,
+      ...(trashed ? {} : { archivedAt: archived ? { ne: null } : null }),
+      AND: await Promise.all(filters.map((filter) => finder.matching(filter))),
+    };
+    const manual = { sortOrder: "asc", id: "asc" };
     switch (orderBy) {
-      case "priority":
+      case "priority": {
         // Urgent (1) first, no priority (0) last.
-        q = q.orderBy((eb: any) =>
-          eb.case().when("priority", "=", 0).then(5).else(eb.ref("priority")).end(),
-        );
-        break;
+        const ranked = await issues.list({
+          where: { ...where, priority: { gt: 0 } },
+          orderBy: { priority: "asc", ...manual },
+          limit,
+        });
+        const rest = await issues.list({
+          where: { ...where, priority: 0 },
+          orderBy: manual,
+          limit: limit - ranked.length,
+        });
+        return [...ranked, ...rest];
+      }
       case "updated":
-        q = q.orderBy("updatedAt", "desc");
-        break;
+        return issues.list({ where, orderBy: { updatedAt: "desc", ...manual }, limit });
       case "created":
-        q = q.orderBy("createdAt", "desc");
-        break;
+        return issues.list({ where, orderBy: { createdAt: "desc", ...manual }, limit });
       case "due":
-        q = q
-          .orderBy((eb: any) => eb.case().when("dueDate", "is", null).then(1).else(0).end())
-          .orderBy("dueDate");
-        break;
+        return issues.list({ where, orderBy: { dueDate: "asc", ...manual }, limit });
       case "title":
-        q = q.orderBy("title");
-        break;
+        return issues.list({ where, orderBy: { title: "a-z", ...manual }, limit });
       default:
-        break;
+        return issues.list({ where, orderBy: manual, limit });
     }
-    return q.orderBy("sortOrder").orderBy("id").limit(limit).execute();
   },
 );

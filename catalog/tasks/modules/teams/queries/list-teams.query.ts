@@ -12,7 +12,7 @@ export const listTeams = query(
     output: z.array(Team),
   },
   async ({ mine, archived }, { teams, person }) => {
-    const all: TeamRow[] = await teams.list({ orderBy: ["name", "asc"] });
+    const all: TeamRow[] = await teams.list({ orderBy: { name: "a-z" } });
     return all.filter(
       (team) =>
         (archived || team.archivedAt === null) &&

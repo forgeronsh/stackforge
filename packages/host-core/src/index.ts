@@ -23,9 +23,16 @@ export {
   type FileStore,
   type SentPart,
 } from "./files.ts";
+export {
+  AppDatabase,
+  Failure,
+  newRevisions,
+  type QueryResult,
+  type Revisions,
+  type Statement,
+} from "./database.ts";
 export { stateFiles, withLegacyFiles } from "./state-files.ts";
 export { isUploadTable, partBytesFor, PartsLost, Uploads, type UploadState } from "./uploads.ts";
-export { AppDatabase, Failure, type QueryResult, type Statement } from "./database.ts";
 export { md5Hex, sha256 } from "./digest.ts";
 export {
   SqlFailure,

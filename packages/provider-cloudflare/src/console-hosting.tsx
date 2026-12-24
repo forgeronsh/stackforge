@@ -679,6 +679,7 @@ function Apps({ org, data }: { org: HostingOrg; data: HostingData }) {
       </p>
       {org.apps.length === 0 ? (
         <Empty
+          stamp="marketplace"
           title="No app yet"
           text="An app installed from the Marketplace, or deployed with stackforge deploy, runs here."
         />
@@ -818,6 +819,7 @@ function Backups({ org, data, now }: { org: HostingOrg; data: HostingData; now: 
       <div className="fc-two fc-two-b">
         {backups.length === 0 ? (
           <Empty
+            stamp="backups"
             title="No backup yet"
             text={`The first one is taken tonight, between 01:00 and 04:00 UTC (${stampOf(next)}).`}
           />
@@ -1190,6 +1192,7 @@ function AppDetailPage({
     return (
       <div className="fc-page">
         <Empty
+          stamp="page-not-found"
           title="No such app"
           text="This Organization has no app at this address."
           action={<LinkKey href={`${base}/hosting/apps`}>All apps</LinkKey>}
@@ -1253,6 +1256,7 @@ function AppDetailPage({
 
       {live === null ? (
         <Empty
+          stamp="builds"
           title="No version yet"
           text="This app is installed but has no version running. Its map shows here once one is live."
         />

@@ -1,0 +1,347 @@
+import type { SqlValue } from "@stackforge/contracts/host-api";
+import type { z } from "zod";
+
+import type { AggregateOptions, ListOptions, RowPageOptions, TableRepo } from "../context.ts";
+import { FRAMEWORK_COLUMNS, type TableDefinition } from "../data.ts";
+import { StackforgeError } from "../errors.ts";
+import { decode, decodeRow, encode } from "./codec.ts";
+import { select, type Writes } from "./database.ts";
+import {
+  Columns,
+  afterSql,
+  condition,
+  orderSql,
+  quote,
+  readCursor,
+  sortKeys,
+  writeCursor,
+  type SortKey,
+  type Sql,
+} from "./filter.ts";
+import { sqlParam } from "./host.ts";
+
+/** Rows a `list` without a limit may give: beyond, the code must say how it reads them all. */
+const LIST_CAP = 1000;
+const PAGE = 50;
+/** Rows of one statement of insertMany, and rows `each` reads at once. */
+const CHUNK = 500;
+/** Characters of one statement of insertMany: a Durable Object binds 2 MB at most. */
+const CHUNK_TEXT = 500_000;
+
+type Row = Record<string, unknown> & { id: string };
+
+/** A table of the app, as the context gives it. */
+export function tableRepo(
+  definition: TableDefinition,
+  writes: Writes,
+  stamp: () => { now: string; by: string },
+): TableRepo<any> {
+  const columns = new Columns(definition);
+  const { shape } = columns;
+  const { name } = definition;
+  const t = quote(name);
+  const row = definition.row as z.ZodType<Row>;
+  const own = Object.keys(shape).filter((f) => !FRAMEWORK_COLUMNS.includes(f as never));
+  const everyColumn = [...own, "createdAt", "updatedAt", "createdBy"];
+
+  const read = (raw: Record<string, unknown>) => {
+    const decoded = decodeRow(raw, row);
+    for (const column of FRAMEWORK_COLUMNS) if (!(column in shape)) delete decoded[column];
+    for (const column of Object.keys(decoded))
+      if (column.startsWith("_sort")) delete decoded[column];
+    return row.parse(decoded);
+  };
+  const where = (filter: unknown): Sql => {
+    if (filter === undefined) return { sql: "", params: [] };
+    const { sql, params } = condition(columns, filter);
+    return { sql: ` WHERE ${sql}`, params };
+  };
+  /** The filter of a write on many rows, which must say which ones. */
+  const chosen = (method: string, filter: unknown): Sql => {
+    if (typeof filter !== "object" || filter === null || Object.keys(filter).length === 0) {
+      throw new StackforgeError(
+        "INVALID_INPUT",
+        `${method} on \`${name}\` needs a \`where\`: an empty one would touch every row.`,
+      );
+    }
+    return where(filter);
+  };
+  const values = (input: unknown) => {
+    const parsed = row.parse(input) as Row;
+    const { now, by } = stamp();
+    const stored = own.map((f) => sqlParam(encode(parsed[f], shape[f])));
+    return { parsed, stored, all: [...stored, now, now, by] as SqlValue[] };
+  };
+  /** The columns and values of the fields a patch names, each checked with its own schema. */
+  const changes = (set: Record<string, unknown>) => {
+    const names = Object.keys(set).filter((f) => set[f] !== undefined);
+    for (const field of names) {
+      if (!own.includes(field) || field === "id") columns.sql(field);
+      if (field === "id") {
+        throw new StackforgeError("INVALID_INPUT", `The id of a row of \`${name}\` never changes.`);
+      }
+    }
+    const params = names.map((f) => {
+      const parsed = shape[f]!.safeParse(set[f]);
+      if (!parsed.success) {
+        throw new StackforgeError("INVALID_INPUT", `\`${f}\` of \`${name}\` is not valid.`, {
+          issues: parsed.error.issues.map((i) => ({
+            path: [f, ...(i.path as (string | number)[])],
+            message: i.message,
+          })),
+        });
+      }
+      return sqlParam(encode(parsed.data, shape[f]));
+    });
+    return {
+      sql: [...names, "updatedAt"].map((c) => `${quote(c)} = ?`).join(", "),
+      params: [...params, stamp().now] as SqlValue[],
+    };
+  };
+  const insertion = `INSERT INTO ${t} (${everyColumn.map(quote).join(", ")}) VALUES (${everyColumn.map(() => "?").join(", ")})`;
+
+  const page = async (options: RowPageOptions<Row> = {}) => {
+    const keys: SortKey[] = sortKeys(columns, options.orderBy);
+    // Always a last key that no two rows share, so that no row is seen twice or missed.
+    if (!keys.some((k) => k.name === "id"))
+      keys.push({
+        sql: columns.sql("id"),
+        name: "id",
+        desc: keys.at(-1)?.desc ?? false,
+        nullable: false,
+      });
+    const limit = count("limit", options.limit ?? PAGE, 1, LIST_CAP);
+    const filter = options.where === undefined ? undefined : condition(columns, options.where);
+    const from =
+      options.after === undefined || options.after === null
+        ? undefined
+        : afterSql(keys, readCursor(keys, options.after));
+    const conditions = [filter, from].filter((c) => c !== undefined);
+    const extra = keys
+      .filter((k) => k.as !== undefined)
+      .map((k) => `, ${k.sql} AS ${quote(k.as!)}`);
+    const rows = await select(
+      writes,
+      `SELECT ${t}.*${extra.join("")} FROM ${t}` +
+        (conditions.length === 0 ? "" : ` WHERE ${conditions.map((c) => c.sql).join(" AND ")}`) +
+        `${orderSql(keys)} LIMIT ${limit + 1}`,
+      conditions.flatMap((c) => c.params),
+    );
+    const shown = rows.slice(0, limit);
+    const last = shown.at(-1);
+    return {
+      rows: shown.map(read),
+      next:
+        rows.length > limit && last !== undefined
+          ? writeCursor(
+              keys,
+              keys.map((k) => sqlParam(last[k.as ?? k.name])),
+            )
+          : null,
+    };
+  };
+
+  return {
+    async get(id) {
+      const found = await this.find(id);
+      if (found === null) {
+        throw new StackforgeError("NOT_FOUND", `No row \`${id}\` in \`${name}\`.`);
+      }
+      return found;
+    },
+    async find(id) {
+      const rows = await select(writes, `SELECT * FROM ${t} WHERE "id" = ? LIMIT 1`, [id]);
+      return rows[0] === undefined ? null : read(rows[0]);
+    },
+    async list(options: ListOptions<Row> = {}) {
+      const w = where(options.where);
+      const order = orderSql(sortKeys(columns, options.orderBy));
+      const limit =
+        options.limit === undefined
+          ? LIST_CAP + 1
+          : count("limit", options.limit, 0, Number.MAX_SAFE_INTEGER);
+      const rows = await select(
+        writes,
+        `SELECT * FROM ${t}${w.sql}${order} LIMIT ${limit}`,
+        w.params,
+      );
+      if (options.limit === undefined && rows.length > LIST_CAP) {
+        throw new StackforgeError(
+          "TOO_LARGE",
+          `\`${name}.list\` found more than ${LIST_CAP} rows: read them by \`page\`, go through them all with \`each\`, or give a \`limit\`.`,
+        );
+      }
+      return rows.map(read);
+    },
+    page,
+    async *each(options = {}) {
+      let after: string | null = null;
+      do {
+        const found: { rows: Row[]; next: string | null } = await page({
+          ...options,
+          limit: CHUNK,
+          after,
+        });
+        yield* found.rows;
+        after = found.next;
+      } while (after !== null);
+    },
+    async count(filter) {
+      const w = where(filter);
+      const rows = await select(writes, `SELECT COUNT(*) AS "n" FROM ${t}${w.sql}`, w.params);
+      return Number(rows[0]?.n ?? 0);
+    },
+    async aggregate(options: AggregateOptions<Row>) {
+      const { by = [], count: counted, where: filter, ...functions } = options;
+      const w = where(filter);
+      const wanted: { path: [string, string?]; sql: string }[] = by.map((field) => ({
+        path: [field],
+        sql: columns.sql(field),
+      }));
+      if (counted) wanted.push({ path: ["count"], sql: "COUNT(*)" });
+      for (const [fn, fields] of Object.entries(functions)) {
+        if (!["sum", "avg", "min", "max"].includes(fn)) {
+          throw new StackforgeError("INVALID_INPUT", `aggregate has no \`${fn}\`.`);
+        }
+        for (const field of (fields ?? []) as string[])
+          wanted.push({ path: [fn, field], sql: `${fn.toUpperCase()}(${columns.sql(field)})` });
+      }
+      if (wanted.length === by.length) {
+        throw new StackforgeError(
+          "INVALID_INPUT",
+          "aggregate computes something: `count: true`, or `sum`, `avg`, `min`, `max` with fields.",
+        );
+      }
+      const group = by.map((field) => columns.sql(field)).join(", ");
+      const rows = await select(
+        writes,
+        `SELECT ${wanted.map((x, i) => `${x.sql} AS "_${i}"`).join(", ")} FROM ${t}${w.sql}` +
+          (group === "" ? "" : ` GROUP BY ${group} ORDER BY ${group} LIMIT ${LIST_CAP + 1}`),
+        w.params,
+      );
+      if (rows.length > LIST_CAP) {
+        throw new StackforgeError(
+          "TOO_LARGE",
+          `aggregate on \`${name}\` found more than ${LIST_CAP} groups.`,
+        );
+      }
+      return rows.map((raw) => {
+        const out: Record<string, any> = {};
+        for (const [i, { path }] of wanted.entries()) {
+          const value = raw[`_${i}`] ?? null;
+          const [head, field] = path;
+          if (field === undefined) {
+            const schema = shape[head];
+            out[head] =
+              head === "count" && !by.includes("count" as never)
+                ? Number(value)
+                : value === null || schema === undefined
+                  ? value
+                  : decode(value, schema);
+          } else {
+            const schema = head === "min" || head === "max" ? shape[field] : undefined;
+            const empty = head === "sum" ? 0 : null;
+            (out[head] ??= {})[field] =
+              value === null ? empty : schema === undefined ? value : decode(value, schema);
+          }
+        }
+        return out;
+      }) as never;
+    },
+    async insert(input) {
+      const v = values(input);
+      writes.add({ sql: insertion, params: v.all });
+      return v.parsed as never;
+    },
+    async insertMany(inputs) {
+      const all = inputs.map(values);
+      // One JSON parameter for hundreds of rows: a statement binds 100 values at most.
+      const cells = everyColumn.map((_, i) => `value ->> ${i}`).join(", ");
+      for (const rows of chunks(all.map((v) => JSON.stringify(v.all))))
+        writes.add({
+          sql: `INSERT INTO ${t} (${everyColumn.map(quote).join(", ")}) SELECT ${cells} FROM json_each(?)`,
+          params: [`[${rows.join()}]`],
+        });
+      return all.map((v) => v.parsed) as never;
+    },
+    async update(input) {
+      const v = values(input);
+      const set = own.filter((c) => c !== "id");
+      writes.add({
+        sql: `UPDATE ${t} SET ${[...set, "updatedAt"].map((c) => `${quote(c)} = ?`).join(", ")} WHERE "id" = ?`,
+        params: [...set.map((c) => v.stored[own.indexOf(c)] ?? null), stamp().now, v.parsed.id],
+      });
+      return v.parsed as never;
+    },
+    async patch(id, set) {
+      const current = await this.get(id);
+      const change = changes(set as Record<string, unknown>);
+      // The whole row is checked too: a rule may bind two fields.
+      const next = row.parse({ ...current, ...defined(set as Record<string, unknown>) });
+      if (change.params.length > 1)
+        writes.add({
+          sql: `UPDATE ${t} SET ${change.sql} WHERE "id" = ?`,
+          params: [...change.params, id],
+        });
+      return next as never;
+    },
+    async updateMany({ where: filter, set }) {
+      const w = chosen("updateMany", filter);
+      const change = changes(set as Record<string, unknown>);
+      const matched = await this.count(filter);
+      if (matched > 0 && change.params.length > 1)
+        writes.add({
+          sql: `UPDATE ${t} SET ${change.sql}${w.sql}`,
+          params: [...change.params, ...w.params],
+        });
+      return matched;
+    },
+    async save(input) {
+      const v = values(input);
+      const set = [...own.filter((c) => c !== "id"), "updatedAt"];
+      writes.add({
+        sql: `${insertion} ON CONFLICT ("id") DO UPDATE SET ${set.map((c) => `${quote(c)} = excluded.${quote(c)}`).join(", ")}`,
+        params: v.all,
+      });
+      return v.parsed as never;
+    },
+    async delete(id) {
+      writes.add({ sql: `DELETE FROM ${t} WHERE "id" = ?`, params: [id] });
+    },
+    async deleteMany({ where: filter }) {
+      const w = chosen("deleteMany", filter);
+      const matched = await this.count(filter);
+      if (matched > 0) writes.add({ sql: `DELETE FROM ${t}${w.sql}`, params: w.params });
+      return matched;
+    },
+  };
+}
+
+function chunks(rows: string[]): string[][] {
+  const out: string[][] = [];
+  let size = 0;
+  for (const text of rows) {
+    const last = out.at(-1);
+    if (last === undefined || last.length === CHUNK || size + text.length > CHUNK_TEXT) {
+      out.push([text]);
+      size = text.length;
+    } else {
+      last.push(text);
+      size += text.length;
+    }
+  }
+  return out;
+}
+
+function count(name: string, value: number, min: number, max: number): number {
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new StackforgeError(
+      "INVALID_INPUT",
+      `\`${name}\` is a whole number from ${min} to ${max}.`,
+    );
+  }
+  return value;
+}
+
+const defined = (set: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(set).filter(([, v]) => v !== undefined));

@@ -103,6 +103,7 @@ export function UsagePage({
       <Heading title="Builds by app" />
       {byApp.size === 0 ? (
         <Empty
+          stamp="builds"
           title="No build this month"
           text="An app deployed with stackforge deploy is counted here."
         />
@@ -125,6 +126,7 @@ export function UsagePage({
       )}
       <Heading title="Metering" />
       <Empty
+        stamp="usage"
         title="Not metered yet"
         text="Forgeron Cloud does not count what the apps consume yet, so nothing is shown rather than a zero."
         holds={[
