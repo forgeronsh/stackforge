@@ -29,12 +29,12 @@ pub fn not_ready(permission: &str) -> Option<&'static str> {
 /// The permission a name of the context needs: a client exists only if it is permitted (D-040).
 pub fn context_permission(name: &str) -> Option<&'static str> {
     match name {
-        "mail" => Some("email.send"),
+        "email" | "mail" => Some("email.send"),
         "sms" => Some("sms.send"),
         "chat" => Some("chat.send"),
         "http" => Some("network.fetch"),
         "ai" => Some("ai.tokens"),
-        "timers" => Some("jobs.background"),
+        "timers" | "workflows" => Some("jobs.background"),
         "directory" => Some("directory.members.read"),
         _ => None,
     }

@@ -31,6 +31,7 @@ pub const SDK_FUNCTIONS: &[&str] = &[
     "query",
     "job",
     "schedule",
+    "workflow",
     "handler",
     "message",
     "page",
@@ -89,7 +90,8 @@ pub struct SdkCall {
     pub placement: Placement,
     pub range: Range,
     pub args: Vec<Node>,
-    /// Names taken from the context argument of the declaration's function (`{ deals, mail }`).
+    /// Names taken from the context argument of the declaration's function (`{ deals, mail }`), or
+    /// of the steps of a workflow, which has no context of its own.
     pub context: Vec<Use>,
     /// `authorize("deal.move", ...)` in the code.
     pub authorizes: Vec<Use>,
@@ -292,6 +294,7 @@ pub fn parse_file(path: &str, text: &str) -> ParsedFile {
         authorizes: Vec::new(),
         emits: Vec::new(),
         tables: Vec::new(),
+        steps: Vec::new(),
     };
     walker.visit_program(program);
     let Walker {
@@ -300,6 +303,7 @@ pub fn parse_file(path: &str, text: &str) -> ParsedFile {
         authorizes,
         emits,
         tables,
+        steps,
         ..
     } = walker;
 
@@ -312,7 +316,7 @@ pub fn parse_file(path: &str, text: &str) -> ParsedFile {
             .min_by_key(|(_, c)| c.range.end - c.range.start)
             .map(|(i, _)| i)
     };
-    for (list, kind) in [(authorizes, 0), (emits, 1), (tables, 2)] {
+    for (list, kind) in [(authorizes, 0), (emits, 1), (tables, 2), (steps, 3)] {
         for u in list {
             if let Some(i) = owner(u.range, &calls)
                 && let Some(call) = calls.get_mut(i)
@@ -320,7 +324,10 @@ pub fn parse_file(path: &str, text: &str) -> ParsedFile {
                 match kind {
                     0 => call.authorizes.push(u),
                     1 => call.emits.push(u),
-                    _ => call.tables.push(u),
+                    2 => call.tables.push(u),
+                    // Any other `run` with a callback is the app's own business.
+                    _ if call.function == "workflow" => call.context.push(u),
+                    _ => {}
                 }
             }
         }
@@ -364,6 +371,8 @@ struct Walker<'s> {
     authorizes: Vec<Use>,
     emits: Vec<Use>,
     tables: Vec<Use>,
+    /// What the callbacks of `step.run("name", ({ deals }) => ...)` take from the context.
+    steps: Vec<Use>,
 }
 
 impl<'a> Visit<'a> for Walker<'_> {
@@ -396,7 +405,8 @@ impl<'a> Visit<'a> for Walker<'_> {
                 .arguments
                 .iter()
                 .rev()
-                .find_map(context_names)
+                .filter(|_| function != "workflow")
+                .find_map(|arg| names_of(arg, 1))
                 .unwrap_or_default();
             self.calls.push(SdkCall {
                 function,
@@ -417,6 +427,9 @@ impl<'a> Visit<'a> for Walker<'_> {
                     let method = m.property.name.as_str();
                     if method == "emit" {
                         self.emits.push(first);
+                    } else if method == "run" {
+                        let step = it.arguments.get(1).and_then(|arg| names_of(arg, 0));
+                        self.steps.extend(step.unwrap_or_default());
                     } else if TABLE_METHODS.contains(&method) {
                         // `selectFrom("deals as d")`: the table is the first word.
                         let name = first
@@ -564,15 +577,16 @@ fn first_string(call: &CallExpression<'_>) -> Option<Use> {
     }
 }
 
-/// The names destructured from the second parameter of a declaration's function:
-/// `async (input, { deals, mail }) => ...` gives `deals` and `mail`.
-fn context_names(arg: &Argument<'_>) -> Option<Vec<Use>> {
+/// The names destructured from one parameter of a function: the second one of a declaration,
+/// `async (input, { deals, mail }) => ...`, gives `deals` and `mail`; the step of a workflow has
+/// them first.
+fn names_of(arg: &Argument<'_>, position: usize) -> Option<Vec<Use>> {
     let params = match arg.as_expression()?.get_inner_expression() {
         Expression::ArrowFunctionExpression(f) => &f.params,
         Expression::FunctionExpression(f) => &f.params,
         _ => return None,
     };
-    let BindingPattern::ObjectPattern(pattern) = &params.items.get(1)?.pattern else {
+    let BindingPattern::ObjectPattern(pattern) = &params.items.get(position)?.pattern else {
         return Some(Vec::new());
     };
     Some(

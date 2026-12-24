@@ -133,7 +133,8 @@
                   "enum": [
                     "event",
                     "timer",
-                    "cron"
+                    "cron",
+                    "workflow"
                   ]
                 },
                 "name": {
@@ -229,6 +230,16 @@
                   },
                   "value": {
                     "$ref": "#/$defs/__schema3"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "sleep",
+                      "event"
+                    ]
+                  },
+                  "failed": {
+                    "type": "boolean"
                   }
                 },
                 "required": [

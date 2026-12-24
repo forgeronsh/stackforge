@@ -135,6 +135,8 @@ pub enum HostCallbackRunKind {
     Timer,
     #[serde(rename = "cron")]
     Cron,
+    #[serde(rename = "workflow")]
+    Workflow,
 }
 impl ::std::convert::TryFrom<&str> for HostCallbackRunKind {
     type Error = self::error::ConversionError;
@@ -156,6 +158,7 @@ impl ::std::fmt::Display for HostCallbackRunKind {
             Self::Event => f.write_str("event"),
             Self::Timer => f.write_str("timer"),
             Self::Cron => f.write_str("cron"),
+            Self::Workflow => f.write_str("workflow"),
         }
     }
 }
@@ -166,6 +169,7 @@ impl ::std::str::FromStr for HostCallbackRunKind {
             "event" => Ok(Self::Event),
             "timer" => Ok(Self::Timer),
             "cron" => Ok(Self::Cron),
+            "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }
     }
@@ -301,8 +305,71 @@ impl ::std::str::FromStr for HostCallbackSource {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostCallbackStepsItem {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub failed: ::std::option::Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub kind: ::std::option::Option<HostCallbackStepsItemKind>,
     pub name: ::std::string::String,
     pub value: Schema3,
+}
+#[doc = "`HostCallbackStepsItemKind`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostCallbackStepsItemKind {
+    #[serde(rename = "sleep")]
+    Sleep,
+    #[serde(rename = "event")]
+    Event,
+}
+impl ::std::convert::TryFrom<&str> for HostCallbackStepsItemKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostCallbackStepsItemKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostCallbackStepsItemKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Sleep => f.write_str("sleep"),
+            Self::Event => f.write_str("event"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostCallbackStepsItemKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "sleep" => Ok(Self::Sleep),
+            "event" => Ok(Self::Event),
+            _ => Err("invalid value".into()),
+        }
+    }
 }
 #[doc = "`Schema0`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]

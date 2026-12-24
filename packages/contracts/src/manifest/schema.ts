@@ -243,6 +243,8 @@ export const ResourcesSchema = z
      * The host refuses a timer whose name is not declared.
      */
     schedules: z.record(NameSchema, z.strictObject(Why)),
+    /** Work in steps that can wait for days (`workflow()`). The host starts no other. */
+    workflows: z.record(NameSchema, z.strictObject(Why)).optional(),
     /** Secrets the organization admin sets for the app, by name. */
     secrets: z.record(SecretNameSchema, z.strictObject(Why)),
     /** Secrets each person gives the app (their own API key). */

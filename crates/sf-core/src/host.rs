@@ -235,6 +235,8 @@ pub mod limits {
     pub const BATCH_STATEMENTS: usize = 1000;
     pub const BATCH_READS: usize = 1000;
     pub const BATCH_RUNS: usize = 1000;
+    pub const RUN_STEPS: usize = 1000;
+    pub const RUN_TRIES: usize = 9;
     pub const KV_KEY_BYTES: usize = 512;
     pub const KV_VALUE_BYTES: usize = 1_048_576;
     pub const KV_LIST_LIMIT: u64 = 1000;
@@ -273,6 +275,8 @@ pub mod limits {
             "batch_statements": BATCH_STATEMENTS,
             "batch_reads": BATCH_READS,
             "batch_runs": BATCH_RUNS,
+            "run_steps": RUN_STEPS,
+            "run_tries": RUN_TRIES,
             "kv_key_bytes": KV_KEY_BYTES,
             "kv_value_bytes": KV_VALUE_BYTES,
             "kv_list_limit": KV_LIST_LIMIT,

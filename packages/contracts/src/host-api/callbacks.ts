@@ -51,7 +51,7 @@ export const ScheduleFire = z.strictObject({
 export const ScheduleFireReply = z.strictObject({ ok: z.boolean() });
 
 /**
- * One attempt of a run: a queued event, a timer or a firing of a cron. The app does the work and
+ * One attempt of a run: a queued event, a timer, a firing of a cron or a workflow. The app does the work and
  * ends the run with its last writes (`database.batch`, `work.end`), or answers why it failed: the
  * host then tries again later, on the steps already saved.
  */
@@ -61,7 +61,7 @@ export const RunAdvance = z.strictObject({
   ticket: z.string().optional(),
   run: z.strictObject({
     id: z.string().min(1).max(256),
-    kind: z.enum(["event", "timer", "cron"]),
+    kind: z.enum(["event", "timer", "cron", "workflow"]),
     name: z.string(),
     input: z.json(),
     person: RunPerson.nullable(),
@@ -72,7 +72,16 @@ export const RunAdvance = z.strictObject({
     /** When it was due the first time. */
     scheduled_at: Timestamp,
   }),
-  steps: z.array(z.strictObject({ name: z.string(), value: z.json() })),
+  /** The steps saved so far, in the order they were. */
+  steps: z.array(
+    z.strictObject({
+      name: z.string(),
+      value: z.json(),
+      /** What the step was, when it did not run code. */
+      kind: z.enum(["sleep", "event"]).optional(),
+      failed: z.boolean().optional(),
+    }),
+  ),
 });
 export type RunAdvance = z.infer<typeof RunAdvance>;
 

@@ -123,7 +123,8 @@ export async function parseRelease(
 
 /**
  * The resources a manifest declares (C2): one database, which every app has, kv, blob store and
- * queue at most, each named `main`; schedules and secrets by their names; every cron, schedule and queue is a job.
+ * queue at most, each named `main`; schedules and
+ * secrets by their names; every cron, schedule, workflow and queue is a job.
  */
 function resourcesOf(manifest: Record<string, unknown>): {
   resources: DeclaredResource[];
@@ -144,6 +145,8 @@ function resourcesOf(manifest: Record<string, unknown>): {
     resources.push({ kind: "queue", name: SINGLE }, { kind: "job", name: SINGLE });
   for (const name of Object.keys(objectOr(declared.schedules)))
     resources.push({ kind: "schedule", name }, { kind: "job", name });
+  for (const name of Object.keys(objectOr(declared.workflows)))
+    resources.push({ kind: "job", name });
   const secrets: SecretDeclaration[] = [];
   const text = (o: Record<string, unknown>, key: string) =>
     typeof o[key] === "string" ? { [key]: o[key] as string } : {};

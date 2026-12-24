@@ -155,6 +155,11 @@ async function fromDefinitions(
     (d) => optional({ why: text(d.options["description"]) }),
     (d) => d.name,
   );
+  const workflows = named(
+    "workflow",
+    (d) => optional({ why: text(d.options["description"]) }),
+    (d) => d.name,
+  );
 
   return {
     format: MANIFEST_FORMAT,
@@ -233,6 +238,7 @@ async function fromDefinitions(
     resources: {
       ...(Object.keys(tables).length > 0 ? { database: {} } : {}),
       schedules,
+      ...(Object.keys(workflows).length > 0 ? { workflows } : {}),
       secrets: recordOf(o["secrets"]),
       personSecrets: isRecord(o["personSecrets"]) ? o["personSecrets"] : {},
       realtime: isRecord(o["realtime"]) ? o["realtime"] : {},

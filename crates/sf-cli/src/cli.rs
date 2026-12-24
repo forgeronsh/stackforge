@@ -165,7 +165,7 @@ pub struct LogsArgs {
     pub failed: bool,
 
     /// Only this kind of run
-    #[arg(long, value_parser = ["request", "api", "mcp", "bridge", "cron", "timer", "queue"])]
+    #[arg(long, value_parser = ["request", "api", "mcp", "bridge", "cron", "timer", "queue", "workflow"])]
     pub kind: Option<String>,
 
     /// Only this operation, job or queue (`deals.move`)

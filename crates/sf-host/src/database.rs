@@ -25,7 +25,7 @@ use crate::work::{self, Work};
 const MIGRATIONS_TABLE: &str = "_stackforge_migrations";
 
 /// The host's other tables (the runs). The app cannot reach them either.
-const HOST_TABLES: [&str; 2] = ["_sf_run", "_sf_step"];
+const HOST_TABLES: [&str; 4] = ["_sf_run", "_sf_step", "_sf_wait", "_sf_signal"];
 
 /// The largest integer JSON carries exactly: beyond it a value is tagged `$bigint`.
 const SAFE_INTEGER: i64 = 9_007_199_254_740_991;
@@ -378,7 +378,12 @@ impl Database {
     /// Creates the tables of the runs the first time they are needed.
     fn keep_runs(&mut self) -> Result<(), HostError> {
         if !self.has_runs {
-            self.internal_sql(work::SCHEMA)?;
+            self.internally(|| work::prepare(&self.conn)).map_err(|e| {
+                HostError::new(
+                    ErrorKind::Internal,
+                    format!("The tables of the runs failed: {e}"),
+                )
+            })?;
             self.has_runs = true;
         }
         Ok(())
@@ -728,7 +733,7 @@ mod tests {
             .unwrap()
             .remove(0);
         assert!(again.attempt > run.attempt);
-        assert_eq!(again.steps, [("one".to_owned(), json!("a"))]);
+        assert_eq!(again.steps, [json!({ "name": "one", "value": "a" })]);
         let late = batch(&mut db, &step("c")).unwrap_err();
         assert_eq!(late.kind, ErrorKind::Unavailable);
         let rows = query(&mut db, "SELECT v FROM t").unwrap();
@@ -811,6 +816,73 @@ mod tests {
             .runs(&at(61), |w, now| w.lease(now, Some("evt_1"), PARALLEL_RUNS))
             .unwrap();
         assert_eq!(back[0].tries, 1);
+    }
+
+    #[test]
+    fn a_workflow_waits_for_a_time_and_an_event_in_its_order() {
+        let mut db = db(false);
+        let flow = |id: &str| json!({ "id": id, "kind": "workflow", "name": "buy", "input": null, "order": "one" });
+        let work = |work: Value| json!({ "statements": [], "work": work });
+        let lease = |db: &mut Database, second: u32| {
+            db.runs(&at(second), |w, now| w.lease(now, None, PARALLEL_RUNS))
+                .unwrap()
+        };
+        let state = |db: &mut Database, id: &str| {
+            db.runs(&at(0), |w, _| w.find(&json!({ "name": "buy", "id": id })))
+                .unwrap()["run"]["state"]
+                .clone()
+        };
+        batch(&mut db, &work(json!({ "start": [flow("a"), flow("b")] }))).unwrap();
+        // One at a time for one order.
+        let first = lease(&mut db, 0);
+        assert_eq!(
+            first.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["a"]
+        );
+        let run = json!({ "id": first[0].id, "attempt": first[0].attempt });
+        let nothing = batch(&mut db, &work(json!({ "run": run, "park": true })));
+        assert_eq!(nothing.unwrap_err().kind, ErrorKind::MalformedCall);
+        let waits = json!([
+            { "step": "pause", "at": "2026-12-17T09:00:20Z" },
+            { "step": "paid", "event": { "name": "paid", "match": { "id": "i1" } } },
+        ]);
+        batch(
+            &mut db,
+            &work(json!({ "run": run, "waits": waits, "park": true })),
+        )
+        .unwrap();
+        assert_eq!(state(&mut db, "a"), "waiting");
+        assert!(lease(&mut db, 0).is_empty());
+
+        // Another invoice wakes nothing; this one does, with what it carries.
+        let signal =
+            |id: &str| work(json!({ "signal": [{ "name": "paid", "payload": { "id": id } }] }));
+        batch(&mut db, &signal("i2")).unwrap();
+        assert!(lease(&mut db, 0).is_empty());
+        batch(&mut db, &signal("i1")).unwrap();
+        let paid = lease(&mut db, 0);
+        assert_eq!(
+            paid[0].steps,
+            [json!({ "name": "paid", "value": { "id": "i1" }, "kind": "event" })]
+        );
+        let run = json!({ "id": "a", "attempt": paid[0].attempt });
+        batch(&mut db, &work(json!({ "run": run, "park": true }))).unwrap();
+        assert!(lease(&mut db, 19).is_empty());
+        let rested = lease(&mut db, 20);
+        assert_eq!(rested[0].steps[1]["name"], "pause");
+
+        // Its end gives the turn to the next of the order.
+        let run = json!({ "id": "a", "attempt": rested[0].attempt });
+        batch(
+            &mut db,
+            &work(json!({ "run": run, "end": true, "output": 1 })),
+        )
+        .unwrap();
+        assert_eq!(state(&mut db, "a"), "done");
+        assert_eq!(lease(&mut db, 20)[0].id, "b");
+        let stop = json!({ "cancel": [{ "kind": "workflow", "name": "buy", "id": "b" }] });
+        batch(&mut db, &work(stop)).unwrap();
+        assert_eq!(state(&mut db, "b"), "cancelled");
     }
 
     /// What relations, the trash and the history need of the engine, under the authorizer.
