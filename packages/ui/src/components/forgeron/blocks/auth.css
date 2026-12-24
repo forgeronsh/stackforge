@@ -8,7 +8,7 @@
   align-items: start;
   width: 100%;
   text-align: left;
-  font: 13px/1.45 var(--ui);
+  font: 14px/1.45 var(--ui);
   color: var(--ink);
 }
 .fg-auth {
@@ -25,7 +25,7 @@
 }
 .fg-auth-hint {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-3);
 }
 /* The square mark of the product, dithered in ink. */
@@ -36,14 +36,14 @@
   border-radius: var(--r1);
   background: conic-gradient(var(--ink) 25%, transparent 0 50%, var(--ink) 0 75%, transparent 0) 0
     0 / 2px 2px;
-  box-shadow: var(--elev-key-ink);
+  box-shadow: var(--elev-part-ink);
 }
 .fg-or {
   display: flex;
   align-items: center;
   gap: 10px;
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 13px;
 }
 .fg-or::before,
 .fg-or::after {
@@ -58,7 +58,7 @@
   gap: 10px;
   --nest-r: var(--r3);
   --nest-pad: 9px;
-  --r-in: max(var(--r-min, 2px), calc(var(--nest-r) - var(--nest-pad)));
+  --r-in: max(var(--r-min, 4px), calc(var(--nest-r) - var(--nest-pad)));
 }
 .fg-choice label {
   position: relative;
@@ -84,8 +84,9 @@
 .fg-choice label:has(input:checked) {
   border-color: var(--ink);
   box-shadow:
-    0 0 0 1px var(--ink),
-    0 2px 0 1px var(--edge-ink);
+    inset 0 0 0 1px var(--ink),
+    var(--elev-press);
+  background: var(--fill-1);
 }
 .fg-choice label:has(input:focus-visible) {
   outline: 2px solid var(--ink);
@@ -149,7 +150,7 @@
   box-sizing: border-box;
   background: var(--bg);
   color: var(--ink);
-  font: 13px/1.45 var(--ui);
+  font: 14px/1.45 var(--ui);
 }
 .fg-auth p {
   margin: 0;

@@ -19,7 +19,7 @@
 }
 .fg-members-who > :last-child {
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 13px;
 }
 .fg-members .fg-table td {
   padding-block: 8px;

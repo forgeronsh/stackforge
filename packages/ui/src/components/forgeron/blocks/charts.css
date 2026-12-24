@@ -11,7 +11,7 @@
   width: 100%;
   margin: 0 auto;
   text-align: left;
-  font: 13px/1.45 var(--ui);
+  font: 14px/1.45 var(--ui);
   color: var(--ink);
 }
 .fg-plotcard {
@@ -45,7 +45,7 @@
 }
 .fg-plot-y {
   position: relative;
-  font: 10.5px var(--mono);
+  font: 12px var(--mono);
   color: var(--ink-3);
   text-align: right;
 }
@@ -68,7 +68,7 @@
   display: flex;
   justify-content: space-between;
   padding-top: 6px;
-  font: 10.5px var(--mono);
+  font: 12px var(--mono);
   color: var(--ink-3);
 }
 .fg-plot-grid {
@@ -133,12 +133,12 @@
   z-index: 2;
   min-width: 150px;
   padding: 8px 10px;
-  border: 1px solid var(--line-2);
+  border: 1px solid transparent;
   border-radius: var(--r2);
   background: var(--surface);
   box-shadow: var(--elev-float);
   pointer-events: none;
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
   animation: fg-plot-in var(--t1, 120ms) var(--ease) both;
 }
@@ -206,7 +206,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px 14px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-2);
 }
 .fg-keys > span {
@@ -225,13 +225,13 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 24px;
+  height: 26px;
   padding: 0 8px;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--rim);
   border-radius: var(--r2);
   background: var(--surface);
   box-shadow: var(--elev-key);
-  font: 12px var(--ui);
+  font: 13px var(--ui);
   color: var(--ink-2);
   cursor: pointer;
 }
@@ -240,11 +240,10 @@
 }
 .fg-legend-key:active {
   box-shadow: var(--elev-press);
-  transform: translateY(1px);
 }
 .fg-legend-key[aria-pressed="false"] {
   color: var(--ink-3);
-  box-shadow: var(--elev-flat, none);
+  box-shadow: none;
 }
 .fg-legend-key[aria-pressed="false"] .fg-key {
   opacity: 0.25;
@@ -316,7 +315,7 @@
   height: 30px;
   padding: 0 8px;
   border-radius: var(--r1);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .fg-barlist li > .fg-bar {
   position: absolute;
@@ -341,7 +340,7 @@
 .fg-barlist .fg-pct {
   width: 44px;
   text-align: right;
-  font: 11px var(--mono);
+  font: 12px var(--mono);
   color: var(--ink-3);
   opacity: 0;
   transition: opacity var(--t1, 120ms) var(--ease);
@@ -366,7 +365,7 @@
   display: grid;
   grid-template-columns: 26px minmax(0, 1fr);
   gap: 4px 6px;
-  font: 10.5px var(--mono);
+  font: 12px var(--mono);
   color: var(--ink-3);
 }
 .fg-heat-months {
@@ -381,6 +380,11 @@
   grid-template-rows: repeat(7, 1fr);
   gap: 3px;
   align-items: center;
+}
+.fg-heat-days > * {
+  display: flex;
+  align-items: center;
+  height: 0;
 }
 .fg-heat-grid {
   display: grid;
@@ -434,12 +438,12 @@
   align-items: center;
   gap: 8px;
   min-height: 20px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-2);
 }
 .fg-heat-foot > .fg-sp {
   margin-left: auto;
-  font: 10.5px var(--mono);
+  font: 12px var(--mono);
   color: var(--ink-3);
 }
 

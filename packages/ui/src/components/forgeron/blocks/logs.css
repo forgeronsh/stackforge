@@ -82,8 +82,8 @@
   border: 1px solid var(--line-2);
   border-radius: var(--r2);
   background: var(--surface);
-  box-shadow: var(--elev-key);
-  font: 12px/1 var(--mono);
+  box-shadow: var(--elev-part);
+  font: 13px/1 var(--mono);
   color: var(--ink);
   animation: var(--motion-enter);
 }
@@ -123,7 +123,7 @@
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-2);
 }
 .fg-logs-legend > span,
@@ -188,11 +188,11 @@
   gap: 4px;
   min-width: 150px;
   padding: 8px 10px;
-  border: 1px solid var(--line-2);
+  border: 1px solid transparent;
   border-radius: var(--r3);
   background: var(--surface);
   box-shadow: var(--elev-float);
-  font-size: 12px;
+  font-size: 13px;
   pointer-events: none;
   transform: translateX(-50%);
 }

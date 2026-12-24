@@ -11,7 +11,7 @@
   box-shadow: var(--elev-slab);
   overflow: hidden;
   text-align: left;
-  font: 13px/1.45 var(--ui);
+  font: 14px/1.45 var(--ui);
   color: var(--ink);
   width: 100%;
 }
@@ -54,9 +54,9 @@
   background: var(--fill-1);
 }
 .fg-ntf.fg-on {
-  background: var(--fill-1);
-  border-color: var(--line-2);
-  box-shadow: var(--elev-key);
+  background: var(--sel);
+  border-color: transparent;
+  box-shadow: none;
 }
 .fg-ntf > .fg-avatar {
   grid-row: span 2;
@@ -81,10 +81,10 @@
 .fg-ntf-s {
   grid-column: 2;
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 13px;
 }
 .fg-ntf time {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-3);
 }
 .fg-ntf-dot {

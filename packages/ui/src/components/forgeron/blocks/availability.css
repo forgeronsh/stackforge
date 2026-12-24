@@ -21,7 +21,7 @@
   flex-wrap: wrap;
   gap: 12px;
   margin-left: auto;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-2);
 }
 .fg-avail-legend > span {
@@ -42,7 +42,7 @@
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
-  font-size: 13px;
+  font-size: 14px;
 }
 .fg-avail-grid th,
 .fg-avail-grid td {
@@ -52,7 +52,7 @@
 .fg-avail-grid thead th {
   width: 40px;
   height: 40px;
-  font: 500 12px/1 var(--mono);
+  font: 500 13px/1 var(--mono);
   color: var(--ink-2);
   text-align: center;
 }
@@ -89,7 +89,7 @@
   text-align: left;
 }
 .fg-avail-grid tbody th .fg-faint {
-  font-size: 12px;
+  font-size: 13px;
 }
 .fg-avail-grid td {
   height: 44px;

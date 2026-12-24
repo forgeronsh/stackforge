@@ -9,14 +9,14 @@
   align-items: center;
   gap: 7px;
   width: 100%;
-  min-height: 30px;
+  min-height: 32px;
   padding: 0 6px 0 9px;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--ctl);
   border-radius: var(--r2);
   background: var(--surface);
-  box-shadow: var(--field-raise);
+  box-shadow: var(--elev-field);
   color: var(--ink-3);
-  font: 400 13px/1.45 var(--ui);
+  font: 400 14px/1.45 var(--ui);
   transition:
     border-color var(--t1),
     box-shadow var(--t1),
@@ -53,7 +53,7 @@
   flex: 1;
   align-self: stretch;
   min-width: 0;
-  min-height: 28px;
+  min-height: 30px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -129,26 +129,30 @@
 /* .suffix: a unit or a hint after the value */
 .fg-input-group-text {
   color: var(--ink-3);
-  font: 400 12px/1 var(--ui);
+  font: 400 13px/1 var(--ui);
   white-space: nowrap;
 }
 .fg-btn.fg-input-group-btn {
-  height: 22px;
+  height: 24px;
   padding: 0 8px;
-  font-size: 12px;
+  font-size: 13px;
+  border-radius: 4px;
 }
 .fg-btn.fg-input-group-btn[data-size="sm"] {
   height: 24px;
 }
 .fg-btn.fg-input-group-btn[data-size="icon-xs"] {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   padding: 0;
 }
 .fg-btn.fg-input-group-btn[data-size="icon-sm"] {
   width: 24px;
   height: 24px;
   padding: 0;
+}
+.fg-btn.fg-iconbtn-boxed.fg-iconbtn-sm {
+  box-shadow: var(--elev-key-sm);
 }
 /* a pixel glyph keeps Trame's 1px of air around it (.pxi): the text starts 30px from the edge */
 .fg-input-group-addon > [data-slot="icon"] {

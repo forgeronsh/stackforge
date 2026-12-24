@@ -19,7 +19,7 @@
     },
     "catalog/admin": {
       "name": "admin",
-      "version": "0.4.1",
+      "version": "0.4.3",
       "dependencies": {
         "@forgeron/icons": "https://github.com/forgeronsh/icons/releases/download/v0.2.1/forgeron-icons-0.2.1.tgz",
         "@stackforge/sdk": "workspace:*",
@@ -35,9 +35,10 @@
     },
     "catalog/hub": {
       "name": "hub",
-      "version": "0.4.1",
+      "version": "0.5.0",
       "dependencies": {
         "@forgeron/icons": "https://github.com/forgeronsh/icons/releases/download/v0.2.1/forgeron-icons-0.2.1.tgz",
+        "@forgeron/shaders": "https://github.com/forgeronsh/ui/releases/download/shaders-v0.1.0/forgeron-shaders-0.1.0.tgz",
         "@stackforge/sdk": "workspace:*",
         "@stackforge/ui": "workspace:*",
         "react": "19.3.1",
@@ -65,7 +66,7 @@
     },
     "catalog/tasks": {
       "name": "tasks",
-      "version": "0.2.1",
+      "version": "0.2.3",
       "dependencies": {
         "@forgeron/icons": "https://github.com/forgeronsh/icons/releases/download/v0.2.1/forgeron-icons-0.2.1.tgz",
         "@stackforge/sdk": "workspace:*",

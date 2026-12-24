@@ -7,7 +7,7 @@
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   gap: 16px;
   align-items: stretch;
-  font: 13px/1.45 var(--ui);
+  font: 14px/1.45 var(--ui);
   color: var(--ink);
 }
 /* A page behind: grey lines under a dithered scrim, the dialog on top. */

@@ -2,16 +2,23 @@
    with their dark and light switches), so the primitives can use Trame's rules as written: --ui, --mono,
    --px, --r1..3, --ink-2, --ink-3, --line-2, --ok/--warn/--bad/--info/--vio and their washes, --raise,
    --key, --slab, --key-ink, --slab-ink, --key-flat, --pop, --t1..3, --ease, --loader…
-   Loaded right after tokens.css: where a name exists in both, the values are the same (Trame's).
-   One change, asked for by the owner: in the dark theme --ink-edge is #6f6f69 instead of --edge-ink, so a
-   white key (primary button) shows a grey underside. */
+   Loaded right after tokens.css: where a name exists in both, the values are the same. The owner's
+   changes to Trame's values: radii 4 / 6 / 8, stronger outlines (--line-2 the frame of a card, --rim the
+   border and the edge of a key, --ctl the outline of a field), darker secondary text, and an ink key whose
+   border and edge are one colour (--ink-rim, --ink-edge), grey in the dark theme. The relief itself is
+   in elevation.css, which has the last word on --key, --slab, --pop and the others. */
 :root {
   --ui: var(--font-text);
   --mono: var(--font-code);
   --px: var(--font-pixel);
-  --r1: 3px;
-  --r2: 5px;
-  --r3: 8px;
+  --r1: 5px;
+  --r2: 8px;
+  --r3: 12px;
+  --r-field: 9px;
+  --r-window: 16px;
+  /* The colour of the brand: the anvil and big formats, the same on paper and on ink. Never a button. */
+  --brand: #f54e00;
+  --brand-ink: #151515;
 }
 :root,
 .t-light {
@@ -20,16 +27,18 @@
   --fill-1: #f0f0ed;
   --fill-2: #e6e6e2;
   --line: #e2e2dd;
-  --line-2: #cbcbc5;
+  --line-2: #dcdcd6;
+  --rim: #dcdcd6;
+  --ctl: #c3c3bb;
   --ink: #151515;
-  --ink-2: #55554e;
-  --ink-3: #75756e;
+  --ink-2: #4a4a44;
+  --ink-3: #686861;
   --inv: #ffffff;
-  --edge: #bdbdb6;
+  --edge: #cfcfc7;
   --edge-ink: #7b7b74;
   --hi: rgba(255, 255, 255, 0.95);
   --hi-ink: rgba(255, 255, 255, 0.24);
-  --sel: #e9e9e5;
+  --sel: #ecece7;
   --ring: rgba(21, 21, 21, 0.13);
   --sink: inset 0 1px 0 rgba(21, 21, 21, 0.07);
   --ok: #157a46;
@@ -57,17 +66,19 @@
     --surface: #161616;
     --fill-1: #1d1d1d;
     --fill-2: #282828;
-    --line: #272727;
-    --line-2: #3b3b3b;
+    --line: #2b2b2a;
+    --line-2: #2c2c2a;
+    --rim: #30302e;
+    --ctl: #4a4a46;
     --ink: #eeeeea;
-    --ink-2: #a6a6a0;
-    --ink-3: #86867f;
+    --ink-2: #b9b9b2;
+    --ink-3: #96968f;
     --inv: #121212;
-    --edge: #484848;
+    --edge: #3a3a37;
     --edge-ink: #8d8d87;
     --hi: rgba(255, 255, 255, 0.07);
     --hi-ink: rgba(255, 255, 255, 0.9);
-    --sel: #232323;
+    --sel: #262625;
     --ring: rgba(238, 238, 234, 0.2);
     --sink: inset 0 1px 0 rgba(0, 0, 0, 0.5);
     --ok: #4cc38a;
@@ -94,17 +105,19 @@
   --surface: #161616;
   --fill-1: #1d1d1d;
   --fill-2: #282828;
-  --line: #272727;
-  --line-2: #3b3b3b;
+  --line: #2b2b2a;
+  --line-2: #2c2c2a;
+  --rim: #30302e;
+  --ctl: #4a4a46;
   --ink: #eeeeea;
-  --ink-2: #a6a6a0;
-  --ink-3: #86867f;
+  --ink-2: #b9b9b2;
+  --ink-3: #96968f;
   --inv: #121212;
-  --edge: #484848;
+  --edge: #3a3a37;
   --edge-ink: #8d8d87;
   --hi: rgba(255, 255, 255, 0.07);
   --hi-ink: rgba(255, 255, 255, 0.9);
-  --sel: #232323;
+  --sel: #262625;
   --ring: rgba(238, 238, 234, 0.2);
   --sink: inset 0 1px 0 rgba(0, 0, 0, 0.5);
   --ok: #4cc38a;
@@ -160,30 +173,28 @@
 :root:root,
 .t-light,
 .t-dark {
-  --slab: 0 1px 0 var(--edge), inset 0 1px 0 var(--hi);
-  --slab-ink: 0 1px 0 1px var(--ink-edge), inset 0 1px 0 var(--hi-ink);
-  --pop:
-    0 0 0 1px var(--edge), 0 1px 0 1px var(--edge), 0 16px 28px -16px var(--drop),
-    inset 0 1px 0 var(--hi);
+  --slab: none;
+  --slab-ink: none;
+  --pop: var(--elev-float);
 }
 :root,
 .t-light {
-  --ink-face: #2d2d2a;
-  --ink-rim: #0b0b0b;
-  --ink-edge: #0b0b0b;
+  --ink-face: #30302d;
+  --ink-rim: var(--ink);
+  --ink-edge: var(--ink);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --ink-face: var(--ink);
-    --ink-rim: var(--ink);
-    --ink-edge: #6f6f69;
+    --ink-rim: #a9a9a2;
+    --ink-edge: #a9a9a2;
   }
 }
 :root[data-theme="dark"],
 .t-dark {
   --ink-face: var(--ink);
-  --ink-rim: var(--ink);
-  --ink-edge: #6f6f69;
+  --ink-rim: #a9a9a2;
+  --ink-edge: #a9a9a2;
 }
 :root:root,
 .t-light,
@@ -191,4 +202,47 @@
   --key-ink: 0 1px 0 var(--ink-edge), inset 0 1px 0 var(--hi-ink);
   --slab-ink: 0 1px 0 1px var(--ink-edge), inset 0 1px 0 var(--hi-ink);
   --key-flat: inset 0 0 0 1px var(--line-2), inset 0 2px 0 0 var(--hi), 0 1px 0 var(--edge);
+}
+
+/* The keys and the action colour. A key (what you press or what opens a list) has a thin outline and a
+   darker line inside its bottom edge. One action per screen is coloured: the one that validates. */
+:root,
+.t-light {
+  --key-bg: #ffffff;
+  --key-hover: #f4f4f0;
+  --key-in: rgba(40, 40, 34, 0.1);
+  --ctl-firm: #8f8f88;
+  --track: #ecece7;
+  --key-chosen: #ffffff;
+  --action: #1659db;
+  --action-rim: color-mix(in srgb, #1659db 90%, #000);
+  --action-ink: #ffffff;
+  --delete: #c8202f;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --key-bg: #1c1c1b;
+    --key-hover: #242423;
+    --key-in: rgba(0, 0, 0, 0.45);
+    --ctl-firm: #7b7b75;
+    --track: #1a1a19;
+    --key-chosen: #2e2e2c;
+    --action: #2f6fe8;
+    --action-rim: color-mix(in srgb, #2f6fe8 90%, #000);
+    --action-ink: #ffffff;
+    --delete: #c8202f;
+  }
+}
+:root[data-theme="dark"],
+.t-dark {
+  --key-bg: #1c1c1b;
+  --key-hover: #242423;
+  --key-in: rgba(0, 0, 0, 0.45);
+  --ctl-firm: #7b7b75;
+  --track: #1a1a19;
+  --key-chosen: #2e2e2c;
+  --action: #2f6fe8;
+  --action-rim: color-mix(in srgb, #2f6fe8 90%, #000);
+  --action-ink: #ffffff;
+  --delete: #c8202f;
 }

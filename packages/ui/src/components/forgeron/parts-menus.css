@@ -57,9 +57,9 @@
   background: var(--line);
 }
 .fg-amenu-heading {
-  padding: 8px 8px 4px;
+  padding: 8px 10px 4px;
   color: var(--ink-dim);
-  font: 500 12px/14px var(--font-sans);
+  font: 400 13px/18px var(--ui);
 }
 
 /* ---------------------------------------------------------------- Command and CommandPalette */
@@ -112,11 +112,14 @@
   background: transparent;
   box-shadow: none;
 }
+.fg-cmd:not(:has(.fg-cmd-copy)) {
+  padding-right: 12px;
+}
 .fg-palette-head {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 46px;
+  height: 48px;
   padding: 0 14px;
   border-bottom: 1px solid var(--line);
 }
@@ -148,10 +151,11 @@
 .fg-palette-group {
   padding: 8px 8px 4px;
   color: var(--ink-3);
-  font-size: 11.5px;
+  font-size: 13px;
+  padding-inline: 10px;
 }
 .fg-palette-list .fg-pop-row {
-  height: 34px;
+  height: 36px;
   padding: 0 10px;
   border-radius: var(--r-in);
 }
@@ -173,11 +177,11 @@
   display: flex;
   align-items: center;
   gap: 14px;
-  height: 36px;
+  height: 40px;
   padding: 0 12px;
   border-top: 1px solid var(--line);
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 13px;
 }
 .fg-palette-foot > span {
   display: inline-flex;

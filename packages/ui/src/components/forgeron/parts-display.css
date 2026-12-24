@@ -2,7 +2,7 @@
 
 /* Avatar parts: the same square, sized by data-size; the fallback shows while the image loads. */
 .fg-avatar-part {
-  width: 22px;
+  width: 20px;
   padding: 0;
 }
 .fg-avatar-part[data-size="sm"] {
@@ -30,6 +30,10 @@
   height: 100%;
   text-transform: uppercase;
 }
+.fg-crumb-text > .fg-avatar {
+  margin-right: 6px;
+  vertical-align: middle;
+}
 
 /* Card: Trame's card, a white slab on its edge. */
 .fg-card {
@@ -40,7 +44,7 @@
   border: 1px solid var(--line-2);
   border-radius: var(--r3);
   background: var(--surface);
-  box-shadow: var(--slab);
+  box-shadow: var(--elev-slab);
   color: var(--ink);
 }
 .fg-card[data-size="sm"] {
@@ -58,6 +62,7 @@
   grid-column: 1;
   font-weight: 600;
   line-height: 1.3;
+  font-size: 15px;
 }
 .fg-card-description {
   grid-column: 1;

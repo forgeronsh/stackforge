@@ -1,0 +1,129 @@
+/* One line, one height, one gap. What sits side by side is measured by its line, not by each piece, so a
+   badge is never taller than its neighbour and a bar stays quiet whatever is put in it.
+
+   bar   .fg-bar, .fg-tb: every control is --h-compact (28px), every mark --h-mark (20px), --gap-line
+         (6px) between them. The content under the bar keeps the eye.
+   row   the meta of a row or of a card: marks only, --h-mark.
+
+   Loaded after the parts, so that a line has the last word on the height of what it holds. */
+
+.fg-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-line);
+  min-width: 0;
+}
+.fg-bar-end {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-line);
+  margin-left: auto;
+}
+
+:is(.fg-bar, .fg-tb)
+  :is(
+    .fg-btn:not(.fg-btn-link),
+    .fg-selm-trigger,
+    .fg-select,
+    .fg-input:not(.fg-textarea),
+    .fg-pill,
+    .fg-chip,
+    .fg-fchip,
+    .fg-toggle
+  ) {
+  height: var(--h-compact);
+  border-radius: var(--r2);
+  font-size: 13px;
+}
+:is(.fg-bar, .fg-tb) .fg-btn.fg-iconbtn,
+:is(.fg-bar, .fg-tb) .fg-btn-icon {
+  width: var(--h-compact);
+}
+:is(.fg-bar, .fg-tb) .fg-input-group {
+  min-height: var(--h-compact);
+  height: var(--h-compact);
+  border-color: var(--line-2);
+  border-radius: var(--r2);
+  box-shadow: var(--elev-part);
+  font-size: 13px;
+}
+:is(.fg-bar, .fg-tb) .fg-input-group:focus-within {
+  border-color: var(--ink);
+  box-shadow: var(--field-focus);
+}
+:is(.fg-bar, .fg-tb) .fg-input-group-control {
+  min-height: 0;
+}
+:is(.fg-bar, .fg-tb) .fg-input-group .fg-kbd {
+  height: auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+:is(.fg-bar, .fg-tb) .fg-pill {
+  padding: 0 8px;
+}
+:is(.fg-bar, .fg-tb) .fg-selm-trigger {
+  border-color: var(--line-2);
+  box-shadow: var(--elev-part);
+}
+:is(.fg-bar, .fg-tb) .fg-seg:not(.fg-seg-sm) .fg-seg-item {
+  height: var(--h-compact);
+  padding: 0 8px;
+  font-size: 13px;
+}
+
+/* Marks: whatever its own size, an avatar on a line is as tall as the badges next to it. */
+:is(.fg-bar, .fg-tb, .fg-irow-meta, .fg-kb-card-top, .fg-kb-card-meta, .fg-mline, .fg-tk-row)
+  .fg-avatar {
+  min-width: var(--h-mark) !important;
+  height: var(--h-mark) !important;
+}
+.fg-mline {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-line);
+  min-width: 0;
+}
+
+/* A figure next to a name is text. Only in a navigation does what waits for the person (tone ink) keep
+   its key. */
+:is(.fg-pill, .fg-tab, .fg-seg-item) > .fg-count,
+.fg-nav-i > .fg-count {
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 400;
+}
+.fg-nav-i > .fg-count-ink {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Badge, plain: the quietest level, a dot or an icon and a word, nothing around it. */
+.fg-badge-plain {
+  padding: 0 2px;
+  border-color: transparent;
+}
+.fg-badge-outline.fg-badge-plain {
+  background: none;
+}
+
+/* A finger needs more than 28px: the target grows, the drawing does not. */
+@media (pointer: coarse) {
+  :is(.fg-btn-sm, .fg-iconbtn-sm, .fg-bar .fg-btn, .fg-tb .fg-btn)::after {
+    content: "";
+    position: absolute;
+    inset: -8px -2px;
+  }
+  :is(.fg-btn-sm, .fg-iconbtn-sm, .fg-bar .fg-btn, .fg-tb .fg-btn) {
+    position: relative;
+  }
+}

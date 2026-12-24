@@ -46,7 +46,7 @@ type Part<T> = Omit<T, "className"> & { className?: string };
 
 export type AvatarRootProps = Part<ComponentProps<typeof Base.Root>> & {
   name?: undefined;
-  /** Trame's sizes: 22px (default), 16px (sm) and 36px (lg). */
+  /** 20px (default, the height of a badge), 16px (sm) and 36px (lg). */
   size?: "default" | "sm" | "lg";
 };
 
@@ -62,14 +62,14 @@ export function Avatar(props: AvatarProps | AvatarRootProps) {
   );
 }
 
-/** Trame's three steps: the 16px mini badge, the 22px default, the 36px large one. */
+/** Trame's three steps: the 16px mini badge, the 20px default, the 36px large one. */
 function step(size: number): "sm" | "md" | "lg" {
   return size <= 18 ? "sm" : size >= 32 ? "lg" : "md";
 }
 
 function AvatarInitials({
   name,
-  size = 22,
+  size = 20,
   hue,
   variant = "default",
   className,
