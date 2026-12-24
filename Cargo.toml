@@ -47,9 +47,6 @@ http-body = "=1.1.0"
 http-body-util = "=0.1.5"
 hyper = { version = "=1.13.1", features = ["client", "http1"] }
 hyper-util = { version = "=0.1.22", features = ["client-legacy", "http1", "tokio"] }
-# Certificates over ACME: its own HTTP client is left out (it brings rustls-platform-verifier, see
-# the TLS note below); sf-serve gives it ureq.
-instant-acme = { version = "=0.8.6", default-features = false, features = ["rcgen", "ring"] }
 jiff = "=1.1.1"
 keyring-core = "=1.1.0"
 landlock = "=0.4.8"

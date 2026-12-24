@@ -11,19 +11,13 @@
 //! readable by the owner only.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::pin::Pin;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use bytes::Bytes;
-use http_body_util::{BodyExt as _, Full};
-use instant_acme::{
-    Account, AuthorizationStatus, BodyWrapper, BytesResponse, ChallengeType, Error as AcmeError,
-    HttpClient, Identifier, NewAccount, NewOrder, OrderStatus, RetryPolicy,
-};
 use tokio::sync::Notify;
 
+use crate::authority::Authority;
 use crate::door::{Certs, load, load_files};
 
 /// Where the authority reads the proof.
@@ -88,68 +82,6 @@ pub enum CertEvent {
     },
 }
 
-/// The HTTP client of the ACME exchanges: ureq, the runtime's own.
-struct Client(ureq::Agent);
-
-impl Client {
-    fn new(ca: Option<&Path>) -> Result<Self, String> {
-        let mut roots: Vec<_> = rustls_native_certs::load_native_certs()
-            .certs
-            .iter()
-            .map(|der| ureq::tls::Certificate::from_der(der.as_ref()).to_owned())
-            .collect();
-        if let Some(path) = ca {
-            let pem = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let own = ureq::tls::Certificate::from_pem(&pem).map_err(|e| e.to_string())?;
-            roots.push(own.to_owned());
-        }
-        let tls = ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::Rustls)
-            .unversioned_rustls_crypto_provider(crate::door::crypto())
-            .root_certs(ureq::tls::RootCerts::Specific(Arc::new(roots)))
-            .build();
-        Ok(Self(
-            ureq::Agent::config_builder()
-                .tls_config(tls)
-                .http_status_as_error(false)
-                .timeout_global(Some(Duration::from_secs(30)))
-                .user_agent(concat!("stackforge/", env!("CARGO_PKG_VERSION")))
-                .build()
-                .new_agent(),
-        ))
-    }
-}
-
-type Answer = Pin<Box<dyn Future<Output = Result<BytesResponse, AcmeError>> + Send>>;
-
-impl HttpClient for Client {
-    fn request(&self, request: axum::http::Request<BodyWrapper<Bytes>>) -> Answer {
-        let agent = self.0.clone();
-        Box::pin(async move {
-            let other = |e: Box<dyn std::error::Error + Send + Sync>| AcmeError::Other(e);
-            let (parts, body) = request.into_parts();
-            let body = body
-                .collect()
-                .await
-                .map_err(|e| other(Box::new(e)))?
-                .to_bytes();
-            let answer = tokio::task::spawn_blocking(move || {
-                let request = axum::http::Request::from_parts(parts, body.to_vec());
-                let (parts, mut body) = agent.run(request)?.into_parts();
-                let bytes = body.with_config().limit(1024 * 1024).read_to_vec()?;
-                Ok::<_, ureq::Error>(axum::http::Response::from_parts(
-                    parts,
-                    Full::new(Bytes::from(bytes)),
-                ))
-            })
-            .await
-            .map_err(|e| other(Box::new(e)))?
-            .map_err(|e| other(Box::new(e)))?;
-            Ok(BytesResponse::from(answer))
-        })
-    }
-}
-
 /// Keeps a certificate for every address of the server.
 pub(crate) struct Keeper {
     pub config: AcmeConfig,
@@ -178,7 +110,7 @@ impl Keeper {
     pub(crate) async fn run(self, on_event: impl Fn(CertEvent) + Send) {
         // Each address that failed: how many times in a row, and when to try it again.
         let mut failures: BTreeMap<String, (usize, i64)> = BTreeMap::new();
-        let mut account: Option<Account> = None;
+        let mut account: Option<Arc<Authority>> = None;
         loop {
             for name in (self.names)() {
                 let now = crate::sign_in::now();
@@ -233,114 +165,77 @@ impl Keeper {
     }
 
     /// The account at the authority: the one kept, or a new one.
-    async fn account(&self) -> Result<Account, String> {
-        let client = || Client::new(self.config.ca.as_deref()).map(Box::new);
-        let text = |e: AcmeError| e.to_string();
+    async fn account(&self) -> Result<Arc<Authority>, String> {
         // One account per authority: another directory does not know this one.
         let digest = <sha2::Sha256 as sha2::Digest>::digest(self.config.directory.as_bytes());
         let tag: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
         let path = self.dir.join(format!("account-{tag}.json"));
-        if let Ok(kept) = std::fs::read(&path) {
-            let credentials =
-                serde_json::from_slice(&kept).map_err(|e| format!("{}: {e}", path.display()))?;
-            return Account::builder_with_http(client()?)
-                .from_credentials(credentials)
-                .await
-                .map_err(text);
-        }
-        let contact = self.config.contact.as_ref().map(|c| format!("mailto:{c}"));
-        let contact: Vec<&str> = contact.iter().map(String::as_str).collect();
-        let (account, credentials) = Account::builder_with_http(client()?)
-            .create(
-                &NewAccount {
-                    contact: &contact,
-                    terms_of_service_agreed: true,
-                    only_return_existing: false,
-                },
-                self.config.directory.clone(),
-                None,
+        let config = self.config.clone();
+        blocking(move || {
+            let kept = std::fs::read(&path).ok();
+            let (account, made) = Authority::open(
+                &config.directory,
+                config.ca.as_deref(),
+                config.contact.as_deref(),
+                kept.as_deref(),
             )
-            .await
-            .map_err(text)?;
-        let kept = serde_json::to_vec(&credentials).map_err(|e| e.to_string())?;
-        crate::private::write(&path, &kept).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(account)
+            .map_err(|e| format!("{}: {e}", config.directory))?;
+            if let Some(made) = made {
+                let made = serde_json::to_vec(&made).map_err(|e| e.to_string())?;
+                crate::private::write(&path, &made)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+            Ok(Arc::new(account))
+        })
+        .await
     }
 
     /// Gets a certificate for `name`, keeps it and serves it. Gives back when it ends.
-    async fn issue(&self, account: &Account, name: &str) -> Result<i64, String> {
-        let mut tokens = Vec::new();
-        let result = self.order(account, name, &mut tokens).await;
-        for token in tokens {
-            self.challenges.remove(&token);
-        }
-        let (chain, key) = result?;
-        let loaded = load(chain.as_bytes(), key.as_bytes()).map_err(|e| e.to_string())?;
+    async fn issue(&self, account: &Arc<Authority>, name: &str) -> Result<i64, String> {
+        let account = Arc::clone(account);
+        let (dir, asked) = (self.dir.join(name), name.to_owned());
+        let challenges = Arc::clone(&self.challenges);
+        // Dropped with this task when the server stops: the wait ends with it.
+        let alive = Arc::new(());
+        let watch = Arc::downgrade(&alive);
+        let loaded = blocking(move || {
+            let shown = Mutex::new(Vec::new());
+            let show = |token: &str, answer: &str| {
+                challenges.put(token, answer);
+                shown
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(token.to_owned());
+            };
+            let result = account.certificate(&asked, &show, &|| watch.strong_count() == 0);
+            for token in shown.into_inner().unwrap_or_else(PoisonError::into_inner) {
+                challenges.remove(&token);
+            }
+            let (chain, key) = result?;
+            let loaded = load(chain.as_bytes(), key.as_bytes()).map_err(|e| e.to_string())?;
+            let kept = |e: std::io::Error| format!("cannot keep the certificate: {e}");
+            crate::private::folder(&dir).map_err(kept)?;
+            // The key first: a crash between the two leaves a pair that does not match, which
+            // `restore` skips and this asks for again.
+            crate::private::write(&dir.join("key.pem"), key.as_bytes()).map_err(kept)?;
+            crate::private::write(&dir.join("cert.pem"), chain.as_bytes()).map_err(kept)?;
+            Ok(loaded)
+        })
+        .await?;
+        drop(alive);
         let not_after = loaded.not_after;
-        let dir = self.dir.join(name);
-        let kept = |e: std::io::Error| format!("cannot keep the certificate: {e}");
-        crate::private::folder(&dir).map_err(kept)?;
-        // The key first: a crash between the two leaves a pair that does not match, which
-        // `restore` skips and this asks for again.
-        crate::private::write(&dir.join("key.pem"), key.as_bytes()).map_err(kept)?;
-        crate::private::write(&dir.join("cert.pem"), chain.as_bytes()).map_err(kept)?;
         self.certs.put(name, loaded);
         Ok(not_after)
     }
-
-    async fn order(
-        &self,
-        account: &Account,
-        name: &str,
-        tokens: &mut Vec<String>,
-    ) -> Result<(String, String), String> {
-        let text = |e: AcmeError| e.to_string();
-        let names = [Identifier::Dns(name.to_owned())];
-        let mut order = account
-            .new_order(&NewOrder::new(&names))
-            .await
-            .map_err(text)?;
-        let mut authorizations = order.authorizations();
-        while let Some(authorization) = authorizations.next().await {
-            let mut authorization = authorization.map_err(text)?;
-            match authorization.status {
-                AuthorizationStatus::Valid => continue,
-                AuthorizationStatus::Pending => {}
-                ref other => return Err(format!("the authority answered {other:?}")),
-            }
-            let mut challenge = authorization
-                .challenge(ChallengeType::Http01)
-                .ok_or("the authority offers no check over HTTP (http-01)")?;
-            let token = challenge.token.clone();
-            self.challenges
-                .put(&token, challenge.key_authorization().as_str());
-            tokens.push(token);
-            challenge.set_ready().await.map_err(text)?;
-        }
-        let patience = RetryPolicy::new().timeout(Duration::from_secs(90));
-        let status = order.poll_ready(&patience).await.map_err(text)?;
-        if status != OrderStatus::Ready {
-            return Err(refusal(&mut order, name).await);
-        }
-        let key = order.finalize().await.map_err(text)?;
-        let chain = order.poll_certificate(&patience).await.map_err(text)?;
-        Ok((chain, key))
-    }
 }
 
-/// Why the authority could not check the address, in its own words.
-async fn refusal(order: &mut instant_acme::Order, name: &str) -> String {
-    let mut authorizations = order.authorizations();
-    while let Some(Ok(authorization)) = authorizations.next().await {
-        if let Some(problem) = authorization
-            .challenges
-            .iter()
-            .find_map(|c| c.error.as_ref())
-        {
-            return format!("the authority could not check {name}: {problem}");
-        }
-    }
-    format!("the authority could not check {name}: does its DNS point here, with port 80 open?")
+/// Runs an exchange with the authority off the async threads.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()))
 }
 
 /// Whether to ask for a certificate: none yet, or less than a third of its life left.

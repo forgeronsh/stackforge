@@ -17,8 +17,8 @@ serde.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["http2", "server"] }
 hyper-util = { workspace = true, features = ["http2", "server-auto", "server-graceful", "service"] }
-instant-acme.workspace = true
 lettre.workspace = true
+rcgen.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
 rustls.workspace = true
@@ -42,7 +42,6 @@ x509-parser.workspace = true
 [dev-dependencies]
 sf-bundle.workspace = true
 ed25519-dalek.workspace = true
-rcgen.workspace = true
 
 [lints]
 workspace = true
