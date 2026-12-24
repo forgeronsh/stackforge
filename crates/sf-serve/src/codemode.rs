@@ -19,6 +19,8 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
+use crate::app::Fence;
+
 /// The runner, bundled with QuickJS by `bun run codemode-runner`.
 const RUNNER: &str = include_str!("codemode-runner.mjs");
 /// How long the runner may take to load QuickJS and say it is ready.
@@ -45,6 +47,7 @@ pub(crate) type Bridge =
 
 /// The code mode of one server: the runner, started on the first script and again if it dies.
 pub(crate) struct CodeMode {
+    fence: Fence,
     js_runtime: PathBuf,
     dir: PathBuf,
     runner: tokio::sync::Mutex<Option<Arc<Runner>>>,
@@ -77,8 +80,9 @@ struct Runner {
 }
 
 impl CodeMode {
-    pub(crate) fn new(js_runtime: PathBuf, dir: PathBuf) -> Self {
+    pub(crate) fn new(fence: Fence, js_runtime: PathBuf, dir: PathBuf) -> Self {
         Self {
+            fence,
             js_runtime,
             dir,
             runner: tokio::sync::Mutex::new(None),
@@ -164,8 +168,14 @@ impl CodeMode {
         std::fs::create_dir_all(&self.dir)
             .and_then(|()| std::fs::write(&path, RUNNER))
             .map_err(|e| format!("cannot write the code mode runner: {e}"))?;
-        let mut child = Command::new(&self.js_runtime)
-            .arg(&path)
+        let (program, args) = self.fence.around(
+            &self.js_runtime,
+            vec![path.display().to_string()],
+            &[&self.dir],
+            &[],
+        );
+        let mut child = Command::new(program)
+            .args(args)
             .current_dir(&self.dir)
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())

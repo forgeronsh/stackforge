@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::http::{StatusCode, header};
@@ -31,6 +31,9 @@ pub struct ServerConfig {
     pub mail: Option<SmtpConfig>,
     /// Where `/metrics` and `/healthz` answer: this machine or a private network only.
     pub metrics_listen: Option<SocketAddr>,
+    /// The program that confines each app (`stackforge`, for its `sandbox` command): its own
+    /// files, the host, nothing else. `None` lets the apps' code reach what the server reaches.
+    pub sandbox: Option<PathBuf>,
     /// Its backups; `None` makes none.
     pub backup: Option<BackupConfig>,
 }

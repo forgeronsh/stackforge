@@ -238,6 +238,17 @@ fn join(host: &Host, email: &str) -> String {
     )
 }
 
+/// The processes that run a file of `state`, by their command line.
+fn processes(state: &Path) -> Vec<String> {
+    let listed = Command::new("ps").args(["-eo", "args"]).output().unwrap();
+    let launcher = state.join("launcher/launcher.mjs");
+    String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .filter(|l| l.contains(launcher.to_str().unwrap()))
+        .map(str::to_owned)
+        .collect()
+}
+
 #[test]
 fn an_organization_runs_its_own_server() {
     let dir = tempfile::tempdir().unwrap();
@@ -283,9 +294,17 @@ fn an_organization_runs_its_own_server() {
     );
     assert!(written.starts_with("HTTP/1.0 200"), "{written}");
 
-    // The machine dies: the next start finds the data, the apps and the session.
+    // The server dies at once: its apps' processes end with it, and the next start finds the
+    // data, the apps and the session.
+    let state = dir.path().join("state");
+    assert!(!processes(&state).is_empty());
     signal(&server, "-KILL");
     let _dead = server.0.wait();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !processes(&state).is_empty() {
+        assert!(Instant::now() < deadline, "left: {:?}", processes(&state));
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let mut server = host.start();
     let listed = host.request("notes", "POST", "/api/notes.list", &session, "{}");
     assert!(listed.contains("Kept"), "{listed}");
