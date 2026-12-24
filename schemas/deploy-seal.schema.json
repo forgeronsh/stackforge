@@ -48,7 +48,6 @@
                   "additionalProperties": false
                 },
                 "tlogEntries": {
-                  "minItems": 1,
                   "type": "array",
                   "items": {
                     "$ref": "#/$defs/TlogEntry"

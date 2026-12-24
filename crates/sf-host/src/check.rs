@@ -249,6 +249,7 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         "admin.apps.versions" => typed::<ops::HostOpsAdminAppsVersionsArgs>(args),
         "admin.trust.get" => typed::<ops::HostOpsAdminTrustGetArgs>(args),
         "admin.trust.set" => typed::<ops::HostOpsAdminTrustSetArgs>(args),
+        "admin.trust.check" => typed::<ops::HostOpsAdminTrustCheckArgs>(args),
         "admin.apps.approve" => typed::<ops::HostOpsAdminAppsApproveArgs>(args),
         "admin.apps.decline" => typed::<ops::HostOpsAdminAppsDeclineArgs>(args),
         "admin.apps.rollback" => typed::<ops::HostOpsAdminAppsRollbackArgs>(args),

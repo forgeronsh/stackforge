@@ -9,15 +9,20 @@
 import { regionStub } from "./jurisdiction.ts";
 import { DEFAULT_REGION, REGIONS, parseRegion, type Region } from "./region.tsx";
 import { DurableObject } from "cloudflare:workers";
-import type { TrustEnvelope, TrustRoot } from "@stackforge/contracts/trust";
+import type { SignatureEntry } from "@stackforge/contracts/bundle";
+import type { Revocations, TrustEnvelope, TrustRoot } from "@stackforge/contracts/trust";
 
-import { ulid } from "@stackforge/host-core";
+import { fromBase64, toBase64, ulid } from "@stackforge/host-core";
+import { identityAuthority, type AccountBindings } from "./accounts.ts";
+import type { Owned } from "./attestations.ts";
 import { NAME } from "./address.ts";
 import { r2BackupStore, type BackupStore } from "./backup.ts";
 import type { BuildObject } from "./builds.ts";
 import type { StoredIcon } from "./icon.ts";
 import { systemKey, type OrgBindings, type OrgHostObject } from "./org.ts";
+import type { NewRevocation, RevocationRefusal, SignedRevocations } from "./revocations.ts";
 import type SealService from "./seal-worker.ts";
+import { addSeal } from "./seal.ts";
 import { blobKey, r2BlobStore, type BlobStore } from "./deploys.ts";
 import {
   DECISIONS,
@@ -43,8 +48,8 @@ import {
 } from "./developer.ts";
 import { gzipTar } from "./tar.ts";
 
-/** The codes a refused counter-signature answers with. */
-const COUNTERSIGN_CODES: Record<string, string> = {
+/** The codes a refused seal of a bundle built elsewhere answers with. */
+const SEAL_CODES: Record<string, string> = {
   bad_bundle: "SF7013",
   analysis_errors: "SF7014",
   analysis_other_bundle: "SF7014",
@@ -53,7 +58,7 @@ const COUNTERSIGN_CODES: Record<string, string> = {
 };
 
 /** The bindings of the control plane. */
-export interface ControlBindings extends OrgBindings {
+export interface ControlBindings extends OrgBindings, Partial<AccountBindings> {
   SF_ORG_HOST: DurableObjectNamespace<OrgHostObject>;
   /** The trust root every new Organization starts from (`stackforge.trust-root/1`, JSON). */
   SF_TRUST_ROOT: string;
@@ -111,7 +116,14 @@ type BuildStub = {
   status: () => Promise<ReturnType<BuildObject["status"]>>;
   events: (after?: number, limit?: number) => Promise<ReturnType<BuildObject["events"]>>;
   files: () => ReturnType<BuildObject["files"]>;
+  record: () => Promise<ReturnType<BuildObject["record"]>>;
 };
+
+/** How long a developer has to seal what Forgeron built (their certificate counts that long). */
+const SEAL_MS = 55 * 60 * 1000;
+/** When the revocation list is read and sent again, and when after an Organization missed it. */
+const REFRESH_MS = 24 * 60 * 60 * 1000;
+const RETRY_MS = 60 * 60 * 1000;
 
 /** Reads what the Marketplace shows from the sealed manifest. */
 function aboutOf(files: Record<string, Uint8Array<ArrayBuffer>>): About {
@@ -222,6 +234,12 @@ export class ControlObject extends DurableObject<ControlBindings> {
         // the column is there already
       }
     }
+    // Forgeron's revocation list as last read from the Seal Worker, and which one each
+    // Organization holds.
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS revocation_list (one INTEGER PRIMARY KEY
+      CHECK (one = 1), sequence INTEGER NOT NULL, envelope TEXT NOT NULL)`);
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS revocation_sent (handle TEXT PRIMARY KEY,
+      sequence INTEGER NOT NULL)`);
     // A base app is released like a system app but installed on request (kind 'base').
     for (const column of [
       "ALTER TABLE system_app ADD COLUMN kind TEXT NOT NULL DEFAULT 'system'",
@@ -241,12 +259,158 @@ export class ControlObject extends DurableObject<ControlBindings> {
     return JSON.parse(this.env.SF_AUTHORITIES) as TrustRoot["authorities"];
   }
 
+  /**
+   * Every authority of Forgeron an Organization must know today: those of SF_AUTHORITIES, and
+   * the identity-ca the accounts sign with, which vouches for each developer's seal.
+   */
+  async #forgeronAuthorities(): Promise<TrustRoot["authorities"]> {
+    const { SF_IDENTITY_CA_ID, SF_IDENTITY_CA_KEY } = this.env;
+    const extra = this.#extraAuthorities();
+    if (SF_IDENTITY_CA_ID === undefined || SF_IDENTITY_CA_KEY === undefined) return extra;
+    return [...extra, await identityAuthority({ SF_IDENTITY_CA_ID, SF_IDENTITY_CA_KEY })];
+  }
+
   /** The trust root a new Organization starts from: SF_TRUST_ROOT and the authorities since. */
-  trustRoot(): TrustRoot {
+  async trustRoot(): Promise<TrustRoot> {
     const root = JSON.parse(this.env.SF_TRUST_ROOT) as TrustRoot;
-    const known = new Set(root.authorities.map((a) => a.id));
-    const extra = this.#extraAuthorities().filter((a) => !known.has(a.id));
-    return { ...root, authorities: [...root.authorities, ...extra] };
+    const kept = new Map(root.authorities.map((a) => [a.id, a]));
+    for (const a of await this.#forgeronAuthorities()) {
+      const held = kept.get(a.id);
+      if (held === undefined || (a.role === "identity-ca" && held.key.spki !== a.key.spki))
+        kept.set(a.id, a);
+    }
+    return { ...root, authorities: [...kept.values()] };
+  }
+
+  /**
+   * Before a version reaches `handle`: its trust root has Forgeron's authorities of today and it
+   * holds the latest revocation list. Never a reason to stop: a server checks with what it has.
+   */
+  async prepareTrust(handle: string): Promise<string[]> {
+    const trusted = await this.#org(handle).trustForgeronAuthorities(
+      await this.#forgeronAuthorities(),
+    );
+    await this.#sendRevocations(handle);
+    return trusted;
+  }
+
+  // --- revocations (C9) ---
+
+  #revocationList(): SignedRevocations | null {
+    const row = this.ctx.storage.sql
+      .exec("SELECT sequence, envelope FROM revocation_list")
+      .toArray()[0];
+    return row === undefined
+      ? null
+      : {
+          sequence: Number(row.sequence),
+          envelope: JSON.parse(String(row.envelope)) as TrustEnvelope,
+        };
+  }
+
+  #keepRevocations({ sequence, envelope }: SignedRevocations): void {
+    if (sequence <= (this.#revocationList()?.sequence ?? 0)) return;
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO revocation_list (one, sequence, envelope) VALUES (1, ?, ?)",
+      sequence,
+      JSON.stringify(envelope),
+    );
+  }
+
+  /** The signed list for anyone to read; `null` while Forgeron has no revocation key. */
+  revocations(): TrustEnvelope | null {
+    return this.#revocationList()?.envelope ?? null;
+  }
+
+  /** The bundles taken back, by digest. */
+  #revokedBundles(): Set<string> {
+    const envelope = this.revocations();
+    if (envelope === null) return new Set();
+    const text = new TextDecoder().decode(fromBase64(envelope.payload));
+    const { entries } = JSON.parse(text) as Revocations;
+    return new Set(entries.filter((e) => e.kind === "bundle").map((e) => e.subject));
+  }
+
+  /** Reads the list again from the Seal Worker, which signs it anew each day. */
+  async #refreshRevocations(): Promise<void> {
+    const seal = this.env.SF_SEAL;
+    if (seal === undefined) return;
+    try {
+      const list = await seal.revocations();
+      if (list !== null) this.#keepRevocations(list);
+    } catch (error) {
+      // A Seal Worker from before revocations has no such method.
+      console.error(JSON.stringify({ revocations: "not read", error: String(error) }));
+    }
+  }
+
+  /** Gives `handle` the list it lacks. Whether it holds the latest one now. */
+  async #sendRevocations(handle: string): Promise<boolean> {
+    const list = this.#revocationList();
+    if (list === null) return true;
+    const sent = this.ctx.storage.sql
+      .exec("SELECT sequence FROM revocation_sent WHERE handle = ?", handle)
+      .toArray()[0];
+    if (Number(sent?.sequence ?? 0) >= list.sequence) return true;
+    try {
+      const received = await this.#org(handle).receiveRevocations(list.envelope);
+      if (!received.ok) throw new Error(`${received.code}: ${received.message}`);
+    } catch (error) {
+      console.error(JSON.stringify({ revocations: "not sent", handle, error: String(error) }));
+      return false;
+    }
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO revocation_sent (handle, sequence) VALUES (?, ?)",
+      handle,
+      list.sequence,
+    );
+    return true;
+  }
+
+  /** Gives every Organization the list; the alarm tries the ones that failed again. */
+  async #spreadRevocations(): Promise<{ sent: number; waiting: string[] }> {
+    if (this.#revocationList() === null) return { sent: 0, waiting: [] };
+    const authorities = await this.#forgeronAuthorities();
+    const waiting: string[] = [];
+    let sent = 0;
+    for (const handle of this.#handles()) {
+      try {
+        // The key that signed the list may be newer than the Organization's root.
+        await this.#org(handle).trustForgeronAuthorities(authorities);
+      } catch {
+        waiting.push(handle);
+        continue;
+      }
+      if (await this.#sendRevocations(handle)) sent += 1;
+      else waiting.push(handle);
+    }
+    await this.ctx.storage.setAlarm(Date.now() + (waiting.length > 0 ? RETRY_MS : REFRESH_MS));
+    return { sent, waiting };
+  }
+
+  /** Once a day (an hour after a failure): the list signed again, to every Organization. */
+  override async alarm(): Promise<void> {
+    await this.#refreshRevocations();
+    await this.#spreadRevocations();
+  }
+
+  /**
+   * Forgeron takes something back (a bundle, a device, a certificate, a key, a Clearance): the
+   * Seal Worker signs the new list and every Organization gets it now. What it takes down no
+   * longer installs, nor comes back; a live version keeps serving, flagged with the reason.
+   */
+  async revoke(
+    entry: NewRevocation,
+  ): Promise<
+    | { ok: true; sequence: number; sent: number; waiting: string[] }
+    | { ok: false; reason: RevocationRefusal }
+  > {
+    const seal = this.env.SF_SEAL;
+    if (seal === undefined) return { ok: false, reason: "not_configured" };
+    const done = await seal.revoke(entry);
+    if (!done.ok) return done;
+    this.#keepRevocations(done);
+    return { ok: true, sequence: done.sequence, ...(await this.#spreadRevocations()) };
   }
 
   // --- system apps ---
@@ -446,6 +610,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
       .toArray()[0];
     if (row === undefined) return { ok: false, message: `${app} is not released yet.` };
     const clearances = JSON.parse(String(row.clearances)) as TrustEnvelope[];
+    await this.prepareTrust(handle);
     const result = await this.#org(handle).installStored(
       String(row.digest),
       JSON.parse(String(row.paths)) as string[],
@@ -524,6 +689,14 @@ export class ControlObject extends DurableObject<ControlBindings> {
         code: "SF6022",
         message: `${input.app} does not start with your handle (${input.handle}) nor one of your Organizations'.`,
       };
+    // An identifier belongs to the account that published it first, whoever has the handle now.
+    const profile = store.profileApp(input.app);
+    if (profile !== null && profile.account !== input.account)
+      return {
+        ok: false,
+        code: "SF6022",
+        message: `${input.app} is on another developer's profile.`,
+      };
     const open = store.openOf(input.app, "profile");
     if (open !== null)
       return {
@@ -559,6 +732,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
       about: null,
       decision: null,
       error: null,
+      sealing: null,
       created: now,
       updated: now,
     };
@@ -659,8 +833,19 @@ export class ControlObject extends DurableObject<ControlBindings> {
     };
   }
 
-  /** Moves a building submission on: sealed, its files kept, then waiting for its review. */
+  /**
+   * Moves a building submission on: once Forgeron built and sealed it, it waits for its
+   * developer's own seal (`sealSubmission`), an hour at most.
+   */
   async #advance(submission: Submission): Promise<Submission> {
+    if (submission.state === "waiting-seal")
+      return Date.parse(submission.sealing?.expiresAt ?? "") > Date.now()
+        ? submission
+        : (this.#developers().update(
+            submission.id,
+            { state: "failed", error: "SF7005: The bundle was not sealed in time.", sealing: null },
+            new Date().toISOString(),
+          ) ?? submission);
     if (submission.state !== "building" || submission.build === null) return submission;
     const store = this.#developers();
     const now = () => new Date().toISOString();
@@ -680,18 +865,14 @@ export class ControlObject extends DurableObject<ControlBindings> {
       const sealed = await seal.seal(submission.build);
       if (!sealed.ok) return fail(`The Seal Worker did not seal it: ${sealed.reason}.`);
     }
-    const files = await stub.files();
-    if (files === null) return fail("The sealed build has no files.");
-    const digest = String((await stub.status())?.digest ?? "");
-    let version = "";
-    try {
-      const manifest = JSON.parse(new TextDecoder().decode(files["manifest.json"])) as {
-        app?: { version?: string };
-      };
-      version = String(manifest.app?.version ?? "");
-    } catch {
-      return fail("The bundle has no readable manifest.json.");
-    }
+    const record = await stub.record();
+    const statement = record?.statement as
+      | { predicate?: { app?: { version?: string }; builtAt?: string } }
+      | null
+      | undefined;
+    const version = statement?.predicate?.app?.version;
+    if (record?.digest == null || !statement || version === undefined)
+      return fail("The sealed build has no statement.");
     if (store.taken(submission.app, version))
       return (
         store.update(
@@ -704,13 +885,56 @@ export class ControlObject extends DurableObject<ControlBindings> {
           now(),
         ) ?? submission
       );
+    const builtAt = Date.parse(statement.predicate?.builtAt ?? now());
+    return (
+      store.update(
+        submission.id,
+        {
+          state: "waiting-seal",
+          version,
+          digest: record.digest,
+          sealing: {
+            bundle: record.digest,
+            statement: toBase64(new TextEncoder().encode(JSON.stringify(statement))),
+            expiresAt: new Date(builtAt + SEAL_MS).toISOString(),
+          },
+        },
+        now(),
+      ) ?? submission
+    );
+  }
+
+  /**
+   * The developer's own seal on a submission Forgeron built and sealed: `entry` signs the same
+   * statement, with the certificate of the device that sent it (the caller checked both). With
+   * the two seals, it is a release of their profile, private until they share it.
+   */
+  async sealSubmission(
+    account: string,
+    id: string,
+    entry: SignatureEntry,
+  ): Promise<{ ok: true; submission: Submission } | { ok: false; code: string; message: string }> {
+    const store = this.#developers();
+    const submission = await this.submission(account, id);
+    if (submission === null)
+      return { ok: false, code: "SF7001", message: "There is no such submission." };
+    const { sealing, version, build } = submission;
+    if (submission.state !== "waiting-seal" || !sealing || version === null || build === null)
+      return { ok: false, code: "SF7005", message: "This submission does not wait for a seal." };
+    if (entry.role !== "publisher" || entry.dsseEnvelope.payload !== sealing.statement)
+      return { ok: false, code: "SF6003", message: "The seal is not of this bundle's statement." };
+    const built = await this.#build(build).files();
+    if (built === null)
+      return { ok: false, code: "SF7009", message: "The sealed build has no files." };
+    const files = addSeal(built, entry);
+    const { bundle: digest } = sealing;
     const bucket = this.#blobs();
     for (const [path, bytes] of Object.entries(files))
       await bucket.put(systemKey(digest, path), bytes);
     const about = aboutOf(files);
-    const at = now();
-    // Built by Forgeron Cloud from the developer's sealed source: a release of their profile,
-    // private until they share it.
+    const at = new Date().toISOString();
+    if (store.taken(submission.app, version))
+      return { ok: false, code: "SF6024", message: `${submission.app} ${version} is published.` };
     store.release({
       app: submission.app,
       version,
@@ -724,19 +948,12 @@ export class ControlObject extends DurableObject<ControlBindings> {
       seal: submission.seal,
       published: at,
     });
-    return (
-      store.update(
-        submission.id,
-        {
-          state: "published",
-          version,
-          digest,
-          paths: Object.keys(files),
-          about,
-        },
-        at,
-      ) ?? submission
+    const published = store.update(
+      submission.id,
+      { state: "published", paths: Object.keys(files), about, sealing: null },
+      at,
     );
+    return { ok: true, submission: published ?? submission };
   }
 
   /** One submission of `account` (any, for a reviewer: `account` null), moved on. */
@@ -820,7 +1037,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
     const found = store.get(id);
     if (found === null || found.account !== account)
       return { ok: false, message: "There is no such submission." };
-    if (!["uploading", "building", "in-review"].includes(found.state))
+    if (!["uploading", "building", "waiting-seal", "in-review"].includes(found.state))
       return { ok: false, message: `This submission is ${found.state}: it cannot be withdrawn.` };
     const at = new Date().toISOString();
     const submission = store.update(
@@ -897,6 +1114,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
       about: release.about,
       decision: null,
       error: null,
+      sealing: null,
       created: at,
       updated: at,
     };
@@ -1131,13 +1349,16 @@ export class ControlObject extends DurableObject<ControlBindings> {
   }
 
   /**
-   * Step 3 of an app's way out, production: Forgeron counter-signs a bundle the developer built
-   * themselves (`bundle` is the digest of the .sfb they uploaded with `PUT /v1/blobs`). Only
+   * Step 3 of an app's way out, production: Forgeron seals a bundle the developer built
+   * themselves (`bundle` is the digest of the .sfb they uploaded with `PUT /v1/blobs`), which the
+   * developer seals too. Not to be confused with a Countersign, by which an Organization vouches
+   * for a developer (attestations.ts).
+   * Only
    * members of the Developer Program, only for their own identifiers, only with a clean run of
    * the Static Analyser that ended in this bundle, and never for `system.*` or `feature.*`
    * permissions. Nothing is built and no source is seen; the signature.json comes back.
    */
-  async countersign(input: {
+  async sealBundle(input: {
     account: string;
     handle: string;
     app: string;
@@ -1168,7 +1389,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
       return {
         ok: false,
         code: "SF7012",
-        message: "Counter-signing is not live on this Forgeron Cloud yet.",
+        message: "Sealing a bundle built elsewhere is not live on this Forgeron Cloud yet.",
       };
     const blobs = this.sourceBlobs();
     if (blobs === null)
@@ -1187,8 +1408,8 @@ export class ControlObject extends DurableObject<ControlBindings> {
     if (!done.ok)
       return {
         ok: false,
-        code: COUNTERSIGN_CODES[done.reason] ?? "SF7012",
-        message: `Forgeron did not counter-sign it: ${done.reason}${done.detail === undefined ? "" : ` (${done.detail})`}.`,
+        code: SEAL_CODES[done.reason] ?? "SF7012",
+        message: `Forgeron did not seal it: ${done.reason}${done.detail === undefined ? "" : ` (${done.detail})`}.`,
       };
     const record: Countersigned = {
       digest: done.digest,
@@ -1323,6 +1544,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
     const listed = entry.visibility === "marketplace" ? store.listing(app) : null;
     const release = store.releaseOf(app, listed?.version ?? entry.latest);
     if (release === null) return { ok: false, message: `${app} has no release.` };
+    await this.prepareTrust(handle);
     const result = await this.#org(handle).installStored(release.digest, release.paths, {
       approval: by,
     });
@@ -1339,8 +1561,10 @@ export class ControlObject extends DurableObject<ControlBindings> {
     published: string;
     about: About;
   }[] {
+    const revoked = this.#revokedBundles();
     return this.#developers()
       .listings()
+      .filter((l) => !revoked.has(l.digest))
       .map((l) => ({
         app_id: l.app,
         version: l.version,
@@ -1359,6 +1583,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
     const listing = this.#developers().listing(app);
     if (listing === null) return { ok: false, message: `${app} is not in the Marketplace.` };
     // The admin saw the app's permissions in the Marketplace before installing: their approval.
+    await this.prepareTrust(handle);
     const result = await this.#org(handle).installStored(listing.digest, listing.paths, {
       approval: by,
     });
@@ -1373,7 +1598,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
    */
   async reconcileOrganization(handle: string): Promise<Reconciled> {
     const org = this.#org(handle);
-    const trusted = await org.trustForgeronAuthorities(this.#extraAuthorities());
+    const trusted = await this.prepareTrust(handle);
     const apps: Reconciled["apps"] = [];
     const rows = this.ctx.storage.sql
       .exec(
@@ -1415,13 +1640,20 @@ export class ControlObject extends DurableObject<ControlBindings> {
 
   /** Brings every Organization up to date (see `reconcileOrganization`). */
   async reconcile(): Promise<Reconciled[]> {
-    const handles = this.ctx.storage.sql
+    await this.#refreshRevocations();
+    if (this.#revocationList() !== null && (await this.ctx.storage.getAlarm()) === null)
+      await this.ctx.storage.setAlarm(Date.now() + REFRESH_MS);
+    const done: Reconciled[] = [];
+    for (const handle of this.#handles()) done.push(await this.reconcileOrganization(handle));
+    return done;
+  }
+
+  /** Every Organization that answers. */
+  #handles(): string[] {
+    return this.ctx.storage.sql
       .exec("SELECT handle FROM organization WHERE deleting = 0 ORDER BY handle")
       .toArray()
       .map((r) => String(r.handle));
-    const done: Reconciled[] = [];
-    for (const handle of handles) done.push(await this.reconcileOrganization(handle));
-    return done;
   }
 
   /**
@@ -1441,7 +1673,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
     // holds what a half-made one left. Only a smokeci* handle reaches here, so nothing is lost.
     const listed = this.#find(handle) !== null;
     if (!listed || !(await this.#org(handle).configured())) {
-      this.ctx.storage.sql.exec("DELETE FROM organization WHERE handle = ?", handle);
+      this.#forget(handle);
       await this.#org(handle).destroy();
     }
     if (!this.#find(handle)) {
@@ -1455,6 +1687,18 @@ export class ControlObject extends DurableObject<ControlBindings> {
         return { ok: false, message: `The test Organization is refused: ${made.reason}.` };
     }
     return { ok: true, ...(await this.#org(handle).smokeSessions(apps)) };
+  }
+
+  /** An Organization that answers and the account that owns it; `null` when none does. */
+  owned(handle: string): Owned | null {
+    const found = this.exists(handle) ? this.#find(handle) : null;
+    return found === null ? null : { handle, owner: found.owner };
+  }
+
+  /** Takes an Organization off the lists of the control plane. */
+  #forget(handle: string): void {
+    this.ctx.storage.sql.exec("DELETE FROM organization WHERE handle = ?", handle);
+    this.ctx.storage.sql.exec("DELETE FROM revocation_sent WHERE handle = ?", handle);
   }
 
   /** An Organization's name and owner, for the operator. */
@@ -1592,7 +1836,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
     const created = await this.ctx.blockConcurrencyWhile(async () => {
       if (this.#find(handle)) return { ok: false, reason: "handle_taken" } as const;
       const org = this.#org(handle, region);
-      await org.configureOrganization({ handle, root: this.trustRoot() });
+      await org.configureOrganization({ handle, root: await this.trustRoot() });
       const invited = await org.invite(input.adminEmail, ["admin"], null);
       const organization = {
         handle,
@@ -1647,7 +1891,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
     // It stops answering now; if the erasing fails, the row stays, marked, for another try.
     this.ctx.storage.sql.exec("UPDATE organization SET deleting = 1 WHERE handle = ?", handle);
     await this.#org(handle).destroy();
-    this.ctx.storage.sql.exec("DELETE FROM organization WHERE handle = ?", handle);
+    this.#forget(handle);
     return { ok: true };
   }
 }

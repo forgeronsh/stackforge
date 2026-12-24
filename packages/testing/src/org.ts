@@ -101,6 +101,7 @@ export class OrgFake {
   /** The Vault: values by `<app>/<name>`, with who set them and when. Tests may read it. */
   readonly vault = new Map<string, { value: string; at: string; by: string }>();
   officialBuildsOnly = false;
+  isolation: { on: boolean; allow: string[] } = { on: false, allow: [] };
   readonly people: Map<string, Required<Omit<OrgPerson, "name">> & { name: string | null }>;
   readonly teams: Map<string, { name: string; permissions: string[] }>;
   readonly apps: Map<string, OrgApp>;
@@ -138,6 +139,14 @@ export class OrgFake {
     this.marketplaceApps = options.marketplace ?? [];
     this.#audit = options.audit ?? (() => []);
     this.#now = options.now ?? (() => new Date().toISOString());
+  }
+
+  #trust() {
+    return {
+      only_trusted: this.onlyTrusted,
+      official_builds_only: this.officialBuildsOnly,
+      isolation: this.isolation,
+    };
   }
 
   /** The platform permissions a person holds through their teams. */
@@ -236,12 +245,30 @@ export class OrgFake {
         return {};
       }
       case "admin.trust.get":
-        return { only_trusted: this.onlyTrusted, official_builds_only: this.officialBuildsOnly };
+        return this.#trust();
       case "admin.trust.set":
         this.onlyTrusted = Boolean(args.only_trusted);
         if (args.official_builds_only !== undefined)
           this.officialBuildsOnly = Boolean(args.official_builds_only);
-        return { only_trusted: this.onlyTrusted, official_builds_only: this.officialBuildsOnly };
+        if (args.isolation !== undefined) this.isolation = args.isolation as OrgFake["isolation"];
+        return this.#trust();
+      case "admin.trust.check":
+        return {
+          sequence: 0,
+          issued_at: null,
+          next_update: null,
+          stale: false,
+          versions: [...this.apps].flatMap(([app, { live, kept, waiting }]) =>
+            [
+              ...(live ? [{ v: live, state: "live" }] : []),
+              ...(kept ?? []).map((v) => ({ v, state: "kept" })),
+              ...(waiting ? [{ v: waiting, state: "waiting" }] : []),
+            ].map(({ v, state }) => {
+              const { version: number, digest } = version(v, this.#now(), false);
+              return { app, version: number, digest, state, revoked: null };
+            }),
+          ),
+        };
       case "admin.apps.versions": {
         const app = this.#installed(args.app);
         const now = this.#now();

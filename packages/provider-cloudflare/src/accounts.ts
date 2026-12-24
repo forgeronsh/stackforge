@@ -9,11 +9,15 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import {
+  ed25519Spki,
   issueIdentityCertificate,
   type CertificateIssuer,
   type Identity,
+  type TrustRoot,
 } from "@stackforge/contracts/trust";
 import { sha256, toBase64Url, ulid } from "@stackforge/host-core";
+
+import { Attestations, type Attestation, type Owned } from "./attestations.ts";
 
 import {
   ALGORITHMS,
@@ -204,6 +208,23 @@ async function issuerFrom(env: AccountBindings): Promise<CertificateIssuer> {
   };
 }
 
+/**
+ * The identity-ca as the trust root lists it. Its public half is read from the key the accounts
+ * sign with, so a root can never disagree with the certificates issued here.
+ */
+export async function identityAuthority(
+  env: AccountBindings,
+): Promise<TrustRoot["authorities"][number]> {
+  const { id, publicKey } = await issuerFrom(env);
+  return {
+    id,
+    role: "identity-ca",
+    key: { alg: "ed25519", spki: toBase64(ed25519Spki(publicKey)) },
+    // The day the first accounts opened: no certificate is older.
+    validFrom: "2026-12-17T00:00:00Z",
+  };
+}
+
 function userCode(): string {
   let out = "";
   while (out.length < 8)
@@ -228,10 +249,12 @@ const normalizeUserCode = (text: string) => text.toUpperCase().replace(/[^A-Z]/g
 
 export class AccountsObject extends DurableObject<AccountBindings> {
   #issuer: Promise<CertificateIssuer> | null = null;
+  readonly #attestations: Attestations;
 
   constructor(ctx: DurableObjectState, env: AccountBindings) {
     super(ctx, env);
     for (const statement of SCHEMA) ctx.storage.sql.exec(statement);
+    this.#attestations = new Attestations(ctx.storage.sql);
     // Accounts made before the console asked for a mail address have none yet.
     const columns = new Set(
       Array.from(ctx.storage.sql.exec("PRAGMA table_info(account)").raw(), (r) => String(r[1])),
@@ -255,7 +278,7 @@ export class AccountsObject extends DurableObject<AccountBindings> {
     return Array.from(this.ctx.storage.sql.exec(query, ...params).raw());
   }
 
-  #id(prefix: "acct_" | "dev_"): string {
+  #id(prefix: "acct_" | "dev_" | "cs_"): string {
     return `${prefix}${ulid(Date.now(), crypto.getRandomValues(new Uint8Array(10)))}`;
   }
 
@@ -788,7 +811,11 @@ export class AccountsObject extends DurableObject<AccountBindings> {
     return this.#issue(device);
   }
 
-  async #issue(device: string): Promise<Issued> {
+  #identityCa(): Promise<CertificateIssuer> {
+    return (this.#issuer ??= issuerFrom(this.env));
+  }
+
+  async #issue(device: string, organizations: Identity["organizations"] = []): Promise<Issued> {
     const row = this.#rows(
       `SELECT d.name, d.public_key, a.id, a.handle, a.name FROM device d
        JOIN account a ON a.id = d.account WHERE d.id = ?`,
@@ -806,15 +833,14 @@ export class AccountsObject extends DurableObject<AccountBindings> {
     const identity: Identity = {
       format: "stackforge.identity/1",
       subject: { kind: "person", account, handle, name, device: { id: device, name: deviceName } },
-      organizations: [],
+      organizations,
       issuedAt: iso(now),
       expiresAt: iso(now + CERTIFICATE_SECONDS),
     };
-    this.#issuer ??= issuerFrom(this.env);
     const der = await issueIdentityCertificate({
       identity,
       publicKey: fromBase64Url(publicKey) ?? new Uint8Array(),
-      issuer: await this.#issuer,
+      issuer: await this.#identityCa(),
     });
     return { ok: true, certificate: toBase64(der), identity };
   }
@@ -878,6 +904,98 @@ export class AccountsObject extends DurableObject<AccountBindings> {
     )[0];
     if (!row) return { ok: false, reason: "invalid_grant" };
     return { ok: true, account: String(row[0]), handle: String(row[1]) };
+  }
+
+  // --- who acts for an Organization (C9, Countersign) ---
+
+  /**
+   * The certificate `device` seals a bundle with: issued now, listing those of `organizations`
+   * that vouch for its account. `null` for a revoked or unknown device.
+   */
+  async sealingCertificate(device: string, organizations: Owned[]): Promise<string | null> {
+    const row = this.#rows(
+      `SELECT a.id, a.handle FROM device d JOIN account a ON a.id = d.account
+       WHERE d.id = ? AND d.revoked IS NULL`,
+      device,
+    )[0];
+    if (!row) return null;
+    const [account, handle] = row.map(String) as [string, string];
+    const listed: Identity["organizations"] = [];
+    for (const organization of organizations) {
+      const countersign =
+        organization.owner === account
+          ? await this.#ownersOwn(organization, handle)
+          : this.#attestations.find(organization, account);
+      if (countersign !== null) listed.push({ handle: organization.handle, countersign });
+    }
+    return (await this.#issue(device, listed)).certificate;
+  }
+
+  /** The owner of an Organization is one of its developers: their passkey made it. */
+  async #ownersOwn(organization: Owned, handle: string): Promise<string> {
+    const { owner } = organization;
+    const passkey = this.#rows("SELECT id FROM account_passkey WHERE account = ?", owner)[0];
+    return this.#attestations.give({
+      id: this.#id("cs_"),
+      organization,
+      member: { account: owner, handle },
+      credential: String(passkey?.[0] ?? owner).slice(0, 200),
+      proof: null,
+      at: iso(nowSeconds()),
+      issuer: await this.#identityCa(),
+    });
+  }
+
+  /** Whether `organization` counts `account` among its developers (its owner always is one). */
+  vouchedFor(organization: Owned, account: string): boolean {
+    return (
+      organization.owner === account || this.#attestations.find(organization, account) !== null
+    );
+  }
+
+  /** The developers an Organization's owner vouched for. */
+  developersOf(organization: Owned): Attestation[] {
+    return this.#attestations.list(organization);
+  }
+
+  /**
+   * The owner of an Organization vouches for the developer `handle`, by a call their device
+   * signed (`proof`, already checked).
+   */
+  async vouch(
+    organization: Owned,
+    handle: string,
+    proof: { device: string },
+  ): Promise<{ ok: true; developer: Attestation } | { ok: false; reason: "unknown_handle" }> {
+    const row = this.#rows("SELECT id FROM account WHERE handle = ?", handle)[0];
+    if (!row) return { ok: false, reason: "unknown_handle" };
+    const account = String(row[0]);
+    const countersign = await this.#attestations.give({
+      id: this.#id("cs_"),
+      organization,
+      member: { account, handle },
+      credential: proof.device,
+      proof,
+      at: iso(nowSeconds()),
+      issuer: await this.#identityCa(),
+    });
+    const developer = this.developersOf(organization).find((d) => d.countersign === countersign);
+    return {
+      ok: true,
+      developer: developer ?? { countersign, account, handle, since: iso(nowSeconds()) },
+    };
+  }
+
+  /** The developer `handle` leaves: the Countersign that ended, for the revocation list. */
+  unvouch(organization: Owned, handle: string): string | null {
+    const found = this.developersOf(organization).find((d) => d.handle === handle);
+    if (found === undefined) return null;
+    return this.#attestations.end(organization, found.account, iso(nowSeconds()));
+  }
+
+  /** An Organization was deleted: the Countersigns of its developers, for the revocation list. */
+  dissolve(organization: Owned): string[] {
+    return this.#attestations.endAll(organization, iso(nowSeconds()));
   }
 
   /** The public key of a device that is neither revoked nor unknown (raw, base64url). */

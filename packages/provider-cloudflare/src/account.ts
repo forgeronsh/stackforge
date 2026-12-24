@@ -15,8 +15,14 @@ import type { ControlObject, CreateRefusal } from "./control.ts";
 import { DEFAULT_REGION, parseRegion, type Region } from "./region.tsx";
 import { ICON_REFUSED, decodeIcon, iconResponse, readIcon, type StoredIcon } from "./icon.ts";
 import type { DeployEvent } from "@stackforge/contracts/deploy";
-import { deployApi, serviceBlob, signedCall, type DeployDoor } from "./deploy-api.ts";
-import { countersignCall, submissionsApi } from "./submissions-api.ts";
+import {
+  deployApi,
+  endCountersign,
+  serviceBlob,
+  signedCall,
+  type DeployDoor,
+} from "./deploy-api.ts";
+import { sealBundleCall, submissionsApi } from "./submissions-api.ts";
 import type { Visibility } from "./developer.ts";
 import { installPage, profilePage } from "./console-public.tsx";
 import { backupCall, operatorApi } from "./operator.ts";
@@ -77,6 +83,8 @@ export interface AccountDoor {
   operatorToken?: string;
 }
 
+/** Sealing a bundle built elsewhere; the older name is what the first CLIs call. */
+const SEAL_PATHS = ["/v1/seal", "/v1/countersign"];
 const DEPLOY_PATHS = ["/v1/orgs/", "/v1/blobs/", "/v1/deploys/"];
 
 /** The headers of a CLI call signed by its device (see `deviceMessage.call`). */
@@ -151,7 +159,11 @@ async function organizationsApi(
     case "/v1/organizations/list":
       return answer({ ok: true, organizations: await control.organizations(signed.account) });
     case "/v1/organizations/delete": {
-      const removed = await control.remove(text(body.handle), signed.account);
+      const organization = { handle: text(body.handle), owner: signed.account };
+      const removed = await control.remove(organization.handle, signed.account);
+      if (removed.ok)
+        for (const countersign of await door.accounts().dissolve(organization))
+          await endCountersign(control, countersign);
       return answer(removed.ok ? { ok: true } : { ok: false, reason: "unknown_organization" });
     }
     case "/v1/organizations/backups":
@@ -244,27 +256,34 @@ export async function accountService(
   // The CLI's calls: JSON in, JSON out, no cookie.
   if (path.startsWith("/v1/")) {
     const control = door.control?.();
+    if (path === "/v1/revocations" && request.method === "GET" && control !== undefined) {
+      // Forgeron's signed revocation list, for any server that trusts its root.
+      const list = await control.revocations();
+      return list === null
+        ? json(404, "NOT_FOUND", "Forgeron has revoked nothing yet.")
+        : Response.json(list, { headers: { "cache-control": "public, max-age=300" } });
+    }
     // What every server of Forgeron Cloud trusts: public keys, for `stackforge verify`.
     if (path === "/v1/trust-root" && request.method === "GET" && control !== undefined)
       return Response.json(await control.trustRoot(), { headers: NO_STORE });
     const bearer = request.headers.get("authorization") ?? "";
     if (bearer.startsWith("Bearer sfk_") && control !== undefined) {
-      // A CI job's service key: it uploads a bundle and has it counter-signed, nothing else.
+      // A CI job's service key: it uploads a bundle and has it sealed, nothing else.
       const who = await control.authorizeServiceKey(bearer.slice("Bearer ".length));
       if (who === null)
         return json(401, "SF0015", "This service key is unknown, revoked or expired.");
       if (request.method === "PUT" && path.startsWith("/v1/blobs/") && door.deploys)
         return serviceBlob(request, path, door.deploys);
-      if (path === "/v1/countersign") {
+      if (SEAL_PATHS.includes(path)) {
         let parsed: unknown;
         try {
           parsed = await request.json();
         } catch {
           parsed = undefined;
         }
-        return countersignCall(request, () => parsed, who, control, "service-key");
+        return sealBundleCall(request, () => parsed, who, control, "service-key");
       }
-      return json(403, "SF6035", "A service key only uploads a bundle and counter-signs it.");
+      return json(403, "SF6035", "A service key only uploads a bundle and has it sealed.");
     }
     if (DEPLOY_PATHS.some((p) => path.startsWith(p)) && door.deploys && control !== undefined)
       return deployApi(request, url, accounts, control, door.deploys, door.domain);
@@ -274,7 +293,7 @@ export async function accountService(
         path.startsWith("/v1/submissions/") ||
         path === "/v1/marketplace" ||
         path === "/v1/partner" ||
-        path === "/v1/countersign" ||
+        SEAL_PATHS.includes(path) ||
         path === "/v1/service-keys" ||
         path.startsWith("/v1/service-keys/") ||
         path === "/v1/apps" ||
@@ -292,6 +311,7 @@ export async function accountService(
         }
       };
       return submissionsApi(request, path.split("/").slice(2), call.signed, control, body, {
+        accounts,
         raw: call.raw,
         proof: call.proof,
         publicKey: (await accounts.devicePublicKey(call.proof.device)) ?? "",

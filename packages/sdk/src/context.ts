@@ -109,9 +109,15 @@ export interface Administration {
       grant: OpArgs<"admin.apps.set_access">["grant"],
     ): Admin<"admin.apps.set_access">;
     versions(app: string): Admin<"admin.apps.versions">;
-    /** Whether only Official and Partner versions install here. */
+    /** What the admins ask of every version that installs here. */
     trust(): Admin<"admin.trust.get">;
-    setTrust(onlyTrusted: boolean, officialBuildsOnly?: boolean): Admin<"admin.trust.set">;
+    setTrust(
+      onlyTrusted: boolean,
+      officialBuildsOnly?: boolean,
+      isolation?: { on: boolean; allow: string[] },
+    ): Admin<"admin.trust.set">;
+    /** Every installed version, checked against Forgeron's latest revocation list. */
+    checkTrust(): Admin<"admin.trust.check">;
     approve(app: string): Admin<"admin.apps.approve">;
     decline(app: string): Admin<"admin.apps.decline">;
     rollback(

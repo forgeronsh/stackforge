@@ -29,7 +29,7 @@ import {
 } from "./hosts.ts";
 import { emailServiceMailer, type AppMailer } from "./mail-queue.ts";
 import type { PlatformMail } from "./http.ts";
-import { OrgHostObject as BaseOrgHost } from "./org.ts";
+import { OrgHostObject as BaseOrgHost, type RevokedVersion } from "./org.ts";
 
 export { AccountsObject } from "./accounts.ts";
 export { DeployObject } from "./deploys.ts";
@@ -38,7 +38,11 @@ export { AppLogTail } from "./app-log-tail.ts";
 export { DatabaseObject, HostCapability } from "./hosts.ts";
 
 export interface PlatformBindings
-  extends HostBindings, ControlBindings, AccountBindings, CodeBindings {
+  extends
+    HostBindings,
+    Omit<ControlBindings, keyof AccountBindings>,
+    AccountBindings,
+    CodeBindings {
   /** The domain Organizations live under: `<app>-<org>.<domain>`. */
   SF_DOMAIN: string;
   SF_ORG_HOST: DurableObjectNamespace<OrgHostObject>;
@@ -177,12 +181,49 @@ export class OrgHostObject extends BaseOrgHost {
     });
   }
 
+  protected override async mailRevoked(
+    handle: string,
+    admins: string[],
+    versions: RevokedVersion[],
+  ): Promise<void> {
+    const env = this.env as PlatformBindings;
+    const apps = [...new Set(versions.map((v) => v.app))];
+    const lines = versions.map((v) => `- ${v.app} ${v.version}: ${REASONS[v.reason] ?? v.reason}`);
+    const mail = (to: string) =>
+      sendMail(env, handle, {
+        to,
+        subject: `Forgeron revoked ${apps.length === 1 ? apps[0] : `${apps.length} apps`} in ${handle}`,
+        text: `Forgeron took back something these installed versions stand on:\n\n${lines.join("\n")}\n\nThey can no longer be installed or come back. Those in service still run: open Administration to update or replace them.\n\n${orgOrigin(handle, env.SF_DOMAIN)}\n`,
+      });
+    // One bad address must not keep the others from knowing, nor write to them again each day.
+    const sent = await Promise.allSettled(admins.map(mail));
+    const failed = sent.filter((r) => r.status === "rejected");
+    if (failed.length === sent.length) throw failed[0]?.reason;
+  }
+
+  protected override async latestRevocations(): Promise<unknown> {
+    const env = this.env as PlatformBindings;
+    return env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control")).revocations();
+  }
+
   protected override codeStore(): BackupStore | null {
     const env = this.env as PlatformBindings;
     // On Workers for Platforms, the namespace keeps the code; a bucket is only for the loader.
     return env.SF_APP_CODE === "namespace" ? null : bucket(env.SF_CODE_BUCKET);
   }
 }
+
+/** Why something was revoked, as its admins read it. */
+const REASONS: Record<string, string> = {
+  "key-compromise": "a signing key was stolen",
+  superseded: "a newer key or certificate replaces the one it was signed with",
+  "left-organization": "its developer left the organization",
+  policy: "it breaks Forgeron's rules",
+  malware: "it does harm",
+  vulnerability: "it has a security flaw",
+  "right-withdrawn": "an exceptional permission was taken back",
+  "account-closed": "its developer's account is closed",
+};
 
 /** The platform's mail: sent from `SF_MAIL_FROM`, or to the logs of a test deployment. */
 async function sendMail(env: PlatformBindings, org: string, message: PlatformMail) {

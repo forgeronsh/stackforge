@@ -38,6 +38,12 @@
  *
  *   bun scripts/production-secrets.ts --official
  *
+ * The revocation key (C9) signs the list of what Forgeron takes back: a bundle, a key, a device.
+ * `--revocation` makes SF_REVOCATION_KEY and puts it on the Seal Worker only, then prints the
+ * authority to append to SF_AUTHORITIES. It replaces no other key:
+ *
+ *   bun scripts/production-secrets.ts --revocation
+ *
  * It prints only public keys.
  */
 import { spawn } from "node:child_process";
@@ -56,6 +62,8 @@ const env = option("--env") ?? "";
 const seal = args.includes("--seal");
 const official = args.includes("--official");
 const officialId = option("--official-id") ?? "forgeron-official-1";
+const revocation = args.includes("--revocation");
+const revocationId = option("--revocation-id") ?? "forgeron-revocation-1";
 const keepLog = args.includes("--keep-log");
 const releaseId = option("--release-id") ?? "forgeron-release-1";
 const identityId = option("--identity-ca-id") ?? "forgeron-identity-ca";
@@ -81,11 +89,12 @@ const pkcs8Of = async (pair: CryptoKeyPair) =>
 const release = seal ? await newKey() : null;
 const log = seal && !keepLog ? await newKey() : null;
 const officialKey = official ? await newKey() : null;
+const revocationKey = revocation ? await newKey() : null;
 const releaseCa = release === null ? option("--release-ca") : await spkiOf(release);
 
 const kept = option("--identity-ca-spki");
 const identity =
-  kept === undefined && !seal && !official
+  kept === undefined && !seal && !official && !revocation
     ? ((await crypto.subtle.generateKey({ name: "Ed25519" }, true, [
         "sign",
         "verify",
@@ -141,9 +150,10 @@ const sealSecrets: Record<string, string> = {
   ...(release === null ? {} : { SF_RELEASE_KEY: await pkcs8Of(release) }),
   ...(log === null ? {} : { SF_LOG_KEY: await pkcs8Of(log) }),
   ...(officialKey === null ? {} : { SF_OFFICIAL_KEY: await pkcs8Of(officialKey) }),
+  ...(revocationKey === null ? {} : { SF_REVOCATION_KEY: await pkcs8Of(revocationKey) }),
 };
 const secrets: Record<string, string> =
-  (seal || official) && kept === undefined
+  (seal || official || revocation) && kept === undefined
     ? {}
     : identity === null
       ? { SF_TRUST_ROOT: JSON.stringify(root) }
@@ -193,14 +203,26 @@ if (officialKey !== null) {
   if (officialId !== "forgeron-official-1")
     console.log(`Set SF_OFFICIAL_ID to ${officialId} in wrangler.seal.jsonc, then deploy it.`);
 }
+if (revocationKey !== null) {
+  console.log(
+    `Add to SF_AUTHORITIES: ${JSON.stringify({
+      id: revocationId,
+      role: "revocation",
+      key: { alg: "ed25519", spki: await spkiOf(revocationKey) },
+      validFrom: time(now),
+    })}`,
+  );
+  if (revocationId !== "forgeron-revocation-1")
+    console.log(`Set SF_REVOCATION_ID to ${revocationId} in wrangler.seal.jsonc, then deploy it.`);
+}
 if (release !== null) {
   console.log(`release-ca ${releaseId}, public key (spki): ${releaseCa}`);
   if (releaseId !== "forgeron-release-1")
     console.log(`Set SF_RELEASE_ID to ${releaseId} in wrangler.seal.jsonc, then deploy it.`);
 }
 if (log !== null) console.log(`log key, public key (spki): ${await spkiOf(log)}`);
-if (official && !seal) {
-  // Only the official key was made: nothing else is printed.
+if ((official || revocation) && !seal) {
+  // Only that key was made: nothing else is printed.
 } else if (seal && kept === undefined)
   console.log("SF_TRUST_ROOT unchanged: run with --identity-ca-spki to add this release-ca.");
 else {

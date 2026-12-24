@@ -1,14 +1,25 @@
 /**
  * Checks a bundle's seals against a trust root, offline (C9, « Vérifier une version à
  * l'installation »): the same rules as sf-install's `seal::verify`, case for case
- * (`fixtures/install/seal-parity.json`, read by both). The order is C9's: the bundle is not
- * revoked, each recognized seal signs its digest, its key is not revoked and valid now, the
- * distribution may run here, `signedFor` is this organization, and every `system.*` or
- * `feature.*` permission has its Clearance.
+ * (`fixtures/install/seal-parity.json`, read by both).
  *
- * A seal is recognized when its key is an authority of the root (`publicKey.hint` names it).
- * Seals by short-lived certificate wait for the X.509 profile of the Identity authority: until
- * then they are reported as not checkable (SF6004), never taken as good.
+ * A developer signs, Forgeron says who they are, as with Apple's Developer ID:
+ *
+ * - the developer's seal (role `publisher`), by their device's key, with the Identity certificate
+ *   the root's `identity-ca` issued. They must be the app owner's, and vouched for by the
+ *   organization the version is for: a Countersign, listed in their certificate or carried with
+ *   the package;
+ * - Forgeron's (role `build`), by a `release-ca`: it built the bundle (`signer.via` says
+ *   `build-worker`), or only checked and dated it. Its `builtAt` is the time the developer's
+ *   certificate had to be valid at; without it, the certificate must be valid now.
+ *
+ * The developer's seal is enough for everyday permissions. A version Forgeron built itself is
+ * asked for by the Marketplace, by the exceptional permissions that say so (`needsForgeronBuild`)
+ * and by an instance in isolation mode.
+ *
+ * The developer's seal is not asked of: an Official app (Forgeron made it), a version sealed by
+ * an organization's own key in its own root (self-hosting), and a bundle a service key sent
+ * (Forgeron knows the key's owner).
  */
 import {
   IN_TOTO_PAYLOAD_TYPE,
@@ -16,19 +27,28 @@ import {
   SignatureEnvelopeSchema,
   type ReleaseStatement,
 } from "@stackforge/contracts/bundle";
+import { isExceptional, needsForgeronBuild } from "@stackforge/contracts/manifest";
 import {
   ClearanceSchema,
+  CountersignSchema,
   PartnerApprovalSchema,
   clearanceProblems,
+  countersignProblems,
   isReservedAppId,
   partnerApprovalProblems,
   preAuthEncoding,
+  ed25519Spki,
+  readIdentityCertificate,
+  verifyIdentityCertificate,
   type Clearance,
+  type ClearedRelease,
+  type Identity,
   type TrustLevel,
   type TrustEnvelope,
   type TrustRoot,
 } from "@stackforge/contracts/trust";
 
+import { toBase64 } from "../bytes.ts";
 import { canonicalJson } from "../canonical.ts";
 
 /** What the server trusts, and where it stands. */
@@ -38,18 +58,59 @@ export interface SealPolicy {
   revoked: ReadonlySet<string>;
   /** The organization this server belongs to (its handle). */
   organization: string;
+  /** Which of its instances this server is (`inst_…`), when it knows. */
+  instance?: string | undefined;
   /** Turned on by the organization's owner: development and unverified bundles may run. */
   developerMode: boolean;
   /** Set by an admin: only Official and Partner versions install (SF6020). Off by default. */
   onlyTrusted?: boolean;
   /**
    * Set by an admin: only versions Forgeron Cloud's build worker made install (SF6033). A bundle
-   * a developer built and Forgeron counter-signed, or one with no seal, is refused.
+   * a developer built, whether or not Forgeron sealed it too, is refused.
    */
   officialBuildsOnly?: boolean;
+  /**
+   * Isolation mode, set by an admin (SF6038): only versions Forgeron built install, never a
+   * development or an unsigned one, and an exceptional permission only when it is listed here.
+   * Official apps are not concerned. Absent: off.
+   */
+  isolation?: readonly string[] | undefined;
 }
 
 export type Distribution = "internal" | "catalog" | "development" | "unverified";
+
+/** A person, as their device's Identity certificate names them. */
+export interface Publisher {
+  account: string;
+  handle: string;
+  device: string;
+}
+
+/** The Partner approval a release shows its level by. */
+export interface PartnerGrant {
+  approval: string;
+  /** The review authority that signed it. */
+  by: string;
+  /** RFC 3339. */
+  expiresAt: string;
+}
+
+/** What a server keeps of the seals of a version it took: enough to check it again later. */
+export interface SealedRelease {
+  digest: string;
+  version: string;
+  distribution: Distribution;
+  sealedBy: string[];
+  /** Official, Partner or Developer (C9). Versions kept before the levels existed read as Developer. */
+  trustLevel?: TrustLevel;
+  /** SF6017 or SF6018 when a Partner approval did not apply. */
+  trustNote?: "SF6017" | "SF6018";
+  /** What it stands on, as revocations name it; absent in versions kept from before. */
+  relies?: string[];
+  /** The Partner approval behind its level. */
+  partner?: PartnerGrant;
+  expiresAt: string | null;
+}
 
 /** A release whose seals passed. */
 export interface Sealed {
@@ -60,6 +121,16 @@ export interface Sealed {
   distribution: Distribution;
   /** The authorities whose seals were recognized, by id. */
   sealedBy: string[];
+  /** The developer whose device sealed it, when their Identity certificate proves it. */
+  publisher: Publisher | null;
+  /**
+   * What the release stands on, as revocations name it (`<kind>:<subject>`): the bundle, the
+   * authorities, the certificate, the device, the Clearances. One of them revoked, and it no
+   * longer installs, nor comes back (SF6005).
+   */
+  relies: string[];
+  /** The Partner approval behind the level: it ends, or is revoked, without the release. */
+  partner: PartnerGrant | null;
   /** RFC 3339, for a development release. */
   expiresAt: string | null;
 }
@@ -104,7 +175,6 @@ const authoritiesOf = (root: TrustRoot): Authority[] =>
 function maySeal(role: string, authority: Authority, organization: string): boolean {
   if (role === "publisher")
     return (
-      authority.role === "identity-ca" ||
       authority.role === "official" ||
       (authority.role === "organization" && authority.owner === organization)
     );
@@ -140,16 +210,16 @@ async function verifyEd25519(
   }
 }
 
-/** The owner prefix of Forgeron's system apps (Administration, Your account). */
-const SYSTEM_OWNER = "forgeron.";
-
-const exceptional = (permission: string): boolean =>
-  permission.startsWith("system.") || permission.startsWith("feature.");
-
 const onlyTrustedRefusal = (asks: Asks): SealCheck =>
   refuse(
     "SF6020",
     `This organization accepts only Official and Partner apps: ${asks.appId} is a Developer app.`,
+  );
+
+const unknownCertificate = (): SealCheck =>
+  refuse(
+    "SF6004",
+    "The certificate behind the seal has expired, or this server's trust root does not know who issued it.",
   );
 
 const officialBuildsRefusal = (asks: Asks): SealCheck =>
@@ -158,11 +228,26 @@ const officialBuildsRefusal = (asks: Asks): SealCheck =>
     `This organization accepts only apps built by Forgeron Cloud: ${asks.appId} was not.`,
   );
 
-function unverified(asks: Asks, policy: SealPolicy): SealCheck {
+const isolationRefusal = (why: string): SealCheck =>
+  refuse("SF6038", `This instance is in isolation mode: ${why}`);
+
+/** What isolation mode refuses of a version Forgeron did not make as an Official one. */
+function isolated(asks: Asks, forgeronBuilt: boolean, policy: SealPolicy): SealCheck | null {
+  const { isolation } = policy;
+  if (isolation === undefined) return null;
+  if (!forgeronBuilt)
+    return isolationRefusal(`Forgeron Cloud did not build ${asks.appId} ${asks.version}.`);
+  const closed = asks.permissions.find((p) => isExceptional(p) && !isolation.includes(p));
+  return closed === undefined ? null : isolationRefusal(`it does not open \`${closed}\`.`);
+}
+
+function unverified(digest: string, asks: Asks, policy: SealPolicy): SealCheck {
+  const closed = isolated(asks, false, policy);
+  if (closed) return closed;
   if (policy.officialBuildsOnly) return officialBuildsRefusal(asks);
   if (policy.onlyTrusted) return onlyTrustedRefusal(asks);
   if (!policy.developerMode) return refuse("SF6002", "The bundle has no seal this server trusts.");
-  const p = asks.permissions.find(exceptional);
+  const p = asks.permissions.find(isExceptional);
   if (p !== undefined)
     return refuse(
       "SF6006",
@@ -174,6 +259,9 @@ function unverified(asks: Asks, policy: SealPolicy): SealCheck {
     levelNote: null,
     distribution: "unverified",
     sealedBy: [],
+    publisher: null,
+    relies: [`bundle:${digest}`],
+    partner: null,
     expiresAt: null,
   };
 }
@@ -194,7 +282,8 @@ export async function verifySeals(
   now: string,
 ): Promise<SealCheck> {
   if (policy.revoked.has(`bundle:${digest}`)) return refuse("SF6005", "This bundle was revoked.");
-  if (signature === null) return reservedPrefix(asks, policy, false) ?? unverified(asks, policy);
+  if (signature === null)
+    return reservedPrefix(asks, policy, false) ?? unverified(digest, asks, policy);
   let parsed: unknown;
   try {
     parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(signature));
@@ -211,29 +300,46 @@ export async function verifySeals(
   const sealedBy: string[] = [];
   let release: ReleaseStatement | null = null;
   let certificates = 0;
+  let publisher: Publisher | null = null;
+  let memberships: Identity["organizations"] = [];
+  let builtAt: string | undefined;
+  const relies = new Set([`bundle:${digest}`]);
   const outsideWindow: string[] = [];
-  for (const entry of envelope.data.signatures) {
+  // Forgeron's seal first: it says when the developer's certificate had to be valid.
+  const entries = envelope.data.signatures;
+  const certified = (e: (typeof entries)[number]) => "certificate" in e.verificationMaterial;
+  for (const entry of [...entries.filter((e) => !certified(e)), ...entries.filter(certified)]) {
     const material = entry.verificationMaterial;
-    if (!("publicKey" in material)) {
-      certificates += 1;
+    const seal =
+      "publicKey" in material
+        ? authoritySeal(
+            entry.role,
+            all.find((a) => a.id === material.publicKey.hint),
+            policy,
+          )
+        : await certificateSeal(entry.role, material.certificate.rawBytes, policy.root, {
+            now,
+            builtAt,
+          });
+    if (!seal) {
+      if (!("publicKey" in material)) certificates += 1;
       continue;
     }
-    const authority = all.find((a) => a.id === material.publicKey.hint);
-    if (!authority || !maySeal(entry.role, authority, policy.organization)) continue;
     const payload = base64(entry.dsseEnvelope.payload);
     if (!payload) return refuse("SF6003", "A seal's payload is not base64.");
     const sig = entry.dsseEnvelope.signatures[0]?.sig ?? "";
     const message = preAuthEncoding(IN_TOTO_PAYLOAD_TYPE, payload);
-    if (!(await verifyEd25519(authority.spki, message, sig)))
+    if (!(await verifyEd25519(seal.spki, message, sig)))
       return refuse("SF6003", "A seal does not match the bundle.");
-    if (policy.revoked.has(`authority:${authority.id}`))
-      return refuse("SF6005", `The key \`${authority.id}\` that sealed this bundle was revoked.`);
-    if (!inWindow(authority, now)) {
-      outsideWindow.push(authority.id);
+    const gone = seal.relies.find((r) => policy.revoked.has(r));
+    if (gone !== undefined) return revokedRefusal(gone);
+    if (seal.authority && !inWindow(seal.authority, now)) {
+      outsideWindow.push(seal.authority.id);
       continue;
     }
     if (entry.role === "review") {
-      sealedBy.push(authority.id);
+      if (seal.authority) sealedBy.push(seal.authority.id);
+      for (const r of seal.relies) relies.add(r);
       continue;
     }
     let statement: ReleaseStatement;
@@ -247,17 +353,23 @@ export async function verifySeals(
     if (release && canonicalJson(release.predicate) !== canonicalJson(statement.predicate))
       return refuse("SF6003", "Two seals of this bundle say different things about the release.");
     release ??= statement;
-    sealedBy.push(authority.id);
+    for (const r of seal.relies) relies.add(r);
+    if (seal.authority) {
+      sealedBy.push(seal.authority.id);
+      if (seal.authority.role === "release-ca") builtAt = statement.predicate.builtAt;
+    }
+    if (seal.publisher) {
+      if (publisher && publisher.account !== seal.publisher.account)
+        return refuse("SF6003", "Two developers sealed this bundle as its publisher.");
+      publisher = seal.publisher;
+      memberships = seal.organizations;
+    }
   }
   if (!release) {
     if (outsideWindow.length > 0)
       return refuse("SF6004", "The key behind the seal is not valid at this date.");
-    if (certificates > 0 && !policy.developerMode)
-      return refuse(
-        "SF6004",
-        "The bundle is sealed by certificate, which this server cannot check yet: seal it with a key of its trust root (`deploy --seal-with`).",
-      );
-    return reservedPrefix(asks, policy, false) ?? unverified(asks, policy);
+    if (certificates > 0 && !policy.developerMode) return unknownCertificate();
+    return reservedPrefix(asks, policy, false) ?? unverified(digest, asks, policy);
   }
   const predicate = release.predicate;
   if (policy.officialBuildsOnly && predicate.signer.via !== "build-worker")
@@ -268,6 +380,40 @@ export async function verifySeals(
       `The seal is for ${predicate.app.id} ${predicate.app.version}, the bundle is ${asks.appId} ${asks.version}.`,
     );
   const expiresAt = predicate.expiresAt ?? null;
+  const sealedWith = (role: string) =>
+    sealedBy.some((id) => all.some((a) => a.id === id && a.role === role));
+  const built = sealedWith("release-ca");
+  const official = sealedWith("official");
+  // Forgeron made it: its build worker did, or it is one of its own apps.
+  const forgeronBuilt = official || (built && predicate.signer.via === "build-worker");
+  const closed = official ? null : isolated(asks, forgeronBuilt, policy);
+  if (closed) return closed;
+  // An Official app and an organization's own key stand without a developer.
+  const needsDeveloper = !official && !sealedWith("organization");
+  if (needsDeveloper && publisher === null && !mayLackDeveloper(asks, predicate)) {
+    if (certificates > 0) return unknownCertificate();
+    if (!policy.developerMode)
+      return refuse(
+        "SF6036",
+        `Forgeron sealed ${asks.appId} ${asks.version}, but its developer did not: deploy or publish it again.`,
+      );
+    return reservedPrefix(asks, policy, false) ?? unverified(digest, asks, policy);
+  }
+  if (
+    needsDeveloper &&
+    publisher !== null &&
+    !built &&
+    predicate.signer.identity !== publisher.account
+  )
+    return refuse("SF6003", "The seal names another developer than its certificate.");
+  if (!forgeronBuilt && !isReservedAppId(asks.appId)) {
+    const why = buildNeededFor(asks, predicate);
+    if (why !== null)
+      return refuse(
+        "SF6037",
+        `${why}: Forgeron Cloud has to build ${asks.appId} ${asks.version} itself.`,
+      );
+  }
   if (predicate.distribution === "development") {
     if (!policy.developerMode)
       return refuse(
@@ -276,22 +422,38 @@ export async function verifySeals(
       );
     if (expiresAt === null || Date.parse(expiresAt) <= Date.parse(now))
       return refuse("SF6009", "The development version has expired.");
+    if (Date.parse(expiresAt) - Date.parse(now) > DEVELOPMENT_MS + CLOCK_MS)
+      return refuse("SF6009", "A development version lasts 7 days at most.");
+    const never = asks.permissions.find(isExceptional);
+    if (never !== undefined)
+      return refuse("SF6006", `A development version never gets \`${never}\`.`);
   }
   if (predicate.signedFor !== undefined && predicate.signedFor !== policy.organization)
     return refuse(
       "SF6008",
       `The release was sealed for the organization \`${predicate.signedFor}\`, this server is \`${policy.organization}\`.`,
     );
-  const cleared = await checkClearances(asks, predicate.signedFor, clearances, policy, now, all);
-  if (cleared) return cleared;
-  const official = sealedBy.some((id) =>
-    all.some((a) => a.id === id && a.role === "official" && inWindow(a, now)),
-  );
+  if (needsDeveloper && publisher !== null) {
+    const member = { publisher, memberships, envelopes: clearances };
+    const stranger = await developerRefusal(asks, predicate, member, policy, now, all);
+    if (stranger) return stranger;
+  }
+  const cited = { ...predicate, account: publisher?.account };
+  const cleared = await checkClearances(asks, cited, clearances, policy, now, all);
+  if ("ok" in cleared) return cleared;
+  for (const r of cleared.relies) relies.add(r);
   const reserved = reservedPrefix(asks, policy, official);
   if (reserved) return reserved;
-  const { level, levelNote } = official
-    ? { level: "official" as const, levelNote: null }
-    : await partnerLevel(asks, predicate.signer.identity, clearances, policy, now, all);
+  // Who published it, for a Partner approval: the account a certificate proves, the identity an
+  // authority of the root vouches for, or, on a release Forgeron built or counter-signed, the
+  // owner of the app's identifier.
+  const isPublisher = (account: string, handle: string): boolean =>
+    publisher?.account === account ||
+    predicate.signer.identity === account ||
+    (built && predicate.owner.handle === handle);
+  const { level, levelNote, partner } = official
+    ? { level: "official" as const, levelNote: null, partner: null }
+    : await partnerLevel(asks, isPublisher, clearances, policy, now, all);
   if (policy.onlyTrusted && level === "developer") return onlyTrustedRefusal(asks);
   return {
     ok: true,
@@ -299,8 +461,198 @@ export async function verifySeals(
     levelNote,
     distribution: predicate.distribution,
     sealedBy,
+    publisher,
+    relies: [...relies].sort(),
+    partner,
     expiresAt: expiresAt === null ? null : new Date(expiresAt).toISOString().replace(".000Z", "Z"),
   };
+}
+
+/** What makes a seal good: the key, who it is, and what revoking takes it down. */
+interface SealKey {
+  spki: string;
+  authority: Authority | null;
+  publisher: Publisher | null;
+  /** The organizations that vouch for the publisher, as their certificate lists them. */
+  organizations: Identity["organizations"];
+  relies: string[];
+}
+
+/** A seal by a key of the root; `null` when that key may not make a seal of this role. */
+function authoritySeal(
+  role: string,
+  authority: Authority | undefined,
+  policy: SealPolicy,
+): SealKey | null {
+  if (!authority || !maySeal(role, authority, policy.organization)) return null;
+  return {
+    spki: authority.spki,
+    authority,
+    publisher: null,
+    organizations: [],
+    relies: [`authority:${authority.id}`],
+  };
+}
+
+/** How long after Forgeron's own time a developer may still seal the bundle. */
+const SEAL_WITHIN_MS = 60 * 60 * 1000;
+
+/**
+ * A publisher's seal by an Identity certificate: `null` when the certificate is not one the
+ * root's `identity-ca` issued to a person's device, valid now or when Forgeron built the bundle
+ * (`builtAt`, and the hour that follows, for a certificate issued to seal it).
+ */
+async function certificateSeal(
+  role: string,
+  rawBytes: string,
+  root: TrustRoot,
+  { now, builtAt }: { now: string; builtAt: string | undefined },
+): Promise<SealKey | null> {
+  const der = base64(rawBytes);
+  if (role !== "publisher" || !der) return null;
+  let checked = await verifyIdentityCertificate(der, root, now);
+  if (!checked.ok && checked.problem === "not_valid_now" && builtAt !== undefined) {
+    const from = Date.parse(readIdentityCertificate(der)?.notBefore ?? "");
+    const at = Math.max(from, Date.parse(builtAt));
+    if (at <= Date.parse(now) && at <= Date.parse(builtAt) + SEAL_WITHIN_MS)
+      checked = await verifyIdentityCertificate(der, root, new Date(at).toISOString());
+  }
+  if (!checked.ok || checked.certificate.identity.subject.kind !== "person") return null;
+  const { certificate } = checked;
+  const { account, handle, device } = checked.certificate.identity.subject;
+  return {
+    spki: toBase64(ed25519Spki(certificate.publicKey)),
+    authority: null,
+    publisher: { account, handle, device: device.id },
+    organizations: certificate.identity.organizations,
+    relies: [
+      `authority:${certificate.issuer}`,
+      `device:${device.id}`,
+      `identity-certificate:${certificate.serial}`,
+    ],
+  };
+}
+
+const REVOKED_WORDS: Record<string, string> = {
+  authority: "key",
+  bundle: "bundle",
+  clearance: "Clearance",
+  device: "device",
+  "identity-certificate": "certificate",
+  "partner-approval": "Partner approval",
+};
+
+/** The refusal of a release that stands on `revoked` (`<kind>:<subject>`). */
+export function revokedRefusal(revoked: string): { ok: false } & InstallRefusal {
+  const at = revoked.indexOf(":");
+  const kind = revoked.slice(0, at);
+  return {
+    ok: false,
+    code: "SF6005",
+    message:
+      kind === "bundle"
+        ? "This bundle was revoked."
+        : `The ${REVOKED_WORDS[kind] ?? kind} \`${revoked.slice(at + 1)}\` behind this bundle was revoked.`,
+  };
+}
+
+/** The longest a development version lasts (C9), and how far clocks may be apart. */
+const DEVELOPMENT_MS = 7 * 24 * 60 * 60 * 1000;
+const CLOCK_MS = 5 * 60 * 1000;
+
+/**
+ * Whether Forgeron's seal is enough without the developer's: Forgeron's own apps, on a root from
+ * before the official key (`reservedPrefix` refuses them on a later one), and a bundle a service
+ * key sent, since a CI job has no Identity certificate yet.
+ */
+const mayLackDeveloper = (asks: Asks, predicate: ReleaseStatement["predicate"]): boolean =>
+  isReservedAppId(asks.appId) || predicate.signer.via === "service-key";
+
+/** Who sealed a release as its developer, and what says who they act for. */
+interface Member {
+  publisher: Publisher;
+  memberships: Identity["organizations"];
+  /** The signed documents that came with the package. */
+  envelopes: readonly TrustEnvelope[];
+}
+
+/** Why this developer may not publish the app, or not for this organization; or `null`. */
+async function developerRefusal(
+  asks: Asks,
+  predicate: ReleaseStatement["predicate"],
+  member: Member,
+  policy: SealPolicy,
+  now: string,
+  all: Authority[],
+): Promise<SealCheck | null> {
+  const { owner, signedFor } = predicate;
+  const { handle } = member.publisher;
+  if (asks.appId.split(".")[0] !== owner.handle)
+    return refuse("SF6003", `The seal says ${asks.appId} belongs to ${owner.handle}.`);
+  const owns =
+    owner.kind === "person"
+      ? owner.handle === handle
+      : await vouchedFor(owner.handle, member, policy, now, all);
+  if (!owns)
+    return refuse("SF6008", `Nothing says @${handle} may publish the apps of ${owner.handle}.`);
+  if (signedFor !== undefined && !(await vouchedFor(signedFor, member, policy, now, all)))
+    return refuse("SF6008", `${signedFor} does not count @${handle} among its developers.`);
+  return null;
+}
+
+const COUNTERSIGN_TYPE = "application/vnd.stackforge.countersign+json";
+
+/**
+ * Whether `organization` vouches for the developer: a Countersign listed in their certificate
+ * (Forgeron checked it), or one that came with the package, signed by Forgeron's identity-ca or
+ * by the organization's own key.
+ */
+async function vouchedFor(
+  organization: string,
+  { publisher, memberships, envelopes }: Member,
+  policy: SealPolicy,
+  now: string,
+  all: Authority[],
+): Promise<boolean> {
+  if (
+    memberships.some(
+      (o) => o.handle === organization && !policy.revoked.has(`countersign:${o.countersign}`),
+    )
+  )
+    return true;
+  const signers = all.filter(
+    (a) => a.role === "identity-ca" || (a.role === "organization" && a.owner === organization),
+  );
+  for (const envelope of envelopes) {
+    if (envelope.payloadType !== COUNTERSIGN_TYPE) continue;
+    const payload = base64(envelope.payload);
+    if (!payload) continue;
+    const message = preAuthEncoding(COUNTERSIGN_TYPE, payload);
+    if ((await envelopeSigner(envelope, message, signers, policy, now)) === null) continue;
+    try {
+      const countersign = CountersignSchema.parse(JSON.parse(new TextDecoder().decode(payload)));
+      const problems = countersignProblems(countersign, {
+        account: publisher.account,
+        organization,
+        scope: "seal-for-organization",
+        now,
+        revoked: policy.revoked,
+      });
+      if (problems.length === 0) return true;
+    } catch {
+      // A Countersign that does not parse vouches for nobody.
+    }
+  }
+  return false;
+}
+
+/** Why this version has to be one Forgeron built, in a sentence's first words; or `null`. */
+function buildNeededFor(asks: Asks, predicate: ReleaseStatement["predicate"]): string | null {
+  // Never given to a development version: SF6006 says so.
+  if (predicate.distribution === "development") return null;
+  if (predicate.distribution === "catalog") return "The Marketplace asks for it";
+  const permission = asks.permissions.find(needsForgeronBuild);
+  return permission === undefined ? null : `\`${permission}\` asks for it`;
 }
 
 /**
@@ -321,17 +673,21 @@ const PARTNER_TYPE = "application/vnd.stackforge.partner-approval+json";
 
 /**
  * Partner when a valid approval, signed by a review authority, names this app and its publisher
- * (the release's signer) and covers every permission the app asks for. An approval that does not
+ * (see `isPublisher`) and covers every permission the app asks for. An approval that does not
  * apply never blocks: the release stays Developer, with SF6017 or SF6018.
  */
 async function partnerLevel(
   asks: Asks,
-  publisher: string,
+  isPublisher: (account: string, handle: string) => boolean,
   envelopes: readonly TrustEnvelope[],
   policy: SealPolicy,
   now: string,
   all: Authority[],
-): Promise<{ level: TrustLevel; levelNote: "SF6017" | "SF6018" | null }> {
+): Promise<{
+  level: TrustLevel;
+  levelNote: "SF6017" | "SF6018" | null;
+  partner: PartnerGrant | null;
+}> {
   let levelNote: "SF6017" | "SF6018" | null = null;
   for (const envelope of envelopes) {
     if (envelope.payloadType !== PARTNER_TYPE) continue;
@@ -345,79 +701,101 @@ async function partnerLevel(
     }
     if (approval.app !== asks.appId) continue;
     const message = preAuthEncoding(PARTNER_TYPE, payload);
-    let signed = false;
-    for (const s of envelope.signatures) {
-      const a = all.find((x) => x.id === s.keyid);
-      if (
-        a &&
-        a.role === "review" &&
-        inWindow(a, now) &&
-        (await verifyEd25519(a.spki, message, s.sig))
-      )
-        signed = true;
-    }
-    const problems = signed
+    const by = await reviewSigner(envelope, message, policy, now, all);
+    const { account, handle } = approval.publisher;
+    const problems = by
       ? partnerApprovalProblems(
           approval,
-          { app: asks.appId, publisher, permissions: asks.permissions },
+          {
+            app: asks.appId,
+            publisher: isPublisher(account, handle) ? account : "",
+            permissions: asks.permissions,
+          },
           { now, revoked: policy.revoked },
         )
       : ["approval_unsigned"];
-    if (problems.length === 0) return { level: "partner", levelNote: null };
+    if (by && problems.length === 0)
+      return {
+        level: "partner",
+        levelNote: null,
+        partner: { approval: approval.id, by, expiresAt: approval.expiresAt },
+      };
     levelNote = problems.every((p) => p === "approval_above_ceiling") ? "SF6018" : "SF6017";
   }
-  return { level: "developer", levelNote };
+  return { level: "developer", levelNote, partner: null };
+}
+
+/** The review authority of the root, valid now and not revoked, that signed `envelope`. */
+const reviewSigner = (
+  envelope: TrustEnvelope,
+  message: Uint8Array<ArrayBuffer>,
+  policy: SealPolicy,
+  now: string,
+  all: Authority[],
+): Promise<string | null> =>
+  envelopeSigner(
+    envelope,
+    message,
+    all.filter((a) => a.role === "review"),
+    policy,
+    now,
+  );
+
+/** The one of `signers`, valid now and not revoked, that signed `envelope`. */
+async function envelopeSigner(
+  envelope: TrustEnvelope,
+  message: Uint8Array<ArrayBuffer>,
+  signers: readonly Authority[],
+  policy: SealPolicy,
+  now: string,
+): Promise<string | null> {
+  for (const s of envelope.signatures) {
+    const a = signers.find((x) => x.id === s.keyid);
+    if (
+      a &&
+      inWindow(a, now) &&
+      !policy.revoked.has(`authority:${a.id}`) &&
+      (await verifyEd25519(a.spki, message, s.sig))
+    )
+      return a.id;
+  }
+  return null;
 }
 
 /** Every `system.*` or `feature.*` permission needs a Clearance signed by a review authority. */
 async function checkClearances(
   asks: Asks,
-  signedFor: string | undefined,
+  release: ClearedRelease,
   envelopes: readonly TrustEnvelope[],
   policy: SealPolicy,
   now: string,
   all: Authority[],
-): Promise<SealCheck | null> {
-  const needed = asks.permissions.filter(exceptional);
-  const first = needed[0];
-  if (first === undefined) return null;
-  // Phase 2 (P2-12): exceptional access is for Forgeron's own system apps only, as sf-install.
-  if (!asks.appId.startsWith(SYSTEM_OWNER))
-    return refuse(
-      "SF6006",
-      `\`${first}\` is reserved to Forgeron's system apps for now: no Clearance applies to ${asks.appId}.`,
-    );
-  const valid: Clearance[] = [];
+): Promise<SealCheck | { relies: string[] }> {
+  const needed = asks.permissions.filter(isExceptional);
+  if (needed.length === 0) return { relies: [] };
+  const valid: { clearance: Clearance; by: string }[] = [];
+  const relies: string[] = [];
   for (const envelope of envelopes) {
     if (envelope.payloadType !== CLEARANCE_TYPE) continue;
     const payload = base64(envelope.payload);
     if (!payload) continue;
     const message = preAuthEncoding(CLEARANCE_TYPE, payload);
-    let signed = false;
-    for (const s of envelope.signatures) {
-      const a = all.find((x) => x.id === s.keyid);
-      if (
-        a &&
-        a.role === "review" &&
-        inWindow(a, now) &&
-        (await verifyEd25519(a.spki, message, s.sig))
-      )
-        signed = true;
-    }
-    if (!signed) continue;
+    const by = await reviewSigner(envelope, message, policy, now, all);
+    if (!by) continue;
     try {
-      valid.push(ClearanceSchema.parse(JSON.parse(new TextDecoder().decode(payload))));
+      const clearance = ClearanceSchema.parse(JSON.parse(new TextDecoder().decode(payload)));
+      valid.push({ clearance, by });
     } catch {
       // A Clearance that does not parse grants nothing.
     }
   }
-  const release = { app: { id: asks.appId, version: asks.version }, signedFor };
   for (const permission of needed) {
     let otherOrganization = false;
-    const covered = valid.some((c) => {
-      const problems = clearanceProblems(c, release, {
+    const covered = valid.find(({ clearance }) => {
+      const problems = clearanceProblems(clearance, release, {
         permission,
         organization: policy.organization,
+        instance: policy.instance,
         now,
         revoked: policy.revoked,
       });
@@ -429,6 +807,7 @@ async function checkClearances(
         otherOrganization ? "SF6007" : "SF6006",
         `The app uses \`${permission}\` without a valid Clearance.`,
       );
+    relies.push(`clearance:${covered.clearance.id}`, `authority:${covered.by}`);
   }
-  return null;
+  return { relies };
 }

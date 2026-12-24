@@ -3,18 +3,20 @@
 //!
 //! The checks are the server's own (`sf_install::seal`, C9), against Forgeron Cloud's trust root
 //! or one given by `--root` (a self-hosted Organization's, or offline). What this computer cannot
-//! check, it says: the public record of seals, revocations, Clearances and the developer's own
-//! seal are checked by the server that installs.
+//! check, it says: the public record of seals and Clearances, and revocations when Forgeron's list
+//! cannot be read, are left to the server that installs.
 
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
+use sf_contract::revocations::Revocations;
 use sf_contract::trust_root::TrustRoot;
 use sf_core::exit::Exit;
 use sf_diagnostics::Finding;
 use sf_identity::RawCall;
+use sf_install::certificate::IdentityCertificate;
 use sf_install::seal::{self, Asks};
 use sf_install::{Distribution, Policy, TrustLevel};
 use sf_term::Term;
@@ -97,18 +99,38 @@ pub fn run(term: &Term, args: &VerifyArgs, verbose: bool) -> Result<Exit, Failur
     let organization = from
         .map(|sent| sent.organization)
         .or_else(|| args.org.clone())
-        .or_else(|| text(&statement(signature, &known)?, "/predicate/signedFor"));
+        .or_else(|| {
+            text(
+                &statement(signature, |key| {
+                    known.iter().any(|k| k == key) || key.starts_with("identity-certificate:")
+                })?,
+                "/predicate/signedFor",
+            )
+        });
     let permissions = seal::permission_ids(&manifest);
     let (exceptional, usual): (Vec<String>, Vec<String>) = permissions
         .into_iter()
         .partition(|p| p.starts_with("system.") || p.starts_with("feature."));
+    // Forgeron's list says nothing of another trust root.
+    let revocations = if args.root.is_none() {
+        revocations(&root)
+    } else {
+        None
+    };
     let policy = Policy {
         root,
-        revoked: std::collections::BTreeSet::new(),
+        revoked: revocations
+            .as_ref()
+            .map(Policy::revoked_from)
+            .unwrap_or_default(),
         organization: organization.unwrap_or_default(),
         // A development version is read as what it is, not refused.
         developer_mode: true,
         only_trusted: false,
+        // What an instance asks for on top is its own to check.
+        instance: None,
+        official_builds_only: false,
+        isolation: None,
     };
     let asks = Asks {
         app_id: &app,
@@ -144,7 +166,8 @@ pub fn run(term: &Term, args: &VerifyArgs, verbose: bool) -> Result<Exit, Failur
             ));
         }
     };
-    let release = statement(signature, &verified.sealed_by).unwrap_or(Value::Null);
+    let release =
+        statement(signature, |key| verified.relies.iter().any(|r| r == key)).unwrap_or(Value::Null);
     let level = match verified.level {
         TrustLevel::Official => "Official, by Forgeron",
         TrustLevel::Partner => "a Partner's app",
@@ -175,7 +198,10 @@ pub fn run(term: &Term, args: &VerifyArgs, verbose: bool) -> Result<Exit, Failur
             ),
             "ci" => format!("a CI job: {signer}"),
             "service-key" => format!("a CI job, by a service key: {signer}"),
-            _ => format!("a developer's computer: {signer}"),
+            _ => match &verified.publisher {
+                Some(by) => format!("@{}'s computer", by.handle),
+                None => format!("a developer's computer: {signer}"),
+            },
         },
     );
     let sensitive = manifest
@@ -231,7 +257,11 @@ pub fn run(term: &Term, args: &VerifyArgs, verbose: bool) -> Result<Exit, Failur
     term.line(&format!("  {label} {}", p.dim(&format!("· {what}"))));
     term.line(&format!(
         "  {}",
-        p.dim("Not checked here: the public record, revocations and Clearances.")
+        p.dim(if revocations.is_some() {
+            "Not checked here: the public record and Clearances."
+        } else {
+            "Not checked here: the public record, revocations and Clearances."
+        })
     ));
     Ok(term.end(
         Exit::Done,
@@ -247,7 +277,11 @@ pub fn run(term: &Term, args: &VerifyArgs, verbose: bool) -> Result<Exit, Failur
             "sealedBy": verified.sealed_by,
             "expiresAt": verified.expires_at,
             "clearancesNeeded": exceptional,
-            "notChecked": ["record", "revocations", "clearances"],
+            "notChecked": if revocations.is_some() {
+                json!(["record", "clearances"])
+            } else {
+                json!(["record", "revocations", "clearances"])
+            },
         }),
     ))
 }
@@ -382,29 +416,48 @@ fn trust_root(given: Option<&Path>) -> Result<TrustRoot, Failure> {
     Ok(root)
 }
 
+/// Forgeron's signed list of what it revoked, when it can be read, is signed by a key of `root`,
+/// and is recent enough to say what is revoked today.
+fn revocations(root: &TrustRoot) -> Option<Revocations> {
+    let (_settings, client) = settings().ok()?;
+    let now = sf_identity::now();
+    let envelope = client.public("/v1/revocations").ok()?;
+    let list = sf_install::revocations::accept(&envelope, root, 0, now).ok()?;
+    (!sf_install::revocations::stale(&list, now)).then_some(list)
+}
+
 fn authority_ids(root: &TrustRoot) -> Vec<String> {
     use sf_contract::trust_root::TrustAuthority;
     root.authorities
         .iter()
         .map(|a| match a {
-            TrustAuthority::ForgeronAuthority(f) => f.id.to_string(),
-            TrustAuthority::OrganizationAuthority(o) => o.id.to_string(),
+            TrustAuthority::ForgeronAuthority(f) => format!("authority:{}", *f.id),
+            TrustAuthority::OrganizationAuthority(o) => format!("authority:{}", *o.id),
         })
         .collect()
 }
 
-/// The release statement of the first seal made by one of `keys` (a review says another thing).
-/// Read here, believed only once `seal::verify` recognized that key's seal.
-fn statement(signature: Option<&[u8]>, keys: &[String]) -> Option<Value> {
+/// What made a seal, as `Verified::relies` names it: `authority:<id>`, or
+/// `identity-certificate:<serial>`.
+fn seal_key(entry: &Value) -> Option<String> {
+    if let Some(hint) = text(entry, "/verificationMaterial/publicKey/hint") {
+        return Some(format!("authority:{hint}"));
+    }
+    let der = text(entry, "/verificationMaterial/certificate/rawBytes")?;
+    let certificate = IdentityCertificate::read(&STANDARD.decode(der).ok()?)?;
+    Some(format!("identity-certificate:{}", certificate.serial))
+}
+
+/// The release statement of the first seal whose key `trusted` takes (a review says another
+/// thing). Read here, believed only once `seal::verify` recognized that key's seal.
+fn statement(signature: Option<&[u8]>, trusted: impl Fn(&str) -> bool) -> Option<Value> {
     let envelope: Value = serde_json::from_slice(signature?).ok()?;
     envelope
         .get("signatures")?
         .as_array()?
         .iter()
         .filter(|entry| entry.get("role").and_then(Value::as_str) != Some("review"))
-        .find(|entry| {
-            text(entry, "/verificationMaterial/publicKey/hint").is_some_and(|k| keys.contains(&k))
-        })
+        .find(|entry| seal_key(entry).is_some_and(|key| trusted(&key)))
         .and_then(|entry| {
             let payload = STANDARD
                 .decode(text(entry, "/dsseEnvelope/payload")?)

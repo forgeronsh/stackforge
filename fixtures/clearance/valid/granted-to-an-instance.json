@@ -1,0 +1,21 @@
+{
+  "format": "stackforge.clearance/2",
+  "id": "clr_01JFXAAAAAAAAAAAAAAPAYRMKK",
+  "apps": [
+    "moreau.payroll"
+  ],
+  "places": [
+    {
+      "organization": "moreau",
+      "instance": "inst_01JFXAAAAAAAAAAAAAAAAAANST"
+    }
+  ],
+  "permissions": [
+    "system.usage.manage"
+  ],
+  "versions": {
+    "from": "2.0.0"
+  },
+  "issuedAt": "2026-12-17T09:00:00Z",
+  "expiresAt": "2027-12-17T09:00:00Z"
+}

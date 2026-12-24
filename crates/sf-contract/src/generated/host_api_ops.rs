@@ -50,6 +50,8 @@ pub struct HostOps {
     pub admin_teams_put: HostOpsAdminTeamsPut,
     #[serde(rename = "admin.teams.set_member")]
     pub admin_teams_set_member: HostOpsAdminTeamsSetMember,
+    #[serde(rename = "admin.trust.check")]
+    pub admin_trust_check: HostOpsAdminTrustCheck,
     #[serde(rename = "admin.trust.get")]
     pub admin_trust_get: HostOpsAdminTrustGet,
     #[serde(rename = "admin.trust.set")]
@@ -1341,6 +1343,12 @@ pub struct HostOpsAdminAppsVersionsResultKeptItem {
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub live_since: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     pub received_at: ::chrono::DateTime<::chrono::offset::Utc>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub revoked: ::std::option::Option<HostOpsAdminAppsVersionsResultKeptItemRevoked>,
     pub sealed_by: ::std::vec::Vec<::std::string::String>,
     #[serde(
         default,
@@ -1355,6 +1363,25 @@ pub struct HostOpsAdminAppsVersionsResultKeptItem {
     )]
     pub trust_note: ::std::option::Option<::std::string::String>,
     pub version: ::std::string::String,
+}
+#[doc = "`HostOpsAdminAppsVersionsResultKeptItemRevoked`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminAppsVersionsResultKeptItemRevoked {
+    pub at: ::chrono::DateTime<::chrono::offset::Utc>,
+    pub kind: ::std::string::String,
+    pub reason: ::std::string::String,
+    pub subject: ::std::string::String,
 }
 #[doc = "`HostOpsAdminAppsVersionsResultKeptItemTrustLevel`"]
 #[derive(
@@ -1432,6 +1459,12 @@ pub struct HostOpsAdminAppsVersionsResultLive {
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub live_since: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     pub received_at: ::chrono::DateTime<::chrono::offset::Utc>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub revoked: ::std::option::Option<HostOpsAdminAppsVersionsResultLiveRevoked>,
     pub sealed_by: ::std::vec::Vec<::std::string::String>,
     #[serde(
         default,
@@ -1446,6 +1479,25 @@ pub struct HostOpsAdminAppsVersionsResultLive {
     )]
     pub trust_note: ::std::option::Option<::std::string::String>,
     pub version: ::std::string::String,
+}
+#[doc = "`HostOpsAdminAppsVersionsResultLiveRevoked`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminAppsVersionsResultLiveRevoked {
+    pub at: ::chrono::DateTime<::chrono::offset::Utc>,
+    pub kind: ::std::string::String,
+    pub reason: ::std::string::String,
+    pub subject: ::std::string::String,
 }
 #[doc = "`HostOpsAdminAppsVersionsResultLiveTrustLevel`"]
 #[derive(
@@ -1619,6 +1671,12 @@ pub struct HostOpsAdminAppsVersionsResultWaitingVersion {
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub live_since: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     pub received_at: ::chrono::DateTime<::chrono::offset::Utc>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub revoked: ::std::option::Option<HostOpsAdminAppsVersionsResultWaitingVersionRevoked>,
     pub sealed_by: ::std::vec::Vec<::std::string::String>,
     #[serde(
         default,
@@ -1633,6 +1691,25 @@ pub struct HostOpsAdminAppsVersionsResultWaitingVersion {
     )]
     pub trust_note: ::std::option::Option<::std::string::String>,
     pub version: ::std::string::String,
+}
+#[doc = "`HostOpsAdminAppsVersionsResultWaitingVersionRevoked`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminAppsVersionsResultWaitingVersionRevoked {
+    pub at: ::chrono::DateTime<::chrono::offset::Utc>,
+    pub kind: ::std::string::String,
+    pub reason: ::std::string::String,
+    pub subject: ::std::string::String,
 }
 #[doc = "`HostOpsAdminAppsVersionsResultWaitingVersionTrustLevel`"]
 #[derive(
@@ -4426,12 +4503,222 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsAdminTeamsSetMemberArgsTeam {
 )]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminTeamsSetMemberResult {}
-#[doc = "`HostOpsAdminTrustGet`"]
+#[doc = "`HostOpsAdminTrustCheck`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminTrustCheck {
+    pub args: HostOpsAdminTrustCheckArgs,
+    pub result: HostOpsAdminTrustCheckResult,
+}
+#[doc = "`HostOpsAdminTrustCheckArgs`"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
     Clone,
     Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminTrustCheckArgs {}
+#[doc = "`HostOpsAdminTrustCheckResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminTrustCheckResult {
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub issued_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub next_update: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
+    pub sequence: i64,
+    pub stale: bool,
+    pub versions: ::std::vec::Vec<HostOpsAdminTrustCheckResultVersionsItem>,
+}
+#[doc = "`HostOpsAdminTrustCheckResultVersionsItem`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminTrustCheckResultVersionsItem {
+    pub app: HostOpsAdminTrustCheckResultVersionsItemApp,
+    pub digest: ::std::string::String,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub revoked: ::std::option::Option<HostOpsAdminTrustCheckResultVersionsItemRevoked>,
+    pub state: HostOpsAdminTrustCheckResultVersionsItemState,
+    pub version: ::std::string::String,
+}
+#[doc = "`HostOpsAdminTrustCheckResultVersionsItemApp`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminTrustCheckResultVersionsItemApp(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminTrustCheckResultVersionsItemApp {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminTrustCheckResultVersionsItemApp> for ::std::string::String {
+    fn from(value: HostOpsAdminTrustCheckResultVersionsItemApp) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminTrustCheckResultVersionsItemApp {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 63usize {
+            return Err("longer than 63 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsAdminTrustCheckResultVersionsItemApp
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminTrustCheckResultVersionsItemApp {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminTrustCheckResultVersionsItemApp {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminTrustCheckResultVersionsItemApp {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminTrustCheckResultVersionsItemRevoked`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminTrustCheckResultVersionsItemRevoked {
+    pub at: ::chrono::DateTime<::chrono::offset::Utc>,
+    pub kind: ::std::string::String,
+    pub reason: ::std::string::String,
+    pub subject: ::std::string::String,
+}
+#[doc = "`HostOpsAdminTrustCheckResultVersionsItemState`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsAdminTrustCheckResultVersionsItemState {
+    #[serde(rename = "live")]
+    Live,
+    #[serde(rename = "kept")]
+    Kept,
+    #[serde(rename = "waiting")]
+    Waiting,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminTrustCheckResultVersionsItemState {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsAdminTrustCheckResultVersionsItemState
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminTrustCheckResultVersionsItemState {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Live => f.write_str("live"),
+            Self::Kept => f.write_str("kept"),
+            Self::Waiting => f.write_str("waiting"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminTrustCheckResultVersionsItemState {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "live" => Ok(Self::Live),
+            "kept" => Ok(Self::Kept),
+            "waiting" => Ok(Self::Waiting),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`HostOpsAdminTrustGet`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
     Debug,
     Eq,
     Hash,
@@ -4465,7 +4752,6 @@ pub struct HostOpsAdminTrustGetArgs {}
     :: serde :: Deserialize,
     :: serde :: Serialize,
     Clone,
-    Copy,
     Debug,
     Eq,
     Hash,
@@ -4475,15 +4761,32 @@ pub struct HostOpsAdminTrustGetArgs {}
 )]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminTrustGetResult {
+    pub isolation: HostOpsAdminTrustGetResultIsolation,
     pub official_builds_only: bool,
     pub only_trusted: bool,
+}
+#[doc = "`HostOpsAdminTrustGetResultIsolation`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminTrustGetResultIsolation {
+    pub allow: ::std::vec::Vec<::std::string::String>,
+    pub on: bool,
 }
 #[doc = "`HostOpsAdminTrustSet`"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
     Clone,
-    Copy,
     Debug,
     Eq,
     Hash,
@@ -4501,7 +4804,6 @@ pub struct HostOpsAdminTrustSet {
     :: serde :: Deserialize,
     :: serde :: Serialize,
     Clone,
-    Copy,
     Debug,
     Eq,
     Hash,
@@ -4516,15 +4818,37 @@ pub struct HostOpsAdminTrustSetArgs {
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
+    pub isolation: ::std::option::Option<HostOpsAdminTrustSetArgsIsolation>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub official_builds_only: ::std::option::Option<bool>,
     pub only_trusted: bool,
+}
+#[doc = "`HostOpsAdminTrustSetArgsIsolation`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminTrustSetArgsIsolation {
+    pub allow: ::std::vec::Vec<::std::string::String>,
+    pub on: bool,
 }
 #[doc = "`HostOpsAdminTrustSetResult`"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
     Clone,
-    Copy,
     Debug,
     Eq,
     Hash,
@@ -4534,8 +4858,26 @@ pub struct HostOpsAdminTrustSetArgs {
 )]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminTrustSetResult {
+    pub isolation: HostOpsAdminTrustSetResultIsolation,
     pub official_builds_only: bool,
     pub only_trusted: bool,
+}
+#[doc = "`HostOpsAdminTrustSetResultIsolation`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminTrustSetResultIsolation {
+    pub allow: ::std::vec::Vec<::std::string::String>,
+    pub on: bool,
 }
 #[doc = "`HostOpsAuditRecord`"]
 #[derive(

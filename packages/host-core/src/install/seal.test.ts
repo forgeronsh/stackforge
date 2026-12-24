@@ -18,6 +18,9 @@ interface Case {
     organization: string;
     developerMode: boolean;
     onlyTrusted?: boolean;
+    officialBuildsOnly?: boolean;
+    instance?: string;
+    isolation?: string[];
   };
   now: string;
   expected: { ok: unknown } | { refused: string };
@@ -43,6 +46,9 @@ describe("seal checks at install, the same as sf-install", () => {
         organization: c.policy.organization,
         developerMode: c.policy.developerMode,
         onlyTrusted: c.policy.onlyTrusted ?? false,
+        officialBuildsOnly: c.policy.officialBuildsOnly ?? false,
+        instance: c.policy.instance,
+        isolation: c.policy.isolation,
       },
       c.now,
     );
@@ -55,6 +61,9 @@ describe("seal checks at install, the same as sf-install", () => {
               expiresAt: checked.expiresAt,
               level: checked.level,
               levelNote: checked.levelNote,
+              publisher: checked.publisher,
+              relies: checked.relies,
+              partner: checked.partner,
             },
           }
         : { refused: checked.code },

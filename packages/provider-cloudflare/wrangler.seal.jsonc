@@ -11,6 +11,9 @@
 // `bun scripts/production-secrets.ts --seal` without being shown. A new key gets a new
 // SF_RELEASE_ID (forgeron-release-2, ...): the old one stays in the trust root for the seals it made.
 //
+// The revocation list (src/revocations.ts) is signed with SF_REVOCATION_KEY, made by
+// `bun scripts/production-secrets.ts --revocation`; without it, nothing can be revoked.
+//
 // SF_BUILD is the Builds service's Durable Object: deploy that Worker (forgeron-builds) first.
 {
   "name": "forgeron-seal",
@@ -21,14 +24,19 @@
   "vars": {
     "SF_RELEASE_ID": "forgeron-release-1",
     "SF_OFFICIAL_ID": "forgeron-official-1",
+    "SF_REVOCATION_ID": "forgeron-revocation-1",
     "SF_LOG_ORIGIN": "log.forgeron.sh/builds",
   },
   "durable_objects": {
     "bindings": [
       { "name": "SF_LOG", "class_name": "LogObject" },
+      { "name": "SF_REVOCATIONS", "class_name": "RevocationsObject" },
       { "name": "SF_BUILD", "class_name": "BuildObject", "script_name": "forgeron-builds" },
     ],
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LogObject"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["LogObject"] },
+    { "tag": "v2", "new_sqlite_classes": ["RevocationsObject"] },
+  ],
   "observability": { "enabled": true },
 }

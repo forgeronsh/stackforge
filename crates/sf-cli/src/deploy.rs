@@ -389,7 +389,7 @@ impl<'a> Drawing<'a> {
 }
 
 /// The seal of this computer on the statement Forgeron Cloud built (role publisher).
-fn publisher_seal(cloud: &Cloud, statement: &str) -> Result<Value, Failure> {
+pub(crate) fn publisher_seal(cloud: &Cloud, statement: &str) -> Result<Value, Failure> {
     let payload = STANDARD.decode(statement).map_err(|e| {
         Failure::new(Finding::error(
             codes::CLOUD_REFUSED,

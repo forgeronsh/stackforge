@@ -28,6 +28,7 @@ pub mod serve;
 pub mod server;
 pub mod sign_in;
 pub mod smtp;
+mod trust;
 pub mod vault;
 
 /// The host id in the tickets of a runtime that has no instance Identity yet (C9 `instance`).

@@ -118,7 +118,8 @@ describe("a build", () => {
       },
       "2026-12-17T12:00:00Z",
     );
-    expect(verdict).toMatchObject({ ok: true, distribution: "internal" });
+    // Forgeron's seal is recognized; the developer has yet to put theirs beside it.
+    expect(verdict).toMatchObject({ ok: false, code: "SF6036" });
   });
 
   it("gives a development release seven days", async () => {

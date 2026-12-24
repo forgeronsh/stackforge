@@ -66,6 +66,8 @@ fn main() -> ExitCode {
         Command::Logout => identity::logout(&term),
         Command::Org(OrgCommand::Create(args)) => org::create(&term, &args),
         Command::Org(OrgCommand::List) => org::list(&term),
+        Command::Org(OrgCommand::Developers(command)) => org::developers(&term, &command),
+        Command::Org(OrgCommand::DeveloperMode(args)) => org::developer_mode(&term, &args),
         Command::Org(OrgCommand::Backups(args)) => org::backups(&term, &args),
         Command::Org(OrgCommand::Backup(args)) => org::backup(&term, &args),
         Command::Org(OrgCommand::Restore(args)) => org::restore(&term, &args),
@@ -79,7 +81,7 @@ fn main() -> ExitCode {
         Command::Developer(DeveloperCommand::Revoke(args)) => submit::revoke(&term, &args),
         Command::Publish(args) => submit::publish(&term, &args),
         Command::Submit(args) => submit::submit(&term, &args),
-        Command::Countersign(args) => submit::countersign(&term, &args),
+        Command::Seal(args) => submit::seal(&term, &args),
         Command::Submissions => submit::list(&term),
         Command::Sandbox(args) => sandbox::run(&args),
     };

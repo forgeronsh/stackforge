@@ -637,11 +637,17 @@ export class Engine {
               call("admin.apps.set_access", { app, subject, grant }),
             versions: (app: string) => call("admin.apps.versions", { app }),
             trust: () => call("admin.trust.get"),
-            setTrust: (only_trusted: boolean, official_builds_only?: boolean) =>
+            setTrust: (
+              only_trusted: boolean,
+              official_builds_only?: boolean,
+              isolation?: { on: boolean; allow: string[] },
+            ) =>
               call("admin.trust.set", {
                 only_trusted,
                 ...(official_builds_only === undefined ? {} : { official_builds_only }),
+                ...(isolation === undefined ? {} : { isolation }),
               }),
+            checkTrust: () => call("admin.trust.check"),
             approve: (app: string) => call("admin.apps.approve", { app }),
             decline: (app: string) => call("admin.apps.decline", { app }),
             rollback: (app: string, to: string, restore = "code-only") =>

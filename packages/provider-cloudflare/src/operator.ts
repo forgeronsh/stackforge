@@ -1,8 +1,9 @@
 /**
  * The operator's calls of Forgeron Cloud, `console.<domain>/v1/operator/*`: releasing a system
- * app (hub, Administration), bringing every Organization up to date, and the review of the
- * Developer Program's submissions (`submissions/list`, `submissions/decide`), and the backups of
- * an Organization (`organizations/backups`, `backup`, `restore`). They carry the
+ * app (hub, Administration), bringing every Organization up to date, the review of the
+ * Developer Program's submissions (`submissions/list`, `submissions/decide`), taking back
+ * a bundle, a device or a key everywhere (`revocations/add`, `revocations/list`), and the backups
+ * of an Organization (`organizations/backups`, `backup`, `restore`). They carry the
  * platform's operator token (`SF_OPERATOR_TOKEN`, a secret, `Authorization: Bearer`), never a
  * cookie; without the secret set, they answer 404. What they can do is bounded: a system app is
  * still built by the Builds service and sealed by the Seal Worker, like any app.
@@ -119,6 +120,18 @@ export async function operatorApi(
           "forgeron-operator",
         ),
       );
+    case "/v1/operator/revocations/add":
+      // The Seal Worker checks the entry and signs the new list.
+      return reply(
+        await control.revoke({
+          kind: body.kind,
+          subject: body.subject,
+          reason: body.reason,
+          ...(body.compromisedAt === undefined ? {} : { compromisedAt: body.compromisedAt }),
+        } as Parameters<ControlObject["revoke"]>[0]),
+      );
+    case "/v1/operator/revocations/list":
+      return reply({ ok: true, revocations: await control.revocations() });
     case "/v1/operator/reconcile":
       return reply({
         ok: true,

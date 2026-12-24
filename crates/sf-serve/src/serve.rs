@@ -50,6 +50,7 @@ use crate::mcp::{MCP_LABEL, McpApp, McpSite};
 use crate::server::{Gauges, ServerConfig, ServerEvent, StateLock, Traffic};
 use crate::sign_in::{AppGate, AppInfo, Org, SIGN_IN_LABEL, SentMail, SignInConfig, SignInSite};
 use crate::smtp::MailQueue;
+use crate::trust::ServerTrust;
 
 /// One app of the server.
 #[derive(Debug, Clone)]
@@ -696,7 +697,7 @@ impl Server {
                     integrity: watch.clone(),
                     sink: Arc::clone(&sink),
                     org: org.clone(),
-                    admin,
+                    admin: admin.clone(),
                     bridges: Arc::clone(&bridges),
                     mail: mail.clone(),
                 },
@@ -767,7 +768,19 @@ impl Server {
                 .admin_socket
                 .clone()
                 .unwrap_or_else(|| sockets.join("admin.sock"));
-            match install::serve_admin(&socket, floor, install, Arc::clone(&gauges)) {
+            let served = ServerTrust::open(install.policy.clone(), &config.state_dir)
+                .map(Arc::new)
+                .map_err(|source| DevError::State {
+                    path: config.state_dir.join("trust.json"),
+                    source,
+                })
+                .and_then(|trust| {
+                    if let Some(admin) = &admin {
+                        admin.set_trust(Arc::clone(&trust));
+                    }
+                    install::serve_admin(&socket, floor, install, trust, Arc::clone(&gauges))
+                });
+            match served {
                 Ok(task) => beside.push(task),
                 Err(source) => {
                     stop_installed(&known).await;
