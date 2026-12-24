@@ -386,7 +386,7 @@ export class Engine {
     this.#require("jobs.background", `workflow.${name}`, caller);
     const { options } = definition;
     const value = options.input.parse(decode(input, options.input));
-    const open = () => this.#scope(caller, "batch", undefined, own);
+    const open = () => this.#scope(name, caller, "batch", undefined, own);
     // Steps side by side are saved one by one: the order they are saved in is the one they keep.
     let last: Promise<unknown> = Promise.resolve();
     const inTurn = (save: () => Promise<void>): Promise<void> => {
