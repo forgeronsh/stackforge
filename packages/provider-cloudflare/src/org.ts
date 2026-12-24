@@ -2500,6 +2500,9 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
             ...bridgesOf(release),
           },
           migrations: Object.fromEntries(databases(release).map((name) => [name, sqls])),
+          history: Object.fromEntries(
+            databases(release).map((name) => [name, release.history ?? {}]),
+          ),
           name: `${storage}/${app}`,
           address,
           slug,

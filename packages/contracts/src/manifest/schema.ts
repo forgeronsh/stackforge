@@ -134,6 +134,16 @@ export const TableSchema = z
      * night for an app where a table says so.
      */
     trash: z.strictObject({ days: z.int().min(1).max(36_500) }).optional(),
+    /**
+     * The host writes down what each write changes, but for the fields of `except`, and forgets
+     * it after this many days (365 without a number).
+     */
+    history: z
+      .strictObject({
+        except: z.array(z.string().min(1)).optional(),
+        days: z.int().min(1).max(36_500).optional(),
+      })
+      .optional(),
   })
   .meta({ id: "Table" });
 

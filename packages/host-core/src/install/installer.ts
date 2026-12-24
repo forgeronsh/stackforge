@@ -24,6 +24,7 @@ import {
 import {
   addedAccess,
   declaredDestructive,
+  historyRules,
   parseRelease,
   type DeclaredResource,
   type Migration,
@@ -40,6 +41,7 @@ import {
 } from "./seal.ts";
 import { fileLimits, type FileLimits } from "../files.ts";
 import { outlineOf, type ManifestOutline } from "./outline.ts";
+import type { HistoryRules } from "../history.ts";
 import type { CronJob } from "../state.ts";
 
 /** How many versions are kept, the live one included, ready for a rollback. */
@@ -64,6 +66,8 @@ export interface Release extends SealedRelease {
   /** The realtime channels (`resources.realtime`); absent in versions kept before M03. */
   realtime?: Record<string, RealtimeChannelRule>;
   receivedAt: string;
+  /** The tables that keep a history; absent in a release installed before it existed. */
+  history?: HistoryRules;
   /** What people see of the app: its manifest's name, summary and icon (under assets/). */
   about?: { name: string; summary?: string; icon?: string };
   /** What the console shows of its manifest (pages, actions, views, events); absent before it did. */
@@ -345,6 +349,7 @@ export class Installer {
       crons: p.crons,
       secrets: p.secrets,
       receivedAt: now,
+      history: historyRules(p.manifest),
       about: aboutOf(p.manifest),
       outline: outlineOf(p.manifest),
       destructive: ruled.destructive,

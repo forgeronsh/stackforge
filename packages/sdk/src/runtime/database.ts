@@ -64,10 +64,13 @@ export class Writes {
   readonly #reads = new Map<string, Read>();
   #revision: string | undefined;
   #unchecked = false;
+  /** The first write of each batch, when the app has something to say with it: who writes. */
+  readonly #opening: (() => Statement) | undefined;
 
-  constructor(session: HostSession, mode: "batch" | "forbid") {
+  constructor(session: HostSession, mode: "batch" | "forbid", opening?: () => Statement) {
     this.#session = session;
     this.mode = mode;
+    this.#opening = opening;
   }
 
   add(statement: Statement): void {
@@ -80,6 +83,8 @@ export class Writes {
         `An action makes ${limits.batch_statements} writes at most: use insertMany, updateMany or deleteMany, or a job with steps.`,
       );
     }
+    if (this.pending.length === 0 && this.#opening !== undefined)
+      this.pending.push(this.#opening());
     this.pending.push(statement);
   }
 

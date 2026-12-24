@@ -48,7 +48,9 @@ import { filesOf } from "./files.ts";
 import { HostSession, MAIN, fromHostError, toBase64, type HostTransport } from "./host.ts";
 import { hostFetch } from "./http.ts";
 import { Registry, type Source } from "./registry.ts";
+import { sequencesOf } from "./sequences.ts";
 import { tableRepo } from "./table-repo.ts";
+import { forget, opening } from "./history.ts";
 import { NIGHTLY_JOB, purge } from "./trash.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
 import { Course } from "./workflow.ts";
@@ -268,6 +270,7 @@ export class Engine {
       name,
       () =>
         this.#scope(
+          name,
           caller,
           definition.effect === "write" ? "batch" : "forbid",
           options.emits ?? [],
@@ -342,7 +345,7 @@ export class Engine {
       }
       input = parsed.data;
     }
-    const scope = this.#scope(caller, "forbid", []);
+    const scope = this.#scope(name, caller, "forbid", []);
     const body = await definition.run(input as never, this.context(scope));
     await this.#commit(scope);
     try {
@@ -438,10 +441,11 @@ export class Engine {
 
   /** Empties the trash of the tables that have one, as the host asks each night. */
   async nightly(run: { scheduledAt: Date }, caller: Caller, own?: OwnRun): Promise<void> {
-    const scope = this.#scope(caller, "batch", undefined, own);
+    const scope = this.#scope(NIGHTLY_JOB, caller, "batch", undefined, own);
     await purge(this.registry.tables, scope.writes, run.scheduledAt, (table, rows) =>
       this.#log(scope, "info", `Emptied the trash of \`${table}\`.`, { rows }),
     );
+    await forget(this.registry.tables, scope.writes, run.scheduledAt);
     await this.#commit(scope, own === undefined ? {} : { end: true });
   }
 
@@ -459,7 +463,7 @@ export class Engine {
     this.#require("jobs.background", `job.${name}`, caller);
     const { scope } = await this.#transact(
       name,
-      () => this.#scope(caller, "batch", undefined, own),
+      () => this.#scope(name, caller, "batch", undefined, own),
       async (scoped) => definition.run(this.#jobRun(scoped, name, run), this.context(scoped)),
     );
     await this.#after(scope);
@@ -480,7 +484,7 @@ export class Engine {
     const parsed = definition.options.input.parse(input);
     const { scope } = await this.#transact(
       name,
-      () => this.#scope(caller, "batch", undefined, own),
+      () => this.#scope(name, caller, "batch", undefined, own),
       async (scoped) =>
         definition.run(
           parsed as never,
@@ -490,7 +494,13 @@ export class Engine {
     await this.#after(scope);
   }
 
-  #scope(caller: Caller, mode: "batch" | "forbid", emits?: readonly string[], run?: OwnRun): Scope {
+  #scope(
+    name: string,
+    caller: Caller,
+    mode: "batch" | "forbid",
+    emits?: readonly string[],
+    run?: OwnRun,
+  ): Scope {
     const session = new HostSession(
       caller.transport ?? this.#options.transport,
       caller.requestId,
@@ -500,7 +510,15 @@ export class Engine {
       caller,
       run,
       session,
-      writes: new Writes(session, mode),
+      writes: new Writes(
+        session,
+        mode,
+        opening(this.registry.tables, () => ({
+          now: this.now().toISOString(),
+          by: caller.person.id,
+          action: name,
+        })),
+      ),
       ...(emits === undefined ? {} : { emits }),
       syncWork: [],
       onCommit: [],
@@ -831,6 +849,7 @@ export class Engine {
         }
       },
       db: () => kyselyFor(scope.writes),
+      sequences: () => sequencesOf(scope.writes),
       events: () => ({
         emit: (name: string, payload: unknown) => this.#emit(scope, name, payload),
       }),
@@ -1199,7 +1218,7 @@ export class Engine {
   ): Promise<void> {
     const { scope } = await this.#transact(
       handler.name,
-      () => this.#scope(caller, "batch", undefined, run),
+      () => this.#scope(handler.name, caller, "batch", undefined, run),
       async (own) => handler.run(payload, this.context(own)),
     );
     await this.#after(scope);

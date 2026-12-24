@@ -29,6 +29,10 @@ import {
 } from "@stackforge/contracts/trust";
 import {
   AppDatabase,
+  dropHistory,
+  HOST_TABLES,
+  type HistoryRules,
+  keepHistory,
   newRevisions,
   type Revisions,
   fromBase64,
@@ -176,6 +180,8 @@ export interface AppCode {
 export interface AppHostConfig {
   setup: HostSetup;
   migrations: Record<string, string[]>;
+  /** The tables of each database that keep a history (`tables.*.history`). */
+  history?: Record<string, HistoryRules>;
   /**
    * The name of this host (`<org>/<app>`, the first part the instance's name in storage): the
    * capability of a job is bound to it.
@@ -220,6 +226,7 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
         .filter((r) => r.kind === "database")
         .map((r) => [r.name, r.migrations ?? []]),
     ),
+    history: Object.fromEntries(header.resources.map((r) => [r.name, r.history ?? {}])),
     now: header.now,
     tickets: header.tickets,
     secrets: header.secrets,
@@ -404,19 +411,22 @@ export class DatabaseObject extends DurableObject<HostBindings> {
   }
 
   /** Applies the migrations not applied yet, all or none; returns how many ran. */
-  async migrate(migrations: string[]): Promise<number> {
+  async migrate(migrations: string[], history: HistoryRules = {}): Promise<number> {
     await this.#writable();
     const driver = durableSql(this.ctx.storage);
     // Applied once: a migration already in place is never run again.
     driver.exec("CREATE TABLE IF NOT EXISTS _sf_migration (n INTEGER PRIMARY KEY)");
+    for (const sql of HOST_TABLES) driver.exec(sql);
     const done = Number(driver.exec("SELECT count(*) FROM _sf_migration").rows[0]?.[0] ?? 0);
     const pending = migrations.slice(done);
     if (pending.length > 0) this.#revisions = newRevisions();
     this.ctx.storage.transactionSync(() => {
+      dropHistory(driver);
       for (const [i, sql] of pending.entries()) {
         driver.exec(sql);
         driver.exec("INSERT INTO _sf_migration (n) VALUES (?)", [done + i]);
       }
+      keepHistory(driver, history);
     });
     return pending.length;
   }
@@ -616,6 +626,8 @@ export class DatabaseObject extends DurableObject<HostBindings> {
         if (t.type === "table" && copied.has(`_sf_rp${id}_${t.name}`))
           sql.exec(`INSERT INTO "${t.name}" SELECT * FROM "_sf_rp${id}_${t.name}"`);
       }
+      // A copy from before one of these tables existed has it all the same.
+      for (const statement of HOST_TABLES) sql.exec(statement);
     });
   }
 
@@ -909,7 +921,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       );
     const migrated: Record<string, number> = {};
     for (const [name, migrations] of Object.entries(config.migrations)) {
-      migrated[name] = await this.#database(name).migrate(migrations);
+      migrated[name] = await this.#database(name).migrate(migrations, config.history?.[name]);
     }
     this.#host = null;
     this.#open();
