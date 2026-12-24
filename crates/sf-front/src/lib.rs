@@ -12,8 +12,11 @@
 //! request meanwhile.
 
 pub mod assets;
+mod labels;
 pub mod live;
 pub mod realtime;
+
+pub use labels::ByLabel;
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -24,7 +27,7 @@ use std::time::Instant;
 
 use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::{HeaderName, HeaderValue, Response, StatusCode, header};
+use axum::http::{HeaderName, HeaderValue, Method, Response, StatusCode, header};
 use axum::response::IntoResponse;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
@@ -119,6 +122,61 @@ pub trait Site: Send + Sync {
     fn answer(&self, request: Request) -> BoxFuture<'_, Response<Body>>;
 }
 
+/// A request the front hands to the app, as whoever keeps the app's log hears of it.
+#[derive(Debug, Clone, Copy)]
+pub struct Handed<'a> {
+    /// Its request id, which the app gets too.
+    pub id: &'a str,
+    pub path: &'a str,
+    pub actor: &'a Actor,
+    /// Another app calls it through a bridge ([`ByBridge`]).
+    pub by_bridge: bool,
+}
+
+/// How the app answered.
+#[derive(Debug, Clone, Default)]
+pub struct Ending {
+    /// `None`: whoever asked left before the answer.
+    pub status: Option<u16>,
+    /// Why there was no answer: the app stopped, or could not start.
+    pub error: Option<String>,
+}
+
+/// Follows a request until its [`Ending`].
+pub type OnEnding = Box<dyn FnOnce(Ending) + Send>;
+
+/// Keeps the log of what an app runs.
+pub trait Runs: Send + Sync {
+    /// A request goes to the app; what it returns hears how it ended. `None`: nobody follows it.
+    fn begin(&self, handed: &Handed<'_>) -> Option<OnEnding>;
+}
+
+/// Marks a request (its extensions) that another app makes through a bridge.
+#[derive(Debug, Clone, Copy)]
+pub struct ByBridge;
+
+/// Tells the ending of a request, even when whoever asked leaves before the answer.
+struct Following(Option<OnEnding>);
+
+impl Following {
+    fn ended(&mut self, status: u16, error: Option<String>) {
+        if let Some(tell) = self.0.take() {
+            tell(Ending {
+                status: Some(status),
+                error,
+            });
+        }
+    }
+}
+
+impl Drop for Following {
+    fn drop(&mut self) {
+        if let Some(tell) = self.0.take() {
+            tell(Ending::default());
+        }
+    }
+}
+
 /// The value of one cookie of a request.
 #[must_use]
 pub fn cookie(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
@@ -130,6 +188,33 @@ pub fn cookie(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
         .filter_map(|pair| pair.trim().split_once('='))
         .find(|(n, _)| *n == name)
         .map(|(_, v)| v.to_owned())
+}
+
+/// Whether a request that changes something was made by a page of the very address it came to.
+///
+/// Browsers say where a request comes from (`Sec-Fetch-Site`; the older ones and plain HTTP,
+/// `Origin`) and no page can forge either; a client that is no browser sends neither.
+#[must_use]
+pub fn from_own_pages(request: &Request) -> bool {
+    if matches!(*request.method(), Method::GET | Method::HEAD) {
+        return true;
+    }
+    let headers = request.headers();
+    if let Some(site) = headers.get("sec-fetch-site") {
+        return site == "same-origin" || site == "none";
+    }
+    !headers.contains_key(header::ORIGIN) || same_origin(headers)
+}
+
+/// Whether `Origin` names the address of `Host`.
+fn same_origin(headers: &axum::http::HeaderMap) -> bool {
+    let text = |name| headers.get(name).and_then(|v| v.to_str().ok());
+    match (text(header::ORIGIN), text(header::HOST)) {
+        (Some(origin), Some(host)) => origin
+            .split_once("://")
+            .is_some_and(|(_, rest)| rest.eq_ignore_ascii_case(host)),
+        _ => false,
+    }
 }
 
 /// Removes the cookies the front keeps for itself (`__Host-sf_*`): the app never sees them.
@@ -172,6 +257,8 @@ pub struct Front {
     pub realtime: Option<Arc<realtime::Hub>>,
     /// The addresses of the app's files, when its host hands them out.
     pub files: Option<Arc<dyn Files>>,
+    /// Who keeps the log of what the app runs.
+    pub runs: Option<Arc<dyn Runs>>,
 }
 
 /// The front as an axum router.
@@ -184,7 +271,8 @@ pub struct Sites {
     /// The domain the apps live under (`acme.forgeron.cloud`): `notes.acme.forgeron.cloud` goes
     /// to `notes`. `None` takes the first label of any address (`notes.localhost`).
     pub base_domain: Option<String>,
-    pub apps: BTreeMap<String, Arc<Front>>,
+    /// The apps, which may come and go while the server runs.
+    pub apps: ByLabel<Arc<Front>>,
     /// Sites that are not apps, by their label (`sign-in`).
     pub sites: BTreeMap<String, Arc<dyn Site>>,
 }
@@ -192,14 +280,16 @@ pub struct Sites {
 impl Sites {
     /// The app an address names (the `Host` header, port allowed), if any.
     #[must_use]
-    pub fn app_for(&self, host: &str) -> Option<&Arc<Front>> {
+    pub fn app_for(&self, host: &str) -> Option<Arc<Front>> {
         self.apps.get(self.label(host)?.as_str())
     }
 
     /// Every label something answers at, apps and sites.
     #[must_use]
     pub fn labels(&self) -> Vec<String> {
-        self.apps.keys().chain(self.sites.keys()).cloned().collect()
+        let mut labels = self.apps.labels();
+        labels.extend(self.sites.keys().cloned());
+        labels
     }
 
     /// The first label of an address under the base domain.
@@ -238,7 +328,7 @@ async fn route(State(sites): State<Arc<Sites>>, request: Request) -> Response<Bo
         .unwrap_or_default();
     let label = sites.label(&host).unwrap_or_default();
     if let Some(front) = sites.apps.get(&label) {
-        return handle(State(Arc::clone(front)), request).await;
+        return handle(State(front), request).await;
     }
     if let Some(site) = sites.sites.get(&label) {
         return site.answer(request).await;
@@ -262,8 +352,15 @@ async fn handle(State(front): State<Arc<Front>>, request: Request) -> Response<B
         });
         return response;
     }
+    // Without a gate, every request acts for the developer, with or without a cookie.
+    let acts = front.gate.is_none() || cookie(request.headers(), SESSION_COOKIE).is_some();
     let admission = if path.starts_with(CALLBACK_PREFIX) {
         None
+    } else if acts && !from_own_pages(&request) {
+        Some(Admission::Answer(status_page(
+            StatusCode::FORBIDDEN,
+            "Send this from the app's own pages.",
+        )))
     } else {
         Some(match &front.gate {
             Some(gate) => gate.admit(&request),
@@ -334,21 +431,7 @@ async fn open_realtime(
     };
     let (mut parts, _body) = request.into_parts();
     // Another site's page never opens a socket in a person's name.
-    let host = parts
-        .headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok());
-    let origin = parts
-        .headers
-        .get(header::ORIGIN)
-        .and_then(|v| v.to_str().ok());
-    let same = match (origin, host) {
-        (Some(origin), Some(host)) => origin
-            .split_once("://")
-            .is_some_and(|(_, rest)| rest.eq_ignore_ascii_case(host)),
-        _ => false,
-    };
-    if !same {
+    if !same_origin(&parts.headers) {
         return status_page(
             StatusCode::FORBIDDEN,
             "Open the socket from the app's own pages.",
@@ -466,6 +549,14 @@ pub async fn forward(
     if let Ok(r) = HeaderValue::from_str(&id) {
         parts.headers.insert(REQUEST_ID_HEADER, r);
     }
+    let mut following = Following(front.runs.as_ref().and_then(|runs| {
+        runs.begin(&Handed {
+            id: &id,
+            path: parts.uri.path(),
+            actor: &actor,
+            by_bridge: parts.extensions.get::<ByBridge>().is_some(),
+        })
+    }));
     if let Some(actor) = actor_header.and_then(|json| HeaderValue::from_str(&json).ok()) {
         parts.headers.insert(ACTOR_HEADER, actor);
     }
@@ -474,14 +565,14 @@ pub async fn forward(
         Ok(lease) => lease,
         Err(error) => {
             revoke(&front.tickets, ticket.as_deref());
-            return status_page(
-                StatusCode::BAD_GATEWAY,
-                &format!("The app could not start ({error})."),
-            );
+            let why = format!("The app could not start ({error}).");
+            following.ended(StatusCode::BAD_GATEWAY.as_u16(), Some(why.clone()));
+            return status_page(StatusCode::BAD_GATEWAY, &why);
         }
     };
     match send(&lease.socket, request).await {
         Ok(response) => {
+            following.ended(response.status().as_u16(), None);
             // The ticket and the lease live as long as the response: let go once its body is
             // dropped.
             let tickets = Arc::clone(&front.tickets);
@@ -495,6 +586,10 @@ pub async fn forward(
         }
         Err(error) => {
             revoke(&front.tickets, ticket.as_deref());
+            following.ended(
+                StatusCode::BAD_GATEWAY.as_u16(),
+                Some(format!("The app stopped on this request ({error}).")),
+            );
             status_page(
                 StatusCode::BAD_GATEWAY,
                 &format!(
@@ -564,7 +659,7 @@ where
     Ok(sender.send_request(request).await?)
 }
 
-/// Posts JSON to the app (a host callback) and reads its JSON reply.
+/// Posts JSON to the app (a host callback) under `request_id`, and reads its JSON reply.
 ///
 /// # Errors
 /// When the app cannot be reached or does not answer JSON.
@@ -572,8 +667,10 @@ pub async fn post_json(
     socket: &Path,
     path: &str,
     body: &serde_json::Value,
+    request_id: &str,
 ) -> Result<(u16, serde_json::Value), SendError> {
     let request = Request::post(path)
+        .header(REQUEST_ID_HEADER, request_id)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Full::new(Bytes::from(body.to_string())))
         .map_err(|e| SendError::Connect(socket.to_path_buf(), std::io::Error::other(e)))?;
@@ -612,13 +709,15 @@ mod tests {
             live_reload: None,
             realtime: None,
             files: None,
+            runs: None,
         })
     }
 
     fn sites(base: Option<&str>) -> Sites {
         Sites {
             base_domain: base.map(str::to_owned),
-            apps: BTreeMap::from([("notes".to_owned(), front()), ("tasks".to_owned(), front())]),
+            apps: BTreeMap::from([("notes".to_owned(), front()), ("tasks".to_owned(), front())])
+                .into(),
             sites: BTreeMap::new(),
         }
     }
@@ -637,6 +736,61 @@ mod tests {
         strip_own_cookies(&mut headers);
         let left: Vec<_> = headers.get_all(header::COOKIE).iter().collect();
         assert_eq!(left, vec![HeaderValue::from_static("a=1; b=2")]);
+    }
+
+    #[tokio::test]
+    async fn a_write_comes_from_the_apps_own_pages() {
+        /// Lets everyone in, as a member whose session is good.
+        struct Open;
+        impl Gate for Open {
+            fn admit(&self, _request: &Request) -> Admission {
+                Admission::Answer(StatusCode::NO_CONTENT.into_response())
+            }
+        }
+        let mut gated = Arc::into_inner(front()).unwrap();
+        gated.gate = Some(Arc::new(Open));
+        let gated = Arc::new(gated);
+        let session = ("cookie", "__Host-sf_session=t0k");
+        let ask = async |front: &Arc<Front>, method: &str, headers: &[(&str, &str)]| {
+            let mut request = Request::builder()
+                .method(method)
+                .uri("/api/notes.add")
+                .header("host", "notes.acme.test:8443");
+            for (name, value) in headers {
+                request = request.header(*name, *value);
+            }
+            handle(
+                State(Arc::clone(front)),
+                request.body(Body::empty()).unwrap(),
+            )
+            .await
+            .status()
+            .as_u16()
+        };
+        let other = ("origin", "https://tasks.acme.test:8443");
+        let own = ("origin", "https://notes.acme.test:8443");
+        for foreign in [
+            &[session, ("sec-fetch-site", "same-site"), other][..],
+            &[session, ("sec-fetch-site", "cross-site")],
+            &[session, other],
+            &[session, ("origin", "null")],
+        ] {
+            assert_eq!(ask(&gated, "POST", foreign).await, 403, "{foreign:?}");
+            assert_eq!(ask(&gated, "PUT", foreign).await, 403, "{foreign:?}");
+            assert_eq!(ask(&gated, "GET", foreign).await, 204, "{foreign:?}");
+            // On a developer's machine every request acts for them, with no cookie to show.
+            assert_eq!(ask(&front(), "POST", &foreign[1..]).await, 403);
+        }
+        for good in [
+            &[session, ("sec-fetch-site", "same-origin"), own][..],
+            &[session, ("sec-fetch-site", "none")],
+            &[session, own],
+            &[session],
+            // Without a session, the gate says what it thinks of it.
+            &[other],
+        ] {
+            assert_eq!(ask(&gated, "POST", good).await, 204, "{good:?}");
+        }
     }
 
     #[test]

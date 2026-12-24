@@ -20,21 +20,11 @@ export default app({
       level: "sensitive",
       why: "Remind the owner of a deal that has not moved for 14 days.",
     },
-    "chat.send": { level: "sensitive", why: "Post stale deals in the sales channel." },
     "notifications.in-app": { level: "standard" },
     "jobs.background": { level: "sensitive", why: "Look for stale deals every morning." },
     "mcp.expose": { level: "sensitive", why: "Let assistants list and move deals for the person." },
     "network.fetch": { level: "sensitive", why: "Fetch company data.", targets: ["api.insee.fr"] },
   },
-
-  data: [
-    {
-      domain: "moreau.customers",
-      mode: "read",
-      fields: ["name", "siren"],
-      why: "Link deals to known customers.",
-    },
-  ],
 
   secrets: ["INSEE_API_KEY"],
 });

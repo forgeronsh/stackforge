@@ -73,7 +73,9 @@ describe("signed fixtures", () => {
       now,
     });
     expect(result.ok && result.by).toBe("forgeron-review-2026");
-    expect(result.ok && ClearanceSchema.parse(result.payload).app).toBe("moreau.payroll");
+    expect(result.ok && ClearanceSchema.parse(result.payload)).toMatchObject({
+      app: "moreau.payroll",
+    });
   });
 
   it("verifies the Countersign by identity-ca, the passkey signature kept beside it", async () => {
@@ -157,6 +159,49 @@ describe("Clearance", () => {
         },
       ),
     ).toEqual(["clearance_revoked", "clearance_version_outside", "clearance_permission_missing"]);
+  });
+});
+
+describe("Clearance granted in advance", () => {
+  const cases = Object.fromEntries(jsonCases("clearance/valid"));
+  const toPublishers = ClearanceSchema.parse(cases["granted-to-publishers"]);
+  const toInstance = ClearanceSchema.parse(cases["granted-to-an-instance"]);
+  const app = { id: "moreau.payroll", version: "2.1.0" };
+  const context = {
+    permission: "feature.ai-gateway",
+    organization: "dupont",
+    now: "2026-12-18T00:00:00Z",
+    revoked: new Set<string>(),
+  };
+
+  it("lets a person, or an organization it names, in any app and any place", () => {
+    const person = { app, account: "acct_01JFXAAAAAAAAAAAAAAAAAAPER" };
+    expect(clearanceProblems(toPublishers, person, context)).toEqual([]);
+    const organization = { app, owner: { kind: "organization" as const, handle: "moreau" } };
+    expect(clearanceProblems(toPublishers, organization, context)).toEqual([]);
+    expect(
+      clearanceProblems(toPublishers, { app, account: "acct_01JFXAAAAAAAAAAAAAAAAAAPEB" }, context),
+    ).toEqual(["clearance_other_publisher"]);
+  });
+  it("holds for the named instance only", () => {
+    const there = {
+      ...context,
+      permission: "system.usage.manage",
+      organization: "moreau",
+      instance: "inst_01JFXAAAAAAAAAAAAAAAAAANST",
+    };
+    expect(clearanceProblems(toInstance, { app }, there)).toEqual([]);
+    expect(clearanceProblems(toInstance, { app }, { ...there, instance: undefined })).toEqual([
+      "clearance_other_organization",
+    ]);
+  });
+  it("ends, within a year", () => {
+    const person = { app, account: "acct_01JFXAAAAAAAAAAAAAAAAAAPER" };
+    expect(
+      clearanceProblems(toPublishers, person, { ...context, now: "2027-12-17T09:00:00Z" }),
+    ).toEqual(["clearance_expired"]);
+    const long = { ...toPublishers, expiresAt: "2028-12-17T09:00:00Z" };
+    expect(clearanceProblems(long, person, context)).toEqual(["clearance_too_long"]);
   });
 });
 

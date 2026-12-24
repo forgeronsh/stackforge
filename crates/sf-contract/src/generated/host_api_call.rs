@@ -231,6 +231,8 @@ pub enum HostCallOp {
     AuditRecord,
     #[serde(rename = "rate.take")]
     RateTake,
+    #[serde(rename = "telemetry.write")]
+    TelemetryWrite,
     #[serde(rename = "admin.members.list")]
     AdminMembersList,
     #[serde(rename = "admin.members.invite")]
@@ -253,6 +255,8 @@ pub enum HostCallOp {
     AdminTrustGet,
     #[serde(rename = "admin.trust.set")]
     AdminTrustSet,
+    #[serde(rename = "admin.trust.check")]
+    AdminTrustCheck,
     #[serde(rename = "admin.apps.approve")]
     AdminAppsApprove,
     #[serde(rename = "admin.apps.decline")]
@@ -275,6 +279,14 @@ pub enum HostCallOp {
     AdminSecretsDelete,
     #[serde(rename = "admin.audit.search")]
     AdminAuditSearch,
+    #[serde(rename = "admin.logs.search")]
+    AdminLogsSearch,
+    #[serde(rename = "admin.logs.run")]
+    AdminLogsRun,
+    #[serde(rename = "admin.metrics.get")]
+    AdminMetricsGet,
+    #[serde(rename = "admin.errors.list")]
+    AdminErrorsList,
 }
 impl ::std::convert::TryFrom<&str> for HostCallOp {
     type Error = self::error::ConversionError;
@@ -325,6 +337,7 @@ impl ::std::fmt::Display for HostCallOp {
             Self::PersonPreferencesPut => f.write_str("person.preferences.put"),
             Self::AuditRecord => f.write_str("audit.record"),
             Self::RateTake => f.write_str("rate.take"),
+            Self::TelemetryWrite => f.write_str("telemetry.write"),
             Self::AdminMembersList => f.write_str("admin.members.list"),
             Self::AdminMembersInvite => f.write_str("admin.members.invite"),
             Self::AdminMembersSetDisabled => f.write_str("admin.members.set_disabled"),
@@ -336,6 +349,7 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AdminAppsVersions => f.write_str("admin.apps.versions"),
             Self::AdminTrustGet => f.write_str("admin.trust.get"),
             Self::AdminTrustSet => f.write_str("admin.trust.set"),
+            Self::AdminTrustCheck => f.write_str("admin.trust.check"),
             Self::AdminAppsApprove => f.write_str("admin.apps.approve"),
             Self::AdminAppsDecline => f.write_str("admin.apps.decline"),
             Self::AdminAppsRollback => f.write_str("admin.apps.rollback"),
@@ -347,6 +361,10 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AdminSecretsSet => f.write_str("admin.secrets.set"),
             Self::AdminSecretsDelete => f.write_str("admin.secrets.delete"),
             Self::AdminAuditSearch => f.write_str("admin.audit.search"),
+            Self::AdminLogsSearch => f.write_str("admin.logs.search"),
+            Self::AdminLogsRun => f.write_str("admin.logs.run"),
+            Self::AdminMetricsGet => f.write_str("admin.metrics.get"),
+            Self::AdminErrorsList => f.write_str("admin.errors.list"),
         }
     }
 }
@@ -386,6 +404,7 @@ impl ::std::str::FromStr for HostCallOp {
             "person.preferences.put" => Ok(Self::PersonPreferencesPut),
             "audit.record" => Ok(Self::AuditRecord),
             "rate.take" => Ok(Self::RateTake),
+            "telemetry.write" => Ok(Self::TelemetryWrite),
             "admin.members.list" => Ok(Self::AdminMembersList),
             "admin.members.invite" => Ok(Self::AdminMembersInvite),
             "admin.members.set_disabled" => Ok(Self::AdminMembersSetDisabled),
@@ -397,6 +416,7 @@ impl ::std::str::FromStr for HostCallOp {
             "admin.apps.versions" => Ok(Self::AdminAppsVersions),
             "admin.trust.get" => Ok(Self::AdminTrustGet),
             "admin.trust.set" => Ok(Self::AdminTrustSet),
+            "admin.trust.check" => Ok(Self::AdminTrustCheck),
             "admin.apps.approve" => Ok(Self::AdminAppsApprove),
             "admin.apps.decline" => Ok(Self::AdminAppsDecline),
             "admin.apps.rollback" => Ok(Self::AdminAppsRollback),
@@ -408,6 +428,10 @@ impl ::std::str::FromStr for HostCallOp {
             "admin.secrets.set" => Ok(Self::AdminSecretsSet),
             "admin.secrets.delete" => Ok(Self::AdminSecretsDelete),
             "admin.audit.search" => Ok(Self::AdminAuditSearch),
+            "admin.logs.search" => Ok(Self::AdminLogsSearch),
+            "admin.logs.run" => Ok(Self::AdminLogsRun),
+            "admin.metrics.get" => Ok(Self::AdminMetricsGet),
+            "admin.errors.list" => Ok(Self::AdminErrorsList),
             _ => Err("invalid value".into()),
         }
     }

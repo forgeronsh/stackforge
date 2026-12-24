@@ -28,6 +28,7 @@ import { checkFile, fileOp } from "./file-ops.ts";
 import type { FileLimits, FileStore } from "./files.ts";
 import { outgoingHeaders, refusedAddress, type Outside } from "./http.ts";
 import type { HostState } from "./state.ts";
+import type { Telemetry } from "./telemetry.ts";
 
 export type Resource = RecordingHeader["resources"][number];
 export type Actor = AuditEvent["actor"];
@@ -141,6 +142,8 @@ export interface FileUrlGrant {
 
 export interface HostDeps {
   state: HostState;
+  /** Where the runs, their logs and the counters are kept. */
+  telemetry: Telemetry;
   /**
    * Signs an address for a file (`blob.url`): the platform that serves it checks the signature,
    * the expiry and the app's declared limits. Absent, the host hands out no address.
@@ -196,8 +199,8 @@ export interface HostDeps {
   realtime?(channel: string, key: string | undefined, event: string, data: Json): number;
   /** Makes an app's call outside (`http.fetch`), once checked. Absent: nothing is reachable. */
   outside?: Outside;
-  /** The platform's own domain, which no app reaches through `http.fetch`. */
-  ownDomain?: string;
+  /** The platform's own domains, which no app reaches through `http.fetch`. */
+  ownDomains?: readonly string[];
 }
 
 /** A database executor on one database of this host, sync on SQLite in memory. */
@@ -225,6 +228,25 @@ function readOp(input: unknown): OpName | null {
   return typeof op === "string" && op in operations ? (op as OpName) : null;
 }
 
+/** What a trace shows of a call: what it is about, never the values it carries. */
+function seenOf(op: OpName, resource: unknown, input: unknown) {
+  const args = (typeof input === "object" && input !== null ? input : {}) as Record<
+    string,
+    unknown
+  >;
+  const url = typeof args.url === "string" && URL.canParse(args.url) ? new URL(args.url) : null;
+  const target =
+    op === "http.fetch"
+      ? (url?.hostname ?? null)
+      : typeof resource === "string"
+        ? resource.slice(0, 128)
+        : null;
+  const statements = Array.isArray(args.statements) ? args.statements : [];
+  const sql = op === "database.batch" ? (statements[0] as { sql?: unknown })?.sql : args.sql;
+  const more = statements.length > 1 ? `(${statements.length} statements) ` : "";
+  return { target, detail: typeof sql === "string" ? `${more}${sql}` : null };
+}
+
 const writes = new Set(["kv.put", "kv.delete", "blob.put", "blob.delete"]);
 
 export class Host {
@@ -242,6 +264,29 @@ export class Host {
 
   /** Answers one call. Never throws for a refusal: every failure is a HostReply. */
   async call(input: unknown): Promise<HostReply> {
+    const op = readOp(input);
+    // What the app says of itself, and its first hello, are not work it asks of the host.
+    if (op === null || op === "telemetry.write" || op === "host.hello") return this.#answer(input);
+    const { telemetry } = this.#deps;
+    const at = telemetry.now();
+    let error: string | null = "internal";
+    try {
+      const reply = await this.#answer(input);
+      error = reply.ok ? null : reply.error.kind;
+      return reply;
+    } finally {
+      const { args, resource, ctx } = input as Partial<Call>;
+      telemetry.call(typeof ctx?.request_id === "string" ? ctx.request_id : undefined, {
+        op,
+        ...seenOf(op, resource, args),
+        at,
+        ms: telemetry.now() - at,
+        error,
+      });
+    }
+  }
+
+  async #answer(input: unknown): Promise<HostReply> {
     const op = readOp(input);
     if (op === null) return fail("unknown_op", "The op is not part of host-api/1.");
     const parsed = HostCall.safeParse(input);
@@ -266,6 +311,12 @@ export class Host {
         );
       return reply;
     };
+
+    // Sent when the run is over: its ticket may have ended with it, and nothing here needs one.
+    if (call.op === "telemetry.write") {
+      const batch = operations["telemetry.write"].args.parse(call.args);
+      return ok({ dropped: this.#deps.telemetry.write(call.ctx?.request_id, batch) });
+    }
 
     let actor: Actor = { kind: "none", id: null };
     if (call.ctx?.ticket !== undefined) {
@@ -436,6 +487,7 @@ export class Host {
         ),
       );
     }
+    this.#deps.telemetry.hide(value);
     return { value };
   }
 
@@ -602,10 +654,10 @@ export class Host {
     const args = operations["http.fetch"].args.parse(call.args);
     const url = new URL(args.url);
     const audited: Call = { ...call, resource: url.hostname };
-    const { outside, ownDomain } = this.#deps;
+    const { outside, ownDomains } = this.#deps;
     const refused = refusedAddress(url, this.#setup.network ?? [], {
       development: this.#setup.integrity === "development",
-      ...(ownDomain === undefined ? {} : { ownDomain }),
+      ...(ownDomains === undefined ? {} : { ownDomains }),
     });
     if (refused !== null) {
       this.#record(audited, "deny", "permission_denied", actor, undefined, permission);

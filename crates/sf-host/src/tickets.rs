@@ -6,7 +6,7 @@
 //! [`TicketBook`] keeps random tickets in memory, for the recordings of `fixtures/host-api`.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError, RwLock};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
@@ -113,7 +113,7 @@ pub struct SignedTickets {
     /// HMAC-SHA256 keyed once: each ticket clones it.
     mac: Hmac<Sha256>,
     host: String,
-    app: String,
+    app: RwLock<String>,
     clock: Clock,
     /// Tickets given back before they expire, with their `exp`, forgotten once past it.
     revoked: Mutex<HashMap<String, i64>>,
@@ -123,7 +123,7 @@ impl std::fmt::Debug for SignedTickets {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SignedTickets")
             .field("host", &self.host)
-            .field("app", &self.app)
+            .field("app", &self.app())
             .finish_non_exhaustive()
     }
 }
@@ -157,10 +157,23 @@ impl SignedTickets {
         Self {
             mac: <Hmac<Sha256>>::new(&block.into()),
             host: host.into(),
-            app: app.into(),
+            app: RwLock::new(app.into()),
             clock,
             revoked: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The app the tickets are for, once its first version is installed: a server opens an
+    /// address before it knows which app comes.
+    pub fn set_app(&self, app: impl Into<String>) {
+        *self.app.write().unwrap_or_else(PoisonError::into_inner) = app.into();
+    }
+
+    fn app(&self) -> String {
+        self.app
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn mac(&self) -> Hmac<Sha256> {
@@ -192,7 +205,7 @@ impl SignedTickets {
         let claims = serde_json::json!({
             "v": 1,
             "host": self.host,
-            "app": self.app,
+            "app": self.app(),
             "rid": rid,
             "actor": actor,
             "iat": iat,
@@ -244,7 +257,7 @@ impl SignedTickets {
         if claims.exp <= now {
             return Err(TicketProblem::Expired);
         }
-        if claims.app.as_str() != self.app {
+        if claims.app.as_str() != self.app() {
             return Err(TicketProblem::WrongApp);
         }
         if claims.host.as_str() != self.host {

@@ -87,3 +87,47 @@ fn opens_no_tcp_connection() {
     // Nothing reached the listener.
     assert!(listener.accept().is_err());
 }
+
+#[test]
+fn an_app_of_a_server_reaches_neither_the_network_nor_another_process() {
+    // UDP carries DNS, a way out of its own; Unix sockets lead to the host.
+    let script = "import os, signal, socket\n\
+        def tried(name, what):\n    try:\n        what()\n        print(name, 'open')\n    except OSError:\n        print(name, 'denied')\n\
+        for family in ('AF_INET', 'AF_INET6', 'AF_NETLINK', 'AF_PACKET'):\n    tried(family, lambda: socket.socket(getattr(socket, family), socket.SOCK_DGRAM))\n\
+        tried('AF_UNIX', lambda: socket.socketpair())\n\
+        import ctypes, errno, platform\n\
+        libc = ctypes.CDLL(None, use_errno=True)\n\
+        x32 = libc.syscall(0x40000029, 2, 2, 0) if platform.machine() == 'x86_64' else -1\n\
+        print('x32', 'open' if x32 >= 0 or ctypes.get_errno() not in (0, errno.EACCES) else 'denied')\n\
+        tried('sockets', lambda: open('/proc/self/net/unix').read())\n\
+        for file in ('environ', 'mem', 'cmdline'):\n    tried(file, lambda: open(f'/proc/{os.getppid()}/{file}', 'rb').read(1))\n\
+        tried('self', lambda: open('/proc/self/status').read())\n";
+    let mut command = Command::new(env!("CARGO_BIN_EXE_stackforge"));
+    command.args(["sandbox", "--app", "--"]);
+    let output = command
+        .args(["/usr/bin/python3", "-I", "-c", script])
+        .output()
+        .unwrap();
+    if refused(&output) {
+        return;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        text.lines().collect::<Vec<_>>(),
+        [
+            "AF_INET denied",
+            "AF_INET6 denied",
+            "AF_NETLINK denied",
+            "AF_PACKET denied",
+            "AF_UNIX open",
+            "x32 denied",
+            "sockets denied",
+            "environ denied",
+            "mem denied",
+            "cmdline denied",
+            "self open",
+        ],
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

@@ -45,9 +45,13 @@ fn policy() -> Policy {
     Policy {
         root: serde_json::from_value(root).unwrap(),
         revoked: BTreeSet::new(),
+        stolen_since: std::collections::BTreeMap::new(),
         organization: "acme".into(),
         developer_mode: false,
         only_trusted: false,
+        official_builds_only: false,
+        instance: None,
+        isolation: None,
     }
 }
 
@@ -164,12 +168,23 @@ trait ReadWrite: std::io::Read + std::io::Write {}
 impl<T: std::io::Read + std::io::Write> ReadWrite for T {}
 
 fn admin(socket: &Path, method: &str, path: &str, content_type: &str, body: &[u8]) -> (u16, Value) {
+    admin_as("none", socket, method, path, content_type, body)
+}
+
+fn admin_as(
+    token: &str,
+    socket: &Path,
+    method: &str,
+    path: &str,
+    content_type: &str,
+    body: &[u8],
+) -> (u16, Value) {
     let mut stream = UnixStream::connect(socket).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(60)))
         .unwrap();
     let head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: admin\r\nConnection: close\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n",
+        "{method} {path} HTTP/1.1\r\nHost: admin\r\nAuthorization: Bearer {token}\r\nConnection: close\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n",
         body.len()
     );
     let (status, text) = exchange(&mut stream, &head, body);
@@ -180,6 +195,10 @@ fn admin(socket: &Path, method: &str, path: &str, content_type: &str, body: &[u8
 }
 
 fn install(socket: &Path, sfb: &[u8]) -> (u16, Value) {
+    install_as("none", socket, "notes", sfb)
+}
+
+fn install_as(token: &str, socket: &Path, app: &str, sfb: &[u8]) -> (u16, Value) {
     let boundary = "sfboundary7d1";
     let mut body = format!(
         "--{boundary}\r\nContent-Disposition: form-data; name=\"bundle\"; filename=\"app.sfb\"\r\nContent-Type: application/octet-stream\r\n\r\n"
@@ -187,10 +206,11 @@ fn install(socket: &Path, sfb: &[u8]) -> (u16, Value) {
     .into_bytes();
     body.extend_from_slice(sfb);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-    admin(
+    admin_as(
+        token,
         socket,
         "POST",
-        "/v1/apps/notes/installs",
+        &format!("/v1/apps/{app}/installs"),
         &format!("multipart/form-data; boundary={boundary}"),
         &body,
     )
@@ -208,17 +228,18 @@ fn front(url: &str, method: &str, path: &str, body: &str) -> (u16, String) {
     exchange(&mut stream, &head, body.as_bytes())
 }
 
+/// The `bun` that proto installs looks for its version above the folder it runs in.
+fn pin_runtime(root: &Path) {
+    let pins = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.prototools");
+    std::fs::copy(pins, root.join(".prototools")).unwrap();
+}
+
 #[test]
 fn versions_arrive_through_the_admin_socket() {
     let root = std::env::temp_dir().join(format!("sf-serve-install-{}", std::process::id()));
     let _fresh = std::fs::remove_dir_all(&root).is_ok();
     std::fs::create_dir_all(&root).unwrap();
-    let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let _pinned = std::fs::copy(
-        crate_dir.join("../../.prototools"),
-        root.join(".prototools"),
-    )
-    .is_ok();
+    pin_runtime(&root);
     let socket = root.join("admin.sock");
     let config = ServeConfig {
         server: None,
@@ -239,6 +260,7 @@ fn versions_arrive_through_the_admin_socket() {
         install: Some(InstallConfig {
             policy: policy(),
             admin_socket: Some(socket.clone()),
+            admin_token: None,
         }),
     };
     let server = serve(config, |_| {}).expect("the server starts (is Bun on the PATH?)");
@@ -315,6 +337,244 @@ fn versions_arrive_through_the_admin_socket() {
         .collect();
     assert_eq!(actions, ["live", "waiting-approval", "live", "rollback"]);
 
+    server.shutdown();
+    let _cleaned = std::fs::remove_dir_all(&root);
+}
+
+/// A production server starts empty: an app comes, is updated under load and leaves, without a
+/// restart, and every start finds what was installed.
+#[test]
+fn an_app_comes_and_goes_without_a_restart() {
+    let root = std::env::temp_dir().join(format!("sf-serve-floor-{}", std::process::id()));
+    let _fresh = std::fs::remove_dir_all(&root).is_ok();
+    std::fs::create_dir_all(&root).unwrap();
+    pin_runtime(&root);
+    let socket = root.join("admin.sock");
+    let config = ServeConfig {
+        server: Some(sf_serve::server::ServerConfig {
+            instance: Some("inst_01JF0000000000000000000000".into()),
+            ..Default::default()
+        }),
+        apps: Vec::new(),
+        state_dir: root.join("state"),
+        listen: "127.0.0.1:0".parse().unwrap(),
+        base_domain: Some("acme.test".into()),
+        js_runtime: std::env::var_os("STACKFORGE_TEST_JS")
+            .map_or_else(|| "bun".into(), PathBuf::from),
+        policy: quick_policy(None),
+        trust: None,
+        sign_in: None,
+        install: Some(InstallConfig {
+            policy: policy(),
+            admin_socket: Some(socket.clone()),
+            admin_token: Some("t0ken".into()),
+        }),
+    };
+    let server = serve(config.clone(), |_| {}).expect("the server starts empty");
+    let url = server.url().to_owned();
+    assert_eq!(front(&url, "GET", "/notes", "").0, 404);
+
+    // The socket alone does not open the server: an app runs as the same user.
+    let get = |token: &str, path: &str| admin_as(token, &socket, "GET", path, "text/plain", b"");
+    assert_eq!(get("wrong", "/v1/apps").0, 401);
+    assert_eq!(get("t0ken", "/v1/apps").1, json!({ "apps": [] }));
+    let (_, report) = get("t0ken", "/v1/server");
+    assert_eq!(report["instance"], "inst_01JF0000000000000000000000");
+
+    // A refused first bundle leaves nothing behind.
+    let altered = sealed_with(&root, "0.1.0", json!({}), |files| {
+        files.insert("worker/index.js".into(), b"export default {}".to_vec());
+    });
+    assert_eq!(install_as("t0ken", &socket, "notes", &altered).0, 422);
+    assert!(!root.join("state/apps/notes").exists());
+    assert_eq!(front(&url, "GET", "/notes", "").0, 404);
+    let v1 = sealed(&root, "0.1.0", json!({}));
+    assert_eq!(install_as("t0ken", &socket, "mcp", &v1).0, 400);
+
+    let (status, body) = install_as("t0ken", &socket, "notes", &v1);
+    assert_eq!((status, &body["outcome"]), (200, &json!("live")), "{body}");
+    assert_eq!(front(&url, "GET", "/version.txt", "").1, "0.1.0");
+    let kept = front(&url, "POST", "/notes", r#"{"text":"kept"}"#);
+    assert_eq!(kept.0, 200, "{}", kept.1);
+
+    // Requests during an update wait for the new version: none fails.
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let load = {
+        let (url, stop) = (url.clone(), std::sync::Arc::clone(&stop));
+        std::thread::spawn(move || {
+            let mut statuses = Vec::new();
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                statuses.push(front(&url, "GET", "/notes", "").0);
+            }
+            statuses
+        })
+    };
+    let v2 = sealed(&root, "0.2.0", json!({}));
+    let (status, body) = install_as("t0ken", &socket, "notes", &v2);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(front(&url, "GET", "/version.txt", "").1, "0.2.0");
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let statuses = load.join().unwrap();
+    assert!(statuses.iter().all(|s| *s == 200), "{statuses:?}");
+    server.shutdown();
+
+    let server = serve(config, |_| {}).expect("the server starts again");
+    let url = server.url().to_owned();
+    assert_eq!(front(&url, "GET", "/version.txt", "").1, "0.2.0");
+    assert!(front(&url, "GET", "/notes", "").1.contains("kept"));
+    let (status, body) = admin_as(
+        "t0ken",
+        &socket,
+        "DELETE",
+        "/v1/apps/notes",
+        "text/plain",
+        b"",
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(front(&url, "GET", "/notes", "").0, 404);
+    let kept = PathBuf::from(body["kept"].as_str().unwrap());
+    assert!(kept.join("data").is_dir());
+    server.shutdown();
+    let _cleaned = std::fs::remove_dir_all(&root);
+}
+
+/// Answers every request with what `list` holds, or 404.
+fn forgeron(list: std::sync::Arc<std::sync::Mutex<Option<Value>>>) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/revocations", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        use std::io::{Read as _, Write as _};
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                head.extend(byte);
+            }
+            let (status, body) = match &*list.lock().unwrap() {
+                Some(list) => ("200 OK", list.to_string()),
+                None => ("404 Not Found", "{}".to_owned()),
+            };
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    url
+}
+
+/// A server reads Forgeron's list by itself, flags the live version, tells the admins, and takes
+/// the next list from its operator.
+#[test]
+fn a_server_learns_what_forgeron_revoked() {
+    let forgeron_key = SigningKey::from_bytes(&[25; 32]);
+    let list = |sequence: u64, digest: Option<&Value>| {
+        let entries: Vec<Value> = digest
+            .iter()
+            .map(|d| json!({ "kind": "bundle", "subject": d, "reason": "malware", "revokedAt": "2026-12-17T11:00:00Z" }))
+            .collect();
+        let kind = "application/vnd.stackforge.revocations+json";
+        let payload = serde_json::to_vec(&json!({
+            "format": "stackforge.revocations/1", "sequence": sequence, "entries": entries,
+            "issuedAt": "2026-12-17T11:00:00Z", "nextUpdate": "2098-12-24T11:00:00Z",
+        }))
+        .unwrap();
+        let sig = forgeron_key.sign(&pre_auth_encoding(kind, &payload));
+        json!({
+            "payloadType": kind, "payload": STANDARD.encode(&payload),
+            "signatures": [{ "keyid": "forgeron-revocation-test", "sig": STANDARD.encode(sig.to_bytes()) }]
+        })
+    };
+    let mut trusted = policy();
+    let mut root = serde_json::to_value(&trusted.root).unwrap();
+    root["authorities"].as_array_mut().unwrap().push(json!({
+        "id": "forgeron-revocation-test", "role": "revocation",
+        "key": { "alg": "ed25519", "spki": ed25519_spki(&forgeron_key.verifying_key()) },
+        "validFrom": "2026-01-01T00:00:00Z"
+    }));
+    trusted.root = serde_json::from_value(root).unwrap();
+
+    let root = std::env::temp_dir().join(format!("sf-serve-revoked-{}", std::process::id()));
+    let _fresh = std::fs::remove_dir_all(&root).is_ok();
+    std::fs::create_dir_all(&root).unwrap();
+    pin_runtime(&root);
+    let socket = root.join("admin.sock");
+    let served = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let config = ServeConfig {
+        server: Some(sf_serve::server::ServerConfig {
+            revocations: Some(forgeron(std::sync::Arc::clone(&served))),
+            ..Default::default()
+        }),
+        apps: Vec::new(),
+        state_dir: root.join("state"),
+        listen: "127.0.0.1:0".parse().unwrap(),
+        base_domain: Some("acme.test".into()),
+        js_runtime: std::env::var_os("STACKFORGE_TEST_JS")
+            .map_or_else(|| "bun".into(), PathBuf::from),
+        policy: quick_policy(None),
+        trust: None,
+        sign_in: Some(sf_serve::sign_in::SignInConfig::default()),
+        install: Some(InstallConfig {
+            policy: trusted,
+            admin_socket: Some(socket.clone()),
+            admin_token: None,
+        }),
+    };
+    let report = || admin(&socket, "GET", "/v1/server", "text/plain", b"").1["revocations"].clone();
+
+    let server = serve(config.clone(), |_| {}).unwrap();
+    {
+        let members = server.org().unwrap().members();
+        let ada = members.add_person("ada@acme.test", None, false, 0).unwrap();
+        members.add_to_team("admin", &ada).unwrap();
+        members.add_person("bob@acme.test", None, false, 0).unwrap();
+    }
+    let bundle = sealed(&root, "0.1.0", json!({}));
+    let (status, live) = install(&socket, &bundle);
+    assert_eq!(status, 200, "{live}");
+    assert_eq!(report()["sequence"], 0);
+    server.shutdown();
+
+    // The list is read as the server starts.
+    *served.lock().unwrap() = Some(list(1, Some(&live["digest"])));
+    let server = serve(config, |_| {}).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while report()["sequence"] != 1 {
+        assert!(std::time::Instant::now() < deadline, "{}", report());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        report()["live"],
+        json!([{ "app": "notes", "version": "0.1.0", "reason": "malware" }])
+    );
+    let mails: Vec<String> = std::fs::read_dir(root.join("state/outbox"))
+        .unwrap()
+        .map(|mail| std::fs::read_to_string(mail.unwrap().path()).unwrap())
+        .filter(|mail| mail.contains("Subject: Forgeron revoked an app you use"))
+        .collect();
+    assert_eq!(mails.len(), 1, "{mails:?}");
+    assert!(mails[0].contains("To: ada@acme.test"), "{mails:?}");
+
+    // The next one comes by hand; an older one does not come back.
+    let bring = |list: &Value| {
+        let body = list.to_string();
+        admin(
+            &socket,
+            "POST",
+            "/v1/revocations",
+            "application/json",
+            body.as_bytes(),
+        )
+    };
+    assert_eq!(
+        bring(&list(2, Some(&live["digest"]))),
+        (200, json!({ "sequence": 2, "flagged": [] }))
+    );
+    assert_eq!(bring(&list(1, None)).1["error"]["code"], "SF6010");
     server.shutdown();
     let _cleaned = std::fs::remove_dir_all(&root);
 }

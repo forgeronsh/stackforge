@@ -354,6 +354,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("admin.apps.versions", None),
     ("admin.trust.get", None),
     ("admin.trust.set", None),
+    ("admin.trust.check", None),
     ("admin.apps.approve", None),
     ("admin.apps.decline", None),
     ("admin.apps.rollback", None),
@@ -365,6 +366,11 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("admin.secrets.set", None),
     ("admin.secrets.delete", None),
     ("admin.audit.search", None),
+    ("admin.logs.search", None),
+    ("admin.logs.run", None),
+    ("admin.metrics.get", None),
+    ("admin.errors.list", None),
+    ("telemetry.write", None),
 ];
 
 /// The ops guarded by a Trust permission instead of a declared resource, with that permission.
@@ -386,6 +392,7 @@ pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("admin.apps.versions", "system.apps.manage"),
     ("admin.trust.get", "system.apps.manage"),
     ("admin.trust.set", "system.apps.manage"),
+    ("admin.trust.check", "system.apps.manage"),
     ("admin.apps.approve", "system.apps.manage"),
     ("admin.apps.decline", "system.apps.manage"),
     ("admin.apps.rollback", "system.apps.manage"),
@@ -397,6 +404,10 @@ pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("admin.secrets.set", "system.apps.manage"),
     ("admin.secrets.delete", "system.apps.manage"),
     ("admin.audit.search", "system.audit.read"),
+    ("admin.logs.search", "system.logs.read"),
+    ("admin.logs.run", "system.logs.read"),
+    ("admin.metrics.get", "system.logs.read"),
+    ("admin.errors.list", "system.logs.read"),
 ];
 
 /// Whether an op belongs to the Administration (P2-14): the server answers it, as the admin of

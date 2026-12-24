@@ -299,7 +299,9 @@ describe("the installer of the Organization Host", () => {
     installer.decline("acct_01JFXAAAAAAAAAAAAAAAAAAAAA", later(2));
     expect(installer.state.pending).toBeNull();
     await installer.receive(asks, {}, policy(), later(3));
-    expect(await installer.approve("acct_01JFXAAAAAAAAAAAAAAAAAAAAA", later(4))).toMatchObject({
+    expect(
+      await installer.approve("acct_01JFXAAAAAAAAAAAAAAAAAAAAA", policy(), later(4)),
+    ).toMatchObject({
       kind: "live",
     });
     expect(runtime.serving).toBe("1.1.0");
@@ -327,7 +329,7 @@ describe("the installer of the Organization Host", () => {
       NOW,
     );
     runtime.rows.push("tagged");
-    const back = await installer.rollback("1.0.0", "code-only", later(1));
+    const back = await installer.rollback("1.0.0", "code-only", policy(), later(1));
     expect(back).toMatchObject({ kind: "live", release: { version: "1.0.0" } });
     expect(runtime.rows).toEqual(["a note", "tagged"]);
     expect(runtime.restores).toBe(0);
@@ -382,8 +384,10 @@ describe("the installer of the Organization Host", () => {
     const live = await installer.receive(v2, { confirmed: [DROP[0]] }, policy(), later(1));
     expect(live).toMatchObject({ kind: "live", release: { destructive: [DROP[0]] } });
     runtime.rows.push("written after");
-    expect(await refusal(installer.rollback("1.0.0", "code-only", later(2)))).toBe("SF7008");
-    await installer.rollback("1.0.0", "before-migration", later(3));
+    expect(await refusal(installer.rollback("1.0.0", "code-only", policy(), later(2)))).toBe(
+      "SF7008",
+    );
+    await installer.rollback("1.0.0", "before-migration", policy(), later(3));
     expect(runtime.restores).toBe(1);
     expect(runtime.rows).toEqual(["a note"]);
     expect(runtime.serving).toBe("1.0.0");
@@ -412,6 +416,63 @@ describe("the installer of the Organization Host", () => {
     expect(runtime.ran).toEqual([NOTES[0]]);
     expect(installer.state.current?.version).toBe("1.0.0");
     expect(installer.history.at(-1)).toMatchObject({ action: "failed", version: "1.1.0" });
+  });
+
+  it("never brings a revoked version back, nor approves one", async () => {
+    const { runtime, installer } = setup();
+    const v1 = await bundle({ version: "1.0.0", migrations: [NOTES] });
+    await installer.receive(v1, {}, policy(), NOW);
+    await installer.receive(
+      await bundle({ version: "1.1.0", migrations: [NOTES] }),
+      {},
+      policy(),
+      NOW,
+    );
+    const old = installer.state.kept[0]!;
+    const without = (what: string): SealPolicy => ({ ...policy(), revoked: new Set([what]) });
+    expect(
+      await refusal(
+        installer.rollback("1.0.0", "code-only", without(`bundle:${old.digest}`), later(1)),
+      ),
+    ).toBe("SF6005");
+    const asks = await bundle({
+      version: "1.2.0",
+      migrations: [NOTES],
+      permissions: { "db.notes": { level: "standard" }, "email.send": { level: "sensitive" } },
+    });
+    await installer.receive(asks, {}, policy(), later(1));
+    expect(
+      await refusal(installer.approve("acct_x", without("authority:moreau-root"), later(2))),
+    ).toBe("SF6005");
+    expect(runtime.serving).toBe("1.1.0");
+    // A version kept from before `relies` was recorded stands on its bundle and its keys.
+    delete old.relies;
+    expect(
+      await refusal(
+        installer.rollback("1.0.0", "code-only", without("authority:moreau-root"), later(2)),
+      ),
+    ).toBe("SF6005");
+  });
+
+  it("asks who deploys to be who sealed", async () => {
+    const { installer } = setup();
+    const v1 = await bundle({ version: "1.0.0", migrations: [NOTES] });
+    expect(await refusal(installer.receive(v1, { publisher: "acct_x" }, policy(), NOW))).toBe(
+      "SF6004",
+    );
+  });
+
+  it("runs the first migrations of a version its developer sealed alone, then asks for each", () => {
+    const m = (name: string) => ({ name, digest: "sha256:0", sql: "CREATE TABLE t (id);" });
+    const publisher = { account: "acct_x", handle: "lea", device: "dev_x" };
+    const development = { sealedBy: [], distribution: "development" as const, publisher };
+    expect(rule({ ran: [], pending: [m("1")], ...development })).toEqual({ destructive: [] });
+    expect(rule({ ran: [m("1")], pending: [m("2")], ...development })).toEqual({
+      destructive: ["2"],
+    });
+    expect(rule({ ran: [], pending: [m("1")], ...development, publisher: null })).toMatchObject({
+      code: "SF7009",
+    });
   });
 
   it("keeps ten versions at most", async () => {

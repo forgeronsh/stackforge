@@ -9,8 +9,9 @@ import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { create } from "../test/authenticator.ts";
-import { deployCloud, notesBundle } from "../test/deploy.ts";
+import { deployCloud, notesBundle, publisherSeal } from "../test/deploy.ts";
 import type { Workerd } from "./testing.ts";
+import { readZip } from "./zip.ts";
 
 let worker: Workerd;
 
@@ -20,7 +21,7 @@ const sha256 = (bytes: Uint8Array | string) =>
   `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 
 beforeAll(async () => {
-  worker = await deployCloud("moreau");
+  worker = await deployCloud("moreau", { SF_OPERATOR_TOKEN: OPERATOR });
 }, 60_000);
 
 afterAll(async () => {
@@ -28,6 +29,19 @@ afterAll(async () => {
 });
 
 const ACCOUNT = "https://console.forgeron.test";
+const OPERATOR = "operator-token-of-the-tests-0123456789abcdef";
+/** A developer: the calls of their CLI, and what their device signs. */
+interface Dev {
+  call(
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<{ status: number; body: Record<string, unknown> & unknown[] }>;
+  device: string;
+  signBytes(message: Uint8Array<ArrayBuffer>): Promise<Uint8Array>;
+}
+/** The developers of these tests, by handle. */
+const devs = new Map<string, Dev>();
 
 const at = (url: string, init: RequestInit & { cookie?: string } = {}) =>
   worker.fetch("/", {
@@ -120,27 +134,39 @@ async function developer(handle: string) {
       },
       ...(method === "GET" ? {} : { body: raw }),
     });
-    const text = await reply.text();
+    const bytes = new Uint8Array(await reply.arrayBuffer());
+    const text = new TextDecoder().decode(bytes);
     let parsed: unknown = text;
     try {
       parsed = JSON.parse(text);
     } catch {
       // NDJSON stays text.
     }
-    return { status: reply.status, body: parsed as Record<string, unknown> & unknown[] };
+    return { status: reply.status, body: parsed as Record<string, unknown> & unknown[], bytes };
   };
-  return { call, device, signBytes };
+  const dev = { call, device, signBytes };
+  devs.set(handle, dev);
+  return dev;
 }
+
+/** One method of the Organization's own object. */
+const org = async (method: string, ...args: unknown[]) =>
+  (await (
+    await worker.fetch("/__test/org?org=moreau", {
+      method: "POST",
+      body: JSON.stringify({ method, args }),
+    })
+  ).json()) as { result: unknown };
 
 /**
  * A project's source as `stackforge deploy` lists it. The builder of the tests builds a source
  * into its file `bundle.sfb`.
  */
-async function source(version: string) {
+async function source(version: string, app?: string) {
   const files = new Map<string, Uint8Array>([
     ["app.ts", new TextEncoder().encode(`export default { version: "${version}" };\n`)],
     ["bun.lock", new TextEncoder().encode("{}\n")],
-    ["bundle.sfb", await notesBundle(version)],
+    ["bundle.sfb", await notesBundle(version, app)],
     ["package.json", new TextEncoder().encode('{"name":"notes"}\n')],
   ]);
   const listed = [...files].map(([path, bytes]) => ({
@@ -151,15 +177,13 @@ async function source(version: string) {
   return { files, listed };
 }
 
-type Dev = Awaited<ReturnType<typeof developer>>;
-
 /** `stackforge deploy`, as the CLI drives it: create, upload, start, follow, seal. */
-async function deploy(dev: Dev, version: string, built?: string) {
-  const { files, listed } = await source(version);
-  const created = await dev.call("POST", "/v1/orgs/moreau/apps/lea.notes/deploys", {
+async function deploy(dev: Dev, version: string, built?: string, app = "lea.notes") {
+  const { files, listed } = await source(version, app);
+  const created = await dev.call("POST", `/v1/orgs/moreau/apps/${app}/deploys`, {
     format: "stackforge.deploy-request/1",
     organization: "moreau",
-    app: "lea.notes",
+    app,
     from: {
       kind: "source",
       files: listed,
@@ -187,25 +211,11 @@ async function deploy(dev: Dev, version: string, built?: string) {
     if (deployState.state === "failed") throw new Error(JSON.stringify(deployState.error));
   }
   const needs = deployState.needs as { seal: { statement: string; bundle: string } };
-  const payload = Buffer.from(needs.seal.statement, "base64");
-  const type = "application/vnd.in-toto+json";
-  const pae = Buffer.concat([
-    Buffer.from(`DSSEv1 ${type.length} ${type} ${payload.length} `),
-    payload,
-  ]);
-  const sig = toBase64(await dev.signBytes(pae));
-  const sealed = await dev.call("POST", `/v1/deploys/${id}/seal`, {
-    entry: {
-      role: "publisher",
-      mediaType: "application/vnd.dev.sigstore.bundle.v0.3+json",
-      verificationMaterial: { publicKey: { hint: dev.device }, tlogEntries: [] },
-      dsseEnvelope: {
-        payload: needs.seal.statement,
-        payloadType: type,
-        signatures: [{ sig, keyid: dev.device }],
-      },
-    },
-  });
+  const sealed = await dev.call(
+    "POST",
+    `/v1/deploys/${id}/seal`,
+    await publisherSeal(dev, needs.seal.statement),
+  );
   return { id, missing, sealed, bundle: needs.seal.bundle };
 }
 
@@ -263,6 +273,24 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect(second.sealed.body).toMatchObject({ state: "live", version: "1.1.0" });
 
     const status = await lea.call("GET", "/v1/orgs/moreau/apps/lea.notes");
+    // The owner of the Organization reads what the app logged, by its id or its address label.
+    const filter = encodeURIComponent(JSON.stringify({ level: "warn", limit: 5 }));
+    for (const app of ["lea.notes", "notes"]) {
+      const base = `/v1/orgs/moreau/apps/${app}`;
+      expect(await lea.call("GET", `${base}/logs?filter=${filter}`)).toMatchObject({
+        status: 200,
+        body: { runs: [], more: false },
+      });
+      expect((await lea.call("GET", `${base}/logs/none`)).body).toEqual({ detail: null });
+      expect((await lea.call("GET", `${base}/metrics`)).body).toMatchObject({ step: "hour" });
+      expect((await lea.call("GET", `${base}/errors`)).body).toEqual({ errors: [] });
+    }
+    expect((await lea.call("GET", "/v1/orgs/moreau/apps/gone/logs")).status).toBe(404);
+    expect((await lea.call("GET", "/v1/orgs/moreau/apps/notes/logs/%zz")).status).toBe(400);
+    const bad = encodeURIComponent('{"level":"loud"}');
+    expect((await lea.call("GET", `/v1/orgs/moreau/apps/notes/logs?filter=${bad}`)).status).toBe(
+      400,
+    );
     expect(status.body).toMatchObject({
       app: "lea.notes",
       address: "https://notes-moreau.forgeron.test/",
@@ -270,6 +298,27 @@ describe("stackforge deploy against Forgeron Cloud", () => {
       kept: [{ version: "1.0.0" }],
       waiting: null,
     });
+
+    // A version it keeps, as the .sfb it installed, both seals in it: what `verify` reads.
+    const path = "/v1/orgs/moreau/apps/lea.notes/versions";
+    const kept = await lea.call("GET", `${path}/1.0.0/bundle`);
+    expect(kept.status).toBe(200);
+    const unzipped = await readZip(kept.bytes);
+    if (!unzipped.ok) throw new Error(JSON.stringify(unzipped));
+    const envelope = JSON.parse(new TextDecoder().decode(unzipped.files.get("signature.json"))) as {
+      signatures: { role: string }[];
+    };
+    expect(envelope.signatures.map((s) => s.role)).toEqual(["publisher", "build"]);
+    expect(await lea.call("GET", `${path}/0.9.0/bundle`)).toMatchObject({
+      status: 404,
+      body: { error: { code: "SF7001" } },
+    });
+    const eve = await developer("mallory");
+    expect((await eve.call("GET", `${path}/1.0.0/bundle`)).status).toBe(403);
+    // What the seals are checked against is public.
+    const root = await at(`${ACCOUNT}/v1/trust-root`);
+    expect(root.status).toBe(200);
+    expect(await root.json()).toMatchObject({ format: "stackforge.trust-root/1" });
 
     // Back to 1.0.0: no migration in between, so no data to restore.
     const back = await lea.call("POST", "/v1/orgs/moreau/apps/lea.notes/rollbacks", {
@@ -310,6 +359,7 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     const theirs = await eve.call("POST", "/v1/orgs/moreau/apps/eve.notes/deploys", {});
     expect(theirs).toMatchObject({ status: 403, body: { error: { code: "SF7002" } } });
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes")).status).toBe(403);
+    expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/logs")).status).toBe(403);
 
     const bytes = new TextEncoder().encode("hello");
     const lie = await eve.call("PUT", `/v1/blobs/${sha256("other")}`, bytes);
@@ -357,6 +407,216 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect((await lea.call("GET", `/v1/deploys/${id}`)).status).toBe(404);
     expect((await eve.call("POST", `/v1/deploys/${id}/cancel`, {})).body).toMatchObject({
       state: "cancelled",
+    });
+  });
+
+  it("takes the versions of the developers an Organization vouches for, until they leave", async () => {
+    const lea = devs.get("lea")!;
+    const sam = await developer("sam");
+    const refused = { status: 403, body: { error: { code: "SF7002" } } };
+    const theirs = "/v1/orgs/moreau/apps/sam.ideas";
+    expect(await sam.call("POST", `${theirs}/deploys`, {})).toMatchObject(refused);
+    expect(await sam.call("POST", "/v1/orgs/moreau/developers", { handle: "sam" })).toMatchObject(
+      refused,
+    );
+    const vouched = await lea.call("POST", "/v1/orgs/moreau/developers", { handle: "@sam" });
+    expect(vouched.status).toBe(201);
+
+    // Their own app, then one in the name of the Organization: their certificate lists it.
+    for (const app of ["sam.ideas", "moreau.board"]) {
+      const { sealed } = await deploy(sam, "1.0.0", undefined, app);
+      expect(sealed.body).toMatchObject({ app, state: "live", version: "1.0.0" });
+    }
+    // They read what their own app logs; the others' logs are the owner's to read.
+    expect((await sam.call("GET", `${theirs}/logs`)).status).toBe(200);
+    for (const app of ["lea.notes", "notes", "moreau.board"])
+      expect(await sam.call("GET", `/v1/orgs/moreau/apps/${app}/logs`)).toMatchObject(refused);
+    // The address of another app is not theirs to take.
+    expect((await deploy(sam, "1.0.0", undefined, "sam.notes")).sealed.body).toMatchObject({
+      state: "failed",
+      error: { code: "SF7009", message: expect.stringContaining("lea.notes") },
+    });
+    const { result: state } = await org("installState", "moreau.board");
+    expect(state).toMatchObject({ current: { publisher: { handle: "sam" } } });
+
+    const left = await lea.call("DELETE", "/v1/orgs/moreau/developers/sam");
+    expect(left).toMatchObject({ status: 200, body: { handle: "sam", revoked: true } });
+    expect(await sam.call("POST", `${theirs}/deploys`, {})).toMatchObject(refused);
+    // What they sealed keeps running.
+    expect((await org("installState", "moreau.board")).result).toMatchObject({
+      current: { version: "1.0.0" },
+    });
+  });
+
+  it("tells the admins of a revocation, once, and lets them check for themselves", async () => {
+    const lea = devs.get("lea")!;
+    const live = async () =>
+      (await lea.call("GET", "/v1/orgs/moreau/apps/lea.notes")).body.live as { version: string };
+    const { version } = await live();
+    const { result } = await org("installState", "lea.notes");
+    const { digest } = (result as { current: { digest: string } }).current;
+    const admin = String((await org("addPerson", { email: "claire@moreau.test" })).result);
+    await org("addToTeam", admin, "admin");
+    await worker.fetch("/__test/mail");
+    const check = async () =>
+      (await org("admin", "admin.trust.check", {}, admin, "admin")).result as {
+        ok: boolean;
+        value: { sequence: number; stale: boolean; versions: Record<string, unknown>[] };
+      };
+    const before = await check();
+    expect(before).toMatchObject({ ok: true, value: { stale: false } });
+    expect(before.value.versions.filter((v) => v.revoked !== null)).toEqual([]);
+
+    const revoke = (entry: unknown) =>
+      at(`${ACCOUNT}/v1/operator/revocations/add`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${OPERATOR}`, "content-type": "application/json" },
+        body: JSON.stringify(entry),
+      }).then((r) => r.json());
+    expect(
+      await revoke({ kind: "bundle", subject: digest, reason: "vulnerability" }),
+    ).toMatchObject({ ok: true, waiting: [] });
+
+    const mails = async () =>
+      ((await (await worker.fetch("/__test/mail")).json()) as { to: string; text: string }[]).map(
+        ({ to, text }) => ({ to, text: JSON.parse(text) as unknown }),
+      );
+    expect(await mails()).toEqual([
+      {
+        to: "claire@moreau.test",
+        text: [{ app: "lea.notes", version, reason: "vulnerability" }],
+      },
+    ]);
+    // Something else revoked later does not write to them again.
+    await revoke({ kind: "bundle", subject: `sha256:${"9".repeat(64)}`, reason: "malware" });
+    expect(await mails()).toEqual([]);
+
+    // Still in service, flagged; and anybody reads the signed list.
+    expect(await live()).toMatchObject({ version });
+    const after = await check();
+    expect(after.value.sequence).toBe(before.value.sequence + 2);
+    expect(after.value.versions.filter((v) => v.revoked !== null)).toEqual([
+      expect.objectContaining({
+        app: "lea.notes",
+        version,
+        state: "live",
+        revoked: expect.objectContaining({ kind: "bundle", reason: "vulnerability" }),
+      }),
+    ]);
+    const list = (await (await at(`${ACCOUNT}/v1/revocations`)).json()) as { payload: string };
+    expect(JSON.parse(Buffer.from(list.payload, "base64").toString())).toMatchObject({
+      format: "stackforge.revocations/1",
+      sequence: after.value.sequence,
+    });
+
+    // Another version replaces it, and the revoked one does not come back.
+    const next = await deploy(lea, "1.3.0");
+    expect(next.sealed.body).toMatchObject({ state: "live", version: "1.3.0" });
+    expect(
+      await lea.call("POST", "/v1/orgs/moreau/apps/lea.notes/rollbacks", {
+        to: version,
+        restore: "none",
+      }),
+    ).toMatchObject({ status: 409, body: { state: "failed", error: { code: "SF6005" } } });
+  });
+
+  it("takes a bundle built on the workstation as a development version only", async () => {
+    const lea = devs.get("lea")!;
+    const send = async (distribution: string, bundle: Uint8Array) => {
+      const digest = sha256(bundle);
+      const created = await lea.call("POST", "/v1/orgs/moreau/apps/lea.notes/deploys", {
+        format: "stackforge.deploy-request/1",
+        organization: "moreau",
+        app: "lea.notes",
+        from: { kind: "bundle", bundle: { digest, size: bundle.length }, distribution },
+        cli: { version: "0.1.0" },
+      });
+      if (created.status !== 201) return created;
+      await lea.call("PUT", `/v1/blobs/${digest}`, bundle);
+      return lea.call("POST", `/v1/deploys/${String(created.body.id)}/start`, {});
+    };
+    const bundle = await notesBundle("1.5.0-dev.1");
+    await lea.call("POST", "/v1/orgs/moreau/developer-mode", { enabled: false });
+    expect(await send("development", bundle)).toMatchObject({
+      status: 409,
+      body: { error: { code: "SF7009" } },
+    });
+    await lea.call("POST", "/v1/orgs/moreau/developer-mode", { enabled: true });
+    // Nobody checked it: it cannot pass for a version of the Organization.
+    expect(await send("internal", bundle)).toMatchObject({
+      status: 400,
+      body: { error: { code: "SF7001" } },
+    });
+    // Another app's bundle, or something that is no bundle.
+    for (const wrong of [await notesBundle("1.5.0-dev.1", "lea.crm"), new Uint8Array([1, 2, 3])])
+      expect((await send("development", wrong)).body).toMatchObject({
+        state: "failed",
+        error: { code: "SF7001" },
+      });
+
+    const waiting = await send("development", bundle);
+    expect(waiting.body).toMatchObject({
+      state: "waiting-seal",
+      version: "1.5.0-dev.1",
+      distribution: "development",
+    });
+    const { seal } = waiting.body.needs as { seal: { statement: string } };
+    const said = JSON.parse(Buffer.from(seal.statement, "base64").toString());
+    expect(said.predicate).toMatchObject({
+      distribution: "development",
+      signedFor: "moreau",
+      signer: { via: "workstation" },
+    });
+    // Forgeron does not seal it, so it does not date it either.
+    expect(said.predicate).not.toHaveProperty("builtAt");
+    const live = await lea.call(
+      "POST",
+      `/v1/deploys/${String(waiting.body.id)}/seal`,
+      await publisherSeal(lea, seal.statement),
+    );
+    expect(live.body).toMatchObject({ state: "live", version: "1.5.0-dev.1" });
+  });
+
+  it("keeps its own instance id, and an isolated instance takes only what Forgeron built", async () => {
+    const lea = devs.get("lea")!;
+    const { result: instance } = await org("instance");
+    expect(instance).toMatch(/^inst_[0-9A-HJKMNP-TV-Z]{26}$/);
+    await org("setIsolation", { on: true, allow: ["feature.ai", "feature.ai"] });
+    expect((await org("isolation")).result).toEqual({ on: true, allow: ["feature.ai"] });
+    expect((await deploy(lea, "1.6.0")).sealed.body).toMatchObject({ state: "live" });
+    await org("setIsolation", { on: false, allow: [] });
+    expect((await org("isolation")).result).toEqual({ on: false, allow: [] });
+    expect((await org("instance")).result).toBe(instance);
+  });
+
+  it("moves the date of a theft earlier, never later", async () => {
+    const stolen = async (compromisedAt?: string) => {
+      const answer = await at(`${ACCOUNT}/v1/operator/revocations/add`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${OPERATOR}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "device",
+          subject: "dev_01JF0000000000000000000ZED",
+          reason: "key-compromise",
+          ...(compromisedAt === undefined ? {} : { compromisedAt }),
+        }),
+      });
+      expect(await answer.json()).toMatchObject({ ok: true });
+      const list = (await (await at(`${ACCOUNT}/v1/revocations`)).json()) as { payload: string };
+      const { sequence, entries } = JSON.parse(Buffer.from(list.payload, "base64").toString()) as {
+        sequence: number;
+        entries: { subject: string; compromisedAt?: string }[];
+      };
+      const entry = entries.find((e) => e.subject === "dev_01JF0000000000000000000ZED");
+      return { sequence, since: entry?.compromisedAt };
+    };
+    const first = await stolen("2026-12-10T00:00:00Z");
+    expect(first.since).toBe("2026-12-10T00:00:00Z");
+    expect(await stolen("2026-12-12T00:00:00Z")).toEqual(first);
+    expect(await stolen()).toEqual(first);
+    expect(await stolen("2026-12-08T00:00:00Z")).toEqual({
+      sequence: first.sequence + 1,
+      since: "2026-12-08T00:00:00Z",
     });
   });
 });

@@ -8,10 +8,13 @@ export {
   type Asks,
   type Distribution,
   type InstallRefusal,
+  type PartnerGrant,
+  type Publisher,
   type SealCheck,
   type SealPolicy,
   type Sealed,
 } from "./seal.ts";
+export { acceptRevocations, reliesOf, revocationOf, shownLevel } from "./revocations.ts";
 export {
   DESTRUCTIVE_MARK,
   addedAccess,

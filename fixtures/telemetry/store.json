@@ -1,0 +1,1486 @@
+{
+  "about": "What the host keeps of the runs of an app: the same steps give the same answers in host-core (telemetry.ts) and in sf-host (telemetry.rs). `now` is in milliseconds since the start.",
+  "start": "2026-12-24T10:00:00Z",
+  "version": "1.2.0",
+  "steps": [
+    {
+      "now": 0,
+      "open": {
+        "id": "r1",
+        "kind": "api",
+        "name": "deals.move",
+        "path": "/api/deals.move",
+        "person": "per_marie"
+      }
+    },
+    {
+      "now": 5,
+      "call": {
+        "run": "r1",
+        "op": "database.query",
+        "target": "main",
+        "ms": 3.04,
+        "error": null,
+        "detail": "SELECT 1"
+      }
+    },
+    {
+      "now": 9,
+      "hide": "not-a-real-value"
+    },
+    {
+      "now": 40,
+      "close": {
+        "run": {
+          "id": "r1",
+          "kind": "api",
+          "name": "deals.move",
+          "path": "/api/deals.move",
+          "person": "per_marie"
+        },
+        "end": {
+          "status": 200
+        },
+        "ms": 40
+      }
+    },
+    {
+      "now": 45,
+      "write": {
+        "run": "r1",
+        "batch": {
+          "lines": [
+            {
+              "level": "info",
+              "message": "Deal moved",
+              "at": "2026-12-24T10:00:00.020Z",
+              "fields": {
+                "dealId": "deal_1",
+                "amount": 12.5,
+                "apiToken": "abc",
+                "tokens": 42,
+                "nested": {
+                  "Authorization": "Bearer x",
+                  "list": [
+                    "not-a-real-value!"
+                  ]
+                }
+              }
+            },
+            {
+              "level": "debug",
+              "message": "key not-a-real-value used",
+              "at": "2026-12-24T10:00:00.021Z"
+            }
+          ],
+          "spans": [
+            {
+              "name": "price",
+              "at": "2026-12-24T10:00:00.010Z",
+              "ms": 7.26,
+              "ok": true
+            }
+          ],
+          "counts": {
+            "deals.moved": 1,
+            "constructor": 2
+          }
+        }
+      },
+      "dropped": 0
+    },
+    {
+      "now": 60000,
+      "open": {
+        "id": "r2",
+        "kind": "api",
+        "name": "deals.move",
+        "path": "/api/deals.move",
+        "person": "per_paul"
+      }
+    },
+    {
+      "now": 60002,
+      "call": {
+        "run": "r2",
+        "op": "http.fetch",
+        "target": "api.example.com",
+        "ms": 2,
+        "error": "unavailable",
+        "detail": null
+      }
+    },
+    {
+      "now": 60003,
+      "write": {
+        "run": "r2",
+        "batch": {
+          "error": {
+            "type": "TypeError",
+            "message": "deal 42 has no stage",
+            "stack": "TypeError: deal 42 has no stage\n    at async moveDeal (worker/index.js:10:4)\n    at run (worker/index.js:90:1)"
+          }
+        }
+      },
+      "dropped": 0
+    },
+    {
+      "now": 60300,
+      "close": {
+        "run": {
+          "id": "r2",
+          "kind": "api",
+          "name": "deals.move",
+          "path": "/api/deals.move",
+          "person": "per_paul"
+        },
+        "end": {
+          "status": 500
+        },
+        "ms": 300
+      }
+    },
+    {
+      "now": 60300,
+      "close": {
+        "run": {
+          "id": "r2",
+          "kind": "api",
+          "name": "deals.move",
+          "path": "/api/deals.move",
+          "person": "per_paul"
+        },
+        "end": {
+          "status": 500
+        },
+        "ms": 300
+      }
+    },
+    {
+      "now": 61000,
+      "open": {
+        "id": "r3",
+        "kind": "api",
+        "name": "deals.move",
+        "path": "/api/deals.move",
+        "person": null
+      }
+    },
+    {
+      "now": 61010,
+      "close": {
+        "run": {
+          "id": "r3",
+          "kind": "api",
+          "name": "deals.move",
+          "path": "/api/deals.move",
+          "person": null
+        },
+        "end": {
+          "status": 200
+        },
+        "ms": 10
+      }
+    },
+    {
+      "now": 61012,
+      "write": {
+        "run": "r3",
+        "batch": {
+          "error": {
+            "type": "TypeError",
+            "message": "deal 43 has no stage",
+            "stack": "TypeError: deal 43 has no stage\n    at async moveDeal (worker/index.js:10:4)"
+          }
+        }
+      },
+      "dropped": 0
+    },
+    {
+      "now": 3700000,
+      "close": {
+        "run": {
+          "id": "job1",
+          "kind": "cron",
+          "name": "digest"
+        },
+        "end": {
+          "ok": false,
+          "error": {
+            "type": "AppStopped",
+            "message": "No answer after 30000 ms (run 7f3a-11)"
+          }
+        },
+        "ms": 30000
+      }
+    },
+    {
+      "now": 3700001,
+      "write": {
+        "run": "lost",
+        "batch": {
+          "lines": [
+            {
+              "level": "warn",
+              "message": "Été 100%",
+              "at": "2026-12-24T11:01:40Z"
+            }
+          ]
+        }
+      },
+      "dropped": 0
+    },
+    {
+      "now": 3700002,
+      "write": {
+        "run": null,
+        "batch": {
+          "lines": [
+            {
+              "level": "warn",
+              "message": "nowhere",
+              "at": "2026-12-24T11:01:40Z"
+            }
+          ]
+        }
+      },
+      "dropped": 1
+    },
+    {
+      "now": 3702002,
+      "write": {
+        "run": "lost",
+        "batch": {
+          "lines": [
+            {
+              "level": "info",
+              "message": "still going",
+              "at": "2026-12-24T11:01:42Z"
+            }
+          ]
+        }
+      },
+      "dropped": 0
+    },
+    {
+      "now": 3800000,
+      "close": {
+        "run": {
+          "id": "s0",
+          "kind": "mcp",
+          "name": "mcp"
+        },
+        "end": {
+          "status": 500,
+          "error": {
+            "type": "StackforgeError",
+            "message": "no such column: 12",
+            "stack": "StackforgeError: no such column: 12\n    at HostSession.call (worker/index.js:7:1)"
+          }
+        },
+        "ms": 1.25
+      }
+    },
+    {
+      "now": 3800001,
+      "close": {
+        "run": {
+          "id": "s1",
+          "kind": "mcp",
+          "name": "mcp"
+        },
+        "end": {
+          "status": 500,
+          "error": {
+            "type": "StackforgeError",
+            "message": "no such table: deal",
+            "stack": "StackforgeError: no such table: deal\n    at HostSession.call (worker/index.js:7:1)"
+          }
+        },
+        "ms": 1.25
+      }
+    },
+    {
+      "now": 3800002,
+      "close": {
+        "run": {
+          "id": "s2",
+          "kind": "mcp",
+          "name": "mcp"
+        },
+        "end": {
+          "status": 500,
+          "error": {
+            "type": "StackforgeError",
+            "message": "no such column: 7",
+            "stack": "StackforgeError: no such column: 7\n    at HostSession.call (worker/index.js:7:1)"
+          }
+        },
+        "ms": 1.25
+      }
+    }
+  ],
+  "reads": [
+    {
+      "read": "search",
+      "args": {},
+      "gives": {
+        "runs": [
+          {
+            "id": "s2",
+            "cursor": 11,
+            "at": "2026-12-24T11:03:20Z",
+            "kind": "mcp",
+            "name": "mcp",
+            "path": null,
+            "person": null,
+            "version": "1.2.0",
+            "status": 500,
+            "ok": false,
+            "ms": 1.3,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "fefa01bbc3ea",
+              "type": "StackforgeError",
+              "message": "no such column: 7"
+            }
+          },
+          {
+            "id": "s1",
+            "cursor": 10,
+            "at": "2026-12-24T11:03:19.999Z",
+            "kind": "mcp",
+            "name": "mcp",
+            "path": null,
+            "person": null,
+            "version": "1.2.0",
+            "status": 500,
+            "ok": false,
+            "ms": 1.3,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "757017150daa",
+              "type": "StackforgeError",
+              "message": "no such table: deal"
+            }
+          },
+          {
+            "id": "s0",
+            "cursor": 9,
+            "at": "2026-12-24T11:03:19.998Z",
+            "kind": "mcp",
+            "name": "mcp",
+            "path": null,
+            "person": null,
+            "version": "1.2.0",
+            "status": 500,
+            "ok": false,
+            "ms": 1.3,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "fefa01bbc3ea",
+              "type": "StackforgeError",
+              "message": "no such column: 12"
+            }
+          },
+          {
+            "id": "lost",
+            "cursor": 8,
+            "at": "2026-12-24T11:01:40.001Z",
+            "kind": "request",
+            "name": "unknown",
+            "path": null,
+            "person": null,
+            "version": "1.2.0",
+            "status": null,
+            "ok": true,
+            "ms": null,
+            "lines": [
+              {
+                "level": "warn",
+                "message": "Été 100%",
+                "at": "2026-12-24T11:01:40Z"
+              },
+              {
+                "level": "info",
+                "message": "still going",
+                "at": "2026-12-24T11:01:42Z"
+              }
+            ],
+            "dropped": 0,
+            "error": null
+          },
+          {
+            "id": "job1",
+            "cursor": 6,
+            "at": "2026-12-24T11:01:10Z",
+            "kind": "cron",
+            "name": "digest",
+            "path": null,
+            "person": null,
+            "version": "1.2.0",
+            "status": null,
+            "ok": false,
+            "ms": 30000,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "96f6eb189c66",
+              "type": "AppStopped",
+              "message": "No answer after 30000 ms (run 7f3a-11)"
+            }
+          },
+          {
+            "id": "r3",
+            "cursor": 5,
+            "at": "2026-12-24T10:01:01Z",
+            "kind": "api",
+            "name": "deals.move",
+            "path": "/api/deals.move",
+            "person": null,
+            "version": "1.2.0",
+            "status": 200,
+            "ok": false,
+            "ms": 10,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "d9037bbbef85",
+              "type": "TypeError",
+              "message": "deal 43 has no stage"
+            }
+          },
+          {
+            "id": "r2",
+            "cursor": 3,
+            "at": "2026-12-24T10:01:00Z",
+            "kind": "api",
+            "name": "deals.move",
+            "path": "/api/deals.move",
+            "person": "per_paul",
+            "version": "1.2.0",
+            "status": 500,
+            "ok": false,
+            "ms": 300,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "d9037bbbef85",
+              "type": "TypeError",
+              "message": "deal 42 has no stage"
+            }
+          },
+          {
+            "id": "r1",
+            "cursor": 2,
+            "at": "2026-12-24T10:00:00Z",
+            "kind": "api",
+            "name": "deals.move",
+            "path": "/api/deals.move",
+            "person": "per_marie",
+            "version": "1.2.0",
+            "status": 200,
+            "ok": true,
+            "ms": 40,
+            "lines": [
+              {
+                "level": "info",
+                "message": "Deal moved",
+                "at": "2026-12-24T10:00:00.020Z",
+                "fields": {
+                  "dealId": "deal_1",
+                  "amount": 12.5,
+                  "apiToken": "[hidden]",
+                  "tokens": 42,
+                  "nested": {
+                    "Authorization": "[hidden]",
+                    "list": [
+                      "[secret]!"
+                    ]
+                  }
+                }
+              },
+              {
+                "level": "debug",
+                "message": "key [secret] used",
+                "at": "2026-12-24T10:00:00.021Z"
+              }
+            ],
+            "dropped": 0,
+            "error": null
+          }
+        ],
+        "more": false
+      }
+    },
+    {
+      "read": "search",
+      "args": {
+        "limit": 2
+      },
+      "gives": {
+        "runs": [
+          {
+            "id": "s2",
+            "cursor": 11,
+            "at": "2026-12-24T11:03:20Z",
+            "kind": "mcp",
+            "name": "mcp",
+            "path": null,
+            "person": null,
+            "version": "1.2.0",
+            "status": 500,
+            "ok": false,
+            "ms": 1.3,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "fefa01bbc3ea",
+              "type": "StackforgeError",
+              "message": "no such column: 7"
+            }
+          },
+          {
+            "id": "s1",
+            "cursor": 10,
+            "at": "2026-12-24T11:03:19.999Z",
+            "kind": "mcp",
+            "name": "mcp",
+            "path": null,
+            "person": null,
+            "version": "1.2.0",
+            "status": 500,
+            "ok": false,
+            "ms": 1.3,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "757017150daa",
+              "type": "StackforgeError",
+              "message": "no such table: deal"
+            }
+          }
+        ],
+        "more": true
+      }
+    },
+    {
+      "read": "search",
+      "args": {
+        "level": "error"
+      },
+      "gives": {
+        "runs": [
+          {
+            "id": "s2",
+            "cursor": 11,
+            "at": "2026-12-24T11:03:20Z",
+            "kind": "mcp",
+            "name": "mcp",
+            "path": null,
+            "person": null,
+            "version": "1.2.0",
+            "status": 500,
+            "ok": false,
+            "ms": 1.3,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "fefa01bbc3ea",
+              "type": "StackforgeError",
+              "message": "no such column: 7"
+            }
+          },
+          {
+            "id": "s1",
+            "cursor": 10,
+            "at": "2026-12-24T11:03:19.999Z",
+            "kind": "mcp",
+            "name": "mcp",
+            "path": null,
+            "person": null,
+            "version": "1.2.0",
+            "status": 500,
+            "ok": false,
+            "ms": 1.3,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "757017150daa",
+              "type": "StackforgeError",
+              "message": "no such table: deal"
+            }
+          },
+          {
+            "id": "s0",
+            "cursor": 9,
+            "at": "2026-12-24T11:03:19.998Z",
+            "kind": "mcp",
+            "name": "mcp",
+            "path": null,
+            "person": null,
+            "version": "1.2.0",
+            "status": 500,
+            "ok": false,
+            "ms": 1.3,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "fefa01bbc3ea",
+              "type": "StackforgeError",
+              "message": "no such column: 12"
+            }
+          },
+          {
+            "id": "job1",
+            "cursor": 6,
+            "at": "2026-12-24T11:01:10Z",
+            "kind": "cron",
+            "name": "digest",
+            "path": null,
+            "person": null,
+            "version": "1.2.0",
+            "status": null,
+            "ok": false,
+            "ms": 30000,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "96f6eb189c66",
+              "type": "AppStopped",
+              "message": "No answer after 30000 ms (run 7f3a-11)"
+            }
+          },
+          {
+            "id": "r3",
+            "cursor": 5,
+            "at": "2026-12-24T10:01:01Z",
+            "kind": "api",
+            "name": "deals.move",
+            "path": "/api/deals.move",
+            "person": null,
+            "version": "1.2.0",
+            "status": 200,
+            "ok": false,
+            "ms": 10,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "d9037bbbef85",
+              "type": "TypeError",
+              "message": "deal 43 has no stage"
+            }
+          },
+          {
+            "id": "r2",
+            "cursor": 3,
+            "at": "2026-12-24T10:01:00Z",
+            "kind": "api",
+            "name": "deals.move",
+            "path": "/api/deals.move",
+            "person": "per_paul",
+            "version": "1.2.0",
+            "status": 500,
+            "ok": false,
+            "ms": 300,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "d9037bbbef85",
+              "type": "TypeError",
+              "message": "deal 42 has no stage"
+            }
+          }
+        ],
+        "more": false
+      }
+    },
+    {
+      "read": "search",
+      "args": {
+        "failed": true,
+        "person": "per_paul"
+      },
+      "gives": {
+        "runs": [
+          {
+            "id": "r2",
+            "cursor": 3,
+            "at": "2026-12-24T10:01:00Z",
+            "kind": "api",
+            "name": "deals.move",
+            "path": "/api/deals.move",
+            "person": "per_paul",
+            "version": "1.2.0",
+            "status": 500,
+            "ok": false,
+            "ms": 300,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "d9037bbbef85",
+              "type": "TypeError",
+              "message": "deal 42 has no stage"
+            }
+          }
+        ],
+        "more": false
+      }
+    },
+    {
+      "read": "search",
+      "args": {
+        "text": "DEAL_1"
+      },
+      "gives": {
+        "runs": [
+          {
+            "id": "r1",
+            "cursor": 2,
+            "at": "2026-12-24T10:00:00Z",
+            "kind": "api",
+            "name": "deals.move",
+            "path": "/api/deals.move",
+            "person": "per_marie",
+            "version": "1.2.0",
+            "status": 200,
+            "ok": true,
+            "ms": 40,
+            "lines": [
+              {
+                "level": "info",
+                "message": "Deal moved",
+                "at": "2026-12-24T10:00:00.020Z",
+                "fields": {
+                  "dealId": "deal_1",
+                  "amount": 12.5,
+                  "apiToken": "[hidden]",
+                  "tokens": 42,
+                  "nested": {
+                    "Authorization": "[hidden]",
+                    "list": [
+                      "[secret]!"
+                    ]
+                  }
+                }
+              },
+              {
+                "level": "debug",
+                "message": "key [secret] used",
+                "at": "2026-12-24T10:00:00.021Z"
+              }
+            ],
+            "dropped": 0,
+            "error": null
+          }
+        ],
+        "more": false
+      }
+    },
+    {
+      "read": "search",
+      "args": {
+        "text": "100%"
+      },
+      "gives": {
+        "runs": [
+          {
+            "id": "lost",
+            "cursor": 8,
+            "at": "2026-12-24T11:01:40.001Z",
+            "kind": "request",
+            "name": "unknown",
+            "path": null,
+            "person": null,
+            "version": "1.2.0",
+            "status": null,
+            "ok": true,
+            "ms": null,
+            "lines": [
+              {
+                "level": "warn",
+                "message": "Été 100%",
+                "at": "2026-12-24T11:01:40Z"
+              },
+              {
+                "level": "info",
+                "message": "still going",
+                "at": "2026-12-24T11:01:42Z"
+              }
+            ],
+            "dropped": 0,
+            "error": null
+          }
+        ],
+        "more": false
+      }
+    },
+    {
+      "read": "search",
+      "args": {
+        "after": 3
+      },
+      "gives": {
+        "runs": [
+          {
+            "id": "r3",
+            "cursor": 5,
+            "at": "2026-12-24T10:01:01Z",
+            "kind": "api",
+            "name": "deals.move",
+            "path": "/api/deals.move",
+            "person": null,
+            "version": "1.2.0",
+            "status": 200,
+            "ok": false,
+            "ms": 10,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "d9037bbbef85",
+              "type": "TypeError",
+              "message": "deal 43 has no stage"
+            }
+          },
+          {
+            "id": "job1",
+            "cursor": 6,
+            "at": "2026-12-24T11:01:10Z",
+            "kind": "cron",
+            "name": "digest",
+            "path": null,
+            "person": null,
+            "version": "1.2.0",
+            "status": null,
+            "ok": false,
+            "ms": 30000,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "96f6eb189c66",
+              "type": "AppStopped",
+              "message": "No answer after 30000 ms (run 7f3a-11)"
+            }
+          },
+          {
+            "id": "lost",
+            "cursor": 8,
+            "at": "2026-12-24T11:01:40.001Z",
+            "kind": "request",
+            "name": "unknown",
+            "path": null,
+            "person": null,
+            "version": "1.2.0",
+            "status": null,
+            "ok": true,
+            "ms": null,
+            "lines": [
+              {
+                "level": "warn",
+                "message": "Été 100%",
+                "at": "2026-12-24T11:01:40Z"
+              },
+              {
+                "level": "info",
+                "message": "still going",
+                "at": "2026-12-24T11:01:42Z"
+              }
+            ],
+            "dropped": 0,
+            "error": null
+          },
+          {
+            "id": "s0",
+            "cursor": 9,
+            "at": "2026-12-24T11:03:19.998Z",
+            "kind": "mcp",
+            "name": "mcp",
+            "path": null,
+            "person": null,
+            "version": "1.2.0",
+            "status": 500,
+            "ok": false,
+            "ms": 1.3,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "fefa01bbc3ea",
+              "type": "StackforgeError",
+              "message": "no such column: 12"
+            }
+          },
+          {
+            "id": "s1",
+            "cursor": 10,
+            "at": "2026-12-24T11:03:19.999Z",
+            "kind": "mcp",
+            "name": "mcp",
+            "path": null,
+            "person": null,
+            "version": "1.2.0",
+            "status": 500,
+            "ok": false,
+            "ms": 1.3,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "757017150daa",
+              "type": "StackforgeError",
+              "message": "no such table: deal"
+            }
+          },
+          {
+            "id": "s2",
+            "cursor": 11,
+            "at": "2026-12-24T11:03:20Z",
+            "kind": "mcp",
+            "name": "mcp",
+            "path": null,
+            "person": null,
+            "version": "1.2.0",
+            "status": 500,
+            "ok": false,
+            "ms": 1.3,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "fefa01bbc3ea",
+              "type": "StackforgeError",
+              "message": "no such column: 7"
+            }
+          }
+        ],
+        "more": false
+      }
+    },
+    {
+      "read": "search",
+      "args": {
+        "kind": "cron",
+        "since": "2026-12-24T10:30:00Z"
+      },
+      "gives": {
+        "runs": [
+          {
+            "id": "job1",
+            "cursor": 6,
+            "at": "2026-12-24T11:01:10Z",
+            "kind": "cron",
+            "name": "digest",
+            "path": null,
+            "person": null,
+            "version": "1.2.0",
+            "status": null,
+            "ok": false,
+            "ms": 30000,
+            "lines": [],
+            "dropped": 0,
+            "error": {
+              "fingerprint": "96f6eb189c66",
+              "type": "AppStopped",
+              "message": "No answer after 30000 ms (run 7f3a-11)"
+            }
+          }
+        ],
+        "more": false
+      }
+    },
+    {
+      "read": "search",
+      "args": {
+        "until": "2026-12-24T10:00:30Z"
+      },
+      "gives": {
+        "runs": [
+          {
+            "id": "r1",
+            "cursor": 2,
+            "at": "2026-12-24T10:00:00Z",
+            "kind": "api",
+            "name": "deals.move",
+            "path": "/api/deals.move",
+            "person": "per_marie",
+            "version": "1.2.0",
+            "status": 200,
+            "ok": true,
+            "ms": 40,
+            "lines": [
+              {
+                "level": "info",
+                "message": "Deal moved",
+                "at": "2026-12-24T10:00:00.020Z",
+                "fields": {
+                  "dealId": "deal_1",
+                  "amount": 12.5,
+                  "apiToken": "[hidden]",
+                  "tokens": 42,
+                  "nested": {
+                    "Authorization": "[hidden]",
+                    "list": [
+                      "[secret]!"
+                    ]
+                  }
+                }
+              },
+              {
+                "level": "debug",
+                "message": "key [secret] used",
+                "at": "2026-12-24T10:00:00.021Z"
+              }
+            ],
+            "dropped": 0,
+            "error": null
+          }
+        ],
+        "more": false
+      }
+    },
+    {
+      "read": "search",
+      "args": {
+        "name": "deals.move",
+        "before": 3
+      },
+      "gives": {
+        "runs": [
+          {
+            "id": "r1",
+            "cursor": 2,
+            "at": "2026-12-24T10:00:00Z",
+            "kind": "api",
+            "name": "deals.move",
+            "path": "/api/deals.move",
+            "person": "per_marie",
+            "version": "1.2.0",
+            "status": 200,
+            "ok": true,
+            "ms": 40,
+            "lines": [
+              {
+                "level": "info",
+                "message": "Deal moved",
+                "at": "2026-12-24T10:00:00.020Z",
+                "fields": {
+                  "dealId": "deal_1",
+                  "amount": 12.5,
+                  "apiToken": "[hidden]",
+                  "tokens": 42,
+                  "nested": {
+                    "Authorization": "[hidden]",
+                    "list": [
+                      "[secret]!"
+                    ]
+                  }
+                }
+              },
+              {
+                "level": "debug",
+                "message": "key [secret] used",
+                "at": "2026-12-24T10:00:00.021Z"
+              }
+            ],
+            "dropped": 0,
+            "error": null
+          }
+        ],
+        "more": false
+      }
+    },
+    {
+      "read": "run",
+      "args": "r1",
+      "gives": {
+        "run": {
+          "id": "r1",
+          "cursor": 2,
+          "at": "2026-12-24T10:00:00Z",
+          "kind": "api",
+          "name": "deals.move",
+          "path": "/api/deals.move",
+          "person": "per_marie",
+          "version": "1.2.0",
+          "status": 200,
+          "ok": true,
+          "ms": 40,
+          "lines": [
+            {
+              "level": "info",
+              "message": "Deal moved",
+              "at": "2026-12-24T10:00:00.020Z",
+              "fields": {
+                "dealId": "deal_1",
+                "amount": 12.5,
+                "apiToken": "[hidden]",
+                "tokens": 42,
+                "nested": {
+                  "Authorization": "[hidden]",
+                  "list": [
+                    "[secret]!"
+                  ]
+                }
+              }
+            },
+            {
+              "level": "debug",
+              "message": "key [secret] used",
+              "at": "2026-12-24T10:00:00.021Z"
+            }
+          ],
+          "dropped": 0,
+          "error": null
+        },
+        "calls": [
+          {
+            "op": "database.query",
+            "target": "main",
+            "start": 2,
+            "ms": 3,
+            "error": null,
+            "detail": "SELECT 1"
+          }
+        ],
+        "spans": [
+          {
+            "name": "price",
+            "start": 10,
+            "ms": 7.3,
+            "ok": true
+          }
+        ],
+        "stack": null
+      }
+    },
+    {
+      "read": "run",
+      "args": "r2",
+      "gives": {
+        "run": {
+          "id": "r2",
+          "cursor": 3,
+          "at": "2026-12-24T10:01:00Z",
+          "kind": "api",
+          "name": "deals.move",
+          "path": "/api/deals.move",
+          "person": "per_paul",
+          "version": "1.2.0",
+          "status": 500,
+          "ok": false,
+          "ms": 300,
+          "lines": [],
+          "dropped": 0,
+          "error": {
+            "fingerprint": "d9037bbbef85",
+            "type": "TypeError",
+            "message": "deal 42 has no stage"
+          }
+        },
+        "calls": [
+          {
+            "op": "http.fetch",
+            "target": "api.example.com",
+            "start": 0,
+            "ms": 2,
+            "error": "unavailable",
+            "detail": null
+          }
+        ],
+        "spans": [],
+        "stack": "TypeError: deal 42 has no stage\n    at async moveDeal (worker/index.js:10:4)\n    at run (worker/index.js:90:1)"
+      }
+    },
+    {
+      "read": "run",
+      "args": "nothing",
+      "gives": null
+    },
+    {
+      "read": "metrics",
+      "args": {
+        "step": "minute",
+        "since": "2026-12-24T10:00:00Z"
+      },
+      "gives": {
+        "step": "minute",
+        "points": [
+          {
+            "at": "2026-12-24T10:00:00Z",
+            "runs": 1,
+            "errors": 0,
+            "p50": 40,
+            "p95": 40,
+            "counts": {
+              "deals.moved": 1,
+              "constructor": 2
+            }
+          },
+          {
+            "at": "2026-12-24T10:01:00Z",
+            "runs": 2,
+            "errors": 2,
+            "p50": 10,
+            "p95": 300,
+            "counts": {}
+          },
+          {
+            "at": "2026-12-24T11:01:00Z",
+            "runs": 1,
+            "errors": 1,
+            "p50": 30000,
+            "p95": 30000,
+            "counts": {}
+          },
+          {
+            "at": "2026-12-24T11:03:00Z",
+            "runs": 3,
+            "errors": 3,
+            "p50": 1.3,
+            "p95": 1.3,
+            "counts": {}
+          }
+        ],
+        "total": {
+          "runs": 7,
+          "errors": 6,
+          "p50": 10,
+          "p95": 30000
+        },
+        "names": [
+          {
+            "kind": "api",
+            "name": "deals.move",
+            "runs": 3,
+            "errors": 2,
+            "p50": 50,
+            "p95": 300
+          },
+          {
+            "kind": "mcp",
+            "name": "mcp",
+            "runs": 3,
+            "errors": 3,
+            "p50": 1.3,
+            "p95": 1.3
+          },
+          {
+            "kind": "cron",
+            "name": "digest",
+            "runs": 1,
+            "errors": 1,
+            "p50": 30000,
+            "p95": 30000
+          }
+        ],
+        "calls": [
+          {
+            "op": "database.query",
+            "count": 1,
+            "errors": 0,
+            "ms": 3
+          },
+          {
+            "op": "http.fetch",
+            "count": 1,
+            "errors": 1,
+            "ms": 2
+          }
+        ],
+        "counts": {
+          "deals.moved": 1,
+          "constructor": 2
+        }
+      }
+    },
+    {
+      "read": "metrics",
+      "args": {},
+      "gives": {
+        "step": "hour",
+        "points": [
+          {
+            "at": "2026-12-24T10:00:00Z",
+            "runs": 3,
+            "errors": 2,
+            "p50": 50,
+            "p95": 300,
+            "counts": {
+              "deals.moved": 1,
+              "constructor": 2
+            }
+          },
+          {
+            "at": "2026-12-24T11:00:00Z",
+            "runs": 4,
+            "errors": 4,
+            "p50": 10,
+            "p95": 30000,
+            "counts": {}
+          }
+        ],
+        "total": {
+          "runs": 7,
+          "errors": 6,
+          "p50": 10,
+          "p95": 30000
+        },
+        "names": [
+          {
+            "kind": "api",
+            "name": "deals.move",
+            "runs": 3,
+            "errors": 2,
+            "p50": 50,
+            "p95": 300
+          },
+          {
+            "kind": "mcp",
+            "name": "mcp",
+            "runs": 3,
+            "errors": 3,
+            "p50": 1.3,
+            "p95": 1.3
+          },
+          {
+            "kind": "cron",
+            "name": "digest",
+            "runs": 1,
+            "errors": 1,
+            "p50": 30000,
+            "p95": 30000
+          }
+        ],
+        "calls": [
+          {
+            "op": "database.query",
+            "count": 1,
+            "errors": 0,
+            "ms": 3
+          },
+          {
+            "op": "http.fetch",
+            "count": 1,
+            "errors": 1,
+            "ms": 2
+          }
+        ],
+        "counts": {
+          "deals.moved": 1,
+          "constructor": 2
+        }
+      }
+    },
+    {
+      "read": "metrics",
+      "args": {
+        "step": "hour",
+        "since": "2026-12-24T11:00:00Z"
+      },
+      "gives": {
+        "step": "hour",
+        "points": [
+          {
+            "at": "2026-12-24T11:00:00Z",
+            "runs": 4,
+            "errors": 4,
+            "p50": 10,
+            "p95": 30000,
+            "counts": {}
+          }
+        ],
+        "total": {
+          "runs": 4,
+          "errors": 4,
+          "p50": 10,
+          "p95": 30000
+        },
+        "names": [
+          {
+            "kind": "mcp",
+            "name": "mcp",
+            "runs": 3,
+            "errors": 3,
+            "p50": 1.3,
+            "p95": 1.3
+          },
+          {
+            "kind": "cron",
+            "name": "digest",
+            "runs": 1,
+            "errors": 1,
+            "p50": 30000,
+            "p95": 30000
+          }
+        ],
+        "calls": [],
+        "counts": {}
+      }
+    },
+    {
+      "read": "errors",
+      "gives": [
+        {
+          "fingerprint": "fefa01bbc3ea",
+          "type": "StackforgeError",
+          "message": "no such column: 7",
+          "kind": "mcp",
+          "name": "mcp",
+          "frame": "HostSession.call (worker/index.js:7:1)",
+          "count": 2,
+          "first_at": "2026-12-24T11:03:20Z",
+          "last_at": "2026-12-24T11:03:20.002Z",
+          "first_version": "1.2.0",
+          "last_version": "1.2.0",
+          "last_run": "s2",
+          "stack": "StackforgeError: no such column: 7\n    at HostSession.call (worker/index.js:7:1)"
+        },
+        {
+          "fingerprint": "757017150daa",
+          "type": "StackforgeError",
+          "message": "no such table: deal",
+          "kind": "mcp",
+          "name": "mcp",
+          "frame": "HostSession.call (worker/index.js:7:1)",
+          "count": 1,
+          "first_at": "2026-12-24T11:03:20.001Z",
+          "last_at": "2026-12-24T11:03:20.001Z",
+          "first_version": "1.2.0",
+          "last_version": "1.2.0",
+          "last_run": "s1",
+          "stack": "StackforgeError: no such table: deal\n    at HostSession.call (worker/index.js:7:1)"
+        },
+        {
+          "fingerprint": "96f6eb189c66",
+          "type": "AppStopped",
+          "message": "No answer after 30000 ms (run 7f3a-11)",
+          "kind": "cron",
+          "name": "digest",
+          "frame": null,
+          "count": 1,
+          "first_at": "2026-12-24T11:01:40Z",
+          "last_at": "2026-12-24T11:01:40Z",
+          "first_version": "1.2.0",
+          "last_version": "1.2.0",
+          "last_run": "job1",
+          "stack": null
+        },
+        {
+          "fingerprint": "d9037bbbef85",
+          "type": "TypeError",
+          "message": "deal 43 has no stage",
+          "kind": "api",
+          "name": "deals.move",
+          "frame": "async moveDeal (worker/index.js:10:4)",
+          "count": 2,
+          "first_at": "2026-12-24T10:01:00.003Z",
+          "last_at": "2026-12-24T10:01:01.012Z",
+          "first_version": "1.2.0",
+          "last_version": "1.2.0",
+          "last_run": "r3",
+          "stack": "TypeError: deal 43 has no stage\n    at async moveDeal (worker/index.js:10:4)"
+        }
+      ]
+    }
+  ]
+}

@@ -12,16 +12,23 @@ mod create;
 mod deploy;
 mod dev;
 mod failure;
+mod host;
+mod hostfile;
 mod identity;
+mod jobs;
+mod observe;
 mod org;
 mod pipeline;
 mod project;
 mod runtime;
 mod sandbox;
+mod seal;
 mod secrets;
 mod serve;
 mod submit;
 mod template;
+mod verify;
+mod watch;
 
 use std::process::ExitCode;
 
@@ -29,7 +36,9 @@ use clap::Parser;
 use sf_core::exit::Exit;
 use sf_term::{Mode, Term};
 
-use crate::cli::{AuditCommand, Cli, Command, DeveloperCommand, OrgCommand, SecretsCommand};
+use crate::cli::{
+    AuditCommand, Cli, Command, DeveloperCommand, OrgCommand, SecretsCommand, TrustCommand,
+};
 use crate::failure::Failure;
 
 fn main() -> ExitCode {
@@ -42,8 +51,15 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Create(args) => create::run(&term, &args, cli.yes),
         Command::Dev(args) => dev::run(&term, &args, cli.verbose),
+        Command::Jobs(args) => jobs::run(&term, &args),
         Command::Build(args) => build::run(&term, &args),
         Command::Serve(args) => serve::run(&term, &args),
+        Command::Host(args) => host::run(&term, &args),
+        Command::Trust(TrustCommand::InitRoot(args)) => seal::run_init_root(&term, &args),
+        Command::Trust(TrustCommand::Seal(args)) => seal::run_seal(&term, &args),
+        Command::Logs(args) => observe::logs(&term, &args),
+        Command::Metrics(args) => observe::metrics(&term, &args),
+        Command::Errors(args) => observe::errors(&term, &args),
         Command::Audit(AuditCommand::Export(args)) => audit::export(&term, &args),
         Command::Audit(AuditCommand::Verify(args)) => audit::verify(&term, &args),
         Command::Secrets(SecretsCommand::Set(args)) => secrets::set(&term, &args),
@@ -54,19 +70,25 @@ fn main() -> ExitCode {
         Command::Logout => identity::logout(&term),
         Command::Org(OrgCommand::Create(args)) => org::create(&term, &args),
         Command::Org(OrgCommand::List) => org::list(&term),
+        Command::Org(OrgCommand::Developers(command)) => org::developers(&term, &command),
+        Command::Org(OrgCommand::DeveloperMode(args)) => org::developer_mode(&term, &args),
+        Command::Org(OrgCommand::Isolation(args)) => org::isolation(&term, &args),
         Command::Org(OrgCommand::Backups(args)) => org::backups(&term, &args),
         Command::Org(OrgCommand::Backup(args)) => org::backup(&term, &args),
         Command::Org(OrgCommand::Restore(args)) => org::restore(&term, &args),
         Command::Deploy(args) => deploy::run(&term, &args, cli.verbose),
         Command::Rollback(args) => deploy::rollback(&term, &args),
         Command::Status(args) => deploy::status(&term, &args),
+        Command::Verify(args) => verify::run(&term, &args, cli.verbose),
         Command::Developer(DeveloperCommand::Join(args)) => submit::join(&term, &args),
+        Command::Developer(DeveloperCommand::Partner(args)) => submit::partner(&term, &args),
+        Command::Developer(DeveloperCommand::Clearances(args)) => submit::clearances(&term, &args),
         Command::Developer(DeveloperCommand::Key(args)) => submit::key(&term, &args),
         Command::Developer(DeveloperCommand::Keys) => submit::keys(&term),
         Command::Developer(DeveloperCommand::Revoke(args)) => submit::revoke(&term, &args),
         Command::Publish(args) => submit::publish(&term, &args),
         Command::Submit(args) => submit::submit(&term, &args),
-        Command::Countersign(args) => submit::countersign(&term, &args),
+        Command::Seal(args) => submit::seal(&term, &args),
         Command::Submissions => submit::list(&term),
         Command::Sandbox(args) => sandbox::run(&args),
     };

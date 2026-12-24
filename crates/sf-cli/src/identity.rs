@@ -17,7 +17,7 @@ use crate::failure::Failure;
 /// Another address for Forgeron Cloud's console (a test deployment).
 const ACCOUNT_URL: &str = "STACKFORGE_ACCOUNT_URL";
 /// Where Forgeron Cloud's console answers.
-const DEFAULT_ACCOUNT_URL: &str = "https://console.forgeron.sh";
+pub const DEFAULT_ACCOUNT_URL: &str = "https://console.forgeron.sh";
 
 fn home() -> Result<PathBuf, Failure> {
     let var = |name: &str| {
@@ -35,6 +35,11 @@ fn home() -> Result<PathBuf, Failure> {
                 "No folder for the Identity: set STACKFORGE_HOME.",
             ))
         })
+}
+
+/// The handle `me` stands for here: the person signed in on this computer, if any.
+pub(crate) fn my_handle() -> Option<String> {
+    sf_identity::saved_handle(&home().ok()?)
 }
 
 pub(crate) fn settings() -> Result<(Settings, Client), Failure> {

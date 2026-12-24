@@ -923,6 +923,25 @@ impl Members {
         Ok(())
     }
 
+    /// Ends every session, every code and every connection of an MCP client: after a restore,
+    /// those ended since the backup would live again.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn end_every_session(&self) -> Result<(), MemberError> {
+        self.conn.execute_batch(
+            "BEGIN;
+             DELETE FROM app_session;
+             DELETE FROM handshake_code;
+             DELETE FROM sign_in_code;
+             DELETE FROM oauth_token;
+             DELETE FROM oauth_code;
+             UPDATE org_session SET revoked = 1;
+             COMMIT;",
+        )?;
+        Ok(())
+    }
+
     /// The handshake, on `sign-in`: a one-time code for `app`, valid 30 seconds, tied to the
     /// Organization session of `org_token`.
     ///

@@ -15,6 +15,7 @@ export const TRUST_ROOT_FORMAT = "stackforge.trust-root/1";
 export const IDENTITY_FORMAT = "stackforge.identity/1";
 export const COUNTERSIGN_FORMAT = "stackforge.countersign/1";
 export const CLEARANCE_FORMAT = "stackforge.clearance/1";
+export const CLEARANCE_2_FORMAT = "stackforge.clearance/2";
 export const PARTNER_APPROVAL_FORMAT = "stackforge.partner-approval/1";
 export const REVOCATIONS_FORMAT = "stackforge.revocations/1";
 export const RUNTIME_RELEASE_FORMAT = "stackforge.runtime-release/2";
@@ -268,26 +269,78 @@ const ClearedPermissionSchema = z
   .string()
   .regex(/^(system|feature)\.[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/);
 
+/** The app versions a Clearance covers; absent `until` = every later version. */
+const ClearedVersionsSchema = z.strictObject({
+  from: SemverSchema,
+  until: SemverSchema.optional(),
+});
+
 /**
- * A Clearance, which Forgeron grants after a review: permissions an app identifier may use,
- * optionally for one organization only (then honored only when the release is signedFor it, and
- * only in its server). A release cites it by id in `grants`; the install package carries it.
+ * Version 1: permissions one app identifier may use, optionally for one organization only (then
+ * honored only when the release is signedFor it, and only in its server). Still honored: the
+ * system apps carry some.
  */
-export const ClearanceSchema = z
+const Clearance1Schema = z
   .strictObject({
     format: z.literal(CLEARANCE_FORMAT),
     id: ClearanceIdSchema,
     app: OwnedIdSchema,
     organization: HandleSchema.optional(),
     permissions: z.array(ClearedPermissionSchema).min(1).max(32),
-    /** The app versions it covers; absent `until` = every later version. */
-    versions: z.strictObject({ from: SemverSchema, until: SemverSchema.optional() }).optional(),
+    versions: ClearedVersionsSchema.optional(),
     submission: SubmissionIdSchema,
     outcome: z.string().regex(/^T-2[0-9]{2}$/),
     issuedAt: TimeSchema,
     expiresAt: TimeSchema.optional(),
   })
-  .meta({ id: "Clearance", description: "Exceptional access granted by Forgeron to an app" });
+  .meta({ id: "Clearance1" });
+
+/** Who a Clearance is granted to: a person, whatever their device, or an organization. */
+const ClearedPublisherSchema = z
+  .discriminatedUnion("kind", [
+    z
+      .strictObject({ kind: z.literal("person"), account: AccountIdSchema, handle: HandleSchema })
+      .meta({ id: "ClearedPerson" }),
+    z
+      .strictObject({ kind: z.literal("organization"), handle: HandleSchema })
+      .meta({ id: "ClearedOrganization" }),
+  ])
+  .meta({ id: "ClearedPublisher" });
+
+/** Where a Clearance is honored: every instance of an organization, or one of them. */
+const ClearedPlaceSchema = z
+  .strictObject({ organization: HandleSchema, instance: InstanceIdSchema.optional() })
+  .meta({ id: "ClearedPlace" });
+
+/**
+ * Version 2: permissions granted in advance to who publishes (`publishers`: a group is a list),
+ * to app identifiers (`apps`), in some places (`places`). At least one is there, and every one
+ * that is there must match. One that names only places covers `feature.*` alone, and it always
+ * ends, 12 months after `issuedAt` at most (`clearanceProblems`).
+ */
+const Clearance2Schema = z
+  .strictObject({
+    format: z.literal(CLEARANCE_2_FORMAT),
+    id: ClearanceIdSchema,
+    publishers: z.array(ClearedPublisherSchema).min(1).max(64).optional(),
+    apps: z.array(OwnedIdSchema).min(1).max(64).optional(),
+    places: z.array(ClearedPlaceSchema).min(1).max(64).optional(),
+    permissions: z.array(ClearedPermissionSchema).min(1).max(32),
+    versions: ClearedVersionsSchema.optional(),
+    /** The Submission whose review granted it, when there was one. */
+    submission: SubmissionIdSchema.optional(),
+    issuedAt: TimeSchema,
+    expiresAt: TimeSchema,
+  })
+  .meta({ id: "Clearance2" });
+
+/**
+ * A Clearance, which Forgeron grants after a review and signs with its review key: exceptional
+ * permissions, checked offline. The install package carries it.
+ */
+export const ClearanceSchema = z
+  .discriminatedUnion("format", [Clearance1Schema, Clearance2Schema])
+  .meta({ id: "Clearance", description: "Exceptional access granted by Forgeron" });
 
 // Partner approval -----------------------------------------------------------------------------
 
@@ -330,8 +383,9 @@ export const RevocationKindSchema = z.enum([
 
 /**
  * One revoked thing. `subject` is the id of its kind: a certificate's serial (hex), a device, key,
- * countersign or clearance id, a bundle or runtime digest, an authority id. A seal made before
- * `revokedAt` stays valid unless the reason is key-compromise.
+ * countersign or clearance id, a bundle or runtime digest, an authority id. What stands on it no
+ * longer installs, nor comes back, whenever it was sealed (SF6005); `reason` says why, to people
+ * and to whatever decides about the versions already in service.
  */
 export const RevocationSchema = z
   .strictObject({
@@ -343,9 +397,19 @@ export const RevocationSchema = z
       "left-organization",
       "policy",
       "malware",
+      /** A flaw in the version, not an intent of its author. */
+      "vulnerability",
+      /** A Clearance taken back: the permission goes, not the app. */
+      "right-withdrawn",
       "account-closed",
     ]),
     revokedAt: TimeSchema,
+    /**
+     * For a stolen key or device: since when it may have been in other hands, when that is known.
+     * Never after `revokedAt`. A version proven older than that still installs and comes back
+     * ({@link stolenSince}); without it, none is.
+     */
+    compromisedAt: TimeSchema.optional(),
   })
   .meta({ id: "Revocation" });
 

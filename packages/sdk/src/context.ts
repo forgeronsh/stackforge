@@ -23,11 +23,24 @@ export interface Ids {
 }
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
+/**
+ * The app's log. Each line is kept by the host with the run that wrote it (the request, the job),
+ * who it was for and what it did: `stackforge logs <app>`. `console.log` ends there too. The value
+ * of a secret, and a field named `password`, `token` or alike, are taken out.
+ */
 export interface Logger {
   debug(message: string, fields?: Record<string, unknown>): void;
   info(message: string, fields?: Record<string, unknown>): void;
   warn(message: string, fields?: Record<string, unknown>): void;
   error(message: string, fields?: Record<string, unknown>): void;
+}
+
+/** What the host cannot see by itself: how long a piece of the app's own work takes, how often. */
+export interface AppTelemetry {
+  /** Times `body` under `name`, shown in the trace of the run (`stackforge logs <app> --run`). */
+  trace<T>(name: string, body: () => Promise<T> | T): Promise<T>;
+  /** Adds to a counter of the app (`orders.created`), read with `stackforge metrics <app>`. */
+  count(name: string, n?: number): void;
 }
 
 /** Who the call acts for, as the host's front door said (never what the app claims). */
@@ -109,9 +122,15 @@ export interface Administration {
       grant: OpArgs<"admin.apps.set_access">["grant"],
     ): Admin<"admin.apps.set_access">;
     versions(app: string): Admin<"admin.apps.versions">;
-    /** Whether only Official and Partner versions install here. */
+    /** What the admins ask of every version that installs here. */
     trust(): Admin<"admin.trust.get">;
-    setTrust(onlyTrusted: boolean, officialBuildsOnly?: boolean): Admin<"admin.trust.set">;
+    setTrust(
+      onlyTrusted: boolean,
+      officialBuildsOnly?: boolean,
+      isolation?: { on: boolean; allow: string[] },
+    ): Admin<"admin.trust.set">;
+    /** Every installed version, checked against Forgeron's latest revocation list. */
+    checkTrust(): Admin<"admin.trust.check">;
     approve(app: string): Admin<"admin.apps.approve">;
     decline(app: string): Admin<"admin.apps.decline">;
     rollback(
@@ -131,6 +150,19 @@ export interface Administration {
     request(app: string, note?: string): Admin<"admin.marketplace.request">;
     dismiss(app: string): Admin<"admin.marketplace.dismiss">;
   };
+  /** What an app logged, run by run; its counters and durations; its errors, grouped. */
+  readonly logs: {
+    search(
+      app: string,
+      filter?: Omit<OpArgs<"admin.logs.search">, "app">,
+    ): Admin<"admin.logs.search">;
+    run(app: string, run: string): Promise<OpResult<"admin.logs.run">["detail"]>;
+  };
+  metrics(
+    app: string,
+    filter?: Omit<OpArgs<"admin.metrics.get">, "app">,
+  ): Admin<"admin.metrics.get">;
+  errors(app: string): Admin<"admin.errors.list">;
   readonly audit: {
     search(filter?: OpArgs<"admin.audit.search">): Admin<"admin.audit.search">;
   };
@@ -312,6 +344,7 @@ export interface BaseContext {
   readonly clock: Clock;
   readonly ids: Ids;
   readonly logger: Logger;
+  readonly telemetry: AppTelemetry;
   readonly audit: Audit;
   readonly person: Person;
   readonly requestId: string;

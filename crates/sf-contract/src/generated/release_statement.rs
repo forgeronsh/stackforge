@@ -150,6 +150,13 @@ impl<'de> ::serde::Deserialize<'de> for OwnedId {
 #[serde(deny_unknown_fields)]
 pub struct ReleasePredicate {
     pub app: ReleasePredicateApp,
+    #[serde(
+        rename = "builtAt",
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub built_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     pub distribution: ReleasePredicateDistribution,
     #[serde(
         rename = "expiresAt",

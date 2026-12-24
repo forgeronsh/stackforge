@@ -10,8 +10,25 @@
  */
 import { WorkerEntrypoint } from "cloudflare:workers";
 
+import type { PartnerApproval } from "@stackforge/contracts/trust";
+
 import type { BuildObject } from "./builds.ts";
+import {
+  signClearance,
+  signPartnerApproval,
+  type AdvanceClearance,
+  type GrantRefusal,
+  type NewClearance,
+  type NewPartnerApproval,
+  type Signed,
+} from "./grants.ts";
 import type { LogObject } from "./log.ts";
+import type {
+  NewRevocation,
+  RevocationRefusal,
+  RevocationsObject,
+  SignedRevocations,
+} from "./revocations.ts";
 import { localSigner, type Signer } from "./signer.ts";
 import {
   countersignBundle,
@@ -38,6 +55,12 @@ export interface SealBindings {
   SF_OFFICIAL_ID?: string;
   /** The official authority's private key, Ed25519 PKCS #8 in base64: a secret. */
   SF_OFFICIAL_KEY?: string;
+  /** The review authority's id in the trust root (`forgeron-review-3`). */
+  SF_REVIEW_ID?: string;
+  /** Its private key, Ed25519 PKCS #8 in base64: a secret. It signs what Forgeron grants. */
+  SF_REVIEW_KEY?: string;
+  /** Forgeron's revocation list, which this Worker signs (`SF_REVOCATION_KEY`, `_ID`). */
+  SF_REVOCATIONS?: DurableObjectNamespace<RevocationsObject>;
 }
 
 /** Why the Seal Worker did not seal. */
@@ -61,6 +84,12 @@ export async function releaseSigner(env: SealBindings): Promise<Signer | null> {
 export async function officialSigner(env: SealBindings): Promise<Signer | null> {
   if (env.SF_OFFICIAL_KEY === undefined || env.SF_OFFICIAL_ID === undefined) return null;
   return localSigner(env.SF_OFFICIAL_ID, env.SF_OFFICIAL_KEY);
+}
+
+/** The review key of `env`, or `null` when the Worker does not hold it yet. */
+async function grantSigner(env: SealBindings): Promise<Signer | null> {
+  if (env.SF_REVIEW_KEY === undefined || env.SF_REVIEW_ID === undefined) return null;
+  return localSigner(env.SF_REVIEW_ID, env.SF_REVIEW_KEY);
 }
 
 export default class SealService extends WorkerEntrypoint<SealBindings> {
@@ -114,6 +143,8 @@ export default class SealService extends WorkerEntrypoint<SealBindings> {
     owner: { kind: "person" | "organization"; handle: string };
     signer: { identity: string; via: "workstation" | "ci" | "service-key" };
     analysis: AnalysisClaim;
+    /** The exceptional permissions Forgeron granted its publisher in advance. */
+    cleared?: string[];
   }): Promise<
     | { ok: true; seal: BuildSeal; digest: string; version: string; logIndex: number | null }
     | { ok: false; reason: CountersignRefusal | "not_configured"; detail?: string }
@@ -131,6 +162,41 @@ export default class SealService extends WorkerEntrypoint<SealBindings> {
     return reply;
   }
 
+  /** Signs exceptional permissions granted in advance (C9, Clearance). */
+  async clear(
+    input: NewClearance,
+  ): Promise<({ ok: true } & Signed<AdvanceClearance>) | { ok: false; reason: GrantRefusal }> {
+    const signer = await grantSigner(this.env);
+    if (signer === null) return { ok: false, reason: "not_configured" };
+    return signClearance(signer, input, Date.now());
+  }
+
+  /** Signs the approval of one app of a Partner (C9). */
+  async approvePartner(
+    input: NewPartnerApproval,
+  ): Promise<({ ok: true } & Signed<PartnerApproval>) | { ok: false; reason: GrantRefusal }> {
+    const signer = await grantSigner(this.env);
+    if (signer === null) return { ok: false, reason: "not_configured" };
+    return signPartnerApproval(signer, input, Date.now());
+  }
+
+  /** Revokes something for every server (C9): the new list, signed by the revocation key. */
+  async revoke(
+    entry: NewRevocation,
+  ): Promise<({ ok: true } & SignedRevocations) | { ok: false; reason: RevocationRefusal }> {
+    return (await this.#revocations()?.add(entry)) ?? { ok: false, reason: "not_configured" };
+  }
+
+  /** The revocation list now; `null` while this Worker has no revocation key. */
+  async revocations(): Promise<SignedRevocations | null> {
+    return (await this.#revocations()?.current()) ?? null;
+  }
+
+  #revocations(): DurableObjectStub<RevocationsObject> | undefined {
+    const ns = this.env.SF_REVOCATIONS;
+    return ns?.get(ns.idFromName("revocations"));
+  }
+
   /** The log's public read API (`/checkpoint`, `/tile/…`), for the platform to serve. */
   override async fetch(request: Request): Promise<Response> {
     const logs = this.env.SF_LOG;
@@ -140,3 +206,4 @@ export default class SealService extends WorkerEntrypoint<SealBindings> {
 }
 
 export { LogObject } from "./log.ts";
+export { RevocationsObject } from "./revocations.ts";

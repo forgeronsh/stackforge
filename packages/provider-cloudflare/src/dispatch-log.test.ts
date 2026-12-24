@@ -12,9 +12,10 @@ function make(issue: () => Promise<string>, status = 200): Dispatch {
       method: "POST",
       body: "{}",
     }),
-    host: { issueRequestTicket: issue } as unknown as Dispatch["host"],
+    host: { issueRequestTicket: issue, endRun: async () => {} } as unknown as Dispatch["host"],
     hostName: "org/app",
     capability: () => ({}),
+    later: () => {},
     code: { entrypoint: () => ({ fetch: async () => new Response("ok", { status }) }) },
     person: person as unknown as Dispatch["person"],
   };

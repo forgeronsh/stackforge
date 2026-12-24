@@ -1,14 +1,17 @@
 # Spelling exceptions: words that are right in this repository.
 [default]
-# Base64url keys and signatures (Ed25519: 43 and 86 characters) are not words.
-extend-ignore-re = ['"[A-Za-z0-9_-]{43}"', '"[A-Za-z0-9_-]{86}"']
+# Base64url keys and signatures (Ed25519: 43 and 86 characters) are not words, nor are the
+# fingerprints of errors (12 hexadecimal digits).
+extend-ignore-re = ['"[0-9a-f]{12}"', '"[A-Za-z0-9_-]{43}"', '"[A-Za-z0-9_-]{86}"']
 
 [default.extend-identifiers]
 iy = "iy"
+# The compatibility flag of workerd for AsyncLocalStorage.
+nodejs_als = "nodejs_als"
 
 [default.extend-words]
 # COSE: CBOR Object Signing and Encryption (RFC 9052), the key format of WebAuthn.
 cose = "cose"
 
 [files]
-extend-exclude = ["LICENSE", "bun.lock", "Cargo.lock", "packages/provider-cloudflare/src/kit-css.ts", "packages/ui/src/components/forgeron", "crates/sf-serve/src/codemode-runner.mjs"]
+extend-exclude = ["LICENSE", "bun.lock", "Cargo.lock", "packages/provider-cloudflare/src/kit-css.ts", "packages/ui/src/components/forgeron", "crates/sf-serve/src/codemode-runner.mjs", "fixtures/install/*.json"]

@@ -1,11 +1,12 @@
 import { definitionOf, type Branded } from "./definition.ts";
 import { StackforgeError, isStackforgeError } from "./errors.ts";
-import { Engine, describe, type Caller, type Delivery, type Sinks } from "./runtime/engine.ts";
+import { Engine, type Caller, type Delivery, type Sinks } from "./runtime/engine.ts";
 import { httpTransport, type HostTransport } from "./runtime/host.ts";
 import { MCP_PATH, mcpEndpoint, offersMcp } from "./runtime/mcp.ts";
 
 export type { HostCallInput, HostTransport } from "./runtime/host.ts";
 import type { Source } from "./runtime/registry.ts";
+import { RunRecorder, inRun, print, printLine } from "./runtime/telemetry.ts";
 
 /*
  * The app's server. The entry of a bundle (worker/index.js, written by the build worker) is
@@ -75,18 +76,19 @@ const fail = (error: StackforgeError) => {
   return response;
 };
 
-/** What runs without a host op of its own yet goes to stdout as JSON lines; deliveries stay readable in dev. */
+/** What runs outside a run, or without a host op of its own yet, is printed as JSON lines. */
 function consoleSinks(outbox: Delivery[]): Sinks {
-  const line = (kind: string, value: object) => console.log(JSON.stringify({ kind, ...value }));
   return {
-    log: (entry) => line("log", entry),
-    trust: (record) => line("audit", record),
+    log: print,
+    span: () => {},
+    count: () => {},
+    trust: (record) => printLine("audit", record),
     // Kept by the host, in the audit log.
     business: () => {},
     deliver: (delivery) => {
       outbox.push(delivery);
       if (outbox.length > 200) outbox.shift();
-      line("delivery", delivery);
+      printLine("delivery", delivery);
     },
     emitted: () => {},
   };
@@ -137,157 +139,187 @@ export function createWorker(options: WorkerOptions) {
     return engine;
   };
 
+  const answer = async (
+    request: Request,
+    env: WorkerEnv,
+    capability: HostTransport | undefined,
+    recorder: RunRecorder,
+    record: (requestId: string, ticket: string | null) => RunRecorder,
+  ): Promise<Response> => {
+    const url = new URL(request.url);
+    const dev = env.dev === true;
+    const requestId = recorder.requestId;
+    try {
+      const app = engineFor(env, capability);
+      const callerOf = (from: Request): Caller => {
+        const ticket = from.headers.get("x-stackforge-ticket");
+        return {
+          person: actorOf(from, app.registry.levels, dev),
+          requestId,
+          recorder,
+          ...(ticket === null || capability !== undefined ? {} : { ticket }),
+          ...(capability === undefined ? {} : { transport: capability }),
+        };
+      };
+      const caller = () => callerOf(request);
+
+      if (url.pathname === MCP_PATH) {
+        if (!offersMcp(app)) {
+          throw new StackforgeError(
+            "NOT_FOUND",
+            'This app does not offer MCP: add "mcp" to the interfaces of app.ts.',
+          );
+        }
+        // One endpoint per request: it holds this request's caller and capability, which a
+        // Worker's isolate must not carry over to the next request.
+        const mcp = mcpEndpoint({
+          engine: app,
+          caller: callerOf,
+          audit: ({ tool, caller: who, outcome }) =>
+            sinks.trust({
+              at: app.now().toISOString(),
+              op: "mcp.call",
+              decision: outcome === "denied" ? "deny" : "allow",
+              reason: outcome === "denied" ? `tool ${tool} refused` : `tool ${tool} ${outcome}`,
+              permission: "mcp.expose",
+              actor: { kind: who.person.kind, id: who.person.id },
+              request_id: who.requestId,
+            }),
+        });
+        return await mcp.fetch(request);
+      }
+
+      if (url.pathname.startsWith("/api/")) {
+        const name = decodeURIComponent(url.pathname.slice("/api/".length));
+        const definition = app.registry.operations.get(name);
+        if (definition === undefined)
+          throw new StackforgeError("NOT_FOUND", `No action or query named \`${name}\`.`);
+        let input: unknown;
+        if (request.method === "GET") {
+          if (definition.effect === "write") {
+            throw new StackforgeError(
+              "METHOD_NOT_ALLOWED",
+              `\`${name}\` is an action: call it with POST.`,
+            );
+          }
+          const raw = url.searchParams.get("input");
+          input = raw === null ? {} : parseJson(raw);
+        } else if (request.method === "POST") {
+          const text = await request.text();
+          input = text.trim() === "" ? {} : parseJson(text);
+        } else {
+          throw new StackforgeError(
+            "METHOD_NOT_ALLOWED",
+            "Use GET for a query, POST for an action.",
+          );
+        }
+        return json(200, { ok: true, result: await app.run(definition, input, caller()) });
+      }
+
+      if (url.pathname === "/__stackforge/host/schedule" && request.method === "POST") {
+        const fire = (await request.json()) as {
+          schedule: string;
+          ticket: string;
+          source: "cron" | "timer";
+          timer_id: string | null;
+          scheduled_at: string;
+          payload: { input?: unknown } | null;
+          run_id?: string;
+        };
+        const job: Caller = {
+          person: { kind: "job", id: fire.schedule, levels: [] },
+          requestId,
+          recorder,
+          ...(capability === undefined ? { ticket: fire.ticket } : { transport: capability }),
+        };
+        const run = {
+          runId: fire.run_id ?? fire.timer_id ?? `${fire.schedule}@${fire.scheduled_at}`,
+          scheduledAt: new Date(fire.scheduled_at),
+        };
+        if (fire.source === "cron") await app.runJob(fire.schedule, run, job);
+        else await app.runSchedule(fire.schedule, fire.payload?.input, run, job);
+        return json(200, { ok: true });
+      }
+
+      if (url.pathname === "/__stackforge/host/queue" && request.method === "POST") {
+        const delivery = (await request.json()) as {
+          queue: string;
+          ticket: string;
+          messages: { id: string; body: unknown; attempts?: number }[];
+        };
+        const ack: string[] = [];
+        const retry: { id: string; delay_seconds: number }[] = [];
+        for (const { id, body, attempts = 1 } of delivery.messages) {
+          // Each message is a run of its own, with its own log.
+          const log = record(`${requestId}:${id}`, delivery.ticket);
+          const job: Caller = {
+            person: { kind: "job", id: `queue:${delivery.queue}`, levels: [] },
+            requestId: `${requestId}:${id}`,
+            recorder: log,
+            ...(capability === undefined ? { ticket: delivery.ticket } : { transport: capability }),
+          };
+          try {
+            await inRun(log, () => app.runQueued(body, job));
+            ack.push(id);
+          } catch (error) {
+            log.log({
+              level: "error",
+              message: "A queued handler failed.",
+              at: app.now().toISOString(),
+              requestId: job.requestId,
+              fields: { message: id, attempts, error: String(error) },
+            });
+            log.fail(error);
+            // The host gives it up after a few attempts.
+            retry.push({ id, delay_seconds: 10 * 2 ** Math.min(attempts - 1, 10) });
+          }
+        }
+        return json(200, { ack, retry });
+      }
+
+      if (url.pathname === "/__stackforge/health") {
+        return json(200, { ok: true, app: app.registry.app.id });
+      }
+
+      if (dev && url.pathname === "/__stackforge/dev/outbox")
+        return json(200, { ok: true, result: outbox });
+
+      throw new StackforgeError("NOT_FOUND", `Nothing at ${url.pathname}.`);
+    } catch (error) {
+      recorder.fail(error);
+      if (isStackforgeError(error)) return fail(error);
+      return fail(new StackforgeError("INTERNAL", "Internal error."));
+    }
+  };
+
   return {
     definitions: options.definitions.filter((d) => definitionOf(d) !== undefined),
 
-    async fetch(request: Request, env: WorkerEnv = {}, ctx?: unknown): Promise<Response> {
-      const url = new URL(request.url);
-      const dev = env.dev === true;
+    fetch(request: Request, env: WorkerEnv = {}, ctx?: unknown): Promise<Response> {
       const capability = capabilityOf(ctx);
-      try {
-        const app = engineFor(env, capability);
-        const callerOf = (from: Request): Caller => {
-          const ticket = from.headers.get("x-stackforge-ticket");
-          return {
-            person: actorOf(from, app.registry.levels, dev),
-            requestId: from.headers.get("x-stackforge-request-id") ?? crypto.randomUUID(),
-            ...(ticket === null || capability !== undefined ? {} : { ticket }),
-            ...(capability === undefined ? {} : { transport: capability }),
-          };
-        };
-        const caller = () => callerOf(request);
-
-        if (url.pathname === MCP_PATH) {
-          if (!offersMcp(app)) {
-            throw new StackforgeError(
-              "NOT_FOUND",
-              'This app does not offer MCP: add "mcp" to the interfaces of app.ts.',
-            );
-          }
-          // One endpoint per request: it holds this request's caller and capability, which a
-          // Worker's isolate must not carry over to the next request.
-          const mcp = mcpEndpoint({
-            engine: app,
-            caller: callerOf,
-            audit: ({ tool, caller: who, outcome }) =>
-              sinks.trust({
-                at: app.now().toISOString(),
-                op: "mcp.call",
-                decision: outcome === "denied" ? "deny" : "allow",
-                reason: outcome === "denied" ? `tool ${tool} refused` : `tool ${tool} ${outcome}`,
-                permission: "mcp.expose",
-                actor: { kind: who.person.kind, id: who.person.id },
-                request_id: who.requestId,
-              }),
-          });
-          return await mcp.fetch(request);
-        }
-
-        if (url.pathname.startsWith("/api/")) {
-          const name = decodeURIComponent(url.pathname.slice("/api/".length));
-          const definition = app.registry.operations.get(name);
-          if (definition === undefined)
-            throw new StackforgeError("NOT_FOUND", `No action or query named \`${name}\`.`);
-          let input: unknown;
-          if (request.method === "GET") {
-            if (definition.effect === "write") {
-              throw new StackforgeError(
-                "METHOD_NOT_ALLOWED",
-                `\`${name}\` is an action: call it with POST.`,
-              );
-            }
-            const raw = url.searchParams.get("input");
-            input = raw === null ? {} : parseJson(raw);
-          } else if (request.method === "POST") {
-            const text = await request.text();
-            input = text.trim() === "" ? {} : parseJson(text);
-          } else {
-            throw new StackforgeError(
-              "METHOD_NOT_ALLOWED",
-              "Use GET for a query, POST for an action.",
-            );
-          }
-          return json(200, { ok: true, result: await app.run(definition, input, caller()) });
-        }
-
-        if (url.pathname === "/__stackforge/host/schedule" && request.method === "POST") {
-          const fire = (await request.json()) as {
-            schedule: string;
-            ticket: string;
-            source: "cron" | "timer";
-            timer_id: string | null;
-            scheduled_at: string;
-            payload: { input?: unknown } | null;
-            run_id?: string;
-          };
-          const job: Caller = {
-            person: { kind: "job", id: fire.schedule, levels: [] },
-            requestId: request.headers.get("x-stackforge-request-id") ?? crypto.randomUUID(),
-            ...(capability === undefined ? { ticket: fire.ticket } : { transport: capability }),
-          };
-          const run = {
-            runId: fire.run_id ?? fire.timer_id ?? `${fire.schedule}@${fire.scheduled_at}`,
-            scheduledAt: new Date(fire.scheduled_at),
-          };
-          if (fire.source === "cron") await app.runJob(fire.schedule, run, job);
-          else await app.runSchedule(fire.schedule, fire.payload?.input, run, job);
-          return json(200, { ok: true });
-        }
-
-        if (url.pathname === "/__stackforge/host/queue" && request.method === "POST") {
-          const delivery = (await request.json()) as {
-            queue: string;
-            ticket: string;
-            messages: { id: string; body: unknown; attempts?: number }[];
-          };
-          const ack: string[] = [];
-          const retry: { id: string; delay_seconds: number }[] = [];
-          for (const { id, body, attempts = 1 } of delivery.messages) {
-            const job: Caller = {
-              person: { kind: "job", id: `queue:${delivery.queue}`, levels: [] },
-              requestId: `${request.headers.get("x-stackforge-request-id") ?? "queue"}:${id}`,
-              ...(capability === undefined
-                ? { ticket: delivery.ticket }
-                : { transport: capability }),
-            };
-            try {
-              await app.runQueued(body, job);
-              ack.push(id);
-            } catch (error) {
-              sinks.log({
-                level: "error",
-                message: "A queued handler failed.",
-                at: app.now().toISOString(),
-                requestId: job.requestId,
-                fields: { message: id, attempts, error: String(error) },
-              });
-              // The host gives it up after a few attempts.
-              retry.push({ id, delay_seconds: 10 * 2 ** Math.min(attempts - 1, 10) });
-            }
-          }
-          return json(200, { ack, retry });
-        }
-
-        if (url.pathname === "/__stackforge/health") {
-          return json(200, { ok: true, app: app.registry.app.id });
-        }
-
-        if (dev && url.pathname === "/__stackforge/dev/outbox")
-          return json(200, { ok: true, result: outbox });
-
-        throw new StackforgeError("NOT_FOUND", `Nothing at ${url.pathname}.`);
-      } catch (error) {
-        if (isStackforgeError(error)) return fail(error);
-        console.log(
-          JSON.stringify({
-            kind: "log",
-            level: "error",
-            message: "Unhandled error.",
-            error: describe(error),
-          }),
-        );
-        return fail(new StackforgeError("INTERNAL", "Internal error."));
-      }
+      const recorders: RunRecorder[] = [];
+      /** The log of one run of this request, sent once the answer is ready. */
+      const record = (requestId: string, ticket: string | null): RunRecorder => {
+        const recorder = new RunRecorder({
+          transport: {
+            call: (call) => (capability ?? engineFor(env, capability).transport).call(call),
+          },
+          requestId,
+          ...(ticket === null || capability !== undefined ? {} : { ticket }),
+          echo: capability === undefined,
+        });
+        recorders.push(recorder);
+        return recorder;
+      };
+      const own = record(
+        request.headers.get("x-stackforge-request-id") ?? crypto.randomUUID(),
+        request.headers.get("x-stackforge-ticket"),
+      );
+      return inRun(own, () => answer(request, env, capability, own, record)).finally(() => {
+        const sent = Promise.all(recorders.map((recorder) => recorder.flush()));
+        // The person does not wait for the log.
+        (ctx as { waitUntil?(work: Promise<unknown>): void } | undefined)?.waitUntil?.(sent);
+      });
     },
   };
 }

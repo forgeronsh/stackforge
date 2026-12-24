@@ -1,8 +1,7 @@
 /** The bundle reader: what it reads, and the archives it refuses. */
 import { describe, expect, it } from "vitest";
 
-import { writeZip } from "../test/zip.ts";
-import { crc32, readZip } from "./zip.ts";
+import { crc32, readZip, writeZip } from "./zip.ts";
 
 const text = (s: string) => new TextEncoder().encode(s);
 

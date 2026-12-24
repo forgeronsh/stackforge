@@ -83,6 +83,8 @@ pub mod manifest;
 /// C9, Forgeron approves an app of a verified partner (`stackforge.partner-approval/1`).
 #[path = "generated/partner_approval.rs"]
 pub mod partner_approval;
+/// C2, the permission catalog: levels, targets, and which ones need a build made by Forgeron.
+pub mod permissions;
 /// The release statement signed for a bundle.
 #[path = "generated/release_statement.rs"]
 pub mod release_statement;

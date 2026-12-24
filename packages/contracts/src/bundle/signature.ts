@@ -30,10 +30,13 @@ const TlogEntrySchema = z
   })
   .meta({ id: "TlogEntry" });
 
-/** Keyless: a short-lived certificate (10 minutes for a build, 7 days for development). */
+/**
+ * Keyless: a short-lived certificate (10 minutes for a build, 7 days for a developer's device).
+ * No log entry is asked for: a verifier checks the certificate's own validity when it installs.
+ */
 const CertificateMaterialSchema = z.strictObject({
   certificate: z.strictObject({ rawBytes: Base64Schema }),
-  tlogEntries: z.array(TlogEntrySchema).min(1),
+  tlogEntries: z.array(TlogEntrySchema),
 });
 
 /** A long-lived key known to the runtime by a hint: an organization's own root, self-hosting. */
@@ -115,6 +118,12 @@ export const ReleasePredicateSchema = z
     grants: z.array(z.strictObject({ permission: z.string().min(1), grant: z.string().min(1) })),
     /** RFC 3339. Set for development releases (7 days). */
     expiresAt: z.iso.datetime().optional(),
+    /**
+     * When Forgeron built or checked the bundle, written by Forgeron before it seals. It is the
+     * secure timestamp of the developer's seal: their 7-day certificate must have been valid
+     * then, not on the day someone installs. Trusted only under Forgeron's own seal.
+     */
+    builtAt: z.iso.datetime().optional(),
   })
   .meta({ id: "ReleasePredicate" });
 

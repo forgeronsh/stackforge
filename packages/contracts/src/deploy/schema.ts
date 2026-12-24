@@ -61,7 +61,8 @@ const SourceDeploySchema = z.strictObject({
 });
 
 /**
- * `stackforge deploy --dev`: a bundle built and sealed on the workstation (development, 7 days),
+ * `stackforge deploy --dev`: a bundle built on the workstation, which seals the statement Forgeron
+ * Cloud wrote of it (development, 7 days),
  * or `deploy --seal-with` for a self-hosted server whose own root seals it.
  */
 const BundleDeploySchema = z.strictObject({

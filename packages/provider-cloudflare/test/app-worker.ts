@@ -3,11 +3,13 @@
  * its modules as JSON) through a Worker Loader with the capability of each request. The App
  * Host reaches the same code for its timers and crons.
  */
+import type { InstallPlace } from "../src/grants.ts";
+import type { TrustEnvelope } from "@stackforge/contracts/trust";
 import { DurableObject } from "cloudflare:workers";
 import type { RecordingHeader } from "@stackforge/contracts/host-api";
 import type { CronJob } from "@stackforge/host-core";
 
-import { loadedCode } from "../src/code.ts";
+import { loadedCode, withPlatformModules, type WorkerModules } from "../src/code.ts";
 import { bridgeDispatch, dispatch } from "../src/dispatch.ts";
 import { frontDoor } from "../src/door.ts";
 import {
@@ -50,13 +52,13 @@ export class ControlObject extends BaseControl {
   }
 }
 import { BuildObject as BaseBuild } from "../src/builds.ts";
-import type { BuildRunner } from "../src/build.ts";
+import { containerRunner, type BuildRunner } from "../src/build.ts";
 import { localSigner } from "../src/signer.ts";
 import { sealRecordedBuild } from "../src/seal.ts";
 import type { LogObject } from "../src/log.ts";
 export { LogObject } from "../src/log.ts";
 // The Seal Worker, reached by the deploys through `SF_SEAL` (a binding to this same worker).
-export { default as SealService } from "../src/seal-worker.ts";
+export { default as SealService, RevocationsObject } from "../src/seal-worker.ts";
 import { DeployObject as BaseDeploy, type BlobStore, type DeployOrgHost } from "../src/deploys.ts";
 
 interface Env extends HostBindings {
@@ -71,6 +73,8 @@ interface Env extends HostBindings {
   /** Only where a test runs builds, and the build key (PKCS #8, base64) its Seal Worker uses. */
   SF_BUILD?: DurableObjectNamespace<BuildObject>;
   SF_TEST_BUILD_KEY?: string;
+  /** Only where a test builds for real: the builders of test/builder.ts. */
+  SF_TEST_BUILDER?: Fetcher;
   /** Only where a test deploys: the deploys, and where their files are kept. */
   SF_DEPLOY?: DurableObjectNamespace<DeployObject>;
   /** Only where a test keeps the public log of seals (with `SF_LOG_KEY`). */
@@ -82,7 +86,11 @@ interface Env extends HostBindings {
 }
 
 const codeOf = (env: Env): AppCode =>
-  loadedCode(env.LOADER, "app@test", async () => JSON.parse(env.APP));
+  loadedCode(env.LOADER, "app@test", async () => {
+    const app = JSON.parse(env.APP) as WorkerModules;
+    // Behind the platform's own modules, as a kept version runs.
+    return withPlatformModules(app.mainModule, app);
+  });
 
 const accountsOf = (ns: Env["SF_ACCOUNTS"]) =>
   ns === undefined ? {} : { accounts: () => ns.get(ns.idFromName("accounts")) };
@@ -94,7 +102,15 @@ export class BackupBucket extends DurableObject {
     return `\u0000${key}\u0000`;
   }
 
+  #delay = 0;
+
+  /** Makes each write take this long, as one to a distant bucket does. */
+  slowDown(ms: number): void {
+    this.#delay = ms;
+  }
+
   async put(key: string, bytes: Uint8Array): Promise<void> {
+    if (this.#delay > 0) await new Promise((resolve) => setTimeout(resolve, this.#delay));
     const mega = 1 << 20;
     await this.delete([key]);
     await this.ctx.storage.put(key, bytes.slice(0, mega));
@@ -166,6 +182,21 @@ export class OrgHostObject extends BaseOrgHost {
     return { ok: true as const, version: "0.1.0" };
   }
 
+  protected override async mailRevoked(org: string, admins: string[], versions: unknown[]) {
+    for (const to of admins)
+      outbox.push({ org, to, subject: "Revoked", text: JSON.stringify(versions) });
+  }
+
+  protected override async latestRevocations(): Promise<unknown> {
+    const ns = (this.env as Env).SF_CONTROL;
+    return ns === undefined ? null : ns.get(ns.idFromName("control")).revocations();
+  }
+
+  protected override async grantsFor(place: InstallPlace): Promise<TrustEnvelope[]> {
+    const ns = (this.env as Env).SF_CONTROL;
+    return ns === undefined ? [] : ns.get(ns.idFromName("control")).grantsFor(place);
+  }
+
   protected override backupStore(): BackupStore | null {
     const ns = (this.env as Env).SF_BACKUP_BUCKET;
     return ns === undefined ? null : ns.get(ns.idFromName("backups"));
@@ -214,12 +245,35 @@ async function fromTar(archive: Uint8Array<ArrayBuffer>, name: string) {
 }
 
 /**
- * A build without a container: the "source" is the bundle itself, which the stand-in reports
+ * The builder's container, on this computer: its server (`builder/main.ts`, run by
+ * test/builder.ts), a new one for each build, reached through a service binding.
+ */
+const localContainer = (builder: Fetcher, build: string) =>
+  ({
+    start() {},
+    getTcpPort: () => ({
+      fetch: (url: string, init: RequestInit = {}) =>
+        builder.fetch(url, { ...init, headers: { "x-test-build": build } }),
+    }),
+    destroy: async () => {
+      await builder.fetch("http://builder/", {
+        method: "DELETE",
+        headers: { "x-test-build": build },
+      });
+    },
+  }) as unknown as Container;
+
+/**
+ * Where a test has a real builder (`SF_TEST_BUILDER`), a build runs in it, as Forgeron Cloud
+ * runs one in its container. Elsewhere, a build without a container: the "source" is the bundle itself, which the stand-in reports
  * on and gives back; a source starting with `FAIL` is a failed build. A gzipped tar (what a
  * deploy sends) builds into its file `bundle.sfb`, or fails without one.
  */
 export class BuildObject extends BaseBuild {
   protected override runner(): BuildRunner {
+    const builder = (this.env as Env).SF_TEST_BUILDER;
+    if (builder !== undefined)
+      return containerRunner(localContainer(builder, this.ctx.id.toString()));
     return {
       async run(source, report) {
         report({ event: "builder", step: "unpack", status: "ok" });
@@ -297,7 +351,14 @@ export class AppHostObject extends BaseAppHost {
         exports: { HostCapability(o: { props: CapabilityProps }): unknown };
       }
     ).exports;
-    return bridgeDispatch(target, request, this.env as Env, exports, codeOf(this.env as Env));
+    return bridgeDispatch(
+      target,
+      request,
+      this.env as Env,
+      exports,
+      codeOf(this.env as Env),
+      (work) => this.ctx.waitUntil(work),
+    );
   }
 }
 
@@ -330,6 +391,7 @@ export default {
           return codeOf(env);
         },
         capability: (props) => ctx.exports.HostCapability({ props }),
+        later: (work) => ctx.waitUntil(work),
         assets: {
           index: async () =>
             viewFiles === null
@@ -468,6 +530,8 @@ export default {
       // The bytes the bucket holds for a key, base64: what a reader of the bucket would see.
       const ns = env.SF_BACKUP_BUCKET;
       const bucket = ns?.get(ns.idFromName("backups"));
+      const slow = url.searchParams.get("slow");
+      if (slow !== null) await bucket?.slowDown(Number(slow));
       const prefix = url.searchParams.get("list");
       if (prefix !== null)
         return Response.json(
@@ -484,6 +548,7 @@ export default {
       host,
       hostName,
       capability: (props) => ctx.exports.HostCapability({ props }),
+      later: (work) => ctx.waitUntil(work),
       code: codeOf(env),
       person,
     });
