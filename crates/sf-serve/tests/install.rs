@@ -164,12 +164,23 @@ trait ReadWrite: std::io::Read + std::io::Write {}
 impl<T: std::io::Read + std::io::Write> ReadWrite for T {}
 
 fn admin(socket: &Path, method: &str, path: &str, content_type: &str, body: &[u8]) -> (u16, Value) {
+    admin_as("none", socket, method, path, content_type, body)
+}
+
+fn admin_as(
+    token: &str,
+    socket: &Path,
+    method: &str,
+    path: &str,
+    content_type: &str,
+    body: &[u8],
+) -> (u16, Value) {
     let mut stream = UnixStream::connect(socket).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(60)))
         .unwrap();
     let head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: admin\r\nConnection: close\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n",
+        "{method} {path} HTTP/1.1\r\nHost: admin\r\nAuthorization: Bearer {token}\r\nConnection: close\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n",
         body.len()
     );
     let (status, text) = exchange(&mut stream, &head, body);
@@ -180,6 +191,10 @@ fn admin(socket: &Path, method: &str, path: &str, content_type: &str, body: &[u8
 }
 
 fn install(socket: &Path, sfb: &[u8]) -> (u16, Value) {
+    install_as("none", socket, "notes", sfb)
+}
+
+fn install_as(token: &str, socket: &Path, app: &str, sfb: &[u8]) -> (u16, Value) {
     let boundary = "sfboundary7d1";
     let mut body = format!(
         "--{boundary}\r\nContent-Disposition: form-data; name=\"bundle\"; filename=\"app.sfb\"\r\nContent-Type: application/octet-stream\r\n\r\n"
@@ -187,10 +202,11 @@ fn install(socket: &Path, sfb: &[u8]) -> (u16, Value) {
     .into_bytes();
     body.extend_from_slice(sfb);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-    admin(
+    admin_as(
+        token,
         socket,
         "POST",
-        "/v1/apps/notes/installs",
+        &format!("/v1/apps/{app}/installs"),
         &format!("multipart/form-data; boundary={boundary}"),
         &body,
     )
@@ -208,17 +224,18 @@ fn front(url: &str, method: &str, path: &str, body: &str) -> (u16, String) {
     exchange(&mut stream, &head, body.as_bytes())
 }
 
+/// The `bun` that proto installs looks for its version above the folder it runs in.
+fn pin_runtime(root: &Path) {
+    let pins = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.prototools");
+    std::fs::copy(pins, root.join(".prototools")).unwrap();
+}
+
 #[test]
 fn versions_arrive_through_the_admin_socket() {
     let root = std::env::temp_dir().join(format!("sf-serve-install-{}", std::process::id()));
     let _fresh = std::fs::remove_dir_all(&root).is_ok();
     std::fs::create_dir_all(&root).unwrap();
-    let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let _pinned = std::fs::copy(
-        crate_dir.join("../../.prototools"),
-        root.join(".prototools"),
-    )
-    .is_ok();
+    pin_runtime(&root);
     let socket = root.join("admin.sock");
     let config = ServeConfig {
         server: None,
@@ -239,6 +256,7 @@ fn versions_arrive_through_the_admin_socket() {
         install: Some(InstallConfig {
             policy: policy(),
             admin_socket: Some(socket.clone()),
+            admin_token: None,
         }),
     };
     let server = serve(config, |_| {}).expect("the server starts (is Bun on the PATH?)");
@@ -315,6 +333,103 @@ fn versions_arrive_through_the_admin_socket() {
         .collect();
     assert_eq!(actions, ["live", "waiting-approval", "live", "rollback"]);
 
+    server.shutdown();
+    let _cleaned = std::fs::remove_dir_all(&root);
+}
+
+/// A production server starts empty: an app comes, is updated under load and leaves, without a
+/// restart, and every start finds what was installed.
+#[test]
+fn an_app_comes_and_goes_without_a_restart() {
+    let root = std::env::temp_dir().join(format!("sf-serve-floor-{}", std::process::id()));
+    let _fresh = std::fs::remove_dir_all(&root).is_ok();
+    std::fs::create_dir_all(&root).unwrap();
+    pin_runtime(&root);
+    let socket = root.join("admin.sock");
+    let config = ServeConfig {
+        server: Some(sf_serve::server::ServerConfig {
+            instance: Some("inst_01JF0000000000000000000000".into()),
+            ..Default::default()
+        }),
+        apps: Vec::new(),
+        state_dir: root.join("state"),
+        listen: "127.0.0.1:0".parse().unwrap(),
+        base_domain: Some("acme.test".into()),
+        js_runtime: std::env::var_os("STACKFORGE_TEST_JS")
+            .map_or_else(|| "bun".into(), PathBuf::from),
+        policy: quick_policy(None),
+        trust: None,
+        sign_in: None,
+        install: Some(InstallConfig {
+            policy: policy(),
+            admin_socket: Some(socket.clone()),
+            admin_token: Some("t0ken".into()),
+        }),
+    };
+    let server = serve(config.clone(), |_| {}).expect("the server starts empty");
+    let url = server.url().to_owned();
+    assert_eq!(front(&url, "GET", "/notes", "").0, 404);
+
+    // The socket alone does not open the server: an app runs as the same user.
+    let get = |token: &str, path: &str| admin_as(token, &socket, "GET", path, "text/plain", b"");
+    assert_eq!(get("wrong", "/v1/apps").0, 401);
+    assert_eq!(get("t0ken", "/v1/apps").1, json!({ "apps": [] }));
+    let (_, report) = get("t0ken", "/v1/server");
+    assert_eq!(report["instance"], "inst_01JF0000000000000000000000");
+
+    // A refused first bundle leaves nothing behind.
+    let altered = sealed_with(&root, "0.1.0", json!({}), |files| {
+        files.insert("worker/index.js".into(), b"export default {}".to_vec());
+    });
+    assert_eq!(install_as("t0ken", &socket, "notes", &altered).0, 422);
+    assert!(!root.join("state/apps/notes").exists());
+    assert_eq!(front(&url, "GET", "/notes", "").0, 404);
+    let v1 = sealed(&root, "0.1.0", json!({}));
+    assert_eq!(install_as("t0ken", &socket, "mcp", &v1).0, 400);
+
+    let (status, body) = install_as("t0ken", &socket, "notes", &v1);
+    assert_eq!((status, &body["outcome"]), (200, &json!("live")), "{body}");
+    assert_eq!(front(&url, "GET", "/version.txt", "").1, "0.1.0");
+    let kept = front(&url, "POST", "/notes", r#"{"text":"kept"}"#);
+    assert_eq!(kept.0, 200, "{}", kept.1);
+
+    // Requests during an update wait for the new version: none fails.
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let load = {
+        let (url, stop) = (url.clone(), std::sync::Arc::clone(&stop));
+        std::thread::spawn(move || {
+            let mut statuses = Vec::new();
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                statuses.push(front(&url, "GET", "/notes", "").0);
+            }
+            statuses
+        })
+    };
+    let v2 = sealed(&root, "0.2.0", json!({}));
+    let (status, body) = install_as("t0ken", &socket, "notes", &v2);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(front(&url, "GET", "/version.txt", "").1, "0.2.0");
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let statuses = load.join().unwrap();
+    assert!(statuses.iter().all(|s| *s == 200), "{statuses:?}");
+    server.shutdown();
+
+    let server = serve(config, |_| {}).expect("the server starts again");
+    let url = server.url().to_owned();
+    assert_eq!(front(&url, "GET", "/version.txt", "").1, "0.2.0");
+    assert!(front(&url, "GET", "/notes", "").1.contains("kept"));
+    let (status, body) = admin_as(
+        "t0ken",
+        &socket,
+        "DELETE",
+        "/v1/apps/notes",
+        "text/plain",
+        b"",
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(front(&url, "GET", "/notes", "").0, 404);
+    let kept = PathBuf::from(body["kept"].as_str().unwrap());
+    assert!(kept.join("data").is_dir());
     server.shutdown();
     let _cleaned = std::fs::remove_dir_all(&root);
 }

@@ -66,6 +66,16 @@ pub struct CronFire {
     pub scheduled_at: String,
 }
 
+/// A timer that waits for its time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    pub schedule: String,
+    pub id: String,
+    pub run_at: String,
+    /// How many times it ran and failed.
+    pub attempts: i64,
+}
+
 /// Why the job store failed.
 #[derive(Debug, thiserror::Error)]
 pub enum JobsError {
@@ -313,8 +323,50 @@ impl Jobs {
         Ok(())
     }
 
+    /// The timers that wait, the earliest first.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn waiting(&self) -> Result<Vec<Waiting>, JobsError> {
+        let conn = self.conn();
+        let mut statement = conn
+            .prepare("SELECT schedule, id, run_at, attempts FROM timers WHERE attempts < ?1 ORDER BY run_at, id")?;
+        let rows = statement.query_map([MAX_ATTEMPTS], |row| {
+            Ok(Waiting {
+                schedule: row.get(0)?,
+                id: row.get(1)?,
+                run_at: row.get(2)?,
+                attempts: row.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Makes the waiting timers of `schedule` due now: how many there were.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn hurry(&self, schedule: &str, now: &str) -> Result<usize, JobsError> {
+        Ok(self.conn().execute(
+            "UPDATE timers SET run_at = ?2 WHERE schedule = ?1 AND run_at > ?2 AND attempts < ?3",
+            params![schedule, now, MAX_ATTEMPTS],
+        )?)
+    }
+
+    /// When each cron fires next, by name; one the host has not looked at yet is not listed.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn next_crons(&self) -> Result<Vec<(String, String)>, JobsError> {
+        let conn = self.conn();
+        let mut statement = conn.prepare("SELECT name, next_at FROM crons ORDER BY name")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// The cron firings that are due, and the next time of each. A cron seen for the first time
-    /// starts from `now`: no firing from before the host started is made up.
+    /// starts from `now`: no firing from before the host started is made up. So does one whose
+    /// expression or time zone changed; one that left the manifest is forgotten.
     ///
     /// # Errors
     /// When a cron or a time zone cannot be read, or the store fails.
@@ -324,7 +376,21 @@ impl Jobs {
             .map_err(|_| JobsError::TimeZone(format!("bad clock {now}")))?;
         let conn = self.conn();
         let mut due = Vec::new();
+        let kept: Vec<String> = {
+            let mut statement = conn.prepare("SELECT name FROM crons")?;
+            let rows = statement.query_map([], |row| row.get(0))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        for gone in kept.iter().filter(|n| !jobs.iter().any(|j| j.name == **n)) {
+            conn.execute("DELETE FROM crons WHERE name = ?1", [gone])?;
+        }
         for job in jobs {
+            // UTC is left out: the stores written before time zones counted hold it that way.
+            let timing = if job.timezone == "UTC" {
+                job.expression.clone()
+            } else {
+                format!("{} {}", job.expression, job.timezone)
+            };
             let cron = cron::Cron::parse(&job.expression)?;
             let tz = jiff::tz::TimeZone::get(&job.timezone)
                 .map_err(|_| JobsError::TimeZone(job.timezone.clone()))?;
@@ -337,12 +403,12 @@ impl Jobs {
                 )
                 .optional()?;
             let next_at = match known {
-                Some((at, expression)) if expression == job.expression => at,
+                Some((at, expression)) if expression == timing => at,
                 _ => {
                     let at = next(now_ts).unwrap_or_default();
                     conn.execute(
                         "INSERT OR REPLACE INTO crons (name, next_at, expression) VALUES (?1, ?2, ?3)",
-                        params![job.name, at, job.expression],
+                        params![job.name, at, timing],
                     )?;
                     at
                 }
@@ -587,5 +653,40 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_cron_follows_the_manifest() {
+        let jobs = Jobs::memory().unwrap();
+        let cron = |timezone: &str| CronJob {
+            name: "digest".into(),
+            expression: "0 12 * * *".into(),
+            timezone: timezone.into(),
+        };
+        jobs.due_crons(NOW, &[cron("UTC")]).unwrap();
+        let next = || jobs.next_crons().unwrap();
+        assert_eq!(next(), [("digest".into(), "2026-12-17T12:00:00Z".into())]);
+        // Another time zone: another next time.
+        jobs.due_crons(NOW, &[cron("Europe/Paris")]).unwrap();
+        assert_eq!(next(), [("digest".into(), "2026-12-17T11:00:00Z".into())]);
+        // Gone from the manifest, then back days later: nothing is owed for the time between.
+        jobs.due_crons(NOW, &[]).unwrap();
+        assert_eq!(next(), []);
+        let back = jobs.due_crons("2026-12-20T13:00:00Z", &[cron("UTC")]);
+        assert_eq!(back.unwrap(), vec![]);
+    }
+
+    #[test]
+    fn a_waiting_timer_can_be_hurried() {
+        let jobs = Jobs::memory().unwrap();
+        let ids = Counter(Cell::new(0));
+        let args = json!({"run_at":"2027-01-01T00:00:00Z","payload":null});
+        jobs.execute("schedule.at", "reminders", &args, NOW, &ids)
+            .unwrap();
+        assert_eq!(jobs.waiting().unwrap()[0].run_at, "2027-01-01T00:00:00Z");
+        assert_eq!(jobs.hurry("other", NOW).unwrap(), 0);
+        assert!(jobs.due_timers(NOW).unwrap().is_empty());
+        assert_eq!(jobs.hurry("reminders", NOW).unwrap(), 1);
+        assert_eq!(jobs.due_timers(NOW).unwrap().len(), 1);
     }
 }

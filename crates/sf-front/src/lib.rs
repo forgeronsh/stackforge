@@ -12,8 +12,11 @@
 //! request meanwhile.
 
 pub mod assets;
+mod labels;
 pub mod live;
 pub mod realtime;
+
+pub use labels::ByLabel;
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -211,7 +214,8 @@ pub struct Sites {
     /// The domain the apps live under (`acme.forgeron.cloud`): `notes.acme.forgeron.cloud` goes
     /// to `notes`. `None` takes the first label of any address (`notes.localhost`).
     pub base_domain: Option<String>,
-    pub apps: BTreeMap<String, Arc<Front>>,
+    /// The apps, which may come and go while the server runs.
+    pub apps: ByLabel<Arc<Front>>,
     /// Sites that are not apps, by their label (`sign-in`).
     pub sites: BTreeMap<String, Arc<dyn Site>>,
 }
@@ -219,14 +223,16 @@ pub struct Sites {
 impl Sites {
     /// The app an address names (the `Host` header, port allowed), if any.
     #[must_use]
-    pub fn app_for(&self, host: &str) -> Option<&Arc<Front>> {
+    pub fn app_for(&self, host: &str) -> Option<Arc<Front>> {
         self.apps.get(self.label(host)?.as_str())
     }
 
     /// Every label something answers at, apps and sites.
     #[must_use]
     pub fn labels(&self) -> Vec<String> {
-        self.apps.keys().chain(self.sites.keys()).cloned().collect()
+        let mut labels = self.apps.labels();
+        labels.extend(self.sites.keys().cloned());
+        labels
     }
 
     /// The first label of an address under the base domain.
@@ -265,7 +271,7 @@ async fn route(State(sites): State<Arc<Sites>>, request: Request) -> Response<Bo
         .unwrap_or_default();
     let label = sites.label(&host).unwrap_or_default();
     if let Some(front) = sites.apps.get(&label) {
-        return handle(State(Arc::clone(front)), request).await;
+        return handle(State(front), request).await;
     }
     if let Some(site) = sites.sites.get(&label) {
         return site.answer(request).await;
@@ -638,7 +644,8 @@ mod tests {
     fn sites(base: Option<&str>) -> Sites {
         Sites {
             base_domain: base.map(str::to_owned),
-            apps: BTreeMap::from([("notes".to_owned(), front()), ("tasks".to_owned(), front())]),
+            apps: BTreeMap::from([("notes".to_owned(), front()), ("tasks".to_owned(), front())])
+                .into(),
             sites: BTreeMap::new(),
         }
     }

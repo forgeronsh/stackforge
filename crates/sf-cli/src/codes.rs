@@ -37,6 +37,8 @@ pub const NO_SANDBOX: &str = "SF0017";
 pub const NO_LOCKFILE: &str = "SF0018";
 /// No Organization to deploy to, or several and none named.
 pub const NO_ORGANIZATION: &str = "SF0019";
+/// `stackforge dev` does not run on the project, or refused what was asked.
+pub const NO_DEV: &str = "SF0020";
 /// A file listed for the deploy was never uploaded (C7): the CLI uploads it and starts again.
 pub const NOT_UPLOADED: &str = "SF7003";
 /// A destructive migration needs the developer's confirmation (C7).

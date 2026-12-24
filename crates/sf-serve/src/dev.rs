@@ -3,22 +3,32 @@
 //! (host-api/1), the app's code on the project's JavaScript runtime through the launcher, and the
 //! front door on `http://127.0.0.1:<port>`. Data stays in the state folder between runs and
 //! reloads. Nothing is printed: every event goes to the sink, and the CLI renders it.
+//!
+//! The app's process is supervised as on a server (sf-supervisor's [`Slot`]): one that exits
+//! starts again at the next request or job, one whose event loop is blocked is killed. A reload
+//! starts the new version beside the one that runs and switches once it is ready: when its
+//! migration fails or it does not start, the last good one keeps answering.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value;
-use sf_core::host::TicketIssuer;
+use sf_core::host::{ResourceKind, TicketIssuer};
+use sf_front::{BoxFuture, Lease, Upstream};
 use sf_host::{Clock, SignedTickets};
-use sf_supervisor::{AppProcess, Launch, Stream};
+use sf_supervisor::Launch;
+use sf_supervisor::slot::{Policy, Slot, SlotEvent, StopReason};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle as Task;
 
 use crate::app;
+use crate::dev_control::{self, Control};
 use crate::manifest::{self, AppBundle};
 use crate::people::DevPeople;
 
@@ -40,6 +50,27 @@ pub struct DevConfig {
     /// `--as`: a person of `.stackforge/people.json` every request acts for; the local
     /// developer, an admin, when `None`.
     pub as_person: Option<String>,
+    /// Starts from nothing: the data of earlier runs is deleted first.
+    pub reset: bool,
+}
+
+/// Where the Local Runtime of a project keeps its state unless told otherwise.
+#[must_use]
+pub fn default_state_dir(project_root: &Path) -> PathBuf {
+    project_root.join(".stackforge").join("dev")
+}
+
+/// When the app's process is killed: sooner than on a server, someone is waiting. It never
+/// sleeps.
+fn policy() -> Policy {
+    Policy {
+        idle_stop: None,
+        ping_every: Duration::from_secs(1),
+        ping_timeout: Duration::from_secs(2),
+        misses: 5,
+        stop_grace: Duration::from_secs(3),
+        ..Policy::default()
+    }
 }
 
 /// The default port of the front door.
@@ -57,7 +88,7 @@ pub enum DevEvent {
     AppStarted { pid: Option<u32> },
     /// The app accepts requests.
     AppReady { ms: f64 },
-    /// The app's process exited by itself.
+    /// The app's process exited by itself; the next request or job starts it again.
     AppExited { status: String },
     /// A line the app wrote.
     AppLog { stream: LogStream, line: String },
@@ -98,6 +129,8 @@ pub enum DevEvent {
         name: String,
         run_id: String,
         ok: bool,
+        /// Why the app did not run it to its end, and whether it will be tried again.
+        error: Option<String>,
     },
     /// Something the developer should know that does not stop the runtime.
     Warning { message: String },
@@ -113,6 +146,8 @@ pub enum DevError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("another `stackforge dev` runs on this project (it holds {0})")]
+    AlreadyRunning(PathBuf),
     #[error("cannot listen on 127.0.0.1:{port}: {source}")]
     Port { port: u16, source: std::io::Error },
     #[error("cannot listen on the host socket {path}: {source}")]
@@ -140,6 +175,7 @@ pub(crate) type Sink = Arc<dyn Fn(DevEvent) + Send + Sync>;
 
 enum Command {
     Reload(Option<PathBuf>, oneshot::Sender<Result<(), DevError>>),
+    Secrets(BTreeMap<String, String>),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -157,18 +193,24 @@ impl DevHandle {
         &self.url
     }
 
-    /// Restarts the app on the bundle (a new one when given), keeping its data: the manifest is
-    /// read again and new migrations are applied. Returns once the app is ready.
+    /// Runs the app on the bundle (a new one when given), keeping its data: the manifest and
+    /// `people.json` are read again and new migrations are applied. Returns once the new
+    /// version answers; requests are never refused meanwhile.
     ///
     /// # Errors
-    /// When the bundle cannot be read, a migration fails or the app does not start. The
-    /// runtime keeps running and waits for the next reload.
+    /// When the bundle cannot be read, a migration fails or the app does not start. The version
+    /// that ran before keeps running, and the runtime waits for the next reload.
     pub fn reload(&self, bundle_dir: Option<PathBuf>) -> Result<(), DevError> {
         let (reply, answer) = oneshot::channel();
         self.commands
             .send(Command::Reload(bundle_dir, reply))
             .map_err(|_| DevError::Stopped)?;
         answer.blocking_recv().map_err(|_| DevError::Stopped)?
+    }
+
+    /// Replaces the app's secrets (`.env.local` changed); the next reload uses them.
+    pub fn set_secrets(&self, secrets: BTreeMap<String, String>) {
+        let _sent = self.commands.send(Command::Secrets(secrets));
     }
 
     /// Stops the app and the servers.
@@ -243,9 +285,11 @@ pub fn start(
 /// The paths of the runtime's state.
 struct Paths {
     data: PathBuf,
-    host_socket: PathBuf,
-    app_socket: PathBuf,
+    sockets: PathBuf,
     launcher: PathBuf,
+    /// Held as long as the runtime runs: two of them on one state would take each other's
+    /// sockets and jobs.
+    _lock: File,
 }
 
 impl Paths {
@@ -253,33 +297,97 @@ impl Paths {
         let state = config
             .state_dir
             .clone()
-            .unwrap_or_else(|| config.project_root.join(".stackforge").join("dev"));
-        let data = state.join("data");
-        let mkdir = |path: &Path| {
-            std::fs::create_dir_all(path).map_err(|source| DevError::State {
-                path: path.to_path_buf(),
-                source,
-            })
+            .unwrap_or_else(|| default_state_dir(&config.project_root));
+        let failed = |path: &Path| {
+            let path = path.to_path_buf();
+            move |source| DevError::State { path, source }
         };
-        mkdir(&data)?;
+        std::fs::create_dir_all(&state).map_err(failed(&state))?;
+        let lock_path = state.join("lock");
+        let lock = File::create(&lock_path).map_err(failed(&lock_path))?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Err(DevError::AlreadyRunning(lock_path)),
+            Err(TryLockError::Error(source)) => return Err(failed(&lock_path)(source)),
+        }
+        let data = state.join("data");
+        if config.reset && data.exists() {
+            std::fs::remove_dir_all(&data).map_err(failed(&data))?;
+        }
+        std::fs::create_dir_all(&data).map_err(failed(&data))?;
         let sockets = app::socket_dir(&state);
-        mkdir(&sockets)?;
+        std::fs::create_dir_all(&sockets).map_err(failed(&sockets))?;
         let launcher = sf_supervisor::write_launcher(&state)?;
         Ok(Self {
             data,
-            host_socket: sockets.join("host.sock"),
-            app_socket: sockets.join("app.sock"),
+            sockets,
             launcher,
+            _lock: lock,
         })
     }
 }
 
-/// One run of the app: its host server, its process and its jobs loop.
+/// The version of the app that answers: the front and the jobs reach it through here, whatever
+/// reload it comes from.
+#[derive(Default)]
+pub(crate) struct Live(RwLock<Option<Arc<Slot>>>);
+
+impl Live {
+    /// Makes `slot` the one that answers; the one before.
+    fn replace(&self, slot: Option<Arc<Slot>>) -> Option<Arc<Slot>> {
+        let mut current = match self.0.write() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        std::mem::replace(&mut *current, slot)
+    }
+
+    fn current(&self) -> Option<Arc<Slot>> {
+        match self.0.read() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+}
+
+impl Upstream for Live {
+    fn acquire(&self) -> BoxFuture<'_, Result<Lease, String>> {
+        Box::pin(async move {
+            let slot = self.current().ok_or("the Local Runtime is stopping")?;
+            let lease = slot.acquire().await.map_err(|e| e.to_string())?;
+            Ok(Lease {
+                socket: lease.socket().to_path_buf(),
+                guard: Some(Box::new(lease)),
+            })
+        })
+    }
+}
+
+/// One version of the app that runs: its host server, its process and its jobs loop.
 struct Session {
+    slot: Arc<Slot>,
     host_server: Task<()>,
+    monitor: Task<()>,
     jobs_loop: Task<()>,
-    watcher: Task<()>,
-    app: Option<AppProcess>,
+    host_socket: PathBuf,
+}
+
+impl Session {
+    /// Lets the version finish what it is doing, for a few seconds, then stops it. `jobs_over`
+    /// is told once it starts no more job.
+    async fn retire(self, jobs_over: oneshot::Sender<()>) {
+        let deadline = tokio::time::Instant::now() + policy().stop_grace;
+        while self.slot.metrics().in_flight > 0 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        self.jobs_loop.abort();
+        let _ended = self.jobs_loop.await;
+        let _told = jobs_over.send(());
+        self.monitor.abort();
+        self.slot.stop(StopReason::Shutdown).await;
+        self.host_server.abort();
+        let _removed = std::fs::remove_file(&self.host_socket);
+    }
 }
 
 struct Runtime {
@@ -289,6 +397,8 @@ struct Runtime {
     tickets: Arc<SignedTickets>,
     url: String,
     front: Task<()>,
+    control: Task<()>,
+    controlled: Arc<Control>,
     /// Counts the reloads: the pages open in the browser reload when it changes.
     reloads: tokio::sync::watch::Sender<u64>,
     /// The `x-stackforge-actor` the front sends, recomputed at each session.
@@ -297,9 +407,21 @@ struct Runtime {
     realtime: Arc<sf_front::realtime::Hub>,
     /// The host of the running session, for the addresses of files.
     files_host: Arc<RwLock<Option<Arc<sf_host::Host>>>>,
+    live: Arc<Live>,
     session: Option<Session>,
-    exited: mpsc::UnboundedReceiver<String>,
-    exited_tx: mpsc::UnboundedSender<String>,
+    /// The versions replaced by a reload that still finish a request.
+    retiring: Vec<Task<()>>,
+    /// Counts the sessions: each has sockets of its own.
+    sessions: u64,
+    /// The secrets without a value the developer was told about.
+    told: BTreeSet<String>,
+}
+
+fn set<T>(shared: &RwLock<T>, value: T) {
+    match shared.write() {
+        Ok(mut current) => *current = value,
+        Err(poisoned) => *poisoned.into_inner() = value,
+    }
 }
 
 impl Runtime {
@@ -324,12 +446,26 @@ impl Runtime {
             .map(|a| a.port())
             .unwrap_or(config.port);
         let url = format!("http://127.0.0.1:{port}");
+        let live = Arc::new(Live::default());
+        let controlled = Arc::new(Control::new(
+            Arc::clone(&live) as Arc<dyn Upstream>,
+            Arc::clone(&tickets),
+            Arc::clone(&sink),
+        ));
+        let control_socket = dev_control::socket(&paths.sockets);
+        let control =
+            dev_control::serve(&control_socket, Arc::clone(&controlled)).map_err(|source| {
+                DevError::Socket {
+                    path: control_socket,
+                    source,
+                }
+            })?;
         let front_sink = Arc::clone(&sink);
         let files_host: Arc<RwLock<Option<Arc<sf_host::Host>>>> = Arc::new(RwLock::new(None));
         let (reloads, reloads_rx) = tokio::sync::watch::channel(0_u64);
         let realtime = Arc::new(sf_front::realtime::Hub::new(bundle.realtime.clone()));
         let front = Arc::new(sf_front::Front {
-            upstream: Arc::new(paths.app_socket.clone()),
+            upstream: Arc::clone(&live) as Arc<dyn Upstream>,
             // Always the folder, even before a first page: a rebuild may add it.
             assets: Some(config.bundle_dir.join("assets")),
             actor,
@@ -363,7 +499,6 @@ impl Runtime {
         let front = tokio::spawn(async move {
             let _ended = axum::serve(listener, sf_front::router(front)).await;
         });
-        let (exited_tx, exited) = mpsc::unbounded_channel();
         let mut runtime = Self {
             config,
             sink,
@@ -371,15 +506,22 @@ impl Runtime {
             tickets,
             url,
             front,
+            control,
+            controlled,
             reloads,
             actor_header,
             realtime,
             files_host,
+            live,
             session: None,
-            exited,
-            exited_tx,
+            retiring: Vec::new(),
+            sessions: 0,
+            told: BTreeSet::new(),
         };
-        runtime.start_session(bundle).await?;
+        if let Err(error) = runtime.switch_to(bundle).await {
+            runtime.stop().await;
+            return Err(error);
+        }
         (runtime.sink)(DevEvent::Listening {
             url: runtime.url.clone(),
         });
@@ -388,29 +530,23 @@ impl Runtime {
 
     async fn serve(&mut self, mut commands: mpsc::UnboundedReceiver<Command>) {
         loop {
-            tokio::select! {
-                command = commands.recv() => match command {
-                    Some(Command::Reload(dir, reply)) => {
-                        if let Some(dir) = dir {
-                            self.config.bundle_dir = dir;
-                        }
-                        let result = self.reload().await;
-                        let _sent = reply.send(result);
+            match commands.recv().await {
+                Some(Command::Reload(dir, reply)) => {
+                    if let Some(dir) = dir {
+                        self.config.bundle_dir = dir;
                     }
-                    Some(Command::Shutdown(reply)) => {
-                        self.stop_session().await;
-                        self.front.abort();
-                        let _sent = reply.send(());
-                        return;
-                    }
-                    None => {
-                        self.stop_session().await;
-                        self.front.abort();
-                        return;
-                    }
-                },
-                Some(status) = self.exited.recv() => {
-                    (self.sink)(DevEvent::AppExited { status });
+                    let result = self.reload().await;
+                    let _sent = reply.send(result);
+                }
+                Some(Command::Secrets(secrets)) => self.config.secrets = secrets,
+                Some(Command::Shutdown(reply)) => {
+                    self.stop().await;
+                    let _sent = reply.send(());
+                    return;
+                }
+                None => {
+                    self.stop().await;
+                    return;
                 }
             }
         }
@@ -418,40 +554,63 @@ impl Runtime {
 
     async fn reload(&mut self) -> Result<(), DevError> {
         let bundle = AppBundle::read(&self.config.bundle_dir)?;
-        self.stop_session().await;
-        self.start_session(bundle).await?;
+        self.switch_to(bundle).await?;
         self.reloads.send_modify(|n| *n += 1);
         Ok(())
     }
 
-    async fn stop_session(&mut self) {
-        if let Some(mut session) = self.session.take() {
-            session.watcher.abort();
-            session.jobs_loop.abort();
-            if let Some(app) = session.app.take() {
-                app.stop(Duration::from_secs(3)).await;
-            }
-            session.host_server.abort();
-            let _removed = std::fs::remove_file(&self.paths.host_socket);
-            let _removed = std::fs::remove_file(&self.paths.app_socket);
+    /// Stops everything: no new request, then the versions that run.
+    async fn stop(&mut self) {
+        self.front.abort();
+        self.control.abort();
+        let _removed = std::fs::remove_file(dev_control::socket(&self.paths.sockets));
+        self.controlled.clear();
+        let _stopping = self.live.replace(None);
+        if let Some(session) = self.session.take() {
+            let (over, _nobody) = oneshot::channel();
+            session.retire(over).await;
+        }
+        for retiring in self.retiring.drain(..) {
+            let _ended = retiring.await;
         }
     }
 
-    async fn start_session(&mut self, bundle: AppBundle) -> Result<(), DevError> {
-        let crons = bundle.crons.clone();
+    /// Tells once about each secret the app declares and `.env.local` does not give.
+    fn check_secrets(&mut self, bundle: &AppBundle) {
+        for secret in &bundle.secrets {
+            if self.config.secrets.contains_key(&secret.name) {
+                self.told.remove(&secret.name);
+            } else if self.told.insert(secret.name.clone()) {
+                (self.sink)(DevEvent::Warning {
+                    message: format!(
+                        "The secret `{0}` has no value here: add `{0}=...` to .env.local.",
+                        secret.name
+                    ),
+                });
+            }
+        }
+    }
+
+    /// Starts `bundle` beside the version that runs, switches to it once it is ready, then lets
+    /// the old one finish. Until then nothing of the old one is touched.
+    async fn switch_to(&mut self, bundle: AppBundle) -> Result<(), DevError> {
         // people.json and the app's levels may have changed since the last session.
         let people = DevPeople::read(&self.config.project_root)?;
         let (_, header) = people.actor(self.config.as_person.as_deref(), &bundle.access)?;
-        match self.actor_header.write() {
-            Ok(mut current) => *current = header,
-            Err(poisoned) => *poisoned.into_inner() = header,
-        }
-        self.realtime.set_channels(bundle.realtime.clone());
+        self.sessions += 1;
+        let host_socket = self
+            .paths
+            .sockets
+            .join(format!("host-{}.sock", self.sessions));
+        let app_socket = self
+            .paths
+            .sockets
+            .join(format!("app-{}.sock", self.sessions));
         let opened = app::open_host(
             bundle.setup(&self.config.secrets, people.people()),
             None,
             &self.paths.data,
-            &self.paths.host_socket,
+            &host_socket,
             &self.tickets,
             &self.sink,
             app::Extras {
@@ -466,17 +625,7 @@ impl Runtime {
                 )),
             },
         )?;
-        if let Ok(mut current) = self.files_host.write() {
-            *current = Some(Arc::clone(&opened.host));
-        }
-        let host_server = opened.server;
-        let jobs = opened.jobs;
-        let env = app::app_env(
-            &self.paths.host_socket,
-            opened.token,
-            &self.paths.app_socket,
-            true,
-        );
+        let env = app::app_env(&host_socket, opened.token, &app_socket, true);
         let launch = Launch {
             runtime: self.config.js_runtime.clone(),
             args: vec![
@@ -486,55 +635,88 @@ impl Runtime {
             cwd: self.config.project_root.clone(),
             env,
         };
-        let log_sink = Arc::clone(&self.sink);
-        let started = Instant::now();
-        let mut app = match AppProcess::start(&launch, move |stream: Stream, line| {
-            log_sink(DevEvent::AppLog { stream, line });
-        }) {
-            Ok(app) => app,
-            Err(error) => {
-                host_server.abort();
-                return Err(error.into());
-            }
-        };
-        (self.sink)(DevEvent::AppStarted { pid: app.pid() });
-        if let Err(error) = app
-            .wait_ready(&self.paths.app_socket, Duration::from_secs(15))
-            .await
-        {
-            app.stop(Duration::from_millis(500)).await;
-            host_server.abort();
+        let ready = Arc::new(AtomicBool::new(false));
+        let slot = Slot::new(
+            launch,
+            app_socket,
+            policy(),
+            slot_events(Arc::clone(&self.sink), Arc::clone(&ready)),
+        );
+        // Started now; the lease is let go at once, and the policy never stops it.
+        if let Err(error) = slot.acquire().await {
+            opened.server.abort();
+            let _removed = std::fs::remove_file(&host_socket);
             return Err(error.into());
         }
-        (self.sink)(DevEvent::AppReady {
-            ms: started.elapsed().as_secs_f64() * 1000.0,
-        });
+        ready.store(true, Ordering::Relaxed);
 
-        let jobs_loop = tokio::spawn(app::jobs_loop(
-            jobs,
-            crons,
-            Arc::new(self.paths.app_socket.clone()),
+        // The new version is ready: from here on it answers.
+        self.check_secrets(&bundle);
+        set(&self.actor_header, header);
+        self.realtime.set_channels(bundle.realtime.clone());
+        set(&self.files_host, Some(Arc::clone(&opened.host)));
+        self.controlled.set(
+            Arc::clone(&opened.jobs),
+            bundle.crons.clone(),
+            bundle
+                .resources
+                .iter()
+                .filter(|r| r.kind == ResourceKind::Schedule)
+                .map(|r| r.name.clone())
+                .collect(),
+        );
+        let _before = self.live.replace(Some(Arc::clone(&slot)));
+        // One version at a time takes the jobs: this one waits until the old one let go.
+        let (over, jobs_over) = oneshot::channel();
+        self.retiring.retain(|task| !task.is_finished());
+        match self.session.take() {
+            Some(old) => self.retiring.push(tokio::spawn(old.retire(over))),
+            None => drop(over),
+        }
+        let jobs = app::jobs_loop(
+            opened.jobs,
+            bundle.crons,
+            Arc::clone(&self.live) as Arc<dyn Upstream>,
             Arc::clone(&self.tickets),
             Arc::clone(&self.sink),
-        ));
-        // Watches for the app's own exit: the process handle stays here, a pid is enough.
-        let exited = self.exited_tx.clone();
-        let socket = self.paths.app_socket.clone();
-        let watcher = tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_millis(500)).await;
-                if tokio::net::UnixStream::connect(&socket).await.is_err() {
-                    let _sent = exited.send("the app stopped answering".into());
-                    return;
-                }
-            }
-        });
+        );
         self.session = Some(Session {
-            host_server,
-            jobs_loop,
-            watcher,
-            app: Some(app),
+            monitor: slot.spawn_monitor(),
+            slot,
+            host_server: opened.server,
+            jobs_loop: tokio::spawn(async move {
+                let _over = jobs_over.await;
+                jobs.await;
+            }),
+            host_socket,
         });
         Ok(())
+    }
+}
+
+/// What happens to the app's process, as the developer reads it. A start that fails before the
+/// version was ever `ready` is the error of the reload itself.
+fn slot_events(sink: Sink, ready: Arc<AtomicBool>) -> impl Fn(SlotEvent) + Send + Sync + 'static {
+    move |event| match event {
+        SlotEvent::Starting => {}
+        SlotEvent::Ready { pid, ms } => {
+            sink(DevEvent::AppStarted { pid });
+            sink(DevEvent::AppReady { ms });
+        }
+        SlotEvent::StartFailed { error } => {
+            if ready.load(Ordering::Relaxed) {
+                sink(DevEvent::Warning {
+                    message: format!("The app could not start again: {error}."),
+                });
+            }
+        }
+        SlotEvent::Stopped { reason } => match reason {
+            StopReason::Exited(status) => sink(DevEvent::AppExited { status }),
+            StopReason::Watchdog => sink(DevEvent::AppExited {
+                status: "killed: its event loop was blocked, as by a loop that never ends".into(),
+            }),
+            StopReason::Idle | StopReason::Shutdown => {}
+        },
+        SlotEvent::Log { stream, line } => sink(DevEvent::AppLog { stream, line }),
     }
 }

@@ -6,11 +6,14 @@
 //! The admin socket is a Unix socket (`run/admin.sock`, owner only), the server side of C7 for a
 //! self-hosted server: `stackforge deploy --seal-with` or the server's own agent talks to it.
 //!
+//! - `GET /v1/server`, `GET /v1/apps`: the server as a whole, and its apps.
 //! - `GET /v1/apps/{app}`: the versions (live, kept, waiting) and the history.
 //! - `POST /v1/apps/{app}/installs`: multipart, a `bundle` part (the `.sfb`) and an optional
 //!   `package` part (the `install-package` JSON: seq, signature, Clearances, approval,
 //!   confirmed migrations). Without a package, the bundle stands alone (the operator's own
-//!   install).
+//!   install), with an optional `options` part (`{ "confirmed", "clearances" }`). A new address becomes an app of the server at once, without a restart.
+//! - `DELETE /v1/apps/{app}`: the app leaves, its data is set aside in `removed/`.
+//! - `POST /v1/invitations` with `{ "email", "teams" }`: the link of the invitation.
 //! - `POST /v1/apps/{app}/approve` and `/decline` with `{ "by": "<account>" }`.
 //! - `POST /v1/apps/{app}/rollbacks` with a `rollback-request` (`{ to, restore }`).
 //!
@@ -18,7 +21,8 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Multipart, Path as UrlPath, State};
@@ -30,16 +34,20 @@ use sf_core::host::Actor;
 use sf_front::{BoxFuture, Front, Lease, Upstream};
 use sf_host::{Clock, SignedTickets};
 use sf_install::{Installer, Outcome, Policy, Refusal, Release, Rollback, Runtime, Update};
-use sf_supervisor::Launch;
-use sf_supervisor::slot::{Policy as SlotPolicy, Slot, SlotEvent, SlotMetrics, StopReason};
+use sf_supervisor::slot::{Policy as SlotPolicy, Slot, SlotEvent, SlotMetrics};
+use sf_supervisor::{Launch, StartError};
 use tokio::net::UnixListener;
+use tokio::sync::watch;
 use tokio::task::JoinHandle as Task;
 
 use crate::admin::OrgAdmin;
 use crate::app;
+use crate::bridges::{BridgeApp, ServerBridges};
 use crate::dev::{DevError, DevEvent, Sink};
+use crate::floor::Floor;
 use crate::manifest::AppBundle;
 use crate::serve::{AppConfig, IntegrityWatch, ServeEvent};
+use crate::server::Gauges;
 use crate::sign_in::{AppGate, Org};
 
 fn now() -> chrono::DateTime<chrono::Utc> {
@@ -49,6 +57,11 @@ fn now() -> chrono::DateTime<chrono::Utc> {
 /// The largest bundle the admin socket takes, the same bound as a deploy's source (C7).
 const MAX_BUNDLE_BYTES: usize = 200 * 1024 * 1024;
 
+/// How long a request waits for a version being switched.
+const SWITCH_WAIT: Duration = Duration::from_secs(30);
+/// How long the requests in progress get to end before the version that answers them stops.
+const SWITCH_DRAIN: Duration = Duration::from_secs(10);
+
 /// A server whose apps are installed from sealed bundles.
 #[derive(Debug, Clone)]
 pub struct InstallConfig {
@@ -56,6 +69,10 @@ pub struct InstallConfig {
     pub policy: Policy,
     /// Where the admin socket listens; `None` puts it in the server's socket folder.
     pub admin_socket: Option<PathBuf>,
+    /// What a caller of the admin socket must show (`Authorization: Bearer`): the apps run as the
+    /// same user as the server, so the socket's mode alone does not keep them out. `None`: the
+    /// socket's mode decides alone.
+    pub admin_token: Option<String>,
 }
 
 /// One installed app: its installer, and the version that serves, which a switch replaces.
@@ -76,6 +93,11 @@ pub(crate) struct LiveApp {
     admin: Option<Arc<dyn sf_host::Admin>>,
     bridges: Arc<crate::bridges::ServerBridges>,
     mail: Option<Arc<crate::smtp::MailQueue>>,
+    /// The channels of the version that serves; the sockets stay open across a switch.
+    realtime: Arc<sf_front::realtime::Hub>,
+    front: OnceLock<Weak<Front>>,
+    /// Whether a version is being switched: requests wait for the next one.
+    switching: watch::Sender<bool>,
     sink: Sink,
     stopped: Arc<dyn Fn(ServeEvent) + Send + Sync>,
     slot: RwLock<Option<Arc<Slot>>>,
@@ -83,7 +105,7 @@ pub(crate) struct LiveApp {
     host: RwLock<Option<Arc<sf_host::Host>>>,
     tasks: Mutex<Vec<Task<()>>>,
     installer: Mutex<Installer>,
-    self_ref: Mutex<std::sync::Weak<LiveApp>>,
+    self_ref: OnceLock<Weak<LiveApp>>,
 }
 
 impl LiveApp {
@@ -109,11 +131,11 @@ impl LiveApp {
         self.current_slot().map(|s| s.metrics()).unwrap_or_default()
     }
 
-    /// Stops the app and closes its data.
-    pub(crate) async fn stop(&self) {
+    /// Stops the app, what is in progress ending first (`within`), and closes its data.
+    pub(crate) async fn stop(&self, within: Duration) {
         let slot = self.slot.write().ok().and_then(|mut s| s.take());
         if let Some(slot) = slot {
-            slot.stop(StopReason::Shutdown).await;
+            slot.retire(within).await;
         }
         let tasks: Vec<Task<()>> = self
             .tasks
@@ -141,13 +163,28 @@ impl LiveApp {
         &self,
         work: impl FnOnce(&mut Installer, &mut dyn Runtime) -> Result<Value, Refusal>,
     ) -> Result<Value, Refusal> {
-        let handle = tokio::runtime::Handle::current();
+        self.act_on(tokio::runtime::Handle::current(), work)
+    }
+
+    fn act_on(
+        &self,
+        handle: tokio::runtime::Handle,
+        work: impl FnOnce(&mut Installer, &mut dyn Runtime) -> Result<Value, Refusal>,
+    ) -> Result<Value, Refusal> {
         let mut installer = match self.installer.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
         let mut switch = Switch { app: self, handle };
-        work(&mut installer, &mut switch)
+        let done = work(&mut installer, &mut switch);
+        self.switching.send_replace(false);
+        done
+    }
+
+    /// Whether a version serves or waits for an admin: an app without either was never installed.
+    pub(crate) fn has_version(&self) -> bool {
+        let (state, _) = self.versions();
+        state.current.is_some() || state.pending.is_some()
     }
 
     /// Opens the data on the version unpacked in `release` and serves it. Returns the
@@ -161,6 +198,7 @@ impl LiveApp {
             .map_err(|e| format!("cannot point `live` at the version: {e}"))?;
         let live = self.live_dir();
         let bundle = AppBundle::read(&live).map_err(|e| e.to_string())?;
+        self.tickets.set_app(bundle.id.clone());
         let data = self.data_dir();
         std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
         let migrated = Arc::new(Mutex::new(Vec::new()));
@@ -205,7 +243,7 @@ impl LiveApp {
                     .org
                     .as_ref()
                     .map(|org| crate::hub::inbox_for(org, &self.name)),
-                realtime: None,
+                realtime: Some(Arc::clone(&self.realtime)),
                 file_origin: self.org.as_ref().map(|org| org.origin(&self.name)),
                 bridges: Some((
                     bundle.consumes.clone(),
@@ -215,6 +253,7 @@ impl LiveApp {
             },
         )
         .map_err(|e| e.to_string())?;
+        self.realtime.set_channels(bundle.realtime.clone());
         self.integrity.adopt(&opened.host);
         if let Ok(mut host) = self.host.write() {
             *host = Some(Arc::clone(&opened.host));
@@ -238,8 +277,7 @@ impl LiveApp {
             policy,
             slot_events(&self.name, &self.sink, &self.stopped),
         );
-        let upstream: Arc<dyn Upstream> = match self.self_ref.lock().ok().and_then(|w| w.upgrade())
-        {
+        let upstream: Arc<dyn Upstream> = match self.self_ref.get().and_then(Weak::upgrade) {
             Some(me) => me,
             None => return Err("the app is shutting down".into()),
         };
@@ -257,6 +295,18 @@ impl LiveApp {
         if let Ok(mut current) = self.slot.write() {
             *current = Some(slot);
         }
+        // The other apps reach its published operations under its id, known from here on.
+        if let Some(front) = self.front.get().and_then(Weak::upgrade) {
+            let dir = self.live_dir();
+            self.bridges.add(
+                bundle.id.clone(),
+                BridgeApp {
+                    label: self.name.clone(),
+                    front,
+                    bundle_dir: Arc::new(move || dir.clone()),
+                },
+            );
+        }
         let list = migrated.lock().map(|l| l.clone()).unwrap_or_default();
         Ok(list)
     }
@@ -265,10 +315,22 @@ impl LiveApp {
 impl Upstream for LiveApp {
     fn acquire(&self) -> BoxFuture<'_, Result<Lease, String>> {
         Box::pin(async move {
-            let slot = self
-                .current_slot()
-                .ok_or_else(|| "No version of this app is installed yet.".to_owned())?;
-            let lease = slot.acquire().await.map_err(|e| e.to_string())?;
+            // A version is being switched: the request waits for the next one.
+            let mut switching = self.switching.subscribe();
+            let mut tries = 0;
+            let lease = loop {
+                let _over = tokio::time::timeout(SWITCH_WAIT, switching.wait_for(|on| !on))
+                    .await
+                    .is_ok();
+                let slot = self
+                    .current_slot()
+                    .ok_or_else(|| "No version of this app is installed yet.".to_owned())?;
+                match slot.acquire().await {
+                    // Taken just before a switch began: the next version answers.
+                    Err(StartError::Retired) if tries < 3 => tries += 1,
+                    lease => break lease.map_err(|e| e.to_string())?,
+                }
+            };
             Ok(Lease {
                 socket: lease.socket().to_path_buf(),
                 guard: Some(Box::new(lease)),
@@ -321,7 +383,8 @@ struct Switch<'a> {
 
 impl Runtime for Switch<'_> {
     fn pause(&mut self) -> Result<(), String> {
-        self.handle.block_on(self.app.stop());
+        self.app.switching.send_replace(true);
+        self.handle.block_on(self.app.stop(SWITCH_DRAIN));
         Ok(())
     }
 
@@ -332,29 +395,32 @@ impl Runtime for Switch<'_> {
     }
 }
 
-/// What the server needs to boot one installed app.
-pub(crate) struct Boot<'a> {
-    pub spec: &'a AppConfig,
-    pub state_dir: &'a Path,
-    pub sockets: &'a Path,
-    pub launcher: &'a Path,
-    pub js_runtime: &'a Path,
-    pub slot_policy: &'a SlotPolicy,
-    pub integrity: &'a IntegrityWatch,
-    pub sink: &'a Arc<dyn Fn(ServeEvent) + Send + Sync>,
+/// What the server gives every installed app.
+pub(crate) struct Ground {
+    /// This server's id, in the tickets it signs.
+    pub instance: String,
+    pub state_dir: PathBuf,
+    pub sockets: PathBuf,
+    pub launcher: PathBuf,
+    pub js_runtime: PathBuf,
+    pub slot_policy: SlotPolicy,
+    pub integrity: IntegrityWatch,
+    pub sink: Arc<dyn Fn(ServeEvent) + Send + Sync>,
     /// The members, when they sign in: the front checks their session, the host reads the
     /// directory.
-    pub org: Option<&'a Arc<Org>>,
+    pub org: Option<Arc<Org>>,
     /// The server side of the Administration ops, with the members.
-    pub admin: Option<&'a Arc<OrgAdmin>>,
-    pub bridges: &'a Arc<crate::bridges::ServerBridges>,
-    pub mail: Option<&'a Arc<crate::smtp::MailQueue>>,
+    pub admin: Option<Arc<OrgAdmin>>,
+    pub bridges: Arc<ServerBridges>,
+    pub mail: Option<Arc<crate::smtp::MailQueue>>,
 }
 
 /// Opens the app's installer and starts its live version, if any; the app's front door either
-/// way (it answers 502 until a version is installed).
-pub(crate) fn boot(b: &Boot<'_>) -> Result<(Arc<LiveApp>, Arc<Front>), DevError> {
-    let home = b.state_dir.join("apps").join(&b.spec.name);
+/// way (it answers 502 until a version is installed). A live version that cannot start is told
+/// as a warning: it does not keep the other apps from serving, nor its own next version from
+/// being installed.
+pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Front>), DevError> {
+    let home = b.state_dir.join("apps").join(&spec.name);
     let state_error = |source| DevError::State {
         path: home.clone(),
         source,
@@ -362,8 +428,8 @@ pub(crate) fn boot(b: &Boot<'_>) -> Result<(Arc<LiveApp>, Arc<Front>), DevError>
     std::fs::create_dir_all(&home).map_err(state_error)?;
     let installer = Installer::open(&home.join("install"), &home.join("data").join("db"), now())
         .map_err(|r| state_error(std::io::Error::other(r.to_string())))?;
-    let name = b.spec.name.clone();
-    let outer = Arc::clone(b.sink);
+    let name = spec.name.clone();
+    let outer = Arc::clone(&b.sink);
     let sink: Sink = Arc::new(move |event| {
         outer(ServeEvent::App {
             app: name.clone(),
@@ -377,56 +443,48 @@ pub(crate) fn boot(b: &Boot<'_>) -> Result<(Arc<LiveApp>, Arc<Front>), DevError>
         .current
         .as_ref()
         .and_then(|r| r.expires_at.clone());
-    // Tickets of one app are worth nothing in another. A place keeps one app (the installer
-    // refuses another): its id once installed, the place's name before.
-    let app_id = installer
-        .state()
-        .current
-        .as_ref()
-        .map_or_else(|| b.spec.name.clone(), |r| r.app_id.clone());
+    // Tickets of one app are worth nothing in another: `start_version` names the app.
     let tickets = Arc::new(
-        SignedTickets::new(crate::LOCAL_HOST, app_id, Clock::System).map_err(DevError::Random)?,
+        SignedTickets::new(b.instance.clone(), spec.name.clone(), Clock::System)
+            .map_err(DevError::Random)?,
     );
     let live = Arc::new(LiveApp {
-        name: b.spec.name.clone(),
-        secrets: b.spec.secrets.clone(),
-        always_on: b.spec.always_on,
+        name: spec.name.clone(),
+        secrets: spec.secrets.clone(),
+        always_on: spec.always_on,
         home: home.clone(),
-        host_socket: b.sockets.join(format!("{}.host.sock", b.spec.name)),
-        app_socket: b.sockets.join(format!("{}.app.sock", b.spec.name)),
+        host_socket: b.sockets.join(format!("{}.host.sock", spec.name)),
+        app_socket: b.sockets.join(format!("{}.app.sock", spec.name)),
         launcher: b.launcher.to_path_buf(),
         js_runtime: b.js_runtime.to_path_buf(),
         slot_policy: b.slot_policy.clone(),
         tickets,
         integrity: b.integrity.clone(),
-        org: b.org.cloned(),
-        admin: b.admin.map(|a| a.for_app(&b.spec.name)),
-        bridges: Arc::clone(b.bridges),
-        mail: b.mail.cloned(),
+        org: b.org.clone(),
+        admin: b.admin.as_ref().map(|a| a.for_app(&spec.name)),
+        bridges: Arc::clone(&b.bridges),
+        mail: b.mail.clone(),
+        realtime: Arc::new(sf_front::realtime::Hub::new(BTreeMap::new())),
+        front: OnceLock::new(),
+        switching: watch::Sender::new(false),
         sink: Arc::clone(&sink),
-        stopped: Arc::clone(b.sink),
+        stopped: Arc::clone(&b.sink),
         slot: RwLock::new(None),
         host: RwLock::new(None),
         tasks: Mutex::new(Vec::new()),
         installer: Mutex::new(installer),
-        self_ref: Mutex::new(std::sync::Weak::new()),
+        self_ref: OnceLock::new(),
     });
-    if let Ok(mut me) = live.self_ref.lock() {
-        *me = Arc::downgrade(&live);
-    }
-    if let Some(dir) = current {
-        live.start_version(&dir, expires_at.as_deref())
-            .map_err(|e| state_error(std::io::Error::other(e)))?;
-    }
+    let _set = live.self_ref.set(Arc::downgrade(&live));
     let served_sink = Arc::clone(&sink);
     let front = Arc::new(Front {
         upstream: Arc::clone(&live) as Arc<dyn Upstream>,
         assets: Some(live.live_dir().join("assets")),
         actor: Actor::None,
         actor_header: None,
-        gate: b.org.map(|org| {
+        gate: b.org.as_ref().map(|org| {
             Arc::new(AppGate {
-                app: b.spec.name.clone(),
+                app: spec.name.clone(),
                 org: Arc::clone(org),
             }) as Arc<dyn sf_front::Gate>
         }),
@@ -440,26 +498,36 @@ pub(crate) fn boot(b: &Boot<'_>) -> Result<(Arc<LiveApp>, Arc<Front>), DevError>
             });
         }),
         live_reload: None,
-        realtime: None,
+        realtime: Some(Arc::clone(&live.realtime)),
         files: b.org.is_some().then(|| {
             let live = Arc::clone(&live);
             Arc::new(crate::files::HostFiles::new(move || live.current_host()))
                 as Arc<dyn sf_front::Files>
         }),
     });
+    let _set = live.front.set(Arc::downgrade(&front));
+    if let Some(dir) = current
+        && let Err(why) = live.start_version(&dir, expires_at.as_deref())
+    {
+        sink(DevEvent::Warning {
+            message: format!("The installed version cannot start: {why}"),
+        });
+    }
     Ok((live, front))
 }
 
 struct Admin {
-    apps: BTreeMap<String, Arc<LiveApp>>,
+    floor: Arc<Floor>,
     policy: Policy,
+    gauges: Arc<Gauges>,
 }
 
 /// Serves the admin socket.
 pub(crate) fn serve_admin(
     socket: &Path,
-    apps: BTreeMap<String, Arc<LiveApp>>,
-    policy: Policy,
+    floor: Arc<Floor>,
+    config: &InstallConfig,
+    gauges: Arc<Gauges>,
 ) -> Result<Task<()>, DevError> {
     let _removed = std::fs::remove_file(socket);
     let listener = UnixListener::bind(socket).map_err(|source| DevError::Socket {
@@ -467,14 +535,47 @@ pub(crate) fn serve_admin(
         source,
     })?;
     app::restrict(socket);
+    let token = config.admin_token.clone();
+    let guard = axum::middleware::from_fn(
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let allowed = token.as_ref().is_none_or(|token| {
+                request
+                    .headers()
+                    .get(axum::http::header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.strip_prefix("Bearer "))
+                    .is_some_and(|given| same(given, token))
+            });
+            async move {
+                if allowed {
+                    next.run(request).await
+                } else {
+                    api_error(
+                        StatusCode::UNAUTHORIZED,
+                        "SF7002",
+                        "The admin socket needs the server's token.",
+                        &[],
+                    )
+                }
+            }
+        },
+    );
     let router = Router::new()
-        .route("/v1/apps/{app}", get(status))
+        .route("/v1/server", get(server))
+        .route("/v1/apps", get(list))
+        .route("/v1/invitations", post(invite))
+        .route("/v1/apps/{app}", get(status).delete(remove))
         .route("/v1/apps/{app}/installs", post(install))
         .route("/v1/apps/{app}/approve", post(approve))
         .route("/v1/apps/{app}/decline", post(decline))
         .route("/v1/apps/{app}/rollbacks", post(rollback))
         .layer(DefaultBodyLimit::max(MAX_BUNDLE_BYTES + 4 * 1024 * 1024))
-        .with_state(Arc::new(Admin { apps, policy }));
+        .layer(guard)
+        .with_state(Arc::new(Admin {
+            floor,
+            policy: config.policy.clone(),
+            gauges,
+        }));
     Ok(tokio::spawn(async move {
         let _ended = axum::serve(listener, router).await;
     }))
@@ -516,7 +617,7 @@ fn outcome_json(outcome: &Outcome) -> Value {
 }
 
 fn find(admin: &Admin, name: &str) -> Result<Arc<LiveApp>, Response> {
-    admin.apps.get(name).cloned().ok_or_else(|| {
+    admin.floor.installed.get(name).ok_or_else(|| {
         api_error(
             StatusCode::NOT_FOUND,
             "SF7002",
@@ -532,15 +633,7 @@ async fn with_installer(
     work: impl FnOnce(&mut Installer, &mut dyn Runtime) -> Result<Value, Refusal> + Send + 'static,
 ) -> Response {
     let handle = tokio::runtime::Handle::current();
-    let done = tokio::task::spawn_blocking(move || {
-        let mut installer = match app.installer.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        let mut switch = Switch { app: &app, handle };
-        work(&mut installer, &mut switch)
-    })
-    .await;
+    let done = tokio::task::spawn_blocking(move || app.act_on(handle, work)).await;
     match done {
         Ok(Ok(body)) => (StatusCode::OK, axum::Json(body)).into_response(),
         Ok(Err(refusal)) => refused(&refusal),
@@ -569,12 +662,9 @@ async fn install(
     UrlPath(name): UrlPath<String>,
     mut parts: Multipart,
 ) -> Response {
-    let app = match find(&admin, &name) {
-        Ok(app) => app,
-        Err(response) => return response,
-    };
     let mut bundle: Option<Vec<u8>> = None;
     let mut package: Option<Value> = None;
+    let mut options = Options::default();
     loop {
         match parts.next_field().await {
             Ok(Some(field)) => {
@@ -603,6 +693,17 @@ async fn install(
                             );
                         }
                     },
+                    "options" => match serde_json::from_slice(&bytes) {
+                        Ok(value) => options = value,
+                        Err(e) => {
+                            return api_error(
+                                StatusCode::BAD_REQUEST,
+                                "SF7001",
+                                "The options are not valid.",
+                                &[e.to_string()],
+                            );
+                        }
+                    },
                     _ => {}
                 }
             }
@@ -626,12 +727,29 @@ async fn install(
         );
     };
     let update = match package.map(|p| update_of(&p, &admin.policy)).transpose() {
-        Ok(update) => update.unwrap_or_default(),
+        Ok(Some(update)) => update,
+        Ok(None) => Update {
+            confirmed: options.confirmed,
+            clearances: options.clearances,
+            ..Update::default()
+        },
         Err(response) => return response,
+    };
+    // An address no app has yet gets one, kept only if the bundle is accepted.
+    let (app, made) = match admin.floor.open(&name).await {
+        Ok(opened) => opened,
+        Err(e) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "SF7001",
+                "The app cannot be added.",
+                &[e.to_string()],
+            );
+        }
     };
     let policy = admin.policy.clone();
     let incoming = app.home.join("install").join("incoming");
-    with_installer(app, move |installer, runtime| {
+    let received = with_installer(Arc::clone(&app), move |installer, runtime| {
         std::fs::create_dir_all(&incoming).map_err(|e| Refusal::io("receive the bundle", &e))?;
         let file = incoming.join(format!("{}.sfb", std::process::id()));
         std::fs::write(&file, &bundle).map_err(|e| Refusal::io("receive the bundle", &e))?;
@@ -639,7 +757,109 @@ async fn install(
         let _removed = std::fs::remove_file(&file);
         result.map(|o| outcome_json(&o))
     })
-    .await
+    .await;
+    if made {
+        if app.has_version() {
+            admin.floor.settled();
+        } else {
+            admin.floor.discard(&name).await;
+        }
+    }
+    received
+}
+
+/// Compares two tokens without telling by the time taken how much of one is right.
+fn same(given: &str, expected: &str) -> bool {
+    let digest = |t: &str| <sha2::Sha256 as sha2::Digest>::digest(t.as_bytes());
+    digest(given) == digest(expected)
+}
+
+/// The server as a whole: its apps' processes, its mail, its certificates.
+async fn server(State(admin): State<Arc<Admin>>) -> Response {
+    let gauges = Arc::clone(&admin.gauges);
+    match tokio::task::spawn_blocking(move || gauges.report()).await {
+        Ok(report) => axum::Json(report).into_response(),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+/// Every installed app: its live version, the one waiting, those kept.
+async fn list(State(admin): State<Arc<Admin>>) -> Response {
+    let installed = admin.floor.installed.all();
+    let apps = tokio::task::spawn_blocking(move || {
+        installed
+            .iter()
+            .map(|(label, app)| json!({ "app": label, "state": app.versions().0 }))
+            .collect::<Vec<Value>>()
+    })
+    .await;
+    match apps {
+        Ok(apps) => axum::Json(json!({ "apps": apps })).into_response(),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+/// Takes an app off the server; its data is set aside in the state folder, never erased.
+async fn remove(State(admin): State<Arc<Admin>>, UrlPath(name): UrlPath<String>) -> Response {
+    if let Err(response) = find(&admin, &name) {
+        return response;
+    }
+    match admin.floor.remove(&name).await {
+        Ok(kept) => axum::Json(json!({ "outcome": "removed", "kept": kept })).into_response(),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Invitation {
+    email: String,
+    #[serde(default)]
+    teams: Vec<String>,
+}
+
+/// Invites a person: the mail leaves as usual, and the link comes back, for the day the mail
+/// does not work.
+async fn invite(
+    State(admin): State<Arc<Admin>>,
+    axum::Json(body): axum::Json<Invitation>,
+) -> Response {
+    let Some(org) = admin.floor.org() else {
+        return failed("this server has no members");
+    };
+    let made = tokio::task::spawn_blocking(move || {
+        let teams: Vec<&str> = body.teams.iter().map(String::as_str).collect();
+        org.invite(&body.email, &teams, None)
+            .map_err(|e| e.to_string())
+    })
+    .await;
+    match made {
+        Ok(Ok(link)) => axum::Json(json!({ "link": link })).into_response(),
+        Ok(Err(why)) => api_error(
+            StatusCode::BAD_REQUEST,
+            "SF7001",
+            "The invitation was refused.",
+            &[why],
+        ),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+fn failed(why: &str) -> Response {
+    api_error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "SF9001",
+        "The server could not do it.",
+        &[why.to_owned()],
+    )
+}
+
+/// What the operator adds to a bundle that comes without a package.
+#[derive(Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Options {
+    /// The destructive migrations accepted, by name.
+    confirmed: Vec<String>,
+    clearances: Vec<sf_contract::trust_envelope::TrustEnvelope>,
 }
 
 /// Reads an `install-package` (C7) into what the installer checks.
