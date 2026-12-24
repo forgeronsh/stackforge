@@ -170,8 +170,13 @@ function telemetryRead(
   | null {
   const [what, run, ...rest] = parts;
   if (rest.length > 0) return null;
-  if (what === "logs" && run !== undefined)
-    return { ok: true, op: "admin.logs.run", args: { run: decodeURIComponent(run) } };
+  if (what === "logs" && run !== undefined) {
+    try {
+      return { ok: true, op: "admin.logs.run", args: { run: decodeURIComponent(run) } };
+    } catch {
+      return { ok: false, message: "The run is not written as an address." };
+    }
+  }
   if (run !== undefined) return null;
   if (what === "errors") return { ok: true, op: "admin.errors.list", args: {} };
   if (what !== "logs" && what !== "metrics") return null;

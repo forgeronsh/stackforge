@@ -509,6 +509,12 @@ const REQUEST_TICKET_SECONDS = 300;
 /** Who a ticket stands for (C9): a person through their session, or a job run. */
 export type TicketActor = TicketClaims["actor"];
 
+/** Why the app gave no answer, as its errors list it. */
+const appStopped = (error: unknown): NonNullable<RunEnd["error"]> => ({
+  type: "AppStopped",
+  message: (error instanceof Error ? error.message : String(error)).slice(0, 8000),
+});
+
 /**
  * The host of one installed app: host-api/1 on the SQLite of this object. Its alarm wakes it
  * for the earliest timer or cron, which it hands to the app with a ticket of the job's own.
@@ -643,7 +649,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       }
     ).exports;
     const capability = exports.HostCapability({ props: { host: config.name, ticket } });
-    const response = await code.entrypoint({ host: capability }).fetch(
+    const asked = code.entrypoint({ host: capability }).fetch(
       new Request(`https://app.internal${path}`, {
         method: "POST",
         headers: {
@@ -654,6 +660,13 @@ export class AppHostObject extends DurableObject<HostBindings> {
         body: JSON.stringify({ channel: where.ch, key: where.key ?? null }),
       }),
     );
+    let response: Response;
+    try {
+      response = await asked;
+    } catch (error) {
+      end({ error: appStopped(error) });
+      throw error;
+    }
     end({ status: response.status });
     // An app that broke did not refuse: the page is told to try again.
     if (response.status >= 500) throw new Error(`authorize answered ${response.status}`);
@@ -1169,8 +1182,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       );
       return { reply: response.status === 200 ? await response.json() : null };
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return { reply: null, error: { type: "AppStopped", message: message.slice(0, 8000) } };
+      return { reply: null, error: appStopped(error) };
     }
   }
 

@@ -276,6 +276,7 @@ describe("stackforge deploy against Forgeron Cloud", () => {
       expect((await lea.call("GET", `${base}/errors`)).body).toEqual({ errors: [] });
     }
     expect((await lea.call("GET", "/v1/orgs/moreau/apps/gone/logs")).status).toBe(404);
+    expect((await lea.call("GET", "/v1/orgs/moreau/apps/notes/logs/%zz")).status).toBe(400);
     const bad = encodeURIComponent('{"level":"loud"}');
     expect((await lea.call("GET", `/v1/orgs/moreau/apps/notes/logs?filter=${bad}`)).status).toBe(
       400,
