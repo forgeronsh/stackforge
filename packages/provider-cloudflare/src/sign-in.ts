@@ -8,7 +8,7 @@
  * app's page, which runs code the Organization did not write, can never use one.
  */
 import { FORGERON_ICON, ORG_ICON_PATH } from "./icon.ts";
-import { NAME, appOrigin, consoleOrigin, type Domains } from "./address.ts";
+import { NAME, appOrigin, consoleOrigin, type Domains, type Place } from "./address.ts";
 import type { AccountsObject } from "./accounts.ts";
 import {
   NO_STORE,
@@ -37,7 +37,8 @@ import {
 
 /** What the sign-in needs of the front door. */
 export interface SignInDoor extends Domains {
-  orgHost(org: string): DurableObjectStub<OrgHostObject>;
+  /** By an instance's name in storage (`Place`). */
+  orgHost(storage: string): DurableObjectStub<OrgHostObject>;
   /** Sends a mail of the platform (a sign-in code) for an Organization. */
   mail(org: string, message: PlatformMail): Promise<void>;
   /** The Forgeron Cloud accounts: absent, Sign in with Forgeron is not offered. */
@@ -126,9 +127,9 @@ export async function signIn(
   request: Request,
   url: URL,
   door: SignInDoor,
-  org: string,
+  { organization, address: org, storage }: Place,
 ): Promise<Response> {
-  const host = door.orgHost(org);
+  const host = door.orgHost(storage);
   const nonce = crypto.randomUUID().replaceAll("-", "");
   // Its forms go on to the app a person signs in for, or to the console: other addresses.
   const page = (rendered: Parameters<typeof html>[0], n: string, headers: HeadersInit = {}) =>
@@ -217,7 +218,7 @@ export async function signIn(
       // Signed in, nowhere asked for: the Organization's hub, where it has one.
       if ((await host.appAt("hub")) !== null)
         return redirect(`${appOrigin("hub", org, door.domain)}/`, NO_STORE);
-      return page(signedInPage(who, nonce, `${consoleOrigin(door)}/orgs/${org}`), nonce);
+      return page(signedInPage(who, nonce, `${consoleOrigin(door)}/orgs/${organization}`), nonce);
     }
     // The handshake's first half: the Organization session gives a code for one app.
     const installed = await host.appAt(go.app);

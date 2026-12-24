@@ -64,7 +64,7 @@ import {
   type AppTelemetry,
   type TelemetryOp,
 } from "./admin.ts";
-import { NAME } from "./address.ts";
+import { LABEL_MAX, NAME, mainPlace, type Place } from "./address.ts";
 import {
   OAuthStore,
   type Bearer,
@@ -380,8 +380,11 @@ function addressPaths(state: unknown): string[] {
 
 /** What the Organization trusts, and who it is: set by Forgeron Cloud's control plane. */
 export interface OrganizationConfig {
-  /** Its handle: `moreau` serves `<app>.moreau.<domain>`. */
+  /** The Organization's handle, which its apps are sealed for: `moreau`. */
   handle: string;
+  /** What this instance goes by beside it (see `Place`); absent, the handle: the main one. */
+  address?: string;
+  storage?: string;
   root: TrustRoot;
   /**
    * Turned on by its owner: development versions install (C9). Off by default; `developerModeSet`
@@ -401,6 +404,15 @@ export interface OrganizationConfig {
    */
   instance?: string;
 }
+
+/** The address an app takes at its first install: its name without hyphens. */
+const addressFor = (app: string) => app.slice(app.indexOf(".") + 1).replaceAll("-", "");
+
+const placeOf = ({ handle, address = handle, storage = handle }: OrganizationConfig): Place => ({
+  organization: handle,
+  address,
+  storage,
+});
 
 /** An installed version something was revoked under, and why. */
 export interface RevokedVersion {
@@ -576,7 +588,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       if (domains !== null)
         ctx.storage.sql.exec(
           "UPDATE sf_passkey SET rp = ?",
-          `${this.#handle()}.${domains.formerDomains?.[0] ?? domains.domain}`,
+          `${this.#place().address}.${domains.formerDomains?.[0] ?? domains.domain}`,
         );
     }
     for (const team of BUILT_IN_TEAMS) {
@@ -1060,7 +1072,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
    * address stays with the app that has it: `sam.admin` never takes Administration's.
    */
   #freeAddress(app: string, address?: string | null): string {
-    const slug = address ?? app.slice(app.indexOf(".") + 1).replaceAll("-", "");
+    const slug = address ?? addressFor(app);
     if (!NAME.test(slug)) throw new Error(`\`${slug}\` is not an address.`);
     const held = this.#rows("SELECT app FROM sf_app WHERE slug = ? AND app <> ?", slug, app)[0];
     if (held !== undefined)
@@ -1706,7 +1718,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       JSON.stringify(config),
     );
     if (this.backupStore() !== null && (await this.ctx.storage.getAlarm()) === null)
-      await this.ctx.storage.setAlarm(nextBackupAt(config.handle, Date.now()));
+      await this.ctx.storage.setAlarm(nextBackupAt(placeOf(config).storage, Date.now()));
   }
 
   /** Whether only Official and Partner versions install here. */
@@ -1863,7 +1875,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     if (waiting.length === 0 || admins.length === 0) return;
     try {
       await this.mailRevoked(
-        this.#handle(),
+        this.#place().address,
         admins.map((p) => p.email),
         waiting,
       );
@@ -1958,7 +1970,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     const secret = this.env.SF_BACKUP_KEY;
     if (store === null || secret === undefined)
       throw new Error("Backups are not set up on this platform.");
-    return { store, secret, org: this.#organization().handle };
+    return { store, secret, org: this.#place().storage };
   }
 
   /** The apps that have a host: installed once, whatever their state now. */
@@ -2094,9 +2106,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
    * nothing here is a measure of requests or compute, which nothing counts yet.
    */
   async hosting(): Promise<HostingFacts> {
-    const org = this.#rows("SELECT v FROM sf_org_config WHERE k = 'organization'")[0]
-      ? this.#organization().handle
-      : null;
+    const org = this.configured() ? this.#place().storage : null;
     const apps = await Promise.all(
       this.#rows("SELECT app, slug FROM sf_app ORDER BY app").map(async ([app, slug]) => {
         const sizes =
@@ -2143,9 +2153,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     const app = String(row[0]);
     const state = this.installState(app);
     const live = state?.current ?? null;
-    const org = this.#rows("SELECT v FROM sf_org_config WHERE k = 'organization'")[0]
-      ? this.#organization().handle
-      : null;
+    const org = this.configured() ? this.#place().storage : null;
     const sizes =
       org === null
         ? null
@@ -2332,8 +2340,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   }
 
   async #destroy(): Promise<void> {
-    const handle = this.#rows("SELECT v FROM sf_org_config WHERE k = 'organization'")[0];
-    const org = handle ? (JSON.parse(String(handle[0])) as OrganizationConfig).handle : null;
+    const org = this.configured() ? this.#place().storage : null;
     await this.ctx.blockConcurrencyWhile(async () => {
       if (org !== null) {
         for (const app of this.#hostedApps()) await this.#appHost(org, app).destroy();
@@ -2414,7 +2421,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         .map((a) => a.id);
       const installer = new Installer(
         state,
-        this.#runtime(org.handle, app),
+        this.#runtime(placeOf(org), app),
         sealedBuildRule(builders),
       );
       const now = rfc3339(Date.now());
@@ -2467,8 +2474,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   }
 
   /** The App Host of one app, as the installer drives it. */
-  #runtime(org: string, app: string): InstallRuntime {
-    const host = () => this.#appHost(org, app);
+  #runtime({ address, storage }: Place, app: string): InstallRuntime {
+    const host = () => this.#appHost(storage, app);
     const databases = (release: Release) =>
       release.resources.filter((r) => r.kind === "database").map((r) => r.name);
     return {
@@ -2494,7 +2501,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
             ...bridgesOf(release),
           },
           migrations: Object.fromEntries(databases(release).map((name) => [name, sqls])),
-          name: `${org}/${app}`,
+          name: `${storage}/${app}`,
+          address,
           crons: release.crons,
           digest: release.digest,
           realtime: release.realtime,
@@ -2557,7 +2565,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       };
     return {
       ok: true,
-      host: `${this.#organization().handle}/${consumed.app}`,
+      host: `${this.#place().storage}/${consumed.app}`,
       digest: String(row?.[1]),
       action: target.action,
       person: resolved,
@@ -2584,6 +2592,15 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     }
     if (!/^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(app))
       return { ok: false, code: "SF6003", message: "manifest.json has no app.id.", details: [] };
+    // A label of an address is bounded: past it, the app would be installed and never answer.
+    const label = `${this.#addressOf(app) ?? addressFor(app)}-${this.#place().address}`;
+    if (label.length > LABEL_MAX)
+      return {
+        ok: false,
+        code: "SF7009",
+        message: `The address \`${label}\` is over ${LABEL_MAX} characters: give ${app} a shorter name.`,
+        details: [],
+      };
     // Its code is kept by digest before the version can serve: files that match their
     // bundle.json only, so a digest always names its own code (the seals are the installer's).
     const store = this.codeStore();
@@ -2604,7 +2621,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     try {
       return await this.grantsFor({
         app,
-        organization: this.#handle(),
+        organization: this.#place().organization,
         instance: this.instance(),
       });
     } catch (error) {
@@ -2707,7 +2724,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         approveInstall: (a, b) => this.approveInstall(a, b),
         declineInstall: (a, b) => this.declineInstall(a, b),
         rollbackInstall: (a, t, r) => this.rollbackInstall(a, t, r),
-        sendInvitation: (invitation) => this.mailInvitation(this.#handle(), invitation),
+        sendInvitation: (invitation) => this.mailInvitation(this.#place().address, invitation),
         auditOfApps: () => this.#auditOfApps(),
         telemetryOf: (a) => this.#telemetryOf(a),
         secretDeclarations: (a) => this.secretDeclarations(a),
@@ -2787,19 +2804,19 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return null;
   }
 
-  /** The handle of the Organization, or an empty one before it is set up. */
-  protected handle(): string {
-    return this.#handle();
+  /** The label of this instance's address, or an empty one before it is set up. */
+  protected address(): string {
+    return this.#place().address;
   }
 
-  #handle(): string {
-    const row = this.#rows("SELECT v FROM sf_org_config WHERE k = 'organization'")[0];
-    return row ? (JSON.parse(String(row[0])) as OrganizationConfig).handle : "";
+  /** What this instance goes by; empty names before it is set up. */
+  #place(): Place {
+    return this.configured() ? placeOf(this.#organization()) : mainPlace("");
   }
 
   /** The audit of every app's host, as Administration searches it. */
   async #auditOfApps(): Promise<AuditEvent[]> {
-    const org = this.#handle();
+    const org = this.#place().storage;
     if (org === "") return [];
     const lists = await Promise.all(
       this.#hostedApps().map((app) => this.#appHost(org, app).audit()),
@@ -2808,7 +2825,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   }
 
   #telemetryOf(app: string): AppTelemetry {
-    return this.#appHost(this.#handle(), app) as unknown as AppTelemetry;
+    return this.#appHost(this.#place().storage, app) as unknown as AppTelemetry;
   }
 
   /**
@@ -2872,7 +2889,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   /** The key of this Organization's Vault; throws when the platform has no root secret. */
   async #vaultKey(): Promise<{ key: CryptoKey; org: string }> {
     const root = this.env.SF_BACKUP_KEY;
-    const org = this.#handle();
+    const org = this.#place().storage;
     if (root === undefined || org === "")
       throw new Error("vault_unavailable: The Vault is not set up on this server yet.");
     return { key: await vaultKey(root, org), org };
@@ -3080,7 +3097,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     if (!declared) return false;
     if (value === null) this.deleteSecret(app.app, person, name);
     else await this.setSecret(app.app, person, name, value, person);
-    const org = this.#handle();
+    const org = this.#place().storage;
     await this.#appHost(org, app.app)
       .note(value === null ? "account.secrets.delete" : "account.secrets.set", name, person)
       .catch(() => {});

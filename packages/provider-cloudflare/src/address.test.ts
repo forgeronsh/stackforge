@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { addressOf, appOrigin, orgOrigin } from "./address.ts";
+import { addressOf, appOrigin, orgOrigin, readPlace } from "./address.ts";
 
 describe("addresses", () => {
   it("reads the console, an Organization and an app, one label under the domain", () => {
@@ -32,6 +32,25 @@ describe("addresses", () => {
         host,
         address: null,
       });
+  });
+
+  it("reads an instance of an Organization, after two hyphens", () => {
+    const read = (host: string) => addressOf(`${host}.forgeron.run`, { domain: "forgeron.run" });
+    expect(read("moreau--lyon")).toEqual({ kind: "org", org: "moreau--lyon" });
+    expect(read("crm-moreau--lyon")).toEqual({ kind: "app", app: "crm", org: "moreau--lyon" });
+    expect(readPlace("moreau--lyon")).toEqual({ organization: "moreau", instance: "lyon" });
+    expect(readPlace("moreau")).toEqual({ organization: "moreau", instance: null });
+    for (const host of [
+      "moreau--",
+      "--lyon",
+      "moreau---lyon",
+      "moreau--lyon--b",
+      "moreau--ly-on",
+      "crm--moreau--lyon",
+      "crm-x-moreau--lyon",
+      `moreau--${"a".repeat(21)}`,
+    ])
+      expect({ host, address: read(host) }).toEqual({ host, address: null });
   });
 
   it("keeps the console on its own domain, and leads a former address to the new one", () => {
