@@ -174,6 +174,30 @@ fn runs_an_app_end_to_end() {
         ) >= 1
     );
 
+    // Each request, delivery and timer left a run, with the calls it made to the host.
+    let data = root.join(".stackforge/dev/data");
+    let read = |op: &str, args: &Value| {
+        sf_host::Telemetry::read_folder(&data)
+            .unwrap()
+            .answer(op, args)
+            .unwrap()
+    };
+    for kind in ["request", "queue", "timer"] {
+        eventually(kind, || {
+            read("admin.logs.search", &json!({ "kind": kind }))["runs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|run| run["ms"].is_number())
+        });
+    }
+    let asked = read("admin.logs.search", &json!({ "text": "/secret" }));
+    let id = asked["runs"][0]["id"].as_str().unwrap();
+    let detail = &read("admin.logs.run", &json!({ "run": id }))["detail"];
+    assert_eq!(detail["run"]["status"], 200, "{detail}");
+    assert_eq!(detail["calls"][0]["op"], "secret.get", "{detail}");
+    assert!(!detail.to_string().contains("local-value"), "{detail}");
+
     // A reload restarts the app on the new bundle and keeps the data.
     std::fs::write(
         bundle.join("migrations/20261217100000_tags.sql"),

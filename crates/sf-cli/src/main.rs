@@ -13,6 +13,7 @@ mod deploy;
 mod dev;
 mod failure;
 mod identity;
+mod observe;
 mod org;
 mod pipeline;
 mod project;
@@ -44,6 +45,9 @@ fn main() -> ExitCode {
         Command::Dev(args) => dev::run(&term, &args, cli.verbose),
         Command::Build(args) => build::run(&term, &args),
         Command::Serve(args) => serve::run(&term, &args),
+        Command::Logs(args) => observe::logs(&term, &args),
+        Command::Metrics(args) => observe::metrics(&term, &args),
+        Command::Errors(args) => observe::errors(&term, &args),
         Command::Audit(AuditCommand::Export(args)) => audit::export(&term, &args),
         Command::Audit(AuditCommand::Verify(args)) => audit::verify(&term, &args),
         Command::Secrets(SecretsCommand::Set(args)) => secrets::set(&term, &args),
