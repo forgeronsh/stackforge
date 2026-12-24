@@ -24,12 +24,14 @@ export function tableSql(definition: TableDefinition): string[] {
       columns.push(`${quote(extra)} TEXT${extra === "createdBy" ? "" : " NOT NULL"}`);
   }
   const statements = [`CREATE TABLE ${quote(definition.name)} (\n  ${columns.join(",\n  ")}\n)`];
-  for (const index of definition.indexes) {
-    const name = `${definition.name}_${index.join("_")}`;
+  const index = (fields: readonly string[], unique: boolean) => {
+    const name = `${definition.name}_${fields.join("_")}${unique ? "_unique" : ""}`;
     statements.push(
-      `CREATE INDEX ${quote(name)} ON ${quote(definition.name)} (${index.map(quote).join(", ")})`,
+      `CREATE ${unique ? "UNIQUE " : ""}INDEX ${quote(name)} ON ${quote(definition.name)} (${fields.map(quote).join(", ")})`,
     );
-  }
+  };
+  for (const fields of definition.indexes) index(fields, false);
+  for (const fields of definition.unique) index(fields, true);
   return statements;
 }
 

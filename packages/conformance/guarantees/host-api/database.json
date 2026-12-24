@@ -306,6 +306,521 @@
           }
         }
       ]
+    },
+    {
+      "id": "HA-DB-09",
+      "title": "A batch goes through when nothing was written since its reads",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO tasks (title) VALUES (?)",
+              "params": ["a"]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT id, title, done FROM tasks WHERE id = ?",
+              "params": [1],
+              "track": true
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [[1, "a", 0]],
+              "read": {
+                "revision": "<string>",
+                "digest": "<string>"
+              }
+            }
+          },
+          "save": {
+            "revision": "/result/read/revision",
+            "digest": "/result/read/digest"
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "UPDATE tasks SET title = ? WHERE id = ?",
+                  "params": ["mine", 1]
+                }
+              ],
+              "reads": {
+                "revision": "$revision",
+                "queries": [
+                  {
+                    "sql": "SELECT id, title, done FROM tasks WHERE id = ?",
+                    "params": [1],
+                    "digest": "$digest"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT title FROM tasks"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [["mine"]]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-DB-10",
+      "title": "A batch whose reads changed is precondition_failed and writes nothing",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO tasks (title) VALUES (?)",
+              "params": ["a"]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT id, title, done FROM tasks WHERE id = ?",
+              "params": [1],
+              "track": true
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [[1, "a", 0]],
+              "read": {
+                "revision": "<string>",
+                "digest": "<string>"
+              }
+            }
+          },
+          "save": {
+            "revision": "/result/read/revision",
+            "digest": "/result/read/digest"
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "UPDATE tasks SET done = 1 WHERE id = 1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "UPDATE tasks SET title = ? WHERE id = ?",
+                  "params": ["mine", 1]
+                }
+              ],
+              "reads": {
+                "revision": "$revision",
+                "queries": [
+                  {
+                    "sql": "SELECT id, title, done FROM tasks WHERE id = ?",
+                    "params": [1],
+                    "digest": "$digest"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed",
+              "code": "SF4012"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT title, done FROM tasks"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [["a", 1]]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-DB-11",
+      "title": "A write elsewhere does not refuse a batch whose reads still hold",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO tasks (title) VALUES (?)",
+              "params": ["a"]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT id, title, done FROM tasks WHERE id = ?",
+              "params": [1],
+              "track": true
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [[1, "a", 0]],
+              "read": {
+                "revision": "<string>",
+                "digest": "<string>"
+              }
+            }
+          },
+          "save": {
+            "revision": "/result/read/revision",
+            "digest": "/result/read/digest"
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO tasks (title) VALUES (?)",
+              "params": ["b"]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "UPDATE tasks SET title = ? WHERE id = ?",
+                  "params": ["mine", 1]
+                }
+              ],
+              "reads": {
+                "revision": "$revision",
+                "queries": [
+                  {
+                    "sql": "SELECT id, title, done FROM tasks WHERE id = ?",
+                    "params": [1],
+                    "digest": "$digest"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT title FROM tasks WHERE id = 1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [["mine"]]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-DB-12",
+      "title": "A row that appears in what was read refuses the batch",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO tasks (title) VALUES (?)",
+              "params": ["a"]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT count(*) AS n FROM tasks",
+              "track": true
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [[1]]
+            }
+          },
+          "save": {
+            "revision": "/result/read/revision",
+            "digest": "/result/read/digest"
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO tasks (title) VALUES (?)",
+              "params": ["b"]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "UPDATE tasks SET title = ? WHERE id = ?",
+                  "params": ["mine", 1]
+                }
+              ],
+              "reads": {
+                "revision": "$revision",
+                "queries": [
+                  {
+                    "sql": "SELECT count(*) AS n FROM tasks",
+                    "digest": "$digest"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed",
+              "code": "SF4012"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-DB-13",
+      "title": "Reads without a query refuse any write since the revision",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO tasks (title) VALUES (?)",
+              "params": ["a"]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT id, title, done FROM tasks WHERE id = ?",
+              "params": [1],
+              "track": true
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [[1, "a", 0]],
+              "read": {
+                "revision": "<string>",
+                "digest": "<string>"
+              }
+            }
+          },
+          "save": {
+            "revision": "/result/read/revision",
+            "digest": "/result/read/digest"
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "UPDATE tasks SET title = ? WHERE id = ?",
+                  "params": ["mine", 1]
+                }
+              ],
+              "reads": {
+                "revision": "$revision",
+                "queries": []
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "UPDATE tasks SET title = ? WHERE id = ?",
+                  "params": ["mine", 1]
+                }
+              ],
+              "reads": {
+                "revision": "$revision",
+                "queries": []
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed",
+              "code": "SF4012"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-DB-14",
+      "title": "A revision the host never gave does not match",
+      "steps": [
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO tasks (title) VALUES (?)",
+              "params": ["a"]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "UPDATE tasks SET title = ? WHERE id = ?",
+                  "params": ["mine", 1]
+                }
+              ],
+              "reads": {
+                "revision": "elsewhere:0",
+                "queries": []
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed",
+              "code": "SF4012"
+            }
+          }
+        }
+      ]
     }
   ]
 }

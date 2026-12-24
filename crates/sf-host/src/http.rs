@@ -70,6 +70,10 @@ pub(crate) fn refused_address(url: &Url, targets: &[String], development: bool) 
     if !matches!(url.host(), Some(UrlHost::Domain(_))) {
         return Some("An app calls a host by its name, never by its IP address.".to_owned());
     }
+    // `printer.local.` is `printer.local` for a resolver, not for the check below.
+    if host.ends_with('.') {
+        return Some("An app calls a host by its name, without a final dot.".to_owned());
+    }
     if !host.contains('.') || PRIVATE_SUFFIXES.iter().any(|s| host.ends_with(s)) {
         return Some(format!("`{host}` is a name of a private network."));
     }

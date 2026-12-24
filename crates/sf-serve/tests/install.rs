@@ -224,17 +224,18 @@ fn front(url: &str, method: &str, path: &str, body: &str) -> (u16, String) {
     exchange(&mut stream, &head, body.as_bytes())
 }
 
+/// The `bun` that proto installs looks for its version above the folder it runs in.
+fn pin_runtime(root: &Path) {
+    let pins = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.prototools");
+    std::fs::copy(pins, root.join(".prototools")).unwrap();
+}
+
 #[test]
 fn versions_arrive_through_the_admin_socket() {
     let root = std::env::temp_dir().join(format!("sf-serve-install-{}", std::process::id()));
     let _fresh = std::fs::remove_dir_all(&root).is_ok();
     std::fs::create_dir_all(&root).unwrap();
-    let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let _pinned = std::fs::copy(
-        crate_dir.join("../../.prototools"),
-        root.join(".prototools"),
-    )
-    .is_ok();
+    pin_runtime(&root);
     let socket = root.join("admin.sock");
     let config = ServeConfig {
         server: None,
@@ -343,6 +344,7 @@ fn an_app_comes_and_goes_without_a_restart() {
     let root = std::env::temp_dir().join(format!("sf-serve-floor-{}", std::process::id()));
     let _fresh = std::fs::remove_dir_all(&root).is_ok();
     std::fs::create_dir_all(&root).unwrap();
+    pin_runtime(&root);
     let socket = root.join("admin.sock");
     let config = ServeConfig {
         server: Some(sf_serve::server::ServerConfig {
@@ -388,7 +390,8 @@ fn an_app_comes_and_goes_without_a_restart() {
     let (status, body) = install_as("t0ken", &socket, "notes", &v1);
     assert_eq!((status, &body["outcome"]), (200, &json!("live")), "{body}");
     assert_eq!(front(&url, "GET", "/version.txt", "").1, "0.1.0");
-    assert_eq!(front(&url, "POST", "/notes", r#"{"text":"kept"}"#).0, 200);
+    let kept = front(&url, "POST", "/notes", r#"{"text":"kept"}"#);
+    assert_eq!(kept.0, 200, "{}", kept.1);
 
     // Requests during an update wait for the new version: none fails.
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));

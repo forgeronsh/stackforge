@@ -1,0 +1,263 @@
+{
+  "suite": "host-api/1",
+  "group": "notification",
+  "title": "Notifications: the notifications.in-app permission, people of the organization, audit without content",
+  "header": {
+    "now": "2026-12-17T09:00:00Z",
+    "app": {
+      "id": "moreau.crm",
+      "version": "1.4.0"
+    },
+    "resources": [],
+    "grants": ["notifications.in-app"],
+    "people": {
+      "usr_jeanne": {
+        "email": "jeanne@moreau.fr",
+        "name": "Jeanne Moreau"
+      },
+      "usr_left": {
+        "email": "left@moreau.fr",
+        "name": "Paul Left",
+        "disabled": true
+      }
+    },
+    "tickets": {
+      "tkt_marie": {
+        "kind": "user",
+        "id": "usr_marie"
+      }
+    }
+  },
+  "guarantees": [
+    {
+      "id": "HA-NOTIF-01",
+      "title": "A granted notification gives an id and is audited for its actor, without its content",
+      "steps": [
+        {
+          "call": {
+            "op": "notification.send",
+            "resource": null,
+            "args": {
+              "person": "usr_jeanne",
+              "title": "Deal to follow up",
+              "body": "Roof of the Moreau house",
+              "link": "/deals/dl_1",
+              "tag": "deal.stale"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "id": "<string>",
+              "status": "<string>"
+            }
+          },
+          "audit": [
+            {
+              "op": "notification.send",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ],
+          "audit_excludes": "Moreau house"
+        }
+      ]
+    },
+    {
+      "id": "HA-NOTIF-02",
+      "title": "An unknown or disabled person is precondition_failed",
+      "steps": [
+        {
+          "call": {
+            "op": "notification.send",
+            "resource": null,
+            "args": {
+              "person": "usr_nobody",
+              "title": "Deal to follow up",
+              "body": "Roof of the Moreau house",
+              "link": "/deals/dl_1",
+              "tag": "deal.stale"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed",
+              "code": "SF4012"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "notification.send",
+            "resource": null,
+            "args": {
+              "person": "usr_left",
+              "title": "Deal to follow up",
+              "body": "Roof of the Moreau house",
+              "link": "/deals/dl_1",
+              "tag": "deal.stale"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed",
+              "code": "SF4012"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-NOTIF-03",
+      "title": "A link that is not a path of the app is malformed_call",
+      "steps": [
+        {
+          "call": {
+            "op": "notification.send",
+            "resource": null,
+            "args": {
+              "person": "usr_jeanne",
+              "title": "Deal to follow up",
+              "body": "Roof of the Moreau house",
+              "link": "https://elsewhere.example/",
+              "tag": "deal.stale"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "notification.send",
+            "resource": null,
+            "args": {
+              "person": "usr_jeanne",
+              "title": "Deal to follow up",
+              "body": "Roof of the Moreau house",
+              "link": "//elsewhere.example/",
+              "tag": "deal.stale"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "notification.send",
+            "resource": null,
+            "args": {
+              "person": "usr_jeanne",
+              "title": "Deal to follow up",
+              "body": "Roof of the Moreau house",
+              "link": "/\\elsewhere.example",
+              "tag": "deal.stale"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "notification.send",
+            "resource": null,
+            "args": {
+              "person": "usr_jeanne",
+              "title": "Deal to follow up",
+              "body": "Roof of the Moreau house",
+              "link": "javascript:alert(1)",
+              "tag": "deal.stale"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-NOTIF-04",
+      "title": "Without notifications.in-app, permission_denied",
+      "header": {
+        "grants": []
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "notification.send",
+            "resource": null,
+            "args": {
+              "person": "usr_jeanne",
+              "title": "Deal to follow up",
+              "body": "Roof of the Moreau house",
+              "link": "/deals/dl_1",
+              "tag": "deal.stale"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "notifications.in-app"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

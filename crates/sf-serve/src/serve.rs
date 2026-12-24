@@ -1092,6 +1092,7 @@ fn boot_app(
         &app_sink,
         app::Extras {
             admin: admin.map(|a| a.for_app(&spec.name)),
+            inbox: org.map(|org| crate::hub::inbox_for(org, &spec.name)),
             realtime: Some(Arc::clone(&realtime)),
             file_origin: org.map(|org| org.origin(&spec.name)),
             bridges: Some((
