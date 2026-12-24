@@ -220,6 +220,11 @@ export const CODES = {
     fixes: [],
   },
   SF1040: { title: "A rate limit cannot be applied as written", severity: "error", fixes: [] },
+  SF1041: {
+    title: "A migration checks a foreign key only when the transaction ends",
+    severity: "error",
+    fixes: [],
+  },
   SF2001: { title: "The manifest does not match its JSON Schema", severity: "error", fixes: [] },
   SF2002: {
     title: "The manifest breaks a rule across its fields",

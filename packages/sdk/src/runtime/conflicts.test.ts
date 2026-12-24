@@ -116,11 +116,11 @@ describe("two actions on the same row", () => {
     expect(on.records.map((r) => r.details["from"])).toEqual([0, 1]);
   });
 
-  it("holds with twenty at once", async () => {
+  it("holds with a hundred at once", async () => {
     const on = mount();
     await on.seed(counters, { id: "a", total: 0 });
-    await Promise.all(Array.from({ length: 20 }, () => on.run(add, { id: "a" })));
-    expect(await totals(on)).toEqual([20]);
+    await Promise.all(Array.from({ length: 100 }, () => on.run(add, { id: "a" })));
+    expect(await totals(on)).toEqual([100]);
   });
 
   it("sees a row that appeared in what was counted", async () => {
