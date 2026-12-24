@@ -53,6 +53,13 @@ impl ServerBridges {
         }
     }
 
+    /// Forgets the app of an address: it was removed.
+    pub(crate) fn remove(&self, label: &str) {
+        if let Ok(mut apps) = self.apps.write() {
+            apps.retain(|_, app| app.label != label);
+        }
+    }
+
     fn find(&self, id: &str) -> Option<BridgeApp> {
         self.apps.read().ok().and_then(|apps| apps.get(id).cloned())
     }
@@ -117,18 +124,6 @@ fn answer_of(status: StatusCode, answer: &Value) -> Value {
         .and_then(Value::as_str)
         .map_or_else(|| format!("The provider answered {status}."), str::to_owned);
     json!({ "error": { "code": code, "message": message } })
-}
-
-/// The app id of the bundle in `dir`, from its manifest.
-pub(crate) fn app_id_of(dir: &std::path::Path) -> Option<String> {
-    std::fs::read_to_string(dir.join("manifest.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|m| {
-            m.pointer("/app/id")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        })
 }
 
 fn provides_of(dir: &std::path::Path) -> Value {

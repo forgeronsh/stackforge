@@ -7,6 +7,11 @@
 //! given and the system's programs and libraries, writes only where it is given, and can neither
 //! connect nor listen on TCP. It cannot be undone, and it passes to every child. Where the
 //! kernel cannot enforce all of it, [`confine`] refuses rather than run half-confined.
+//!
+//! An app of a server gets more ([`Policy::app`]), for it runs for months beside others: Unix
+//! sockets only (seccomp; Landlock leaves UDP, so DNS, open), nothing of the other processes in
+//! `/proc`, and from kernel 6.12 no signal to them. It can still connect to a Unix socket whose
+//! path it knows: each of the server's asks for a token that no app can read but its own.
 
 use std::path::PathBuf;
 
@@ -17,6 +22,8 @@ pub struct Policy {
     pub read: Vec<PathBuf>,
     /// Read, write, create and delete (the output, a scratch folder).
     pub write: Vec<PathBuf>,
+    /// An app of a server: no socket but a Unix one, no signal to another process.
+    pub app: bool,
 }
 
 /// What a program needs to start at all: its binaries, libraries and a few devices. Nothing
@@ -36,6 +43,23 @@ pub const SYSTEM_READ: &[&str] = &[
     "/dev/urandom",
 ];
 
+/// What an app of a server sees of `/proc`: itself and the machine, never another process, whose
+/// environment holds that one's token, nor `net`, which lists every socket's path.
+const APP_PROC: &[&str] = &[
+    "/proc/self/cgroup",
+    "/proc/self/exe",
+    "/proc/self/fd",
+    "/proc/self/maps",
+    "/proc/self/stat",
+    "/proc/self/statm",
+    "/proc/self/status",
+    "/proc/cpuinfo",
+    "/proc/meminfo",
+    "/proc/stat",
+    "/proc/sys/vm/overcommit_memory",
+    "/proc/version",
+];
+
 /// Devices any program writes to.
 pub const SYSTEM_WRITE: &[&str] = &["/dev/null"];
 
@@ -51,15 +75,69 @@ pub enum SandboxError {
 mod linux {
     use landlock::{
         ABI, Access as _, AccessFs, AccessNet, CompatLevel, Compatible as _, Ruleset,
-        RulesetAttr as _, RulesetCreatedAttr as _, RulesetStatus, path_beneath_rules,
+        RulesetAttr as _, RulesetCreatedAttr as _, RulesetStatus, Scope, path_beneath_rules,
     };
 
-    use super::{Policy, SYSTEM_READ, SYSTEM_WRITE, SandboxError};
+    use super::{APP_PROC, Policy, SYSTEM_READ, SYSTEM_WRITE, SandboxError};
 
     /// The oldest Landlock that can refuse TCP as well as files.
     const ABI_NEEDED: ABI = ABI::V4;
 
+    /// The bit that marks a system call of the x32 ABI, on `x86_64`.
+    const X32: i64 = 0x4000_0000;
+
     pub fn confine(policy: &Policy) -> Result<(), SandboxError> {
+        files_and_tcp(policy)?;
+        if policy.app {
+            // Before kernel 6.12 there is no such rule: the other walls stand without it.
+            let _older_kernel = no_signals();
+            sockets()?;
+        }
+        Ok(())
+    }
+
+    /// A second Landlock layer: no signal to a process outside.
+    fn no_signals() -> Result<(), landlock::RulesetError> {
+        Ruleset::default()
+            .set_compatibility(CompatLevel::HardRequirement)
+            .scope(Scope::Signal | Scope::AbstractUnixSocket)?
+            .create()?
+            .restrict_self()?;
+        Ok(())
+    }
+
+    /// Unix sockets only. io_uring opens sockets without the `socket` call: it goes too, and
+    /// programs do without it.
+    fn sockets() -> Result<(), SandboxError> {
+        use seccompiler::{
+            BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition,
+            SeccompFilter, SeccompRule, TargetArch, apply_filter_all_threads,
+        };
+        let unsupported = |e: &dyn std::fmt::Display| SandboxError::Unsupported(e.to_string());
+        let errno = |code: i32| SeccompAction::Errno(code.unsigned_abs());
+        let unix = u64::try_from(libc::AF_UNIX).unwrap_or(1);
+        let other = SeccompCondition::new(0, SeccompCmpArgLen::Dword, SeccompCmpOp::Ne, unix)
+            .and_then(|c| SeccompRule::new(vec![c]))
+            .map_err(|e| unsupported(&e))?;
+        let arch = TargetArch::try_from(std::env::consts::ARCH).map_err(|e| unsupported(&e))?;
+        for (call, rules, code) in [
+            (libc::SYS_socket, vec![other], libc::EACCES),
+            (libc::SYS_io_uring_setup, Vec::new(), libc::ENOSYS),
+        ] {
+            let mut calls = std::collections::BTreeMap::from([(call, rules.clone())]);
+            if cfg!(target_arch = "x86_64") {
+                // The same call by its x32 number, where the kernel has that ABI.
+                calls.insert(call | X32, rules);
+            }
+            let filter = SeccompFilter::new(calls, SeccompAction::Allow, errno(code), arch)
+                .map_err(|e| unsupported(&e))?;
+            let program = BpfProgram::try_from(filter).map_err(|e| unsupported(&e))?;
+            apply_filter_all_threads(&program).map_err(|e| unsupported(&e))?;
+        }
+        Ok(())
+    }
+
+    fn files_and_tcp(policy: &Policy) -> Result<(), SandboxError> {
         for path in policy.read.iter().chain(&policy.write) {
             std::fs::metadata(path).map_err(|e| SandboxError::Path(path.clone(), e))?;
         }
@@ -71,7 +149,11 @@ mod linux {
                 .filter(|p| std::path::Path::new(p).exists())
                 .collect()
         };
-        let system = present(SYSTEM_READ);
+        let mut system = present(SYSTEM_READ);
+        if policy.app {
+            system.retain(|p| *p != "/proc");
+            system.extend(present(APP_PROC));
+        }
         let devices = present(SYSTEM_WRITE);
         let status = Ruleset::default()
             .set_compatibility(CompatLevel::HardRequirement)

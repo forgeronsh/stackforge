@@ -129,7 +129,7 @@ fn common_name(name: &Element<'_>) -> Option<String> {
 }
 
 /// An Identity certificate, read: nothing is trusted yet.
-pub(crate) struct IdentityCertificate {
+pub struct IdentityCertificate {
     pub identity: Identity,
     /// Hex, as a revocation names it.
     pub serial: String,

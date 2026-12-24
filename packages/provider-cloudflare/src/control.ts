@@ -175,6 +175,8 @@ export const RESERVED_HANDLES = new Set([
   "font",
   "hub",
   "icons",
+  // The owner of an app before its person signs in (`stackforge create --owner me`).
+  "local",
   "login",
   "mail",
   "mcp",

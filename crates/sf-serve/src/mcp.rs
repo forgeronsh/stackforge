@@ -31,7 +31,7 @@ use axum::response::IntoResponse;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sf_core::host::Actor;
-use sf_front::{BoxFuture, Front, SESSION_COOKIE, Site, cookie};
+use sf_front::{BoxFuture, ByLabel, Front, SESSION_COOKIE, Site, cookie};
 use sf_host::{Host, Note};
 use sf_members::{
     Consent, MemberError, OAuthClient, OAuthRefusal, SessionInfo, client_from_document,
@@ -108,7 +108,7 @@ pub(crate) struct McpApp {
 #[derive(Clone)]
 pub(crate) struct McpSite {
     pub org: Arc<Org>,
-    pub apps: BTreeMap<String, McpApp>,
+    pub apps: ByLabel<McpApp>,
     /// Code mode (`search` and `execute`); `None`: one tool per operation.
     pub code_mode: Option<Arc<CodeMode>>,
 }
@@ -624,7 +624,7 @@ impl McpSite {
         self.org
             .app_labels()
             .into_iter()
-            .filter(|label| self.apps.contains_key(label) && self.org.opens(person, label))
+            .filter(|label| self.apps.get(label).is_some() && self.org.opens(person, label))
             .collect()
     }
 
@@ -943,7 +943,7 @@ impl McpSite {
     fn app_views(&self, person: &str) -> Vec<(String, Vec<Value>)> {
         let mut found = Vec::new();
         for app in self.reachable(person) {
-            let Some(dir) = self.apps.get(&app).and_then(|a| a.front.assets.as_ref()) else {
+            let Some(dir) = self.apps.get(&app).and_then(|a| a.front.assets.clone()) else {
                 continue;
             };
             let Ok(text) = std::fs::read_to_string(dir.join(VIEWS_DIR).join("index.json")) else {
@@ -1104,7 +1104,7 @@ impl McpSite {
                 )
             }
             _ => {
-                let Some(dir) = self.apps.get(&app).and_then(|a| a.front.assets.as_ref()) else {
+                let Some(dir) = self.apps.get(&app).and_then(|a| a.front.assets.clone()) else {
                     return fail("UNKNOWN_VIEW: the file is missing.".to_owned());
                 };
                 match std::fs::read_to_string(dir.join(VIEWS_DIR).join(format!("{view_name}.html")))
@@ -1218,7 +1218,7 @@ impl McpSite {
         let Some((app, tool)) = name.split_once('_') else {
             return unknown();
         };
-        if tool.is_empty() || !self.apps.contains_key(app) {
+        if tool.is_empty() || self.apps.get(app).is_none() {
             return unknown();
         }
         let request_id = sf_front::request_id();

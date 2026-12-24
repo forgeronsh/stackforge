@@ -71,6 +71,16 @@ export interface OutgoingMail {
   actor: Actor;
 }
 
+/** A notification of the app for a person of the Organization (`notification.send`). */
+export interface OutgoingNotification {
+  person: string;
+  title: string;
+  body: string | null;
+  /** A path of the app. */
+  link: string | null;
+  tag: string | null;
+}
+
 /** What the installation says of the app: fixed for the life of a host. */
 export interface HostSetup {
   app: { id: string; version: string };
@@ -115,7 +125,7 @@ export interface AuditLog {
 /** A database resource: the in-memory host runs it here, a cloud host in its own object. */
 export interface DatabaseAccess {
   query(name: string, args: unknown): unknown;
-  batch(name: string, statements: unknown[]): unknown;
+  batch(name: string, args: unknown): unknown;
 }
 
 /** What an address from `blob.url` lets its holder do, for the host to sign. */
@@ -163,6 +173,11 @@ export interface HostDeps {
   /** Takes a mail the host accepted; throws a `Failure` to refuse it (`rate_limited`). */
   mail(message: OutgoingMail): void;
   /**
+   * Leaves a notification in a person's inbox, for an active person of the directory; returns
+   * its id. Absent: the host has no Organization, and keeps nothing.
+   */
+  notify?(notification: OutgoingNotification): string | Promise<string>;
+  /**
    * The server side of the Administration ops (`admin.*`, P2-14), as the person `by`: it checks
    * that person's own rights and acts. Throws a `Failure` to refuse. Absent: unavailable.
    */
@@ -181,8 +196,8 @@ export interface HostDeps {
   realtime?(channel: string, key: string | undefined, event: string, data: Json): number;
   /** Makes an app's call outside (`http.fetch`), once checked. Absent: nothing is reachable. */
   outside?: Outside;
-  /** The platform's own domain, which no app reaches through `http.fetch`. */
-  ownDomain?: string;
+  /** The platform's own domains, which no app reaches through `http.fetch`. */
+  ownDomains?: readonly string[];
 }
 
 /** A database executor on one database of this host, sync on SQLite in memory. */
@@ -194,7 +209,7 @@ export function localDatabases(databases: Map<string, AppDatabase>): DatabaseAcc
   };
   return {
     query: (name, args) => get(name).query(args as never),
-    batch: (name, statements) => get(name).batch(statements as never),
+    batch: (name, args) => get(name).batch(args as never),
   };
 }
 
@@ -294,7 +309,7 @@ export class Host {
       }
       if (this.#setup.integrity === "modified") {
         const what =
-          call.op === "email.send"
+          call.op === "email.send" || call.op === "notification.send"
             ? "sending"
             : call.op === "http.fetch"
               ? "calling outside"
@@ -311,6 +326,7 @@ export class Host {
       if (call.op === "people.get") return this.#guard(() => this.#get(call.args, withTeams));
       if (call.op === "people.search") return this.#guard(() => this.#search(call.args, withTeams));
       if (call.op === "teams.list") return this.#guard(() => this.#teams());
+      if (call.op === "notification.send") return this.#guard(() => this.#notification(call.args));
       return this.#guard(() =>
         this.#email(call, actor, operations["email.send"].args.parse(call.args)),
       );
@@ -580,10 +596,10 @@ export class Host {
     const args = operations["http.fetch"].args.parse(call.args);
     const url = new URL(args.url);
     const audited: Call = { ...call, resource: url.hostname };
-    const { outside, ownDomain } = this.#deps;
+    const { outside, ownDomains } = this.#deps;
     const refused = refusedAddress(url, this.#setup.network ?? [], {
       development: this.#setup.integrity === "development",
-      ...(ownDomain === undefined ? {} : { ownDomain }),
+      ...(ownDomains === undefined ? {} : { ownDomains }),
     });
     if (refused !== null) {
       this.#record(audited, "deny", "permission_denied", actor, undefined, permission);
@@ -639,7 +655,7 @@ export class Host {
       case "database.query":
         return databases.query(name, a);
       case "database.batch":
-        return databases.batch(name, a.statements as unknown[]);
+        return databases.batch(name, a);
       case "kv.get":
       case "kv.put":
       case "kv.delete":
@@ -786,6 +802,20 @@ export class Host {
     }
     state.setPreferences(person, text);
     return {};
+  }
+
+  async #notification(input: unknown) {
+    const a = operations["notification.send"].args.parse(input);
+    if (this.#active(a.person) === null) {
+      throw new Failure(
+        hostError("precondition_failed", `No person \`${a.person}\` in this organization.`),
+      );
+    }
+    const { body = null, link = null, tag = null } = a;
+    const id = await this.#deps.notify?.({ person: a.person, title: a.title, body, link, tag });
+    return id === undefined
+      ? { id: this.#deps.nextId("ntf"), status: "captured" }
+      : { id, status: "delivered" };
   }
 
   #email(call: Call, actor: Actor, a: z.output<(typeof operations)["email.send"]["args"]>) {

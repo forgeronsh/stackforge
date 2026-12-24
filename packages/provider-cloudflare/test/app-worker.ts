@@ -52,7 +52,7 @@ export class ControlObject extends BaseControl {
   }
 }
 import { BuildObject as BaseBuild } from "../src/builds.ts";
-import type { BuildRunner } from "../src/build.ts";
+import { containerRunner, type BuildRunner } from "../src/build.ts";
 import { localSigner } from "../src/signer.ts";
 import { sealRecordedBuild } from "../src/seal.ts";
 import type { LogObject } from "../src/log.ts";
@@ -73,6 +73,8 @@ interface Env extends HostBindings {
   /** Only where a test runs builds, and the build key (PKCS #8, base64) its Seal Worker uses. */
   SF_BUILD?: DurableObjectNamespace<BuildObject>;
   SF_TEST_BUILD_KEY?: string;
+  /** Only where a test builds for real: the builders of test/builder.ts. */
+  SF_TEST_BUILDER?: Fetcher;
   /** Only where a test deploys: the deploys, and where their files are kept. */
   SF_DEPLOY?: DurableObjectNamespace<DeployObject>;
   /** Only where a test keeps the public log of seals (with `SF_LOG_KEY`). */
@@ -96,7 +98,15 @@ export class BackupBucket extends DurableObject {
     return `\u0000${key}\u0000`;
   }
 
+  #delay = 0;
+
+  /** Makes each write take this long, as one to a distant bucket does. */
+  slowDown(ms: number): void {
+    this.#delay = ms;
+  }
+
   async put(key: string, bytes: Uint8Array): Promise<void> {
+    if (this.#delay > 0) await new Promise((resolve) => setTimeout(resolve, this.#delay));
     const mega = 1 << 20;
     await this.delete([key]);
     await this.ctx.storage.put(key, bytes.slice(0, mega));
@@ -231,12 +241,35 @@ async function fromTar(archive: Uint8Array<ArrayBuffer>, name: string) {
 }
 
 /**
- * A build without a container: the "source" is the bundle itself, which the stand-in reports
+ * The builder's container, on this computer: its server (`builder/main.ts`, run by
+ * test/builder.ts), a new one for each build, reached through a service binding.
+ */
+const localContainer = (builder: Fetcher, build: string) =>
+  ({
+    start() {},
+    getTcpPort: () => ({
+      fetch: (url: string, init: RequestInit = {}) =>
+        builder.fetch(url, { ...init, headers: { "x-test-build": build } }),
+    }),
+    destroy: async () => {
+      await builder.fetch("http://builder/", {
+        method: "DELETE",
+        headers: { "x-test-build": build },
+      });
+    },
+  }) as unknown as Container;
+
+/**
+ * Where a test has a real builder (`SF_TEST_BUILDER`), a build runs in it, as Forgeron Cloud
+ * runs one in its container. Elsewhere, a build without a container: the "source" is the bundle itself, which the stand-in reports
  * on and gives back; a source starting with `FAIL` is a failed build. A gzipped tar (what a
  * deploy sends) builds into its file `bundle.sfb`, or fails without one.
  */
 export class BuildObject extends BaseBuild {
   protected override runner(): BuildRunner {
+    const builder = (this.env as Env).SF_TEST_BUILDER;
+    if (builder !== undefined)
+      return containerRunner(localContainer(builder, this.ctx.id.toString()));
     return {
       async run(source, report) {
         report({ event: "builder", step: "unpack", status: "ok" });
@@ -485,6 +518,8 @@ export default {
       // The bytes the bucket holds for a key, base64: what a reader of the bucket would see.
       const ns = env.SF_BACKUP_BUCKET;
       const bucket = ns?.get(ns.idFromName("backups"));
+      const slow = url.searchParams.get("slow");
+      if (slow !== null) await bucket?.slowDown(Number(slow));
       const prefix = url.searchParams.get("list");
       if (prefix !== null)
         return Response.json(

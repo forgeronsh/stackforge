@@ -34,13 +34,13 @@ const PRIVATE_SUFFIXES = [".localhost", ".local", ".internal", ".home.arpa"];
 
 /**
  * Why the app may not call `url`, or null when it may. `targets` are the hosts its manifest
- * names under `network.fetch`, approved by the Organization; `ownDomain` is the platform's
- * domain, which no app reaches from inside (another app is called through a bridge).
+ * names under `network.fetch`, approved by the Organization; `ownDomains` are the platform's
+ * domains, which no app reaches from inside (another app is called through a bridge).
  */
 export function refusedAddress(
   url: URL,
   targets: readonly string[],
-  options: { development: boolean; ownDomain?: string },
+  options: { development: boolean; ownDomains?: readonly string[] },
 ): string | null {
   const host = url.hostname;
   const declared = targets.some((target) => {
@@ -54,10 +54,12 @@ export function refusedAddress(
     return "An app calls https addresses only, on their usual port.";
   if (host.startsWith("[") || /^[\d.]+$/.test(host))
     return "An app calls a host by its name, never by its IP address.";
+  // `printer.local.` is `printer.local` for a resolver, not for the checks below.
+  if (host.endsWith(".")) return "An app calls a host by its name, without a final dot.";
   if (!host.includes(".") || PRIVATE_SUFFIXES.some((suffix) => host.endsWith(suffix)))
     return `\`${host}\` is a name of a private network.`;
-  const own = options.ownDomain?.toLowerCase();
-  if (own !== undefined && own !== "" && (host === own || host.endsWith(`.${own}`)))
+  const own = (options.ownDomains ?? []).map((d) => d.toLowerCase()).filter((d) => d !== "");
+  if (own.some((d) => host === d || host.endsWith(`.${d}`)))
     return `\`${host}\` belongs to this platform: call another app through a bridge.`;
   return null;
 }

@@ -3,6 +3,7 @@
  * platform, on the test Organization `smokeci`, with a session the operator API mints for it.
  *
  *   SF_OPERATOR_TOKEN=... bun scripts/smoke-cloud.ts [--org smokeci] [--domain forgeron.sh]
+ *     [--console-domain forgeron.sh] [--former-domain <domain>]
  *
  * Exit code 0 when every check passes, 1 otherwise (the workflow then rolls the deploy back).
  * A check that cannot even start (no operator token, no test Organization) fails too: a deploy
@@ -20,7 +21,12 @@ export interface Check {
 
 export interface SmokeConfig {
   org: string;
+  /** The Organizations' domain. */
   domain: string;
+  /** The console's, where it is another one. */
+  consoleDomain?: string;
+  /** A domain the Organizations were under: its pages must lead to the current one. */
+  formerDomain?: string;
   operatorToken: string;
   /** Slowest answer accepted, in ms (a cold start is slow, a broken request is slower). */
   maxMs?: number;
@@ -34,6 +40,7 @@ export async function runSmoke(config: SmokeConfig): Promise<Check[]> {
   const maxMs = config.maxMs ?? 8000;
   const checks: Check[] = [];
   const origin = `https://${config.org}.${config.domain}`;
+  const consoleOrigin = `https://console.${config.consoleDomain ?? config.domain}`;
 
   const get = async (url: string, init: RequestInit = {}): Promise<Reply> => {
     const start = Date.now();
@@ -70,7 +77,7 @@ export async function runSmoke(config: SmokeConfig): Promise<Check[]> {
   // The test session, minted for the test Organization only.
   let tokens: Record<string, string> = {};
   await check("operator: sessions of the test Organization", async () => {
-    const reply = await get(`https://console.${config.domain}/v1/operator/smoke-sessions`, {
+    const reply = await get(`${consoleOrigin}/v1/operator/smoke-sessions`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${config.operatorToken}`,
@@ -147,15 +154,24 @@ export async function runSmoke(config: SmokeConfig): Promise<Check[]> {
     return expect(reply, 200);
   });
   await check("console answers", async () => {
-    const reply = await get(`https://console.${config.domain}/`);
+    const reply = await get(`${consoleOrigin}/`);
     return expect(reply, 200);
   });
+  const { formerDomain } = config;
+  if (formerDomain !== undefined)
+    await check("a former address leads to the current one", async () => {
+      const reply = await get(`https://${config.org}.${formerDomain}/admin/?from=smoke`);
+      return expect(reply, 302, (r) => {
+        const to = r.headers.get("location");
+        return to === `${origin}/admin/?from=smoke` ? null : `leads to ${to ?? "nowhere"}`;
+      });
+    });
   return checks;
 }
 
-const argument = (name: string, fallback: string): string => {
+const argument = (name: string): string | undefined => {
   const at = process.argv.indexOf(`--${name}`);
-  return at === -1 ? fallback : (process.argv[at + 1] ?? fallback);
+  return at === -1 ? undefined : process.argv[at + 1];
 };
 
 if (import.meta.main) {
@@ -164,9 +180,13 @@ if (import.meta.main) {
     console.error("SF_OPERATOR_TOKEN is not set: the smoke test cannot start.");
     process.exit(1);
   }
+  const consoleDomain = argument("console-domain");
+  const formerDomain = argument("former-domain");
   const checks = await runSmoke({
-    org: argument("org", "smokeci"),
-    domain: argument("domain", "forgeron.sh"),
+    org: argument("org") ?? "smokeci",
+    domain: argument("domain") ?? "forgeron.sh",
+    ...(consoleDomain === undefined ? {} : { consoleDomain }),
+    ...(formerDomain === undefined ? {} : { formerDomain }),
     operatorToken,
   });
   for (const c of checks) console.log(`${c.ok ? "ok  " : "FAIL"} ${c.name}: ${c.detail}`);

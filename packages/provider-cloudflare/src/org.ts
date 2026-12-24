@@ -73,8 +73,9 @@ import { backedUpRefs } from "./files.ts";
 import { keepCode } from "./code.ts";
 import { openSecret, sealSecret, vaultKey } from "./vault.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
+import { domainsOf } from "./hosts.ts";
 import type { AppData, AppHostObject, BridgeRoute, HostBindings, RestorePoint } from "./hosts.ts";
-import type { ListedPerson, MarketplaceApp } from "@stackforge/host-core";
+import type { ListedPerson, MarketplaceApp, OutgoingNotification } from "@stackforge/host-core";
 import {
   ALGORITHMS,
   fromBase64Url,
@@ -173,6 +174,11 @@ const SCHEMA = [
   // sign-in (by its proven address), then followed by the account id, never by the address.
   `CREATE TABLE IF NOT EXISTS sf_account_link (account TEXT PRIMARY KEY,
     person TEXT NOT NULL UNIQUE REFERENCES person(id) ON DELETE CASCADE, created INTEGER NOT NULL)`,
+  // The inbox of each person, across the apps (`notification.send`), named as in sf-members.
+  `CREATE TABLE IF NOT EXISTS notification (id INTEGER PRIMARY KEY AUTOINCREMENT,
+    person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, app TEXT NOT NULL, tag TEXT,
+    title TEXT NOT NULL, body TEXT, link TEXT, created INTEGER NOT NULL, read INTEGER)`,
+  "CREATE INDEX IF NOT EXISTS notification_person ON notification (person, id)",
   // The Marketplace: the Forgeron apps a member asked an admin to install.
   `CREATE TABLE IF NOT EXISTS sf_app_request (app TEXT NOT NULL, person TEXT NOT NULL
     REFERENCES person(id) ON DELETE CASCADE, note TEXT NOT NULL, requested INTEGER NOT NULL,
@@ -314,6 +320,30 @@ export interface Launcher {
   apps: (InstalledApp & { name: string; summary: string | null; icon: string | null })[];
 }
 
+/** A notification of a person's inbox, addresses aside; `app` is one they may open. */
+interface InboxEntry {
+  id: string;
+  app: Launcher["apps"][number];
+  title: string;
+  body: string | null;
+  link: string | null;
+  /** Seconds since the epoch. */
+  at: number;
+  read: boolean;
+}
+
+export interface Inbox {
+  unread: number;
+  entries: InboxEntry[];
+  /** Where the older ones start (`before`); null at the end. */
+  next: string | null;
+}
+
+/** An inbox keeps this many notifications, the newest (sf-members keeps as many). */
+const INBOX_KEPT = 500;
+/** Notifications per page. */
+const INBOX_PAGE = 50;
+
 /** A session of a person, as their account shows it. */
 export interface OpenSession {
   id: string;
@@ -417,6 +447,7 @@ const DIRECTORY = new Set([
   "sf_account_link",
   "sf_app_request",
   "sf_vault",
+  "notification",
 ]);
 const backedUp = (table: string) => DIRECTORY.has(table);
 /** A restore keeps the install history as it is: like the audit, it is never rewound. */
@@ -530,6 +561,17 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   #init(): void {
     const { ctx } = this;
     for (const statement of SCHEMA) ctx.storage.sql.exec(statement);
+    // A passkey opens the address it was made at alone. Those kept from before that address was
+    // noted were made under the first domain the Organizations had.
+    if (!this.#rows("PRAGMA table_info(sf_passkey)").some((column) => column[1] === "rp")) {
+      ctx.storage.sql.exec("ALTER TABLE sf_passkey ADD COLUMN rp TEXT");
+      const domains = domainsOf(this.env);
+      if (domains !== null)
+        ctx.storage.sql.exec(
+          "UPDATE sf_passkey SET rp = ?",
+          `${this.#handle()}.${domains.formerDomains?.[0] ?? domains.domain}`,
+        );
+    }
     for (const team of BUILT_IN_TEAMS) {
       ctx.storage.sql.exec(
         "INSERT OR IGNORE INTO team (id, name, built_in) VALUES (?, ?, 1)",
@@ -2274,9 +2316,14 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
 
   /**
    * Deletes the Organization for good: every app's host and databases, every backup, then this
-   * object's own storage. Nothing of it is left to restore.
+   * object's own storage. Nothing of it is left to restore. It waits for a backup
+   * or a restore under way, which would otherwise write some of it again afterwards.
    */
-  async destroy(): Promise<void> {
+  destroy(): Promise<void> {
+    return this.#alone(() => this.#destroy());
+  }
+
+  async #destroy(): Promise<void> {
     const handle = this.#rows("SELECT v FROM sf_org_config WHERE k = 'organization'")[0];
     const org = handle ? (JSON.parse(String(handle[0])) as OrganizationConfig).handle : null;
     await this.ctx.blockConcurrencyWhile(async () => {
@@ -2890,6 +2937,82 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     }
   }
 
+  /** Leaves a notification of `app` in a person's inbox, and forgets the oldest past the bound. */
+  notify(app: string, n: OutgoingNotification): string {
+    const id = this.#rows(
+      `INSERT INTO notification (person, app, tag, title, body, link, created)
+       VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      n.person,
+      app,
+      n.tag,
+      n.title,
+      n.body,
+      n.link,
+      nowSeconds(),
+    )[0]?.[0];
+    this.#rows(
+      `DELETE FROM notification WHERE person = ?1 AND id <= (SELECT id FROM notification
+       WHERE person = ?1 ORDER BY id DESC LIMIT 1 OFFSET ${INBOX_KEPT})`,
+      n.person,
+    );
+    return String(id);
+  }
+
+  /** A person's inbox, newest first: what the apps they may open now sent them. */
+  inboxOf(person: string, before: number | null): Inbox {
+    const apps = new Map(this.launcherOf(person).apps.map((a) => [a.app, a]));
+    const open = JSON.stringify([...apps.keys()]);
+    const mine = "person = ? AND app IN (SELECT value FROM json_each(?))";
+    const rows = this.#rows(
+      `SELECT id, app, title, body, link, created, read FROM notification
+       WHERE ${mine} AND id < ? ORDER BY id DESC LIMIT ${INBOX_PAGE + 1}`,
+      person,
+      open,
+      before ?? Number.MAX_SAFE_INTEGER,
+    );
+    const unread = this.#rows(
+      `SELECT count(*) FROM notification WHERE ${mine} AND read IS NULL`,
+      person,
+      open,
+    )[0]?.[0];
+    const entries = rows
+      .slice(0, INBOX_PAGE)
+      .map(([id, app, title, body, link, created, read]) => ({
+        id: String(id),
+        app: apps.get(String(app))!,
+        title: String(title),
+        body: body as string | null,
+        link: link as string | null,
+        at: Number(created),
+        read: read !== null,
+      }));
+    return {
+      unread: Number(unread ?? 0),
+      entries,
+      next: rows.length > INBOX_PAGE ? (entries.at(-1)?.id ?? null) : null,
+    };
+  }
+
+  /** Marks one notification of the person's read, or all of them (`null`); false when it is not theirs. */
+  markRead(person: string, id: number | null): boolean {
+    if (id === null) {
+      this.#rows(
+        "UPDATE notification SET read = ? WHERE person = ? AND read IS NULL",
+        nowSeconds(),
+        person,
+      );
+      return true;
+    }
+    return (
+      this.#rows(
+        "UPDATE notification SET read = coalesce(read, ?) WHERE person = ? AND id = ? RETURNING id",
+        nowSeconds(),
+        person,
+        id,
+      ).length > 0
+    );
+  }
+
   /** The person secrets of the apps `person` may open, set or not, for their account. */
   personSecretsOf(person: string): PersonSecret[] {
     const out: PersonSecret[] = [];
@@ -2952,14 +3075,22 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
 
   // --- signing in (C10): a code by mail, a passkey ---
 
-  /** The person of a session token, for the sign-in's own pages; `null` when it does not hold. */
+  /**
+   * The person of a session token, for the sign-in's own pages, and how many passkeys they have
+   * for this address (`rpId`); `null` when the token does not hold.
+   */
   whoIs(
     orgToken: string,
+    rpId: string,
   ): { person: string; name: string; email: string; passkeys: number } | null {
     const org = this.#orgSession("token_sha256", sha256(orgToken));
     if (typeof org === "string") return null;
     const row = this.#rows("SELECT name, email FROM person WHERE id = ?", org.person)[0];
-    const passkeys = this.#rows("SELECT COUNT(*) FROM sf_passkey WHERE person = ?", org.person)[0];
+    const passkeys = this.#rows(
+      "SELECT COUNT(*) FROM sf_passkey WHERE person = ? AND (rp IS NULL OR rp = ?)",
+      org.person,
+      rpId,
+    )[0];
     return {
       person: org.person,
       name: String(row?.[0] ?? ""),
@@ -3108,13 +3239,15 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     if (this.#rows("SELECT 1 FROM sf_passkey WHERE id = ?", id).length > 0)
       return { ok: false, reason: "malformed" };
     this.ctx.storage.sql.exec(
-      `INSERT INTO sf_passkey (id, person, alg, jwk, counter, created) VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO sf_passkey (id, person, alg, jwk, counter, created, rp)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
       id,
       org.person,
       alg,
       JSON.stringify(jwk),
       counter,
       nowSeconds(),
+      at.rpId,
     );
     return { ok: true };
   }

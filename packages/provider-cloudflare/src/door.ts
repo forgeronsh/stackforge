@@ -8,7 +8,7 @@
  */
 import { REALTIME_PATH } from "@stackforge/contracts/realtime";
 
-import { addressOf, orgOrigin } from "./address.ts";
+import { addressOf, consoleOrigin, orgOrigin } from "./address.ts";
 import { REALTIME_PERSON_HEADER } from "./realtime.ts";
 import { serveAsset, type AssetReader } from "./assets.ts";
 import { ORG_ICON_PATH, iconResponse } from "./icon.ts";
@@ -16,7 +16,16 @@ import { hubAnswer, isHubPath } from "./hub.ts";
 import { isMcpPath, mcpService } from "./mcp.ts";
 import { dispatch } from "./dispatch.ts";
 import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
-import { appCookie, cookie, json, redirect, safeReturn, sameOrigin } from "./http.ts";
+import {
+  appCookie,
+  cookie,
+  fromOwnPages,
+  json,
+  ownCookies,
+  redirect,
+  safeReturn,
+  sameOrigin,
+} from "./http.ts";
 import { accountService, type AccountDoor } from "./account.ts";
 import type { ControlObject } from "./control.ts";
 import type { InstalledApp, Resolution } from "./org.ts";
@@ -25,7 +34,8 @@ import { FILE_URL_PATH, openFileUrl, serveFileUrl } from "./file-url.ts";
 
 export { APP_COOKIE, ORG_COOKIE, type PlatformMail } from "./http.ts";
 
-export interface Door extends SignInDoor, Partial<Omit<AccountDoor, "mail" | "orgHost">> {
+export interface Door
+  extends SignInDoor, Partial<Omit<AccountDoor, "domain" | "mail" | "orgHost">> {
   /** The control plane: where present, an Organization it does not list answers 404. */
   control?(): DurableObjectStub<ControlObject>;
   appHost(name: string): DurableObjectStub<AppHostObject>;
@@ -73,12 +83,13 @@ async function organizationListed(door: Door, org: string): Promise<boolean> {
 export async function frontDoor(request: Request, door: Door): Promise<Response> {
   const url = new URL(request.url);
   const hostname = url.hostname.toLowerCase();
-  const address = addressOf(hostname, door.domain);
+  const address = addressOf(hostname, door);
   if (!address) return json(404, "NOT_FOUND", "Nothing is served at this address.");
   // The developer accounts of Forgeron Cloud, outside every Organization.
   if (address.kind === "console") {
     if (!door.accounts) return json(404, "NOT_FOUND", "Nothing is served at this address.");
     return accountService(request, url, {
+      domain: door.domain,
       accounts: door.accounts,
       ...(door.control ? { control: door.control } : {}),
       ...(door.deploys ? { deploys: door.deploys } : {}),
@@ -87,9 +98,12 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
       mail: door.mail,
     });
   }
+  if (address.kind === "apex")
+    return redirect(consoleOrigin(door), { "cache-control": "no-store" });
   // An Organization answers only while the control plane lists it: deleted, it is gone.
   if (door.control && !(await organizationListed(door, address.org)))
     return json(404, "NOT_FOUND", "No such Organization.");
+  if (address.kind === "moved") return movedAnswer(request, url, address.hostname);
   const org = door.orgHost(address.org);
 
   // The Organization's own icon, for its tabs: before any session is asked for, so that the
@@ -160,6 +174,22 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
       "cache-control": "no-store",
     });
   return app(request, url, door, address.org, installed, "", routed.resolved);
+}
+
+/**
+ * An Organization's address of before: a page leads to the same page at the new address. A call
+ * is refused rather than sent on, for its session and its body would not follow; so are the MCP
+ * address and its OAuth, whose tokens name the address they were made for.
+ */
+function movedAnswer(request: Request, url: URL, hostname: string): Response {
+  const to = new URL(url);
+  to.hostname = hostname;
+  const page = request.method === "GET" || request.method === "HEAD";
+  if (page && !isMcpPath(url.pathname))
+    return redirect(to.toString(), { "cache-control": "no-store" });
+  return json(410, "MOVED", `This address moved: use ${to.origin}${to.pathname} instead.`, {
+    "cache-control": "no-store",
+  });
 }
 
 /** What a request carries, to send it on at another URL. */
@@ -270,6 +300,10 @@ async function app(
         });
   }
 
+  // Before anything acts for the person.
+  if (!fromOwnPages(request, full))
+    return json(403, "FORBIDDEN", "Send this from the app's own pages.");
+
   // The app's realtime: the socket goes to its App Host, with who it is for (M03).
   if (url.pathname === REALTIME_PATH) {
     if ((request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket")
@@ -315,7 +349,7 @@ async function app(
   }
 
   const hostName = `${orgName}/${installed.app}`;
-  return dispatch({
+  const answer = await dispatch({
     request:
       base === ""
         ? new Request(request, { headers: withoutPlatformCookies(request) })
@@ -326,4 +360,5 @@ async function app(
     code: door.code(orgName, installed.app, installed.digest),
     person: resolved.person,
   });
+  return ownCookies(answer);
 }

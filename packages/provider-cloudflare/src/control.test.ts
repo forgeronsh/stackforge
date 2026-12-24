@@ -222,6 +222,8 @@ describe("creating and deleting an Organization", () => {
     // A hyphen would read as `<app>-<org>`.
     expect((await make("moreau-studio")).body).toEqual({ ok: false, reason: "invalid_handle" });
     expect((await make("ui")).body).toEqual({ ok: false, reason: "reserved_handle" });
+    // The owner `stackforge create` writes before its person signs in.
+    expect((await make("local")).body).toEqual({ ok: false, reason: "reserved_handle" });
     // The company's own Organization takes its name: `forgeron` is not kept (Ely, 2026-12-18).
     expect((await make("forgeron")).body).toMatchObject({ ok: true });
     // A body signed by another key, or changed after signing, is refused.

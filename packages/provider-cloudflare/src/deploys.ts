@@ -61,6 +61,7 @@ export type DeployOrgHost = Remote<
     | "installHistory"
     | "rollbackInstall"
     | "recordDeploy"
+    | "deploys"
     | "developerMode"
     | "setDeveloperMode"
     | "isolation"
@@ -570,20 +571,27 @@ export class DeployObject extends DurableObject<DeployBindings> {
     return this.view();
   }
 
-  /** The sealed bundle, both seals in its signature.json, to the Org Host. */
+  /** The files of the sealed bundle, both seals in its signature.json; `null` before them. */
+  async sealed(): Promise<Record<string, Uint8Array<ArrayBuffer>> | null> {
+    const row = this.#row();
+    if (row === null || row.publisher === null) return null;
+    const files = await this.build(this.#buildName()).files();
+    if (files === null) return null;
+    return addSeal(files, JSON.parse(String(row.publisher)) as SignatureEntry);
+  }
+
+  /** The sealed bundle to the Org Host. */
   async #install(): Promise<void> {
     const row = this.#row();
     if (row === null) return;
     this.#step("check", "running");
-    const files = await this.build(this.#buildName()).files();
+    const files = await this.sealed();
     if (files === null) {
       this.#fail("SF7009", "The sealed bundle is gone.", "check");
       return;
     }
-    const publisher = JSON.parse(String(row.publisher)) as SignatureEntry;
     const confirmed = JSON.parse(String(row.confirmed)) as string[];
-    const sealed = addSeal(files, publisher);
-    const result = await this.orgHost(String(row.organization)).install(sealed, {
+    const result = await this.orgHost(String(row.organization)).install(files, {
       confirmed,
       publisher: String(row.account),
     });

@@ -146,8 +146,9 @@ pub fn clearances(term: &Term, args: &ClearancesArgs) -> Result<Exit, Failure> {
 /// `stackforge publish`: the app of this folder on your profile, built and sealed by Forgeron.
 pub fn publish(term: &Term, args: &PublishArgs) -> Result<Exit, Failure> {
     let dir = args.dir.clone().unwrap_or_else(|| PathBuf::from("."));
-    let project = Project::find(&dir)?;
+    let mut project = Project::find(&dir)?;
     let cloud = Cloud::new()?;
+    cloud.own(term, &mut project)?;
     term.header(
         "publish",
         &format!("{} → your profile", project.id),
