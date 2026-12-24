@@ -323,6 +323,21 @@ async fn wake(upstream: &Arc<dyn Upstream>, sink: &Sink) -> Option<sf_front::Lea
     }
 }
 
+/// How long the app has to answer one of its jobs: one that never ends must not keep the
+/// others waiting.
+const CALLBACK_WITHIN: Duration = Duration::from_secs(300);
+
+/// The app's reply to a job, or why there is none, in words.
+async fn call_back(socket: &Path, path: &str, body: &Value) -> Result<(u16, Value), String> {
+    match tokio::time::timeout(CALLBACK_WITHIN, sf_front::post_json(socket, path, body)).await {
+        Ok(reply) => reply.map_err(|error| error.to_string()),
+        Err(_) => Err(format!(
+            "the app did not answer within {} seconds",
+            CALLBACK_WITHIN.as_secs()
+        )),
+    }
+}
+
 /// Why a run failed, with what happens next: it is tried again, or given up.
 fn attempt(error: &str, attempts: i64) -> String {
     let max = sf_jobs::MAX_ATTEMPTS;
@@ -349,9 +364,9 @@ pub(crate) fn cron_fire(name: &str, scheduled_at: &str) -> (String, Value) {
 }
 
 /// Why a callback failed, from the app's reply: its error's code and message when it gives them.
-fn refusal(reply: &Result<(u16, Value), sf_front::SendError>) -> String {
+fn refusal(reply: &Result<(u16, Value), String>) -> String {
     match reply {
-        Err(error) => error.to_string(),
+        Err(error) => error.clone(),
         Ok((status, value)) => {
             let text = |key: &str| {
                 value
@@ -382,7 +397,7 @@ pub(crate) async fn fire(
     if let Some(map) = body.as_object_mut() {
         map.insert("ticket".into(), json!(ticket));
     }
-    let reply = sf_front::post_json(socket, "/__stackforge/host/schedule", &body).await;
+    let reply = call_back(socket, "/__stackforge/host/schedule", &body).await;
     tickets.revoke(&ticket);
     match &reply {
         Ok((200, value)) if value.get("ok") == Some(&json!(true)) => Ok(()),
@@ -414,7 +429,7 @@ async fn deliver(
             "id": m.id, "body": m.body, "attempts": m.attempts, "enqueued_at": m.enqueued_at,
         })).collect::<Vec<_>>(),
     });
-    let reply = sf_front::post_json(socket, "/__stackforge/host/queue", &body).await;
+    let reply = call_back(socket, "/__stackforge/host/queue", &body).await;
     tickets.revoke(&ticket);
     let failure = match &reply {
         Ok((200, _)) => "the app did not acknowledge the message".to_owned(),

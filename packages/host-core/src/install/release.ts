@@ -136,7 +136,10 @@ function resourcesOf(manifest: Record<string, unknown>): {
   if (has("database")) resources.push({ kind: "database", name: SINGLE });
   if (has("kv")) resources.push({ kind: "kv", name: SINGLE });
   if (has("blob")) resources.push({ kind: "blob", name: SINGLE });
-  if (has("queue")) resources.push({ kind: "queue", name: SINGLE }, { kind: "job", name: SINGLE });
+  // A handler of mode `queue` waits in the app's queue, which the manifest then need not declare.
+  const handlers = Object.values(objectOr(objectOr(manifest.events).handlers));
+  if (has("queue") || handlers.some((h) => objectOr(h).mode === "queue"))
+    resources.push({ kind: "queue", name: SINGLE }, { kind: "job", name: SINGLE });
   for (const name of Object.keys(objectOr(declared.schedules)))
     resources.push({ kind: "schedule", name }, { kind: "job", name });
   const secrets: SecretDeclaration[] = [];

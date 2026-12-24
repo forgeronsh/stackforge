@@ -127,7 +127,7 @@ export function createWorker(options: WorkerOptions) {
         "No host: env.host is missing and no `connect` was given.",
       );
     }
-    engine = new Engine({ sources: options.definitions, transport, sinks });
+    engine = new Engine({ sources: options.definitions, transport, sinks, queued: "host" });
     return engine;
   };
 
@@ -229,9 +229,37 @@ export function createWorker(options: WorkerOptions) {
         }
 
         if (url.pathname === "/__stackforge/host/queue" && request.method === "POST") {
-          // No queue consumer yet: every message is acknowledged.
-          const delivery = (await request.json()) as { messages: { id: string }[] };
-          return json(200, { ack: delivery.messages.map((m) => m.id), retry: [] });
+          const delivery = (await request.json()) as {
+            queue: string;
+            ticket: string;
+            messages: { id: string; body: unknown; attempts?: number }[];
+          };
+          const ack: string[] = [];
+          const retry: { id: string; delay_seconds: number }[] = [];
+          for (const { id, body, attempts = 1 } of delivery.messages) {
+            const job: Caller = {
+              person: { kind: "job", id: `queue:${delivery.queue}`, levels: [] },
+              requestId: `${request.headers.get("x-stackforge-request-id") ?? "queue"}:${id}`,
+              ...(capability === undefined
+                ? { ticket: delivery.ticket }
+                : { transport: capability }),
+            };
+            try {
+              await app.runQueued(body, job);
+              ack.push(id);
+            } catch (error) {
+              sinks.log({
+                level: "error",
+                message: "A queued handler failed.",
+                at: app.now().toISOString(),
+                requestId: job.requestId,
+                fields: { message: id, attempts, error: String(error) },
+              });
+              // The host gives it up after a few attempts.
+              retry.push({ id, delay_seconds: 10 * 2 ** Math.min(attempts - 1, 10) });
+            }
+          }
+          return json(200, { ack, retry });
         }
 
         if (url.pathname === "/__stackforge/health") {

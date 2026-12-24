@@ -3,6 +3,7 @@
  * signs a ticket for the person (C9, `sft1`, a few minutes), the app gets host-api/1 as a
  * capability bound to that ticket, and the request goes in with the platform's headers only.
  */
+import { actorHeader } from "./actor.ts";
 import type { AppCode, AppHostObject, BridgeTarget, CapabilityProps } from "./hosts.ts";
 import { euStub } from "./jurisdiction.ts";
 import type { ResolvedPerson } from "./org.ts";
@@ -61,7 +62,7 @@ export async function dispatch(d: Dispatch): Promise<Response> {
   const headers = new Headers(d.request.headers);
   for (const name of PLATFORM_HEADERS) headers.delete(name);
   headers.set("x-stackforge-request-id", requestId);
-  headers.set("x-stackforge-actor", JSON.stringify({ kind: "user", id: p.id, levels: p.levels }));
+  headers.set("x-stackforge-actor", actorHeader(p));
   const host = d.capability({ host: d.hostName, ticket });
   const started = Date.now();
   const response = await code.entrypoint({ host }).fetch(new Request(d.request, { headers }));
