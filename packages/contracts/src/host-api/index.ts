@@ -20,5 +20,10 @@ export {
   type OpArgs,
   type OpResult,
 } from "./ops.ts";
-export { RecordingExchange, RecordingHeader } from "./recording.ts";
+export {
+  RecordingExchange,
+  RecordingHeader,
+  type OutsideAnswer,
+  type ProvidedStandIn,
+} from "./recording.ts";
 export { Base64, Metadata, ResourceName, SecretName, SqlValue, Timestamp } from "./values.ts";

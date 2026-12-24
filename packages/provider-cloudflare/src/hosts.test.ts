@@ -1,6 +1,12 @@
 import { fileURLToPath } from "node:url";
 
-import { loadGroups, runGuarantee, type Implementation } from "@stackforge/conformance";
+import {
+  loadGroups,
+  loadRealtimeSuite,
+  runGuarantee,
+  runRealtimeGuarantee,
+  type Implementation,
+} from "@stackforge/conformance";
 import type { AuditEvent, HostReply } from "@stackforge/contracts/host-api";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -156,7 +162,7 @@ describe("realtime on the App Host (WebSockets that sleep)", () => {
     const person = JSON.stringify({
       id,
       levels,
-      session: `ses_${id}`,
+      session: "ses_01JF0000000000000000000ADA",
       assurance: { method: "passkey", at: 0 },
     });
     const url = `${worker.url.replace(/^http/, "ws")}/socket?name=${name}&person=${encodeURIComponent(person)}`;
@@ -247,6 +253,62 @@ describe("realtime on the App Host (WebSockets that sleep)", () => {
       members: [{ id: "ada", name: "Ada", state: { typing: false } }],
     });
     await ada.close();
+  });
+
+  const suite = loadRealtimeSuite();
+  // The ids of a real directory, which the tickets of `authorize` hold.
+  const ids: Record<string, string> = {
+    ada: "per_01JF0000000000000000000ADA",
+    bob: "per_01JF0000000000000000000B0B",
+  };
+  it.each(suite.guarantees)("$id $title", async (guarantee) => {
+    const people = Object.entries(guarantee.peers).map(([peer, { name }]) => [
+      ids[peer.split("#")[0]!],
+      {
+        email: `${peer.split("#")[0]}@moreau.fr`,
+        name,
+        teams: [],
+        kind: "member",
+        disabled: false,
+      },
+    ]);
+    const { name } = await post<{ name: string }>("/open", {
+      header: {
+        ...header,
+        people: Object.fromEntries(people),
+        resources: Object.keys(suite.channels).map((ch) => ({ kind: "realtime", name: ch })),
+      },
+      realtime: suite.channels,
+      authorize: suite.authorize,
+    });
+    const peers = new Map<string, Awaited<ReturnType<typeof open>>>();
+    const failures = await runRealtimeGuarantee(
+      {
+        connect: async (peer, person) =>
+          void peers.set(peer, await open(name, ids[person.id]!, person.levels)),
+        say: (peer, text) => peers.get(peer)!.socket.send(text),
+        publish: async (ch, key, event, data) => {
+          const reply = await post<HostReply>("/call", {
+            name,
+            call: { op: "realtime.publish", resource: ch, args: { key, event, data } },
+          });
+          return reply.ok ? (reply.result as { delivered: number }).delivered : -1;
+        },
+        close: async (peer) => void (await peers.get(peer)!.close()),
+        take: async (peer, count) => {
+          const { next, got } = peers.get(peer)!;
+          await next(count);
+          await new Promise((r) => setTimeout(r, 15));
+          const frames = JSON.stringify(got.splice(0));
+          return JSON.parse(
+            Object.entries(ids).reduce((text, [id, real]) => text.replaceAll(real, id), frames),
+          ) as unknown[];
+        },
+      },
+      guarantee,
+    );
+    for (const { socket } of peers.values()) socket.close();
+    expect(failures).toEqual([]);
   });
 
   it("refuses a channel the manifest does not declare", async () => {

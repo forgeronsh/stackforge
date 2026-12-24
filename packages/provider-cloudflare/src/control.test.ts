@@ -57,6 +57,7 @@ beforeAll(async () => {
       SF_RELEASE_ID: "forgeron-release-test",
       SF_RELEASE_KEY: BUILD_KEY,
       SF_LOG_KEY: BUILD_KEY,
+      SF_BACKUP_KEY: toBase64(new Uint8Array(32).fill(7)),
     },
     loaders: ["LOADER"],
     entrypoints: { SF_SEAL: "SealService" },
@@ -263,6 +264,58 @@ describe("creating and deleting an Organization", () => {
         })
       ).body,
     ).toMatchObject({ ok: true });
+  });
+
+  it("backs up and restores one for its owner, who confirms it by its handle", async () => {
+    const ida = await developer("ida");
+    const eva = await developer("eva");
+    await ida.call("/v1/organizations/create", {
+      handle: "berger",
+      name: "Berger",
+      adminEmail: "jo@berger.test",
+    });
+    await mails();
+    const handle = "berger";
+    const path = (action: string) => `/v1/organizations/${action}`;
+    expect((await ida.call(path("backups"), { handle })).body).toEqual({ ok: true, backups: [] });
+    const taken = (await ida.call(path("backup"), { handle })).body as { key: string };
+    expect(taken).toMatchObject({ ok: true, apps: 0 });
+
+    // Not the owner's: as if there were none, for every call.
+    for (const action of ["backups", "backup", "restore"])
+      expect(
+        (await eva.call(path(action), { handle, backup: taken.key, confirm: handle })).body,
+      ).toEqual({ ok: false, reason: "unknown_organization" });
+
+    const restore = async (body: Record<string, unknown>) =>
+      (await ida.call(path("restore"), { handle, ...body })).body;
+    expect(await restore({ backup: taken.key })).toEqual({ ok: false, reason: "not_confirmed" });
+    expect(await restore({ backup: "moreau/x.sfb", confirm: handle })).toEqual({
+      ok: false,
+      reason: "unknown_backup",
+    });
+    const restored = await restore({ backup: taken.key, confirm: handle });
+    expect(restored).toEqual({ ok: true, apps: 0, before: expect.any(String) });
+    expect((await ida.call(path("backups"), { handle })).body).toMatchObject({
+      ok: true,
+      backups: [{ key: restored["before"], apps: [], files: 0 }, { key: taken.key }],
+    });
+
+    // The operator does the same for any Organization.
+    const operator = async (action: string, body: unknown) => {
+      const reply = await at(`${ACCOUNT}/v1/operator/organizations/${action}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${OPERATOR}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: reply.status, body: (await reply.json()) as Record<string, unknown> };
+    };
+    expect((await operator("backups", { handle })).body["backups"]).toHaveLength(2);
+    expect((await operator("backups", { handle: "nobody" })).status).toBe(404);
+    expect((await operator("restore", { handle, backup: taken.key })).body).toEqual({
+      ok: false,
+      reason: "not_confirmed",
+    });
   });
 
   it("releases a system app through Builds and the Seal, and installs it in every Organization", async () => {

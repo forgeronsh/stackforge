@@ -108,6 +108,32 @@ pub enum OrgCommand {
     Create(OrgCreateArgs),
     /// The Organizations your account owns
     List,
+    /// The backups Forgeron Cloud keeps of an Organization: one a night, for 30 days
+    Backups(OrgArgs),
+    /// Back up an Organization now
+    Backup(OrgArgs),
+    /// Put an Organization back as a backup holds it: people, apps and data; everyone signs in again
+    Restore(OrgRestoreArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct OrgArgs {
+    /// The Organization's handle
+    pub handle: String,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgRestoreArgs {
+    /// The Organization's handle
+    pub handle: String,
+    /// The backup to go back to (`stackforge org backups <handle>`)
+    pub backup: String,
+    /// The handle again: what was written since the backup is undone
+    #[arg(long, value_name = "HANDLE")]
+    pub confirm: Option<String>,
+    /// Do not back up the Organization as it is now first: only when that backup fails
+    #[arg(long)]
+    pub without_backup: bool,
 }
 
 #[derive(Debug, Args)]

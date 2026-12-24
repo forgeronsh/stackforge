@@ -19,7 +19,7 @@ import { deployApi, serviceBlob, signedCall, type DeployDoor } from "./deploy-ap
 import { countersignCall, submissionsApi } from "./submissions-api.ts";
 import type { Visibility } from "./developer.ts";
 import { installPage, profilePage } from "./console-public.tsx";
-import { operatorApi } from "./operator.ts";
+import { backupCall, operatorApi } from "./operator.ts";
 import type { OrgHostObject } from "./org.ts";
 import {
   authorizePage,
@@ -87,7 +87,7 @@ export const SIGNED_CALL = {
 const hex = (bytes: ArrayBuffer) =>
   Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
 
-/** The Organizations of the signed-in developer: create, list, delete. */
+/** The Organizations of the signed-in developer: create, list, back up, restore, delete. */
 async function organizationsApi(
   request: Request,
   url: URL,
@@ -151,6 +151,18 @@ async function organizationsApi(
     case "/v1/organizations/delete": {
       const removed = await control.remove(text(body.handle), signed.account);
       return answer(removed.ok ? { ok: true } : { ok: false, reason: "unknown_organization" });
+    }
+    case "/v1/organizations/backups":
+    case "/v1/organizations/backup":
+    case "/v1/organizations/restore": {
+      const handle = text(body.handle);
+      const owned = await control.organizations(signed.account);
+      if (door.orgHost === undefined || !owned.some((o) => o.handle === handle))
+        return answer({ ok: false, reason: "unknown_organization" });
+      const [action] = url.pathname.split("/").slice(-1);
+      return answer(
+        await backupCall(door.orgHost(handle), handle, action ?? "", body, signed.handle),
+      );
     }
     default:
       return json(404, "NOT_FOUND", "Nothing here.");
@@ -287,6 +299,7 @@ export async function accountService(
       return operatorApi(request, url, control, door.operatorToken, {
         accounts,
         domain: url.hostname.slice(`${CONSOLE}.`.length),
+        ...(door.orgHost === undefined ? {} : { orgHost: door.orgHost }),
         ...(door.mail === undefined ? {} : { mail: door.mail }),
       });
     if (request.method !== "POST") return json(405, "METHOD_NOT_ALLOWED", "POST only.");

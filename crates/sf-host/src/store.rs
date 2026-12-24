@@ -18,6 +18,7 @@ const SCHEMA: &str = "
 PRAGMA journal_mode = WAL;
 PRAGMA busy_timeout = 5000;
 CREATE TABLE IF NOT EXISTS kv (resource TEXT NOT NULL, key TEXT NOT NULL, value BLOB NOT NULL, metadata TEXT, expires_at TEXT, PRIMARY KEY (resource, key));
+CREATE INDEX IF NOT EXISTS kv_expires ON kv (expires_at) WHERE expires_at IS NOT NULL;
 CREATE TABLE IF NOT EXISTS blob (resource TEXT NOT NULL, key TEXT NOT NULL, body BLOB NOT NULL, content_type TEXT, metadata TEXT NOT NULL, uploaded_at TEXT NOT NULL, etag TEXT NOT NULL, PRIMARY KEY (resource, key));
 CREATE TABLE IF NOT EXISTS counter (id INTEGER PRIMARY KEY CHECK (id = 0), value INTEGER NOT NULL);
 INSERT OR IGNORE INTO counter (id, value) VALUES (0, 0);
@@ -230,6 +231,13 @@ impl Store {
                     .execute(
                         "INSERT OR REPLACE INTO kv (resource, key, value, metadata, expires_at) VALUES (?1, ?2, ?3, ?4, ?5)",
                         params![resource, key, value, metadata_json(args.get("metadata")), expires],
+                    )
+                    .map_err(|e| store_error(&e))?;
+                // What expired is no longer read; it goes a little at a time, with the writes.
+                self.conn
+                    .execute(
+                        "DELETE FROM kv WHERE rowid IN (SELECT rowid FROM kv WHERE expires_at <= ?1 ORDER BY expires_at LIMIT 20)",
+                        params![now],
                     )
                     .map_err(|e| store_error(&e))?;
                 Ok(json!({}))
@@ -507,4 +515,35 @@ fn object_json(
         "uploaded_at": uploaded_at,
         "metadata": metadata,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expired_keys_go_for_good_as_others_are_written() {
+        let store = Store::memory().unwrap();
+        let put = |key: &str, ttl: Option<i64>, now: &str| {
+            let mut args = json!({ "key": key, "value": "v", "encoding": "utf8" });
+            if let (Some(ttl), Some(map)) = (ttl, args.as_object_mut()) {
+                map.insert("ttl_seconds".into(), json!(ttl));
+            }
+            store.kv("kv.put", "cache", &args, now).unwrap();
+        };
+        put("forever", None, "2027-01-10T10:00:00Z");
+        put("minute", Some(60), "2027-01-10T10:00:00Z");
+        put("hour", Some(3600), "2027-01-10T10:00:00Z");
+        put("new", None, "2027-01-10T10:01:00Z");
+        let mut keys = store
+            .conn
+            .prepare("SELECT key FROM kv ORDER BY key")
+            .unwrap();
+        let kept: Vec<String> = keys
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(kept, ["forever", "hour", "new"]);
+    }
 }

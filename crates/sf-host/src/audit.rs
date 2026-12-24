@@ -19,6 +19,8 @@ pub struct Entry<'a> {
     pub request_id: Option<&'a str>,
     pub data_domain: Option<&'a str>,
     pub permission: Option<&'a str>,
+    /// What the app says of its own event (`audit.record`), as JSON text.
+    pub details: Option<&'a str>,
 }
 
 /// An audit event as the contract writes it (`host-api-audit-event`).
@@ -50,6 +52,9 @@ pub fn chain(entry: &Entry<'_>, seq: u64, prev_hash: Option<&str>) -> AuditEvent
         "permission": entry.permission,
         "prev_hash": prev_hash,
     });
+    if let (Some(details), Some(map)) = (entry.details, body.as_object_mut()) {
+        map.insert("details".into(), Value::from(details));
+    }
     let hash = format!(
         "sha256:{}",
         crate::hex(&Sha256::digest(canonical_json(&body).as_bytes()))

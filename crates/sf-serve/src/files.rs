@@ -170,6 +170,7 @@ mod tests {
             people: People::Local,
             integrity: Integrity::Official,
             clock: Clock::System,
+            network: Vec::new(),
             vault: None,
         };
         let (mut host, _) =

@@ -76,6 +76,7 @@ sha2 = "=0.11.3"
 tempfile = "=3.27.0"
 thiserror = "=2.0.21"
 tokio = { version = "=1.54.2", features = ["rt-multi-thread", "net", "io-util", "process", "sync", "time", "macros", "fs"] }
+url = "=2.5.9"
 ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider", "json"] }
 windows-native-keyring-store = "=1.1.0"
 zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
