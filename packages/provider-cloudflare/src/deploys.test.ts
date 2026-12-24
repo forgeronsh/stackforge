@@ -286,6 +286,24 @@ describe("stackforge deploy against Forgeron Cloud", () => {
       expect((await lea.call("GET", `${base}/errors`)).body).toEqual({ errors: [] });
     }
     expect((await lea.call("GET", "/v1/orgs/moreau/apps/gone/logs")).status).toBe(404);
+    // The Organization's AI: its owner gives a key, which nobody reads again.
+    const ai = "/v1/orgs/moreau/ai";
+    const given = await lea.call("POST", ai, {
+      enabled: true,
+      sources: [{ id: "claude", api: "anthropic", key: "k-fake" }],
+      models: [{ name: "fast", source: "claude", model: "claude-haiku-5-5" }],
+    });
+    expect(given).toMatchObject({
+      status: 200,
+      body: { settings: { sources: [{ id: "claude", key_set: true }] }, usage: { by_app: [] } },
+    });
+    expect(JSON.stringify(given.body)).not.toContain("k-fake");
+    const lost = { models: [{ name: "fast", source: "gone", model: "x" }] };
+    expect((await lea.call("POST", ai, lost)).status).toBe(409);
+    const wrong = await lea.call("POST", ai, { sources: [{ id: "A b", api: "x", key: "k-fake" }] });
+    expect(wrong.status).toBe(400);
+    expect(JSON.stringify(wrong.body)).not.toContain("k-fake");
+    expect((await lea.call("GET", `${ai}?month=x`)).status).toBe(400);
     // What it may use: the owner sets less than the platform gives, never more.
     const quotas = "/v1/orgs/moreau/apps/notes/quotas";
     const limitOf = async (reply: Promise<{ body: unknown }>) =>
@@ -374,6 +392,7 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes")).status).toBe(403);
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/logs")).status).toBe(403);
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/quotas")).status).toBe(403);
+    expect((await eve.call("GET", "/v1/orgs/moreau/ai")).status).toBe(403);
 
     const bytes = new TextEncoder().encode("hello");
     const lie = await eve.call("PUT", `/v1/blobs/${sha256("other")}`, bytes);

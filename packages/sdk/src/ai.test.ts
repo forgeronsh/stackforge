@@ -124,7 +124,7 @@ describe("ctx.ai", () => {
   });
 
   it("streams, and an answer cut halfway is an error", async () => {
-    const t = mount([{ text: "Hello to you" }, { fails: "cut", text: "Hel" }]);
+    const t = mount([{ text: "Hello to you" }, { fails: "cut", text: "Hey" }]);
     expect(await t.app.run(follow, {})).toEqual({
       words: ["Hello ", "to ", "you"],
       whole: "Hello to you",
@@ -141,7 +141,7 @@ describe("ctx.ai", () => {
       ["declined", "PRECONDITION_FAILED"],
     ] as const)
       await expect(mount([{ fails }]).app.run(sum, {})).rejects.toMatchObject({ code });
-    expect(await mount([{ fails: "length", text: "Hel" }]).app.run(sum, {})).toMatchObject({
+    expect(await mount([{ fails: "length", text: "Hey" }]).app.run(sum, {})).toMatchObject({
       cut: true,
     });
     await expect(mount([{ fails: "length", text: "{" }]).app.run(sort, {})).rejects.toMatchObject({

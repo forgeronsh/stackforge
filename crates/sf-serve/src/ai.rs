@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+pub use sf_ai::AiBook as Book;
 use sf_ai::{AiBook, Gateway, Keys, NotReached, Provider, ProviderReply, WireRequest};
 use sf_core::host::{Ai, AiCall, AiListener, AiOutcome, ErrorKind, HostError, OpResult};
 use ureq::http::Uri;

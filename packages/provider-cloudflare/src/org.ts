@@ -92,7 +92,12 @@ import type {
   RestorePoint,
 } from "./hosts.ts";
 import { durableSql } from "./sql.ts";
-import type { AiModelInfo } from "@stackforge/contracts/host-api";
+import type {
+  AiModelInfo,
+  AiSettings,
+  AiSettingsPatch,
+  AiUsageReport,
+} from "@stackforge/contracts/host-api";
 import type { ListedPerson, MarketplaceApp, OutgoingNotification } from "@stackforge/host-core";
 import {
   ALGORITHMS,
@@ -3055,6 +3060,23 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       },
       { now: () => new Date().toISOString(), id: () => crypto.randomUUID(), anyAddress: false },
     );
+  }
+
+  /** What its owner reads and sets with `stackforge ai`. */
+  aiOverview(month?: string): { settings: AiSettings; usage: AiUsageReport } {
+    const book = this.#ai();
+    return { settings: book.view(), usage: book.usage(month) };
+  }
+
+  /** Null once done, or why not. */
+  async setAi(patch: AiSettingsPatch, by: string): Promise<{ message: string } | null> {
+    try {
+      await this.#ai(by).set(patch);
+      return null;
+    } catch (error) {
+      if (error instanceof Failure) return { message: error.error.message };
+      throw error;
+    }
   }
 
   aiModels(): AiModelInfo[] {

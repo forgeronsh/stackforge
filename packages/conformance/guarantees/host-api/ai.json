@@ -12,9 +12,9 @@
     "grants": ["ai.tokens"],
     "integrity": "community",
     "tickets": {
-      "tkt_ines": {
+      "tkt_nora": {
         "kind": "user",
-        "id": "u_ines"
+        "id": "u_nora"
       },
       "tkt_job": {
         "kind": "job",
@@ -22,8 +22,8 @@
       }
     },
     "people": {
-      "u_ines": {
-        "email": "ines@example.com"
+      "u_nora": {
+        "email": "nora@example.com"
       }
     }
   },
@@ -109,7 +109,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -142,7 +142,7 @@
               "decision": "allow",
               "reason": null,
               "data_domain": null,
-              "actor_id": "u_ines",
+              "actor_id": "u_nora",
               "resource": "smart",
               "details": "{\"cached\":0,\"cost_micros\":6000,\"input\":1000,\"model\":\"smart\",\"output\":100,\"reason\":\"stop\",\"served_by\":\"claude-opus-5-6\",\"source\":\"claude\"}"
             }
@@ -230,7 +230,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -247,7 +247,7 @@
               "decision": "deny",
               "reason": "permission_denied",
               "data_domain": null,
-              "actor_id": "u_ines"
+              "actor_id": "u_nora"
             }
           ]
         }
@@ -278,7 +278,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -295,7 +295,7 @@
               "decision": "deny",
               "reason": "ai_not_configured",
               "data_domain": null,
-              "actor_id": "u_ines"
+              "actor_id": "u_nora"
             }
           ]
         },
@@ -306,7 +306,7 @@
             "args": {},
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -395,7 +395,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -412,7 +412,7 @@
             "args": {},
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -501,7 +501,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -517,7 +517,7 @@
               "decision": "deny",
               "reason": "model_refused",
               "data_domain": null,
-              "actor_id": "u_ines"
+              "actor_id": "u_nora"
             }
           ]
         }
@@ -587,7 +587,7 @@
             "args": {},
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -636,7 +636,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -726,7 +726,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -756,7 +756,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -845,7 +845,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -900,7 +900,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -1005,7 +1005,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -1054,7 +1054,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -1105,7 +1105,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -1136,7 +1136,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -1253,7 +1253,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -1302,7 +1302,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -1320,7 +1320,7 @@
               "decision": "deny",
               "reason": "budget_exhausted",
               "data_domain": null,
-              "actor_id": "u_ines"
+              "actor_id": "u_nora"
             }
           ]
         }
@@ -1419,7 +1419,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -1468,7 +1468,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -1593,7 +1593,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -1706,7 +1706,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -1754,7 +1754,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -1770,7 +1770,7 @@
               "decision": "allow",
               "reason": null,
               "data_domain": null,
-              "actor_id": "u_ines",
+              "actor_id": "u_nora",
               "resource": "smart",
               "details": "{\"cached\":0,\"cost_micros\":0,\"input\":0,\"model\":\"smart\",\"output\":0,\"reason\":\"rate_limited\",\"served_by\":\"claude-opus-5-6\",\"source\":\"claude\"}"
             }
@@ -1860,7 +1860,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -1955,7 +1955,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -2048,7 +2048,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -2064,7 +2064,7 @@
               "decision": "allow",
               "reason": null,
               "data_domain": null,
-              "actor_id": "u_ines",
+              "actor_id": "u_nora",
               "resource": "smart",
               "details": "{\"cached\":0,\"cost_micros\":4040,\"input\":1000,\"model\":\"smart\",\"output\":2,\"reason\":\"unavailable\",\"served_by\":\"claude-opus-5-6\",\"source\":\"claude\"}"
             }
@@ -2149,7 +2149,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -2239,7 +2239,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -2254,7 +2254,7 @@
               "decision": "deny",
               "reason": "integrity_degraded",
               "data_domain": null,
-              "actor_id": "u_ines"
+              "actor_id": "u_nora"
             }
           ]
         }
@@ -2339,7 +2339,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -2370,7 +2370,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -2401,7 +2401,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
@@ -2431,7 +2431,7 @@
             },
             "ctx": {
               "request_id": "r1",
-              "ticket": "tkt_ines"
+              "ticket": "tkt_nora"
             }
           },
           "expect": {
