@@ -8,6 +8,9 @@ export const fromUtf8 = (bytes: Uint8Array): string => decoder.decode(bytes);
 export const byteLength = (text: string): number => encoder.encode(text).length;
 
 export function toBase64(bytes: Uint8Array): string {
+  // Ten times faster where the engine has it (Bun, workerd); Node 22 does not.
+  const native = (bytes as { toBase64?: () => string }).toBase64;
+  if (native !== undefined) return native.call(bytes);
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) {
     binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

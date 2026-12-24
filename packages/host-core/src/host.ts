@@ -26,9 +26,11 @@ import { Failure, type AppDatabase } from "./database.ts";
 import { sha256 } from "./digest.ts";
 import { checkFile, fileOp } from "./file-ops.ts";
 import type { FileLimits, FileStore } from "./files.ts";
+import { stateFiles } from "./state-files.ts";
 import { outgoingHeaders, refusedAddress, type Outside } from "./http.ts";
 import type { HostState } from "./state.ts";
 import type { Telemetry } from "./telemetry.ts";
+import { Uploads, type NewUpload, type UploadState } from "./uploads.ts";
 
 export type Resource = RecordingHeader["resources"][number];
 export type Actor = AuditEvent["actor"];
@@ -133,11 +135,16 @@ export interface DatabaseAccess {
 export interface FileUrlGrant {
   resource: string;
   key: string;
-  method: "GET" | "PUT";
+  /** `UPLOAD`: the parts of one upload. */
+  method: "GET" | "PUT" | "UPLOAD";
   /** Until when it works, as the host's clock writes it. */
   expiresAt: string;
   /** For a PUT: the media type the upload must declare, when the app asked for one. */
   contentType?: string;
+  /** For a GET: the name the file is saved under, when the app gave one. */
+  filename?: string;
+  /** For an UPLOAD: its id. */
+  upload?: string;
 }
 
 export interface HostDeps {
@@ -247,15 +254,33 @@ function seenOf(op: OpName, resource: unknown, input: unknown) {
   return { target, detail: typeof sql === "string" ? `${more}${sql}` : null };
 }
 
-const writes = new Set(["kv.put", "kv.delete", "blob.put", "blob.delete"]);
+const writes = new Set([
+  "kv.put",
+  "kv.delete",
+  "blob.put",
+  "blob.delete",
+  "blob.upload",
+  "blob.upload_part",
+  "blob.upload_complete",
+  "blob.upload_abort",
+]);
 
 export class Host {
   readonly #setup: HostSetup;
   readonly #deps: HostDeps;
+  /** The files themselves, behind no check: the platform serves the signed addresses from it. */
+  readonly files: FileStore;
+  /** The files on their way in parts: the platform notes here those a browser sends. */
+  readonly uploads: Uploads;
 
   constructor(setup: HostSetup, deps: HostDeps) {
     this.#setup = setup;
     this.#deps = deps;
+    this.files = deps.files ?? stateFiles(deps.state);
+    this.uploads = new Uploads(deps.state.uploads, this.files, setup.files, {
+      now: () => deps.now(),
+      nextId: (prefix) => deps.state.nextId(prefix),
+    });
   }
 
   get setup(): HostSetup {
@@ -506,10 +531,7 @@ export class Host {
         );
       if (contentType !== undefined) checkFile(this.#setup.files, 0, contentType);
     } else {
-      const found = this.#deps.files
-        ? await this.#deps.files.head(resource.name, key)
-        : (this.#deps.state.blob("blob.head", resource.name, { key }) as { object: unknown })
-            .object;
+      const found = await this.files.head(resource.name, key);
       if (found === null)
         throw new Failure(hostError("precondition_failed", `The blob \`${key}\` does not exist.`));
     }
@@ -522,8 +544,61 @@ export class Host {
       method,
       expiresAt,
       ...(contentType === undefined ? {} : { contentType }),
+      ...(method === "GET" && a.filename !== undefined ? { filename: a.filename as string } : {}),
     });
     return { url, method, expires_at: expiresAt };
+  }
+
+  /** The ops `blob.upload*`: a file in parts, sent by the app or by a browser. */
+  async #upload(op: OpName, resource: string, a: Record<string, unknown>): Promise<unknown> {
+    const id = a.id as string;
+    switch (op) {
+      case "blob.upload":
+        return {
+          upload: await this.#addressed(
+            resource,
+            await this.uploads.open(resource, a as unknown as NewUpload),
+          ),
+        };
+      case "blob.upload_status": {
+        const state = this.uploads.status(id, resource);
+        return { upload: state === null ? null : await this.#addressed(resource, state) };
+      }
+      case "blob.upload_part": {
+        const body = fromBase64(a.body as string);
+        if (body.length > limits.blob_json_bytes)
+          throw new Failure(
+            hostError(
+              "too_large",
+              `A part sent through the host holds at most ${limits.blob_json_bytes} bytes.`,
+            ),
+          );
+        return { etag: await this.uploads.part(resource, id, a.part as number, body) };
+      }
+      case "blob.upload_complete":
+        return { object: await this.uploads.complete(id, resource) };
+      default:
+        return { aborted: await this.uploads.abort(id, resource) };
+    }
+  }
+
+  /** An upload with the address a browser sends its parts to, while there is something to send. */
+  async #addressed(
+    resource: string,
+    state: UploadState,
+  ): Promise<UploadState & { url: string | null }> {
+    const sign = this.#deps.fileUrl;
+    const url =
+      sign === undefined || state.size === null || state.complete
+        ? null
+        : await sign({
+            resource,
+            key: state.key,
+            method: "UPLOAD",
+            expiresAt: state.expires_at,
+            upload: state.id,
+          });
+    return { ...state, url };
   }
 
   async #guard(run: () => unknown): Promise<HostReply> {
@@ -726,15 +801,13 @@ export class Host {
       case "blob.put":
       case "blob.delete":
       case "blob.list":
-        if (this.#deps.files !== undefined)
-          return fileOp(this.#deps.files, this.#setup.files, op, name, a);
-        if (op === "blob.put")
-          checkFile(
-            this.#setup.files,
-            fromBase64(a.body as string).length,
-            a.content_type as string | undefined,
-          );
-        return state.blob(op, name, a);
+        return fileOp(this.files, this.#setup.files, op, name, a);
+      case "blob.upload":
+      case "blob.upload_status":
+      case "blob.upload_part":
+      case "blob.upload_complete":
+      case "blob.upload_abort":
+        return this.#upload(op, name, a);
       case "queue.send":
         return state.send(name, a);
       case "queue.send_batch": {

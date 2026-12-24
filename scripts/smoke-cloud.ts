@@ -132,6 +132,20 @@ export async function runSmoke(config: SmokeConfig): Promise<Check[]> {
       });
     });
   }
+  await check("files: a file in parts on the real bucket", async () => {
+    const reply = await get(`${consoleOrigin}/v1/operator/smoke-files`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${config.operatorToken}`,
+        "content-type": "application/json",
+      },
+      body: "{}",
+    });
+    return expect(reply, 200, (r) => {
+      const body = JSON.parse(r.text) as { ok?: boolean; message?: string };
+      return body.ok === true ? null : (body.message ?? "no answer");
+    });
+  });
   await check("front door: a session is required (401, not 5xx)", async () => {
     const reply = await get(`${origin}/admin/api/apps.list?input=%7B%7D`, {
       headers: { accept: "application/json" },

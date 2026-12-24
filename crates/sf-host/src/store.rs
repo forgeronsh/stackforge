@@ -6,13 +6,13 @@ use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use md5::{Digest as _, Md5};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::{Map, Value, json};
 use sf_core::host::{ErrorKind, HostError, OpResult, limits};
 
 use crate::audit::{self, AuditEvent, Entry};
 use crate::clock::add_seconds;
+use crate::disk::{Busy, Content, Disk, Incoming, StoredFile};
 
 const SCHEMA: &str = "
 PRAGMA journal_mode = WAL;
@@ -32,20 +32,39 @@ CREATE INDEX IF NOT EXISTS rate_until ON rate (until);
 
 pub struct Store {
     conn: Connection,
+    disk: Disk,
+    busy: Busy,
 }
 
-fn store_error(error: &rusqlite::Error) -> HostError {
+/// A file as `blob.put` and the addresses write it.
+pub(crate) struct NewFile<'a> {
+    pub resource: &'a str,
+    pub key: &'a str,
+    pub content_type: Option<&'a str>,
+    pub metadata: Option<&'a Value>,
+    pub if_match: Option<&'a str>,
+    pub only_new: bool,
+}
+
+pub(crate) fn disk_error(error: &std::io::Error) -> HostError {
+    HostError::new(
+        ErrorKind::Internal,
+        format!("The files of the app cannot be read or written: {error}"),
+    )
+}
+
+pub(crate) fn store_error(error: &rusqlite::Error) -> HostError {
     HostError::new(
         ErrorKind::Internal,
         format!("The host store failed: {error}"),
     )
 }
 
-fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+pub(crate) fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(Value::as_str)
 }
 
-fn metadata_json(value: Option<&Value>) -> Option<String> {
+pub(crate) fn metadata_json(value: Option<&Value>) -> Option<String> {
     value.filter(|v| v.is_object()).map(Value::to_string)
 }
 
@@ -69,15 +88,53 @@ fn limit(args: &Value) -> usize {
 
 impl Store {
     pub fn memory() -> Result<Self, rusqlite::Error> {
-        let conn = Connection::open_in_memory()?;
-        conn.execute_batch(SCHEMA)?;
-        Ok(Self { conn })
+        Self::open(Connection::open_in_memory()?, Disk::temporary()?)
     }
 
+    /// `host.sqlite`, and the folder `files` beside it.
     pub fn file(path: &Path) -> Result<Self, rusqlite::Error> {
-        let conn = Connection::open(path)?;
+        let store = Self::open(
+            Connection::open(path)?,
+            Disk::folder(path.with_file_name("files")),
+        )?;
+        let named = store
+            .conn
+            .prepare("SELECT file FROM blob WHERE file IS NOT NULL UNION SELECT file FROM upload")?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        store.disk.sweep(&named);
+        Ok(store)
+    }
+
+    fn open(conn: Connection, disk: Disk) -> Result<Self, rusqlite::Error> {
         conn.execute_batch(SCHEMA)?;
-        Ok(Self { conn })
+        conn.execute_batch(crate::uploads::SCHEMA)?;
+        // Files were first kept in the rows themselves (`body`); those stay readable there.
+        for column in ["file TEXT", "size INTEGER"] {
+            match conn.execute(&format!("ALTER TABLE blob ADD COLUMN {column}"), []) {
+                Err(error) if !error.to_string().contains("duplicate column") => {
+                    return Err(error);
+                }
+                _ => {}
+            }
+        }
+        Ok(Self {
+            conn,
+            disk,
+            busy: Busy::default(),
+        })
+    }
+
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    pub(crate) fn disk(&self) -> &Disk {
+        &self.disk
+    }
+
+    pub(crate) fn busy(&self) -> &Busy {
+        &self.busy
     }
 
     pub fn next_id(&self, prefix: &str) -> String {
@@ -354,29 +411,29 @@ impl Store {
     pub fn blob(&self, op: &str, resource: &str, args: &Value, now: &str, max: usize) -> OpResult {
         let key = text(args, "key").unwrap_or_default();
         match op {
-            "blob.head" => Ok(json!({ "object": self.describe(resource, key)?.map(|(o, _)| o) })),
+            "blob.head" => Ok(json!({ "object": self.describe(resource, key)? })),
             "blob.get" => {
-                let Some((object, body)) = self.describe(resource, key)? else {
+                let Some(mut file) = self.read(resource, key)? else {
                     return Ok(json!({ "object": null, "body": null }));
                 };
-                let body = match args.get("range") {
-                    None => &body[..],
-                    Some(range) => {
-                        let offset = range
-                            .get("offset")
-                            .and_then(Value::as_u64)
-                            .and_then(|o| usize::try_from(o).ok())
-                            .unwrap_or(0)
-                            .min(body.len());
-                        let end = range
-                            .get("length")
-                            .and_then(Value::as_u64)
-                            .and_then(|l| usize::try_from(l).ok())
-                            .map_or(body.len(), |l| offset.saturating_add(l).min(body.len()));
-                        body.get(offset..end).unwrap_or_default()
-                    }
+                let asked = |name: &str| {
+                    args.get("range")
+                        .and_then(|r| r.get(name))
+                        .and_then(Value::as_u64)
                 };
-                Ok(json!({ "object": object, "body": STANDARD.encode(body) }))
+                let offset = asked("offset").unwrap_or(0).min(file.size);
+                let length = (file.size - offset).min(asked("length").unwrap_or(u64::MAX));
+                let length = usize::try_from(length)
+                    .ok()
+                    .filter(|length| *length <= max)
+                    .ok_or_else(|| {
+                        HostError::new(
+                            ErrorKind::TooLarge,
+                            format!("A read answers at most {max} bytes: ask for a range, or hand out an address (blob.url)."),
+                        )
+                    })?;
+                let body = file.read(offset, length).map_err(|e| disk_error(&e))?;
+                Ok(json!({ "object": file.object, "body": STANDARD.encode(body) }))
             }
             "blob.put" => {
                 let body = STANDARD
@@ -390,17 +447,21 @@ impl Store {
                 if body.len() > max {
                     return Err(HostError::new(
                         ErrorKind::TooLarge,
-                        "Send blobs this large through the streaming HTTP binding.",
+                        "Send a file this large in parts (blob.upload), or hand out an address (blob.url).",
                     ));
                 }
-                self.put_blob(
-                    resource,
-                    key,
-                    &body,
-                    text(args, "content_type"),
-                    args.get("metadata"),
-                    text(args, "if_match"),
-                    text(args, "if_none_match") == Some("*"),
+                let mut incoming = self.disk.create().map_err(|e| disk_error(&e))?;
+                incoming.write(&body).map_err(|e| disk_error(&e))?;
+                self.keep(
+                    incoming,
+                    &NewFile {
+                        resource,
+                        key,
+                        content_type: text(args, "content_type"),
+                        metadata: args.get("metadata"),
+                        if_match: text(args, "if_match"),
+                        only_new: text(args, "if_none_match") == Some("*"),
+                    },
                     now,
                 )
             }
@@ -412,13 +473,19 @@ impl Store {
                     .unwrap_or_default();
                 let mut deleted = 0_usize;
                 for k in keys.iter().filter_map(Value::as_str) {
-                    deleted += self
+                    let file: Option<Option<String>> = self
                         .conn
-                        .execute(
-                            "DELETE FROM blob WHERE resource = ?1 AND key = ?2",
+                        .query_row(
+                            "DELETE FROM blob WHERE resource = ?1 AND key = ?2 RETURNING file",
                             params![resource, k],
+                            |row| row.get(0),
                         )
+                        .optional()
                         .map_err(|e| store_error(&e))?;
+                    deleted += usize::from(file.is_some());
+                    if let Some(file) = file.flatten() {
+                        self.disk.remove(&file);
+                    }
                 }
                 Ok(json!({ "deleted": deleted }))
             }
@@ -426,78 +493,112 @@ impl Store {
         }
     }
 
-    /// Writes a blob, for `blob.put` and the streaming binding alike.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the fields of a blob.put, read from JSON or from HTTP headers"
-    )]
-    pub fn put_blob(
-        &self,
-        resource: &str,
-        key: &str,
-        body: &[u8],
-        content_type: Option<&str>,
-        metadata: Option<&Value>,
-        if_match: Option<&str>,
-        if_none_match: bool,
-        now: &str,
-    ) -> OpResult {
-        let current: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT etag FROM blob WHERE resource = ?1 AND key = ?2",
-                params![resource, key],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|e| store_error(&e))?;
-        if if_none_match && current.is_some() {
+    /// Keeps a received file under its key, in place of the one there.
+    pub(crate) fn keep(&self, incoming: Incoming, new: &NewFile<'_>, now: &str) -> OpResult {
+        let NewFile { resource, key, .. } = *new;
+        let etag = incoming.seal().map_err(|e| disk_error(&e))?;
+        let current = self.describe(resource, key)?;
+        if new.only_new && current.is_some() {
             return Err(HostError::new(
                 ErrorKind::PreconditionFailed,
                 format!("The blob `{key}` already exists."),
             ));
         }
-        if let Some(expected) = if_match
-            && current.as_deref() != Some(expected)
+        if let Some(expected) = new.if_match
+            && current.as_ref().and_then(|o| text(o, "etag")) != Some(expected)
         {
             return Err(HostError::new(
                 ErrorKind::PreconditionFailed,
                 format!("The blob `{key}` does not have the etag given in if_match."),
             ));
         }
-        let etag = crate::hex(&Md5::digest(body));
-        let metadata = metadata_json(metadata).unwrap_or_else(|| "{}".into());
-        self.conn
-            .execute(
-                "INSERT OR REPLACE INTO blob (resource, key, body, content_type, metadata, uploaded_at, etag) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![resource, key, body, content_type, metadata, now, etag],
-            )
-            .map_err(|e| store_error(&e))?;
-        let object = self
-            .describe(resource, key)?
-            .map(|(o, _)| o)
-            .unwrap_or(Value::Null);
-        Ok(json!({ "object": object }))
+        let old = self.set_blob(
+            resource,
+            key,
+            incoming.name(),
+            incoming.size(),
+            new.content_type,
+            &metadata_json(new.metadata).unwrap_or_else(|| "{}".into()),
+            now,
+            &etag,
+        )?;
+        incoming.keep();
+        if let Some(old) = old {
+            self.disk.remove(&old);
+        }
+        Ok(json!({ "object": self.describe(resource, key)? }))
     }
 
-    /// A blob's description and body.
-    pub fn describe(
+    /// Makes `key` name the file `file` of the folder; returns the one it named before.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the columns of a row, from a file received whole or in parts"
+    )]
+    pub(crate) fn set_blob(
         &self,
         resource: &str,
         key: &str,
-    ) -> Result<Option<(Value, Vec<u8>)>, HostError> {
+        file: &str,
+        size: u64,
+        content_type: Option<&str>,
+        metadata: &str,
+        now: &str,
+        etag: &str,
+    ) -> Result<Option<String>, HostError> {
+        let old: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT file FROM blob WHERE resource = ?1 AND key = ?2",
+                params![resource, key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| store_error(&e))?;
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO blob (resource, key, body, file, size, content_type, metadata, uploaded_at, etag) VALUES (?1, ?2, x'', ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![resource, key, file, size, content_type, metadata, now, etag],
+            )
+            .map_err(|e| store_error(&e))?;
+        Ok(old.flatten())
+    }
+
+    /// A blob's description.
+    pub fn describe(&self, resource: &str, key: &str) -> Result<Option<Value>, HostError> {
         self.conn
             .query_row(
-                "SELECT body, content_type, metadata, uploaded_at, etag FROM blob WHERE resource = ?1 AND key = ?2",
+                "SELECT coalesce(size, length(body)), content_type, metadata, uploaded_at, etag FROM blob WHERE resource = ?1 AND key = ?2",
                 params![resource, key],
-                |row| {
-                    let body: Vec<u8> = row.get(0)?;
-                    let object = object_json(key, body.len(), row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?);
-                    Ok((object, body))
-                },
+                |row| Ok(object_json(key, row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
             )
             .optional()
             .map_err(|e| store_error(&e))
+    }
+
+    /// A blob, open for reading.
+    pub fn read(&self, resource: &str, key: &str) -> Result<Option<StoredFile>, HostError> {
+        let Some(object) = self.describe(resource, key)? else {
+            return Ok(None);
+        };
+        let (file, body): (Option<String>, Vec<u8>) = self
+            .conn
+            .query_row(
+                "SELECT file, body FROM blob WHERE resource = ?1 AND key = ?2",
+                params![resource, key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|e| store_error(&e))?;
+        let content = match file {
+            None => Content::Row(body),
+            Some(name) => std::fs::File::open(self.disk.path(&name))
+                .map(Content::Disk)
+                .map_err(|e| disk_error(&e))?,
+        };
+        Ok(Some(StoredFile {
+            size: object.get("size").and_then(Value::as_u64).unwrap_or(0),
+            object,
+            content,
+        }))
     }
 
     fn blob_list(&self, resource: &str, args: &Value) -> OpResult {
@@ -508,16 +609,15 @@ impl Store {
         let mut statement = self
             .conn
             .prepare(
-                "SELECT key, length(body), content_type, metadata, uploaded_at, etag FROM blob WHERE resource = ?1 AND substr(key, 1, length(?2)) = ?2 AND (?3 IS NULL OR key > ?3) ORDER BY key",
+                "SELECT key, coalesce(size, length(body)), content_type, metadata, uploaded_at, etag FROM blob WHERE resource = ?1 AND substr(key, 1, length(?2)) = ?2 AND (?3 IS NULL OR key > ?3) ORDER BY key",
             )
             .map_err(|e| store_error(&e))?;
         let rows: Vec<(String, Value)> = statement
             .query_map(params![resource, prefix, after], |row| {
                 let key: String = row.get(0)?;
-                let size: i64 = row.get(1)?;
                 let object = object_json(
                     &key,
-                    usize::try_from(size).unwrap_or_default(),
+                    row.get(1)?,
                     row.get(2)?,
                     row.get(3)?,
                     row.get(4)?,
@@ -560,7 +660,7 @@ impl Store {
 
 fn object_json(
     key: &str,
-    size: usize,
+    size: u64,
     content_type: Option<String>,
     metadata: String,
     uploaded_at: String,

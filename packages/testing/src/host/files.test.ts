@@ -1,5 +1,5 @@
 import { RecordingHeader } from "@stackforge/contracts/host-api";
-import { HostState, withLegacyFiles } from "@stackforge/host-core";
+import { HostState, stateFiles, withLegacyFiles } from "@stackforge/host-core";
 import { describe, expect, it } from "vitest";
 
 import { HostFake } from "./fake.ts";
@@ -61,14 +61,16 @@ describe("files an older host kept in SQLite", () => {
       now: () => "2026-12-17T09:00:00Z",
       nextId: (p) => `${p}_1`,
     });
-    state.blob("blob.put", "main", {
+    state.putBlob("main", {
       key: "old.txt",
-      body: btoa("legacy"),
-      content_type: "text/plain",
+      body: new TextEncoder().encode("legacy"),
+      contentType: "text/plain",
+      metadata: {},
     });
     const kept = new Map<string, Uint8Array>();
     const store = withLegacyFiles(
       {
+        ...stateFiles(new HostState(memorySqlite(), { now: () => "", nextId: (p) => p })),
         head: async () => null,
         get: async (_r, key) => {
           const body = kept.get(key);

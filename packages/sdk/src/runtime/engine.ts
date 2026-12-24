@@ -32,14 +32,8 @@ import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from 
 import type { OperationDefinition, RateLimit } from "../operations.ts";
 import { decode, toJson } from "./codec.ts";
 import { WriteConflict, Writes, kyselyFor, tableRepo } from "./database.ts";
-import {
-  HostSession,
-  MAIN,
-  fromBase64,
-  fromHostError,
-  toBase64,
-  type HostTransport,
-} from "./host.ts";
+import { filesOf } from "./files.ts";
+import { HostSession, MAIN, fromHostError, toBase64, type HostTransport } from "./host.ts";
 import { hostFetch } from "./http.ts";
 import { Registry, type Source } from "./registry.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
@@ -837,43 +831,7 @@ export class Engine {
             await scope.session.call<{ keys: { key: string }[] }>("kv.list", MAIN, { prefix })
           ).keys.map((k) => k.key),
       }),
-      files: () => ({
-        get: async (key: string) => {
-          const r = await scope.session.call<{ body: string | null }>("blob.get", MAIN, { key });
-          return r.body === null ? null : fromBase64(r.body);
-        },
-        put: async (key: string, body: Uint8Array | string, o: { contentType?: string } = {}) => {
-          const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body;
-          await scope.session.call("blob.put", MAIN, {
-            key,
-            body: toBase64(bytes),
-            ...(o.contentType === undefined ? {} : { content_type: o.contentType }),
-          });
-        },
-        url: async (
-          key: string,
-          o: { method?: "GET" | "PUT"; expiresSeconds?: number; contentType?: string } = {},
-        ) => {
-          const r = await scope.session.call<{
-            url: string;
-            method: "GET" | "PUT";
-            expires_at: string;
-          }>("blob.url", MAIN, {
-            key,
-            method: o.method ?? "GET",
-            ...(o.expiresSeconds === undefined ? {} : { expires_seconds: o.expiresSeconds }),
-            ...(o.contentType === undefined ? {} : { content_type: o.contentType }),
-          });
-          return { url: r.url, method: r.method, expiresAt: r.expires_at };
-        },
-        delete: async (key: string) =>
-          (await scope.session.call<{ deleted: number }>("blob.delete", MAIN, { keys: [key] }))
-            .deleted > 0,
-        list: async (prefix = "") =>
-          (
-            await scope.session.call<{ objects: { key: string }[] }>("blob.list", MAIN, { prefix })
-          ).objects.map((o) => o.key),
-      }),
+      files: () => filesOf(scope.session),
       realtime: () => ({
         publish: async (
           channel: string,

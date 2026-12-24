@@ -964,6 +964,71 @@ mod tests {
         assert!(!restored.join(sf_host::TELEMETRY_FILE).exists());
     }
 
+    /// A host on real data, as `stackforge serve` opens it.
+    fn host(data: &Path) -> sf_host::Host {
+        let setup = sf_host::Setup {
+            app_id: "lea.notes".into(),
+            app_version: "1.0.0".into(),
+            host_version: "test".into(),
+            resources: vec![sf_host::Resource::new(
+                sf_core::host::ResourceKind::Blob,
+                "main",
+            )],
+            agreements: Vec::new(),
+            secrets: std::collections::BTreeMap::new(),
+            grants: Vec::new(),
+            people: sf_host::People::Local,
+            integrity: sf_host::Integrity::Official,
+            clock: sf_host::Clock::System,
+            network: Vec::new(),
+            vault: None,
+        };
+        let book = Arc::new(sf_host::TicketBook::new());
+        sf_host::Host::open(
+            setup,
+            &sf_host::Storage::Folder(data.to_owned()),
+            book,
+            None,
+        )
+        .unwrap()
+        .0
+    }
+
+    #[test]
+    fn a_file_an_app_stored_comes_back_and_an_upload_under_way_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        let data = state.join("apps/notes/data");
+        std::fs::create_dir_all(&data).unwrap();
+        let call = |host: &sf_host::Host, op: &str, args: Value| {
+            host.call(&json!({ "op": op, "resource": "main", "args": args }), true)
+                .unwrap()
+        };
+        let app = host(&data);
+        call(
+            &app,
+            "blob.put",
+            json!({ "key": "a", "body": "SW52b2ljZSAwMDE=" }),
+        );
+        let upload = call(&app, "blob.upload", json!({ "key": "b", "size": 3 }));
+        let id = upload["upload"]["id"].as_str().unwrap();
+        call(
+            &app,
+            "blob.upload_part",
+            json!({ "id": id, "part": 1, "body": "AAAA" }),
+        );
+
+        let config = config(&state);
+        let written = create(&state, &config).unwrap();
+        let other = dir.path().join("other");
+        restore(&written.path, &config.key, &other, None, Some("inst_a")).unwrap();
+        let back = host(&other.join("apps/notes/data"));
+        let read = |key: &str| call(&back, "blob.get", json!({ "key": key }))["body"].clone();
+        assert_eq!(read("a"), "SW52b2ljZSAwMDE=");
+        back.complete_upload(id).unwrap();
+        assert_eq!(read("b"), "AAAA");
+    }
+
     #[test]
     fn a_disk_too_small_is_refused_before_anything_is_written() {
         let dir = tempfile::tempdir().unwrap();

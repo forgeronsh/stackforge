@@ -5,14 +5,26 @@
 export { fromBase64, fromUtf8, toBase64, toBase64Url, utf8 } from "./bytes.ts";
 export { canonicalJson } from "./canonical.ts";
 export {
+  answerFile,
+  attachment,
+  parseRange,
+  type FileAccess,
+  type FileBody,
+  type FileTarget,
+} from "./file-http.ts";
+export {
+  checkRead,
+  clip,
   fileLimits,
   parseSize,
   typeAccepted,
-  withLegacyFiles,
   type FileInfo,
   type FileLimits,
   type FileStore,
+  type SentPart,
 } from "./files.ts";
+export { stateFiles, withLegacyFiles } from "./state-files.ts";
+export { isUploadTable, partBytesFor, PartsLost, Uploads, type UploadState } from "./uploads.ts";
 export { AppDatabase, Failure, type QueryResult, type Statement } from "./database.ts";
 export { md5Hex, sha256 } from "./digest.ts";
 export {

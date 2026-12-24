@@ -32,6 +32,7 @@ import type { NewRevocation, RevocationRefusal, SignedRevocations } from "./revo
 import type SealService from "./seal-worker.ts";
 import { addSeal } from "./seal.ts";
 import { blobKey, r2BlobStore, type BlobStore } from "./deploys.ts";
+import { tryFiles } from "./files.ts";
 import {
   DECISIONS,
   DeveloperStore,
@@ -1928,6 +1929,13 @@ export class ControlObject extends DurableObject<ControlBindings> {
       )
       .toArray()
       .map((r) => String(r.address));
+  }
+
+  /** Tries the bucket of the apps' files, for the smoke test after a deploy. */
+  async smokeFiles(): Promise<{ ok: boolean; message?: string }> {
+    const bucket = this.env.SF_BLOB_BUCKET;
+    const message = bucket === undefined ? "No bucket keeps the files." : await tryFiles(bucket);
+    return message === null ? { ok: true } : { ok: false, message };
   }
 
   /**

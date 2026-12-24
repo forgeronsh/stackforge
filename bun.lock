@@ -207,6 +207,7 @@
       "devDependencies": {
         "@cloudflare/workers-types": "5.20261216.1",
         "@stackforge/conformance": "workspace:*",
+        "@stackforge/testing": "workspace:*",
         "@stackforge/tsconfig": "workspace:*",
         "@types/node": "24.19.2",
         "@types/react": "19.3.0",
