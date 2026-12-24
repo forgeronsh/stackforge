@@ -3,6 +3,7 @@ import {
   AppDatabase,
   Host,
   HostState,
+  Telemetry,
   localDatabases,
   recordedBridge,
   recordedOutside,
@@ -54,6 +55,8 @@ export class HostFake {
   readonly notifications: (OutgoingNotification & { id: string; at: string })[] = [];
   /** Every realtime message the app published, oldest first: nobody is connected to a fake. */
   readonly published: { channel: string; key: string | null; event: string; data: unknown }[] = [];
+  /** What the host keeps of the runs: `telemetry.search(...)` reads what the app logged. */
+  readonly telemetry: Telemetry;
   readonly #host: Host;
   /** Tickets issued by `ticket`, beside the header's. */
   readonly #tickets = new Map<string, Actor>();
@@ -94,6 +97,12 @@ export class HostFake {
       databases.set(resource.name, new AppDatabase(driver, resource.data_mode === "read"));
     }
     const audit = this.audit;
+    const store = memorySqlite();
+    this.telemetry = new Telemetry({
+      sql: store,
+      now: () => Date.parse(h.now),
+      version: () => h.app.version,
+    });
     this.#host = new Host(
       {
         app: h.app,
@@ -107,7 +116,8 @@ export class HostFake {
         bridges: options.bridges ?? h.bridges,
       },
       {
-        state: new HostState(memorySqlite(), { now: () => h.now, nextId }),
+        state: new HostState(store, { now: () => h.now, nextId }),
+        telemetry: this.telemetry,
         ...(options.fileUrl === undefined ? {} : { fileUrl: options.fileUrl }),
         databases: localDatabases(databases),
         audit: {

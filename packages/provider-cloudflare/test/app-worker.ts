@@ -9,7 +9,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { RecordingHeader } from "@stackforge/contracts/host-api";
 import type { CronJob } from "@stackforge/host-core";
 
-import { loadedCode } from "../src/code.ts";
+import { loadedCode, withPlatformModules, type WorkerModules } from "../src/code.ts";
 import { bridgeDispatch, dispatch } from "../src/dispatch.ts";
 import { frontDoor } from "../src/door.ts";
 import {
@@ -86,7 +86,11 @@ interface Env extends HostBindings {
 }
 
 const codeOf = (env: Env): AppCode =>
-  loadedCode(env.LOADER, "app@test", async () => JSON.parse(env.APP));
+  loadedCode(env.LOADER, "app@test", async () => {
+    const app = JSON.parse(env.APP) as WorkerModules;
+    // Behind the platform's own modules, as a kept version runs.
+    return withPlatformModules(app.mainModule, app);
+  });
 
 const accountsOf = (ns: Env["SF_ACCOUNTS"]) =>
   ns === undefined ? {} : { accounts: () => ns.get(ns.idFromName("accounts")) };
@@ -347,7 +351,14 @@ export class AppHostObject extends BaseAppHost {
         exports: { HostCapability(o: { props: CapabilityProps }): unknown };
       }
     ).exports;
-    return bridgeDispatch(target, request, this.env as Env, exports, codeOf(this.env as Env));
+    return bridgeDispatch(
+      target,
+      request,
+      this.env as Env,
+      exports,
+      codeOf(this.env as Env),
+      (work) => this.ctx.waitUntil(work),
+    );
   }
 }
 
@@ -380,6 +391,7 @@ export default {
           return codeOf(env);
         },
         capability: (props) => ctx.exports.HostCapability({ props }),
+        later: (work) => ctx.waitUntil(work),
         assets: {
           index: async () =>
             viewFiles === null
@@ -536,6 +548,7 @@ export default {
       host,
       hostName,
       capability: (props) => ctx.exports.HostCapability({ props }),
+      later: (work) => ctx.waitUntil(work),
       code: codeOf(env),
       person,
     });

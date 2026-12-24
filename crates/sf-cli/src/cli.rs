@@ -58,6 +58,12 @@ pub enum Command {
     /// Your Organization's own keys, for the apps of its own servers
     #[command(subcommand)]
     Trust(TrustCommand),
+    /// What an app did: its requests and jobs, with what it logged
+    Logs(LogsArgs),
+    /// How much an app runs, how fast, how often it fails
+    Metrics(MetricsArgs),
+    /// The errors of an app, the same ones grouped, the latest first
+    Errors(ErrorsArgs),
     /// Export the audit log, or check an export offline
     #[command(subcommand)]
     Audit(AuditCommand),
@@ -96,6 +102,109 @@ pub enum Command {
     /// Run a program confined to some folders, without network (the cloud builder's, a server's apps)
     #[command(hide = true)]
     Sandbox(SandboxArgs),
+}
+
+/// Which app, and where it runs. By default, the project's own `stackforge dev`.
+#[derive(Debug, Args)]
+pub struct WhereArgs {
+    /// An app of a server on this computer (`notes`), or its id with --cloud (`moreau.notes`)
+    pub app: Option<String>,
+
+    /// The state folder of that server (default: .stackforge/serve; `stackforge host` keeps
+    /// its own in /var/lib/stackforge)
+    #[arg(long, value_name = "DIR", conflicts_with_all = ["cloud", "org"])]
+    pub state: Option<PathBuf>,
+
+    /// Read the app of your Organization on Forgeron Cloud
+    #[arg(long)]
+    pub cloud: bool,
+
+    /// The Organization on Forgeron Cloud (default: your account's only one)
+    #[arg(long, value_name = "HANDLE")]
+    pub org: Option<String>,
+
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct LogsArgs {
+    #[command(flatten)]
+    pub at: WhereArgs,
+
+    /// Go on with what happens next, until Ctrl+C
+    #[arg(long, short)]
+    pub follow: bool,
+
+    /// One run in full: its lines, its calls to the host, its spans
+    #[arg(long, value_name = "ID", conflicts_with_all = ["follow", "level", "failed", "kind", "name", "person", "text", "since", "until"])]
+    pub run: Option<String>,
+
+    /// Only the runs with a line at this level or above
+    #[arg(long, value_parser = ["debug", "info", "warn", "error"])]
+    pub level: Option<String>,
+
+    /// Only the runs that failed
+    #[arg(long)]
+    pub failed: bool,
+
+    /// Only this kind of run
+    #[arg(long, value_parser = ["request", "api", "mcp", "bridge", "cron", "timer", "queue"])]
+    pub kind: Option<String>,
+
+    /// Only this operation, job or queue (`deals.move`)
+    #[arg(long)]
+    pub name: Option<String>,
+
+    /// Only what this person did, by person id
+    #[arg(long)]
+    pub person: Option<String>,
+
+    /// Only the runs that hold this text, in a line, a field, the path or an error
+    #[arg(long, short)]
+    pub text: Option<String>,
+
+    /// From this time: 15m, 2h or 3d ago, or 2026-12-24T10:00:00Z
+    #[arg(long, value_name = "TIME")]
+    pub since: Option<String>,
+
+    /// Up to this time
+    #[arg(long, value_name = "TIME")]
+    pub until: Option<String>,
+
+    /// How many runs, the latest
+    #[arg(long, short = 'n', default_value_t = 50, value_parser = clap::value_parser!(u8).range(1..=200))]
+    pub limit: u8,
+}
+
+#[derive(Debug, Args)]
+pub struct MetricsArgs {
+    #[command(flatten)]
+    pub at: WhereArgs,
+
+    /// One row per minute (kept 2 days) or per hour (kept 90 days)
+    #[arg(long, default_value = "hour", value_parser = ["minute", "hour"])]
+    pub by: String,
+
+    /// From this time: 15m, 2h or 3d ago, or 2026-12-24T10:00:00Z (default: the last hour by
+    /// minute, the last day by hour)
+    #[arg(long, value_name = "TIME")]
+    pub since: Option<String>,
+
+    /// Up to this time
+    #[arg(long, value_name = "TIME")]
+    pub until: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct ErrorsArgs {
+    #[command(flatten)]
+    pub at: WhereArgs,
+
+    /// The whole stack of each
+    #[arg(long)]
+    pub stack: bool,
 }
 
 #[derive(Debug, Args)]

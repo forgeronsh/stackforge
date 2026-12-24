@@ -199,6 +199,24 @@ fn restores_a_backup(cloud: &Cloud, home: &Path, dir: &Path) {
     assert_eq!(backups[1]["key"], key.as_str());
 }
 
+/// The log of the app in the cloud, by the same commands as on this computer.
+fn reads_the_log(cloud: &Cloud, home: &Path, dir: &Path) {
+    let (code, events) = stackforge(cloud, home, dir, &["logs", "--cloud", "--since", "1h"]);
+    assert_eq!(code, 0);
+    assert_eq!(end(&events)["more"], false);
+    let (code, events) = stackforge(cloud, home, dir, &["metrics", "--org", "moreau"]);
+    assert_eq!(code, 0);
+    assert!(events.iter().any(|e| e["event"] == "metrics"), "{events:?}");
+    let (code, events) = stackforge(cloud, home, dir, &["errors", "--cloud"]);
+    assert_eq!(code, 0);
+    assert_eq!(end(&events)["errors"], 0);
+    // An app the Organization does not have, and a run its log does not have.
+    let (code, _) = stackforge(cloud, home, dir, &["logs", "lea.nothing", "--cloud"]);
+    assert_eq!(code, 1);
+    let (code, _) = stackforge(cloud, home, dir, &["logs", "--cloud", "--run", "nothing"]);
+    assert_eq!(code, 1);
+}
+
 #[test]
 fn deploys_an_app_then_rolls_it_back() {
     let mut cloud = Cloud::start();
@@ -281,6 +299,8 @@ fn deploys_an_app_then_rolls_it_back() {
     // The app answers at its address: it sends a person to sign in.
     let answered = cloud.ask(&format!("get {app}"));
     assert_eq!(answered["status"], 302, "{answered}");
+
+    reads_the_log(&cloud, home.path(), dir);
 
     // A second version: only package.json goes up. The app keeps its id.
     set_version(dir, "0.1.0", "0.2.0");

@@ -16,6 +16,7 @@ mod host;
 mod hostfile;
 mod identity;
 mod jobs;
+mod observe;
 mod org;
 mod pipeline;
 mod project;
@@ -56,6 +57,9 @@ fn main() -> ExitCode {
         Command::Host(args) => host::run(&term, &args),
         Command::Trust(TrustCommand::InitRoot(args)) => seal::run_init_root(&term, &args),
         Command::Trust(TrustCommand::Seal(args)) => seal::run_seal(&term, &args),
+        Command::Logs(args) => observe::logs(&term, &args),
+        Command::Metrics(args) => observe::metrics(&term, &args),
+        Command::Errors(args) => observe::errors(&term, &args),
         Command::Audit(AuditCommand::Export(args)) => audit::export(&term, &args),
         Command::Audit(AuditCommand::Verify(args)) => audit::verify(&term, &args),
         Command::Secrets(SecretsCommand::Set(args)) => secrets::set(&term, &args),

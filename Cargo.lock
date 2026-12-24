@@ -2637,6 +2637,7 @@ dependencies = [
  "ctrlc",
  "ed25519-dalek",
  "getrandom 0.4.4",
+ "jiff",
  "jsonschema",
  "notify",
  "notify-debouncer-full",

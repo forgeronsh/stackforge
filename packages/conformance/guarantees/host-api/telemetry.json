@@ -1,0 +1,103 @@
+{
+  "suite": "host-api/1",
+  "group": "telemetry",
+  "title": "Logs, spans and counters: what the app says of the run it is in",
+  "header": {
+    "now": "2026-12-17T09:00:00Z",
+    "app": { "id": "moreau.tasks", "version": "1.4.0" },
+    "tickets": { "tkt_marie": { "kind": "user", "id": "usr_marie" } },
+    "resources": []
+  },
+  "guarantees": [
+    {
+      "id": "HA-TELEMETRY-01",
+      "title": "A log is taken with no permission, and never audited",
+      "steps": [
+        {
+          "call": {
+            "op": "telemetry.write",
+            "resource": null,
+            "args": {
+              "lines": [
+                {
+                  "level": "info",
+                  "message": "Moved",
+                  "at": "2026-12-17T09:00:00.012Z",
+                  "fields": { "task": "tsk_1", "n": 2 }
+                }
+              ],
+              "spans": [{ "name": "price", "at": "2026-12-17T09:00:00Z", "ms": 1.5, "ok": true }],
+              "counts": { "tasks.moved": 1 },
+              "error": { "type": "TypeError", "message": "no stage" }
+            },
+            "ctx": { "request_id": "req_1", "ticket": "tkt_marie" }
+          },
+          "expect": { "ok": true, "result": { "dropped": 0 } },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-TELEMETRY-02",
+      "title": "A log sent after its request is taken, though the ticket has ended",
+      "steps": [
+        {
+          "call": {
+            "op": "telemetry.write",
+            "resource": null,
+            "args": {
+              "lines": [{ "level": "warn", "message": "Late", "at": "2026-12-17T09:00:00Z" }]
+            },
+            "ctx": { "request_id": "req_1", "ticket": "tkt_gone" }
+          },
+          "expect": { "ok": true, "result": { "dropped": 0 } },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-TELEMETRY-03",
+      "title": "Lines of no request are dropped, and the app is told",
+      "steps": [
+        {
+          "call": {
+            "op": "telemetry.write",
+            "resource": null,
+            "args": {
+              "lines": [{ "level": "info", "message": "Nowhere", "at": "2026-12-17T09:00:00Z" }]
+            }
+          },
+          "expect": { "ok": true, "result": { "dropped": 1 } }
+        }
+      ]
+    },
+    {
+      "id": "HA-TELEMETRY-04",
+      "title": "A line of an unknown level, a resource or a bad counter name are refused",
+      "steps": [
+        {
+          "call": {
+            "op": "telemetry.write",
+            "resource": null,
+            "args": {
+              "lines": [{ "level": "fatal", "message": "x", "at": "2026-12-17T09:00:00Z" }]
+            }
+          },
+          "expect": { "ok": false, "error": { "kind": "malformed_call" } }
+        },
+        {
+          "call": { "op": "telemetry.write", "resource": "main", "args": {} },
+          "expect": { "ok": false, "error": { "kind": "malformed_call" } }
+        },
+        {
+          "call": {
+            "op": "telemetry.write",
+            "resource": null,
+            "args": { "counts": { "Not a name": 1 } }
+          },
+          "expect": { "ok": false, "error": { "kind": "malformed_call" } }
+        }
+      ]
+    }
+  ]
+}

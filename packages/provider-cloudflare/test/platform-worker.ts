@@ -155,6 +155,7 @@ export default {
             return loader
               .get(`script@${script}`, async () => ({
                 compatibilityDate: "2026-12-01",
+                compatibilityFlags: ["nodejs_als"],
                 ...(await readCode(store, digest)),
                 globalOutbound: null,
               }))

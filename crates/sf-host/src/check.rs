@@ -8,6 +8,8 @@ use serde_json::{Map, Value};
 use sf_contract::host_api_ops as ops;
 use sf_core::host::{self, ErrorKind, HostError, ResourceKind, limits};
 
+use crate::telemetry;
+
 /// A call that passed its form.
 #[derive(Debug, Clone)]
 pub struct Call {
@@ -261,6 +263,23 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         "admin.secrets.set" => typed::<ops::HostOpsAdminSecretsSetArgs>(args),
         "admin.secrets.delete" => typed::<ops::HostOpsAdminSecretsDeleteArgs>(args),
         "admin.audit.search" => typed::<ops::HostOpsAdminAuditSearchArgs>(args),
+        "admin.logs.search" => {
+            typed::<ops::HostOpsAdminLogsSearchArgs>(args)?;
+            ok(within(int(args, "limit"), 1, 200)
+                && within(int(args, "after"), 0, i64::MAX)
+                && within(int(args, "before"), 0, i64::MAX))
+        }
+        "admin.logs.run" => typed::<ops::HostOpsAdminLogsRunArgs>(args),
+        "admin.metrics.get" => typed::<ops::HostOpsAdminMetricsGetArgs>(args),
+        "admin.errors.list" => typed::<ops::HostOpsAdminErrorsListArgs>(args),
+        "telemetry.write" => {
+            typed::<ops::HostOpsTelemetryWriteArgs>(args)?;
+            let spans = args.get("spans").and_then(Value::as_array);
+            let timed = |span: &Value| span.get("ms").and_then(Value::as_f64) >= Some(0.0);
+            ok(len(args, "lines") <= telemetry::BATCH
+                && len(args, "spans") <= telemetry::BATCH
+                && spans.is_none_or(|spans| spans.iter().all(timed)))
+        }
         "person.preferences.get" => typed::<ops::HostOpsPersonPreferencesGetArgs>(args),
         "audit.record" => typed::<ops::HostOpsAuditRecordArgs>(args),
         "person.preferences.put" => {

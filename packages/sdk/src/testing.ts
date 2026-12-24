@@ -4,7 +4,7 @@
 // in play: a permission taken away in a test is refused as on a real host, and the refusal is
 // in the audit.
 import type { Screen } from "@stackforge/blocks";
-import type { AuditEvent } from "@stackforge/contracts/host-api";
+import type { AppSpan, AuditEvent } from "@stackforge/contracts/host-api";
 import { HostFake } from "@stackforge/testing";
 import type { z } from "zod";
 
@@ -22,9 +22,9 @@ import {
   type BusinessRecord,
   type Caller,
   type Delivery,
-  type LogEntry,
   type TrustRecord,
 } from "./runtime/engine.ts";
+import type { LogEntry } from "./runtime/telemetry.ts";
 import { AppAccess, Failure, outsideFetch, subjectsOf, type Grants } from "@stackforge/host-core";
 import { hostError } from "@stackforge/contracts/host-api";
 import { HostSession, MAIN, type HostTransport } from "./runtime/host.ts";
@@ -156,6 +156,11 @@ export interface TestApp {
   /** What the code recorded with `audit.record(...)`. */
   readonly records: BusinessRecord[];
   readonly logs: LogEntry[];
+  /** What the code timed (`ctx.telemetry.trace`) and counted (`ctx.telemetry.count`). */
+  readonly telemetry: {
+    readonly spans: readonly AppSpan[];
+    readonly counts: Readonly<Record<string, number>>;
+  };
 }
 
 /** HostFake answers synchronously; host-api/1 clients await. */
@@ -201,6 +206,8 @@ export function testApp(options: TestAppOptions): TestApp {
   const trust: TrustRecord[] = [];
   const records: BusinessRecord[] = [];
   const logs: LogEntry[] = [];
+  const spans: AppSpan[] = [];
+  const counts: Record<string, number> = {};
   const events: { name: string; payload: unknown }[] = [];
 
   // The registry first, to know the tables, schedules and grants before the host exists.
@@ -334,6 +341,10 @@ export function testApp(options: TestAppOptions): TestApp {
     overrides: () => overrides,
     sinks: {
       log: (entry) => logs.push(entry),
+      span: (span) => spans.push(span),
+      count: (name, n) => {
+        counts[name] = (counts[name] ?? 0) + n;
+      },
       trust: (record) => trust.push(record),
       business: (record) => records.push(record),
       deliver: (delivery) => outbox[delivery.channel]?.push(delivery),
@@ -457,6 +468,7 @@ export function testApp(options: TestAppOptions): TestApp {
       },
       records,
       logs,
+      telemetry: { spans, counts },
     };
     return self;
   };

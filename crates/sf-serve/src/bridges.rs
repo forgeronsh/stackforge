@@ -80,6 +80,7 @@ impl ServerBridges {
             .to_string(),
         };
         let http = Request::post(format!("/api/{action}"))
+            .extension(sf_front::ByBridge)
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(request.input.to_string()))
             .map_err(|e| unavailable(&e.to_string()))?;

@@ -68,6 +68,7 @@ export type DeployOrgHost = Remote<
     | "rollbackInstall"
     | "recordDeploy"
     | "deploys"
+    | "readTelemetry"
     | "developerMode"
     | "setDeveloperMode"
     | "isolation"

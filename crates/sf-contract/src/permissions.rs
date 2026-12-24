@@ -24,6 +24,7 @@ pub const PERMISSIONS: &[(&str, &str, bool, bool)] = &[
     ("system.usage.manage", "system", false, true),
     ("system.apps.manage", "system", false, true),
     ("system.audit.read", "system", false, true),
+    ("system.logs.read", "system", false, true),
     ("system.auth.manage", "system", false, true),
     ("system.address", "system", true, true),
 ];

@@ -405,7 +405,7 @@ struct Runtime {
     actor_header: Arc<RwLock<String>>,
     /// The pages' realtime sockets: they outlive a rebuild, which only changes the channels.
     realtime: Arc<sf_front::realtime::Hub>,
-    /// The host of the running session, for the addresses of files.
+    /// The host of the running session, for the addresses of files and the log of its runs.
     files_host: Arc<RwLock<Option<Arc<sf_host::Host>>>>,
     live: Arc<Live>,
     session: Option<Session>,
@@ -492,6 +492,10 @@ impl Runtime {
             live_reload: Some(reloads_rx),
             realtime: Some(Arc::clone(&realtime)),
             files: Some(Arc::new(crate::files::HostFiles::new({
+                let current = Arc::clone(&files_host);
+                move || current.read().ok().and_then(|h| h.clone())
+            }))),
+            runs: Some(Arc::new(crate::runs::HostRuns::new({
                 let current = Arc::clone(&files_host);
                 move || current.read().ok().and_then(|h| h.clone())
             }))),
@@ -625,6 +629,7 @@ impl Runtime {
                 )),
             },
         )?;
+        let telemetry = Arc::clone(opened.host.telemetry());
         let env = app::app_env(&host_socket, opened.token, &app_socket, true);
         let launch = Launch {
             runtime: self.config.js_runtime.clone(),
@@ -657,6 +662,7 @@ impl Runtime {
         self.realtime.set_channels(bundle.realtime.clone());
         set(&self.files_host, Some(Arc::clone(&opened.host)));
         self.controlled.set(
+            Arc::clone(&telemetry),
             Arc::clone(&opened.jobs),
             bundle.crons.clone(),
             bundle
@@ -679,6 +685,7 @@ impl Runtime {
             bundle.crons,
             Arc::clone(&self.live) as Arc<dyn Upstream>,
             Arc::clone(&self.tickets),
+            telemetry,
             Arc::clone(&self.sink),
         );
         self.session = Some(Session {

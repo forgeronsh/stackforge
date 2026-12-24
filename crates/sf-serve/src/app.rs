@@ -10,7 +10,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use sf_core::host::{Actor, TicketIssuer};
 use sf_front::Upstream;
-use sf_host::{Clock, Host, HostEvent, SignedTickets, Storage, TicketBook};
+use sf_host::{
+    Clock, Host, HostEvent, RunEnd, RunStart, SignedTickets, Storage, Telemetry, TicketBook,
+};
 use sf_jobs::{CronJob, Jobs};
 use sf_supervisor::Launch;
 use tokio::net::UnixListener;
@@ -18,6 +20,7 @@ use tokio::task::JoinHandle as Task;
 
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::host_http::{self, HostHttp};
+use crate::runs::{OpenRun, stopped};
 
 /// The folder of the sockets under `state`. A Unix socket path holds about 100 bytes: a deep
 /// state folder gets its sockets in the temporary folder, under a name of its own.
@@ -306,12 +309,15 @@ pub(crate) async fn jobs_loop(
     crons: Vec<CronJob>,
     upstream: Arc<dyn Upstream>,
     tickets: Arc<SignedTickets>,
+    telemetry: Arc<Telemetry>,
     sink: Sink,
 ) {
     let clock = Clock::System;
     let mut cron_error_told = false;
     loop {
         tokio::time::sleep(Duration::from_millis(250)).await;
+        // An app that went quiet has no next run to write its last counters.
+        tokio::task::block_in_place(|| telemetry.flush());
         let now = clock.now();
         match tokio::task::block_in_place(|| jobs.lease_messages(&now, 100)) {
             Ok(batches) if !batches.is_empty() => {
@@ -322,6 +328,7 @@ pub(crate) async fn jobs_loop(
                             &jobs,
                             &lease.socket,
                             &tickets,
+                            &telemetry,
                             &sink,
                             &queue,
                             messages,
@@ -352,7 +359,9 @@ pub(crate) async fn jobs_loop(
                         "scheduled_at": timer.run_at,
                         "payload": timer.payload,
                     });
-                    let error = fire(socket, &tickets, &timer.schedule, body).await.err();
+                    let error = fire(socket, &tickets, &telemetry, &timer.schedule, body)
+                        .await
+                        .err();
                     if error.is_none() {
                         let _done = tokio::task::block_in_place(|| jobs.timer_done(&timer.id));
                     }
@@ -380,7 +389,9 @@ pub(crate) async fn jobs_loop(
                 let socket = &lease.socket;
                 for cron in fires {
                     let (run_id, body) = cron_fire(&cron.name, &cron.scheduled_at);
-                    let error = fire(socket, &tickets, &cron.name, body).await.err();
+                    let error = fire(socket, &tickets, &telemetry, &cron.name, body)
+                        .await
+                        .err();
                     sink(DevEvent::Fired {
                         source: "cron",
                         name: cron.name,
@@ -420,13 +431,29 @@ async fn wake(upstream: &Arc<dyn Upstream>, sink: &Sink) -> Option<sf_front::Lea
 const CALLBACK_WITHIN: Duration = Duration::from_secs(300);
 
 /// The app's reply to a job, or why there is none, in words.
-async fn call_back(socket: &Path, path: &str, body: &Value) -> Result<(u16, Value), String> {
-    match tokio::time::timeout(CALLBACK_WITHIN, sf_front::post_json(socket, path, body)).await {
+async fn call_back(
+    socket: &Path,
+    path: &str,
+    body: &Value,
+    request_id: &str,
+) -> Result<(u16, Value), String> {
+    let reply = sf_front::post_json(socket, path, body, request_id);
+    match tokio::time::timeout(CALLBACK_WITHIN, reply).await {
         Ok(reply) => reply.map_err(|error| error.to_string()),
         Err(_) => Err(format!(
             "the app did not answer within {} seconds",
             CALLBACK_WITHIN.as_secs()
         )),
+    }
+}
+
+/// How a job ended, for the log of its run: an error of the app is in what the app wrote, one
+/// here is why it did not answer.
+fn end_of(ok: bool, reply: &Result<(u16, Value), String>) -> RunEnd {
+    RunEnd {
+        status: None,
+        ok: Some(ok),
+        error: reply.as_ref().err().map(|why| stopped(why)),
     }
 }
 
@@ -480,6 +507,7 @@ fn refusal(reply: &Result<(u16, Value), String>) -> String {
 pub(crate) async fn fire(
     socket: &Path,
     tickets: &SignedTickets,
+    telemetry: &Arc<Telemetry>,
     name: &str,
     mut body: Value,
 ) -> Result<(), String> {
@@ -489,18 +517,30 @@ pub(crate) async fn fire(
     if let Some(map) = body.as_object_mut() {
         map.insert("ticket".into(), json!(ticket));
     }
-    let reply = call_back(socket, "/__stackforge/host/schedule", &body).await;
+    let cron = body.get("source").and_then(Value::as_str) == Some("cron");
+    let id = sf_front::request_id();
+    let run = OpenRun::begin(
+        telemetry,
+        RunStart {
+            id: id.clone(),
+            kind: if cron { "cron" } else { "timer" },
+            name: name.to_owned(),
+            ..RunStart::default()
+        },
+    );
+    let reply = call_back(socket, "/__stackforge/host/schedule", &body, &id).await;
     tickets.revoke(&ticket);
-    match &reply {
-        Ok((200, value)) if value.get("ok") == Some(&json!(true)) => Ok(()),
-        _ => Err(refusal(&reply)),
-    }
+    let ok = matches!(&reply, Ok((200, value)) if value.get("ok") == Some(&json!(true)));
+    run.end(&end_of(ok, &reply));
+    if ok { Ok(()) } else { Err(refusal(&reply)) }
 }
 
+#[expect(clippy::too_many_arguments, reason = "the parts one delivery ties")]
 async fn deliver(
     jobs: &Jobs,
     socket: &Path,
     tickets: &SignedTickets,
+    telemetry: &Arc<Telemetry>,
     sink: &Sink,
     queue: &str,
     messages: Vec<sf_jobs::Message>,
@@ -521,8 +561,23 @@ async fn deliver(
             "id": m.id, "body": m.body, "attempts": m.attempts, "enqueued_at": m.enqueued_at,
         })).collect::<Vec<_>>(),
     });
-    let reply = call_back(socket, "/__stackforge/host/queue", &body).await;
+    // Each message is a run of its own, under the id the app gives it (the SDK's worker).
+    let batch = sf_front::request_id();
+    let runs: Vec<(String, OpenRun)> = messages
+        .iter()
+        .map(|m| {
+            let start = RunStart {
+                id: format!("{batch}:{}", m.id),
+                kind: "queue",
+                name: queue.to_owned(),
+                ..RunStart::default()
+            };
+            (m.id.clone(), OpenRun::begin(telemetry, start))
+        })
+        .collect();
+    let reply = call_back(socket, "/__stackforge/host/queue", &body, &batch).await;
     tickets.revoke(&ticket);
+    let missing = end_of(false, &reply);
     let failure = match &reply {
         Ok((200, _)) => "the app did not acknowledge the message".to_owned(),
         _ => refusal(&reply),
@@ -558,6 +613,13 @@ async fn deliver(
         _ => (Vec::new(), Vec::new()),
     };
     let _acked = tokio::task::block_in_place(|| jobs.ack(&acked));
+    for (id, run) in runs {
+        if acked.contains(&id) {
+            run.end(&end_of(true, &Ok((200, Value::Null))));
+        } else {
+            run.end(&missing);
+        }
+    }
     for (id, delay) in &retried {
         let _retried = tokio::task::block_in_place(|| jobs.retry(id, *delay, now));
     }

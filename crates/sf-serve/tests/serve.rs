@@ -292,6 +292,14 @@ fn the_watchdog_kills_a_blocked_app() {
     assert_ne!(first, second);
     assert_eq!(handle.metrics()[0].slot.watchdog_kills, 1);
 
+    // Its log says so: the request that never ended is a failed run, with the reason.
+    let log = sf_host::Telemetry::read_folder(&root.join("state/apps/notes/data")).unwrap();
+    let failed = log
+        .answer("admin.logs.search", &json!({ "failed": true }))
+        .unwrap();
+    assert_eq!(failed["runs"][0]["path"], "/block", "{failed}");
+    assert!(failed["runs"][0]["error"]["type"].is_string(), "{failed}");
+
     handle.shutdown();
     std::fs::remove_dir_all(&root).unwrap();
 }

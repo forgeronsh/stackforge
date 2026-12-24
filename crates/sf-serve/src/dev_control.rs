@@ -12,7 +12,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 use sf_front::Upstream;
-use sf_host::{Clock, SignedTickets};
+use sf_host::{Clock, SignedTickets, Telemetry};
 use sf_jobs::{CronJob, Jobs};
 use tokio::net::UnixListener;
 use tokio::task::JoinHandle;
@@ -28,6 +28,7 @@ pub(crate) fn socket(sockets: &Path) -> PathBuf {
 /// The jobs of the version that runs.
 #[derive(Clone)]
 struct Current {
+    telemetry: Arc<Telemetry>,
     jobs: Arc<Jobs>,
     crons: Vec<CronJob>,
     /// The schedules the app declares, whose timers it sets itself.
@@ -63,8 +64,15 @@ impl Control {
         }
     }
 
-    pub(crate) fn set(&self, jobs: Arc<Jobs>, crons: Vec<CronJob>, schedules: Vec<String>) {
+    pub(crate) fn set(
+        &self,
+        telemetry: Arc<Telemetry>,
+        jobs: Arc<Jobs>,
+        crons: Vec<CronJob>,
+        schedules: Vec<String>,
+    ) {
         self.put(Some(Current {
+            telemetry,
             jobs,
             crons,
             schedules,
@@ -159,9 +167,15 @@ async fn run(
         .await
         .map_err(|e| refuse(StatusCode::BAD_GATEWAY, e))?;
     let (run_id, callback) = app::cron_fire(name, &now);
-    let error = app::fire(&lease.socket, &control.tickets, name, callback)
-        .await
-        .err();
+    let error = app::fire(
+        &lease.socket,
+        &control.tickets,
+        &current.telemetry,
+        name,
+        callback,
+    )
+    .await
+    .err();
     (control.sink)(DevEvent::Fired {
         source: "cron",
         name: name.to_owned(),
@@ -195,7 +209,12 @@ pub fn ask(state_dir: &Path, path: &str, body: &Value) -> Result<Value, AskError
         .enable_all()
         .build()
         .map_err(|e| AskError::Failed(e.to_string()))?;
-    match runtime.block_on(sf_front::post_json(&socket, path, body)) {
+    match runtime.block_on(sf_front::post_json(
+        &socket,
+        path,
+        body,
+        &sf_front::request_id(),
+    )) {
         Ok((200, value)) => Ok(value),
         Ok((status, value)) => Err(AskError::Refused(
             value

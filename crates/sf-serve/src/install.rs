@@ -307,6 +307,7 @@ impl LiveApp {
             bundle.crons.clone(),
             upstream,
             Arc::clone(&self.tickets),
+            Arc::clone(opened.host.telemetry()),
             Arc::clone(&self.sink),
         ));
         let monitor = slot.spawn_monitor();
@@ -529,6 +530,10 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
             Arc::new(crate::files::HostFiles::new(move || live.current_host()))
                 as Arc<dyn sf_front::Files>
         }),
+        runs: Some(Arc::new(crate::runs::HostRuns::new({
+            let live = Arc::clone(&live);
+            move || live.current_host()
+        }))),
     });
     let _set = live.front.set(Arc::downgrade(&front));
     if let Some(dir) = current

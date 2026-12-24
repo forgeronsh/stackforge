@@ -1,5 +1,5 @@
 import { parseScreen, type Screen } from "@stackforge/blocks";
-import { limits, operations, permissionOps } from "@stackforge/contracts/host-api";
+import { CounterName, limits, operations, permissionOps } from "@stackforge/contracts/host-api";
 
 import { z } from "zod";
 
@@ -29,6 +29,7 @@ import { WriteConflict, Writes, kyselyFor, tableRepo } from "./database.ts";
 import { HostSession, MAIN, fromBase64, toBase64, type HostTransport } from "./host.ts";
 import { hostFetch } from "./http.ts";
 import { Registry, type Source } from "./registry.ts";
+import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
 
 /*
  * The one place where definitions run: the app's server (createWorker) and testApp both go
@@ -52,14 +53,8 @@ export interface Caller {
    * request, which carries the ticket itself; elsewhere the engine's own transport serves all.
    */
   transport?: HostTransport;
-}
-
-export interface LogEntry {
-  level: "debug" | "info" | "warn" | "error";
-  message: string;
-  at: string;
-  requestId: string;
-  fields: Record<string, unknown>;
+  /** The log of this run; without one, what it says goes to the engine's sinks. */
+  recorder?: RunRecorder;
 }
 
 /** A Trust decision taken by the SDK itself (a channel or client whose permission is missing). */
@@ -90,8 +85,7 @@ export interface Delivery {
 }
 
 /** Where the side effects without a host op of their own go (logs, audit, outbox, events). */
-export interface Sinks {
-  log(entry: LogEntry): void;
+export interface Sinks extends RunSink {
   trust(record: TrustRecord): void;
   business(record: BusinessRecord): void;
   deliver(delivery: Delivery): void;
@@ -156,6 +150,10 @@ export class Engine {
     this.registry = new Registry(options.sources);
     this.#options = options;
     this.#grants = new Set(options.grants ?? this.registry.permissions);
+  }
+
+  get transport(): HostTransport {
+    return this.#options.transport;
   }
 
   now(): Date {
@@ -369,6 +367,7 @@ export class Engine {
         await work();
       } catch (error) {
         this.#log(scope, "error", "A queued handler failed.", { error: describe(error) });
+        scope.caller.recorder?.fail(error);
       }
     }
   }
@@ -490,13 +489,36 @@ export class Engine {
     message: string,
     fields: Record<string, unknown> = {},
   ) {
-    this.#options.sinks.log({
+    (scope.caller.recorder ?? this.#options.sinks).log({
       level,
       message,
       at: this.now().toISOString(),
       requestId: scope.caller.requestId,
       fields,
     });
+  }
+
+  /** Runs a piece of the app's work and keeps how long it took. */
+  async #trace<T>(scope: Scope, name: string, body: () => Promise<T> | T): Promise<T> {
+    const at = this.now();
+    let ok = false;
+    try {
+      const value = await body();
+      ok = true;
+      return value;
+    } finally {
+      const ms = Math.max(0, this.now().getTime() - at.getTime());
+      (scope.caller.recorder ?? this.#options.sinks).span({ name, at: at.toISOString(), ms, ok });
+    }
+  }
+
+  #count(scope: Scope, name: string, n: number): void {
+    if (!CounterName.safeParse(name).success || !Number.isFinite(n))
+      throw new StackforgeError(
+        "INTERNAL",
+        `\`${name}\` is not a counter: lower case letters, digits, dots and dashes, and a number.`,
+      );
+    (scope.caller.recorder ?? this.#options.sinks).count(name, n);
   }
 
   /** The context of one call: built lazily, name by name. */
@@ -517,6 +539,10 @@ export class Engine {
         info: (m: string, f?: Record<string, unknown>) => this.#log(scope, "info", m, f),
         warn: (m: string, f?: Record<string, unknown>) => this.#log(scope, "warn", m, f),
         error: (m: string, f?: Record<string, unknown>) => this.#log(scope, "error", m, f),
+      }),
+      telemetry: () => ({
+        trace: <T>(name: string, body: () => Promise<T> | T) => this.#trace(scope, name, body),
+        count: (name: string, n = 1) => this.#count(scope, name, n),
       }),
       audit: () => ({
         record: (event: string, details: Record<string, unknown> = {}) =>
@@ -665,6 +691,15 @@ export class Engine {
               call("admin.marketplace.request", { app_id: app, note }),
             dismiss: (app: string) => call("admin.marketplace.dismiss", { app_id: app }),
           },
+          logs: {
+            search: (app: string, filter: Record<string, unknown> = {}) =>
+              call("admin.logs.search", { ...filter, app }),
+            run: async (app: string, run: string) =>
+              ((await call("admin.logs.run", { app, run })) as { detail: unknown }).detail,
+          },
+          metrics: (app: string, filter: Record<string, unknown> = {}) =>
+            call("admin.metrics.get", { ...filter, app }),
+          errors: (app: string) => call("admin.errors.list", { app }),
           audit: {
             search: (filter: Record<string, unknown> = {}) => call("admin.audit.search", filter),
           },
@@ -802,7 +837,9 @@ export class Engine {
       let value: unknown;
       const table = registry.tables.get(name);
       const service = registry.services.get(name);
-      if (Object.hasOwn(builtins, name)) value = builtins[name]!();
+      // `telemetry` came after the first apps: a table or a service of that name keeps it.
+      const own = name === "telemetry" && (table !== undefined || service !== undefined);
+      if (Object.hasOwn(builtins, name) && !own) value = builtins[name]!();
       else if (table !== undefined) {
         value = tableRepo(table, scope.writes, () => ({ now: at(), by: person.id }));
       } else if (service !== undefined) value = service.create(ctx);
@@ -1111,7 +1148,7 @@ function mailBody(body: unknown): { text?: string; html?: string } {
   return { text: JSON.stringify(body, null, 2) };
 }
 
-export function describe(error: unknown): Record<string, unknown> {
+function describe(error: unknown): Record<string, unknown> {
   if (isStackforgeError(error)) return error.toJSON();
   if (error instanceof Error) return { name: error.name, message: error.message };
   return { message: String(error) };

@@ -120,6 +120,7 @@ export class AppHostObject extends BaseAppHost {
       env,
       exports,
       appCode(env, this.codeStore(), target.digest),
+      (work) => this.ctx.waitUntil(work),
     );
   }
 }
@@ -295,6 +296,7 @@ export function platformDoor(
     code: (_org, _app, digest) =>
       digest === null ? NOTHING_LIVE : appCode(env, codeStore, digest),
     capability: (props) => ctx.exports.HostCapability({ props }),
+    later: (work) => ctx.waitUntil(work),
     ...(codeStore === null ? {} : { assets: storeAssets(codeStore) }),
     ...(env.SF_BLOB_BUCKET === undefined || env.SF_BACKUP_KEY === undefined
       ? {}

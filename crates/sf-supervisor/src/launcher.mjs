@@ -9,6 +9,7 @@
 // other: the global fetch, WebSocket and EventSource reach nothing but the host (the internet is
 // `ctx.http.fetch`), and in `stackforge dev` `process.env` is empty. This is for fidelity, not a
 // sandbox: the isolation of a server's apps is the supervisor's work.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { rmSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -61,6 +62,10 @@ for (const name of ["WebSocket", "EventSource"]) {
 // A setting read from the environment here would be missing on Forgeron Cloud: a secret is read
 // with ctx.secrets.get.
 if (dev) proc.env = {};
+
+// Follows a run through its promises: the SDK puts `console.log` in the log of the request that
+// wrote it.
+globalThis[Symbol.for("stackforge.run-context")] = new AsyncLocalStorage();
 
 const mod = await import(pathToFileURL(entry).href);
 const app = mod.default;

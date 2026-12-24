@@ -8,7 +8,15 @@
  * An app is named by its address (`tasks` for `tasks-moreau.<domain>`), as the local server names
  * it by its label.
  */
-import type { AuditEvent } from "@stackforge/contracts/host-api";
+import {
+  MetricsFilter,
+  RunFilter,
+  type AuditEvent,
+  type ErrorGroup,
+  type MetricsView,
+  type RunDetail,
+  type RunPage,
+} from "@stackforge/contracts/host-api";
 import {
   AppAccess,
   adminOpPermission,
@@ -110,6 +118,8 @@ export interface AdminOrg {
   }): Promise<void>;
   /** The audit of every app of the Organization, in no order. */
   auditOfApps(): Promise<AuditEvent[]>;
+  /** What an app logged and how it runs, read in its App Host. */
+  telemetryOf(app: string): AppTelemetry;
   /** The Marketplace of the Organization: Forgeron's apps, who asked, the install. */
   marketplace(): MarketplaceStore;
   /** Whether `person` is an active person of the Organization (anyone may ask for an app). */
@@ -120,6 +130,40 @@ export interface AdminOrg {
   secretsSet(app: string): Map<string, { updated: number; by: string }>;
   setSecret(app: string, name: string, value: string, by: string): Promise<number>;
   deleteSecret(app: string, name: string): boolean;
+}
+
+/** The App Host's own answers (`logs`, `metrics`, `errors`). */
+export interface AppTelemetry {
+  logs(filter: RunFilter): Promise<RunPage>;
+  logOf(run: string): Promise<RunDetail | null>;
+  metrics(filter: MetricsFilter): Promise<MetricsView>;
+  errors(): Promise<ErrorGroup[]>;
+}
+
+/** The ops that read what an app did, for Administration and for the CLI. */
+export type TelemetryOp =
+  | "admin.logs.search"
+  | "admin.logs.run"
+  | "admin.metrics.get"
+  | "admin.errors.list";
+
+/** Answers one of them on the App Host of the app; the caller already checked who asks. */
+export async function telemetryOp(
+  of: AppTelemetry,
+  op: TelemetryOp,
+  input: Record<string, unknown>,
+): Promise<unknown> {
+  const { app: _app, ...args } = input;
+  switch (op) {
+    case "admin.logs.search":
+      return of.logs(RunFilter.parse(args));
+    case "admin.logs.run":
+      return { detail: await of.logOf(String(args.run)) };
+    case "admin.metrics.get":
+      return of.metrics(MetricsFilter.parse(args));
+    case "admin.errors.list":
+      return { errors: await of.errors() };
+  }
 }
 
 const refuse = (message: string): AdminReply => ({
@@ -498,6 +542,14 @@ async function run(
         .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : b.seq - a.seq));
       const limit = (args.limit as number | undefined) ?? 100;
       return ok({ events: matching.slice(0, limit), more: matching.length > limit });
+    }
+    case "admin.logs.search":
+    case "admin.logs.run":
+    case "admin.metrics.get":
+    case "admin.errors.list": {
+      const row = find(org, args.app);
+      if (row === null) return refuse(`No app ${args.app} here.`);
+      return ok(await telemetryOp(org.telemetryOf(row.app), op, args));
     }
     default:
       return { ok: false, kind: "unknown_op", message: "Not an Administration op." };
