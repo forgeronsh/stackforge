@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::http::{StatusCode, header};
@@ -12,6 +12,7 @@ use axum::routing::get;
 use serde_json::{Value, json};
 
 use crate::acme::CertEvent;
+use crate::backup::{BackupConfig, BackupEvent, Backups};
 use crate::dev::DevEvent;
 use crate::door::{Certs, Tls};
 use crate::serve::{AppMetrics, IntegrityWatch, ServeEvent, metrics_text};
@@ -30,6 +31,11 @@ pub struct ServerConfig {
     pub mail: Option<SmtpConfig>,
     /// Where `/metrics` and `/healthz` answer: this machine or a private network only.
     pub metrics_listen: Option<SocketAddr>,
+    /// The program that confines each app (`stackforge`, for its `sandbox` command): its own
+    /// files, the host, nothing else. `None` lets the apps' code reach what the server reaches.
+    pub sandbox: Option<PathBuf>,
+    /// Its backups; `None` makes none.
+    pub backup: Option<BackupConfig>,
 }
 
 /// Something the server did, for its logs.
@@ -37,6 +43,7 @@ pub struct ServerConfig {
 pub enum ServerEvent {
     Mail(MailEvent),
     Certificate(CertEvent),
+    Backup(BackupEvent),
     Warning(String),
 }
 
@@ -128,6 +135,7 @@ pub(crate) struct Gauges {
     pub traffic: Arc<Traffic>,
     pub mail: Option<Arc<MailQueue>>,
     pub certs: Option<Arc<Certs>>,
+    pub backups: Option<Arc<Backups>>,
     pub integrity: IntegrityWatch,
 }
 
@@ -184,6 +192,28 @@ impl Gauges {
                 &lines,
             );
         }
+        if let Some(backups) = &self.backups {
+            let (last, bytes, failed) = backups.numbers();
+            for (name, help, value) in [
+                (
+                    "stackforge_backup_last_success_timestamp_seconds",
+                    "When the last good backup was made, 0 for never",
+                    last,
+                ),
+                (
+                    "stackforge_backup_size_bytes",
+                    "The size of the last backup",
+                    bytes,
+                ),
+                (
+                    "stackforge_backup_failed",
+                    "1 when the last try failed",
+                    i64::from(failed),
+                ),
+            ] {
+                one(name, "gauge", help, &[(String::new(), value)]);
+            }
+        }
         out
     }
 
@@ -219,6 +249,7 @@ impl Gauges {
             "integrity": self.integrity.current().as_str(),
             "apps": apps,
             "mail": mail,
+            "backup": self.backups.as_ref().map(|b| b.report()),
             "certificates": self.certs.as_ref().map(|c| c.expiries()),
         })
     }

@@ -68,7 +68,7 @@ import {
   type TableDump,
 } from "./dump.ts";
 import { BackupParts, type BackupStore, type SavedTables } from "./backup.ts";
-import { appOrigin } from "./address.ts";
+import { appOrigin, consoleDomainOf, type Domains } from "./address.ts";
 import { FILE_URL_PATH, signFileUrl } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
 import { MailQueue, isMailQueueTable, type AppMailer } from "./mail-queue.ts";
@@ -82,9 +82,27 @@ export interface HostBindings {
   SF_BLOB_BUCKET?: R2Bucket;
   /** The domain Organizations live under, and the platform secret that signs file addresses. */
   SF_DOMAIN?: string;
+  /** The console's domain, where it is not the Organizations'. */
+  SF_CONSOLE_DOMAIN?: string;
+  /** The domains the Organizations were under before, with commas between them. */
+  SF_FORMER_DOMAINS?: string;
   SF_BACKUP_KEY?: string;
   /** The Organization's Org Host, which serves the directory of people and teams. */
   SF_ORG_HOST?: DurableObjectNamespace<DirectoryHost>;
+}
+
+/** The platform's domains, as its bindings say them; `null` on a server without one. */
+export function domainsOf(env: HostBindings): Domains | null {
+  if (env.SF_DOMAIN === undefined) return null;
+  const formerDomains = (env.SF_FORMER_DOMAINS ?? "")
+    .split(",")
+    .map((d) => d.trim())
+    .filter((d) => d !== "");
+  return {
+    domain: env.SF_DOMAIN,
+    ...(env.SF_CONSOLE_DOMAIN === undefined ? {} : { consoleDomain: env.SF_CONSOLE_DOMAIN }),
+    formerDomains,
+  };
 }
 
 /** What an App Host reads of its Org Host. */
@@ -1333,7 +1351,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const bucket = this.env.SF_BLOB_BUCKET;
     const mailer = config.now === undefined ? this.#mailer() : null;
     const bridge = this.bridges();
-    const { SF_DOMAIN: ownDomain } = this.env;
+    const domains = domainsOf(this.env);
     this.#host = new Host(config.setup, {
       state: this.#state,
       ...this.#fileUrls(config),
@@ -1407,7 +1425,10 @@ export class AppHostObject extends DurableObject<HostBindings> {
           }),
       ...(bridge === undefined ? {} : { bridge }),
       outside: this.outside(),
-      ...(ownDomain === undefined ? {} : { ownDomain }),
+      ownDomains:
+        domains === null
+          ? []
+          : [domains.domain, consoleDomainOf(domains), ...(domains.formerDomains ?? [])],
       // The app's message to the pages that joined the channel.
       realtime: (channel, key, event, data) => this.#hub().publish(channel, key, event, data),
       // On a platform that sends mail, it waits in the queue for the alarm; else it is kept here.

@@ -199,6 +199,56 @@ fn signal(server: &Running, name: &str) {
     assert!(sent.success());
 }
 
+/// A member joins by the link the operator gets, and opens Notes: the session's cookie.
+fn join(host: &Host, email: &str) -> String {
+    let (code, end) = host.run(&["invite", email, "--team", "admin"]);
+    assert_eq!(code, 0, "{end}");
+    let link = end["link"].as_str().unwrap();
+    let token = link
+        .strip_prefix(&format!("https://sign-in.{DOMAIN}/invite?token="))
+        .unwrap_or_else(|| panic!("{link}"));
+    let joined = host.request(
+        "sign-in",
+        "POST",
+        "/invite",
+        "",
+        &format!(
+            "token={token}&email={}&name=Member",
+            email.replace('@', "%40")
+        ),
+    );
+    let org = cookie(&joined, "__Host-sf_org");
+    let handshake = host.request(
+        "sign-in",
+        "GET",
+        "/?app=notes&return=%2F",
+        &format!("__Host-sf_org={org}"),
+        "",
+    );
+    let to = location(&handshake)
+        .strip_prefix(&format!("https://notes.{DOMAIN}"))
+        .unwrap()
+        .to_owned();
+    format!(
+        "__Host-sf_session={}",
+        cookie(
+            &host.request("notes", "GET", &to, "", ""),
+            "__Host-sf_session"
+        )
+    )
+}
+
+/// The processes that run a file of `state`, by their command line.
+fn processes(state: &Path) -> Vec<String> {
+    let listed = Command::new("ps").args(["-eo", "args"]).output().unwrap();
+    let launcher = state.join("launcher/launcher.mjs");
+    String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .filter(|l| l.contains(launcher.to_str().unwrap()))
+        .map(str::to_owned)
+        .collect()
+}
+
 #[test]
 fn an_organization_runs_its_own_server() {
     let dir = tempfile::tempdir().unwrap();
@@ -230,42 +280,11 @@ fn an_organization_runs_its_own_server() {
         (0, &json!("already-live")),
         "{end}"
     );
-    let (_, status) = host.run(&["status"]);
+    let (code, status) = host.run(&["status"]);
+    assert_eq!(code, 0, "{status}");
     assert_eq!(status["apps"].as_array().unwrap().len(), 2, "{status}");
 
-    // A member joins by the link the operator gets, and opens Notes.
-    let (code, end) = host.run(&["invite", "jules@acme.test", "--team", "admin"]);
-    assert_eq!(code, 0, "{end}");
-    let link = end["link"].as_str().unwrap();
-    let token = link
-        .strip_prefix(&format!("https://sign-in.{DOMAIN}/invite?token="))
-        .unwrap_or_else(|| panic!("{link}"));
-    let joined = host.request(
-        "sign-in",
-        "POST",
-        "/invite",
-        "",
-        &format!("token={token}&email=jules%40acme.test&name=Jules"),
-    );
-    let org = cookie(&joined, "__Host-sf_org");
-    let handshake = host.request(
-        "sign-in",
-        "GET",
-        "/?app=notes&return=%2F",
-        &format!("__Host-sf_org={org}"),
-        "",
-    );
-    let to = location(&handshake)
-        .strip_prefix(&format!("https://notes.{DOMAIN}"))
-        .unwrap()
-        .to_owned();
-    let session = format!(
-        "__Host-sf_session={}",
-        cookie(
-            &host.request("notes", "GET", &to, "", ""),
-            "__Host-sf_session"
-        )
-    );
+    let session = join(&host, "jules@acme.test");
     let written = host.request(
         "notes",
         "POST",
@@ -275,10 +294,71 @@ fn an_organization_runs_its_own_server() {
     );
     assert!(written.starts_with("HTTP/1.0 200"), "{written}");
 
-    // The machine dies: the next start finds the data, the apps and the session.
+    // The server dies at once: its apps' processes end with it, and the next start finds the
+    // data, the apps and the session.
+    let state = dir.path().join("state");
+    assert!(!processes(&state).is_empty());
     signal(&server, "-KILL");
     let _dead = server.0.wait();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !processes(&state).is_empty() {
+        assert!(Instant::now() < deadline, "left: {:?}", processes(&state));
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let mut server = host.start();
+    let listed = host.request("notes", "POST", "/api/notes.list", &session, "{}");
+    assert!(listed.contains("Kept"), "{listed}");
+
+    // Backed up while it runs; what comes after is lost by the restore, and kept aside.
+    let (code, end) = host.run(&["backup"]);
+    assert_eq!(code, 0, "{end}");
+    let backup = end["backup"]["path"].as_str().unwrap().to_owned();
+    assert_eq!(end["backup"]["damaged"], json!([]));
+    let later = host.request(
+        "notes",
+        "POST",
+        "/api/notes.create",
+        &session,
+        r#"{"title":"Later","body":"after the backup"}"#,
+    );
+    assert!(later.starts_with("HTTP/1.0 200"), "{later}");
+    let (code, end) = host.run(&["restore", &backup]);
+    assert_eq!(code, 1, "never under a running server: {end}");
+    signal(&server, "-TERM");
+    let _stopped = server.0.wait();
+    let (code, end) = host.run(&["restore", &backup]);
+    assert_eq!(code, 0, "{end}");
+    let aside = PathBuf::from(end["aside"].as_str().unwrap());
+    assert!(aside.join("members.sqlite").is_file());
+    let mut server = host.start();
+    let refused = host.request("notes", "POST", "/api/notes.list", &session, "{}");
+    assert!(!refused.starts_with("HTTP/1.0 200"), "{refused}");
+    let session = join(&host, "nina@acme.test");
+    let listed = host.request("notes", "POST", "/api/notes.list", &session, "{}");
+    assert!(
+        listed.contains("Kept") && !listed.contains("Later"),
+        "{listed}"
+    );
+
+    // The machine is lost: another one starts from the backup and the recovery key.
+    signal(&server, "-KILL");
+    let _dead = server.0.wait();
+    let kept = tempfile::tempdir().unwrap();
+    let (moved, key) = (kept.path().join("a.sfbackup"), kept.path().join("key"));
+    std::fs::copy(&backup, &moved).unwrap();
+    std::fs::copy(dir.path().join("recovery.key"), &key).unwrap();
+    for gone in ["host.toml", "recovery.key"] {
+        std::fs::remove_file(dir.path().join(gone)).unwrap();
+    }
+    std::fs::remove_dir_all(dir.path().join("state")).unwrap();
+    let moved = moved.to_str().unwrap();
+    let (code, end) = host.run(&["restore", moved]);
+    assert_eq!(code, 1, "it needs the recovery key: {end}");
+    let key = key.to_str().unwrap();
+    let (code, end) = host.run(&["restore", moved, "--key-file", key]);
+    assert_eq!(code, 0, "{end}");
+    let mut server = host.start();
+    let session = join(&host, "nina@acme.test");
     let listed = host.request("notes", "POST", "/api/notes.list", &session, "{}");
     assert!(listed.contains("Kept"), "{listed}");
 

@@ -136,6 +136,8 @@ fn https_with_the_operators_certificate_and_a_redirect_from_http() {
         },
         plain_listen: Some(plain_port),
         metrics_listen: Some(metrics),
+        backup: None,
+        sandbox: None,
         ..ServerConfig::default()
     };
     let handle = serve(config(&root, server.clone()), |_| {}).expect("the server starts");
@@ -244,6 +246,8 @@ fn a_certificate_from_an_authority_and_a_mail_through_a_provider() {
                 ca: Some(ca),
             }),
             metrics_listen: None,
+            backup: None,
+            sandbox: None,
         },
     );
     config.sign_in = Some(SignInConfig {

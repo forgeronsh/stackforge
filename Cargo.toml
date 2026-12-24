@@ -41,6 +41,7 @@ clap = { version = "=4.6.10", features = ["derive", "env"] }
 cliclack = "=0.5.8"
 ctrlc = { version = "=3.5.4", features = ["termination"] }
 ed25519-dalek = "=3.0.0"
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 getrandom = "=0.4.4"
 hmac = "=0.13.0"
 http-body = "=1.1.0"
@@ -50,6 +51,7 @@ hyper-util = { version = "=0.1.22", features = ["client-legacy", "http1", "tokio
 jiff = "=1.1.1"
 keyring-core = "=1.1.0"
 landlock = "=0.4.8"
+libc = "=0.2.191"
 json-serde = "=1.1.1"
 notify = "=9.0.0"
 notify-debouncer-full = "=0.8.0"
@@ -71,7 +73,9 @@ regress = "=0.12.0"
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "=0.8.5"
 ring = "=0.17.14"
-rusqlite = { version = "=0.44.0", features = ["bundled", "hooks"] }
+rustix = { version = "=1.1.6", features = ["fs"] }
+rusqlite = { version = "=0.44.0", features = ["backup", "bundled", "hooks"] }
+seccompiler = { version = "=0.5.0", default-features = false }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 sha2 = "=0.11.3"

@@ -288,7 +288,7 @@ impl Slot {
             return;
         };
         let grace = if reason == StopReason::Watchdog {
-            // A blocked event loop never runs its SIGTERM handler.
+            // A blocked event loop never runs its own end.
             Duration::ZERO
         } else {
             self.policy.stop_grace

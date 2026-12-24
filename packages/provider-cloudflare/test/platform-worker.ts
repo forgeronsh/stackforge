@@ -76,6 +76,19 @@ export class AppHostObject extends PlatformAppHost {
 }
 
 export class OrgHostObject extends PlatformOrgHost {
+  /** A passkey as it was kept before the address it was made at was noted; then a new start. */
+  async passkeyFromBefore(person: string): Promise<void> {
+    const { sql } = this.ctx.storage;
+    sql.exec(
+      "INSERT INTO sf_passkey (id, person, alg, jwk, counter, created) VALUES (?, ?, -7, '{}', 0, 0)",
+      `key-${person}`,
+      person,
+    );
+    sql.exec("ALTER TABLE sf_passkey DROP COLUMN rp");
+    await this.ctx.storage.sync();
+    this.ctx.abort("a new start");
+  }
+
   protected override codeStore(): BackupStore | null {
     return storeOf(this.env as Env);
   }

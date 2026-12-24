@@ -93,7 +93,7 @@ pub enum Command {
     Seal(SealArgs),
     /// What you submitted to the Marketplace, and what Forgeron decided
     Submissions,
-    /// Run a program confined to some folders, without network (the cloud builder's)
+    /// Run a program confined to some folders, without network (the cloud builder's, a server's apps)
     #[command(hide = true)]
     Sandbox(SandboxArgs),
 }
@@ -106,6 +106,9 @@ pub struct SandboxArgs {
     /// A folder the program may write
     #[arg(long, value_name = "PATH")]
     pub write: Vec<std::path::PathBuf>,
+    /// An app of a server: no socket but a Unix one either
+    #[arg(long)]
+    pub app: bool,
     /// The program and its arguments
     #[arg(last = true, required = true)]
     pub command: Vec<String>,
@@ -140,6 +143,22 @@ pub enum HostCommand {
     Remove(HostAppArgs),
     /// Invite a person, and show the link
     Invite(HostInviteArgs),
+    /// Make a backup now, encrypted with the recovery key
+    Backup,
+    /// Put a backup in place of a stopped server's state, or make the server again elsewhere
+    Restore(HostRestoreArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct HostRestoreArgs {
+    /// The backup (`.sfbackup`)
+    pub backup: PathBuf,
+    /// The recovery key's file (default: the one `host.toml` names)
+    #[arg(long, value_name = "FILE")]
+    pub key_file: Option<PathBuf>,
+    /// Only check that the backup is whole and that the key opens it
+    #[arg(long)]
+    pub check: bool,
 }
 
 #[derive(Debug, Args)]
