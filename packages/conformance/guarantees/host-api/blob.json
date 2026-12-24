@@ -280,6 +280,473 @@
           }
         }
       ]
+    },
+    {
+      "id": "HA-BLOB-08",
+      "title": "A file sent in parts appears when it is complete, and completing again answers the same",
+      "steps": [
+        {
+          "call": {
+            "op": "blob.upload",
+            "resource": "files",
+            "args": {
+              "key": "a.txt",
+              "size": 11,
+              "content_type": "text/plain",
+              "metadata": {
+                "client": "Moreau"
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "upload": {
+                "id": "<string>",
+                "key": "a.txt",
+                "size": 11,
+                "part_bytes": 8388608,
+                "parts": 1,
+                "received": [],
+                "complete": false,
+                "expires_at": "2026-12-18T09:00:00Z"
+              }
+            }
+          },
+          "save": {
+            "id": "/result/upload/id"
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_part",
+            "resource": "files",
+            "args": {
+              "id": "$id",
+              "part": 1,
+              "body": "SW52b2ljZSAwMDE="
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "etag": "b7f1a35296e51f5e824c37bd74d6e329"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.head",
+            "resource": "files",
+            "args": {
+              "key": "a.txt"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "object": null
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_status",
+            "resource": "files",
+            "args": {
+              "id": "$id"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "upload": {
+                "received": [1],
+                "complete": false
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_complete",
+            "resource": "files",
+            "args": {
+              "id": "$id"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "object": {
+                "key": "a.txt",
+                "size": 11,
+                "content_type": "text/plain",
+                "metadata": {
+                  "client": "Moreau"
+                }
+              }
+            }
+          },
+          "save": {
+            "object": "/result/object"
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_complete",
+            "resource": "files",
+            "args": {
+              "id": "$id"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "object": "$object"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_status",
+            "resource": "files",
+            "args": {
+              "id": "$id"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "upload": {
+                "complete": true
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.get",
+            "resource": "files",
+            "args": {
+              "key": "a.txt",
+              "range": {
+                "offset": 8,
+                "length": 3
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "body": "MDAx"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-BLOB-09",
+      "title": "An upload is not complete while a part is missing, and a part has its exact size",
+      "steps": [
+        {
+          "call": {
+            "op": "blob.upload",
+            "resource": "files",
+            "args": {
+              "key": "a.txt",
+              "size": 11
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "upload": {
+                "parts": 1
+              }
+            }
+          },
+          "save": {
+            "id": "/result/upload/id"
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_complete",
+            "resource": "files",
+            "args": {
+              "id": "$id"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_part",
+            "resource": "files",
+            "args": {
+              "id": "$id",
+              "part": 1,
+              "body": "AAAA"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_part",
+            "resource": "files",
+            "args": {
+              "id": "$id",
+              "part": 2,
+              "body": "AAAA"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_status",
+            "resource": "files",
+            "args": {
+              "id": "$id"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "upload": {
+                "received": []
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-BLOB-10",
+      "title": "An upload given up takes nothing more",
+      "steps": [
+        {
+          "call": {
+            "op": "blob.upload",
+            "resource": "files",
+            "args": {
+              "key": "a.txt"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "upload": {
+                "size": null,
+                "parts": null
+              }
+            }
+          },
+          "save": {
+            "id": "/result/upload/id"
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_abort",
+            "resource": "files",
+            "args": {
+              "id": "$id"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "aborted": true
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_abort",
+            "resource": "files",
+            "args": {
+              "id": "$id"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "aborted": false
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_status",
+            "resource": "files",
+            "args": {
+              "id": "$id"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "upload": null
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_part",
+            "resource": "files",
+            "args": {
+              "id": "$id",
+              "part": 1,
+              "body": "AAAA"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_complete",
+            "resource": "files",
+            "args": {
+              "id": "$id"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-BLOB-11",
+      "title": "An upload of a new file only does not replace one that came meanwhile",
+      "steps": [
+        {
+          "call": {
+            "op": "blob.upload",
+            "resource": "files",
+            "args": {
+              "key": "a.txt",
+              "size": 3,
+              "if_none_match": "*"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "upload": {}
+            }
+          },
+          "save": {
+            "id": "/result/upload/id"
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_part",
+            "resource": "files",
+            "args": {
+              "id": "$id",
+              "part": 1,
+              "body": "AAAA"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "etag": "<string>"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.put",
+            "resource": "files",
+            "args": {
+              "key": "a.txt",
+              "body": "SW52b2ljZSAwMDE="
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload_complete",
+            "resource": "files",
+            "args": {
+              "id": "$id"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.head",
+            "resource": "files",
+            "args": {
+              "key": "a.txt"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "object": {
+                "size": 11
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.upload",
+            "resource": "files",
+            "args": {
+              "key": "a.txt",
+              "size": 3,
+              "if_none_match": "*"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed"
+            }
+          }
+        }
+      ]
     }
   ]
 }

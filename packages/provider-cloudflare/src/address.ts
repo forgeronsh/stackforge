@@ -76,6 +76,9 @@ function under(hostname: string, domain: string): Extract<Address, { kind: "org"
 /** The sign-in address of an Organization. */
 export const orgOrigin = (org: string, domain: string) => `https://${org}.${domain}`;
 
+/** The address name an app gets by default: `crm` for `moreau.crm`, `mycrm` for `moreau.my-crm`. */
+export const defaultAddress = (app: string) => app.slice(app.indexOf(".") + 1).replaceAll("-", "");
+
 /** The address of an app of an Organization. */
 export const appOrigin = (app: string, org: string, domain: string) =>
   `https://${app}-${org}.${domain}`;

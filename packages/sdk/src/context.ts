@@ -254,20 +254,105 @@ export interface Realtime {
   ): Promise<void>;
 }
 
+/** A file the app keeps. */
+export interface FileInfo {
+  key: string;
+  /** Its size, in bytes. */
+  size: number;
+  /** Changes with the bytes: the same etag is the same file. */
+  etag: string;
+  contentType: string | null;
+  uploadedAt: Date;
+  metadata: Record<string, string>;
+}
+
+/** A part of a file: `length` bytes from `offset`, to the end without a `length`. */
+export interface FileRange {
+  offset?: number;
+  length?: number;
+}
+
+/** What {@link Files.upload} opens. Give it to the page as it is: it is plain JSON. */
+export interface FileUpload {
+  id: string;
+  key: string;
+  /** Where the browser sends the parts (`uploadFile`): it needs no session, so keep it private. */
+  url: string;
+  size: number;
+  partSize: number;
+  parts: number;
+  /** The parts that arrived, by number, from 1. */
+  received: number[];
+  complete: boolean;
+  /** The upload goes by itself after this time (RFC 3339). */
+  expiresAt: string;
+}
+
+interface FileWriteOptions {
+  contentType?: string;
+  metadata?: Record<string, string>;
+  /** `false` refuses with PRECONDITION_FAILED when the key already holds a file. */
+  overwrite?: boolean;
+}
+
+/**
+ * The files of the app, of any size, under the size and types `resources.blob` declares in
+ * app.ts. A key is a path (`invoices/2026/001.pdf`).
+ */
 export interface Files {
-  get(key: string): Promise<Uint8Array | null>;
-  put(key: string, body: Uint8Array | string, options?: { contentType?: string }): Promise<void>;
+  /** What is known of a file, without its bytes. */
+  head(key: string): Promise<FileInfo | null>;
+  /** The bytes, in memory: read a big file with `stream`, or a `range` of it. */
+  get(key: string, options?: { range?: FileRange }): Promise<Uint8Array | null>;
+  /** The bytes as they are read, for a file too big for memory. */
+  stream(key: string, options?: { range?: FileRange }): Promise<ReadableStream<Uint8Array> | null>;
+  /** Writes a file, whatever its size: a big one, or a stream, is sent in parts. */
+  put(
+    key: string,
+    body: Uint8Array | string | Blob | ReadableStream<Uint8Array>,
+    options?: FileWriteOptions,
+  ): Promise<FileInfo>;
   delete(key: string): Promise<boolean>;
+  /** The keys of every file under `prefix`. */
   list(prefix?: string): Promise<string[]>;
   /**
+   * One page of files (1,000 at most). With `delimiter: "/"`, the files of one folder, and the
+   * folders in it. `cursor` asks for the next page; null when there is none.
+   */
+  browse(options?: {
+    prefix?: string;
+    delimiter?: string;
+    cursor?: string | null;
+    limit?: number;
+  }): Promise<{ files: FileInfo[]; folders: string[]; cursor: string | null }>;
+  /**
    * A short-lived address to download (`GET`) or upload (`PUT`) a file straight from the browser,
-   * without the bytes passing through the app: for a file too big for `put` and `get`. An upload
-   * is checked against the size and types the app declared (`resources.blob`).
+   * without the bytes passing through the app. A download takes ranges (a video plays, a cut
+   * download goes on), and `filename` saves it under that name. For an upload of more than a few
+   * megabytes, prefer `upload`, which goes on after a cut.
    */
   url(
     key: string,
-    options?: { method?: "GET" | "PUT"; expiresSeconds?: number; contentType?: string },
+    options?: {
+      method?: "GET" | "PUT";
+      expiresSeconds?: number;
+      contentType?: string;
+      filename?: string;
+    },
   ): Promise<{ url: string; method: "GET" | "PUT"; expiresAt: string }>;
+  /**
+   * Opens an upload for a browser, for a file of any size. The page sends the file with
+   * `uploadFile(upload, file)` of `@stackforge/sdk/pages`; it shows here once it is whole.
+   * Open for a day unless `expiresSeconds` says otherwise (a week at most).
+   */
+  upload(
+    key: string,
+    options: FileWriteOptions & { size: number; expiresSeconds?: number },
+  ): Promise<FileUpload>;
+  /** Where an upload stands; null when it is given up or expired. */
+  uploadStatus(id: string): Promise<FileUpload | null>;
+  /** Gives up an upload and its parts. */
+  cancelUpload(id: string): Promise<boolean>;
 }
 
 export interface Audit {

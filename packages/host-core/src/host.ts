@@ -25,7 +25,8 @@ import { canonicalJson } from "./canonical.ts";
 import { Failure, type AppDatabase } from "./database.ts";
 import { sha256 } from "./digest.ts";
 import { checkFile, fileOp } from "./file-ops.ts";
-import { stateFiles, type FileLimits, type FileStore } from "./files.ts";
+import type { FileLimits, FileStore } from "./files.ts";
+import { stateFiles } from "./state-files.ts";
 import { outgoingHeaders, refusedAddress, type Outside } from "./http.ts";
 import type { HostState } from "./state.ts";
 import type { Telemetry } from "./telemetry.ts";
@@ -267,15 +268,16 @@ const writes = new Set([
 export class Host {
   readonly #setup: HostSetup;
   readonly #deps: HostDeps;
-  readonly #files: FileStore;
+  /** The files themselves, behind no check: the platform serves the signed addresses from it. */
+  readonly files: FileStore;
   /** The files on their way in parts: the platform notes here those a browser sends. */
   readonly uploads: Uploads;
 
   constructor(setup: HostSetup, deps: HostDeps) {
     this.#setup = setup;
     this.#deps = deps;
-    this.#files = deps.files ?? stateFiles(deps.state);
-    this.uploads = new Uploads(deps.state.uploads, this.#files, setup.files, {
+    this.files = deps.files ?? stateFiles(deps.state);
+    this.uploads = new Uploads(deps.state.uploads, this.files, setup.files, {
       now: () => deps.now(),
       nextId: (prefix) => deps.state.nextId(prefix),
     });
@@ -523,7 +525,7 @@ export class Host {
         );
       if (contentType !== undefined) checkFile(this.#setup.files, 0, contentType);
     } else {
-      const found = await this.#files.head(resource.name, key);
+      const found = await this.files.head(resource.name, key);
       if (found === null)
         throw new Failure(hostError("precondition_failed", `The blob \`${key}\` does not exist.`));
     }
@@ -793,7 +795,7 @@ export class Host {
       case "blob.put":
       case "blob.delete":
       case "blob.list":
-        return fileOp(this.#files, this.#setup.files, op, name, a);
+        return fileOp(this.files, this.#setup.files, op, name, a);
       case "blob.upload":
       case "blob.upload_status":
       case "blob.upload_part":

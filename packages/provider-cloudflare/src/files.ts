@@ -154,6 +154,45 @@ export async function sendPart(
   }
 }
 
+/**
+ * Sends a file in parts to the real bucket, reads it by a range and deletes it, for the smoke test
+ * after a deploy: what a test's bucket only imitates. Says what went wrong, or `null`.
+ */
+export async function tryFiles(bucket: R2Bucket): Promise<string | null> {
+  const store = r2FileStore(bucket, "smoke");
+  const about = { key: crypto.randomUUID(), contentType: "text/plain", metadata: {} };
+  const first = new Uint8Array(5 * 1024 ** 2).fill(97);
+  const last = new TextEncoder().encode("end");
+  const upload = await store.startUpload("main", about);
+  try {
+    const parts = [];
+    for (const [i, body] of [first, last].entries())
+      parts.push({
+        part: i + 1,
+        size: body.length,
+        etag: await store.putPart("main", about.key, upload, i + 1, body),
+      });
+    if ((await store.head("main", about.key)) !== null) return "The file is there too early.";
+    const file = await store.finishUpload("main", about.key, upload, parts);
+    if (file.size !== first.length + last.length) return `The file holds ${file.size} bytes.`;
+    const range = await store.get("main", about.key, { offset: first.length - 1, length: 3 });
+    const read = new TextDecoder().decode(range?.body);
+    if (read !== "aen") return `A range reads "${read}".`;
+    const past = await store.get("main", about.key, { offset: file.size });
+    if (past?.body.length !== 0) return "A range past the end reads something.";
+    // An upload that is over must be known as such: a sender then starts another.
+    const late = await store.putPart("main", about.key, upload, 1, first).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    if (!(late instanceof PartsLost)) return `A part after the end is not refused: ${late}`;
+    return null;
+  } finally {
+    await store.dropUpload("main", about.key, upload);
+    await store.delete("main", [about.key]);
+  }
+}
+
 /** Above this size a file is copied in ranges: one write to R2 holds 5 GiB at most. */
 const COPY_WHOLE = 1024 ** 3;
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { fakeBucket } from "../test/fake-bucket.ts";
-import { backUpFiles, backedUpRefs, r2FileStore, restoreFiles } from "./files.ts";
+import { backUpFiles, backedUpRefs, r2FileStore, restoreFiles, tryFiles } from "./files.ts";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 const file = (key: string, text = "hello") => ({
@@ -35,6 +35,12 @@ describe("the files of an App Host on R2", () => {
 
     expect(await store.delete("main", ["a/b.txt", "missing"])).toBe(1);
     expect(await store.head("main", "a/b.txt")).toBeNull();
+  });
+
+  it("tries a bucket and leaves nothing in it", async () => {
+    const { bucket, objects, uploads } = fakeBucket();
+    expect(await tryFiles(bucket)).toBeNull();
+    expect(objects.size + uploads.size).toBe(0);
   });
 
   it("answers no more bytes than asked, and nothing past the end", async () => {

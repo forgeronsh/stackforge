@@ -1,6 +1,6 @@
 /**
- * The deployed platform worker (src/platform.ts) for the tests, with three stand-ins workerd has
- * no binding for: the code bucket is a Durable Object's storage, Email Service keeps what it is
+ * The deployed platform worker (src/platform.ts) for the tests, with four stand-ins workerd has
+ * no binding for: the files of the apps are in memory, the code bucket is a Durable Object's storage, Email Service keeps what it is
  * given, and a request that says `x-test-mode: namespace` gets a dispatch namespace whose scripts
  * are the same kept code. The
  * hosts and the door are the platform's own.
@@ -17,6 +17,7 @@ import {
   platformDoor,
   type PlatformBindings,
 } from "../src/platform.ts";
+import { fakeBucket } from "./fake-bucket.ts";
 
 export { AppLogTail, DatabaseObject, HostCapability } from "../src/platform.ts";
 
@@ -69,7 +70,14 @@ export class CodeBucket extends DurableObject {
 const storeOf = (env: Env): BackupStore =>
   env.SF_TEST_BUCKET.get(env.SF_TEST_BUCKET.idFromName("code"));
 
+/** The files of the apps, and the secret that signs their addresses. */
+const FILES = { SF_BLOB_BUCKET: fakeBucket().bucket, SF_BACKUP_KEY: btoa("k".repeat(32)) };
+
 export class AppHostObject extends PlatformAppHost {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, { ...env, ...FILES });
+  }
+
   protected override codeStore(): BackupStore | null {
     return storeOf(this.env as Env);
   }
@@ -126,6 +134,13 @@ export default {
       );
       return Response.json(await org(url.searchParams.get("org") ?? "").install(bytes));
     }
+    if (url.pathname === "/__test/call") {
+      // A call of an installed app to its host, as its code makes it.
+      const host = env.SF_APP_HOST.get(
+        env.SF_APP_HOST.idFromName(url.searchParams.get("host") ?? ""),
+      );
+      return Response.json(await host.call(await request.json()));
+    }
     if (url.pathname === "/__test/org") {
       const { method, args } = (await request.json()) as { method: string; args: unknown[] };
       const target = org(url.searchParams.get("org") ?? "") as unknown as Record<
@@ -135,7 +150,7 @@ export default {
       return Response.json({ result: (await target[method]?.(...args)) ?? null });
     }
 
-    let platform: Env = { ...env, SF_EMAIL: email };
+    let platform: Env = { ...env, ...FILES, SF_EMAIL: email };
     const loader = env.SF_LOADER;
     if (request.headers.get("x-test-mode") === "namespace" && loader !== undefined) {
       // A dispatch namespace whose script `sf-<digest>` is the kept code of that digest.

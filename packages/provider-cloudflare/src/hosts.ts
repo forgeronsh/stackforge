@@ -83,7 +83,7 @@ import {
   type TableDump,
 } from "./dump.ts";
 import { BackupParts, type BackupStore, type SavedTables } from "./backup.ts";
-import { appOrigin, consoleDomainOf, type Domains } from "./address.ts";
+import { appOrigin, consoleDomainOf, defaultAddress, type Domains } from "./address.ts";
 import { FILE_URL_PATH, signFileUrl, type UploadAnswer } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
 import { MailQueue, isMailQueueTable, type AppMailer } from "./mail-queue.ts";
@@ -160,6 +160,8 @@ export interface AppHostConfig {
   migrations: Record<string, string[]>;
   /** The name of this host (`<org>/<app>`): the capability of a job is bound to it. */
   name?: string;
+  /** The app's address name in its Organization; absent in a config from before, the default one. */
+  address?: string;
   /** The crons of the manifest (`jobs`). */
   crons?: CronJob[];
   /** The bundle that serves (`sha256:` of its bundle.json): where the platform finds its code. */
@@ -1323,6 +1325,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (bucket === undefined || domain === undefined || secret === undefined) return {};
     if (org === undefined || app === undefined || org === "" || app === "") return {};
     const host = this.ctx.id.toString();
+    const address = config.address ?? defaultAddress(app);
     return {
       fileUrl: async (grant) => {
         const token = await signFileUrl(secret, {
@@ -1336,7 +1339,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
           ...(grant.upload === undefined ? {} : { u: grant.upload }),
           ...(grant.filename === undefined ? {} : { n: grant.filename }),
         });
-        return `${appOrigin(app, org, domain)}${FILE_URL_PATH}${token}`;
+        return `${appOrigin(address, org, domain)}${FILE_URL_PATH}${token}`;
       },
     };
   }

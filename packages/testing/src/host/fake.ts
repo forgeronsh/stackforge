@@ -1,5 +1,6 @@
 import { RecordingHeader, type AuditEvent, type HostReply } from "@stackforge/contracts/host-api";
 import {
+  answerFile,
   AppDatabase,
   Host,
   HostState,
@@ -9,6 +10,7 @@ import {
   recordedOutside,
   type Actor,
   type FileLimits,
+  type FileUrlGrant,
   type HostDeps,
   type HostSetup,
   type Mailbox,
@@ -38,6 +40,9 @@ export interface CapturedMail {
   actor: Actor;
 }
 
+const bytesOf = async (body: ReadableStream | null): Promise<Uint8Array> =>
+  new Uint8Array(await new Response(body).arrayBuffer());
+
 /** The address a development host sends from; on Forgeron Cloud, the Organization's own. */
 export const devSender = (appId: string): string => `${appId}@apps.localhost`;
 
@@ -58,6 +63,7 @@ export class HostFake {
   /** What the host keeps of the runs: `telemetry.search(...)` reads what the app logged. */
   readonly telemetry: Telemetry;
   readonly #host: Host;
+  readonly #files: FileLimits | undefined;
   /** Tickets issued by `ticket`, beside the header's. */
   readonly #tickets = new Map<string, Actor>();
 
@@ -76,6 +82,8 @@ export class HostFake {
       /** The manifest's `bridges.consumes`, and who answers the calls (Bridges v1). */
       bridges?: HostSetup["bridges"];
       bridge?: HostDeps["bridge"];
+      /** The clock; absent, the header's instant, which never moves. */
+      now?: () => string;
       /** Signs the addresses of `blob.url`; absent, the fake hands out none. */
       fileUrl?: HostDeps["fileUrl"];
       /** Answers the calls outside (`http.fetch`); absent, what the header's `outside` says. */
@@ -83,6 +91,8 @@ export class HostFake {
     } = {},
   ) {
     const h = RecordingHeader.parse(header);
+    this.#files = options.files;
+    const now = options.now ?? (() => h.now);
     const person = options.person ?? (() => undefined);
     let counter = 0;
     const nextId = (prefix: string) => {
@@ -100,7 +110,7 @@ export class HostFake {
     const store = memorySqlite();
     this.telemetry = new Telemetry({
       sql: store,
-      now: () => Date.parse(h.now),
+      now: () => Date.parse(now()),
       version: () => h.app.version,
     });
     this.#host = new Host(
@@ -116,7 +126,7 @@ export class HostFake {
         bridges: options.bridges ?? h.bridges,
       },
       {
-        state: new HostState(store, { now: () => h.now, nextId }),
+        state: new HostState(store, { now, nextId }),
         telemetry: this.telemetry,
         ...(options.fileUrl === undefined ? {} : { fileUrl: options.fileUrl }),
         databases: localDatabases(databases),
@@ -125,7 +135,7 @@ export class HostFake {
           nextSeq: () => audit.length,
           append: (event) => audit.push(event),
         },
-        now: () => h.now,
+        now,
         nextId,
         actor: (ticket) => h.tickets[ticket] ?? this.#tickets.get(ticket),
         secret: (name, person) =>
@@ -143,7 +153,7 @@ export class HostFake {
         },
         notify: (n) => {
           const id = nextId("ntf");
-          this.notifications.push({ ...n, id, at: h.now });
+          this.notifications.push({ ...n, id, at: now() });
           return id;
         },
         mail: (m) =>
@@ -168,6 +178,55 @@ export class HostFake {
     const ticket = `tkt_${actor.kind}_${actor.id}`;
     this.#tickets.set(ticket, actor);
     return ticket;
+  }
+
+  /**
+   * Answers a request made at the address of a file (`blob.url`, `blob.upload`), as the front
+   * door does once it has checked the token: `grant` is what the address was signed for.
+   */
+  file(request: Request, grant: FileUrlGrant): Promise<Response> {
+    const { uploads, files } = this.#host;
+    const { resource, key, upload } = grant;
+    const limits = this.#files;
+    return answerFile(
+      request,
+      {
+        method: grant.method,
+        ...(grant.contentType === undefined ? {} : { contentType: grant.contentType }),
+        ...(grant.filename === undefined ? {} : { filename: grant.filename }),
+        ...(limits === undefined ? {} : { limits }),
+      },
+      {
+        head: () => files.head(resource, key),
+        read: async (etag, range) => {
+          const found = await files.get(resource, key, range);
+          return found?.info.etag === etag ? new Uint8Array(found.body) : null;
+        },
+        write: async (body, _size, contentType) => {
+          const saved = await files.put(resource, {
+            key,
+            body: await bytesOf(body),
+            contentType: contentType ?? null,
+            metadata: {},
+          });
+          // Without a condition, a write is never refused.
+          return saved!;
+        },
+        ...(upload === undefined
+          ? {}
+          : {
+              upload: {
+                status: async () => uploads.status(upload),
+                part: async (part, size, body) => {
+                  uploads.expect(upload, part, size);
+                  return uploads.part(resource, upload, part, await bytesOf(body));
+                },
+                complete: () => uploads.complete(upload),
+                abort: () => uploads.abort(upload),
+              },
+            }),
+      },
+    );
   }
 
   /** Answers one call. Never rejects for a refusal: every failure is a HostReply. */

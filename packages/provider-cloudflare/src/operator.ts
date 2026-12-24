@@ -211,6 +211,8 @@ export async function operatorApi(
             ? [await control.reconcileOrganization(body.handle)]
             : await control.reconcile(),
       });
+    case "/v1/operator/smoke-files":
+      return reply(await control.smokeFiles());
     case "/v1/operator/smoke-sessions":
       return reply(
         await control.smokeSessions(

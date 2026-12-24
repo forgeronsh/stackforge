@@ -470,8 +470,12 @@ mod tests {
     use super::*;
 
     fn host() -> Arc<Host> {
+        host_with("1KB")
+    }
+
+    fn host_with(max: &str) -> Arc<Host> {
         let mut blob = Resource::new(ResourceKind::Blob, "main");
-        blob.files = FileLimits::parse("1KB", &["image/*".to_owned()]);
+        blob.files = FileLimits::parse(max, &["image/*".to_owned()]);
         let setup = Setup {
             app_id: "lea.todo".into(),
             app_version: "0.3.0".into(),
@@ -572,5 +576,79 @@ mod tests {
         let files = HostFiles::new(|| Some(host()));
         let answer = send(&files, "x.y".into(), "GET", "x", "").await;
         assert_eq!(answer.status(), StatusCode::FORBIDDEN);
+    }
+
+    async fn ask(
+        files: &HostFiles,
+        token: &str,
+        method: &str,
+        query: &str,
+        range: Option<&str>,
+        body: Vec<u8>,
+    ) -> Response<Body> {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(format!("/_sf/files/x{query}"))
+            .header(header::CONTENT_LENGTH, body.len());
+        if let Some(range) = range {
+            request = request.header(header::RANGE, range);
+        }
+        files
+            .answer(token.to_owned(), request.body(Body::from(body)).unwrap())
+            .await
+    }
+
+    #[tokio::test]
+    async fn an_upload_in_parts_then_ranges_of_the_file() {
+        const PART: usize = 8 * 1024 * 1024;
+        let host = host_with("20MB");
+        let files = HostFiles::new({
+            let host = Arc::clone(&host);
+            move || Some(Arc::clone(&host))
+        });
+        let whole: Vec<u8> = (0..PART + 10).map(|i| (i % 251) as u8).collect();
+        let reply = host
+            .call(
+                &json!({ "op": "blob.upload", "resource": "main",
+                    "args": { "key": "a.png", "size": whole.len(), "content_type": "image/png" } }),
+                true,
+            )
+            .unwrap();
+        let url = reply["upload"]["url"].as_str().unwrap();
+        let token = url.rsplit('/').next().unwrap();
+
+        let last = whole[PART..].to_vec();
+        let sent = ask(&files, token, "PUT", "?part=2", None, last).await;
+        assert_eq!(sent.status(), StatusCode::OK);
+        let short = ask(&files, token, "PUT", "?part=1", None, vec![1; 9]).await;
+        assert_eq!(short.status(), StatusCode::BAD_REQUEST);
+        let state = text(ask(&files, token, "GET", "", None, Vec::new()).await).await;
+        assert!(state.contains("\"received\":[2]"), "{state}");
+        let early = ask(&files, token, "POST", "", None, Vec::new()).await;
+        assert_eq!(early.status(), StatusCode::CONFLICT);
+        let first = whole[..PART].to_vec();
+        ask(&files, token, "PUT", "?part=1", None, first).await;
+        for _ in 0..2 {
+            let done = ask(&files, token, "POST", "", None, Vec::new()).await;
+            assert_eq!(done.status(), StatusCode::CREATED);
+        }
+
+        let get = address(&host, "GET", "a.png");
+        let asked = format!("bytes={}-{}", PART - 2, PART + 1);
+        let part = ask(&files, &get, "GET", "", Some(&asked), Vec::new()).await;
+        assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            part.headers()[header::CONTENT_RANGE],
+            format!("bytes {}-{}/{}", PART - 2, PART + 1, whole.len())
+        );
+        let bytes = axum::body::to_bytes(part.into_body(), 100).await.unwrap();
+        assert_eq!(bytes, whole[PART - 2..PART + 2]);
+        let past = ask(&files, &get, "GET", "", Some("bytes=99999999-"), Vec::new()).await;
+        assert_eq!(past.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        let all = ask(&files, &get, "GET", "", None, Vec::new()).await;
+        let bytes = axum::body::to_bytes(all.into_body(), 1 << 24)
+            .await
+            .unwrap();
+        assert!(bytes == whole);
     }
 }

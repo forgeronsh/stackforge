@@ -64,7 +64,7 @@ import {
   type AppTelemetry,
   type TelemetryOp,
 } from "./admin.ts";
-import { NAME } from "./address.ts";
+import { NAME, defaultAddress } from "./address.ts";
 import {
   OAuthStore,
   type Bearer,
@@ -1060,7 +1060,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
    * address stays with the app that has it: `sam.admin` never takes Administration's.
    */
   #freeAddress(app: string, address?: string | null): string {
-    const slug = address ?? app.slice(app.indexOf(".") + 1).replaceAll("-", "");
+    const slug = address ?? defaultAddress(app);
     if (!NAME.test(slug)) throw new Error(`\`${slug}\` is not an address.`);
     const held = this.#rows("SELECT app FROM sf_app WHERE slug = ? AND app <> ?", slug, app)[0];
     if (held !== undefined)
@@ -2476,7 +2476,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       restorePoint: async () => host().restorePoint(["main"]),
       restore: async (point) => host().restore(point as Record<string, RestorePoint>),
       serve: async (release) => {
-        this.#freeAddress(app, this.#addressOf(app));
+        const address = this.#freeAddress(app, this.#addressOf(app));
         const sqls = release.migrations.map((m) => m.sql);
         const migrated = await host().configure({
           setup: {
@@ -2495,6 +2495,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           },
           migrations: Object.fromEntries(databases(release).map((name) => [name, sqls])),
           name: `${org}/${app}`,
+          address,
           crons: release.crons,
           digest: release.digest,
           realtime: release.realtime,
