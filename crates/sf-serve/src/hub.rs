@@ -9,6 +9,10 @@
 //!   person holds at least one access level (the hub itself aside).
 //! - `GET /_sf/icons/<app>`: the mark of an app the person may open, from its bundle, so that
 //!   the bar of one app shows the marks of the others without reaching their addresses.
+//! - `GET /_sf/notifications[?before=<id>]`: the person's inbox across the apps they may open,
+//!   newest first, 50 a page, with the number of unread ones (`notification.send`).
+//!   `POST /_sf/notifications/<id>/read` and `POST /_sf/notifications/read-all` mark them read,
+//!   with the same header as below.
 //! - On the hub only, the person's account: `GET /_sf/account` (profile and open sessions),
 //!   `POST /_sf/account/sessions/<id>/sign-out` and `POST /_sf/account/sign-out-others`. A
 //!   `POST` needs the `x-stackforge-request` header, which a page of another site cannot send
@@ -17,11 +21,14 @@
 //!   apps they may open, set or not (never a value); `POST /_sf/account/secrets/<app>/<NAME>`
 //!   with `{"value": "…"}` sets one, `POST /_sf/account/secrets/<app>/<NAME>/delete` removes it.
 
+use std::sync::Arc;
+
 use axum::body::Body;
 use axum::extract::Request;
 use axum::http::{Method, Response, StatusCode, header};
 use axum::response::IntoResponse;
 use serde_json::{Value, json};
+use sf_core::host::{ErrorKind, HostError};
 use sf_members::SessionInfo;
 
 use crate::sign_in::{Org, SIGN_OUT_PATH};
@@ -30,6 +37,8 @@ use crate::sign_in::{Org, SIGN_OUT_PATH};
 pub const HUB_LABEL: &str = "hub";
 pub const LAUNCHER_PATH: &str = "/_sf/launcher";
 pub const ACCOUNT_PATH: &str = "/_sf/account";
+const NOTIFICATIONS_PATH: &str = "/_sf/notifications";
+const NOTIFICATIONS_PREFIX: &str = "/_sf/notifications/";
 const ICONS_PREFIX: &str = "/_sf/icons/";
 /// The largest icon the front serves.
 const ICON_BYTES: u64 = 256 * 1024;
@@ -145,6 +154,45 @@ impl Org {
         })
     }
 
+    /// A page of the person's inbox: what the apps they may open now sent them.
+    fn inbox_json(
+        &self,
+        person: &str,
+        before: Option<i64>,
+    ) -> Result<Value, sf_members::MemberError> {
+        let apps: std::collections::BTreeMap<String, LauncherApp> = self
+            .launcher_apps(person)
+            .into_iter()
+            .map(|a| (a.id.clone(), a))
+            .collect();
+        let labels: Vec<String> = apps.keys().cloned().collect();
+        let page = self.members().inbox(person, &labels, before)?;
+        let notifications: Vec<Value> = page
+            .notices
+            .iter()
+            .filter_map(|n| {
+                let app = apps.get(&n.app)?;
+                let path = n.link.as_deref().unwrap_or("/");
+                Some(json!({
+                    "id": n.id.to_string(),
+                    "app": app.id,
+                    "appName": app.name,
+                    "icon": app.icon,
+                    "title": n.title,
+                    "body": n.body,
+                    "url": format!("{}{}", app.url, path.strip_prefix('/').unwrap_or(path)),
+                    "at": n.created,
+                    "read": n.read,
+                }))
+            })
+            .collect();
+        Ok(json!({
+            "unread": page.unread,
+            "notifications": notifications,
+            "next": page.next.map(|id| id.to_string()),
+        }))
+    }
+
     /// The account page's data: the person and their open sessions, this one marked.
     #[must_use]
     pub fn account_json(&self, info: &SessionInfo, now: i64) -> Value {
@@ -212,6 +260,38 @@ impl Org {
     }
 }
 
+/// The inboxes of the Organization, for the notifications of one app.
+struct AppInbox {
+    org: Arc<Org>,
+    app: String,
+}
+
+/// Where the host of the app `label` leaves its notifications.
+pub(crate) fn inbox_for(org: &Arc<Org>, label: &str) -> Arc<dyn sf_host::Inbox> {
+    Arc::new(AppInbox {
+        org: Arc::clone(org),
+        app: label.to_owned(),
+    })
+}
+
+impl sf_host::Inbox for AppInbox {
+    fn deliver(&self, n: &sf_host::Notification) -> Result<String, HostError> {
+        let notice = sf_members::Notice {
+            app: &self.app,
+            person: &n.person,
+            title: &n.title,
+            body: n.body.as_deref(),
+            link: n.link.as_deref(),
+            tag: n.tag.as_deref(),
+        };
+        self.org
+            .members()
+            .notify(&notice, crate::sign_in::now())
+            .map(|id| id.to_string())
+            .map_err(|e| HostError::new(ErrorKind::Unavailable, format!("The inbox failed: {e}.")))
+    }
+}
+
 /// Whether a request sets or removes a person secret on the hub: the front hands it whole
 /// ([`secret_form`]), since its body holds the value.
 pub(crate) fn takes_body(app: &str, request: &Request) -> bool {
@@ -223,10 +303,7 @@ pub(crate) fn takes_body(app: &str, request: &Request) -> bool {
 /// Sets or removes one of the person's own secrets, for an app they may open that declares it.
 pub(crate) async fn secret_form(org: &Org, info: &SessionInfo, request: Request) -> Response<Body> {
     if !request.headers().contains_key(REQUEST_HEADER) {
-        return reply(
-            StatusCode::FORBIDDEN,
-            &json!({ "ok": false, "error": { "code": "FORBIDDEN", "message": "Send this from the account page." } }),
-        );
+        return not_from_a_page();
     }
     let path = request.uri().path().to_owned();
     let rest = path.strip_prefix(SECRETS_PREFIX).unwrap_or_default();
@@ -290,6 +367,8 @@ fn failed() -> Response<Body> {
 pub fn is_own_path(path: &str) -> bool {
     path == LAUNCHER_PATH
         || path == ACCOUNT_PATH
+        || path == NOTIFICATIONS_PATH
+        || path.starts_with(NOTIFICATIONS_PREFIX)
         || path.starts_with("/_sf/account/")
         || path.starts_with(ICONS_PREFIX)
 }
@@ -318,6 +397,33 @@ pub(crate) fn answer(
     {
         return icon(org, &info.person, label);
     }
+    if path == NOTIFICATIONS_PATH && (method == Method::GET || method == Method::HEAD) {
+        // A `before` that does not read finds nothing.
+        let before = request
+            .uri()
+            .query()
+            .and_then(|q| q.split('&').find_map(|p| p.strip_prefix("before=")))
+            .map(|id| id.parse().unwrap_or(0));
+        return org
+            .inbox_json(&info.person, before)
+            .map_or_else(|_| failed(), |inbox| reply(StatusCode::OK, &inbox));
+    }
+    if let Some(rest) = path.strip_prefix(NOTIFICATIONS_PREFIX) {
+        let one = rest
+            .strip_suffix("/read")
+            .and_then(|id| id.parse::<i64>().ok());
+        if method != Method::POST || (one.is_none() && rest != "read-all") {
+            return not_found();
+        }
+        if !request.headers().contains_key(REQUEST_HEADER) {
+            return not_from_a_page();
+        }
+        return match org.members().mark_read(&info.person, one, now) {
+            Ok(true) => reply(StatusCode::OK, &json!({ "ok": true })),
+            Ok(false) => not_found(),
+            Err(_) => failed(),
+        };
+    }
     // The account answers on the hub's address only.
     if app != HUB_LABEL {
         return not_found();
@@ -329,10 +435,7 @@ pub(crate) fn answer(
         return not_found();
     }
     if !request.headers().contains_key(REQUEST_HEADER) {
-        return reply(
-            StatusCode::FORBIDDEN,
-            &json!({ "ok": false, "error": { "code": "FORBIDDEN", "message": "Send this from the account page." } }),
-        );
+        return not_from_a_page();
     }
     let members = org.members();
     let mine: Vec<String> = members
@@ -406,6 +509,13 @@ fn icon(org: &Org, person: &str, label: &str) -> Response<Body> {
         bytes,
     )
         .into_response()
+}
+
+fn not_from_a_page() -> Response<Body> {
+    reply(
+        StatusCode::FORBIDDEN,
+        &json!({ "ok": false, "error": { "code": "FORBIDDEN", "message": "Send this from a page of the Organization." } }),
+    )
 }
 
 fn not_found() -> Response<Body> {

@@ -34,6 +34,7 @@ import {
   type BridgeCall,
   type CronJob,
   type DatabaseAccess,
+  type OutgoingNotification,
   type HostDeps,
   type HostSetup,
   type ListedPerson,
@@ -96,6 +97,8 @@ interface DirectoryHost extends DurableObject {
   admin(op: string, args: unknown, by: string, caller: string): Promise<AdminReply>;
   /** A value of the Organization's Vault for the app: its own, or a person's. */
   secretValue(app: string, name: string, person: string | null): Promise<string | undefined>;
+  /** Leaves a notification of the app in a person's inbox; returns its id. */
+  notify(app: string, notification: OutgoingNotification): Promise<string>;
   /** Where a bridge call of the app `from` goes (Bridges v1). */
   bridgeTarget(
     from: string,
@@ -206,6 +209,9 @@ export type RestorePoint = { kind: "bookmark"; bookmark: string } | { kind: "cop
 
 /** One database resource of one app: nothing but the app's own tables. */
 export class DatabaseObject extends DurableObject {
+  /** The time this database has been open, for the revisions it hands out: new when its content is replaced. */
+  #epoch: string = crypto.randomUUID();
+
   /** The bytes this database takes. */
   size(): number {
     return this.ctx.storage.sql.databaseSize;
@@ -219,6 +225,7 @@ export class DatabaseObject extends DurableObject {
     driver.exec("CREATE TABLE IF NOT EXISTS _sf_migration (n INTEGER PRIMARY KEY)");
     const done = Number(driver.exec("SELECT count(*) FROM _sf_migration").rows[0]?.[0] ?? 0);
     const pending = migrations.slice(done);
+    if (pending.length > 0) this.#epoch = crypto.randomUUID();
     this.ctx.storage.transactionSync(() => {
       for (const [i, sql] of pending.entries()) {
         driver.exec(sql);
@@ -398,6 +405,8 @@ export class DatabaseObject extends DurableObject {
   }
 
   #putBack(id: number): void {
+    // The counter of changes starts again on other rows: what was read before is no longer known.
+    this.#epoch = crypto.randomUUID();
     const sql = this.ctx.storage.sql;
     const saved = this.#saved(id);
     const copied = new Set(
@@ -427,7 +436,7 @@ export class DatabaseObject extends DurableObject {
   ): Promise<Outcome<unknown>> {
     if (kind === "batch" || !READS.test(String((payload as { sql?: unknown }).sql)))
       await this.#writable();
-    const db = new AppDatabase(durableSql(this.ctx.storage), readOnly);
+    const db = new AppDatabase(durableSql(this.ctx.storage), readOnly, this.#epoch);
     try {
       const result = kind === "query" ? db.query(payload as never) : db.batch(payload as never);
       return { ok: true, result };
@@ -462,6 +471,21 @@ const MOVES_ALARM = new Set([
   "schedule.cancel",
   "email.send",
 ]);
+
+/** The people a mail or a notification is for, by id; the call is not checked yet. */
+function recipientsOf(input: unknown): string[] {
+  const { op, args } = (input ?? {}) as { op?: unknown; args?: Record<string, unknown> };
+  if (op === "notification.send")
+    return typeof args?.["person"] === "string" ? [args["person"]] : [];
+  if (op !== "email.send") return [];
+  return ["to", "cc", "bcc"].flatMap((field) => {
+    const list = args?.[field];
+    return (Array.isArray(list) ? list : []).flatMap((to: { person?: unknown } | null) =>
+      typeof to?.person === "string" ? [to.person] : [],
+    );
+  });
+}
+
 /** How long the ticket of one job run lasts, at most. */
 const JOB_TICKET_SECONDS = 300;
 /** How long the app has to answer one of its jobs: as long as the job's ticket lives. */
@@ -1240,18 +1264,21 @@ export class AppHostObject extends DurableObject<HostBindings> {
   }
 
   /**
-   * Whether the person of the call is not (or no longer active) in the directory read a moment
-   * ago: they may have just joined. Looked at before the call, so that a refusal is audited once.
+   * Whether the person of the call, or one it writes to, is not (or no longer active) in the
+   * directory read a moment ago: they may have just joined. Looked at before the call, so that a
+   * refusal is audited once.
    */
   async #justJoined(input: unknown): Promise<boolean> {
     const config = this.#config;
     const ticket = (input as { ctx?: { ticket?: unknown } } | null)?.ctx?.ticket;
     if (config === null || this.#directory === null || Date.now() <= this.#directoryAt)
       return false;
+    const people = this.#directory.people;
+    if (recipientsOf(input).some((id) => people[id]?.disabled ?? true)) return true;
     if (typeof ticket !== "string" || !ticket.startsWith("sft1.")) return false;
     const actor = await this.#signedActor(ticket, config.setup.app.id);
     if (actor?.kind !== "user" || actor.id === null) return false;
-    return this.#directory.people[actor.id]?.disabled ?? true;
+    return people[actor.id]?.disabled ?? true;
   }
 
   /** Writes a change the runtime made for this app (a person's own secret) to its audit log. */
@@ -1298,7 +1325,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     };
     const databases: DatabaseAccess = {
       query: (name, args) => call(name, "query", args),
-      batch: (name, statements) => call(name, "batch", statements),
+      batch: (name, args) => call(name, "batch", args),
     };
     const last = () =>
       Array.from(sql.exec("SELECT seq, hash FROM sf_audit ORDER BY seq DESC LIMIT 1").raw())[0];
@@ -1369,6 +1396,13 @@ export class AppHostObject extends DurableObject<HostBindings> {
               )) as AdminReply;
               if (!reply.ok) throw new Failure(hostError(reply.kind, reply.message));
               return reply.value;
+            },
+            notify: async (notification: OutgoingNotification) => {
+              const org = this.#orgOf(config);
+              const ns = this.env.SF_ORG_HOST;
+              if (org === null || ns === undefined)
+                throw new Failure(hostError("unavailable", "No Organization here."));
+              return euStub(ns, org).notify(config.setup.app.id, notification);
             },
           }),
       ...(bridge === undefined ? {} : { bridge }),

@@ -11,10 +11,17 @@ import {
 } from "@stackforge/contracts/host-api";
 
 import { byteLength, fromBase64, toBase64 } from "./bytes.ts";
+import { fingerprint } from "./digest.ts";
 import { SqlFailure, scalar, type SqlCell, type SqlDriver, type SqlParam } from "./driver.ts";
 
 export type QueryResult = OpResult<"database.query">;
 export type Statement = { sql: string; params: SqlValue[] };
+export type TrackedStatement = Statement & { track?: boolean | undefined };
+export type Batch = {
+  statements: Statement[];
+  /** The reads the statements were decided on (`database.batch`, `reads`). */
+  reads?: { revision: string; queries: (Statement & { digest: string })[] } | undefined;
+};
 
 /** Statements an app may not run: the schema changes only through the bundle's migrations. */
 const forbidden =
@@ -46,14 +53,20 @@ export class Failure extends Error {
 
 const FAILURE = Symbol.for("stackforge.host-failure");
 
-/** One database resource. `readOnly`: the data domain is granted for reading only. */
+/**
+ * One database resource. `readOnly`: the data domain is granted for reading only. `epoch` names
+ * the time the database has been open: SQLite counts the changes of one connection only, so a
+ * count means nothing after a restart, and a revision of another epoch never matches.
+ */
 export class AppDatabase {
   readonly #driver: SqlDriver;
   readonly #readOnly: boolean;
+  readonly #epoch: string;
 
-  constructor(driver: SqlDriver, readOnly = false) {
+  constructor(driver: SqlDriver, readOnly = false, epoch: string = crypto.randomUUID()) {
     this.#driver = driver;
     this.#readOnly = readOnly;
+    this.#epoch = epoch;
   }
 
   /** Applies a bundle's migrations, in order, in one transaction. */
@@ -63,14 +76,43 @@ export class AppDatabase {
     });
   }
 
-  query(statement: Statement): QueryResult {
-    return this.#guarded(() => this.#run(statement, 0));
+  query({ track, ...statement }: TrackedStatement): QueryResult {
+    return this.#guarded(() => {
+      const result = this.#run(statement, 0);
+      return track === true
+        ? { ...result, read: { revision: this.#revision(), digest: digestOf(result) } }
+        : result;
+    });
   }
 
-  batch(statements: Statement[]): { results: QueryResult[] } {
-    return this.#guarded(() => ({
-      results: statements.map((statement, index) => this.#run(statement, index)),
-    }));
+  batch({ statements, reads }: Batch): { results: QueryResult[] } {
+    return this.#guarded(() => {
+      if (reads !== undefined) this.#check(reads);
+      return { results: statements.map((statement, index) => this.#run(statement, index)) };
+    });
+  }
+
+  #changes(): number {
+    return Number(scalar(this.#driver.exec("SELECT total_changes()")));
+  }
+
+  #revision(): string {
+    return `${this.#epoch}:${this.#changes()}`;
+  }
+
+  /** Refuses a batch decided on rows that are no longer the ones there. */
+  #check(reads: NonNullable<Batch["reads"]>): void {
+    if (reads.revision === this.#revision()) return;
+    const holds =
+      reads.queries.length > 0 &&
+      reads.queries.every(
+        ({ digest, ...query }, index) => digestOf(this.#run(query, index)) === digest,
+      );
+    if (!holds) {
+      throw new Failure(
+        hostError("precondition_failed", "The data this batch was decided on changed meanwhile."),
+      );
+    }
   }
 
   /**
@@ -78,10 +120,10 @@ export class AppDatabase {
    * everything back: a Durable Object cannot set `query_only`, so the count of changes decides.
    */
   #guarded<T>(work: () => T): T {
-    const before = this.#readOnly ? Number(scalar(this.#driver.exec("SELECT total_changes()"))) : 0;
+    const before = this.#readOnly ? this.#changes() : 0;
     return this.#driver.transaction(() => {
       const result = work();
-      if (this.#readOnly && Number(scalar(this.#driver.exec("SELECT total_changes()"))) > before) {
+      if (this.#readOnly && this.#changes() > before) {
         throw new Failure(
           hostError("permission_denied", "This statement writes to data granted for reading only."),
         );
@@ -153,6 +195,11 @@ export class AppDatabase {
       throw new Failure(hostError("sql_error", `Statement ${index}: ${error.message}`));
     }
   }
+}
+
+/** The rows of a read as one mark: compared only with a mark made here. */
+function digestOf(result: QueryResult): string {
+  return fingerprint(JSON.stringify([result.columns, result.rows]));
 }
 
 function toSqlite(value: SqlValue): SqlParam {

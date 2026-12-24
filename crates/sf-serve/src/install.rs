@@ -201,6 +201,10 @@ impl LiveApp {
             &sink,
             app::Extras {
                 admin: self.admin.clone(),
+                inbox: self
+                    .org
+                    .as_ref()
+                    .map(|org| crate::hub::inbox_for(org, &self.name)),
                 realtime: None,
                 file_origin: self.org.as_ref().map(|org| org.origin(&self.name)),
                 bridges: Some((

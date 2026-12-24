@@ -40,6 +40,7 @@ beforeAll(async () => {
       description: "hello behind the front door",
       app: { id: "local.hello", version: "0.1.0" },
       resources: [{ kind: "database", name: "main", migrations }],
+      grants: ["notifications.in-app"],
     }),
   });
 }, 60_000);
@@ -293,6 +294,61 @@ describe("the front door of an Organization", () => {
     // The person is listed by the Org Host, so their own ops answer.
     const reply = await call("person.preferences.get", {});
     expect(JSON.stringify(reply)).toContain('"ok":true');
+    // What the app sends a person waits in their inbox, read from any address of theirs.
+    const notify = (to: string, title: string) =>
+      call("notification.send", { person: to, title, link: "/greetings" });
+    expect(await notify(person, "First")).toMatchObject({
+      ok: true,
+      result: { status: "delivered" },
+    });
+    expect(await notify(person, "Second")).toMatchObject({ ok: true });
+    expect(await notify("per_0123456789ABCDEFGHJKMNPQRS", "Nobody")).toMatchObject({
+      ok: false,
+      error: { kind: "precondition_failed" },
+    });
+    const other = (await org("addPerson", { name: "Omar", email: "omar@acme.test" })) as string;
+    expect(await notify(other, "For Omar")).toMatchObject({ ok: true });
+    // Until the app is one they may open, it shows nothing there.
+    expect(await org("inboxOf", person, null)).toMatchObject({ unread: 0, entries: [] });
+    await org("installApp", "local.hello", {});
+    await org("addToTeam", person, "admin");
+    await org("addToTeam", other, "admin");
+    const { token } = (await org("startSession", person, "passkey")) as { token: string };
+    const coded = await at(`${SIGN_IN}/?app=hello&return=/`, { cookie: `__Host-sf_org=${token}` });
+    const cookie = setCookie(await at(coded.headers.get("location") ?? ""));
+    const inbox = async (query = "") =>
+      (await (await at(`${APP}/_sf/notifications${query}`, { cookie })).json()) as {
+        unread: number;
+        notifications: { id: string; title: string; read: boolean }[];
+        next: string | null;
+      };
+    const first = await inbox();
+    expect(first).toMatchObject({
+      unread: 2,
+      notifications: [
+        { title: "Second", app: "hello", url: `${APP}/greetings`, read: false },
+        { title: "First" },
+      ],
+      next: null,
+    });
+    const second = first.notifications[0]!.id;
+    expect((await inbox(`?before=${second}`)).notifications.map((n) => n.title)).toEqual(["First"]);
+    const mark = async (what: string, headers = { "x-stackforge-request": "1" } as object) =>
+      (
+        await at(`${APP}/_sf/notifications/${what}`, {
+          method: "POST",
+          cookie,
+          headers: headers as Record<string, string>,
+        })
+      ).status;
+    expect(await mark(`${second}/read`, {})).toBe(403);
+    expect(await mark(`${second}/read`)).toBe(200);
+    expect(await inbox()).toMatchObject({ unread: 1, notifications: [{ read: true }, {}] });
+    const theirs = (await org("inboxOf", other, null)) as { entries: { id: string }[] };
+    expect(await mark(`${theirs.entries[0]!.id}/read`)).toBe(404);
+    expect(await mark("read-all")).toBe(200);
+    expect((await inbox()).unread).toBe(0);
+    expect((await at(`${APP}/_sf/notifications`)).status).toBe(401);
     // A person it does not list is unknown.
     const ghost = await app(
       "issueRequestTicket",
