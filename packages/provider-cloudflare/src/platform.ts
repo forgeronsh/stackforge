@@ -166,8 +166,8 @@ export class OrgHostObject extends BaseOrgHost {
     const env = this.env as PlatformBindings;
     const control = env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control"));
     return app.startsWith("forgeron.")
-      ? control.installBaseApp(this.handle(), app)
-      : control.installListing(this.handle(), app, by);
+      ? control.installBaseApp(this.address(), app)
+      : control.installListing(this.address(), app, by);
   }
 
   protected override async mailInvitation(

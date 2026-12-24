@@ -8,7 +8,7 @@
  */
 import { REALTIME_PATH } from "@stackforge/contracts/realtime";
 
-import { addressOf, consoleOrigin, orgOrigin } from "./address.ts";
+import { addressOf, consoleOrigin, mainPlace, orgOrigin, type Place } from "./address.ts";
 import { REALTIME_PERSON_HEADER } from "./realtime.ts";
 import { serveAsset, type AssetReader } from "./assets.ts";
 import { ORG_ICON_PATH, iconResponse } from "./icon.ts";
@@ -36,7 +36,10 @@ export { APP_COOKIE, ORG_COOKIE, type PlatformMail } from "./http.ts";
 
 export interface Door
   extends SignInDoor, Partial<Omit<AccountDoor, "domain" | "mail" | "orgHost">> {
-  /** The control plane: where present, an Organization it does not list answers 404. */
+  /**
+   * The control plane: where present, an Organization or an instance it does not list answers
+   * 404. Without it, each address is an Organization of its own.
+   */
   control?(): DurableObjectStub<ControlObject>;
   appHost(name: string): DurableObjectStub<AppHostObject>;
   /** The code of an installed app: the bundle `digest` names, `null` before any install. */
@@ -68,18 +71,20 @@ function withoutPlatformCookies(request: Request): Headers {
  * nothing; a deleted Organization goes on answering for this long, in each isolate.
  */
 const LISTED_FOR_MS = 15_000;
-const listed = new Map<string, number>();
+const listed = new Map<string, { place: Place; until: number }>();
 
-async function organizationListed(door: Door, org: string): Promise<boolean> {
+/** What the instance at the label `address` goes by, `null` when none answers there. */
+async function placeAt(door: Door, address: string): Promise<Place | null> {
+  if (door.control === undefined) return mainPlace(address);
   const now = Date.now();
-  const until = listed.get(org);
-  if (until !== undefined && until > now) return true;
-  const exists = await door.control!().exists(org);
-  if (exists) {
+  const known = listed.get(address);
+  if (known !== undefined && known.until > now) return known.place;
+  const place = await door.control().place(address);
+  if (place !== null) {
     if (listed.size > 1000) listed.clear();
-    listed.set(org, now + LISTED_FOR_MS);
-  } else listed.delete(org);
-  return exists;
+    listed.set(address, { place, until: now + LISTED_FOR_MS });
+  } else listed.delete(address);
+  return place;
 }
 
 export async function frontDoor(request: Request, door: Door): Promise<Response> {
@@ -103,16 +108,16 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
   if (address.kind === "apex")
     return redirect(consoleOrigin(door), { "cache-control": "no-store" });
   // An Organization answers only while the control plane lists it: deleted, it is gone.
-  if (door.control && !(await organizationListed(door, address.org)))
-    return json(404, "NOT_FOUND", "No such Organization.");
+  const place = await placeAt(door, address.org);
+  if (place === null) return json(404, "NOT_FOUND", "No such Organization.");
   if (address.kind === "moved") return movedAnswer(request, url, address.hostname);
-  const org = door.orgHost(address.org);
+  const org = door.orgHost(place.storage);
 
   // The Organization's own icon, for its tabs: before any session is asked for, so that the
   // signed-out pages have it too.
   const reads = request.method === "GET" || request.method === "HEAD";
   if (url.pathname === ORG_ICON_PATH && reads)
-    return iconResponse(door.control ? await door.control().iconOf(address.org) : null);
+    return iconResponse(door.control ? await door.control().iconOf(place.organization) : null);
   // A browser asks for /favicon.* on its own, signed out too: nobody has an app's own file
   // to show yet, so the Organization's icon answers (signed in, the app's file comes first).
   if (
@@ -120,7 +125,7 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
     reads &&
     !(request.headers.get("cookie") ?? "").includes("__Host-sf_")
   )
-    return iconResponse(door.control ? await door.control().iconOf(address.org) : null);
+    return iconResponse(door.control ? await door.control().iconOf(place.organization) : null);
 
   if (address.kind === "org") {
     // The MCP address of the Organization: its tools, and the OAuth that opens them.
@@ -138,7 +143,7 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
           ...(door.assets ? { assets: door.assets } : {}),
           nameOf: async (name) => (door.control ? await door.control().nameOf(name) : null),
         },
-        address.org,
+        place,
       );
     // Apps cleared for the Organization's own address answer there, around the sign-in's own
     // paths: the hub at the root, Administration under /admin.
@@ -159,13 +164,13 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
           request,
           url,
           door,
-          address.org,
+          place,
           routed.found.installed,
           routed.found.base,
           routed.resolved,
         );
     }
-    return signIn(request, url, door, address.org);
+    return signIn(request, url, door, place);
   }
   const routed = await org.routeApp(address.app, request.headers.get("cookie"));
   const installed = routed.installed;
@@ -176,7 +181,7 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
     return redirect(`${orgOrigin(address.org, door.domain)}${moved}${url.pathname}${url.search}`, {
       "cache-control": "no-store",
     });
-  return app(request, url, door, address.org, installed, "", routed.resolved);
+  return app(request, url, door, place, installed, "", routed.resolved);
 }
 
 /**
@@ -231,12 +236,12 @@ async function app(
   request: Request,
   full: URL,
   door: Door,
-  orgName: string,
+  place: Place,
   installed: InstalledApp,
   base = "",
   known?: Resolution | null,
 ): Promise<Response> {
-  const org = door.orgHost(orgName);
+  const org = door.orgHost(place.storage);
   if (base !== "" && full.pathname === base)
     return redirect(`${base}/${full.search}`, { "cache-control": "no-store" });
   const url = new URL(full);
@@ -249,7 +254,7 @@ async function app(
     const token = cookie(request, sessionCookie);
     if (token !== undefined) await org.signOutFromApp(token, installed.app);
     return redirect(
-      `${orgOrigin(orgName, door.domain)}/signed-out`,
+      `${orgOrigin(place.address, door.domain)}/signed-out`,
       {
         "cache-control": "no-store",
         "set-cookie": `${sessionCookie}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`,
@@ -290,7 +295,7 @@ async function app(
         ? null
         : await org.resolve(token, installed.app);
   if (!resolved?.ok) {
-    const there = new URL(`${orgOrigin(orgName, door.domain)}/`);
+    const there = new URL(`${orgOrigin(place.address, door.domain)}/`);
     there.searchParams.set("app", installed.slug);
     there.searchParams.set("return", `${full.pathname}${full.search}`);
     // A page is sent to sign in; an API call is told why.
@@ -315,7 +320,7 @@ async function app(
     if (!sameOrigin(request, full))
       return json(403, "FORBIDDEN", "Open the socket from the app's own pages.");
     const p = resolved.person;
-    return door.appHost(`${orgName}/${installed.app}`).fetch(
+    return door.appHost(`${place.storage}/${installed.app}`).fetch(
       new Request(`https://app-host.internal${REALTIME_PATH}`, {
         headers: {
           upgrade: "websocket",
@@ -333,12 +338,12 @@ async function app(
   // What the shared bar and the hub read: the door's own answers, with this app's cookie.
   if (isHubPath(url.pathname))
     return hubAnswer(request, url, {
-      org: orgName,
+      org: place.address,
       domain: door.domain,
       host: org,
       installed,
       person: resolved.person,
-      name: async () => (door.control ? await door.control().nameOf(orgName) : null),
+      name: async () => (door.control ? await door.control().nameOf(place.address) : null),
       assets: door.assets,
     });
 
@@ -347,11 +352,11 @@ async function app(
   if (served !== null) return served;
   // An app without a favicon of its own shows the Organization's icon in the tab.
   if (FAVICON.test(url.pathname) && (request.method === "GET" || request.method === "HEAD")) {
-    const icon = door.control ? await door.control().iconOf(orgName) : null;
+    const icon = door.control ? await door.control().iconOf(place.organization) : null;
     if (icon !== null) return iconResponse(icon);
   }
 
-  const hostName = `${orgName}/${installed.app}`;
+  const hostName = `${place.storage}/${installed.app}`;
   const answer = await dispatch({
     request:
       base === ""
@@ -360,7 +365,7 @@ async function app(
     host: door.appHost(hostName),
     hostName,
     capability: door.capability,
-    code: door.code(orgName, installed.app, installed.digest),
+    code: door.code(place.storage, installed.app, installed.digest),
     person: resolved.person,
     later: door.later,
   });

@@ -538,6 +538,11 @@ export default {
           ((await bucket?.list(prefix)) ?? []).filter((key) => !key.startsWith("\u0000")),
         );
       if (request.method === "DELETE") await bucket?.delete([url.searchParams.get("key") ?? ""]);
+      if (request.method === "PUT")
+        await bucket?.put(
+          url.searchParams.get("key") ?? "",
+          Uint8Array.from(atob(await request.text()), (c) => c.charCodeAt(0)),
+        );
       const bytes = await bucket?.get(url.searchParams.get("key") ?? "");
       return Response.json(bytes ? btoa(String.fromCharCode(...bytes)) : null);
     }

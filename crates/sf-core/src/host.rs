@@ -217,6 +217,8 @@ pub mod limits {
     pub const PEOPLE_IDS: usize = 100;
     pub const PEOPLE_SEARCH_LIMIT: u64 = 50;
     pub const PREFERENCES_BYTES: usize = 65_536;
+    /// The longest window of a rate limit: a year.
+    pub const RATE_WINDOW_SECONDS: i64 = 31_536_000;
     pub const SECRET_BYTES: usize = 16_384;
     pub const REALTIME_MESSAGE_BYTES: usize = 32_768;
     pub const HTTP_BODY_BYTES: usize = 8_388_608;
@@ -248,6 +250,7 @@ pub mod limits {
             "people_ids": PEOPLE_IDS,
             "people_search_limit": PEOPLE_SEARCH_LIMIT,
             "preferences_bytes": PREFERENCES_BYTES,
+            "rate_window_seconds": RATE_WINDOW_SECONDS,
             "secret_bytes": SECRET_BYTES,
             "realtime_message_bytes": REALTIME_MESSAGE_BYTES,
             "http_body_bytes": HTTP_BODY_BYTES,
@@ -339,6 +342,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("person.preferences.get", None),
     ("person.preferences.put", None),
     ("audit.record", None),
+    ("rate.take", None),
     ("admin.members.list", None),
     ("admin.members.invite", None),
     ("admin.members.set_disabled", None),

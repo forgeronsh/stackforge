@@ -69,7 +69,12 @@ export interface WorkerOptions {
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-const fail = (error: StackforgeError) => json(error.status, { ok: false, error: error.toJSON() });
+const fail = (error: StackforgeError) => {
+  const response = json(error.status, { ok: false, error: error.toJSON() });
+  if (error.details.retryAfter !== undefined)
+    response.headers.set("retry-after", String(Math.ceil(error.details.retryAfter)));
+  return response;
+};
 
 /** What runs outside a run, or without a host op of its own yet, is printed as JSON lines. */
 function consoleSinks(outbox: Delivery[]): Sinks {

@@ -154,8 +154,13 @@ export interface AppCode {
 export interface AppHostConfig {
   setup: HostSetup;
   migrations: Record<string, string[]>;
-  /** The name of this host (`<org>/<app>`): the capability of a job is bound to it. */
+  /**
+   * The name of this host (`<org>/<app>`, the first part the instance's name in storage): the
+   * capability of a job is bound to it.
+   */
   name?: string;
+  /** The label of the instance's address; absent, the first part of `name` (the main one). */
+  address?: string;
   /** The crons of the manifest (`jobs`). */
   crons?: CronJob[];
   /** The bundle that serves (`sha256:` of its bundle.json): where the platform finds its code. */
@@ -208,13 +213,14 @@ export interface AppData {
 }
 
 /**
- * The host's tables a backup keeps: the audit is never rewound, tickets are short-lived, and a
- * mail that waits to leave would leave again after a restore. Logs and counters say what
- * happened here: a restore changes neither.
+ * The host's tables a backup keeps: the audit is never rewound, tickets and the counts of rate
+ * limits are short-lived, and a mail that waits to leave would leave again after a restore. Logs
+ * and counters say what happened here: a restore changes neither.
  */
 const backedUp = (table: string) =>
   table !== "sf_audit" &&
   table !== "sf_ticket" &&
+  table !== "sf_rate" &&
   table !== "sf_rt_joined" &&
   !(TELEMETRY_TABLES as readonly string[]).includes(table) &&
   !isMailQueueTable(table);
@@ -984,7 +990,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /** The mailer of this app, when it is installed in an Organization of a platform that sends. */
   #mailer(): AppMailer | null {
-    const [org, app] = this.#config?.name?.split("/") ?? [];
+    const [storage, app] = this.#config?.name?.split("/") ?? [];
+    const org = this.#config?.address ?? storage;
     return org === undefined || app === undefined || org === "" || app === ""
       ? null
       : this.mailer({ org, app });
@@ -1314,7 +1321,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
    */
   #fileUrls(config: AppHostConfig): Pick<HostDeps, "fileUrl"> {
     const { SF_BLOB_BUCKET: bucket, SF_DOMAIN: domain, SF_BACKUP_KEY: secret } = this.env;
-    const [org, app] = config.name?.split("/") ?? [];
+    const [storage, app] = config.name?.split("/") ?? [];
+    const org = config.address ?? storage;
     if (bucket === undefined || domain === undefined || secret === undefined) return {};
     if (org === undefined || app === undefined || org === "" || app === "") return {};
     const host = this.ctx.id.toString();
