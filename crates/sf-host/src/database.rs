@@ -966,9 +966,15 @@ mod tests {
             db.search(&args, &clock, clock.started(), None).unwrap()["hits"].clone()
         };
         let one = json!([{ "id": "a", "approximate": true }]);
-        let mut db = Database::open(Some(&path), "main", &migrations, false, &BTreeMap::new())
-            .unwrap()
-            .0;
+        let mut db = Database::open(
+            Some(&path),
+            "main",
+            &migrations,
+            &std::collections::BTreeMap::new(),
+            false,
+        )
+        .unwrap()
+        .0;
         query(&mut db, "INSERT INTO t VALUES ('a', 'x', 'Bonjour')").unwrap();
         assert_eq!(find(&mut db, "old"), one);
         drop(db);
@@ -976,9 +982,15 @@ mod tests {
             "0002",
             "UPDATE t SET title = old; ALTER TABLE t DROP COLUMN old",
         ));
-        let mut db = Database::open(Some(&path), "main", &migrations, false, &BTreeMap::new())
-            .unwrap()
-            .0;
+        let mut db = Database::open(
+            Some(&path),
+            "main",
+            &migrations,
+            &std::collections::BTreeMap::new(),
+            false,
+        )
+        .unwrap()
+        .0;
         query(&mut db, "UPDATE t SET title = title || ' à tous'").unwrap();
         assert_eq!(find(&mut db, "title"), one);
     }
