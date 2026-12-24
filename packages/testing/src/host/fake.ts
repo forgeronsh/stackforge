@@ -59,7 +59,7 @@ export class HostFake {
   readonly outbox: CapturedMail[] = [];
   /** Every notification sent, oldest first. */
   readonly notifications: (OutgoingNotification & { id: string; at: string })[] = [];
-  /** Every realtime message the app published, oldest first: nobody is connected to a fake. */
+  /** Every realtime message the app published, oldest first, whoever was connected. */
   readonly published: { channel: string; key: string | null; event: string; data: unknown }[] = [];
   /** What the host keeps of the runs: `telemetry.search(...)` reads what the app logged. */
   readonly telemetry: Telemetry;
@@ -93,6 +93,10 @@ export class HostFake {
       fileUrl?: HostDeps["fileUrl"];
       /** Answers the calls outside (`http.fetch`); absent, what the header's `outside` says. */
       outside?: HostDeps["outside"];
+      /** Who joined the app's channels; absent, nobody is connected. */
+      realtime?: HostDeps["realtime"];
+      /** The Vault; absent, the header's `secrets` and `person_secrets`. */
+      secret?: HostDeps["secret"];
       /** The request ids of the test itself, whose calls no simulated failure touches. */
       own?: readonly string[];
     } = {},
@@ -151,8 +155,10 @@ export class HostFake {
             ? run()
             : this.faults.around(call, run),
         actor: (ticket) => h.tickets[ticket] ?? this.#tickets.get(ticket),
-        secret: (name, person) =>
-          person === undefined ? h.secrets[name] : h.person_secrets[person]?.[name],
+        secret:
+          options.secret ??
+          ((name, person) =>
+            person === undefined ? h.secrets[name] : h.person_secrets[person]?.[name]),
         person,
         directory: () => ({ people: h.people, teams: h.teams }),
         sender: (appId, fromName) => ({ email: devSender(appId), name: fromName ?? appId }),
@@ -162,7 +168,7 @@ export class HostFake {
         outside: options.outside ?? recordedOutside(h.outside),
         realtime: (channel, key, event, data) => {
           this.published.push({ channel, key: key ?? null, event, data });
-          return 0;
+          return options.realtime?.(channel, key, event, data) ?? 0;
         },
         notify: (n) => {
           const id = nextId("ntf");

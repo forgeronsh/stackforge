@@ -4,6 +4,7 @@
 // in play: a permission taken away in a test is refused as on a real host, and the refusal is
 // in the audit.
 import type { Screen } from "@stackforge/blocks";
+import type { Json } from "@stackforge/contracts/realtime";
 import type { AppSpan, AuditEvent } from "@stackforge/contracts/host-api";
 import {
   HostFake,
@@ -46,6 +47,7 @@ import { hostError } from "@stackforge/contracts/host-api";
 import { HostSession, MAIN, type HostTransport } from "./runtime/host.ts";
 import { tableSql } from "./runtime/migrations.ts";
 import { Registry, type Source } from "./runtime/registry.ts";
+import { TestPages, type TestPage } from "./testing/pages.ts";
 
 export interface TestAppOptions {
   /** The default export of app.ts. */
@@ -172,6 +174,19 @@ export interface TestApp {
     readonly calls: readonly OutsideCall[];
     reply(address: string, answer: Answer | readonly Answer[]): void;
   };
+  /**
+   * Opens a page of the current person on a realtime channel: `messages` is what it receives,
+   * `members` who it sees. Refused as a real page is (the channel's `access`, `authorize`).
+   */
+  join(channel: string, options?: { key?: string; presence?: Json }): Promise<TestPage>;
+  /**
+   * The Vault: changes a secret while the app runs (a rotated key), or removes it. `person` for
+   * the secret of scope `person` that this person gave.
+   */
+  readonly secrets: {
+    set(name: string, value: string, of?: { person: string }): void;
+    unset(name: string, of?: { person: string }): void;
+  };
   /** Replaces names of the context (a service, a table) for the next calls. */
   override(values: Record<string, unknown>): void;
   readonly events: {
@@ -266,6 +281,36 @@ export function testApp(options: TestAppOptions): TestApp {
 
   const fileAccess = fileLimits({ resources: registry.app.resources });
   const addresses = new Map<string, FileUrlGrant>();
+  const vault = { ...options.secrets };
+  const personVaults = new Map(
+    Object.entries(options.personSecrets ?? {}).map(([id, given]) => [id, { ...given }]),
+  );
+  const vaultOf = (name: string, of?: { person: string }): Record<string, string> => {
+    if (!(of === undefined ? registry.secrets : registry.personSecrets).includes(name))
+      throw new TypeError(
+        `app.ts declares no ${of === undefined ? "" : "person "}secret \`${name}\`.`,
+      );
+    if (of === undefined) return vault;
+    const given = personVaults.get(of.person) ?? {};
+    personVaults.set(of.person, given);
+    return given;
+  };
+  const pages = new TestPages(registry.app.realtime ?? {}, async (person, action, where) => {
+    const caller: Caller = {
+      person: { kind: "user", ...person },
+      requestId: `req_${String((counter += 1)).padStart(4, "0")}`,
+      ticket: host.ticket({ kind: "user", id: person.id }),
+      ...(options.instance === undefined ? {} : { instance: options.instance }),
+    };
+    try {
+      const reply = await engine.run(action, { channel: where.ch, key: where.key ?? null }, caller);
+      return reply === true || (reply as { allow?: unknown } | null)?.allow === true;
+    } catch (error) {
+      // As on a real host: an action that refuses says no, one that breaks could not decide.
+      if (isStackforgeError(error) && error.status < 500) return false;
+      throw error;
+    }
+  });
   const world = new World(options.http, options.fetch);
   const host = new HostFake(
     {
@@ -301,8 +346,6 @@ export function testApp(options: TestAppOptions): TestApp {
         ...registry.channels.map((name) => ({ kind: "realtime" as const, name })),
       ],
       agreements: options.agreements ?? (registry.app.data ?? []).map((d) => d.domain),
-      secrets: options.secrets ?? {},
-      person_secrets: options.personSecrets ?? {},
       grants,
       people: options.people ?? {},
       teams: options.teams ?? {},
@@ -322,6 +365,9 @@ export function testApp(options: TestAppOptions): TestApp {
         return url;
       },
       outside: world.outside,
+      realtime: pages.publish,
+      secret: (name, person) =>
+        person === undefined ? vault[name] : personVaults.get(person)?.[name],
       own: [SEED, ROWS],
       bridges: Object.fromEntries(
         [...registry.consumes.values()].map((c) => {
@@ -544,6 +590,22 @@ export function testApp(options: TestAppOptions): TestApp {
       fail: (op, how) => host.faults.add(op, how),
       recover: () => host.faults.clear(),
       http: { calls: world.calls, reply: (address, answer) => world.reply(address, answer) },
+      join: (channel, how) => {
+        if (person.kind !== "user") throw new TypeError("Only a person opens a page.");
+        return pages.open(
+          { id: person.id, name: person.name ?? null, levels: [...person.levels] },
+          channel,
+          how,
+        );
+      },
+      secrets: {
+        set: (name, value, of) => {
+          vaultOf(name, of)[name] = value;
+        },
+        unset: (name, of) => {
+          delete vaultOf(name, of)[name];
+        },
+      },
       override: (values) => {
         overrides = { ...overrides, ...values };
       },
@@ -622,3 +684,4 @@ export {
   type OutsideCall,
 } from "@stackforge/testing";
 export { OrgFake, type OrgApp, type OrgFakeOptions } from "@stackforge/testing";
+export type { PageMessage, TestPage } from "./testing/pages.ts";

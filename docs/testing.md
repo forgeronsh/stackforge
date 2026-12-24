@@ -57,6 +57,25 @@ t.recover(); // ends them all
 
 The rows a test reads and writes itself (`t.rows`, `t.seed`) never fail.
 
+## Realtime
+
+`t.join(channel, { key, presence })` opens a page of the current person on a channel. It is refused
+as a real page is: by the channel's `access`, or by its `authorize` action.
+
+```ts
+const alice = await t.as({ id: "alice", levels: ["read"] }).join("order", { key: "o1" });
+await t.run(orders.pay, { order: "o1" });
+expect(alice.messages).toEqual([{ event: "paid", data: { order: "o1" }, from: null }]);
+```
+
+A page has `messages`, `members` (who is present), `send(event, data)`, `presence(state)` and
+`close()`. `t.published` holds every message of the app, whoever listens.
+
+## Secrets
+
+`t.secrets.set(name, value)` changes a secret while the app runs, and `t.secrets.unset(name)` removes
+it. A third argument, `{ person: "alice" }`, is for a secret that each person gives.
+
 ## The same failures in `stackforge dev`
 
 While `stackforge dev` runs, another terminal makes its calls fail. Nothing in the app changes, and
