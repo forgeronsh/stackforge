@@ -11,15 +11,15 @@
     "resources": [],
     "grants": ["network.fetch"],
     "network": [
-      "api.exemple.fr",
-      "*.files.exemple.fr",
+      "api.example.com",
+      "*.files.example.com",
       "localhost",
       "10.0.0.8",
       "printer.local",
       "intranet"
     ],
     "outside": {
-      "https://api.exemple.fr/v1/rates?day=1": {
+      "https://api.example.com/v1/rates?day=1": {
         "headers": [
           {
             "name": "content-type",
@@ -28,29 +28,29 @@
         ],
         "body": "{\"eur\":1}"
       },
-      "https://api.exemple.fr/echo": {
+      "https://api.example.com/echo": {
         "echo": true
       },
-      "https://api.exemple.fr/moved": {
+      "https://api.example.com/moved": {
         "status": 302,
         "headers": [
           {
             "name": "location",
-            "value": "https://elsewhere.exemple.org/"
+            "value": "https://elsewhere.example.org/"
           }
         ]
       },
-      "https://api.exemple.fr/broken": {
+      "https://api.example.com/broken": {
         "status": 500,
         "body": "oops"
       },
-      "https://api.exemple.fr/slow": {
+      "https://api.example.com/slow": {
         "fails": "timeout"
       },
-      "https://eu.files.exemple.fr/a": {
+      "https://eu.files.example.com/a": {
         "body": "a"
       },
-      "https://files.exemple.fr/a": {
+      "https://files.example.com/a": {
         "body": "a"
       },
       "http://localhost:8080/": {
@@ -89,7 +89,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://api.exemple.fr/v1/rates?day=1"
+              "url": "https://api.example.com/v1/rates?day=1"
             },
             "ctx": {
               "request_id": "req_1",
@@ -130,7 +130,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://api.exemple.fr/echo#part",
+              "url": "https://api.example.com/echo#part",
               "method": "POST",
               "body": "cGluZw==",
               "headers": [
@@ -140,7 +140,7 @@
                 },
                 {
                   "name": "Host",
-                  "value": "evil.exemple.org"
+                  "value": "evil.example.org"
                 },
                 {
                   "name": "Connection",
@@ -161,7 +161,7 @@
             "ok": true,
             "result": {
               "status": 200,
-              "body": "eyJib2R5IjoiY0dsdVp3PT0iLCJoZWFkZXJzIjpbeyJuYW1lIjoiYXV0aG9yaXphdGlvbiIsInZhbHVlIjoiQmVhcmVyIGsxIn0seyJuYW1lIjoiY29udGVudC10eXBlIiwidmFsdWUiOiJ0ZXh0L3BsYWluIn1dLCJtZXRob2QiOiJQT1NUIiwidXJsIjoiaHR0cHM6Ly9hcGkuZXhlbXBsZS5mci9lY2hvIn0="
+              "body": "eyJib2R5IjoiY0dsdVp3PT0iLCJoZWFkZXJzIjpbeyJuYW1lIjoiYXV0aG9yaXphdGlvbiIsInZhbHVlIjoiQmVhcmVyIGsxIn0seyJuYW1lIjoiY29udGVudC10eXBlIiwidmFsdWUiOiJ0ZXh0L3BsYWluIn1dLCJtZXRob2QiOiJQT1NUIiwidXJsIjoiaHR0cHM6Ly9hcGkuZXhhbXBsZS5jb20vZWNobyJ9"
             }
           },
           "audit": [
@@ -188,7 +188,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://api.exemple.fr/echo"
+              "url": "https://api.example.com/echo"
             },
             "ctx": {
               "request_id": "req_1",
@@ -225,7 +225,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://evil.exemple.org/"
+              "url": "https://evil.example.org/"
             }
           },
           "expect": {
@@ -252,7 +252,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://api.exemple.fr.evil.org/"
+              "url": "https://api.example.com.evil.org/"
             }
           },
           "expect": {
@@ -279,7 +279,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://xapi.exemple.fr/"
+              "url": "https://xapi.example.com/"
             }
           },
           "expect": {
@@ -312,7 +312,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://eu.files.exemple.fr/a"
+              "url": "https://eu.files.example.com/a"
             }
           },
           "expect": {
@@ -336,7 +336,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://files.exemple.fr/a"
+              "url": "https://files.example.com/a"
             }
           },
           "expect": {
@@ -369,7 +369,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "http://api.exemple.fr/echo"
+              "url": "http://api.example.com/echo"
             }
           },
           "expect": {
@@ -396,7 +396,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://api.exemple.fr:8443/echo"
+              "url": "https://api.example.com:8443/echo"
             }
           },
           "expect": {
@@ -423,7 +423,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://API.exemple.fr:443/broken"
+              "url": "https://API.example.com:443/broken"
             }
           },
           "expect": {
@@ -689,7 +689,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://api.exemple.fr/moved"
+              "url": "https://api.example.com/moved"
             }
           },
           "expect": {
@@ -699,7 +699,7 @@
               "headers": [
                 {
                   "name": "location",
-                  "value": "https://elsewhere.exemple.org/"
+                  "value": "https://elsewhere.example.org/"
                 }
               ],
               "body": ""
@@ -726,7 +726,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://api.exemple.fr/nowhere"
+              "url": "https://api.example.com/nowhere"
             }
           },
           "expect": {
@@ -752,7 +752,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://api.exemple.fr/slow"
+              "url": "https://api.example.com/slow"
             }
           },
           "expect": {
@@ -784,7 +784,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://api.exemple.fr/v1/rates?day=1"
+              "url": "https://api.example.com/v1/rates?day=1"
             }
           },
           "expect": {
@@ -801,7 +801,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://evil.exemple.org/marie@moreau.fr"
+              "url": "https://evil.example.org/marie@moreau.fr"
             }
           },
           "expect": {
@@ -844,7 +844,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "ftp://api.exemple.fr/"
+              "url": "ftp://api.example.com/"
             }
           },
           "expect": {
@@ -861,7 +861,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://marie:secret@api.exemple.fr/"
+              "url": "https://marie:secret@api.example.com/"
             }
           },
           "expect": {
@@ -878,7 +878,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://api.exemple.fr/echo",
+              "url": "https://api.example.com/echo",
               "method": "CONNECT"
             }
           },
@@ -896,7 +896,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://api.exemple.fr/echo",
+              "url": "https://api.example.com/echo",
               "body": "eA=="
             }
           },
@@ -914,7 +914,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://api.exemple.fr/echo",
+              "url": "https://api.example.com/echo",
               "headers": [
                 {
                   "name": "x",
@@ -937,7 +937,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://api.exemple.fr/echo",
+              "url": "https://api.example.com/echo",
               "headers": [
                 {
                   "name": "a b",
@@ -960,7 +960,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://api.exemple.fr/echo",
+              "url": "https://api.example.com/echo",
               "follow": true
             }
           },
@@ -987,7 +987,7 @@
             "op": "http.fetch",
             "resource": null,
             "args": {
-              "url": "https://api.exemple.fr/echo"
+              "url": "https://api.example.com/echo"
             }
           },
           "expect": {

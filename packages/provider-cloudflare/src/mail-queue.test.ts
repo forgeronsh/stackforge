@@ -47,7 +47,7 @@ const send = (host: string, args: Record<string, unknown> = {}) =>
   post<Reply>(host, "/call", {
     op: "email.send",
     resource: null,
-    args: { to: [{ email: "client@exemple.fr" }], subject: "Quote", text: "Hello", ...args },
+    args: { to: [{ email: "client@example.com" }], subject: "Quote", text: "Hello", ...args },
     ctx: { request_id: "r1", ticket: "tkt" },
   });
 
@@ -78,7 +78,7 @@ describe("the mails of an app, in workerd", () => {
     // 3 MB: more than a row of a Durable Object holds.
     const content = Buffer.alloc(3 * 1024 * 1024, 7).toString("base64");
     const reply = await send("acme/crm", {
-      from_name: "Sales\r\nBcc: evil@exemple.fr",
+      from_name: "Sales\r\nBcc: evil@example.com",
       cc: [{ person: "usr_jeanne" }],
       reply_to: { email: "sales@moreau.fr" },
       html: "<p>Hello</p>",
@@ -93,9 +93,9 @@ describe("the mails of an app, in workerd", () => {
       {
         from: {
           email: "crm-acme@apps.forgeron.test",
-          name: "Sales Bcc: evil@exemple.fr (acme)",
+          name: "Sales Bcc: evil@example.com (acme)",
         },
-        to: ["client@exemple.fr"],
+        to: ["client@example.com"],
         cc: [{ email: "jeanne@moreau.fr", name: "Jeanne Moreau" }],
         replyTo: "sales@moreau.fr",
         subject: "Quote",
@@ -163,7 +163,7 @@ describe("the mails of an app, in workerd", () => {
 
   it("stop at 500 recipients in 24 hours", async () => {
     await open("acme/many");
-    const fifty = Array.from({ length: 50 }, (_, i) => ({ email: `c${i}@exemple.fr` }));
+    const fifty = Array.from({ length: 50 }, (_, i) => ({ email: `c${i}@example.com` }));
     for (let i = 0; i < 10; i += 1)
       expect(await send("acme/many", { to: fifty })).toMatchObject({ ok: true });
     const refused = await send("acme/many", { idempotency_key: "late" });
