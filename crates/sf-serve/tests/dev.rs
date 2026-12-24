@@ -321,7 +321,7 @@ fn a_version_that_does_not_start_leaves_the_last_good_one() {
     // A good version replaces it, and the request in progress is answered by the one it began on.
     dev.write(
         "worker/index.js",
-        &good.replace("return json(\"done\")", "return json(\"new\")"),
+        &good.replace("return json(\"slow\")", "return json(\"new\")"),
     );
     let slow = std::thread::spawn({
         let url = url.clone();
@@ -330,7 +330,7 @@ fn a_version_that_does_not_start_leaves_the_last_good_one() {
     std::thread::sleep(Duration::from_millis(300));
     dev.handle().reload(None).unwrap();
     assert_eq!(get_json(&url, "/slow"), json!("new"));
-    assert_eq!(slow.join().unwrap(), json!("done"));
+    assert_eq!(slow.join().unwrap(), json!("slow"));
     // The new version takes the jobs over.
     let set = get_json(&url, "/later");
     eventually("the timer after the reload", || {

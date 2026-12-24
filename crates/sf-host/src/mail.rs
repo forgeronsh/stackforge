@@ -240,7 +240,7 @@ impl CapturedMail {
         let domain = self.from.email.rsplit('@').next().unwrap_or("localhost");
         header("Message-ID", &format!("<{}@{domain}>", self.message_id));
         if let Some(tag) = &self.tag {
-            header("X-Stackforge-Tag", tag);
+            header("X-Stackforge-Tag", &encode_word(tag));
         }
         header("MIME-Version", "1.0");
         let boundary = format!("sf-mixed-{}", self.message_id);
@@ -258,14 +258,16 @@ impl CapturedMail {
             } else {
                 "attachment"
             };
-            let name = attachment.filename.replace('"', "");
+            // Nothing an app gives may end the header it is written in.
+            let plain = |text: &str| text.replace(|c: char| c.is_control() || c == '"', "");
+            let name = encode_word(&plain(&attachment.filename));
             let _infallible = write!(
                 out,
                 "Content-Type: {}; name=\"{name}\"\r\nContent-Disposition: {disposition}; filename=\"{name}\"\r\nContent-Transfer-Encoding: base64\r\n",
-                attachment.content_type
+                plain(&attachment.content_type)
             );
             if let Some(id) = &attachment.inline_id {
-                let _infallible = write!(out, "Content-ID: <{id}>\r\n");
+                let _infallible = write!(out, "Content-ID: <{}>\r\n", plain(id));
             }
             out.push_str("\r\n");
             out.push_str(&wrapped_base64(&attachment.bytes));
@@ -372,6 +374,19 @@ mod tests {
         assert!(eml.contains("multipart/alternative"));
         assert!(eml.contains("filename=\"a.txt\""));
         assert!(eml.ends_with("--sf-mixed-eml_0001--\r\n"));
+    }
+
+    #[test]
+    fn an_app_cannot_write_headers_of_its_own() {
+        let mut mail = sample();
+        mail.tag = Some("a\r\nBcc: x@y.z".into());
+        for attachment in &mut mail.attachments {
+            attachment.filename = "a\r\nX-Evil: 1.txt".into();
+            attachment.content_type = "text/plain\r\nX-Evil: 1".into();
+        }
+        let eml = mail.to_eml();
+        assert!(!eml.contains("\r\nX-Evil"), "{eml}");
+        assert!(!eml.contains("\r\nBcc"), "{eml}");
     }
 
     #[test]

@@ -608,6 +608,7 @@ impl Runtime {
             &self.tickets,
             &self.sink,
             app::Extras {
+                mailer: None,
                 admin: None,
                 realtime: Some(Arc::clone(&self.realtime)),
                 file_origin: Some(self.url.clone()),

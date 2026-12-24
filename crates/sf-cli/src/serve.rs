@@ -103,6 +103,7 @@ pub fn run(term: &Term, args: &ServeArgs) -> Result<Exit, Failure> {
 
     let step = term.step("Starting", "front door, sign-in, apps");
     let config = ServeConfig {
+        server: None,
         apps,
         state_dir: state_dir.clone(),
         listen: ([127, 0, 0, 1], args.port).into(),
@@ -509,7 +510,7 @@ impl Printer {
                 &format!("{} runtime: {status}", p.dim("·")),
                 json!({ "kind": "integrity", "status": status }),
             ),
-            ServeEvent::Listening { .. } => {}
+            ServeEvent::Listening { .. } | ServeEvent::Server(_) => {}
         }
     }
 }

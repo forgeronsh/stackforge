@@ -88,7 +88,7 @@ export default {
     }
     if (url.pathname === "/slow") {
       await new Promise((done) => setTimeout(done, 1000));
-      return json("done");
+      return json("slow");
     }
     if (url.pathname === "/crash") {
       // Out of the request: nothing catches it, and the process exits.
