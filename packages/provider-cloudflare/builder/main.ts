@@ -11,12 +11,15 @@ import { createInterface } from "node:readline";
 
 import { BUNDLE, build, type Layout, type Run } from "./steps.ts";
 
+/** The folder it works in, its home too: `/work` in the image, another in the tests. */
+const root = process.env.STACKFORGE_BUILDER_ROOT ?? "/work";
+
 const layout: Layout = {
-  source: "/work/src",
-  out: "/work/out",
-  archive: "/work/source.tgz",
+  source: `${root}/src`,
+  out: `${root}/out`,
+  archive: `${root}/source.tgz`,
   bun: process.env.STACKFORGE_BUN ?? process.execPath,
-  stackforge: "/usr/local/bin/stackforge",
+  stackforge: process.env.STACKFORGE_BUILDER_CLI ?? "/usr/local/bin/stackforge",
   confinement: process.env.STACKFORGE_CONFINEMENT === "vm" ? "vm" : "landlock",
 };
 
@@ -32,7 +35,7 @@ const run: Run = (program, args, options) =>
       cwd: options.cwd,
       env: {
         PATH: process.env.PATH ?? "/usr/bin:/bin",
-        HOME: "/work",
+        HOME: root,
         ...(existsSync(INTERCEPT_CA) ? { NODE_EXTRA_CA_CERTS: INTERCEPT_CA } : {}),
         ...options.env,
       },
@@ -46,7 +49,7 @@ const run: Run = (program, args, options) =>
 
 let started = false;
 
-createServer((request, response) => {
+const server = createServer((request, response) => {
   void (async () => {
     const path = new URL(request.url ?? "/", "http://builder").pathname;
     if (path === "/contracts" && request.method === "GET") {
@@ -80,4 +83,10 @@ createServer((request, response) => {
     await build(layout, run, (event) => response.write(`${JSON.stringify(event)}\n`));
     response.end();
   })();
-}).listen(8080);
+});
+
+server.listen(Number(process.env.STACKFORGE_BUILDER_PORT ?? "8080"), () => {
+  const address = server.address();
+  // One line for who started it: the port, when it was left to the system (0).
+  console.log(JSON.stringify({ port: typeof address === "object" ? address?.port : address }));
+});

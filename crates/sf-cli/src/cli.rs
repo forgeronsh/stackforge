@@ -350,7 +350,8 @@ pub struct CreateArgs {
     #[arg(long)]
     pub no_install: bool,
 
-    /// Where the Stackforge packages are (phase 1: they are not published yet)
+    /// Copy the Stackforge packages of this folder (a checkout's packages/), not those this
+    /// version of the CLI carries
     #[arg(long, env = "STACKFORGE_PACKAGES")]
     pub packages: Option<PathBuf>,
 }

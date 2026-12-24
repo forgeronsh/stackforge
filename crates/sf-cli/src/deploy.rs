@@ -191,6 +191,27 @@ impl Cloud {
         answer(status, value.to_string().as_bytes())
     }
 
+    /// Gives a `local.*` app its owner before it leaves this computer, in app.ts too: the person
+    /// signed in, whom `create --owner me` stood for. Any other app is left as it is.
+    pub(crate) fn own(&self, term: &Term, project: &mut Project) -> Result<(), Failure> {
+        if !project.is_local() {
+            return Ok(());
+        }
+        let saved = sf_identity::current(&self.settings, &self.client, sf_identity::now())
+            .map_err(failure)?;
+        let Some(handle) = sf_identity::handle_of(&saved) else {
+            return Ok(());
+        };
+        let before = project.id.clone();
+        project.set_owner(&handle)?;
+        term.event(&json!({ "event": "owner", "from": before, "app": project.id }));
+        term.line(&format!(
+            "  {} is now {} in app.ts: the app is yours.",
+            before, project.id
+        ));
+        Ok(())
+    }
+
     /// The Organization to deploy to: the one asked for, or the account's only one.
     fn organization(&self, asked: Option<&str>) -> Result<String, Failure> {
         if let Some(org) = asked {
@@ -448,9 +469,10 @@ pub(crate) fn strings(value: Option<&Value>) -> Vec<String> {
 
 pub fn run(term: &Term, args: &DeployArgs, verbose: bool) -> Result<Exit, Failure> {
     let dir = args.dir.clone().unwrap_or_else(|| PathBuf::from("."));
-    let project = Project::find(&dir)?;
+    let mut project = Project::find(&dir)?;
     let cloud = Cloud::new()?;
     let org = cloud.organization(args.org.as_deref())?;
+    cloud.own(term, &mut project)?;
     term.header(
         "deploy",
         &format!("{} → {org}", project.id),

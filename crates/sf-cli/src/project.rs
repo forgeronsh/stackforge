@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+use sf_core::project::LOCAL_OWNER;
 use sf_diagnostics::Finding;
 
 use crate::codes;
@@ -60,6 +61,23 @@ impl Project {
         self.id.split_once('.').map_or(self.id.as_str(), |(_, n)| n)
     }
 
+    /// Whether the app still has the owner it got before its person signed in (`local.crm`).
+    pub fn is_local(&self) -> bool {
+        self.id
+            .split_once('.')
+            .is_some_and(|(owner, _)| owner == LOCAL_OWNER)
+    }
+
+    /// Gives the app its owner, in app.ts too: `local.crm` becomes `lea.crm`.
+    pub fn set_owner(&mut self, owner: &str) -> Result<(), Failure> {
+        let id = format!("{owner}.{}", self.short_name());
+        let path = self.root.join(APP_FILE);
+        let source = std::fs::read_to_string(&path).map_err(|e| Failure::io(&path, &e))?;
+        std::fs::write(&path, set_app_id(&source, &id)).map_err(|e| Failure::io(&path, &e))?;
+        self.id = id;
+        Ok(())
+    }
+
     pub fn state_dir(&self) -> PathBuf {
         self.root.join(STATE_DIR)
     }
@@ -92,6 +110,18 @@ pub fn id_span(source: &str) -> Option<(usize, usize)> {
     None
 }
 
+/// app.ts with another app id; as it was when it writes none.
+pub fn set_app_id(source: &str, app_id: &str) -> String {
+    match id_span(source) {
+        Some((start, end)) => format!(
+            "{}{app_id}{}",
+            source.get(..start).unwrap_or_default(),
+            source.get(end..).unwrap_or_default()
+        ),
+        None => source.to_owned(),
+    }
+}
+
 /// The app id written in app.ts.
 pub fn app_id(source: &str) -> Option<String> {
     id_span(source).and_then(|(s, e)| source.get(s..e).map(str::to_owned))
@@ -100,6 +130,23 @@ pub fn app_id(source: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{Project, app_id, id_span};
+
+    #[test]
+    fn a_local_app_takes_its_owner_in_app_ts() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = "export default app({\n  id: \"local.crm\",\n  name: \"CRM\",\n});\n";
+        std::fs::write(dir.path().join("app.ts"), app).unwrap();
+        std::fs::write(dir.path().join("package.json"), "{}").unwrap();
+        let mut project = Project::find(dir.path()).unwrap();
+        assert!(project.is_local());
+        project.set_owner("lea").unwrap();
+        assert_eq!(project.id, "lea.crm");
+        let again = Project::find(dir.path()).unwrap();
+        assert_eq!(again.id, "lea.crm");
+        assert!(!again.is_local());
+        let written = std::fs::read_to_string(dir.path().join("app.ts")).unwrap();
+        assert_eq!(written, app.replace("local.crm", "lea.crm"));
+    }
 
     #[test]
     fn reads_the_app_id_literal() {
