@@ -48,7 +48,15 @@ import {
 } from "./mail-in.ts";
 import { stateFiles } from "./state-files.ts";
 import { CONNECT_PATH } from "./accounts.ts";
-import { connectionAddress, connectionBase, hiddenOf, withProof } from "./connectors.ts";
+import type { DatabaseAddress, DatabaseQuery, SqlAnswer } from "./sql/index.ts";
+import {
+  connectionAddress,
+  connectionBase,
+  databaseAddress,
+  hiddenOf,
+  refusedDatabase,
+  withProof,
+} from "./connectors.ts";
 import {
   outgoingHeaders,
   refusedAddress,
@@ -217,6 +225,8 @@ export interface HostDeps {
     person: string | null,
     stale?: string,
   ): Connection | undefined | Promise<Connection | undefined>;
+  /** Runs a statement on a database outside. Absent: no database is reachable from this host. */
+  database?(query: DatabaseQuery): Promise<SqlAnswer>;
   /**
    * The address of a person the directory does not list (testApp gives every person one).
    * Listed people come from `directory`.
@@ -1012,25 +1022,40 @@ export class Host {
       return deny(
         fail("integrity_degraded", "This installation was modified: calling outside is paused."),
       );
+    const database = connection === null ? null : databaseAddress(connection.url);
     const base = connection === null ? null : connectionBase(connection.url);
-    if (connection === null || base === null)
+    if (connection === null || (base === null && database === null))
       return fail(
         "not_connected",
         person === null
           ? `The connector \`${resource.name}\` is not connected yet: an admin does it in Administration.`
           : `This person has not connected \`${resource.name}\` yet: they do it at ${CONNECT_PATH}${resource.name}.`,
       );
+    const { ownDomains } = this.#deps;
+    const options = {
+      development: this.#setup.integrity === "development",
+      anyPort: true,
+      ...(ownDomains === undefined ? {} : { ownDomains }),
+    };
+    const queries = call.op === "connector.query";
+    if (base === null || queries) {
+      if (database === null || !queries)
+        return fail(
+          "malformed_call",
+          queries
+            ? `The connector \`${resource.name}\` leads to an API: call it with fetch.`
+            : `The connector \`${resource.name}\` leads to a database: call it with query.`,
+        );
+      const refused = refusedDatabase(database, options);
+      if (refused !== null) return deny(fail("permission_denied", refused, { permission }));
+      return this.#query(call, actor, permission, connection, database, resource.write === true);
+    }
     const args = operations["connector.fetch"].args.parse(call.args);
     const url = connectionAddress(base, args.path, connection.account?.hosts);
-    const { ownDomains } = this.#deps;
     const refused =
       url === null
         ? `This path leads outside the connector \`${resource.name}\`.`
-        : refusedHost(url, {
-            development: this.#setup.integrity === "development",
-            anyPort: true,
-            ...(ownDomains === undefined ? {} : { ownDomains }),
-          });
+        : refusedHost(url, options);
     if (url === null || refused !== null)
       return deny(fail("permission_denied", refused ?? "", { permission }));
     const send = ({ auth }: Connection) => {
@@ -1048,6 +1073,29 @@ export class Host {
     const { token } = connection.auth;
     const renewed = await find(token);
     return renewed?.auth.kind === "bearer" && renewed.auth.token !== token ? send(renewed) : reply;
+  }
+
+  /** One statement on a database, audited like any call outside. */
+  async #query(
+    call: Call,
+    actor: Actor,
+    permission: string,
+    { auth }: Connection,
+    address: DatabaseAddress,
+    write: boolean,
+  ): Promise<HostReply> {
+    const { sql, params } = operations["connector.query"].args.parse(call.args);
+    const { database } = this.#deps;
+    for (const value of hiddenOf(auth)) this.#deps.telemetry.hide(value);
+    const room = await this.#attempt(() => this.#deps.quotas.take("http_calls"));
+    if (!room.ok) return room;
+    this.#record(call, "allow", null, actor, undefined, permission);
+    return this.#guard(call, async () => {
+      if (database === undefined)
+        throw new Failure(hostError("unavailable", "This host does not reach databases."));
+      const [user, password] = auth.kind === "basic" ? [auth.username, auth.password] : ["", ""];
+      return { ...(await database({ ...address, user, password, write, sql, params })) };
+    });
   }
 
   /**

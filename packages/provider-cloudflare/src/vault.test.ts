@@ -145,6 +145,7 @@ describe("the Vault of an Organization", () => {
         url,
         auth: "bearer",
         mode: "application",
+        write: false,
         account: null,
         updated_at: expect.any(String),
         updated_by: eve,

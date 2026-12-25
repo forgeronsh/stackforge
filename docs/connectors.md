@@ -2,7 +2,8 @@
 
 A connector is a service your app calls without ever seeing the key: an API whose address and key your
 Organization chooses (`http`), or an account at Google, Microsoft or another service (`google`,
-`microsoft`, `oauth2`). The app names it, and someone connects it.
+`microsoft`, `oauth2`), or a database you already have (`postgres`, `mysql`). The app names it, and
+someone connects it.
 
 ## An API and its key
 
@@ -62,6 +63,39 @@ An administrator first registers the Organization at the service: once for Googl
 Microsoft, for every app. The return address to register is the one Administration gives
 (`admin.oauth.list`).
 
+## A database you already have
+
+```ts
+connectors: {
+  sales: { type: "postgres", mode: "application", why: "Reads the orders of the old shop." },
+  stock: { type: "mysql", mode: "application", write: true, why: "Updates the stock." },
+},
+```
+
+```ts
+type Order = { id: number; total: string };
+const orders = await ctx.connectors.sales.query<Order>(
+  "select id, total from orders where customer = $1",
+  [input.customer],
+);
+const { affected } = await ctx.connectors.stock.execute("update items set n = ? where id = ?", [3, 7]);
+```
+
+- **Values**: always in the list, never in the text: `$1` for PostgreSQL, `?` for MySQL. A `Date`, a
+  `Uint8Array` and an object (JSON) are fine.
+- **Answers**: whole numbers past 2^53 and decimals are text, an instant is ISO 8601, bytes are a
+  `Uint8Array`. More than 10 000 rows, or 8 MiB, is an error: ask for a page.
+- **One statement at a time**, each in a transaction of its own, for 25 seconds at most.
+- **`write`**: without it, the host opens a read-only transaction and refuses a statement that changes
+  something. What really protects the database is the rights of the account you give: make one for
+  Stackforge, with the tables it needs and nothing more.
+- **Address**: an administrator gives `postgres://db.example.com:5432/sales` (or `mysql://`), and the name
+  and the password apart. The connection is always encrypted, with a certificate of a public authority.
+- **In Forgeron Cloud**: the database needs a public address that Cloudflare does not host itself, and a
+  certificate of a private authority is refused.
+- **On your own server**: it also reaches the databases of your network that you name in
+  `STACKFORGE_PRIVATE_HOSTS`. There, a certificate is not checked and encryption is not required.
+
 ## In `stackforge dev`
 
 `.env.local` holds the connection, for the connector `erp`:
@@ -71,6 +105,12 @@ CONNECTOR_ERP_URL=https://erp.example.com/api
 CONNECTOR_ERP_TOKEN=...
 # or CONNECTOR_ERP_USERNAME and CONNECTOR_ERP_PASSWORD
 # or CONNECTOR_ERP_HEADER="X-Api-Key: ..."
+```
+
+For a database, one line is enough. It may be on your machine, without encryption:
+
+```sh
+CONNECTOR_SALES_URL=postgres://me:secret@localhost:5432/sales
 ```
 
 For accounts, it holds a client you registered at the service, with the return address
@@ -97,6 +137,18 @@ const t = testApp({
   definitions: [listOrders],
   connections: { erp: { url: "https://erp.test/api", auth: { kind: "bearer", token: "t-1" } } },
   http: { "GET erp.test/api/orders": json([{ id: 1 }]) },
+});
+```
+
+A database is a function that answers each statement: rows, or how many it changed.
+
+```ts
+const t = testApp({
+  app,
+  definitions: [ordersOf],
+  databases: {
+    sales: (sql, [customer]) => (customer === "c-1" ? [{ id: 1, total: "12.50" }] : []),
+  },
 });
 ```
 

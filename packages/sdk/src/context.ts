@@ -720,6 +720,40 @@ export interface Connector {
   status(): Promise<ConnectorStatus>;
 }
 
+/** What a statement of a database takes: a list is an array of PostgreSQL, an object is JSON. */
+export type SqlInput =
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | Date
+  | Uint8Array
+  | readonly unknown[]
+  | { readonly [key: string]: unknown };
+
+/**
+ * One connector of app.ts to a database the Organization already has. Statements only read,
+ * unless app.ts says `write: true`. Its values always go apart: `$1` for PostgreSQL, `?` for
+ * MySQL.
+ */
+export interface SqlConnector {
+  /**
+   * The rows of a statement: `query<Order>("select * from orders where id = $1", [id])`. Whole
+   * numbers past 2^53 and decimals are strings, an instant is ISO 8601, bytes are a Uint8Array.
+   * More than 10 000 rows or 8 MiB is an error, never a part of the answer.
+   */
+  query<Row = Record<string, unknown>>(sql: string, params?: readonly SqlInput[]): Promise<Row[]>;
+  /** Runs a statement for what it changes: how many rows, and the id MySQL gave the first one. */
+  execute(sql: string, params?: readonly SqlInput[]): Promise<SqlExecution>;
+  status(): Promise<ConnectorStatus>;
+}
+
+export interface SqlExecution {
+  affected: number;
+  insertId: number | string | null;
+}
+
 export interface ConnectorStatus {
   connected: boolean;
   /** The address of the account, when its service tells it. */
@@ -1226,7 +1260,7 @@ export interface BaseContext {
   readonly secrets: Secrets;
   readonly http: Http;
   /** The connectors of app.ts, by name: `ctx.connectors.erp.fetch("/orders")`. */
-  readonly connectors: Readonly<AppConnectors & Record<string, Connector>>;
+  readonly connectors: Readonly<AppConnectors & Record<string, Connector & SqlConnector>>;
   readonly kv: Kv;
   readonly files: Files;
   readonly ai: Ai;

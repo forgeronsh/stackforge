@@ -6,12 +6,14 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use sf_core::host::{ErrorKind, HostError, limits};
-use sf_host::{Outside, OutsideReply, OutsideRequest};
+use sf_core::host::{ErrorKind, HostError, OpResult, limits};
+use sf_host::{DatabaseQuery, Outside, OutsideReply, OutsideRequest};
 use ureq::config::Config;
 use ureq::http::Uri;
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
+
+use crate::databases::Databases;
 
 /// rustls with ring, as the CLI's client (sf-identity): see the reason there.
 #[expect(
@@ -115,6 +117,7 @@ pub(crate) struct Network {
     max_bytes: u64,
     /// The hosts inside the network the operator opened.
     open: Vec<String>,
+    databases: Databases,
 }
 
 impl Network {
@@ -124,6 +127,7 @@ impl Network {
             timeout: Duration::from_millis(limits::CALL_TIMEOUT_MS),
             max_bytes: limits::HTTP_BODY_BYTES as u64,
             open: private_hosts(),
+            databases: Databases::default(),
         }
     }
 
@@ -186,6 +190,13 @@ fn refusal(host: &str, seconds: u64, error: &ureq::Error) -> HostError {
 impl Outside for Network {
     fn opens(&self, host: &str) -> bool {
         self.open.iter().any(|open| open.eq_ignore_ascii_case(host))
+    }
+
+    fn query(&self, query: &DatabaseQuery<'_>) -> OpResult {
+        // The operator opened it, or it is the developer's own.
+        let host = query.address.host.as_str();
+        let inside = self.opens(host) || matches!(host, "localhost" | "127.0.0.1");
+        self.databases.query(query, inside)
     }
 
     fn call(&self, request: &OutsideRequest) -> Result<OutsideReply, HostError> {

@@ -35,6 +35,7 @@ sf-host.workspace = true
 sf-install.workspace = true
 sf-jobs.workspace = true
 sf-members.workspace = true
+sf-sql.workspace = true
 sf-supervisor.workspace = true
 thiserror.workspace = true
 sha2.workspace = true

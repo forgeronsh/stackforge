@@ -18,6 +18,7 @@ import type { SqlDriver } from "./driver.ts";
 import { Failure } from "./failure.ts";
 import type { BridgeAnswer, BridgeCall } from "./host.ts";
 import type { Outside } from "./http.ts";
+import { checkStatement, type DatabaseQuery, type SqlAnswer } from "./sql/index.ts";
 
 /** The outside world of a recording: each address answers what the header says. */
 export function recordedOutside(answers: Readonly<Record<string, OutsideAnswer>>): Outside {
@@ -39,6 +40,17 @@ export function recordedOutside(answers: Readonly<Record<string, OutsideAnswer>>
       body: utf8(answer.echo ? received : answer.body),
     });
   };
+}
+
+/** The databases of a recording: each statement gives one row, which says what was received. */
+export function recordedDatabase(query: DatabaseQuery): Promise<SqlAnswer> {
+  checkStatement(query.engine, query.sql, query.write);
+  return Promise.resolve({
+    columns: ["received"],
+    rows: [[canonicalJson(query)]],
+    affected: 1,
+    inserted: null,
+  });
 }
 
 /** The other apps of a recording: found and checked as on a server, then their stand-in answers. */

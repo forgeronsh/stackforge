@@ -128,6 +128,8 @@ pub struct HostOps {
     pub bridge_call: HostOpsBridgeCall,
     #[serde(rename = "connector.fetch")]
     pub connector_fetch: HostOpsConnectorFetch,
+    #[serde(rename = "connector.query")]
+    pub connector_query: HostOpsConnectorQuery,
     #[serde(rename = "connector.status")]
     pub connector_status: HostOpsConnectorStatus,
     #[serde(rename = "database.batch")]
@@ -3748,7 +3750,7 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsAdminAppsVersionsArgsApp {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminAppsVersionsResult {
-    pub history: ::std::vec::Vec<Schema21>,
+    pub history: ::std::vec::Vec<Schema23>,
     pub kept: ::std::vec::Vec<HostOpsAdminAppsVersionsResultKeptItem>,
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub live: ::std::option::Option<HostOpsAdminAppsVersionsResultLive>,
@@ -4427,7 +4429,7 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsAdminAuditSearchArgsPerson {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminAuditSearchResult {
-    pub events: ::std::vec::Vec<Schema22>,
+    pub events: ::std::vec::Vec<Schema24>,
     pub more: bool,
 }
 #[doc = "`HostOpsAdminConnectorsConnect`"]
@@ -4897,6 +4899,7 @@ pub struct HostOpsAdminConnectorsListResultConnectorsItem {
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub url: ::std::option::Option<::std::string::String>,
     pub why: ::std::string::String,
+    pub write: bool,
 }
 #[doc = "`HostOpsAdminConnectorsListResultConnectorsItemAuth`"]
 #[derive(
@@ -6514,7 +6517,7 @@ impl ::std::str::FromStr for HostOpsAdminLogsRunResultDetailRunKind {
 pub struct HostOpsAdminLogsRunResultDetailRunLinesItem {
     pub at: ::chrono::DateTime<::chrono::offset::Utc>,
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
-    pub fields: ::std::collections::HashMap<::std::string::String, Schema16>,
+    pub fields: ::std::collections::HashMap<::std::string::String, Schema18>,
     pub level: HostOpsAdminLogsRunResultDetailRunLinesItemLevel,
     pub message: HostOpsAdminLogsRunResultDetailRunLinesItemMessage,
 }
@@ -7234,7 +7237,7 @@ impl ::std::str::FromStr for HostOpsAdminLogsSearchResultRunsItemKind {
 pub struct HostOpsAdminLogsSearchResultRunsItemLinesItem {
     pub at: ::chrono::DateTime<::chrono::offset::Utc>,
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
-    pub fields: ::std::collections::HashMap<::std::string::String, Schema16>,
+    pub fields: ::std::collections::HashMap<::std::string::String, Schema18>,
     pub level: HostOpsAdminLogsSearchResultRunsItemLinesItemLevel,
     pub message: HostOpsAdminLogsSearchResultRunsItemLinesItemMessage,
 }
@@ -12129,13 +12132,13 @@ pub enum HostOpsAiGenerateArgsMessagesItemAssistantItem {
             deserialize_with = "::json_serde::deserialize_some",
             skip_serializing_if = "::std::option::Option::is_none"
         )]
-        opaque: ::std::option::Option<Schema17>,
+        opaque: ::std::option::Option<Schema19>,
         text: ::std::string::String,
     },
     #[serde(rename = "tool_call")]
     ToolCall {
         id: HostOpsAiGenerateArgsMessagesItemAssistantItemId,
-        input: Schema18,
+        input: Schema20,
         name: HostOpsAiGenerateArgsMessagesItemAssistantItemName,
     },
 }
@@ -12341,7 +12344,7 @@ pub struct HostOpsAiGenerateArgsMessagesItemToolItem {
     pub error: ::std::option::Option<bool>,
     pub id: HostOpsAiGenerateArgsMessagesItemToolItemId,
     pub name: HostOpsAiGenerateArgsMessagesItemToolItemName,
-    pub output: Schema19,
+    pub output: Schema21,
     #[serde(rename = "type")]
     pub type_: HostOpsAiGenerateArgsMessagesItemToolItemType,
 }
@@ -12788,7 +12791,7 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsAiGenerateArgsModel {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAiGenerateArgsOutput {
-    pub schema: ::std::collections::HashMap<::std::string::String, Schema20>,
+    pub schema: ::std::collections::HashMap<::std::string::String, Schema22>,
     #[serde(default)]
     pub strict: bool,
 }
@@ -12797,7 +12800,7 @@ pub struct HostOpsAiGenerateArgsOutput {
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAiGenerateArgsToolsItem {
     pub description: HostOpsAiGenerateArgsToolsItemDescription,
-    pub input: ::std::collections::HashMap<::std::string::String, Schema20>,
+    pub input: ::std::collections::HashMap<::std::string::String, Schema22>,
     pub name: HostOpsAiGenerateArgsToolsItemName,
     #[serde(default)]
     pub strict: bool,
@@ -12944,13 +12947,13 @@ pub enum HostOpsAiGenerateResultMessageContentItem {
             deserialize_with = "::json_serde::deserialize_some",
             skip_serializing_if = "::std::option::Option::is_none"
         )]
-        opaque: ::std::option::Option<Schema17>,
+        opaque: ::std::option::Option<Schema19>,
         text: ::std::string::String,
     },
     #[serde(rename = "tool_call")]
     ToolCall {
         id: HostOpsAiGenerateResultMessageContentItemId,
-        input: Schema18,
+        input: Schema20,
         name: HostOpsAiGenerateResultMessageContentItemName,
     },
 }
@@ -16880,7 +16883,7 @@ pub struct HostOpsBridgeCall {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsBridgeCallArgs {
-    pub input: Schema12,
+    pub input: Schema14,
 }
 #[doc = "`HostOpsBridgeCallResult`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, PartialEq)]
@@ -16897,7 +16900,7 @@ pub struct HostOpsBridgeCallResult {
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub output: ::std::option::Option<Schema13>,
+    pub output: ::std::option::Option<Schema15>,
 }
 #[doc = "`HostOpsBridgeCallResultError`"]
 #[derive(
@@ -17501,6 +17504,196 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsConnectorFetchResultBody {
 pub struct HostOpsConnectorFetchResultHeadersItem {
     pub name: ::std::string::String,
     pub value: ::std::string::String,
+}
+#[doc = "`HostOpsConnectorQuery`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsConnectorQuery {
+    pub args: HostOpsConnectorQueryArgs,
+    pub result: HostOpsConnectorQueryResult,
+}
+#[doc = "`HostOpsConnectorQueryArgs`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsConnectorQueryArgs {
+    pub params: ::std::vec::Vec<HostOpsConnectorQueryArgsParamsItem>,
+    pub sql: HostOpsConnectorQueryArgsSql,
+}
+#[doc = "`HostOpsConnectorQueryArgsParamsItem`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum HostOpsConnectorQueryArgsParamsItem {
+    Variant0,
+    Variant1(f64),
+    Variant2(::std::string::String),
+    Variant3(bool),
+    Variant4 {
+        #[serde(rename = "$json")]
+        json: Schema9,
+    },
+    Variant5 {
+        #[serde(rename = "$date")]
+        date: ::chrono::DateTime<::chrono::offset::Utc>,
+    },
+    Variant6 {
+        #[serde(rename = "$blob")]
+        blob: HostOpsConnectorQueryArgsParamsItemVariant6Blob,
+    },
+}
+impl ::std::convert::From<f64> for HostOpsConnectorQueryArgsParamsItem {
+    fn from(value: f64) -> Self {
+        Self::Variant1(value)
+    }
+}
+impl ::std::convert::From<bool> for HostOpsConnectorQueryArgsParamsItem {
+    fn from(value: bool) -> Self {
+        Self::Variant3(value)
+    }
+}
+#[doc = "`HostOpsConnectorQueryArgsParamsItemVariant6Blob`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsConnectorQueryArgsParamsItemVariant6Blob(::std::string::String);
+impl ::std::ops::Deref for HostOpsConnectorQueryArgsParamsItemVariant6Blob {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsConnectorQueryArgsParamsItemVariant6Blob>
+    for ::std::string::String
+{
+    fn from(value: HostOpsConnectorQueryArgsParamsItemVariant6Blob) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsConnectorQueryArgsParamsItemVariant6Blob {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags(
+                    "^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$",
+                    "u",
+                )
+                .unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err ("doesn't match pattern \"^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$\"" . into ()) ;
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsConnectorQueryArgsParamsItemVariant6Blob
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsConnectorQueryArgsParamsItemVariant6Blob {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsConnectorQueryArgsParamsItemVariant6Blob {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsConnectorQueryArgsParamsItemVariant6Blob {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsConnectorQueryArgsSql`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsConnectorQueryArgsSql(::std::string::String);
+impl ::std::ops::Deref for HostOpsConnectorQueryArgsSql {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsConnectorQueryArgsSql> for ::std::string::String {
+    fn from(value: HostOpsConnectorQueryArgsSql) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsConnectorQueryArgsSql {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 100000usize {
+            return Err("longer than 100000 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsConnectorQueryArgsSql {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsConnectorQueryArgsSql {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsConnectorQueryArgsSql {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsConnectorQueryArgsSql {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsConnectorQueryResult`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsConnectorQueryResult {
+    pub affected: i64,
+    pub columns: ::std::vec::Vec<::std::string::String>,
+    pub inserted: HostOpsConnectorQueryResultInserted,
+    pub rows: ::std::vec::Vec<::std::vec::Vec<Schema10>>,
+}
+#[doc = "`HostOpsConnectorQueryResultInserted`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[serde(untagged)]
+pub enum HostOpsConnectorQueryResultInserted {
+    Null,
+    Number(f64),
+    String(::std::string::String),
+}
+impl ::std::convert::From<f64> for HostOpsConnectorQueryResultInserted {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
 }
 #[doc = "`HostOpsConnectorStatus`"]
 #[derive(
@@ -26875,7 +27068,7 @@ pub struct HostOpsPersonPreferencesGetArgs {}
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsPersonPreferencesGetResult {
-    pub value: Schema14,
+    pub value: Schema16,
 }
 #[doc = "`HostOpsPersonPreferencesPut`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
@@ -26888,7 +27081,7 @@ pub struct HostOpsPersonPreferencesPut {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsPersonPreferencesPutArgs {
-    pub value: Schema15,
+    pub value: Schema17,
 }
 #[doc = "`HostOpsPersonPreferencesPutResult`"]
 #[derive(
@@ -27228,7 +27421,7 @@ pub struct HostOpsRealtimePublish {
 #[serde(deny_unknown_fields)]
 pub struct HostOpsRealtimePublishArgs {
     #[serde(default = "defaults::host_ops_realtime_publish_args_data")]
-    pub data: Schema11,
+    pub data: Schema13,
     pub event: HostOpsRealtimePublishArgsEvent,
     #[serde(
         default,
@@ -27706,7 +27899,7 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsStepGetArgsStep {
 #[serde(deny_unknown_fields)]
 pub struct HostOpsStepGetResult {
     pub found: bool,
-    pub value: Schema9,
+    pub value: Schema11,
 }
 #[doc = "`HostOpsStepPut`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
@@ -27721,7 +27914,7 @@ pub struct HostOpsStepPut {
 pub struct HostOpsStepPutArgs {
     pub run_id: HostOpsStepPutArgsRunId,
     pub step: HostOpsStepPutArgsStep,
-    pub value: Schema10,
+    pub value: Schema12,
 }
 #[doc = "`HostOpsStepPutArgsRunId`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -28256,7 +28449,7 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsTelemetryWriteArgsErrorType {
 pub struct HostOpsTelemetryWriteArgsLinesItem {
     pub at: ::chrono::DateTime<::chrono::offset::Utc>,
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
-    pub fields: ::std::collections::HashMap<::std::string::String, Schema16>,
+    pub fields: ::std::collections::HashMap<::std::string::String, Schema18>,
     pub level: HostOpsTelemetryWriteArgsLinesItemLevel,
     pub message: HostOpsTelemetryWriteArgsLinesItemMessage,
 }
@@ -28978,6 +29171,72 @@ impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Sch
         Self::Object(value)
     }
 }
+#[doc = "`Schema23`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum Schema23 {
+    String(::std::string::String),
+    Number(f64),
+    Boolean(bool),
+    Null,
+    Array(::std::vec::Vec<Schema23>),
+    Object(::std::collections::HashMap<::std::string::String, Schema23>),
+}
+impl ::std::convert::From<f64> for Schema23 {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<bool> for Schema23 {
+    fn from(value: bool) -> Self {
+        Self::Boolean(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<Schema23>> for Schema23 {
+    fn from(value: ::std::vec::Vec<Schema23>) -> Self {
+        Self::Array(value)
+    }
+}
+impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Schema23>>
+    for Schema23
+{
+    fn from(value: ::std::collections::HashMap<::std::string::String, Schema23>) -> Self {
+        Self::Object(value)
+    }
+}
+#[doc = "`Schema24`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum Schema24 {
+    String(::std::string::String),
+    Number(f64),
+    Boolean(bool),
+    Null,
+    Array(::std::vec::Vec<Schema24>),
+    Object(::std::collections::HashMap<::std::string::String, Schema24>),
+}
+impl ::std::convert::From<f64> for Schema24 {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<bool> for Schema24 {
+    fn from(value: bool) -> Self {
+        Self::Boolean(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<Schema24>> for Schema24 {
+    fn from(value: ::std::vec::Vec<Schema24>) -> Self {
+        Self::Array(value)
+    }
+}
+impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Schema24>>
+    for Schema24
+{
+    fn from(value: ::std::collections::HashMap<::std::string::String, Schema24>) -> Self {
+        Self::Object(value)
+    }
+}
 #[doc = "`Schema3`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(untagged)]
@@ -29244,8 +29503,8 @@ pub mod defaults {
     pub(super) fn host_ops_people_search_args_query() -> super::HostOpsPeopleSearchArgsQuery {
         super::HostOpsPeopleSearchArgsQuery("".to_string())
     }
-    pub(super) fn host_ops_realtime_publish_args_data() -> super::Schema11 {
-        super::Schema11::Null
+    pub(super) fn host_ops_realtime_publish_args_data() -> super::Schema13 {
+        super::Schema13::Null
     }
     pub(super) fn host_ops_schedule_at_args_payload() -> super::Schema8 {
         super::Schema8::Null

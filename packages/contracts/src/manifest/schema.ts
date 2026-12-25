@@ -421,6 +421,8 @@ export const ConnectorSchema = z
     type: z.string().regex(/^[a-z][a-z0-9-]*$/),
     mode: z.enum(["delegated", "application"]),
     scopes: z.array(z.string().min(1)).default([]),
+    /** For a database (`postgres`, `mysql`): its statements may change something. */
+    write: z.boolean().optional(),
     why: TextSchema,
   })
   .meta({ id: "Connector" });

@@ -45,6 +45,19 @@
       {
         "kind": "connector",
         "name": "drive"
+      },
+      {
+        "kind": "connector",
+        "name": "sales"
+      },
+      {
+        "kind": "connector",
+        "name": "stock",
+        "write": true
+      },
+      {
+        "kind": "connector",
+        "name": "near"
       }
     ],
     "grants": ["connectors.use"],
@@ -99,6 +112,30 @@
         "account": {
           "label": "office@moreau.fr",
           "hosts": ["*.googleapis.com"]
+        }
+      },
+      "sales": {
+        "url": "postgres://db.example.com/sales",
+        "auth": {
+          "kind": "basic",
+          "username": "app",
+          "password": "p-7"
+        }
+      },
+      "stock": {
+        "url": "mysql://db.example.com:3307/my%20stock",
+        "auth": {
+          "kind": "basic",
+          "username": "app",
+          "password": "p-8"
+        }
+      },
+      "near": {
+        "url": "postgres://10.0.0.8/sales",
+        "auth": {
+          "kind": "basic",
+          "username": "app",
+          "password": "p-9"
         }
       }
     },
@@ -1185,6 +1222,224 @@
           "audit": [
             {
               "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-15",
+      "title": "A statement goes to the database the admin gave, with the name and the password",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.query",
+            "resource": "sales",
+            "args": {
+              "sql": "select * from orders where id = $1",
+              "params": [
+                1,
+                "a",
+                null,
+                true,
+                {
+                  "$json": {
+                    "b": [1]
+                  }
+                },
+                {
+                  "$date": "2026-12-25T09:00:00.000Z"
+                },
+                {
+                  "$blob": "cGluZw=="
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "columns": ["received"],
+              "rows": [
+                [
+                  "{\"database\":\"sales\",\"engine\":\"postgres\",\"host\":\"db.example.com\",\"params\":[1,\"a\",null,true,{\"$json\":{\"b\":[1]}},{\"$date\":\"2026-12-25T09:00:00.000Z\"},{\"$blob\":\"cGluZw==\"}],\"password\":\"p-7\",\"port\":5432,\"sql\":\"select * from orders where id = $1\",\"user\":\"app\",\"write\":false}"
+                ]
+              ],
+              "affected": 1,
+              "inserted": null
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.query",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.query",
+            "resource": "stock",
+            "args": {
+              "sql": "update stock set n = 0",
+              "params": []
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "columns": ["received"],
+              "rows": [
+                [
+                  "{\"database\":\"my stock\",\"engine\":\"mysql\",\"host\":\"db.example.com\",\"params\":[],\"password\":\"p-8\",\"port\":3307,\"sql\":\"update stock set n = 0\",\"user\":\"app\",\"write\":true}"
+                ]
+              ],
+              "affected": 1,
+              "inserted": null
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.query",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-16",
+      "title": "Without `write`, a statement that changes something is refused",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.query",
+            "resource": "sales",
+            "args": {
+              "sql": "delete from orders",
+              "params": []
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "forbidden_statement",
+              "code": "SF4009",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.query",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-17",
+      "title": "A database takes statements and an API takes paths",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.query",
+            "resource": "erp",
+            "args": {
+              "sql": "select 1",
+              "params": []
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001",
+              "retryable": false
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "sales",
+            "args": {
+              "path": "/a"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001",
+              "retryable": false
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "connector.query",
+            "resource": "later",
+            "args": {
+              "sql": "select 1",
+              "params": []
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "not_connected",
+              "code": "SF4022",
+              "retryable": false
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-18",
+      "title": "No database inside the network of the host",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.query",
+            "resource": "near",
+            "args": {
+              "sql": "select 1",
+              "params": []
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.query",
               "decision": "deny",
               "reason": "permission_denied",
               "data_domain": null,

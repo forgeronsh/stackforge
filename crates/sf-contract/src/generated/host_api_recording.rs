@@ -3403,6 +3403,12 @@ pub struct HostRecordingLineVariant0ResourcesItem {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub scope: ::std::option::Option<HostRecordingLineVariant0ResourcesItemScope>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub write: ::std::option::Option<bool>,
 }
 #[doc = "`HostRecordingLineVariant0ResourcesItemDataMode`"]
 #[derive(

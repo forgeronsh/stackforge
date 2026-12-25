@@ -223,6 +223,8 @@ pub enum HostCallOp {
     SecretGet,
     #[serde(rename = "connector.fetch")]
     ConnectorFetch,
+    #[serde(rename = "connector.query")]
+    ConnectorQuery,
     #[serde(rename = "connector.status")]
     ConnectorStatus,
     #[serde(rename = "step.get")]
@@ -391,6 +393,7 @@ impl ::std::fmt::Display for HostCallOp {
             Self::ScheduleCancel => f.write_str("schedule.cancel"),
             Self::SecretGet => f.write_str("secret.get"),
             Self::ConnectorFetch => f.write_str("connector.fetch"),
+            Self::ConnectorQuery => f.write_str("connector.query"),
             Self::ConnectorStatus => f.write_str("connector.status"),
             Self::StepGet => f.write_str("step.get"),
             Self::StepPut => f.write_str("step.put"),
@@ -487,6 +490,7 @@ impl ::std::str::FromStr for HostCallOp {
             "schedule.cancel" => Ok(Self::ScheduleCancel),
             "secret.get" => Ok(Self::SecretGet),
             "connector.fetch" => Ok(Self::ConnectorFetch),
+            "connector.query" => Ok(Self::ConnectorQuery),
             "connector.status" => Ok(Self::ConnectorStatus),
             "step.get" => Ok(Self::StepGet),
             "step.put" => Ok(Self::StepPut),

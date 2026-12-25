@@ -4,8 +4,10 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
-use sf_core::host::{ErrorKind, HostError, limits};
+use sf_core::host::{ErrorKind, HostError, OpResult, limits};
 use url::{Host as UrlHost, Url};
+
+use crate::connectors::DatabaseQuery;
 
 /// A call that passed the checks: header names in lower case, the connection's own left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +34,17 @@ pub trait Outside: Send + Sync {
     /// `timeout`, `unavailable` when the address cannot be reached, `too_large` when its answer
     /// passes `http_body_bytes`.
     fn call(&self, request: &OutsideRequest) -> Result<OutsideReply, HostError>;
+
+    /// Runs one statement on a database, and gives `connector.query`'s result.
+    ///
+    /// # Errors
+    /// What the database refuses, `timeout`, `unavailable` when it cannot be reached.
+    fn query(&self, _query: &DatabaseQuery<'_>) -> OpResult {
+        Err(HostError::new(
+            ErrorKind::Unavailable,
+            "This host does not reach databases.",
+        ))
+    }
 
     /// Whether the operator lets the apps reach this host inside the network.
     fn opens(&self, _host: &str) -> bool {

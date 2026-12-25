@@ -2857,6 +2857,7 @@ dependencies = [
  "sf-install",
  "sf-jobs",
  "sf-members",
+ "sf-sql",
  "sf-supervisor",
  "sha2",
  "tempfile",
@@ -2865,6 +2866,19 @@ dependencies = [
  "tokio-rustls",
  "ureq",
  "x509-parser",
+]
+
+[[package]]
+name = "sf-sql"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "md-5",
+ "ring",
+ "rustls",
+ "serde_json",
+ "sf-core",
+ "unicode-normalization",
 ]
 
 [[package]]

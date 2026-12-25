@@ -9,6 +9,8 @@ import { Connection, type ConnectionAuth } from "@stackforge/contracts/host-api"
 
 import { toBase64, utf8 } from "./bytes.ts";
 import { refusedHost, type HttpHeader } from "./http.ts";
+import type { DatabaseAddress } from "./sql/pool.ts";
+import type { SqlEngine } from "./sql/statement.ts";
 
 /** A connector the manifest declares, with what the Administration shows of it. */
 export interface ConnectorDeclaration {
@@ -18,7 +20,46 @@ export interface ConnectorDeclaration {
   /** Absent on versions kept from before: the whole app's, with no scopes. */
   mode?: "application" | "delegated";
   scopes?: string[];
+  /** For a database: its statements may change something. */
+  write?: boolean;
 }
+
+/** The types whose whole connection an admin gives: an address, and what proves who calls. */
+export const isGivenWhole = (type: string): boolean => type === "http" || isDatabase(type);
+
+export const isDatabase = (type: string): type is SqlEngine =>
+  type === "postgres" || type === "mysql";
+
+/**
+ * Where the address of a database leads (`postgres://db.example.com:5432/sales`), or null. The
+ * name and the password go apart.
+ */
+export function databaseAddress(text: string): DatabaseAddress | null {
+  const [, scheme = "", place = "", name = ""] =
+    /^([a-z]+):\/\/([^/?#@\s]+)\/([^/?#\s]+)$/i.exec(text) ?? [];
+  const engine = /^postgres(ql)?$/i.test(scheme) ? "postgres" : scheme.toLowerCase();
+  // Read as a web address, so that a host is written one way only.
+  const read = `https://${place}`;
+  if (!isDatabase(engine) || !URL.canParse(read)) return null;
+  const { hostname: host, port } = new URL(read);
+  let database: string;
+  try {
+    database = decodeURIComponent(name);
+  } catch {
+    return null;
+  }
+  // The usual port of the web goes missing when it is read.
+  const own = /:0*443$/.test(place) ? "443" : port;
+  return { engine, host, port: own === "" ? PORTS[engine] : Number(own), database };
+}
+
+const PORTS = { postgres: 5432, mysql: 3306 };
+
+/** Why no app may reach a database there, or null. */
+export const refusedDatabase = (
+  { host, port }: DatabaseAddress,
+  options: { development: boolean; ownDomains?: readonly string[] },
+): string | null => refusedHost(new URL(`https://${host}:${port}`), { ...options, anyPort: true });
 
 /** The name the Vault keeps a connector under: no secret of an app can be called this. */
 export const connectionKey = (connector: string): string => `connector/${connector}`;
@@ -45,7 +86,14 @@ export function connectionBase(text: string): URL | null {
 export function refusedConnection(
   text: string,
   options: { development: boolean; ownDomains?: readonly string[] },
+  type = "http",
 ): string | null {
+  if (isDatabase(type)) {
+    const address = databaseAddress(text);
+    return address?.engine === type
+      ? refusedDatabase(address, options)
+      : `Write an address such as \`${type}://db.example.com:${PORTS[type]}/sales\`: the name and the password go apart.`;
+  }
   const base = connectionBase(text);
   return base === null || climbs(base.pathname)
     ? "Write an address such as `https://erp.example.com/api`: no user name, query nor fragment."

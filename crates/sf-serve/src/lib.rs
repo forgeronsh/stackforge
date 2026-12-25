@@ -13,6 +13,7 @@ mod authority;
 pub mod backup;
 mod bridges;
 mod codemode;
+mod databases;
 pub mod dev;
 pub mod dev_control;
 pub mod door;

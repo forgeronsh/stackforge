@@ -134,14 +134,136 @@ pub(crate) fn base(text: &str) -> Option<Url> {
     http::call_address(text).filter(|_| !text.contains(['?', '#']))
 }
 
+/// Where a database is: what the address of its connector says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatabaseAddress {
+    /// `postgres` or `mysql`.
+    pub engine: &'static str,
+    pub host: String,
+    pub port: u16,
+    pub database: String,
+}
+
+/// One statement of an app, once the host checked where it goes.
+pub struct DatabaseQuery<'a> {
+    pub address: &'a DatabaseAddress,
+    pub user: &'a str,
+    pub password: &'a str,
+    /// Whether the connector declares `write`.
+    pub write: bool,
+    pub sql: &'a str,
+    pub params: &'a [serde_json::Value],
+}
+
+/// Whether a connector of this type leads to a database.
+#[must_use]
+pub fn is_database(kind: &str) -> bool {
+    matches!(kind, "postgres" | "mysql")
+}
+
+fn usual_port(engine: &str) -> u16 {
+    if engine == "mysql" { 3306 } else { 5432 }
+}
+
+/// Where the address of a database leads (`postgres://db.example.com:5432/sales`). The name and
+/// the password go apart.
+pub(crate) fn database(text: &str) -> Option<DatabaseAddress> {
+    let (scheme, rest) = text.split_once("://")?;
+    let engine = match scheme.to_lowercase().as_str() {
+        "postgres" | "postgresql" => "postgres",
+        "mysql" => "mysql",
+        _ => return None,
+    };
+    let (place, name) = rest.split_once('/')?;
+    let plain = |part: &str| {
+        !part.is_empty()
+            && !part.contains(['/', '?', '#', '@'])
+            && !part.contains(char::is_whitespace)
+    };
+    if !plain(place) || !plain(name) {
+        return None;
+    }
+    // Read as an address of a scheme with no usual port, so that a host is written one way only.
+    let read = Url::parse(&format!("https://{place}")).ok()?;
+    let port = match read.port() {
+        Some(port) => port,
+        None if place.ends_with(":443") => 443,
+        None => usual_port(engine),
+    };
+    let database = percent_decoded(name)?;
+    Some(DatabaseAddress {
+        engine,
+        host: read.host_str()?.to_owned(),
+        port,
+        database,
+    })
+}
+
+/// The address of a database without the name and the password in it, and these, as a developer
+/// writes them in one line. What follows a `?` is for other clients.
+#[must_use]
+pub fn split_login(text: &str) -> (String, Option<(String, String)>) {
+    let text = text.split('?').next().unwrap_or_default();
+    let parts = text
+        .split_once("://")
+        .and_then(|(scheme, rest)| Some((scheme, rest.rsplit_once('@')?)));
+    let Some((scheme, (login, place))) = parts else {
+        return (text.to_owned(), None);
+    };
+    let (user, password) = login.split_once(':').unwrap_or((login, ""));
+    let plain = |part: &str| percent_decoded(part).unwrap_or_else(|| part.to_owned());
+    (
+        format!("{scheme}://{place}"),
+        Some((plain(user), plain(password))),
+    )
+}
+
+fn percent_decoded(text: &str) -> Option<String> {
+    let mut bytes = Vec::new();
+    let mut rest = text.as_bytes();
+    while let Some((first, after)) = rest.split_first() {
+        rest = after;
+        if *first == b'%' {
+            let (digits, after) = rest.split_at_checked(2)?;
+            bytes.push(u8::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()?);
+            rest = after;
+        } else {
+            bytes.push(*first);
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// Why no app may reach a database there, or `None`.
+pub(crate) fn refused_database(
+    address: &DatabaseAddress,
+    development: bool,
+    private: impl Fn(&str) -> bool,
+) -> Option<String> {
+    match Url::parse(&format!("https://{}:{}", address.host, address.port)) {
+        Ok(url) => refused(&url, development, private),
+        Err(_) => Some("This address cannot be read.".to_owned()),
+    }
+}
+
 /// Why an admin cannot connect to this address, or `None` when they can. `private`: the
 /// operator of the server lets the apps reach it inside the network.
 #[must_use]
 pub fn refused_connection(
+    kind: &str,
     text: &str,
     development: bool,
     private: impl Fn(&str) -> bool,
 ) -> Option<String> {
+    if is_database(kind) {
+        return match database(text).filter(|address| address.engine == kind) {
+            Some(address) => refused_database(&address, development, private),
+            None => Some(format!(
+                "Write an address such as `{kind}://db.example.com:{}/sales`: the name and the password go apart.",
+                usual_port(kind)
+            )),
+        };
+    }
     match base(text).filter(|base| !climbs(base.path())) {
         None => Some(
             "Write an address such as `https://erp.example.com/api`: no user name, query nor fragment."
@@ -221,19 +343,50 @@ mod tests {
             assert_eq!(url.as_deref(), case["url"].as_str(), "{case}");
         }
         for case in fixtures["bases"].as_array().unwrap() {
-            let refused = refused_connection(case["url"].as_str().unwrap(), false, |_| false);
+            let refused = refused_connection(
+                case["type"].as_str().unwrap_or("http"),
+                case["url"].as_str().unwrap(),
+                false,
+                |_| false,
+            );
             assert_eq!(refused.is_none(), case["accepted"] == true, "{case}");
         }
+    }
+
+    #[test]
+    fn a_database_is_where_the_fixtures_say() {
+        let fixtures: serde_json::Value =
+            serde_json::from_str(include_str!("../../../fixtures/connectors/addresses.json"))
+                .unwrap();
+        for case in fixtures["databases"].as_array().unwrap() {
+            let found = database(case["url"].as_str().unwrap()).map(|a| {
+                serde_json::json!({
+                    "engine": a.engine, "host": a.host, "port": a.port, "database": a.database
+                })
+            });
+            assert_eq!(found.unwrap_or_default(), case["address"], "{case}");
+        }
+    }
+
+    #[test]
+    fn a_login_leaves_the_address_of_a_database() {
+        let (url, login) = split_login("postgres://me:p%40ss@localhost:5432/shop?sslmode=disable");
+        assert_eq!(url, "postgres://localhost:5432/shop");
+        assert_eq!(login, Some(("me".into(), "p@ss".into())));
+        assert_eq!(
+            split_login("mysql://db/shop"),
+            ("mysql://db/shop".into(), None)
+        );
     }
 
     #[test]
     fn the_operator_opens_an_address_inside_the_network() {
         let open = |host: &str| host == "erp.local";
         assert_eq!(
-            refused_connection("http://erp.local:8069", false, open),
+            refused_connection("http", "http://erp.local:8069", false, open),
             None
         );
-        assert!(refused_connection("http://other.local", false, open).is_some());
+        assert!(refused_connection("http", "http://other.local", false, open).is_some());
     }
 
     #[test]

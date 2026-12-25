@@ -23,6 +23,7 @@ import {
   mailBlocks,
   mailRuns,
   recordedBridge,
+  recordedDatabase,
   recordedOutside,
   scalar,
   type Actor,
@@ -144,6 +145,8 @@ export class HostFake {
       fileUrl?: HostDeps["fileUrl"];
       /** Answers the calls outside (`http.fetch`); absent, what the header's `outside` says. */
       outside?: HostDeps["outside"];
+      /** Runs the statements of the connectors to a database; absent, each says what it got. */
+      database?: HostDeps["database"];
       /** Serves the models (`ai.*`); absent, what the header's `ai` says. */
       ai?: HostDeps["ai"];
       /** Who joined the app's channels; absent, nobody is connected. */
@@ -246,6 +249,7 @@ export class HostFake {
         ai:
           options.ai ?? (h.ai === undefined ? undefined : recordedAi(store, h.ai, { now, nextId })),
         outside: options.outside ?? recordedOutside(h.outside),
+        database: options.database ?? recordedDatabase,
         realtime: (channel, key, event, data) => {
           this.published.push({ channel, key: key ?? null, event, data });
           return options.realtime?.(channel, key, event, data) ?? 0;

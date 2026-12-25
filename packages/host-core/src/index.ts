@@ -23,8 +23,17 @@ export {
   connectionKey,
   readConnection,
   refusedConnection,
+  isDatabase,
   type ConnectorDeclaration,
 } from "./connectors.ts";
+export {
+  checkStatement,
+  Databases,
+  type DatabaseQuery,
+  type SqlAnswer,
+  type SqlChannel,
+  type SqlEngine,
+} from "./sql/index.ts";
 export {
   answerFile,
   attachment,
@@ -112,7 +121,7 @@ export {
   type OutsideReply,
   type OutsideRequest,
 } from "./http.ts";
-export { recordedAi, recordedBridge, recordedOutside } from "./recorded.ts";
+export { recordedAi, recordedBridge, recordedDatabase, recordedOutside } from "./recorded.ts";
 export { Cron, CronError } from "./cron.ts";
 export {
   isMarketplaceOp,

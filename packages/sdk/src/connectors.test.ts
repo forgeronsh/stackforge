@@ -82,3 +82,55 @@ test("a connector nobody connected yet says so", async () => {
   expect(await t.run(orders, {})).toBe("not connected");
   await expect(t.run(order, {})).rejects.toMatchObject({ code: "NOT_CONNECTED" });
 });
+
+const ordersOf = query(
+  { name: "sales.of", description: "The orders.", access: "read", input: z.object({}) },
+  async (_, { connectors }) => {
+    const since = new Date("2026-12-01T00:00:00Z");
+    const rows = await connectors.sales!.query("select * from orders where at > $1", [since]);
+    const { affected } = await connectors.stock!.execute("update items set tags = ?", [["a"]]);
+    return { rows, affected };
+  },
+);
+const wipe = query(
+  { name: "sales.wipe", description: "Wipes.", access: "read", input: z.object({}) },
+  async (_, { connectors }) => connectors.sales!.execute("delete from orders"),
+);
+const shop = app({
+  id: "moreau.shop",
+  name: "Shop",
+  modules: [],
+  permissions: { "connectors.use": { level: "sensitive", why: "Reads the shop." } },
+  connectors: {
+    sales: { type: "postgres", mode: "application", why: "Reads the orders." },
+    stock: { type: "mysql", mode: "application", write: true, why: "Updates the stock." },
+  },
+});
+
+test("a test answers the statements of a database itself", async () => {
+  const seen: unknown[] = [];
+  const at = new Date("2026-12-24T10:00:00Z");
+  const t = testApp({
+    app: shop,
+    definitions: [ordersOf, wipe],
+    databases: {
+      sales: (sql, params) => {
+        seen.push([sql, params]);
+        return [{ id: 1, at, tags: ["x"], file: new Uint8Array([1, 2]) }];
+      },
+      stock: (_, params) => {
+        seen.push(params);
+        return 3;
+      },
+    },
+  });
+  expect(await t.run(ordersOf, {})).toEqual({
+    rows: [{ id: 1, at: at.toISOString(), tags: ["x"], file: new Uint8Array([1, 2]) }],
+    affected: 3,
+  });
+  expect(seen).toEqual([
+    ["select * from orders where at > $1", [new Date("2026-12-01T00:00:00Z")]],
+    [["a"]],
+  ]);
+  await expect(t.run(wipe, {})).rejects.toMatchObject({ code: "FORBIDDEN" });
+});

@@ -281,6 +281,9 @@ pub mod limits {
     pub const SECRET_BYTES: usize = 16_384;
     pub const REALTIME_MESSAGE_BYTES: usize = 32_768;
     pub const HTTP_BODY_BYTES: usize = 8_388_608;
+    pub const CONNECTOR_PARAMS: usize = 1000;
+    pub const CONNECTOR_ROWS: usize = 10_000;
+    pub const CONNECTOR_STATEMENT_MS: u64 = 25_000;
     pub const CALL_TIMEOUT_MS: u64 = 30_000;
 
     /// The limits as `host.hello` gives them, in the contract's names.
@@ -324,6 +327,9 @@ pub mod limits {
             "secret_bytes": SECRET_BYTES,
             "realtime_message_bytes": REALTIME_MESSAGE_BYTES,
             "http_body_bytes": HTTP_BODY_BYTES,
+            "connector_params": CONNECTOR_PARAMS,
+            "connector_rows": CONNECTOR_ROWS,
+            "connector_statement_ms": CONNECTOR_STATEMENT_MS,
         })
     }
 }
@@ -413,6 +419,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("schedule.cancel", Some(ResourceKind::Schedule)),
     ("secret.get", Some(ResourceKind::Secret)),
     ("connector.fetch", Some(ResourceKind::Connector)),
+    ("connector.query", Some(ResourceKind::Connector)),
     ("connector.status", Some(ResourceKind::Connector)),
     ("step.get", Some(ResourceKind::Job)),
     ("step.put", Some(ResourceKind::Job)),

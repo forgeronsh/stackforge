@@ -77,4 +77,12 @@ export {
   TELEMETRY_LIMITS,
   TelemetryBatch,
 } from "./telemetry.ts";
-export { Base64, Metadata, ResourceName, SecretName, SqlValue, Timestamp } from "./values.ts";
+export {
+  Base64,
+  Metadata,
+  ResourceName,
+  SecretName,
+  SqlParam,
+  SqlValue,
+  Timestamp,
+} from "./values.ts";

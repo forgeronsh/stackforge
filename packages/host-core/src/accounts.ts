@@ -16,6 +16,8 @@ import {
 import { toBase64Url, utf8 } from "./bytes.ts";
 import {
   connectionKey,
+  isDatabase,
+  isGivenWhole,
   readConnection,
   refusedConnection,
   type ConnectorDeclaration,
@@ -142,7 +144,7 @@ export class Accounts {
   ): Promise<Connection | undefined> {
     const declared = this.#deps.declared(app).find((c) => c.name === name);
     if (declared === undefined) return undefined;
-    if (declared.type === "http") return (await this.#kept(app, name)) ?? undefined;
+    if (isGivenWhole(declared.type)) return (await this.#kept(app, name)) ?? undefined;
     const slot = declared.mode === "delegated" ? person : "";
     const service = await this.#service(app, declared);
     if (service === null || slot === null) return undefined;
@@ -281,7 +283,7 @@ export class Accounts {
     who: { by: string; person: string; back: string | null },
   ): Promise<Started> {
     const declared = this.#deps.declared(app).find((c) => c.name === name);
-    if (declared === undefined || declared.type === "http")
+    if (declared === undefined || isGivenWhole(declared.type))
       return { ok: false, why: `This app has no account to connect as \`${name}\`.` };
     const service = await this.#service(app, declared);
     if (service === null)
@@ -414,20 +416,20 @@ export class Accounts {
     const { name, type, why, mode = "application" } = declared;
     const kept = isOAuthProvider(type) ? null : await this.#kept(app, name);
     const account =
-      type === "http" || mode === "delegated" ? null : await this.#connected(app, declared, "");
+      isGivenWhole(type) || mode === "delegated" ? null : await this.#connected(app, declared, "");
     // Of a connector each person connects, an admin sees whether they can.
-    const connected =
-      type === "http"
-        ? kept !== null
-        : mode === "delegated"
-          ? (await this.#service(app, declared)) !== null
-          : account !== null;
+    const connected = isGivenWhole(type)
+      ? kept !== null
+      : mode === "delegated"
+        ? (await this.#service(app, declared)) !== null
+        : account !== null;
     const set = kept === null ? undefined : this.#deps.known(app).get(connectionKey(name));
     return {
       name,
       type,
       why,
       mode,
+      write: declared.write === true,
       connected,
       url: kept?.url ?? null,
       auth: kept?.auth.kind ?? null,
@@ -445,13 +447,19 @@ export class Accounts {
       return declared.type === "oauth2"
         ? "This connector takes the addresses of an OAuth 2.0 service, and its client."
         : "This connector takes an address and its key, not an OAuth 2.0 service.";
+    if (isDatabase(declared.type) && auth.kind !== "basic")
+      return "A database takes a name and a password.";
     const given = auth.kind === "oauth2" ? [url, auth.token_url, auth.authorize_url] : [url];
     const options = { development: false, ownDomains: this.#deps.ownDomains };
     // The address people say yes at may carry a query; it is opened by their browser.
     return (
       given
         .map((address, i) =>
-          refusedConnection(i === 2 ? (address.split("?")[0] ?? "") : address, options),
+          refusedConnection(
+            i === 2 ? (address.split("?")[0] ?? "") : address,
+            options,
+            declared.type,
+          ),
         )
         .find((why) => why !== null) ?? null
     );

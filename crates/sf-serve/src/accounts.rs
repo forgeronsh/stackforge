@@ -232,7 +232,7 @@ impl Accounts<'_> {
         let Some(declared) = self.declared(app, name) else {
             return Ok(None);
         };
-        if declared.kind == "http" {
+        if declared.is_given_whole() {
             let kept = self.0.connection(app, name)?;
             return Ok(kept.filter(|c| !matches!(c.auth, ConnectionAuth::OAuth2 { .. })));
         }
@@ -368,7 +368,7 @@ impl Accounts<'_> {
         back: Option<String>,
         own_only: bool,
     ) -> Result<String, String> {
-        let declared = self.declared(app, name).filter(|d| d.kind != "http");
+        let declared = self.declared(app, name).filter(|d| !d.is_given_whole());
         let Some(declared) = declared.filter(|d| d.per_person || !own_only) else {
             return Err(format!("This app has no account to connect as `{name}`."));
         };
@@ -559,19 +559,19 @@ impl Accounts<'_> {
 
     /// A connector as an admin sees it: never what proves who calls.
     fn shown(self, app: &str, declared: &ConnectorDecl) -> Result<Value, HostError> {
-        let http = declared.kind == "http";
+        let whole = declared.is_given_whole();
         let kept = if declared.is_provider() {
             None
         } else {
             self.0.connection(app, &declared.name)?
         };
-        let account = if http || declared.per_person {
+        let account = if whole || declared.per_person {
             None
         } else {
             self.connected(app, declared, None)?
         };
         // Of a connector each person connects, an admin sees whether they can.
-        let connected = if http {
+        let connected = if whole {
             kept.is_some()
         } else if declared.per_person {
             self.service(app, declared)?.is_some()
@@ -596,6 +596,7 @@ impl Accounts<'_> {
             "type": declared.kind,
             "why": declared.why,
             "mode": if declared.per_person { "delegated" } else { "application" },
+            "write": declared.write,
             "connected": connected,
             "url": kept.as_ref().map(|c| &c.url),
             "auth": kept.as_ref().map(|c| c.auth.kind()),
@@ -615,7 +616,7 @@ fn refusal(declared: &ConnectorDecl, given: &Connection) -> Option<String> {
         ));
     }
     let mut addresses = vec![given.url.as_str()];
-    match (&given.auth, declared.kind == "http") {
+    match (&given.auth, declared.is_given_whole()) {
         (ConnectionAuth::OAuth2 { .. }, true) => {
             return Some(
                 "This connector takes an address and its key, not an OAuth 2.0 service.".into(),
@@ -639,13 +640,17 @@ fn refusal(declared: &ConnectorDecl, given: &Connection) -> Option<String> {
                     .into(),
             );
         }
-        (_, true) => {}
+        (auth, true) => {
+            if sf_host::is_database(&declared.kind) && auth.kind() != "basic" {
+                return Some("A database takes a name and a password.".into());
+            }
+        }
     }
     let open = private_hosts();
     let private = |host: &str| open.iter().any(|o| o.eq_ignore_ascii_case(host));
     addresses
         .into_iter()
-        .find_map(|address| refused_connection(address, false, private))
+        .find_map(|address| refused_connection(&declared.kind, address, false, private))
 }
 
 fn sealed(value: &impl Serialize) -> Result<String, HostError> {
@@ -743,7 +748,7 @@ impl DevPlace {
                 format!("OAUTH_{provider}_CLIENT_ID"),
                 format!("OAUTH_{provider}_CLIENT_SECRET"),
             ]
-        } else if connector.kind == "http" {
+        } else if connector.is_given_whole() {
             vec![format!("{start}_URL")]
         } else {
             [
@@ -790,12 +795,19 @@ impl Place for DevPlace {
     }
 
     /// `CONNECTOR_ERP_URL`, and how to prove who calls: `_TOKEN`, `_USERNAME` with `_PASSWORD`,
-    /// `_HEADER` (`X-Api-Key: ...`), or the client of an OAuth 2.0 service.
+    /// `_HEADER` (`X-Api-Key: ...`), or the client of an OAuth 2.0 service. The address of a
+    /// database may hold its name and password.
     fn connection(&self, _app: &str, name: &str) -> Result<Option<Connection>, HostError> {
         let start = variable(name);
         let get = |end: &str| self.setting(&format!("{start}_{end}"));
         let Some(url) = get("URL") else {
             return Ok(None);
+        };
+        let database = ["postgres", "mysql"].iter().any(|s| url.starts_with(s));
+        let (url, login) = if database {
+            sf_host::split_login(&url)
+        } else {
+            (url, None)
         };
         let header = get("HEADER").and_then(|header| {
             let (name, value) = header.split_once(':')?;
@@ -819,6 +831,8 @@ impl Place for DevPlace {
                 username,
                 password: get("PASSWORD").unwrap_or_default(),
             }
+        } else if let Some((username, password)) = login {
+            ConnectionAuth::Basic { username, password }
         } else if let Some((name, value)) = header {
             ConnectionAuth::Header { name, value }
         } else {
@@ -955,6 +969,7 @@ mod tests {
                 name: "agenda".into(),
                 kind: kind.into(),
                 why: "Reads it.".into(),
+                write: false,
                 per_person,
                 scopes: vec![SCOPE.into()],
             }),

@@ -1260,6 +1260,9 @@
             "minLength": 1
           }
         },
+        "write": {
+          "type": "boolean"
+        },
         "why": {
           "type": "string",
           "minLength": 1,

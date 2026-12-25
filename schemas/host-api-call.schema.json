@@ -36,6 +36,7 @@
             "schedule.cancel",
             "secret.get",
             "connector.fetch",
+            "connector.query",
             "connector.status",
             "step.get",
             "step.put",

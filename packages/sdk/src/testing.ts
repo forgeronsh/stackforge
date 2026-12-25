@@ -39,6 +39,7 @@ import {
 } from "./runtime/engine.ts";
 import type { LogEntry } from "./runtime/telemetry.ts";
 import {
+  isDatabase,
   isOAuthProvider,
   providerService,
   AppAccess,
@@ -61,6 +62,7 @@ import { tableSql } from "./runtime/migrations.ts";
 import { Registry, type Source } from "./runtime/registry.ts";
 import { refusal } from "./runtime/routes.ts";
 import { TestClock, type Span } from "./testing/clock.ts";
+import { testDatabases, testDatabaseUrl, type TestDatabase } from "./testing/databases.ts";
 import { TestPages, type TestPage } from "./testing/pages.ts";
 
 export { script, type AiScript, type Scripted } from "@stackforge/testing";
@@ -73,6 +75,8 @@ export interface TestConnection {
   /** The address of the account (`status().account`). */
   account?: string;
 }
+
+export type { TestDatabase };
 
 export interface TestAppOptions {
   /** The default export of app.ts. */
@@ -93,6 +97,12 @@ export interface TestAppOptions {
    * place of what `connections` gives everyone.
    */
   personConnections?: Record<string, Record<string, TestConnection>>;
+  /**
+   * What the databases of app.ts answer (`type: "postgres"` or `"mysql"`), by connector: the
+   * rows of a statement, or how many it changed. One that is absent is not connected.
+   * `{ warehouse: (sql, params) => [{ id: 1 }] }`.
+   */
+  databases?: Record<string, TestDatabase>;
   /** Values each person gave the person secrets app.ts declares, by person id then name. */
   personSecrets?: Record<string, Record<string, string>>;
   /** Data domains whose owner approved the app; default: every domain app.ts asks for. */
@@ -484,6 +494,8 @@ export function testApp(options: TestAppOptions): TestApp {
           : null;
         const url = given.url ?? known?.url;
         if (url === undefined) throw new TypeError(`The connection \`${name}\` needs a \`url\`.`);
+        if (isDatabase(type))
+          return [name, { url, auth: { kind: "basic", username: "test", password: "test" } }];
         if (type === "http") return [name, { url, auth: given.auth ?? { kind: "none" } }];
         return [
           name,
@@ -495,7 +507,16 @@ export function testApp(options: TestAppOptions): TestApp {
         ];
       }),
     );
-  const connections = connectionsOf(options.connections);
+  const databases = options.databases ?? {};
+  const connections = connectionsOf({
+    ...Object.fromEntries(
+      Object.keys(databases).map((name) => [
+        name,
+        { url: testDatabaseUrl(connectors[name]?.type ?? "", name) },
+      ]),
+    ),
+    ...options.connections,
+  });
   const personConnections = new Map(
     Object.entries(options.personConnections ?? {}).map(([id, all]) => [id, connectionsOf(all)]),
   );
@@ -604,10 +625,11 @@ export function testApp(options: TestAppOptions): TestApp {
           name,
           scope: "person" as const,
         })),
-        ...Object.entries(connectors).map(([name, { mode }]) => ({
+        ...Object.entries(connectors).map(([name, { mode, write }]) => ({
           kind: "connector" as const,
           name,
           ...(mode === "delegated" ? { scope: "person" as const } : {}),
+          ...(write === true ? { write } : {}),
         })),
         ...registry.channels.map((name) => ({ kind: "realtime" as const, name })),
       ],
@@ -632,6 +654,7 @@ export function testApp(options: TestAppOptions): TestApp {
       },
       ...(options.ai === undefined ? {} : { ai: options.ai.service }),
       outside: world.outside,
+      database: testDatabases(databases),
       realtime: pages.publish,
       secret: (name, person) =>
         person === undefined ? vault[name] : personVaults.get(person)?.[name],
