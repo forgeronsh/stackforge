@@ -132,6 +132,8 @@ pub enum TicketClaimsActor {
         on_behalf_of: ::std::option::Option<TicketClaimsActorOnBehalfOf>,
         run: TicketClaimsActorRun,
     },
+    #[serde(rename = "app")]
+    App { app: OwnedId },
 }
 #[doc = "`TicketClaimsActorAccessItem`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

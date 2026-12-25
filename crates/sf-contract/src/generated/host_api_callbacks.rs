@@ -139,6 +139,8 @@ pub enum HostCallbackRunKind {
     Webhook,
     #[serde(rename = "mail")]
     Mail,
+    #[serde(rename = "bridge")]
+    Bridge,
     #[serde(rename = "workflow")]
     Workflow,
 }
@@ -164,6 +166,7 @@ impl ::std::fmt::Display for HostCallbackRunKind {
             Self::Cron => f.write_str("cron"),
             Self::Webhook => f.write_str("webhook"),
             Self::Mail => f.write_str("mail"),
+            Self::Bridge => f.write_str("bridge"),
             Self::Workflow => f.write_str("workflow"),
         }
     }
@@ -177,6 +180,7 @@ impl ::std::str::FromStr for HostCallbackRunKind {
             "cron" => Ok(Self::Cron),
             "webhook" => Ok(Self::Webhook),
             "mail" => Ok(Self::Mail),
+            "bridge" => Ok(Self::Bridge),
             "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }
@@ -196,6 +200,12 @@ impl ::std::str::FromStr for HostCallbackRunKind {
 )]
 #[serde(deny_unknown_fields)]
 pub struct HostCallbackRunPerson {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub hops: ::std::option::Option<i64>,
     pub id: ::std::string::String,
     pub kind: HostCallbackRunPersonKind,
     pub levels: ::std::vec::Vec<::std::string::String>,
@@ -221,6 +231,8 @@ pub enum HostCallbackRunPersonKind {
     User,
     #[serde(rename = "job")]
     Job,
+    #[serde(rename = "app")]
+    App,
     #[serde(rename = "none")]
     None,
 }
@@ -243,6 +255,7 @@ impl ::std::fmt::Display for HostCallbackRunPersonKind {
         match *self {
             Self::User => f.write_str("user"),
             Self::Job => f.write_str("job"),
+            Self::App => f.write_str("app"),
             Self::None => f.write_str("none"),
         }
     }
@@ -253,6 +266,7 @@ impl ::std::str::FromStr for HostCallbackRunPersonKind {
         match value {
             "user" => Ok(Self::User),
             "job" => Ok(Self::Job),
+            "app" => Ok(Self::App),
             "none" => Ok(Self::None),
             _ => Err("invalid value".into()),
         }

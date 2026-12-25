@@ -20,7 +20,12 @@ import type { z } from "zod";
 import type { AppOptions } from "./app.ts";
 import type { Person } from "./context.ts";
 import type { TableDefinition } from "./data.ts";
-import type { JobDefinition, ScheduleDefinition, ScreenDefinition } from "./declarations.ts";
+import type {
+  ConsumeEventDefinition,
+  JobDefinition,
+  ScheduleDefinition,
+  ScreenDefinition,
+} from "./declarations.ts";
 import { definitionOf, type Branded } from "./definition.ts";
 import { StackforgeError, isStackforgeError } from "./errors.ts";
 import type { OperationDefinition } from "./operations.ts";
@@ -40,6 +45,7 @@ import {
   AppAccess,
   Failure,
   NIGHTLY_CRON,
+  bridgeRuns,
   fileLimits,
   subjectsOf,
   type FileUrlGrant,
@@ -89,13 +95,13 @@ export interface TestAppOptions {
    */
   org?: { admin(op: string, args: unknown, by: string): unknown };
   /**
-   * The other apps this app's bridges reach (Bridges v1): by app id, then operation, what the
-   * provider answers for a person. Throw a StackforgeError to refuse as the provider would.
+   * The other apps this app's bridges reach: by app id, then operation, what the provider answers
+   * for a person, or for this app by its own id when it calls by itself (`unattended`). Throw a StackforgeError to refuse as the provider would.
    * An app not listed is not installed: its calls are UNAVAILABLE.
    */
   providers?: Record<
     string,
-    Record<string, (input: any, person: string) => unknown | Promise<unknown>>
+    Record<string, (input: any, by: string) => unknown | Promise<unknown>>
   >;
   /**
    * What each address answers to `ctx.http.fetch`, once the host let it through:
@@ -148,6 +154,11 @@ export interface TestPerson {
    * The levels come from the teams and `access`, as the front door computes them.
    */
   member?: string | { id?: string; name?: string; teams?: string[] };
+  /**
+   * Another app that calls by itself, by its id: it runs what `bridge()` publishes as
+   * `unattended`, with the access level of that operation alone.
+   */
+  app?: string;
 }
 
 export type AuditEntry = AuditEvent | TrustRecord;
@@ -201,6 +212,16 @@ export interface TestApp {
     webhook: WebhookDefinition,
     delivery: { data: unknown; event?: string; id?: string },
   ): Promise<void>;
+  /**
+   * Tells the app of an event of another one: `app.tell(issueClosed, { issue: "OPS-143" })`. Its
+   * triggers run at once; one that fails is in `logs`, and is tried again as the clock advances.
+   * An event told twice with one `id` runs them once.
+   */
+  tell<P extends z.ZodType>(
+    event: ConsumeEventDefinition<P>,
+    data: z.input<P>,
+    options?: { id?: string },
+  ): Promise<void>;
   runSchedule<I extends z.ZodType>(
     schedule: ScheduleDefinition<I>,
     input: z.input<I>,
@@ -249,6 +270,8 @@ export interface TestApp {
   readonly events: {
     readonly all: { name: string; payload: unknown }[];
     emitted(name: string): unknown[];
+    /** What the other apps were told, by the name `bridge()` publishes it under. */
+    published(name: string): unknown[];
   };
   /**
    * What the app sent, by channel. `email` holds the mails the host kept (`ctx.email.send` and
@@ -461,13 +484,16 @@ export function testApp(options: TestAppOptions): TestApp {
             definitionOf(c)!.name,
             {
               app: String(o["app"]),
-              operation: String(o["operation"]),
+              operation: String(o["operation"] ?? o["event"]),
               major: Number(o["major"]),
               hash: "sha256:test",
+              ...(o["event"] === undefined ? {} : { event: true as const }),
+              ...(o["unattended"] === true ? { unattended: true as const } : {}),
             },
           ];
         }),
       ),
+      publishes: [...registry.provides].filter(([, op]) => "event" in op).map(([name]) => name),
       bridge: async (call) => {
         const provider = options.providers?.[call.consumed.app];
         if (provider === undefined)
@@ -486,7 +512,7 @@ export function testApp(options: TestAppOptions): TestApp {
             ),
           );
         try {
-          return { output: toJson(await run(call.input, call.person)) ?? null };
+          return { output: toJson(await run(call.input, call.person ?? call.from)) ?? null };
         } catch (error) {
           if (!isStackforgeError(error)) throw error;
           return { error: { code: error.code, message: error.message } };
@@ -641,6 +667,24 @@ export function testApp(options: TestAppOptions): TestApp {
       ),
     );
 
+  /** What another app runs by itself, as its host lets it: an operation open to that. */
+  const unattended = async (
+    definition: OperationDefinition<any, any>,
+    input: unknown,
+    by: Caller,
+  ): Promise<unknown> => {
+    const open = [...registry.provides.values()].some(
+      (op) => "action" in op && op.action === definition.name && op.unattended === true,
+    );
+    if (!open)
+      throw new StackforgeError(
+        "PRECONDITION_FAILED",
+        `\`${definition.name}\` is not published as \`unattended\`: no app calls it by itself.`,
+      );
+    const levels = [definition.options.access];
+    return engine.run(definition, input, { ...by, person: { ...by.person, levels } });
+  };
+
   const make = (person: Caller["person"]): TestApp => {
     // Each call carries a ticket for its person, as the front door gives one per request.
     const ticket =
@@ -664,10 +708,16 @@ export function testApp(options: TestAppOptions): TestApp {
     const self: TestApp = {
       host,
       clock,
-      run: (definition, input) => settled(engine.run(definition, input, caller())) as never,
+      run: (definition, input) =>
+        settled(
+          person.kind === "app"
+            ? unattended(definition, input, caller())
+            : engine.run(definition, input, caller()),
+        ) as never,
       screen: (definition, params) =>
         engine.renderScreen(definition.name, params, caller()) as Promise<never>,
       as: (who) => {
+        if (who.app !== undefined) return make({ kind: "app", id: who.app, levels: [] });
         if (who.member !== undefined) {
           const given = typeof who.member === "string" ? { id: who.member } : who.member;
           const listed = given.id === undefined ? undefined : options.people?.[given.id];
@@ -738,6 +788,35 @@ export function testApp(options: TestAppOptions): TestApp {
             by,
           ),
         ),
+      tell: async (
+        event,
+        data,
+        { id = `evt_${String((idCounter += 1)).padStart(4, "0")}` } = {},
+      ) => {
+        const { name, app: from, event: published, major } = event;
+        const contract = { app: from, operation: published, major, hash: "sha256:test" };
+        const handlers = [...registry.bridgeHandlers.values()]
+          .filter(({ options: { on } }) => on === name)
+          .map((h) => [h.name, { module: "test", on: name }] as const);
+        const told = {
+          from,
+          name: published,
+          id,
+          at: now().toISOString(),
+          data: (toJson(data) ?? null) as Json,
+          hops: 0,
+        };
+        const runs = bridgeRuns(
+          {
+            consumes: { [name]: { ...contract, event: true } },
+            handlers: Object.fromEntries(handlers),
+          },
+          told,
+          { [published]: { event: "test.told", version: `${major}.0.0`, hash: contract.hash } },
+        );
+        host.runs.start(runs, now().getTime());
+        await clock.settle();
+      },
       crash: (target, how = {}) => clock.stop(target.name, how.afterStep),
       fetch: async (url, init) => {
         if (url.startsWith("/"))
@@ -784,6 +863,7 @@ export function testApp(options: TestAppOptions): TestApp {
       events: {
         all: events,
         emitted: (name) => events.filter((e) => e.name === name).map((e) => e.payload),
+        published: (name) => host.told.filter((e) => e.name === name).map((e) => e.data),
       },
       outbox: outbox as TestApp["outbox"],
       published: host.published,

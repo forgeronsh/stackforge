@@ -109,6 +109,23 @@
                 "run"
               ],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "app"
+                },
+                "app": {
+                  "$ref": "#/$defs/OwnedId"
+                }
+              },
+              "required": [
+                "kind",
+                "app"
+              ],
+              "additionalProperties": false
             }
           ]
         },

@@ -848,6 +848,7 @@
                                 "enum": [
                                   "user",
                                   "job",
+                                  "app",
                                   "none"
                                 ]
                               },
@@ -871,6 +872,11 @@
                                 "items": {
                                   "type": "string"
                                 }
+                              },
+                              "hops": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 8
                               }
                             },
                             "required": [
@@ -4000,6 +4006,11 @@
               "properties": {
                 "input": {
                   "$ref": "#/$defs/__schema12"
+                },
+                "hops": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 8
                 }
               },
               "required": [
@@ -4033,6 +4044,59 @@
                   "additionalProperties": false
                 }
               },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "bridge.publish": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                "data": {
+                  "$ref": "#/$defs/__schema14"
+                },
+                "hops": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 8
+                }
+              },
+              "required": [
+                "id",
+                "at",
+                "data"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "delivered": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "delivered"
+              ],
               "additionalProperties": false
             }
           },
@@ -4104,7 +4168,7 @@
               "type": "object",
               "properties": {
                 "value": {
-                  "$ref": "#/$defs/__schema14"
+                  "$ref": "#/$defs/__schema15"
                 }
               },
               "required": [
@@ -4126,7 +4190,7 @@
               "type": "object",
               "properties": {
                 "value": {
-                  "$ref": "#/$defs/__schema15"
+                  "$ref": "#/$defs/__schema16"
                 }
               },
               "required": [
@@ -4276,7 +4340,7 @@
                           "type": "string"
                         },
                         "additionalProperties": {
-                          "$ref": "#/$defs/__schema16"
+                          "$ref": "#/$defs/__schema17"
                         }
                       }
                     },
@@ -5382,7 +5446,7 @@
                 "history": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/__schema17"
+                    "$ref": "#/$defs/__schema18"
                   }
                 }
               },
@@ -6218,7 +6282,7 @@
                 "events": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/__schema18"
+                    "$ref": "#/$defs/__schema19"
                   }
                 },
                 "more": {
@@ -6425,7 +6489,7 @@
                                 "type": "string"
                               },
                               "additionalProperties": {
-                                "$ref": "#/$defs/__schema16"
+                                "$ref": "#/$defs/__schema17"
                               }
                             }
                           },
@@ -6636,7 +6700,7 @@
                                       "type": "string"
                                     },
                                     "additionalProperties": {
-                                      "$ref": "#/$defs/__schema16"
+                                      "$ref": "#/$defs/__schema17"
                                     }
                                   }
                                 },
@@ -7542,6 +7606,7 @@
         "people.get",
         "people.search",
         "bridge.call",
+        "bridge.publish",
         "teams.list",
         "person.preferences.get",
         "person.preferences.put",
@@ -8167,6 +8232,37 @@
           },
           "additionalProperties": {
             "$ref": "#/$defs/__schema18"
+          }
+        }
+      ]
+    },
+    "__schema19": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema19"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema19"
           }
         }
       ]

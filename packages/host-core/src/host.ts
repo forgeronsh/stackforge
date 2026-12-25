@@ -5,6 +5,7 @@
  * suite checks.
  */
 import {
+  BRIDGE_HOPS,
   HostCall,
   SEND_RUN,
   hostError,
@@ -102,6 +103,8 @@ export interface HostSetup {
   files?: FileLimits;
   /** The manifest's `bridges.consumes`: the operations of other apps it may call. */
   bridges?: Record<string, ConsumedBridge>;
+  /** The names of the events it tells other apps of (`bridges.provides`). */
+  publishes?: string[];
   /** The hosts `network.fetch` names (`targets`), approved at install: what `http.fetch` reaches. */
   network?: string[];
 }
@@ -114,9 +117,24 @@ export interface BridgeCall {
   name: string;
   consumed: ConsumedBridge;
   input: unknown;
-  /** The person of the ticket: the provider runs with their access. */
-  person: string;
+  /** The person of the ticket: the provider runs with their access. Null: the app, by itself. */
+  person: string | null;
+  /** How many times one app led another to work before this call. */
+  hops: number;
   request_id: string | null;
+}
+
+/** An event the app tells the others of. */
+export interface BridgeEvent {
+  /** The app that publishes it. */
+  from: string;
+  /** Its name in `bridges.provides`. */
+  name: string;
+  /** One run in each app that consumes it, however often the same id comes. */
+  id: string;
+  at: string;
+  data: Json;
+  hops: number;
 }
 
 /** What the provider answered: its output, or its own refusal. */
@@ -206,12 +224,17 @@ export interface HostDeps {
    */
   admin?(op: string, args: unknown, by: string): unknown;
   /**
-   * Runs a bridge call in the provider (Bridges v1): finds it in the Organization, checks its
+   * Runs a bridge call in the provider: finds it in the Organization, checks its
    * major version and hash (`resolveBridge`), runs the operation as the person. Throws a
    * `Failure` (`unavailable`, `precondition_failed`) when the provider cannot be reached as
    * built. Absent: no other app is reachable from this host.
    */
   bridge?(call: BridgeCall): Promise<BridgeAnswer> | BridgeAnswer;
+  /**
+   * Starts a run in each installed app that consumes the event with the same contract: how many.
+   * Absent: this host has no other app.
+   */
+  publish?(event: BridgeEvent): Promise<number> | number;
   /**
    * Hands the app's message to whoever joined the channel (realtime.publish): how many
    * connections it reached. Absent: nobody is connected to this host.
@@ -255,6 +278,12 @@ export function localDatabases(
     search: (name, args) => get(name).search(args as never),
   };
 }
+
+const tooFar = () =>
+  fail(
+    "precondition_failed",
+    `${BRIDGE_HOPS} apps already led each other to this work: it stops here, or it might never end.`,
+  );
 
 const ok = (result: unknown): HostReply => ({ ok: true, result });
 const fail = (...args: Parameters<typeof hostError>): HostReply => ({
@@ -466,6 +495,7 @@ export class Host {
     }
 
     if (call.op === "bridge.call") return this.#bridge(call, actor);
+    if (call.op === "bridge.publish") return this.#publish(call, actor);
 
     const kind = operations[call.op].kind;
     const resource = this.#setup.resources.find((r) => r.kind === kind && r.name === call.resource);
@@ -765,7 +795,8 @@ export class Host {
   /**
    * A bridge call: a declared consumed operation, the permission `bridges.consume`, an
    * unmodified host and a person's ticket; then the provider, audited either way with the name
-   * of the operation as the resource.
+   * of the operation as the resource. A job may call too, for the app itself, when the manifest
+   * says so (`unattended`) and `bridges.unattended` is granted. An app called that way may not.
    */
   async #bridge(call: Call, actor: Actor): Promise<HostReply> {
     const permission = "bridges.consume";
@@ -799,12 +830,26 @@ export class Host {
       return deny(
         fail("integrity_degraded", "This installation was modified: bridges are paused."),
       );
-    const id = actor.kind === "user" ? actor.id : null;
-    if (id === null || this.#active(id) === null)
+    const person = actor.kind === "user" ? actor.id : null;
+    const alone = actor.kind === "job" && consumed.unattended === true;
+    if (!alone && (person === null || this.#active(person) === null))
       return deny(
-        fail("person_unknown", "A bridge call needs the ticket of a person of the organization."),
+        fail(
+          "person_unknown",
+          "A bridge call needs the ticket of a person of the organization, or a job of an app that consumes the operation as `unattended`.",
+        ),
+      );
+    if (alone && !this.#setup.grants.includes("bridges.unattended"))
+      return deny(
+        fail(
+          "permission_denied",
+          "The permission `bridges.unattended` is not granted to this app.",
+          { permission: "bridges.unattended" },
+        ),
       );
     const args = operations["bridge.call"].args.parse(call.args);
+    const hops = args.hops ?? 0;
+    if (alone && hops >= BRIDGE_HOPS) return deny(tooFar());
     if (byteLength(canonicalJson(args.input ?? null)) > limits.step_value_bytes)
       return fail(
         "too_large",
@@ -819,12 +864,56 @@ export class Host {
         name,
         consumed,
         input: args.input ?? null,
-        person: id,
+        person,
+        hops,
         request_id: call.ctx?.request_id ?? null,
       }),
     );
     if (!reply.ok) return deny(reply);
-    this.#record(call, "allow", null, actor, undefined, permission);
+    this.#record(call, "allow", null, actor, undefined, alone ? "bridges.unattended" : permission);
+    return reply;
+  }
+
+  /** An event of the app for the others: one it publishes, from an unmodified host. */
+  async #publish(call: Call, actor: Actor): Promise<HostReply> {
+    const deny = (reply: HostReply) => {
+      if (!reply.ok)
+        this.#record(
+          call,
+          "deny",
+          reply.error.kind,
+          actor,
+          undefined,
+          reply.error.permission ?? null,
+        );
+      return reply;
+    };
+    const name = call.resource ?? "";
+    if (!this.#setup.publishes?.includes(name))
+      return deny(
+        fail("resource_not_declared", `The event \`${name}\` is not published in the manifest.`, {
+          permission: `bridge:${name}`,
+        }),
+      );
+    if (this.#setup.integrity === "modified")
+      return deny(
+        fail("integrity_degraded", "This installation was modified: bridges are paused."),
+      );
+    const { id, at, data, hops = 0 } = operations["bridge.publish"].args.parse(call.args);
+    if (hops >= BRIDGE_HOPS) return deny(tooFar());
+    if (byteLength(canonicalJson(data)) > limits.queue_message_bytes)
+      return fail(
+        "too_large",
+        `An event for other apps holds at most ${limits.queue_message_bytes} bytes of JSON.`,
+      );
+    const publish = this.#deps.publish;
+    const reply = await this.#guard(call, async () => ({
+      delivered:
+        (await publish?.({ from: this.#setup.app.id, name, id, at, data: data as Json, hops })) ??
+        0,
+    }));
+    if (reply.ok && (reply.result as { delivered: number }).delivered > 0)
+      this.#record(call, "allow", null, actor, undefined, null);
     return reply;
   }
 

@@ -7,6 +7,7 @@ import {
   PERMISSIONS,
   bridgeOperationHash,
   permissionLevel,
+  resolveBridge,
   staleBridgeHashes,
   type Manifest,
 } from "./index.ts";
@@ -29,6 +30,8 @@ describe("manifest", () => {
   });
 
   const expected: Record<string, string> = {
+    "bridge-handler-of-an-operation": '"crm" is not an event of bridges.consumes',
+    "bridge-with-action-and-event": "an action or an event: one of the two",
     "duplicate-page-path": 'already used by "pipeline"',
     "duplicate-route-path": 'route "note.a" answer the same addresses',
     "email-channel-without-permission": 'needs the permission "email.send"',
@@ -38,6 +41,8 @@ describe("manifest", () => {
     "reserved-route-path": "reserved path",
     "route-hides-page": 'hides the page "detail"',
     "sensitive-without-why": "say why",
+    "unattended-event": "An event is not called",
+    "unattended-without-permission": 'needs the permission "bridges.unattended"',
     "unknown-access-level": 'Access level "exporter"',
     "unknown-permission": 'Unknown permission "files.everything"',
     "unknown-schema-ref": 'Schema "DealView"',
@@ -63,7 +68,22 @@ describe("manifest", () => {
     const crm = structuredClone(valid.find(([n]) => n === "crm")?.[1]) as Manifest;
     const deal = crm.schemas.Deal as { properties: Record<string, unknown> };
     deal.properties.currency = { type: "string" };
-    expect(await staleBridgeHashes(crm)).toEqual(["deal-get"]);
+    expect(await staleBridgeHashes(crm)).toEqual(["deal-get", "deal-moved"]);
+  });
+
+  it("stops an app that calls by itself once the provider closes that", () => {
+    const consumed = (valid.find(([n]) => n === "invoices")?.[1] as Manifest).bridges.consumes.crm!;
+    const provides = structuredClone(
+      (valid.find(([n]) => n === "crm")?.[1] as Manifest).bridges.provides,
+    );
+    // The fixtures were built from two copies of the contract that differ.
+    consumed.hash = provides["deal-get"]!.hash;
+    expect(resolveBridge(consumed, provides)).toEqual({ ok: true, action: "deal.get" });
+    delete provides["deal-get"]!.unattended;
+    expect(resolveBridge(consumed, provides)).toMatchObject({
+      ok: false,
+      kind: "precondition_failed",
+    });
   });
 
   it("keeps a bridge hash when only a description changes", async () => {

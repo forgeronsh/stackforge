@@ -42,12 +42,14 @@ export function recordedOutside(answers: Readonly<Record<string, OutsideAnswer>>
 export function recordedBridge(
   providers: Readonly<Record<string, Record<string, ProvidedStandIn>>>,
 ): (call: BridgeCall) => BridgeAnswer {
-  return ({ consumed, input, person }) => {
+  return ({ consumed, input, person, from }) => {
     const provides = providers[consumed.app];
     const target = resolveBridge(consumed, provides);
     if (!target.ok) throw new Failure(hostError(target.kind, target.message));
     const standIn = provides?.[consumed.operation];
     if (standIn?.error !== undefined) return { error: standIn.error };
-    return { output: standIn?.output === undefined ? { input, person } : standIn.output };
+    return {
+      output: standIn?.output === undefined ? { input, person: person ?? from } : standIn.output,
+    };
   };
 }

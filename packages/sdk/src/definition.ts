@@ -31,6 +31,7 @@ export type DefinitionKind =
   | "service"
   | "public_api"
   | "bridge"
+  | "bridge_handler"
   | "consume";
 
 /** What a definition declares, as the build worker and the runtime read it. */

@@ -31,6 +31,8 @@ const ProvidedStandIn = z.strictObject({
   version: z.string(),
   hash: z.string(),
   action: z.string(),
+  /** Open to an app that calls by itself: `person` is then the id of that app. */
+  unattended: z.literal(true).optional(),
   output: z.json().optional(),
   error: z.strictObject({ code: z.string(), message: z.string() }).optional(),
 });
@@ -67,7 +69,7 @@ export const RecordingHeader = z.strictObject({
   /** Signed agreements of the organization, by data domain (Enclave). */
   agreements: z.array(z.string()).default([]),
   tickets: z
-    .record(z.string(), z.strictObject({ kind: z.enum(["user", "job"]), id: z.string() }))
+    .record(z.string(), z.strictObject({ kind: z.enum(["user", "job", "app"]), id: z.string() }))
     .default({}),
   secrets: z.record(SecretName, z.string()).default({}),
   /** The values each person gave the app's person secrets, by person id then secret name. */
@@ -112,9 +114,13 @@ export const RecordingHeader = z.strictObject({
         operation: z.string(),
         major: z.int().min(0),
         hash: z.string(),
+        event: z.literal(true).optional(),
+        unattended: z.literal(true).optional(),
       }),
     )
     .default({}),
+  /** The events it publishes (`bridges.provides`), by name, and how many apps are told of each. */
+  publishes: z.record(ResourceName, z.int().nonnegative()).default({}),
   /** The other apps of the Organization, by id, and the operations they publish. */
   providers: z.record(z.string(), z.record(z.string(), ProvidedStandIn)).default({}),
   /** What the app may use (`admin.quotas.*`): a quota not named has no limit. */

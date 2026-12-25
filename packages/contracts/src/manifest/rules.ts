@@ -181,19 +181,11 @@ export function manifestIssues(manifest: Manifest): Issue[] {
   for (const [name, event] of Object.entries(manifest.events.emits)) {
     ref(["events", "emits", name, "payload"], event.payload);
   }
-  const consumedApps = new Set(Object.values(manifest.bridges.consumes).map((c) => c.app));
   for (const [name, handler] of Object.entries(manifest.events.handlers)) {
     const path = ["events", "handlers", name];
     module([...path, "module"], handler.module);
-    if (handler.from === undefined && !emitted.has(handler.event)) {
-      add(
-        [...path, "event"],
-        `Event "${handler.event}" is not in events.emits; set from for another app's event.`,
-      );
-    }
-    if (handler.from !== undefined && !consumedApps.has(handler.from)) {
-      add([...path, "from"], `App "${handler.from}" is not consumed in bridges.consumes.`);
-    }
+    if (!emitted.has(handler.event))
+      add([...path, "event"], `Event "${handler.event}" is not in events.emits.`);
   }
 
   for (const [name, message] of Object.entries(manifest.messages)) {
@@ -252,12 +244,15 @@ export function manifestIssues(manifest: Manifest): Issue[] {
   });
 
   for (const [name, op] of Object.entries(manifest.bridges.provides)) {
-    if (!(op.action in manifest.actions)) {
-      add(
-        ["bridges", "provides", name, "action"],
-        `Action "${op.action}" is not an action of the app.`,
-      );
-    }
+    const path = ["bridges", "provides", name];
+    if ((op.action === undefined) === (op.event === undefined))
+      add(path, `A bridge publishes an action or an event: one of the two.`);
+    if (op.action !== undefined && !(op.action in manifest.actions))
+      add([...path, "action"], `Action "${op.action}" is not an action of the app.`);
+    if (op.event !== undefined && !emitted.has(op.event))
+      add([...path, "event"], `Event "${op.event}" is not in events.emits.`);
+    if (op.event !== undefined && op.unattended)
+      add([...path, "unattended"], `An event is not called: only an action is unattended.`);
   }
   if (
     Object.keys(manifest.bridges.consumes).length > 0 &&
@@ -266,9 +261,23 @@ export function manifestIssues(manifest: Manifest): Issue[] {
     add(["bridges", "consumes"], `Consuming a bridge needs the permission "bridges.consume".`);
   }
   for (const [name, consumed] of Object.entries(manifest.bridges.consumes)) {
-    if (consumed.app === manifest.app.id) {
-      add(["bridges", "consumes", name, "app"], `An app does not consume its own bridge.`);
-    }
+    const path = ["bridges", "consumes", name];
+    if (consumed.app === manifest.app.id)
+      add([...path, "app"], `An app does not consume its own bridge.`);
+    if (!consumed.unattended) continue;
+    if (consumed.event)
+      add([...path, "unattended"], `An event is not called: only an operation is unattended.`);
+    if (!("bridges.unattended" in manifest.permissions))
+      add(
+        [...path, "unattended"],
+        `Calling another app with nobody behind it needs the permission "bridges.unattended".`,
+      );
+  }
+  for (const [name, handler] of Object.entries(manifest.bridges.handlers ?? {})) {
+    const path = ["bridges", "handlers", name];
+    module([...path, "module"], handler.module);
+    if (manifest.bridges.consumes[handler.on]?.event !== true)
+      add([...path, "on"], `"${handler.on}" is not an event of bridges.consumes.`);
   }
 
   return issues;

@@ -1,3 +1,5 @@
+import { bridgeName } from "@stackforge/contracts/manifest";
+
 import {
   declaredSecrets,
   declaredPersonSecrets,
@@ -6,16 +8,19 @@ import {
 } from "../app.ts";
 import type { TableDefinition } from "../data.ts";
 import type {
+  BridgeDefinition,
   EventDefinition,
   HandlerDefinition,
   JobDefinition,
   MessageDefinition,
   PolicyDefinition,
+  ProvidedAction,
+  ProvidedEvent,
   ScheduleDefinition,
   ScreenDefinition,
   ServiceDefinition,
 } from "../declarations.ts";
-import type { MailDefinition, WebhookDefinition } from "../trigger.ts";
+import type { BridgeHandlerDefinition, MailDefinition, WebhookDefinition } from "../trigger.ts";
 import { definitionOf, definitionsIn, type Branded, type DefinitionKind } from "../definition.ts";
 import type { OperationDefinition } from "../operations.ts";
 import type { RouteDefinition } from "../route.ts";
@@ -48,8 +53,11 @@ export class Registry {
   readonly messages = new Map<string, MessageDefinition>();
   readonly services = new Map<string, ServiceDefinition>();
   readonly publicApis = new Map<string, ServiceDefinition>();
-  /** The operations of other apps this one consumes (Bridges v1), by name. */
+  /** The operations and the events of other apps this one consumes, by name. */
   readonly consumes = new Map<string, Branded>();
+  readonly bridgeHandlers = new Map<string, BridgeHandlerDefinition>();
+  /** What this app publishes, by name. */
+  readonly provides = new Map<string, ProvidedAction | ProvidedEvent>();
   readonly all: Branded[] = [];
 
   constructor(sources: readonly Source[]) {
@@ -69,6 +77,9 @@ export class Registry {
             throw new TypeError("Two app() definitions: an app has one app.ts.");
           app = definition as unknown as AppOptions;
         }
+        if (info.kind === "bridge")
+          for (const [name, op] of Object.entries((definition as BridgeDefinition).provides))
+            this.provides.set(bridgeName(name), op);
         const target = this.#mapFor(info.kind);
         if (target === undefined) continue;
         if (target.has(info.name)) {
@@ -125,6 +136,8 @@ export class Registry {
         return this.publicApis;
       case "consume":
         return this.consumes;
+      case "bridge_handler":
+        return this.bridgeHandlers;
       default:
         return undefined;
     }

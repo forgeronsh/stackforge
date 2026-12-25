@@ -6,6 +6,7 @@ import {
   handler,
   job,
   schedule,
+  type ConsumeEventDefinition,
   type HandlerDefinition,
   type JobDefinition,
   type ScheduleDefinition,
@@ -86,6 +87,23 @@ export type MailDefinition = Branded & {
   readonly run: (delivery: MailStatusDelivery, ctx: Context) => Promise<void> | void;
 };
 
+/** An event of another app, as this app's copy of the contract reads it. */
+export interface BridgeDelivery<P = unknown> {
+  /** The same for each app that is told, and when this one is told again. */
+  id: string;
+  /** When the other app emitted it. */
+  at: Date;
+  data: P;
+  run: JobRun;
+}
+
+export type BridgeHandlerDefinition<P extends z.ZodType = z.ZodType> = Branded & {
+  readonly name: string;
+  readonly options: Readonly<{ name: string; description?: string; on: string }>;
+  readonly payload: P;
+  readonly run: (delivery: BridgeDelivery<z.output<P>>, ctx: Context) => Promise<void> | void;
+};
+
 interface CronTrigger {
   readonly source: "cron";
   readonly cron: string;
@@ -105,6 +123,10 @@ interface WebhookTrigger extends WebhookSource {
 }
 interface MailStatusTrigger extends MailStatusSource {
   readonly source: "mail-status";
+}
+interface BridgeTrigger<P extends z.ZodType> {
+  readonly source: "bridge";
+  readonly event: ConsumeEventDefinition<P>;
 }
 
 /** What starts a trigger. */
@@ -142,6 +164,14 @@ export const on = {
     source: "mail-status",
     ...options,
   }),
+  /**
+   * An event another app publishes, declared with `consume()` in bridges/: `on.bridge(issueClosed)`.
+   * The code runs for this app, not for whoever caused the event; events may come out of order.
+   */
+  bridge: <P extends z.ZodType>(event: ConsumeEventDefinition<P>): BridgeTrigger<P> => ({
+    source: "bridge",
+    event,
+  }),
 };
 
 export interface TriggerOptions<On> {
@@ -154,7 +184,8 @@ export interface TriggerOptions<On> {
 /**
  * Code that something else than a person starts. A trigger that fails runs again, for about a
  * day: write it so that running twice does no harm. A cron or a timer needs `jobs.background` in
- * app.ts, a webhook `webhooks.receive`, a mail `email.send`.
+ * app.ts, a webhook `webhooks.receive`, a mail `email.send`, an event of another app
+ * `bridges.consume`.
  */
 export function trigger(
   options: TriggerOptions<CronTrigger>,
@@ -176,12 +207,21 @@ export function trigger(
   options: TriggerOptions<MailStatusTrigger>,
   run: MailDefinition["run"],
 ): MailDefinition;
+export function trigger<P extends z.ZodType>(
+  options: TriggerOptions<BridgeTrigger<P>>,
+  run: BridgeHandlerDefinition<P>["run"],
+): BridgeHandlerDefinition<P>;
 export function trigger(
   {
     on: from,
     ...named
   }: TriggerOptions<
-    CronTrigger | EventTrigger | TimerTrigger<z.ZodType> | WebhookTrigger | MailStatusTrigger
+    | CronTrigger
+    | EventTrigger
+    | TimerTrigger<z.ZodType>
+    | WebhookTrigger
+    | MailStatusTrigger
+    | BridgeTrigger<z.ZodType>
   >,
   run: (...args: any[]) => Promise<void> | void,
 ): Branded {
@@ -209,6 +249,16 @@ export function trigger(
       const options = Object.freeze({ ...named, on: "status" as const, status: all, ...mail });
       return brand(Object.freeze({ name: named.name, options, run }), {
         kind: "mail",
+        name: named.name,
+        options,
+        schemas: {},
+      });
+    }
+    case "bridge": {
+      const { name, payload } = from.event;
+      const options = Object.freeze({ ...named, on: name });
+      return brand(Object.freeze({ name: named.name, options, payload, run }), {
+        kind: "bridge_handler",
         name: named.name,
         options,
         schemas: {},

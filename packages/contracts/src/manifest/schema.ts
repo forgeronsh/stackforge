@@ -249,8 +249,6 @@ export const EventsSchema = z
       z.strictObject({
         module: NameSchema,
         event: EventNameSchema,
-        /** Another app, when the event comes through a bridge. */
-        from: OwnedIdSchema.optional(),
         mode: z.enum(["sync", "queue"]),
       }),
     ),
@@ -383,16 +381,24 @@ export const DataAccessSchema = z
  * Bridges, versioned contracts between apps. The hash of an operation is the sha256 of the
  * canonical JSON of its input and output schemas and its major version; a consumer records the
  * hash it was built against, and the deploy plan refuses a release that breaks a consumer.
+ *
+ * What an app publishes is an action others call, or an event they are told of. An event's hash is
+ * made of its payload and its major version.
  */
 export const BridgesSchema = z
   .strictObject({
     provides: z.record(
       NameSchema,
       z.strictObject({
-        action: ActionNameSchema,
+        /** The action it runs, or `event`: one of the two. */
+        action: ActionNameSchema.optional(),
+        /** The event of the app it tells the others of. */
+        event: EventNameSchema.optional(),
         version: SemverSchema,
         hash: DigestSchema,
         description: TextSchema.optional(),
+        /** Another app may also call this action by itself, with nobody signed in behind it. */
+        unattended: z.literal(true).optional(),
       }),
     ),
     consumes: z.record(
@@ -403,8 +409,24 @@ export const BridgesSchema = z
         /** The major version consumed. */
         major: z.int().min(0),
         hash: DigestSchema,
+        /** What is consumed is an event: `handlers` says what the app does of it. */
+        event: z.literal(true).optional(),
+        /** The app also calls it by itself, from a job: needs `bridges.unattended`. */
+        unattended: z.literal(true).optional(),
       }),
     ),
+    /** What runs on an event of another app. Only in the manifest of an app that has some. */
+    handlers: z
+      .record(
+        NameSchema,
+        z.strictObject({
+          module: NameSchema,
+          description: TextSchema.optional(),
+          /** The name the event has in `consumes`. */
+          on: NameSchema,
+        }),
+      )
+      .optional(),
   })
   .meta({ id: "Bridges" });
 

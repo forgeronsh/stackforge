@@ -329,13 +329,21 @@ const PermissionChange = z.strictObject({
 /** admin.audit.search: events per page. Not in `limits`: only Administration calls it. */
 const AUDIT_SEARCH_LIMIT = 500;
 
+/**
+ * How many apps told each other of an event before this work: past BRIDGE_HOPS, an app
+ * tells no other, so that two apps that answer each other stop.
+ */
+export const BRIDGE_HOPS = 8;
+const Hops = z.int().min(0).max(BRIDGE_HOPS);
+
 /** The person a run is for, as the app wrote it when it started the run. */
 export const RunPerson = z.strictObject({
-  kind: z.enum(["user", "job", "none"]),
+  kind: z.enum(["user", "job", "app", "none"]),
   id: z.string(),
   levels: z.array(z.string()),
   name: z.string().nullable(),
   teams: z.array(z.string()),
+  hops: Hops.optional(),
 });
 
 const RunId = z.string().min(1).max(256);
@@ -1055,14 +1063,17 @@ export const operations = {
    * Calls an operation another app publishes (Bridges v1). The resource is the name under which
    * the manifest consumes it (`bridges.consumes`); the op is guarded by the Trust permission
    * `bridges.consume` and needs the ticket of a person, since the provider runs the operation
-   * with that person's own access. The server finds the provider in the Organization and checks
+   * with that person's own access. With the ticket of a job, the app calls by itself: both apps
+   * must say so (`unattended`), under the Trust permission `bridges.unattended`, and the provider
+   * runs the operation for the app, with the one access level it asks for. An app called this way
+   * calls no other in turn. The server finds the provider in the Organization and checks
    * its major version and hash first: absent, `unavailable`; changed, `precondition_failed`.
    * A refusal of the provider itself (its access, its input, a rule of its domain) comes back
    * as `error`, with the provider's code. Input and output hold at most step_value_bytes of JSON.
    */
   "bridge.call": {
     kind: "bridge",
-    args: z.strictObject({ input: z.json() }),
+    args: z.strictObject({ input: z.json(), hops: Hops.optional() }),
     result: z.strictObject({
       output: z.json().optional(),
       error: z
@@ -1073,6 +1084,23 @@ export const operations = {
         })
         .optional(),
     }),
+  },
+  /**
+   * Tells the other apps of an event the app publishes. The resource is its name in
+   * `bridges.provides`. Each installed app that consumes it with the same contract gets a run of
+   * its own, once for one `id`: calling again is safe. No permission: the app gives, and each app
+   * that receives was granted `bridges.consume`. `data` holds at most queue_message_bytes.
+   */
+  "bridge.publish": {
+    kind: "bridge",
+    args: z.strictObject({
+      id: z.string().min(1).max(128),
+      at: Timestamp,
+      data: z.json(),
+      hops: Hops.optional(),
+    }),
+    /** How many apps are told. */
+    result: z.strictObject({ delivered: z.int().nonnegative() }),
   },
   /** The teams of the Organization, by id, under `directory.teams.read`. */
   "teams.list": {

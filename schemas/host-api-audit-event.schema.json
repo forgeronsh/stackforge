@@ -51,6 +51,7 @@
               "enum": [
                 "user",
                 "job",
+                "app",
                 "none"
               ]
             },

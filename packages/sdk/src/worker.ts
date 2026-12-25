@@ -99,7 +99,13 @@ function consoleSinks(outbox: Delivery[]): Sinks {
   };
 }
 
-function actorOf(request: Request, levels: string[], dev: boolean): Caller["person"] {
+const KINDS = ["user", "job", "app", "none"] as const;
+
+function actorOf(
+  request: Request,
+  levels: string[],
+  dev: boolean,
+): Caller["person"] & { hops?: number } {
   const raw = request.headers.get("x-stackforge-actor");
   if (raw !== null) {
     try {
@@ -109,13 +115,14 @@ function actorOf(request: Request, levels: string[], dev: boolean): Caller["pers
       const text = (v: unknown) => (typeof v === "string" ? v : null);
       if (typeof actor.id === "string") {
         return {
-          kind: actor.kind === "job" ? "job" : actor.kind === "none" ? "none" : "user",
+          kind: KINDS.find((kind) => kind === actor.kind) ?? "user",
           id: actor.id,
           levels: strings(actor.levels),
           name: text(actor.name),
           teams: strings(actor.teams),
           locale: text(actor.locale),
           timeZone: text(actor.time_zone),
+          ...(typeof actor.hops === "number" ? { hops: actor.hops } : {}),
         };
       }
     } catch {
@@ -162,8 +169,10 @@ export function createWorker(options: WorkerOptions) {
       const app = engineFor(env, capability);
       const callerOf = (from: Request): Caller => {
         const ticket = from.headers.get("x-stackforge-ticket");
+        const { hops = 0, ...person } = actorOf(from, app.registry.levels, dev);
         return {
-          person: actorOf(from, app.registry.levels, dev),
+          person,
+          hops,
           requestId,
           recorder,
           ...where,
