@@ -38,6 +38,10 @@ import {
   type MailAnswer,
   type Mailbox,
   type MailNews,
+  type OutgoingChat,
+  type OutgoingSms,
+  type SmsState,
+  type MailChoice,
   type OutgoingNotification,
   type SqlDriver,
 } from "@stackforge/host-core";
@@ -102,6 +106,25 @@ export class HostFake {
   readonly outbox: CapturedMail[] = [];
   /** Every notification sent, oldest first. */
   readonly notifications: (OutgoingNotification & { id: string; at: string })[] = [];
+  /** When the mails of the messages leave: by person, or by person and message (`lea late`). */
+  readonly mailChoices = new Map<string, MailChoice>();
+  /** The notifications their person saw. */
+  readonly #read = new Set<string>();
+  /** The person opens their inbox: every notification there is read. */
+  readInbox(person: string): void {
+    for (const n of this.notifications)
+      if (n.person === person && n.message !== null) this.#read.add(`${person} ${n.message}`);
+  }
+  /** Every message posted in a chat tool, oldest first. */
+  readonly chats: (OutgoingChat & { at: string })[] = [];
+  /** Every text message sent, oldest first; `to` is the id of a person the app wrote to. */
+  readonly texts: (OutgoingSms & { at: string })[] = [];
+  readonly #smsStates = new Map<string, SmsState>();
+  /** What the provider would say of a text message later. */
+  smsNews(id: string, status: SmsState["status"], reason: string | null = null): void {
+    const state = this.#smsStates.get(id);
+    if (state !== undefined) this.#smsStates.set(id, { ...state, status, reason });
+  }
   /** Every realtime message the app published, oldest first, whoever was connected. */
   readonly published: { channel: string; key: string | null; event: string; data: unknown }[] = [];
   /** What the host keeps of the runs: `telemetry.search(...)` reads what the app logged. */
@@ -290,11 +313,30 @@ export class HostFake {
           this.published.push({ channel, key: key ?? null, event, data });
           return options.realtime?.(channel, key, event, data) ?? 0;
         },
+        notice: (who, { id, tag }) => ({
+          mail:
+            (tag === null ? undefined : this.mailChoices.get(`${who} ${tag}`)) ??
+            this.mailChoices.get(who) ??
+            "wait",
+          read: this.#read.has(`${who} ${id}`),
+        }),
         notify: (n) => {
           const id = nextId("ntf");
           this.notifications.push({ ...n, id, at: now() });
           return id;
         },
+        chat: (message) => {
+          if (!this.chats.some((c) => c.id === message.id))
+            this.chats.push({ ...message, at: now() });
+          return "captured";
+        },
+        sms: (message) => {
+          const { id, tag } = message;
+          this.texts.push({ ...message, at: now() });
+          this.#smsStates.set(id, { id, tag, at: now(), status: "sent", reason: null });
+          return "captured";
+        },
+        smsState: (id) => this.#smsStates.get(id) ?? null,
         mail: (m) =>
           this.outbox.push({
             ...m,

@@ -113,11 +113,14 @@ import type {
   AppData,
   AppHostObject,
   BridgeRoute,
+  ChatTest,
   HostBindings,
   MailTest,
   Outcome as HostOutcome,
   RestorePoint,
 } from "./hosts.ts";
+import { chatSecret, type ChatLogLine } from "./chat-queue.ts";
+import { askProvider, sendSms, type SmsAsk, type SmsLogLine, type SmsRoute } from "./sms-queue.ts";
 import { durableSql } from "./sql.ts";
 import type {
   AiModelInfo,
@@ -185,6 +188,13 @@ import {
   type OrgSession,
   type SessionRefusal,
   type Subject,
+  chatTool,
+  maskedNumber,
+  smsAccount,
+  type SmsAccount,
+  type ChatTool,
+  type MailChoice,
+  type MessageNotice,
 } from "@stackforge/host-core";
 
 /**
@@ -258,7 +268,15 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS notification (id INTEGER PRIMARY KEY AUTOINCREMENT,
     person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, app TEXT NOT NULL, tag TEXT,
     title TEXT NOT NULL, body TEXT, link TEXT, created INTEGER NOT NULL, read INTEGER)`,
+  // The number a person is proving, and the code sent to it.
+  `CREATE TABLE IF NOT EXISTS phone_code (person TEXT PRIMARY KEY REFERENCES person(id)
+    ON DELETE CASCADE, phone TEXT NOT NULL, code_sha256 TEXT NOT NULL, expires INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0)`,
   "CREATE INDEX IF NOT EXISTS notification_person ON notification (person, id)",
+  // When the mail of a message leaves (`MailChoice`), named as in sf-members. `person` is empty
+  // for what an admin imposes, `app` for every app, `message` for every message of the app.
+  `CREATE TABLE IF NOT EXISTS message_mail (person TEXT NOT NULL, app TEXT NOT NULL,
+    message TEXT NOT NULL, mail TEXT NOT NULL, PRIMARY KEY (person, app, message))`,
   // The Marketplace: the Forgeron apps a member asked an admin to install.
   `CREATE TABLE IF NOT EXISTS sf_app_request (app TEXT NOT NULL, person TEXT NOT NULL
     REFERENCES person(id) ON DELETE CASCADE, note TEXT NOT NULL, requested INTEGER NOT NULL,
@@ -304,7 +322,13 @@ const APP_TABLES = [
   "sf_vault",
 ] as const;
 /** What is of no use once the app is gone for good. */
-const APP_LEFTOVERS = ["notification", "sf_app_request", "sf_app_pause", "machine_access"] as const;
+const APP_LEFTOVERS = [
+  "notification",
+  "message_mail",
+  "sf_app_request",
+  "sf_app_pause",
+  "machine_access",
+] as const;
 /** How long a removed app can be put back, unless its owner says otherwise, and at most. */
 export const REMOVED_DAYS = { default: 30, max: 365 } as const;
 const DAY_MS = 86_400_000;
@@ -598,6 +622,61 @@ const placeOf = ({ handle, address = handle, storage = handle }: OrganizationCon
   storage,
 });
 
+/** The chat channels an admin connected for an app, and what it posted. */
+interface ChatChannels {
+  channels: { name: string; tool: ChatTool | null; at: string; by: string }[];
+  messages: ChatLogLine[];
+}
+
+/** Where the account the text messages leave from is in the Vault: no app has an empty name. */
+const SMS_ACCOUNT = "sms.account";
+/** What an app may send in a month when the owner set nothing. */
+const SMS_LIMIT = 500;
+
+interface SmsRules {
+  /** The countries the apps may write to (`+33`). */
+  prefixes: string[];
+  /** What each app may send in a month, as the provider bills it. */
+  limit: number;
+  /** For one app, by its id. */
+  apps: Record<string, number>;
+  at: string;
+  by: string;
+}
+
+/** What the owner sees of the text messages: never the keys of the account. */
+export interface SmsSettings {
+  account: { provider: SmsAccount["provider"]; sender: string } | null;
+  prefixes: string[];
+  limit: number;
+  /** Those that sent some lately, or have a limit of their own. */
+  apps: { app: string; limit: number; used: number; messages: SmsLogLine[] }[];
+  at: string | null;
+  by: string | null;
+}
+
+/** Why a number was not taken, or its code refused. */
+export type PhoneRefusal =
+  | "not_connected"
+  | "country_closed"
+  | "too_many"
+  | "not_sent"
+  | "wrong_code";
+
+/** What was chosen for the mails of the messages, and the messages known here. */
+interface MailChoices {
+  choices: {
+    /** Null for every app. */
+    app: string | null;
+    /** Null for every message of the app. */
+    message: string | null;
+    mail: MailChoice;
+    /** By an admin, over what the person chose. */
+    imposed: boolean;
+  }[];
+  messages: { app: string; message: string }[];
+}
+
 /** An installed version something was revoked under, and why. */
 export interface RevokedVersion {
   app: string;
@@ -657,6 +736,7 @@ const DIRECTORY = new Set([
   "sf_ai_setting",
   "sf_mail_sender",
   "notification",
+  "message_mail",
 ]);
 /** The keys of the AI sources in the Vault: an app's id has no colon. */
 const AI_LABEL = "sf:ai";
@@ -790,6 +870,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           `${this.#place().address}.${domains.formerDomains?.[0] ?? domains.domain}`,
         );
     }
+    if (!this.#rows("PRAGMA table_info(notification)").some((column) => column[1] === "message"))
+      ctx.storage.sql.exec("ALTER TABLE notification ADD COLUMN message TEXT");
+    if (!this.#rows("PRAGMA table_info(person)").some((column) => column[1] === "phone"))
+      ctx.storage.sql.exec("ALTER TABLE person ADD COLUMN phone TEXT");
     for (const team of BUILT_IN_TEAMS) {
       ctx.storage.sql.exec(
         "INSERT OR IGNORE INTO team (id, name, built_in) VALUES (?, ?, 1)",
@@ -3701,6 +3785,194 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       : await this.#appHost(this.#place().storage, row.app).mailLog(limit);
   }
 
+  /**
+   * The chat channels of an app that an admin connected, and what it posted lately (never the
+   * text, nor the addresses); null when the app is not here.
+   */
+  async chatChannels(app: string, limit: number): Promise<ChatChannels | null> {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    if (row === undefined) return null;
+    const prefix = chatSecret("");
+    const channels = [];
+    for (const [name, { updated, by }] of this.secretsSet(row.app, "")) {
+      if (!name.startsWith(prefix)) continue;
+      const address = await this.secretValue(row.app, name, null);
+      channels.push({
+        name: name.slice(prefix.length),
+        tool: address === undefined ? null : chatTool(address),
+        at: new Date(updated * 1000).toISOString(),
+        by,
+      });
+    }
+    const messages = await this.#appHost(this.#place().storage, row.app).chatLog(limit);
+    return { channels, messages };
+  }
+
+  /** Connects a channel of an app to `address`; null disconnects it. False without the app. */
+  async connectChat(
+    app: string,
+    channel: string,
+    address: string | null,
+    by: string,
+  ): Promise<boolean> {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    if (row === undefined) return false;
+    if (address === null) this.deleteSecret(row.app, "", chatSecret(channel));
+    else await this.setSecret(row.app, "", chatSecret(channel), address, by);
+    return true;
+  }
+
+  /** Posts one message in a channel, to try it; null when the app is not here. */
+  async testChat(app: string, channel: string): Promise<ChatTest | null> {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    return row === undefined
+      ? null
+      : await this.#appHost(this.#place().storage, row.app).testChat(channel);
+  }
+
+  /** The way to the providers of text messages. */
+  protected smsAsk(): SmsAsk {
+    return askProvider;
+  }
+
+  async #smsAccount(): Promise<SmsAccount | null> {
+    const kept = await this.secretValue("", SMS_ACCOUNT, null);
+    return kept === undefined ? null : smsAccount(JSON.parse(kept));
+  }
+
+  #smsRules(): SmsRules | null {
+    const row = this.#rows("SELECT v FROM sf_org_config WHERE k = 'sms'")[0];
+    return row === undefined ? null : (JSON.parse(String(row[0])) as SmsRules);
+  }
+
+  #setSmsRules(rules: SmsRules): void {
+    this.#rows(
+      "INSERT OR REPLACE INTO sf_org_config (k, v) VALUES ('sms', ?)",
+      JSON.stringify(rules),
+    );
+  }
+
+  /** What an app may send text messages with; null when no account is connected. */
+  async smsRoute(app: string): Promise<SmsRoute | null> {
+    const [account, rules] = [await this.#smsAccount(), this.#smsRules()];
+    if (account === null || rules === null) return null;
+    return { account, prefixes: rules.prefixes, limit: rules.apps[app] ?? rules.limit };
+  }
+
+  /** The account, its limits, and what each app sent lately: never a text nor a whole number. */
+  async smsSettings(messages: number): Promise<SmsSettings> {
+    const [account, rules] = [await this.#smsAccount(), this.#smsRules()];
+    const limit = rules?.limit ?? SMS_LIMIT;
+    const apps = [];
+    for (const { app, slug } of this.apps()) {
+      const own = rules?.apps[app];
+      const sent = await this.#appHost(this.#place().storage, app).smsLog(messages);
+      if (own !== undefined || sent.messages.length > 0)
+        apps.push({ app: slug, limit: own ?? limit, ...sent });
+    }
+    return {
+      account: account === null ? null : { provider: account.provider, sender: account.sender },
+      prefixes: rules?.prefixes ?? [],
+      limit,
+      apps,
+      at: rules?.at ?? null,
+      by: rules?.by ?? null,
+    };
+  }
+
+  /** Has the apps send their text messages through `account`; null forgets it, not the limits. */
+  async connectSms(account: SmsAccount | null, prefixes: string[], by: string): Promise<void> {
+    if (account === null) {
+      this.deleteSecret("", "", SMS_ACCOUNT);
+      return;
+    }
+    await this.setSecret("", "", SMS_ACCOUNT, JSON.stringify(account), by);
+    const { limit = SMS_LIMIT, apps = {} } = this.#smsRules() ?? {};
+    this.#setSmsRules({ prefixes, limit, apps, at: new Date().toISOString(), by });
+  }
+
+  /**
+   * What each app may send in a month, or this one alone; null goes back to what is set for all.
+   * False when the app is not here, or no account was ever connected.
+   */
+  setSmsLimit(app: string | null, limit: number | null): boolean {
+    const rules = this.#smsRules();
+    if (rules === null) return false;
+    if (app === null) {
+      this.#setSmsRules({ ...rules, limit: limit ?? SMS_LIMIT });
+      return true;
+    }
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    if (row === undefined) return false;
+    const { [row.app]: _replaced, ...apps } = rules.apps;
+    this.#setSmsRules({ ...rules, apps: limit === null ? apps : { ...apps, [row.app]: limit } });
+    return true;
+  }
+
+  /** Sends one text message at once, for the owner who tries the account; why it did not leave. */
+  async testSms(to: string): Promise<{ sent: boolean; reason: string | null }> {
+    const route = await this.smsRoute("");
+    if (route === null) return { sent: false, reason: "not_connected" };
+    if (!route.prefixes.some((prefix) => to.startsWith(prefix)))
+      return { sent: false, reason: "country_closed" };
+    const text = "This is a test: the text messages of your apps leave from here.";
+    const answer = await sendSms(this.smsAsk(), route.account, { to, text });
+    return answer.taken ? { sent: true, reason: null } : { sent: false, reason: answer.reason };
+  }
+
+  /** The number a person proved; null when they gave none, or left. */
+  phoneOf(person: string): string | null {
+    const row = this.#rows("SELECT phone FROM person WHERE id = ? AND disabled = 0", person)[0];
+    return row?.[0] == null ? null : String(row[0]);
+  }
+
+  /** Sends a code to the number a person gives as theirs; null once it left. */
+  async givePhone(person: string, phone: string): Promise<PhoneRefusal | null> {
+    const route = await this.smsRoute("");
+    if (route === null) return "not_connected";
+    if (!route.prefixes.some((prefix) => phone.startsWith(prefix))) return "country_closed";
+    if (!this.#maySendCode(`phone:${person}`)) return "too_many";
+    const code = randomDigits(SIGN_IN_CODE.digits);
+    this.#rows(
+      `INSERT OR REPLACE INTO phone_code (person, phone, code_sha256, expires) VALUES (?, ?, ?, ?)`,
+      person,
+      phone,
+      sha256(code),
+      nowSeconds() + SIGN_IN_CODE.seconds,
+    );
+    const text = `${code} is your code to receive the urgent messages of your apps here.`;
+    const answer = await sendSms(this.smsAsk(), route.account, { to: phone, text });
+    return answer.taken ? null : "not_sent";
+  }
+
+  /** Keeps the number once its code is given back: right, in time, within 5 tries. */
+  provePhone(person: string, code: string): PhoneRefusal | null {
+    const row = this.#rows(
+      "SELECT code_sha256, expires, attempts, phone FROM phone_code WHERE person = ?",
+      person,
+    )[0];
+    if (!row || Number(row[2]) >= SIGN_IN_CODE.attempts || nowSeconds() >= Number(row[1]))
+      return "wrong_code";
+    if (!sameText(String(row[0]), sha256(code.trim()))) {
+      this.#rows("UPDATE phone_code SET attempts = attempts + 1 WHERE person = ?", person);
+      return "wrong_code";
+    }
+    this.#rows("DELETE FROM phone_code WHERE person = ?", person);
+    this.#rows("UPDATE person SET phone = ? WHERE id = ?", row[3], person);
+    return null;
+  }
+
+  forgetPhone(person: string): void {
+    this.#rows("DELETE FROM phone_code WHERE person = ?", person);
+    this.#rows("UPDATE person SET phone = NULL WHERE id = ?", person);
+  }
+
+  /** A person's own number as their account shows it. */
+  phoneShown(person: string): string | null {
+    const phone = this.phoneOf(person);
+    return phone === null ? null : maskedNumber(phone);
+  }
+
   #senderOf(app: string): { sender?: MailSender } {
     const [row] = this.#rows("SELECT sender FROM sf_mail_sender WHERE app = ?", app);
     return row === undefined ? {} : { sender: JSON.parse(String(row[0])) as MailSender };
@@ -3861,6 +4133,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           body: `${quotaText(name, used)} so far, and it may use ${quotaText(name, limit)}.`,
           link: null,
           tag: `quota.${name}`,
+          message: null,
         });
   }
 
@@ -4202,8 +4475,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   /** Leaves a notification of `app` in a person's inbox, and forgets the oldest past the bound. */
   notify(app: string, n: OutgoingNotification): string {
     const id = this.#rows(
-      `INSERT INTO notification (person, app, tag, title, body, link, created)
-       VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      `INSERT INTO notification (person, app, tag, title, body, link, created, message)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
       n.person,
       app,
       n.tag,
@@ -4211,6 +4484,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       n.body,
       n.link,
       nowSeconds(),
+      n.message ?? null,
     )[0]?.[0];
     this.#rows(
       `DELETE FROM notification WHERE person = ?1 AND id <= (SELECT id FROM notification
@@ -4218,6 +4492,84 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       n.person,
     );
     return String(id);
+  }
+
+  /** What was chosen for the mail of a message, and whether the person saw its notification. */
+  notice(
+    app: string,
+    person: string,
+    { id, tag }: { id: string; tag: string | null },
+  ): MessageNotice {
+    // What an admin imposes comes first, then the closest choice of the person.
+    const chosen = this.#rows(
+      `SELECT mail FROM message_mail WHERE person IN ('', ?1) AND app IN ('', ?2)
+       AND message IN ('', ?3) ORDER BY person <> '', message = '', app = '' LIMIT 1`,
+      person,
+      app,
+      tag ?? "",
+    )[0]?.[0];
+    const read = this.#rows(
+      `SELECT 1 FROM notification WHERE person = ? AND app = ? AND message = ?
+       AND read IS NOT NULL`,
+      person,
+      app,
+      id,
+    );
+    return { mail: (chosen as MailChoice | undefined) ?? "wait", read: read.length > 0 };
+  }
+
+  /**
+   * What was chosen for the mails of the messages: by the admins alone (`null`), or by them and
+   * by this person, with the messages this person had lately.
+   */
+  mailChoices(person: string | null): MailChoices {
+    const slugs = new Map(this.apps().map((a) => [a.app, a.slug]));
+    const opens =
+      person === null ? null : new Set(this.launcherOf(person).apps.map(({ app }) => app));
+    const shown = (app: string) => app === "" || (slugs.has(app) && opens?.has(app) !== false);
+    const choices = this.#rows(
+      "SELECT person, app, message, mail FROM message_mail WHERE person IN ('', ?) ORDER BY 1, 2, 3",
+      person ?? "",
+    )
+      .filter(([, app]) => shown(String(app)))
+      .map(([who, app, message, mail]) => ({
+        app: slugs.get(String(app)) ?? null,
+        message: message === "" ? null : String(message),
+        mail: mail as MailChoice,
+        imposed: who === "",
+      }));
+    const messages = this.#rows(
+      `SELECT DISTINCT app, tag FROM notification WHERE tag IS NOT NULL AND message IS NOT NULL
+       AND (?1 IS NULL OR person = ?1) ORDER BY 1, 2`,
+      person,
+    )
+      .filter(([app]) => shown(String(app)))
+      .map(([app, message]) => ({ app: slugs.get(String(app))!, message: String(message) }));
+    return { choices, messages };
+  }
+
+  /**
+   * Chooses when the mails of a message leave, or forgets it (`mail` null): for `person`, or for
+   * everyone as an admin (`null`). `app` null is every app, `message` null every message of it.
+   * False when the app is not here, or not theirs.
+   */
+  chooseMail(
+    person: string | null,
+    { app, message, mail }: { app: string | null; message: string | null; mail: MailChoice | null },
+  ): boolean {
+    const apps = person === null ? this.apps() : this.launcherOf(person).apps;
+    const id = app === null ? "" : apps.find((a) => a.app === app || a.slug === app)?.app;
+    if (id === undefined || (app === null && message !== null)) return false;
+    const key = [person ?? "", id, message ?? ""];
+    if (mail === null)
+      this.#rows("DELETE FROM message_mail WHERE person = ? AND app = ? AND message = ?", ...key);
+    else
+      this.#rows(
+        "INSERT OR REPLACE INTO message_mail (person, app, message, mail) VALUES (?, ?, ?, ?)",
+        ...key,
+        mail,
+      );
+    return true;
   }
 
   /** A person's inbox, newest first: what the apps they may open now sent them. */
@@ -4361,6 +4713,27 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     };
   }
 
+  /** Counts one more code to an address or a phone; false past those of an hour. */
+  #maySendCode(address: string): boolean {
+    const now = nowSeconds();
+    const rate = this.#rows(
+      "SELECT window_start, sent FROM sign_in_rate WHERE email = ?",
+      address,
+    )[0];
+    const current = rate && now < Number(rate[0]) + SIGN_IN_CODE.window;
+    const start = current ? Number(rate[0]) : now;
+    const sent = current ? Number(rate[1]) : 0;
+    if (sent >= SIGN_IN_CODE.perHour) return false;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO sign_in_rate (email, window_start, sent) VALUES (?, ?, ?)
+       ON CONFLICT (email) DO UPDATE SET window_start = excluded.window_start, sent = excluded.sent`,
+      address,
+      start,
+      sent + 1,
+    );
+    return true;
+  }
+
   /**
    * A code for an address, to send by mail. `null` when nothing is to be sent: nobody active has
    * this address, or it got too many codes this hour. The page says the same either way, so it
@@ -4371,21 +4744,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     if (!person || person.disabled) return null;
     const address = normalizeEmail(email);
     const now = nowSeconds();
-    const rate = this.#rows(
-      "SELECT window_start, sent FROM sign_in_rate WHERE email = ?",
-      address,
-    )[0];
-    const current = rate && now < Number(rate[0]) + SIGN_IN_CODE.window;
-    const start = current ? Number(rate[0]) : now;
-    const sent = current ? Number(rate[1]) : 0;
-    if (sent >= SIGN_IN_CODE.perHour) return null;
-    this.ctx.storage.sql.exec(
-      `INSERT INTO sign_in_rate (email, window_start, sent) VALUES (?, ?, ?)
-       ON CONFLICT (email) DO UPDATE SET window_start = excluded.window_start, sent = excluded.sent`,
-      address,
-      start,
-      sent + 1,
-    );
+    if (!this.#maySendCode(address)) return null;
     const code = randomDigits(SIGN_IN_CODE.digits);
     // A new code replaces the last one.
     this.ctx.storage.sql.exec(

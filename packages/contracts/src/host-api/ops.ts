@@ -245,6 +245,28 @@ const GuestView = z.strictObject({
   /** The day of their last visit, or when they were invited. */
   seen_at: Timestamp,
 });
+
+/** What `notify` tells one person, whatever the ways it takes: drawn by the SDK. */
+const MessageId = z.string().regex(/^msg_[A-Za-z0-9_-]{1,64}$/);
+/**
+ * A mail that says the same as a notification. The host asks what the person and the admin chose
+ * for it, and with `wait` gives the person time to see the notification first.
+ */
+const MessageMail = z.strictObject({
+  id: MessageId,
+  /** When the app said it. */
+  at: Timestamp,
+  /** A notification went with it, and the caller comes back at `retry_at`. */
+  wait: z.boolean(),
+});
+
+/** A number as it is dialled from any country (E.164): `+33612345678`. */
+const PhoneNumber = z.string().regex(/^\+[1-9][0-9]{6,14}$/);
+/** The SDK draws it before the text message leaves, so that the app can keep it. */
+const SmsId = z.string().regex(/^sms_[A-Za-z0-9_-]{1,64}$/);
+
+/** A channel in the app's own words, which an admin connects to a real one. */
+const ChatChannel = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 /** The SDK draws it before the mail leaves, so that the app can keep it with its own rows. */
 const MailId = z.string().regex(/^eml_[A-Za-z0-9_-]{1,64}$/);
 const MailThread = z.string().min(1).max(200);
@@ -1076,7 +1098,15 @@ export const operations = {
         from: MailAddressName.optional(),
         /** The mail received that this one answers. */
         in_reply_to: ReceivedMailId.optional(),
+        /** The mail of a message (`notify`), to one person: they may not want it, or need it. */
+        message: MessageMail.optional(),
       })
+      .refine(
+        (a) =>
+          a.message === undefined ||
+          (a.to.length === 1 && "person" in a.to[0]! && a.cc === undefined && a.bcc === undefined),
+        { message: "the mail of a message goes to one person" },
+      )
       .refine((a) => a.text !== undefined || a.html !== undefined, {
         message: "give text, html or both",
       })
@@ -1087,7 +1117,12 @@ export const operations = {
     result: z.strictObject({
       message_id: z.string(),
       deduplicated: z.boolean(),
-      status: z.enum(["queued", "captured"]),
+      /**
+       * `held`: the person may still see the notification, ask again at `retry_at`. `skipped`:
+       * they saw it, or want no such mail. Either way no mail exists.
+       */
+      status: z.enum(["queued", "captured", "held", "skipped"]),
+      retry_at: Timestamp.optional(),
     }),
   },
   /** What became of a mail of this app, for 30 days: null when it knows none of this id. */
@@ -1151,11 +1186,122 @@ export const operations = {
         .string()
         .regex(/^[a-z][a-z0-9_.-]{0,63}$/)
         .optional(),
+      /** The mail with the same id leaves only if this one stays unread. */
+      message: MessageId.optional(),
     }),
     result: z.strictObject({
       id: z.string(),
       /** `captured`: this host has no Organization (development), so nobody's inbox has it. */
       status: z.enum(["delivered", "captured"]),
+    }),
+  },
+  /**
+   * Posts in a chat tool (Slack, Teams), guarded by the Trust permission `chat.send`. The app
+   * names a channel of its own (`sales`); an admin connects it to a real one, whose address the
+   * app never sees. The message waits in the host's queue: nobody connected the channel, or the
+   * tool refuses, and the admin sees it (`stackforge chat list`).
+   */
+  "chat.send": {
+    kind: "chat",
+    args: z
+      .strictObject({
+        channel: ChatChannel,
+        title: z.string().min(1).max(150).optional(),
+        /** Shown as it is written: neither Markdown nor a mention of someone. */
+        text: z.string().min(1).max(3000).optional(),
+        /** Short facts, in their order (`Late`, `12 days`). */
+        fields: z
+          .array(
+            z.strictObject({
+              name: z.string().min(1).max(60),
+              value: z.string().min(1).max(200),
+            }),
+          )
+          .max(10)
+          .optional(),
+        /** Where it opens: a path of this app, never another address. */
+        link: z
+          .strictObject({
+            text: z.string().min(1).max(75),
+            path: z
+              .string()
+              .max(1024)
+              .regex(/^\/([^\s/\\][^\s\\]*)?$/),
+          })
+          .optional(),
+        /** The message of the app it comes from (`deal.stale`): never a person's data. */
+        tag: z
+          .string()
+          .regex(/^[a-z][a-z0-9_.-]{0,63}$/)
+          .optional(),
+        /** Drawn by the SDK: a second send with it posts nothing. */
+        id: z
+          .string()
+          .regex(/^cht_[A-Za-z0-9_-]{1,64}$/)
+          .optional(),
+      })
+      .refine((a) => a.title !== undefined || a.text !== undefined, {
+        message: "give a title, a text or both",
+      }),
+    result: z.strictObject({
+      id: z.string(),
+      /** `captured`: this host posts nothing (development, tests), and kept it instead. */
+      status: z.enum(["queued", "captured"]),
+    }),
+  },
+  /**
+   * Sends a text message, guarded by the Trust permission `sms.send`, through the Organization's
+   * own account at a provider. `person`: the number they gave and proved, which the app never
+   * sees. The message waits in the host's queue: when no account is connected, the country is
+   * not open or the app sent all it may this month, it fails there, and `sms.get` says why.
+   */
+  "sms.send": {
+    kind: "sms",
+    args: z
+      .strictObject({
+        to: z.union([PhoneNumber, z.strictObject({ person: z.string().min(1).max(128) })]),
+        /** Sent in parts of 160 characters, or 70 with one outside the GSM alphabet. */
+        text: z.string().min(1).max(1000),
+        /** The message of the app it comes from (`site.down`): never a person's data. */
+        tag: z
+          .string()
+          .regex(/^[a-z][a-z0-9_.-]{0,63}$/)
+          .optional(),
+        /** Drawn by the SDK: a second send with it sends nothing. */
+        id: SmsId.optional(),
+        /** The text of an urgent message (`notify`): not sent if its notification was read. */
+        message: MessageMail.optional(),
+      })
+      .refine((a) => a.message === undefined || typeof a.to === "object", {
+        message: "the text of a message goes to a person",
+      }),
+    result: z.strictObject({
+      id: z.string(),
+      /** What the provider bills: a long text is several messages. */
+      parts: z.int().min(1),
+      /**
+       * `held`: the person may still see the notification, ask again at `retry_at`. `skipped`:
+       * they saw it, or gave no number. `captured`: this host sends nothing, and kept it instead.
+       */
+      status: z.enum(["queued", "captured", "held", "skipped"]),
+      retry_at: Timestamp.optional(),
+    }),
+  },
+  /** What became of a text message of this app, for 30 days: null when it knows none of this id. */
+  "sms.get": {
+    kind: "sms",
+    args: z.strictObject({ id: SmsId }),
+    result: z.strictObject({
+      sms: z
+        .strictObject({
+          id: z.string(),
+          tag: z.string().nullable(),
+          at: Timestamp,
+          /** `sent`: the provider took it; some never say more. */
+          status: z.enum(["queued", "sent", "delivered", "failed"]),
+          reason: z.string().nullable(),
+        })
+        .nullable(),
     }),
   },
   /**
@@ -1960,6 +2106,9 @@ export const permissionOps = {
   "email.get": "email.send",
   "email.address": "email.receive",
   "notification.send": "notifications.in-app",
+  "chat.send": "chat.send",
+  "sms.send": "sms.send",
+  "sms.get": "sms.send",
   "http.fetch": "network.fetch",
   "people.get": "directory.members.read",
   "people.search": "directory.members.read",

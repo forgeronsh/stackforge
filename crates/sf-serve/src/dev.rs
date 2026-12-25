@@ -128,6 +128,10 @@ pub enum DevEvent {
         title: String,
         link: Option<String>,
     },
+    /// The app posted in one of its chat channels (`chat.send`).
+    Chat { channel: String, title: String },
+    /// The app sent a text message to a number or a person (`sms.send`).
+    Sms { to: String, text: String },
     /// The host called the app back: a queue delivery, a timer or a cron.
     Fired {
         source: &'static str,
@@ -693,6 +697,8 @@ impl Runtime {
                 )),
                 settings: Some(Arc::new(DevSettings::of(&self.config.project_root))),
                 ai,
+                chat: None,
+                sms: None,
                 webhooks: bundle.webhooks.clone(),
                 leaving: bundle.leaving.clone(),
                 webhooks_out: None,

@@ -150,6 +150,66 @@ await t.inbox.reply(t.outbox.email[0], { text: "Still down" }); // comes back wi
 After a `bounce` or a `complain`, no mail leaves for that address any more: the next ones are
 `blocked`, for every app of the Organization, until an admin unblocks it.
 
+## Notifications and their mails
+
+`notify("lea", late, { … })` leaves the `in-app` text of a message in Léa's inbox at once. Its `email`
+text leaves 5 minutes later, only if she did not read the notification. A message without an `in-app`
+text sends its mail at once, and so does one whose app may not notify.
+
+```ts
+await t.run(remind, { invoice: "F-204" });
+expect(t.outbox["in-app"]).toHaveLength(1);
+expect(t.outbox.email).toHaveLength(0);
+await t.clock.advance("5m");
+expect(t.outbox.email).toHaveLength(1);
+```
+
+- `t.notifications.read("lea")` reads all she has: the mails that wait no longer leave.
+- `t.notifications.mail("lea", "never")` is what she chooses for herself: `wait`, `now` or `never`, for
+  the whole app or for one message (`t.notifications.mail("lea", "now", late)`).
+
+`stackforge dev` has no inbox: it keeps such a mail at once.
+
+## Chat channels
+
+A message with a `chat` text can go to a channel of Slack or Teams. The code gives the channel a name
+of its own; an admin connects that name to a real channel (`stackforge chat connect`).
+
+```ts
+export const late = message(
+  { name: "invoice.late", payload: z.object({ customer: z.string(), days: z.number() }) },
+  {
+    chat: (p) => ({
+      title: `${p.customer} is late`,
+      fields: { Late: `${p.days} days` },
+      link: { text: "See the invoice", path: "/invoices/7" },
+    }),
+  },
+);
+
+await notify({ channel: "sales" }, late, { customer: "Moreau", days: 12 });
+```
+
+A test and `stackforge dev` post nothing. `t.outbox.chat` holds what the app would have posted:
+
+```ts
+expect(t.outbox.chat[0]).toMatchObject({ channel: "sales", content: { title: "Moreau is late" } });
+```
+
+## Text messages
+
+`ctx.sms.send` writes to a number. A message with an `sms` text writes to a person of the Organization,
+and must be `urgent`: its text leaves 15 minutes after the notification, only if it is still unread.
+
+```ts
+await t.run(visits.remind, { visit: "v1" });
+expect(t.outbox.sms[0]).toMatchObject({ to: "+33612345678", text: "We come at 9.", parts: 1 });
+t.outbox.sms[0].deliver(); // or fail("no such number")
+```
+
+A provider bills a long text as several messages: `parts` says how many. One accent outside its alphabet
+(`ê`, `ç`) leaves room for 70 characters instead of 160. A test and `stackforge dev` send nothing.
+
 ## Realtime
 
 `t.join(channel, { key, presence })` opens a page of the current person on a channel. It is refused

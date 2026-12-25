@@ -9,6 +9,9 @@
 //!   person holds at least one access level (the hub itself aside).
 //! - `GET /_sf/icons/<app>`: the mark of an app the person may open, from its bundle, so that
 //!   the bar of one app shows the marks of the others without reaching their addresses.
+//! - `GET /_sf/notifications/mail`: when the mails that go with the notifications leave, as the
+//!   person and the admins chose. `POST /_sf/notifications/mail/<wait|now|never|default>
+//!   [?app=<app>[&message=<message>]]` chooses it for them, for an app or one of its messages.
 //! - `GET /_sf/notifications[?before=<id>]`: the person's inbox across the apps they may open,
 //!   newest first, 50 a page, with the number of unread ones (`notification.send`).
 //!   `POST /_sf/notifications/<id>/read` and `POST /_sf/notifications/read-all` mark them read,
@@ -22,7 +25,11 @@
 //!   with `{"value": "…"}` sets one, `POST /_sf/account/secrets/<app>/<NAME>/delete` removes it.
 //! - The accounts they connected (`connectors`, `delegated`): `connections` of the same answer,
 //!   and `POST /_sf/account/connections/<app>/<name>/delete` takes one back.
+//! - The person's own phone, where the urgent messages reach them: `POST /_sf/account/phone` with
+//!   `{"phone": "+33…"}` sends a code there, `/_sf/account/phone/prove` with `{"code": "…"}` keeps
+//!   the number, `/_sf/account/phone/delete` forgets it.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -31,10 +38,11 @@ use axum::http::{Method, Response, StatusCode, header};
 use axum::response::IntoResponse;
 use serde_json::{Value, json};
 use sf_core::host::{ErrorKind, HostError};
+use sf_host::MailChoice;
 use sf_members::SessionInfo;
 
 use crate::accounts::Accounts;
-use crate::sign_in::{Org, SIGN_OUT_PATH};
+use crate::sign_in::{MEMBERS_FILE, Org, SIGN_OUT_PATH};
 
 /// The label of the hub's address: `hub.<domain>`. The hub is an app like the others.
 pub const HUB_LABEL: &str = "hub";
@@ -42,6 +50,7 @@ pub const LAUNCHER_PATH: &str = "/_sf/launcher";
 pub const ACCOUNT_PATH: &str = "/_sf/account";
 const NOTIFICATIONS_PATH: &str = "/_sf/notifications";
 const NOTIFICATIONS_PREFIX: &str = "/_sf/notifications/";
+const MAIL_PATH: &str = "/_sf/notifications/mail";
 const ICONS_PREFIX: &str = "/_sf/icons/";
 /// The largest icon the front serves.
 const ICON_BYTES: u64 = 256 * 1024;
@@ -51,6 +60,7 @@ pub const SIGN_OUT_OTHERS_PATH: &str = "/_sf/account/sign-out-others";
 const SECRETS_PREFIX: &str = "/_sf/account/secrets/";
 /// The accounts a person connected: `<app>/<name>/delete` takes one back.
 const CONNECTIONS_PREFIX: &str = "/_sf/account/connections/";
+const PHONE_PATH: &str = "/_sf/account/phone";
 const DELETE_SUFFIX: &str = "/delete";
 /// The largest form a secret is sent in: the value's bound and room for the JSON around it.
 const SECRET_FORM_BYTES: usize = sf_core::host::limits::SECRET_BYTES + 1024;
@@ -233,6 +243,12 @@ impl Org {
             "sessions": sessions,
             "secrets": self.person_secrets_json(&info.person),
             "connections": self.person_accounts_json(&info.person),
+            "phone": self
+                .members()
+                .phone_of(&info.person)
+                .ok()
+                .flatten()
+                .map(|phone| crate::sms::masked(&phone)),
         })
     }
 
@@ -307,28 +323,244 @@ impl sf_host::Inbox for AppInbox {
             body: n.body.as_deref(),
             link: n.link.as_deref(),
             tag: n.tag.as_deref(),
+            message: n.message.as_deref(),
         };
         self.org
             .members()
             .notify(&notice, crate::sign_in::now())
             .map(|id| id.to_string())
-            .map_err(|e| HostError::new(ErrorKind::Unavailable, format!("The inbox failed: {e}.")))
+            .map_err(|e| inbox_failed(&e))
+    }
+
+    fn notice(
+        &self,
+        person: &str,
+        id: &str,
+        tag: Option<&str>,
+    ) -> Result<(MailChoice, bool), HostError> {
+        let (chosen, read) = self
+            .org
+            .members()
+            .message_mail(person, &self.app, id, tag)
+            .map_err(|e| inbox_failed(&e))?;
+        let choice = match chosen.as_deref() {
+            Some("now") => MailChoice::Now,
+            Some("never") => MailChoice::Never,
+            _ => MailChoice::Wait,
+        };
+        Ok((choice, read))
     }
 }
 
-/// Whether a request sets or removes a person secret on the hub: the front hands it whole
-/// ([`secret_form`]), since its body holds the value.
+fn inbox_failed(error: &sf_members::MemberError) -> HostError {
+    HostError::new(
+        ErrorKind::Unavailable,
+        format!("The inbox failed: {error}."),
+    )
+}
+
+/// When the mails of the messages leave, as a person or an admin writes it.
+const MAIL_CHOICES: [&str; 3] = ["wait", "now", "never"];
+
+/// Whether an app can name a message so (the tag of its notifications).
+#[must_use]
+pub fn is_message(name: &str) -> bool {
+    name.len() <= 64
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_.-".contains(c))
+}
+
+/// What was chosen for the mails of the messages, by the admins and by `person`, and the messages
+/// known here; `shown` says which apps to name.
+fn mail_choices(
+    members: &sf_members::Members,
+    person: Option<&str>,
+    shown: impl Fn(&str) -> bool,
+) -> Result<Value, sf_members::MemberError> {
+    let choices: Vec<Value> = members
+        .mail_rules(person)?
+        .into_iter()
+        .filter(|rule| rule.app.as_deref().is_none_or(&shown))
+        .map(|rule| {
+            json!({
+                "app": rule.app,
+                "message": rule.message,
+                "mail": rule.mail,
+                "imposed": rule.imposed,
+            })
+        })
+        .collect();
+    let messages: Vec<Value> = members
+        .messages_told(person)?
+        .into_iter()
+        .filter(|(app, _)| shown(app))
+        .map(|(app, message)| json!({ "app": app, "message": message }))
+        .collect();
+    Ok(json!({ "choices": choices, "messages": messages }))
+}
+
+/// What an admin chooses for the mails of the messages of everyone.
+#[derive(Debug, Clone, Copy)]
+pub struct Imposed<'a> {
+    /// Every app when absent.
+    pub app: Option<&'a str>,
+    /// Every message of the app when absent.
+    pub message: Option<&'a str>,
+    /// `wait`, `now` or `never`; absent, each person chooses again.
+    pub mail: Option<&'a str>,
+}
+
+/// What is imposed on the server whose state is in `state_dir`, which may be running, once
+/// `change` is done.
+///
+/// # Errors
+/// When its members cannot be read or written.
+pub fn imposed_mail(
+    state_dir: &Path,
+    change: Option<Imposed<'_>>,
+) -> Result<Value, sf_members::MemberError> {
+    let members = sf_members::Members::file(
+        &state_dir.join(MEMBERS_FILE),
+        sf_core::access::SessionPolicy::default(),
+    )?;
+    if let Some(Imposed { app, message, mail }) = change {
+        members.choose_mail(None, app, message, mail)?;
+    }
+    mail_choices(&members, None, |_| true)
+}
+
+/// `POST /_sf/notifications/mail/<choice>[?app=<app>[&message=<message>]]`: the person chooses
+/// when the mails of their messages leave.
+fn choose_mail(org: &Org, person: &str, choice: &str, query: Option<&str>) -> Response<Body> {
+    let given = |name: &str| {
+        query
+            .unwrap_or_default()
+            .split('&')
+            .find_map(|p| p.strip_prefix(name)?.strip_prefix('='))
+    };
+    let (app, message) = (given("app"), given("message"));
+    let mail = MAIL_CHOICES.into_iter().find(|known| *known == choice);
+    let known = (mail.is_some() || choice == "default")
+        && app.map_or(message.is_none(), |app| org.opens(person, app))
+        && message.is_none_or(is_message);
+    if !known {
+        return not_found();
+    }
+    match org.members().choose_mail(Some(person), app, message, mail) {
+        Ok(()) => reply(StatusCode::OK, &json!({ "ok": true })),
+        Err(_) => failed(),
+    }
+}
+
+/// Whether a request of the hub has a body to read, a secret or a phone of the person's own: the
+/// front hands it whole ([`own_form`]).
 pub(crate) fn takes_body(app: &str, request: &Request) -> bool {
     app == HUB_LABEL
         && request.method() == Method::POST
-        && request.uri().path().starts_with(SECRETS_PREFIX)
+        && [SECRETS_PREFIX, PHONE_PATH]
+            .iter()
+            .any(|start| request.uri().path().starts_with(start))
 }
 
-/// Sets or removes one of the person's own secrets, for an app they may open that declares it.
-pub(crate) async fn secret_form(org: &Org, info: &SessionInfo, request: Request) -> Response<Body> {
+/// Answers a request of [`takes_body`].
+pub(crate) async fn own_form(
+    org: &Arc<Org>,
+    info: &SessionInfo,
+    request: Request,
+) -> Response<Body> {
     if !request.headers().contains_key(REQUEST_HEADER) {
         return not_from_a_page();
     }
+    let path = request.uri().path().to_owned();
+    match path.strip_prefix(PHONE_PATH) {
+        Some(step) => phone_form(org, &info.person, step, request).await,
+        None => secret_form(org, info, request).await,
+    }
+}
+
+/// One text of the JSON object a small form sends; `None` when it is not there, or too long.
+async fn field(request: Request, most: usize, name: &str) -> Option<String> {
+    let body = axum::body::to_bytes(request.into_body(), most).await.ok()?;
+    let body: Value = serde_json::from_slice(&body).ok()?;
+    body.get(name).and_then(Value::as_str).map(str::to_owned)
+}
+
+/// Gives, proves or removes the person's own number.
+async fn phone_form(org: &Arc<Org>, person: &str, step: &str, request: Request) -> Response<Body> {
+    let refused = |code: &str, message: &str| {
+        let error = json!({ "code": code, "message": message });
+        reply(
+            StatusCode::BAD_REQUEST,
+            &json!({ "ok": false, "error": error }),
+        )
+    };
+    let done = || reply(StatusCode::OK, &json!({ "ok": true }));
+    match step {
+        "/delete" => match org.members().forget_phone(person) {
+            Ok(()) => done(),
+            Err(_) => failed(),
+        },
+        "/prove" => {
+            let Some(code) = field(request, 256, "code").await else {
+                return bad("Give the code you received.");
+            };
+            match org
+                .members()
+                .prove_phone(person, &code, crate::sign_in::now())
+            {
+                Ok(true) => done(),
+                Ok(false) => refused(
+                    "WRONG_CODE",
+                    "This code is not the right one, or is too old.",
+                ),
+                Err(_) => failed(),
+            }
+        }
+        "" => {
+            let phone = field(request, 256, "phone").await;
+            let Some(phone) = phone.filter(|phone| crate::sms::is_number(phone)) else {
+                return bad("Give the number with its country, such as +33612345678.");
+            };
+            let (org, person) = (Arc::clone(org), person.to_owned());
+            // The provider answers in its own time.
+            let sent = tokio::task::spawn_blocking(move || send_code(&org, &person, &phone)).await;
+            match sent.unwrap_or(Err("not_sent")) {
+                Ok(()) => done(),
+                Err("not_connected") => {
+                    refused("NOT_CONNECTED", "Your organization sends no text messages.")
+                }
+                Err("country_closed") => refused(
+                    "COUNTRY_CLOSED",
+                    "Your organization does not send text messages to this country.",
+                ),
+                Err("too_many") => refused(
+                    "TOO_MANY",
+                    "Too many codes were sent. Try again in an hour.",
+                ),
+                Err(_) => refused("NOT_SENT", "The code could not be sent to this number."),
+            }
+        }
+        _ => not_found(),
+    }
+}
+
+/// Sends a code to the number a person gives as theirs; blocks on the provider.
+fn send_code(org: &Org, person: &str, phone: &str) -> Result<(), &'static str> {
+    let vault = org.vault().map_err(|_| "not_sent")?;
+    crate::sms::may_write(&vault, phone)?;
+    let code = org
+        .members()
+        .phone_code(person, phone, crate::sign_in::now())
+        .map_err(|_| "not_sent")?
+        .ok_or("too_many")?;
+    let text = format!("{code} is your code to receive the urgent messages of your apps here.");
+    crate::sms::send_now(&vault, phone, &text).map_err(|_| "not_sent")
+}
+
+/// Sets or removes one of the person's own secrets, for an app they may open that declares it.
+async fn secret_form(org: &Org, info: &SessionInfo, request: Request) -> Response<Body> {
     let path = request.uri().path().to_owned();
     let rest = path.strip_prefix(SECRETS_PREFIX).unwrap_or_default();
     let (rest, delete) = match rest.strip_suffix(DELETE_SUFFIX) {
@@ -432,15 +664,32 @@ pub(crate) fn answer(
             .inbox_json(&info.person, before)
             .map_or_else(|_| failed(), |inbox| reply(StatusCode::OK, &inbox));
     }
+    if path == MAIL_PATH && (method == Method::GET || method == Method::HEAD) {
+        let opens = |label: &str| org.opens(&info.person, label);
+        // Asked before the members are locked: the choices ask it for each app.
+        let open: Vec<String> = org
+            .apps()
+            .into_keys()
+            .filter(|label| opens(label))
+            .collect();
+        return mail_choices(&org.members(), Some(&info.person), |label| {
+            open.iter().any(|known| known == label)
+        })
+        .map_or_else(|_| failed(), |found| reply(StatusCode::OK, &found));
+    }
     if let Some(rest) = path.strip_prefix(NOTIFICATIONS_PREFIX) {
         let one = rest
             .strip_suffix("/read")
             .and_then(|id| id.parse::<i64>().ok());
-        if method != Method::POST || (one.is_none() && rest != "read-all") {
+        let choice = rest.strip_prefix("mail/");
+        if method != Method::POST || (one.is_none() && choice.is_none() && rest != "read-all") {
             return not_found();
         }
         if !request.headers().contains_key(REQUEST_HEADER) {
             return not_from_a_page();
+        }
+        if let Some(choice) = choice {
+            return choose_mail(org, &info.person, choice, request.uri().query());
         }
         return match org.members().mark_read(&info.person, one, now) {
             Ok(true) => reply(StatusCode::OK, &json!({ "ok": true })),

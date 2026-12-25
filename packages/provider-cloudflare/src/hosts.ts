@@ -97,6 +97,7 @@ import {
   type DatabaseRoom,
   type DatabaseAccess,
   type FileInfo,
+  type MessageNotice,
   type OutgoingNotification,
   type HostDeps,
   type HostSetup,
@@ -121,6 +122,9 @@ import {
   type RunEnd,
   type RunStart,
   withLegacyFiles,
+  chatBody,
+  chatTool,
+  type ChatTool,
 } from "@stackforge/host-core";
 
 import type { ConsumedBridge, GuestRules, MailTrigger } from "@stackforge/contracts/manifest";
@@ -165,6 +169,22 @@ import type { PlatformMail } from "./http.ts";
 import { PROOF_MAX, Proofs, type ProofGiven } from "./proof.ts";
 import { CLOUD_QUOTAS, UNLIMITED_APPS } from "./quotas.ts";
 import { needsMailCode } from "./mail-address.ts";
+import {
+  ChatQueue,
+  chatSecret,
+  isChatTable,
+  postChat,
+  type ChatLogLine,
+  type ChatPost,
+} from "./chat-queue.ts";
+import {
+  SmsQueue,
+  askProvider,
+  isSmsTable,
+  type SmsAsk,
+  type SmsLogLine,
+  type SmsRoute,
+} from "./sms-queue.ts";
 import { MailQueue, isMailTable, type AppMailer } from "./mail-queue.ts";
 import {
   SmtpError,
@@ -243,6 +263,15 @@ interface DirectoryHost extends DurableObject {
   aiSettle(id: string, real: AiSpent): Promise<void>;
   /** Leaves a notification of the app in a person's inbox; returns its id. */
   notify(app: string, notification: OutgoingNotification): Promise<string>;
+  notice(
+    app: string,
+    person: string,
+    message: { id: string; tag: string | null },
+  ): Promise<MessageNotice>;
+  /** What the app may send text messages with; null when no account is connected. */
+  smsRoute(app: string): Promise<SmsRoute | null>;
+  /** The number a person gave and proved. */
+  phoneOf(person: string): Promise<string | null>;
   /** Tells the admins that an app has used most of a quota. */
   quotaNearlyUsed(app: string, name: QuotaName, used: number, limit: number): Promise<void>;
   /** Those of these addresses no app of the Organization writes to any more. */
@@ -265,6 +294,12 @@ interface DirectoryHost extends DurableObject {
 
 /** What a call to a model really used. */
 export type AiSpent = { input: number; output: number; cached: number; cost: number };
+/** What became of the message of `testChat`; no tool when the channel is not connected. */
+export interface ChatTest {
+  tool: ChatTool | null;
+  posted: boolean;
+  reason: string | null;
+}
 
 /** What became of the mail of `testMail`: where it stopped, and why. */
 export interface MailTest {
@@ -408,6 +443,8 @@ const backedUp = (table: string) =>
   !(TELEMETRY_TABLES as readonly string[]).includes(table) &&
   !isMailTable(table) &&
   table !== "sf_paused" &&
+  !isChatTable(table) &&
+  !isSmsTable(table) &&
   !isUploadTable(table);
 
 /** Of which backup an export or a restore is part. */
@@ -915,18 +952,21 @@ const MOVES_ALARM = new Set([
   "schedule.at",
   "schedule.cancel",
   "email.send",
+  "chat.send",
+  "sms.send",
 ]);
 
-/** The people a mail or a notification is for, by id; the call is not checked yet. */
+/** The people a mail, a text message or a notification is for, by id; the call is not checked yet. */
 function recipientsOf(input: unknown): string[] {
   const { op, args } = (input ?? {}) as { op?: unknown; args?: Record<string, unknown> };
   if (op === "notification.send")
     return typeof args?.["person"] === "string" ? [args["person"]] : [];
-  if (op !== "email.send") return [];
+  if (op !== "email.send" && op !== "sms.send") return [];
   return ["to", "cc", "bcc"].flatMap((field) => {
     const list = args?.[field];
-    return (Array.isArray(list) ? list : []).flatMap((to: { person?: unknown } | null) =>
-      typeof to?.person === "string" ? [to.person] : [],
+    return (Array.isArray(list) ? list : [list]).flatMap(
+      (to: { person?: unknown } | null | undefined) =>
+        typeof to?.person === "string" ? [to.person] : [],
     );
   });
 }
@@ -976,6 +1016,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
   #directory: Directory | null = null;
   #directoryAt = 0;
   #mails: MailQueue;
+  #chats: ChatQueue;
+  #texts: SmsQueue;
   /**
    * The session and assurance of each person's last ticket, as verified here: a bridge call
    * hands them on to the provider's ticket (the call happens during that ticket's request).
@@ -987,6 +1029,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
     for (const statement of [CONFIG, TICKETS, AUDIT, MAIL, JOINED_TABLE, PAUSED])
       ctx.storage.sql.exec(statement);
     this.#mails = new MailQueue(ctx.storage.sql);
+    this.#chats = new ChatQueue(ctx.storage.sql);
+    this.#texts = new SmsQueue(ctx.storage.sql);
     this.#telemetry = new Telemetry({
       sql: durableSql(ctx.storage),
       now: () => (this.#config?.now === undefined ? Date.now() : Date.parse(this.#config.now)),
@@ -1374,6 +1418,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
     for (const statement of [CONFIG, TICKETS, AUDIT, MAIL, JOINED_TABLE, PAUSED])
       this.ctx.storage.sql.exec(statement);
     this.#mails = new MailQueue(this.ctx.storage.sql);
+    this.#chats = new ChatQueue(this.ctx.storage.sql);
+    this.#texts = new SmsQueue(this.ctx.storage.sql);
     this.#host = null;
     this.#state = null;
     this.#quotas = null;
@@ -1420,10 +1466,10 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /**
    * Pauses the app from `since` on (an owner may have been given time), or lets it run again
-   * (`null`): it answers nothing, no job, webhook or mail leaves, its calls to the host are
+   * (`null`): it answers nothing, no job, webhook, mail, chat or text message leaves, its calls to the host are
    * refused and its data stays as it is. Back in service, its messages, timers and workflows go on
    * within its quotas, and the crons missed meanwhile are skipped. `mails` says what becomes of
-   * those that waited: `hold` keeps them until {@link settleHeldMails}.
+   * those that waited: `hold` keeps them until {@link settleHeldMails}, and drops the others.
    */
   async pause(
     paused: { since: string; message: string } | null,
@@ -1441,7 +1487,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const now = this.#paused();
     const host = this.#open();
     if (now !== null) this.#closeSockets();
-    if (before !== null && mails === "hold") this.#mails.hold();
+    if (before !== null && mails === "hold") {
+      this.#mails.hold();
+      this.#chats.drop();
+      this.#texts.drop();
+    }
     if ((before === null) !== (now === null)) {
       const nobody = { kind: "none", id: null } as const;
       host?.note(now === null ? "app.resume" : "app.pause", null, nobody);
@@ -1718,6 +1768,64 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return true;
   }
 
+  /** The way to the chat tools. */
+  protected chatPost(): ChatPost {
+    return postChat;
+  }
+
+  /** The address an admin gave a channel of the app, from the Organization's Vault. */
+  async #chatAddress(channel: string): Promise<string | undefined> {
+    const app = this.#config?.setup.app.id;
+    return app === undefined
+      ? undefined
+      : await this.#mailList()?.secretValue(app, chatSecret(channel), null);
+  }
+
+  async #postChats(): Promise<void> {
+    if (!this.#open() || this.#config?.now !== undefined || this.#paused() !== null) return;
+    await this.#chats.postDue(
+      this.chatPost(),
+      (channel) => this.#chatAddress(channel),
+      this.#origin().origin ?? null,
+    );
+  }
+
+  /** Posts one message in a channel at once, for an admin who tries it: what stops it. */
+  async testChat(channel: string): Promise<ChatTest> {
+    const address = this.#open() ? await this.#chatAddress(channel) : undefined;
+    const tool = address === undefined ? null : chatTool(address);
+    if (address === undefined || tool === null) return { tool: null, posted: false, reason: null };
+    const text = `This is a test: the channel \`${channel}\` of the app is connected here.`;
+    const body = chatBody(tool, { id: "cht_test", channel, text }, null);
+    const answer = await this.chatPost()(address, body);
+    return { tool, posted: answer.posted, reason: answer.posted ? null : answer.reason };
+  }
+
+  /** What the app posted in its channels, latest first; never the text. */
+  chatLog(limit: number): ChatLogLine[] {
+    this.#open();
+    return this.#chats.log(limit);
+  }
+
+  /** The way to the providers of text messages. */
+  protected smsAsk(): SmsAsk {
+    return askProvider;
+  }
+
+  async #sendTexts(): Promise<void> {
+    if (!this.#open() || this.#config?.now !== undefined || this.#paused() !== null) return;
+    const app = this.#config?.setup.app.id;
+    const org = this.#mailList();
+    if (app === undefined || org === null) return;
+    await this.#texts.sendDue(this.smsAsk(), () => org.smsRoute(app));
+  }
+
+  /** The text messages of the app, latest first, and how many it sent this month. */
+  smsLog(limit: number): { used: number; messages: SmsLogLine[] } {
+    this.#open();
+    return { used: this.#texts.usedThisMonth(), messages: this.#texts.log(limit) };
+  }
+
   /** The mails of the app, sent and received, latest first; never their content. */
   mailLog(limit: number): MailLogLine[] {
     this.#open();
@@ -1792,6 +1900,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
   async wake(): Promise<{ messages: number; timers: number; runs: number }> {
     const handed = { messages: 0, timers: 0, runs: 0 };
     await this.#sendMails();
+    await this.#postChats();
+    await this.#sendTexts();
     const state = this.#open() ? this.#state : null;
     const quotas = this.#quotas;
     const config = this.#config;
@@ -2132,11 +2242,16 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (!this.#open() || this.#config?.now !== undefined) return;
     if (this.#config?.name === undefined) return;
     const next = this.#liveCode() === null ? null : (this.#state?.nextWake() ?? null);
-    const mail = this.#mailer() === null || this.#paused() !== null ? null : this.#mails.nextDue();
+    const paused = this.#paused() !== null;
+    const mail = this.#mailer() === null || paused ? null : this.#mails.nextDue();
+    const chat = paused ? null : this.#chats.nextDue();
+    const text = paused ? null : this.#texts.nextDue();
     const times = [
       // An app over its quota of jobs is not rung before it may have more.
       ...(next === null ? [] : [Math.max(Date.parse(next), this.#quotas?.jobsAgain() ?? 0)]),
       ...(mail === null ? [] : [mail]),
+      ...(chat === null ? [] : [chat]),
+      ...(text === null ? [] : [text]),
     ];
     const at = times.length === 0 ? null : Math.min(...times);
     const current = await this.ctx.storage.getAlarm();
@@ -2872,6 +2987,20 @@ export class AppHostObject extends DurableObject<HostBindings> {
             },
             signAt: (run: string, step: string) =>
               this.#signAt({ run, step, sign: true }).sign_at ?? null,
+            notice: async (person: string, message: { id: string; tag: string | null }) => {
+              const org = this.#orgOf(config);
+              const ns = this.env.SF_ORG_HOST;
+              if (org === null || ns === undefined)
+                throw new Failure(hostError("unavailable", "No Organization here."));
+              return euStub(ns, org).notice(config.setup.app.id, person, message);
+            },
+            phone: async (person: string) => {
+              const org = this.#orgOf(config);
+              const ns = this.env.SF_ORG_HOST;
+              if (org === null || ns === undefined)
+                throw new Failure(hostError("unavailable", "No Organization here."));
+              return euStub(ns, org).phoneOf(person);
+            },
           }),
       ...(bridge === undefined ? {} : { bridge }),
       ...(config.guests === undefined
@@ -2900,6 +3029,22 @@ export class AppHostObject extends DurableObject<HostBindings> {
         mailer?.sender(fromName) ?? { email: `${appId}@apps.localhost`, name: fromName ?? appId },
       ...(mailbox === undefined ? {} : { mailbox }),
       mailStatus: mailer === null ? "captured" : "queued",
+      chat: (message) => {
+        if (this.#orgOf(config) === null) return "captured";
+        this.#chats.add(message);
+        return "queued";
+      },
+      sms: (message) => {
+        if (this.#orgOf(config) === null) return "captured";
+        this.#texts.add(message);
+        return "queued";
+      },
+      smsState: (id) => {
+        const [found] = this.#texts.log(1, id);
+        if (found === undefined) return null;
+        const { tag, at, status, reason } = found;
+        return { id, tag, at, status, reason };
+      },
       mail: (message) => {
         if (mailer !== null) return this.#mails.add(message);
         sql.exec(

@@ -41,6 +41,10 @@ pub const NO_ORGANIZATION: &str = "SF0019";
 pub const NO_DEV: &str = "SF0020";
 /// The mail of `stackforge mail test` did not leave.
 pub const MAIL_STOPPED: &str = "SF0021";
+/// The message of `stackforge chat test` was not posted.
+pub const CHAT_STOPPED: &str = "SF0022";
+/// The message of `stackforge sms test` did not leave.
+pub const SMS_STOPPED: &str = "SF0023";
 /// A file listed for the deploy was never uploaded (C7): the CLI uploads it and starts again.
 pub const NOT_UPLOADED: &str = "SF7003";
 /// A destructive migration needs the developer's confirmation (C7).
@@ -135,6 +139,8 @@ pub const TITLES: &[(&str, &str)] = &[
     (NO_LOCKFILE, "The project has no lockfile to deploy"),
     (NO_ORGANIZATION, "No Organization to deploy to"),
     (MAIL_STOPPED, "The test mail of an app did not leave"),
+    (CHAT_STOPPED, "A chat channel did not take the test message"),
+    (SMS_STOPPED, "The test text message did not leave"),
     (
         NOT_UPLOADED,
         "A file listed for the deploy was never uploaded",

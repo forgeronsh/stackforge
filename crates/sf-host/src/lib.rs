@@ -33,6 +33,7 @@ mod proof;
 mod quotas;
 mod search;
 mod settings;
+mod sms;
 mod store;
 mod telemetry;
 mod tickets;
@@ -82,6 +83,7 @@ pub use quotas::{
     QUOTAS, is_unlimited, quota_amount, quota_text, read_mails, read_quotas, set_quota,
 };
 pub use settings::SettingSource;
+pub use sms::{SmsParts, sms_parts};
 pub use telemetry::{AppError, HostCallSeen, RunEnd, RunStart, TELEMETRY_FILE, Telemetry};
 pub use tickets::{
     IssueError, JOB_TICKET_SECONDS, SignedTickets, TicketBook, TicketProblem, USER_TICKET_SECONDS,
@@ -299,6 +301,10 @@ pub enum HostEvent {
     Mail(Box<CapturedMail>),
     /// A notification the app sent a person.
     Notification(Box<Notification>),
+    /// A message for a chat channel: the arguments of `chat.send`.
+    Chat(Box<Value>),
+    /// A text message: the arguments of `sms.send`.
+    Sms(Box<Value>),
     /// The audit log read at start is not a whole chain (SF6014): someone changed the store.
     /// An official or community host then counts as modified; a development host only warns.
     AuditChainBroken { seq: usize },
@@ -361,6 +367,9 @@ pub struct Host {
     realtime: Option<Arc<dyn Realtime>>,
     /// The inboxes of the Organization (`notification.send`); `None`: nobody has one here.
     inbox: Option<Arc<dyn Inbox>>,
+    /// Who posts in the app's chat channels; `None`: its messages are kept, never posted.
+    chat: Option<Arc<dyn Chat>>,
+    sms: Option<Arc<dyn Sms>>,
     /// Who makes the app's calls outside (`http.fetch`); `None`: nothing is reachable.
     outside: Option<Arc<dyn Outside>>,
     /// Who knows its connectors; `None`: none is connected.
@@ -507,6 +516,65 @@ pub struct Notification {
     /// A path of the app.
     pub link: Option<String>,
     pub tag: Option<String>,
+    /// The message it tells (`msg_…`): its mail leaves only if this stays unread.
+    pub message: Option<String>,
+}
+
+/// When the mail of a message leaves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MailChoice {
+    /// Once its notification stayed unread for a while.
+    #[default]
+    Wait,
+    Now,
+    Never,
+}
+
+/// How long a person has to see a notification before its mail leaves, in seconds.
+const MAIL_WAIT: i64 = 5 * 60;
+
+/// Where the app's messages for its chat channels go (`chat.send`).
+pub trait Chat: Send + Sync {
+    /// Keeps a message until the chat tool takes it, once for each `id`.
+    ///
+    /// # Errors
+    /// When it cannot be kept, or when too many already wait.
+    fn queue(&self, id: &str, message: &Value) -> Result<(), HostError>;
+}
+
+/// How long before the text message of an urgent message leaves, in seconds.
+const SMS_WAIT: i64 = 15 * 60;
+
+/// A text message of the app, for a whole number.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OutgoingSms<'a> {
+    pub id: &'a str,
+    pub to: &'a str,
+    pub text: &'a str,
+    pub tag: Option<&'a str>,
+    /// How many messages the provider bills it as.
+    pub parts: usize,
+}
+
+/// Where the app's text messages go (`sms.send`).
+pub trait Sms: Send + Sync {
+    /// The number a person gave and proved; `None` when they gave none.
+    ///
+    /// # Errors
+    /// When the directory cannot be read.
+    fn phone(&self, person: &str) -> Result<Option<String>, HostError>;
+
+    /// Keeps a message until the provider takes it, once for each id.
+    ///
+    /// # Errors
+    /// When it cannot be kept, or when too many already wait.
+    fn queue(&self, message: &OutgoingSms<'_>) -> Result<(), HostError>;
+
+    /// What became of a message, as `sms.get` answers it; `None` when none is known by this id.
+    ///
+    /// # Errors
+    /// When the queue cannot be read.
+    fn state(&self, id: &str) -> Result<Option<Value>, HostError>;
 }
 
 /// Where the app's notifications go: the inbox each person has in the Organization.
@@ -516,6 +584,18 @@ pub trait Inbox: Send + Sync {
     /// # Errors
     /// When the inbox cannot be written.
     fn deliver(&self, notification: &Notification) -> Result<String, HostError>;
+
+    /// What was chosen for the mail of the message `id` named `tag`, and whether the person saw
+    /// its notification.
+    ///
+    /// # Errors
+    /// When the inbox cannot be read.
+    fn notice(
+        &self,
+        person: &str,
+        id: &str,
+        tag: Option<&str>,
+    ) -> Result<(MailChoice, bool), HostError>;
 }
 
 /// Who knows where the app's connectors lead, and renews the accounts behind them.
@@ -640,6 +720,8 @@ impl Host {
             bridges: None,
             realtime: None,
             inbox: None,
+            chat: None,
+            sms: None,
             outside: None,
             connections: None,
             leaving: Vec::new(),
@@ -817,6 +899,7 @@ impl Host {
                     )),
                     link: None,
                     tag: Some(format!("quota.{name}")),
+                    message: None,
                 });
             }
         }
@@ -923,6 +1006,16 @@ impl Host {
     /// Leaves the app's notifications in `inbox`.
     pub fn serve_inbox(&mut self, inbox: Arc<dyn Inbox>) {
         self.inbox = Some(inbox);
+    }
+
+    /// Posts the app's messages for its chat channels through `chat`.
+    pub fn serve_chat(&mut self, chat: Arc<dyn Chat>) {
+        self.chat = Some(chat);
+    }
+
+    /// Sends the app's text messages through `sms`.
+    pub fn serve_sms(&mut self, sms: Arc<dyn Sms>) {
+        self.sms = Some(sms);
     }
 
     /// Lets this app call the hosts its manifest names (`network.fetch`) through `outside`.
@@ -1329,6 +1422,7 @@ impl Host {
                     body: None,
                     link: None,
                     tag: Some("approval".to_owned()),
+                    message: None,
                 });
             }
         }
@@ -1491,7 +1585,8 @@ impl Host {
         }
         if self.integrity() == Integrity::Modified {
             let message = match call.op.as_str() {
-                "email.send" | "email.get" | "email.address" | "notification.send" => {
+                "email.send" | "email.get" | "email.address" | "notification.send"
+                | "chat.send" | "sms.send" | "sms.get" => {
                     "This installation was modified: sending is paused."
                 }
                 "http.fetch" => "This installation was modified: calling outside is paused.",
@@ -1527,6 +1622,13 @@ impl Host {
             "guests.invite" | "guests.get" | "guests.list" | "guests.remove" | "guests.link"
             | "guests.unlink" => self.guests(call),
             "notification.send" => self.notify(&call.args),
+            "chat.send" => self.post_chat(&call.args),
+            "sms.send" => self.send_sms(&call.args),
+            "sms.get" => {
+                let id = store::text(&call.args, "id").unwrap_or_default();
+                let found = self.sms.as_ref().map(|sms| sms.state(id)).transpose()?;
+                Ok(json!({ "sms": found.flatten() }))
+            }
             "email.get" => lock(&self.store).mail_state(
                 call.args
                     .get("id")
@@ -1755,6 +1857,7 @@ impl Host {
             body: text("body"),
             link: text("link"),
             tag: text("tag"),
+            message: text("message"),
         };
         if self.setup.people.person(&notification.person).is_none() {
             return Err(HostError::new(
@@ -1770,6 +1873,93 @@ impl Host {
             listener(HostEvent::Notification(Box::new(notification)));
         }
         Ok(json!({ "id": id, "status": status }))
+    }
+
+    fn post_chat(&self, args: &Value) -> OpResult {
+        let id = args
+            .get("id")
+            .and_then(Value::as_str)
+            .map_or_else(|| lock(&self.store).next_id("cht"), str::to_owned);
+        let status = match &self.chat {
+            Some(chat) => {
+                chat.queue(&id, args)?;
+                "queued"
+            }
+            None => "captured",
+        };
+        if let Some(listener) = &self.listener {
+            listener(HostEvent::Chat(Box::new(args.clone())));
+        }
+        Ok(json!({ "id": id, "status": status }))
+    }
+
+    /// The text of an urgent message leaves only when its person did not see the notification.
+    fn send_sms(&self, args: &Value) -> OpResult {
+        let text = store::text(args, "text").unwrap_or_default();
+        let tag = store::text(args, "tag");
+        let parts = sms_parts(text).parts;
+        let id =
+            store::text(args, "id").map_or_else(|| lock(&self.store).next_id("sms"), str::to_owned);
+        let answer = |status: &str| json!({ "id": id, "parts": parts, "status": status });
+        // Sent before, and the answer was lost.
+        if let Some(sms) = &self.sms
+            && sms.state(&id)?.is_some()
+        {
+            return Ok(answer("queued"));
+        }
+        let to = match args.pointer("/to/person").and_then(Value::as_str) {
+            None => store::text(args, "to").map(str::to_owned),
+            Some(person) => {
+                if self.setup.people.person(person).is_none() {
+                    return Err(HostError::new(
+                        ErrorKind::PreconditionFailed,
+                        format!("No person `{person}` in this organization."),
+                    ));
+                }
+                if let (Some(message), Some(inbox)) = (args.get("message"), &self.inbox) {
+                    let seen = store::text(message, "id").unwrap_or_default();
+                    if inbox.notice(person, seen, tag)?.1 {
+                        return Ok(answer("skipped"));
+                    }
+                    let until = store::text(message, "at")
+                        .and_then(|at| clock::add_seconds(at, SMS_WAIT))
+                        .filter(|until| clock::is_before(&self.setup.clock.now(), until));
+                    if let (Some(until), Some(true)) =
+                        (until, message.get("wait").and_then(Value::as_bool))
+                    {
+                        let mut held = answer("held");
+                        if let Some(fields) = held.as_object_mut() {
+                            fields.insert("retry_at".to_owned(), json!(until));
+                        }
+                        return Ok(held);
+                    }
+                }
+                match &self.sms {
+                    Some(sms) => sms.phone(person)?,
+                    None => Some(person.to_owned()),
+                }
+            }
+        };
+        let Some(to) = to else {
+            return Ok(answer("skipped"));
+        };
+        let status = match &self.sms {
+            Some(sms) => {
+                sms.queue(&OutgoingSms {
+                    id: &id,
+                    to: &to,
+                    text,
+                    tag,
+                    parts,
+                })?;
+                "queued"
+            }
+            None => "captured",
+        };
+        if let Some(listener) = &self.listener {
+            listener(HostEvent::Sms(Box::new(args.clone())));
+        }
+        Ok(answer(status))
     }
 
     /// A call outside the Organization: an address among the declared hosts, then the call
@@ -2136,6 +2326,39 @@ impl Host {
         })
     }
 
+    /// What to answer for the mail of a message that does not leave now: its person wants none,
+    /// saw it elsewhere, or still has time to.
+    fn message_mail(&self, args: &Value, now: &str) -> Result<Option<Value>, HostError> {
+        let (Some(message), Some(inbox)) = (args.get("message"), &self.inbox) else {
+            return Ok(None);
+        };
+        let text = |of: &Value, key: &str| of.get(key).and_then(Value::as_str).map(str::to_owned);
+        let person = args
+            .pointer("/to/0/person")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let id = text(message, "id").unwrap_or_default();
+        let (choice, read) = inbox.notice(person, &id, text(args, "tag").as_deref())?;
+        let name = text(args, "id").unwrap_or(id);
+        let mut answer = json!({ "message_id": name, "deduplicated": false, "status": "skipped" });
+        match choice {
+            MailChoice::Now => return Ok(None),
+            MailChoice::Never => return Ok(Some(answer)),
+            MailChoice::Wait if read => return Ok(Some(answer)),
+            MailChoice::Wait => {}
+        }
+        let until = text(message, "at").and_then(|at| clock::add_seconds(&at, MAIL_WAIT));
+        let waits = message.get("wait") == Some(&Value::Bool(true));
+        let Some(until) = until.filter(|until| waits && clock::is_before(now, until)) else {
+            return Ok(None);
+        };
+        if let Some(fields) = answer.as_object_mut() {
+            fields.insert("status".to_owned(), json!("held"));
+            fields.insert("retry_at".to_owned(), json!(until));
+        }
+        Ok(Some(answer))
+    }
+
     fn send_mail(&self, call: &check::Call, actor: &Actor) -> OpResult {
         let now = self.setup.clock.now();
         let draft = mail::draft(
@@ -2167,6 +2390,9 @@ impl Host {
                 }
                 return Ok(known(id));
             }
+        }
+        if let Some(answer) = self.message_mail(&call.args, &now)? {
+            return Ok(answer);
         }
         let mut mail = draft.mail;
         let sent_from = self.sent_from(&call.args, draft.thread.as_deref())?;

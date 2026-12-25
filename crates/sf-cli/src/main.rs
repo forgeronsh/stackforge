@@ -8,6 +8,7 @@ mod agent;
 mod ai;
 mod audit;
 mod build;
+mod chat;
 mod cli;
 mod codes;
 mod create;
@@ -34,6 +35,7 @@ mod secrets;
 mod serve;
 mod settings;
 mod simulate;
+mod sms;
 mod submit;
 mod template;
 mod types;
@@ -93,6 +95,9 @@ fn main() -> ExitCode {
             mail::remove_sender(&term, &args)
         }
         Command::Mail(MailCommand::Test(args)) => mail::test(&term, &args),
+        Command::Mail(MailCommand::Notices(args)) => mail::notices(&term, &args),
+        Command::Chat(command) => chat::run(&term, &command),
+        Command::Sms(command) => sms::run(&term, &command),
         Command::Domain(command) => domain::run(&term, &command),
         Command::Audit(AuditCommand::Export(args)) => audit::export(&term, &args),
         Command::Audit(AuditCommand::Verify(args)) => audit::verify(&term, &args),

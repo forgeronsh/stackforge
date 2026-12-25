@@ -9,6 +9,7 @@
 mod inbox;
 mod machines;
 mod oauth;
+mod phone;
 mod settings;
 mod store;
 mod token;

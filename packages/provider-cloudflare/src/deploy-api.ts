@@ -23,6 +23,19 @@
  *                                              its owner has it write from their own domain
  *   DELETE /v1/orgs/{org}/apps/{app}/mail-sender           from the platform's address again
  *   POST /v1/orgs/{org}/apps/{app}/mail-tests {to}         sends one mail, says what stops it
+ *   GET  /v1/orgs/{org}/message-mail           when the mails that go with notifications leave
+ *   POST /v1/orgs/{org}/message-mail {app, message, mail}
+ *                                              its owner imposes it: wait, now, never, or null
+ *   GET  /v1/orgs/{org}/sms                    the account of the text messages, what they used
+ *   POST /v1/orgs/{org}/sms {account, prefixes}            its owner connects one
+ *   DELETE /v1/orgs/{org}/sms                  no text message leaves any more
+ *   POST /v1/orgs/{org}/sms/limits {app, limit}            what each app may send in a month
+ *   POST /v1/orgs/{org}/sms/tests {to}         sends one text message, says what stops it
+ *   GET  /v1/orgs/{org}/apps/{app}/chat-channels           its channels, and what it posted
+ *   POST /v1/orgs/{org}/apps/{app}/chat-channels {name, address}
+ *                                              its owner connects one to Slack or Teams
+ *   DELETE /v1/orgs/{org}/apps/{app}/chat-channels/{name}  posts there no more
+ *   POST /v1/orgs/{org}/apps/{app}/chat-tests {name}       posts one message, says what stops it
  *   GET  /v1/orgs/{org}/apps/{app}/versions/{version}/bundle   its sealed .sfb
  *   GET  /v1/orgs/{org}/apps/{app}/removal     what removing it takes away, and whether it is removed
  *   POST /v1/orgs/{org}/apps/{app}/removal {days, force}   its owner removes it, for `days` days
@@ -72,7 +85,14 @@ import { SettingChange } from "@stackforge/contracts/settings";
 import { WebhookChange } from "@stackforge/contracts/webhooks-out";
 import { isExceptional } from "@stackforge/contracts/manifest";
 import { preAuthEncoding } from "@stackforge/contracts/trust";
-import { fromBase64, ulid } from "@stackforge/host-core";
+import {
+  MAIL_CHOICES,
+  chatTool,
+  fromBase64,
+  isPrefix,
+  smsAccount,
+  ulid,
+} from "@stackforge/host-core";
 
 import type { AccountsObject } from "./accounts.ts";
 import type { TelemetryOp } from "./admin.ts";
@@ -82,6 +102,7 @@ import { HOST_NAME, appOrigin, orgOrigin, readPlace, type Place } from "./addres
 import { organizationPublisher } from "./developer.ts";
 import { blobKey, type BlobStore, type DeployObject, type DeployOrgHost } from "./deploys.ts";
 import { NO_STORE, type PlatformMail } from "./http.ts";
+import { MESSAGE_NAME } from "./hub.ts";
 import type { MailSender } from "./smtp.ts";
 import { REMOVED_DAYS } from "./org.ts";
 import { writeZip } from "./zip.ts";
@@ -119,8 +140,14 @@ const OWNER_ONLY = [
   "partner",
   "removed",
   "blocked-mail",
+  "message-mail",
+  "sms",
   "domains",
 ];
+/** The app's own name of a chat channel. */
+const CHAT_CHANNEL = /^[a-z][a-z0-9-]{0,39}$/;
+/** The messages of chat channels shown, latest first; the text messages of each app too. */
+const CHATS = 50;
 /** The most lines a list of mails holds. */
 const MAILS = 500;
 /** What an owner says of an app's pause, or of the mails that waited; `null` when malformed. */
@@ -573,6 +600,64 @@ export async function deployApi(
         return ok({ unblocked: await host.unblockMail(decodeURIComponent(parts[3] ?? "")) });
       return apiError(405, "SF7001", "GET, or DELETE …/blocked-mail/{email}.");
     }
+    if (parts.length === 3 && parts[2] === "message-mail") {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      if (request.method === "GET") return ok(await host.mailChoices(null));
+      const { app = null, message = null, mail } = given;
+      const known = MAIL_CHOICES.find((choice) => choice === mail);
+      if (
+        request.method !== "POST" ||
+        (known === undefined && mail !== null) ||
+        (app !== null && typeof app !== "string") ||
+        (message !== null && (typeof message !== "string" || !MESSAGE_NAME.test(message)))
+      )
+        return apiError(400, "SF7001", "GET, or POST {app, message, mail}: wait, now or never.");
+      return (await host.chooseMail(null, { app, message, mail: known ?? null }))
+        ? ok(await host.mailChoices(null))
+        : apiError(404, "SF7001", `There is no app ${app ?? ""} in ${label}.`);
+    }
+    if (parts[2] === "sms" && parts.length <= 4) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      const { account, prefixes, app = null, limit, to } = given;
+      const what = `${request.method} ${parts[3] ?? ""}`;
+      if (what === "GET ") return ok(await host.smsSettings(CHATS));
+      if (what === "DELETE ") {
+        await host.connectSms(null, [], `@${signed.handle}`);
+        return ok(await host.smsSettings(0));
+      }
+      if (what === "POST ") {
+        const read = smsAccount(account);
+        if (read === null)
+          return apiError(400, "SF7001", "`account` is neither one of OVHcloud nor of Twilio.");
+        if (
+          !Array.isArray(prefixes) ||
+          prefixes.length === 0 ||
+          prefixes.length > 50 ||
+          !prefixes.every((p) => typeof p === "string" && isPrefix(p))
+        )
+          return apiError(400, "SF7001", "`prefixes` lists the countries to write to: +33, +32.");
+        await host.connectSms(read, prefixes as string[], `@${signed.handle}`);
+        return ok(await host.smsSettings(0));
+      }
+      if (what === "POST limits") {
+        const fine = Number.isInteger(limit) && Number(limit) >= 0 && Number(limit) <= 1_000_000;
+        if ((!fine && limit !== null) || (app !== null && typeof app !== "string"))
+          return apiError(400, "SF7001", "`limit` is a number of messages a month, or null.");
+        return (await host.setSmsLimit(app, limit === null ? null : Number(limit)))
+          ? ok(await host.smsSettings(0))
+          : apiError(404, "SF7001", "Connect an account first, and name an app that is here.");
+      }
+      if (what === "POST tests") {
+        if (typeof to !== "string" || !/^\+[1-9][0-9]{6,14}$/.test(to))
+          return apiError(400, "SF7001", "`to` is a number with its country: +33612345678.");
+        return ok(await host.testSms(to));
+      }
+      return apiError(405, "SF7001", "GET, POST or DELETE …/sms, POST …/sms/limits or /tests.");
+    }
     if (parts[2] === "domains") {
       const place = await placed();
       if (place === null) return noInstance();
@@ -719,6 +804,38 @@ export async function deployApi(
       if (!(await host.setMailSender(app, sender, by))) return noApp();
       const { password: _never, ...shown } = sender;
       return ok({ sender: shown });
+    }
+    if (parts[4] === "chat-channels" || (parts.length === 5 && parts[4] === "chat-tests")) {
+      if (organization.owner !== signed.account)
+        return apiError(403, "SF7002", `Only the owner of ${org} sets where its apps post.`);
+      const noApp = () => apiError(404, "SF7001", `There is no app ${app} in ${label}.`);
+      if (parts.length === 5 && parts[4] === "chat-channels" && request.method === "GET") {
+        const found = await host.chatChannels(app, CHATS);
+        return found === null ? noApp() : ok(found);
+      }
+      const removed = request.method === "DELETE" && parts.length === 6;
+      const { name, address } = (removed ? { name: parts[5] } : (body() ?? {})) as {
+        name?: unknown;
+        address?: unknown;
+      };
+      if (!removed && (request.method !== "POST" || parts.length !== 5))
+        return apiError(405, "SF7001", "GET, POST {name, address}, or DELETE …/{name}.");
+      if (typeof name !== "string" || !CHAT_CHANNEL.test(name))
+        return apiError(400, "SF7001", "`name` is the app's name of a channel, such as sales.");
+      if (parts[4] === "chat-tests") {
+        const tested = await host.testChat(app, name);
+        return tested === null ? noApp() : ok(tested);
+      }
+      const tool = typeof address === "string" ? chatTool(address) : null;
+      if (!removed && tool === null)
+        return apiError(
+          400,
+          "SF7001",
+          "`address` is neither a Slack incoming webhook nor a Teams workflow.",
+        );
+      const given = removed ? null : String(address);
+      if (!(await host.connectChat(app, name, given, `@${signed.handle}`))) return noApp();
+      return ok({ channel: removed ? null : { name, tool } });
     }
     // What an app may use: read by the same people, set by the owner alone.
     if (parts.length === 5 && parts[4] === "quotas") {
