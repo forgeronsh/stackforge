@@ -10,8 +10,8 @@
  */
 const ROUNDS = 5000;
 const SECONDS = 5 * 60;
-/** The number is under it: half as many tries, on average. */
-const MAX = 2000;
+/** The number is under it: half as many tries, on average. A power of two, drawn evenly. */
+const MAX = 2048;
 
 const text = (value: string) => new TextEncoder().encode(value);
 const hexOf = (bytes: ArrayBuffer | Uint8Array): string =>
@@ -40,7 +40,7 @@ export class Proofs {
     if (given !== null && (await this.#answers(key, action, given, now))) return null;
     const salt = hexOf(crypto.getRandomValues(new Uint8Array(16)));
     const [drawn = 0] = crypto.getRandomValues(new Uint32Array(1));
-    const answer = Math.floor((drawn / 2 ** 32) * MAX);
+    const answer = drawn & (MAX - 1);
     const told = `${now + SECONDS}.${MAX}.${salt}.${await derive(salt, String(answer))}`;
     const mac = await crypto.subtle.sign("HMAC", key, text(`proof|${action}|${told}`));
     return `${told}.${hexOf(mac)}`;

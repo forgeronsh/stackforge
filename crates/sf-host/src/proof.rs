@@ -10,7 +10,7 @@ use sha2::Sha256;
 const ROUNDS: u32 = 5000;
 const SECONDS: i64 = 5 * 60;
 /// The number to find is under it: half as many tries, on average.
-pub(crate) const MAX: u32 = 2000;
+pub(crate) const MAX: u32 = 2048;
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
