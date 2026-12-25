@@ -59,6 +59,8 @@ export type {
   Mail,
   MailAddress,
   MailAttachment,
+  SentMail,
+  SentMailStatus,
   Notify,
   OrderBy,
   Person,

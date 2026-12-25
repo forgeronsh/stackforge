@@ -870,7 +870,17 @@ impl Server {
         )));
         if let Some(queue) = &mail {
             let mail_sink = Arc::clone(&sink);
+            let hosts = known.mcp.clone();
             beside.push(tokio::spawn(Arc::clone(queue).run(move |event| {
+                // The app reads what became of its mail (`email.get`); an app that left does not.
+                let (app, mail, news) = event.news();
+                let host = hosts.get(app).and_then(|app| (app.host)());
+                if let Some(host) = host
+                    && let Err(error) = host.mail_news(mail, &news)
+                {
+                    let text = format!("{app}: what became of a mail is not noted ({error})");
+                    mail_sink(ServeEvent::Server(ServerEvent::Warning(text)));
+                }
                 mail_sink(ServeEvent::Server(ServerEvent::Mail(event)));
             })));
         }

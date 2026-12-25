@@ -327,7 +327,7 @@ impl Printer {
                 json!({ "kind": "certificate_failed", "name": name, "error": error, "retry_in": retry_in }),
             ),
             ServeEvent::Server(ServerEvent::Mail(mail)) => match mail {
-                MailEvent::Sent { id, app } => {
+                MailEvent::Sent { id, app, .. } => {
                     say(
                         "mail sent",
                         json!({ "kind": "mail_sent", "id": id, "app": app }),
@@ -338,11 +338,12 @@ impl Printer {
                     app,
                     error,
                     attempts,
+                    ..
                 } => say(
                     &format!("{} mail delayed: {error}", p.yellow("▲")),
                     json!({ "kind": "mail_delayed", "id": id, "app": app, "error": error, "attempts": attempts }),
                 ),
-                MailEvent::Failed { id, app, error } => say(
+                MailEvent::Failed { id, app, error, .. } => say(
                     &format!("{} mail not sent: {error}", p.red("✗")),
                     json!({ "kind": "mail_failed", "id": id, "app": app, "error": error }),
                 ),

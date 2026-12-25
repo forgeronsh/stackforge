@@ -813,8 +813,46 @@ export interface Mail {
   attachments?: readonly MailAttachment[];
   /** A short label for the reports (`invitation`): never a person's data. */
   tag?: string;
+  /** What the mail is about, in the app's own words: the id of an invoice, of a ticket. */
+  thread?: string;
   /** Two sends with the same key within 24 hours send one mail (a retried job). */
   idempotencyKey?: string;
+}
+
+/**
+ * What became of a mail. `sent`: the provider took it. `delivered`: the recipient's server did.
+ * `delayed`: it is tried again. `bounced`: refused for good. `complained`: reported as spam.
+ * `blocked`: not sent, the Organization no longer writes to that address. `captured`: kept by a
+ * development host, which sends nothing.
+ */
+export type SentMailStatus =
+  | "queued"
+  | "captured"
+  | "sent"
+  | "delivered"
+  | "delayed"
+  | "bounced"
+  | "complained"
+  | "blocked"
+  | "failed";
+
+export interface SentMail {
+  id: string;
+  at: Date;
+  subject: string;
+  tag?: string;
+  thread?: string;
+  /** Of all the recipients, the status that asks for the most attention. */
+  status: SentMailStatus;
+  /** Each with an address, or the id of the person the mail named: never a member's address. */
+  recipients: {
+    email?: string;
+    person?: string;
+    status: SentMailStatus;
+    at: Date;
+    /** What the recipient's server or the provider said. */
+    reason?: string;
+  }[];
 }
 
 export interface Email {
@@ -822,9 +860,11 @@ export interface Email {
    * Sends a mail from the Organization's address; needs `email.send` in app.ts. It leaves once
    * the code's writes are saved: when the action or the job fails, nothing is sent. A query
    * cannot send. In dev the mail is kept, not sent: `stackforge dev` shows it, testApp has it
-   * in `outbox.email`.
+   * in `outbox.email`. The id can be saved in the same action: `get` follows the mail with it.
    */
-  send(mail: Mail): Promise<void>;
+  send(mail: Mail): Promise<{ id: string }>;
+  /** What became of a mail of the last 30 days; null when it has not left yet or is unknown. */
+  get(id: string): Promise<SentMail | null>;
 }
 
 /** The operations of other apps this app consumes (Bridges v1); needs `bridges.consume` in app.ts. */
