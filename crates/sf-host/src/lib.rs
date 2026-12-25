@@ -19,6 +19,7 @@ mod file_access;
 mod files;
 mod guests;
 mod history;
+mod holds;
 mod http;
 mod instance;
 pub mod integrity;
@@ -74,6 +75,7 @@ pub use guests::{
     GUEST_CODE_SECONDS, GuestEntry, GuestMail, GuestSession, erase_guests_since, sign_guests_out,
 };
 pub use history::HistoryRules;
+pub use holds::{Hold, drop_holds, hold_people, hold_row, holds, put_holds, release_row};
 pub use http::{Outside, OutsideReply, OutsideRequest};
 pub use instance::{InstanceKey, KeyError, verify_signature};
 pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
@@ -3024,6 +3026,19 @@ pub fn read_audit_folder(dir: &Path) -> Result<Vec<AuditEvent>, rusqlite::Error>
         return Ok(Vec::new());
     }
     store::Store::file(&path)?.audit_events()
+}
+
+/// Takes from the audit log of a data folder the events of more than `days` days, or only counts
+/// them, while the app runs or not; how many.
+///
+/// # Errors
+/// When the log cannot be read or written.
+pub fn cut_audit_folder(dir: &Path, days: u32, count: bool) -> Result<i64, rusqlite::Error> {
+    let path = dir.join("host.sqlite");
+    if !path.is_file() {
+        return Ok(0);
+    }
+    store::Store::file(&path)?.cut_audit(days, &Clock::System.now(), count)
 }
 
 /// Reads the `.sql` files of a bundle's `migrations/` folder, in name order.

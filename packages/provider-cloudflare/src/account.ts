@@ -164,7 +164,8 @@ async function organizationsApi(
       if (removed.ok)
         for (const countersign of await door.accounts().dissolve(organization))
           await endCountersign(control, countersign);
-      return answer(removed.ok ? { ok: true } : { ok: false, reason: "unknown_organization" });
+      if (removed.ok) return answer({ ok: true });
+      return answer({ ok: false, reason: removed.held === true ? "held" : "unknown_organization" });
     }
     case "/v1/organizations/backups":
     case "/v1/organizations/backup":

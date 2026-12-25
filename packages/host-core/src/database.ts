@@ -10,6 +10,7 @@ import { ERASED_TABLES } from "./erased.ts";
 import { FIELD_TABLES, keepFields, touchesFields } from "./fields.ts";
 import { TRANSFER_TABLES } from "./transfer.ts";
 import { HISTORY_TABLES, keepHistory, type HistoryRules } from "./history.ts";
+import { dropHolds, HOLD_TABLES, keepHolds } from "./holds.ts";
 import { keepRetention, RETAIN_TABLES, type RetainRules } from "./retention.ts";
 import { SqlFailure, scalar, type SqlCell, type SqlDriver, type SqlParam } from "./driver.ts";
 import { Failure } from "./failure.ts";
@@ -53,6 +54,7 @@ export const HOST_TABLES: readonly string[] = [
   ...HISTORY_TABLES,
   ...ERASED_TABLES,
   ...RETAIN_TABLES,
+  ...HOLD_TABLES,
   ...TRANSFER_TABLES,
 ];
 
@@ -121,10 +123,12 @@ export class AppDatabase {
     driver.transaction(() => {
       dropSearch(driver);
       for (const sql of HOST_TABLES) driver.exec(sql);
+      dropHolds(driver);
       for (const sql of migrations) driver.exec(sql);
       keepHistory(driver, history);
       keepRetention(driver, retain);
       keepFields(driver);
+      keepHolds(driver);
     });
   }
 

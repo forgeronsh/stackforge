@@ -327,6 +327,11 @@ export interface TestApp {
     /** Some days, null for no end, or `declared` for what the table asks. */
     set(table: string | TableDefinition, days: number | null | "declared"): void;
   };
+  /**
+   * Holds a row, or the rows that name a person, as an admin does for a dispute: nothing erases them
+   * (`CONFLICT`) until the function it gives is called.
+   */
+  hold(what: { table: string | TableDefinition; id: string } | { person: string }): () => void;
   /** What the host does when a person asks for what is held of them, or leaves for good. */
   people: {
     /** What `erase` would do. Nothing changes. */
@@ -1104,6 +1109,11 @@ export function testApp(options: TestAppOptions): TestApp {
             throw new TypeError(`\`${name}\` has no \`retain\`.`);
         },
       },
+      hold: (what) =>
+        host.hold(
+          "person" in what ? what : { table: tableOf(what.table).name, row: what.id },
+          "a test holds it",
+        ),
       people: {
         plan: (person) => engine.erasePerson(person, forPerson(), { plan: true }),
         erase: (person) => settled(engine.erasePerson(person, forPerson())),
