@@ -23,6 +23,7 @@ import {
 import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
 
 import type { HistoryRules } from "../history.ts";
+import type { RetainRules } from "../retention.ts";
 import { NIGHTLY_CRON, type CronJob } from "../state.ts";
 import type { InstallRefusal } from "./seal.ts";
 
@@ -240,7 +241,7 @@ function resourcesOf(manifest: Record<string, unknown>): {
   // Guests who no longer come are erased each night too.
   if (
     guestsOf(manifest).guests !== undefined ||
-    tables.some((t) => (t.trash ?? t.history ?? t.customFields) !== undefined)
+    tables.some((t) => (t.trash ?? t.retain ?? t.history ?? t.customFields) !== undefined)
   ) {
     resources.push({ kind: "job", name: NIGHTLY_CRON.name });
     crons.push(NIGHTLY_CRON);
@@ -294,6 +295,17 @@ export function historyRules(manifest: Record<string, unknown>): HistoryRules {
       if (history === undefined) return [];
       const { except } = objectOr(history);
       return [[name, { except: Array.isArray(except) ? except.map(String) : [] }]];
+    }),
+  );
+}
+
+/** How long the tables that say so keep their rows (`tables.*.retain`). */
+export function retainRules(manifest: Record<string, unknown>): RetainRules {
+  return Object.fromEntries(
+    Object.entries(objectOr(manifest.tables)).flatMap(([name, table]) => {
+      const { days, after } = objectOr(objectOr(table).retain);
+      if (typeof days !== "number") return [];
+      return [[name, { days, ...(typeof after === "string" ? { after } : {}) }]];
     }),
   );
 }

@@ -549,6 +549,13 @@ export function eventsOf(org: HostingOrg, facts: HostingFactsView): HostingEvent
         line: "It runs again, with its data",
         state: "done",
       });
+    else if (h.action === "retention")
+      events.push({
+        at,
+        title: `${who} keeps its data another time`,
+        line: "The rows whose time is over are erased each night",
+        state: "done",
+      });
     else if (h.action === "erased")
       events.push({
         at,

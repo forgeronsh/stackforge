@@ -161,6 +161,12 @@ impl LiveApp {
         self.home.join("data")
     }
 
+    /// The file of its database, there once a version of it ran.
+    fn database(&self) -> PathBuf {
+        let name = format!("{}.sqlite", sf_host::WORK_DATABASE);
+        self.data_dir().join("db").join(name)
+    }
+
     fn current_slot(&self) -> Option<Arc<Slot>> {
         self.slot.read().ok().and_then(|s| s.clone())
     }
@@ -946,6 +952,10 @@ pub(crate) fn serve_admin(
         .route("/v1/removed", get(removed))
         .route("/v1/removed/{app}", post(put_back))
         .route("/v1/people/{person}", get(person).post(erase_person))
+        .route(
+            "/v1/apps/{app}/retention",
+            get(retention).post(set_retention),
+        )
         .route("/v1/apps/{app}/installs", post(install))
         .route("/v1/apps/{app}/approve", post(approve))
         .route("/v1/apps/{app}/decline", post(decline))
@@ -1263,6 +1273,64 @@ async fn remove(
 async fn removed(State(admin): State<Arc<Admin>>) -> Response {
     match admin.floor.removed() {
         Ok(apps) => axum::Json(json!({ "apps": apps })).into_response(),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+/// How long the tables of an app keep their rows.
+async fn retention(State(admin): State<Arc<Admin>>, UrlPath(name): UrlPath<String>) -> Response {
+    match find(&admin, &name) {
+        Ok(app) => match sf_host::retention(&app.database()) {
+            Ok(tables) => axum::Json(json!({ "tables": tables })).into_response(),
+            Err(e) => failed(&e.to_string()),
+        },
+        Err(response) => response,
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Keep {
+    table: String,
+    /// Some days, null for no end, or `declared`.
+    days: Value,
+    /// Set even when rows are over, so go the next night.
+    #[serde(default)]
+    sure: bool,
+}
+
+async fn set_retention(
+    State(admin): State<Arc<Admin>>,
+    UrlPath(name): UrlPath<String>,
+    axum::Json(keep): axum::Json<Keep>,
+) -> Response {
+    let app = match find(&admin, &name) {
+        Ok(app) => app,
+        Err(response) => return response,
+    };
+    let kept = match (&keep.days, keep.days.as_i64()) {
+        (Value::Null, _) => sf_host::Kept::Forever,
+        (Value::String(text), _) if text == "declared" => sf_host::Kept::Declared,
+        (_, Some(days)) if (1..=36_500).contains(&days) => sf_host::Kept::Days(days),
+        _ => {
+            let why = "`days` is 1 to 36500, null for no end, or `declared`.";
+            return api_error(StatusCode::BAD_REQUEST, "SF7001", why, &[]);
+        }
+    };
+    let database = app.database();
+    let set = sf_host::set_retention(&database, &keep.table, kept, keep.sure)
+        .and_then(|gone| Ok((gone, sf_host::retention(&database)?)));
+    match set {
+        Ok((Some(gone), tables)) => {
+            axum::Json(json!({ "tables": tables, "gone": gone })).into_response()
+        }
+        Ok((None, _)) => {
+            let why = format!(
+                "{name} says of no table `{}` how long it keeps its rows.",
+                keep.table
+            );
+            api_error(StatusCode::CONFLICT, "SF7001", &why, &[])
+        }
         Err(e) => failed(&e.to_string()),
     }
 }

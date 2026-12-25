@@ -349,6 +349,16 @@ export {
 } from "./work.ts";
 export { eraseAgain, type Erased, erasedRows } from "./erased.ts";
 export { keepFields } from "./fields.ts";
+export {
+  keepRetention,
+  putRetention,
+  type RetainRules,
+  type Retention,
+  retentionOf,
+  type SavedRetention,
+  savedRetention,
+  setRetention,
+} from "./retention.ts";
 export { dropHistory, historyTriggers, keepHistory, type HistoryRules } from "./history.ts";
 export {
   declaredSettings,

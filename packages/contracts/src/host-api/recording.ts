@@ -61,6 +61,13 @@ export const RecordingHeader = z.strictObject({
       history: z
         .record(z.string(), z.strictObject({ except: z.array(z.string()).optional() }))
         .optional(),
+      /** For a database: how long its tables keep their rows (`tables.*.retain`). */
+      retain: z
+        .record(
+          z.string(),
+          z.strictObject({ days: z.int().positive(), after: z.string().optional() }),
+        )
+        .optional(),
       /**
        * For a secret: `person` when each person gives their own value (`resources.personSecrets`),
        * read with that person's ticket. Absent: the app's, set by an admin. The same for a

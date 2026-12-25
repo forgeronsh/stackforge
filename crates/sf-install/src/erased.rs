@@ -220,8 +220,40 @@ fn rename(
     Ok(())
 }
 
-/// Erases in `copy`, an older copy of the database `live`, what was erased in `live` since. Both
-/// are files no server uses. How many rows of the register were missing.
+/// Puts in `copy` how long the tables of `live` keep their rows (`_sf_retain` of sf-host): an older
+/// copy must not bring back a time an admin has changed since.
+fn keep_retention(live: &Connection, copy: &Connection) -> rusqlite::Result<()> {
+    if ![live, copy]
+        .iter()
+        .map(|conn| Ok(tables(conn)?.contains("_sf_retain")))
+        .collect::<rusqlite::Result<Vec<bool>>>()?
+        .into_iter()
+        .all(|there| there)
+    {
+        return Ok(());
+    }
+    let mut rows =
+        live.prepare("SELECT \"table\", field, declared, days, chosen FROM _sf_retain")?;
+    let mut rows = rows.query([])?;
+    while let Some(row) = rows.next()? {
+        copy.execute(
+            "INSERT OR REPLACE INTO _sf_retain (\"table\", field, declared, days, chosen)
+               VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, Option<i64>>(3)?,
+                row.get::<_, i64>(4)?
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+/// Erases in `copy`, an older copy of the database `live`, what was erased in `live` since, and
+/// puts there how long its tables keep their rows. Both are files no server uses. How many rows of
+/// the register were missing.
 ///
 /// # Errors
 /// When one of the two cannot be read or written.
@@ -229,11 +261,14 @@ pub fn erase_since(live: &Path, copy: &Path) -> rusqlite::Result<usize> {
     if !live.exists() {
         return Ok(0);
     }
-    let erased = known(&Connection::open(live)?)?;
+    let live = Connection::open(live)?;
+    let mut copy = Connection::open(copy)?;
+    keep_retention(&live, &copy)?;
+    let erased = known(&live)?;
     if erased.is_empty() {
         return Ok(0);
     }
-    again(&mut Connection::open(copy)?, &erased)
+    again(&mut copy, &erased)
 }
 
 #[cfg(test)]

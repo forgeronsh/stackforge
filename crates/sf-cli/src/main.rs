@@ -29,6 +29,7 @@ mod org_place;
 mod person;
 mod pipeline;
 mod project;
+mod retention;
 mod runtime;
 mod sandbox;
 mod seal;
@@ -126,6 +127,7 @@ fn main() -> ExitCode {
         Command::Org(OrgCommand::Remove(args)) => org::remove(&term, &args),
         Command::Org(OrgCommand::Removed(args)) => org::removed(&term, &args),
         Command::Org(OrgCommand::PutBack(args)) => org::put_back(&term, &args),
+        Command::Org(OrgCommand::Retention(args)) => retention::org(&term, &args),
         Command::Org(OrgCommand::ExportPerson(args)) => person::org_export(&term, &args),
         Command::Org(OrgCommand::ErasePerson(args)) => person::org_erase(&term, &args),
         Command::Org(OrgCommand::Backups(args)) => org::backups(&term, &args),

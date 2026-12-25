@@ -164,6 +164,7 @@ import type {
   WebhookTarget,
   WebhookTry,
   MailLogLine,
+  Retention,
 } from "@stackforge/host-core";
 import {
   ALGORITHMS,
@@ -3683,6 +3684,9 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           history: Object.fromEntries(
             databases(release).map((name) => [name, release.history ?? {}]),
           ),
+          retain: Object.fromEntries(
+            databases(release).map((name) => [name, release.retain ?? {}]),
+          ),
           name: `${storage}/${app}`,
           address,
           slug,
@@ -4340,6 +4344,29 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       if (!done.ok) return { message: done.message };
     }
     return { quotas: await host.quotas() };
+  }
+
+  /**
+   * How long the tables of an app keep their rows, first set for one of them. When that would erase
+   * rows the next night, `gone` says how many, and nothing is set unless `sure`.
+   */
+  async retention(
+    app: string,
+    set?: { table: string; days: number | null | "declared"; sure: boolean; by: string },
+  ): Promise<{ tables: Retention[]; gone?: number } | { refused: string } | null> {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    if (row === undefined) return null;
+    const host = this.#appHost(this.#place().storage, row.app);
+    if (set === undefined) return { tables: await host.retention() };
+    const { table, days, sure, by } = set;
+    const gone = await host.setRetention(table, days, sure);
+    if (gone === null)
+      return { refused: `${row.app} says of no table \`${table}\` how long it keeps its rows.` };
+    if (gone === 0 || sure)
+      this.#history(row.app, [
+        { at: rfc3339(Date.now()), action: "retention", version: "", table, days, by },
+      ]);
+    return { tables: await host.retention(), gone };
   }
 
   /** Those of `emails` (in lower case) that no app here writes to any more. */
