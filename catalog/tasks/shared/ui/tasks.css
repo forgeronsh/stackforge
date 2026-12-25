@@ -25,17 +25,22 @@
   min-width: 0;
   overflow: hidden;
 }
-.fg-tk-side .fg-pbtn {
+.fg-tk-side .fg-selm-trigger {
   height: auto;
   min-height: 28px;
-  text-align: left;
+  max-width: 100%;
+}
+.fg-tk-side .fg-selm-value {
+  flex-wrap: wrap;
+  max-width: 100%;
+  overflow: visible;
   white-space: normal;
 }
-.fg-tk-side [data-slot="label-picker"] {
-  flex-wrap: wrap;
+.fg-tk-side [data-slot="person-picker"] .fg-selm-value {
+  flex-wrap: nowrap;
 }
-.fg-tk-side [data-slot="label-picker"] > * {
-  flex-wrap: wrap;
+.fg-tk-side .fg-label-chip + .fg-label-chip {
+  margin-left: 0;
 }
 
 /* On a phone a row takes two lines, so the title is read whole. */
