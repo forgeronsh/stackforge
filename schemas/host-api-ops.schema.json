@@ -3462,6 +3462,10 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 200
+                },
+                "notification": {
+                  "type": "boolean",
+                  "const": true
                 }
               },
               "required": [
@@ -3483,7 +3487,8 @@
                   "type": "string",
                   "enum": [
                     "queued",
-                    "captured"
+                    "captured",
+                    "muted"
                   ]
                 }
               },
@@ -3690,7 +3695,8 @@
                   "type": "string",
                   "enum": [
                     "delivered",
-                    "captured"
+                    "captured",
+                    "muted"
                   ]
                 }
               },

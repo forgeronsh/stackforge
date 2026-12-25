@@ -73,7 +73,7 @@ beforeAll(async () => {
         { kind: "database", name: "main", migrations },
         { kind: "job", name: "spend" },
       ],
-      grants: ["notifications.in-app", "jobs.background"],
+      grants: ["notifications.in-app", "jobs.background", "email.send"],
     }),
   });
 }, 60_000);
@@ -432,6 +432,53 @@ describe("the front door of an Organization", () => {
     expect(await mark("read-all")).toBe(200);
     expect((await inbox()).unread).toBe(0);
     expect((await at(`${APP}/_sf/notifications`)).status).toBe(401);
+    // They turn the app off, by kind, or pause everything: the app's mails that notify stop too.
+    const settings = `${APP}/_sf/notifications/settings`;
+    const choose = async (body: object, headers: object = { "x-stackforge-request": "1" }) =>
+      (
+        await at(settings, {
+          method: "POST",
+          cookie,
+          headers: headers as Record<string, string>,
+          body: JSON.stringify(body),
+        })
+      ).status;
+    const chosen = async () => (await at(settings, { cookie })).json();
+    const mails = async () => {
+      const to = [{ person }];
+      const reply = (await call("email.send", {
+        to,
+        subject: "Hi",
+        text: "Hi",
+        notification: true,
+      })) as { result: { status: string } };
+      return reply.result.status;
+    };
+    expect(await chosen()).toMatchObject({
+      pausedUntil: null,
+      apps: [{ app: "hello", inApp: true, email: true }],
+    });
+    expect(await mails()).toBe("captured");
+    expect(await choose({ app: "hello", inApp: false }, {})).toBe(403);
+    expect(await choose({ app: "hello", inApp: "no" })).toBe(400);
+    expect(await choose({ app: "nowhere", inApp: false })).toBe(404);
+    expect(await choose({ app: "hello", inApp: false })).toBe(200);
+    expect(await notify(person, "Unheard")).toMatchObject({ result: { status: "muted" } });
+    expect(await mails()).toBe("captured");
+    expect(await choose({ app: "hello", inApp: true, email: false })).toBe(200);
+    expect(await notify(person, "Heard")).toMatchObject({ result: { status: "delivered" } });
+    expect(await mails()).toBe("muted");
+    expect(await choose({ app: "hello", email: true })).toBe(200);
+    expect(await mails()).toBe("captured");
+    const until = Math.floor(Date.now() / 1000) + 3600;
+    expect(await choose({ pausedUntil: until })).toBe(200);
+    expect(await mails()).toBe("muted");
+    expect(await inbox()).toMatchObject({
+      pausedUntil: until,
+      notifications: [{ title: "Heard" }, { title: "Second" }, { title: "First" }],
+    });
+    expect(await choose({ pausedUntil: null })).toBe(200);
+    expect(await chosen()).toMatchObject({ pausedUntil: null });
     // A person it does not list is unknown.
     const ghost = await app(
       "issueRequestTicket",

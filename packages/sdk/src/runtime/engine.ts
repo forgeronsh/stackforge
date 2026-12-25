@@ -1469,6 +1469,7 @@ export class Engine {
           subject,
           ...mailBody(body),
           tag: tagOf(message.name),
+          notification: true,
         });
         continue;
       }

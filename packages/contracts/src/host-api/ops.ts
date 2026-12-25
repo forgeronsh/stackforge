@@ -926,6 +926,11 @@ export const operations = {
         id: MailId.optional(),
         /** What the mail is about, in the app's own words (the id of an invoice). */
         thread: MailThread.optional(),
+        /**
+         * It tells people something the app would also show them (`notify`): it does not go to
+         * those who turned these mails off for this app, or paused their notifications.
+         */
+        notification: z.literal(true).optional(),
       })
       .refine((a) => a.text !== undefined || a.html !== undefined, {
         message: "give text, html or both",
@@ -937,7 +942,8 @@ export const operations = {
     result: z.strictObject({
       message_id: z.string(),
       deduplicated: z.boolean(),
-      status: z.enum(["queued", "captured"]),
+      /** `muted`: a notification that everyone it was for turned off; nothing was kept. */
+      status: z.enum(["queued", "captured", "muted"]),
     }),
   },
   /** What became of a mail of this app, for 30 days: null when it knows none of this id. */
@@ -992,8 +998,11 @@ export const operations = {
     }),
     result: z.strictObject({
       id: z.string(),
-      /** `captured`: this host has no Organization (development), so nobody's inbox has it. */
-      status: z.enum(["delivered", "captured"]),
+      /**
+       * `captured`: this host has no Organization (development), so nobody's inbox has it.
+       * `muted`: the person turned the notifications of this app off.
+       */
+      status: z.enum(["delivered", "captured", "muted"]),
     }),
   },
   /**

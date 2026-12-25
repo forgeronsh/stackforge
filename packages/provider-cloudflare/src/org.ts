@@ -199,6 +199,12 @@ const SCHEMA = [
     person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, app TEXT NOT NULL, tag TEXT,
     title TEXT NOT NULL, body TEXT, link TEXT, created INTEGER NOT NULL, read INTEGER)`,
   "CREATE INDEX IF NOT EXISTS notification_person ON notification (person, id)",
+  // What each person turned off, by app, and until when they paused everything.
+  `CREATE TABLE IF NOT EXISTS notification_choice (
+    person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, app TEXT NOT NULL,
+    in_app INTEGER NOT NULL DEFAULT 1, email INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (person, app))`,
+  `CREATE TABLE IF NOT EXISTS notification_pause (
+    person TEXT PRIMARY KEY REFERENCES person(id) ON DELETE CASCADE, until INTEGER NOT NULL)`,
   // The Marketplace: the Forgeron apps a member asked an admin to install.
   `CREATE TABLE IF NOT EXISTS sf_app_request (app TEXT NOT NULL, person TEXT NOT NULL
     REFERENCES person(id) ON DELETE CASCADE, note TEXT NOT NULL, requested INTEGER NOT NULL,
@@ -388,7 +394,15 @@ interface InboxEntry {
   read: boolean;
 }
 
+export interface NotificationSettings {
+  /** Seconds since the epoch; null: not paused. */
+  pausedUntil: number | null;
+  apps: { app: Launcher["apps"][number]; inApp: boolean; email: boolean }[];
+}
+
 export interface Inbox {
+  /** Until when the person paused their notifications, in seconds. */
+  pausedUntil: number | null;
   unread: number;
   entries: InboxEntry[];
   /** Where the older ones start (`before`); null at the end. */
@@ -515,6 +529,8 @@ const DIRECTORY = new Set([
   "sf_app_request",
   "sf_vault",
   "notification",
+  "notification_choice",
+  "notification_pause",
 ]);
 const backedUp = (table: string) => DIRECTORY.has(table);
 /** A restore keeps the install history as it is: like the audit, it is never rewound. */
@@ -3340,8 +3356,77 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     }
   }
 
-  /** Leaves a notification of `app` in a person's inbox, and forgets the oldest past the bound. */
-  notify(app: string, n: OutgoingNotification): string {
+  /** What a person chose for an app: both on until they turn one off. */
+  #choice(person: string, app: string): { inApp: boolean; email: boolean } {
+    const [row] = this.#rows(
+      "SELECT in_app, email FROM notification_choice WHERE person = ? AND app = ?",
+      person,
+      app,
+    );
+    return { inApp: row?.[0] !== 0, email: row?.[1] !== 0 };
+  }
+
+  /** Until when a person paused their notifications, in seconds; null when they did not. */
+  #pausedUntil(person: string): number | null {
+    const [row] = this.#rows(
+      "SELECT until FROM notification_pause WHERE person = ? AND until > ?",
+      person,
+      nowSeconds(),
+    );
+    return row === undefined ? null : Number(row[0]);
+  }
+
+  /** Whether the mails that notify a person of `app` stay unsent: turned off, or paused. */
+  mailMuted(app: string, person: string): boolean {
+    return !this.#choice(person, app).email || this.#pausedUntil(person) !== null;
+  }
+
+  /** What a person chose for each app they may open. */
+  notificationSettings(person: string): NotificationSettings {
+    return {
+      pausedUntil: this.#pausedUntil(person),
+      apps: this.launcherOf(person).apps.map((app) => ({ app, ...this.#choice(person, app.app) })),
+    };
+  }
+
+  /** Turns the notifications of an app on or off for a person; what is left out stays. */
+  chooseNotifications(
+    person: string,
+    app: string,
+    choice: { inApp?: boolean | undefined; email?: boolean | undefined },
+  ): void {
+    const before = this.#choice(person, app);
+    const { inApp = before.inApp, email = before.email } = choice;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO notification_choice (person, app, in_app, email) VALUES (?, ?, ?, ?)
+       ON CONFLICT (person, app) DO UPDATE SET in_app = excluded.in_app, email = excluded.email`,
+      person,
+      app,
+      inApp ? 1 : 0,
+      email ? 1 : 0,
+    );
+  }
+
+  /**
+   * Pauses the notifications of a person until that second, or starts them again (`null`). They
+   * still find in their inbox what came meanwhile: only the mails are not sent.
+   */
+  pauseNotifications(person: string, until: number | null): void {
+    this.ctx.storage.sql.exec("DELETE FROM notification_pause WHERE person = ?", person);
+    if (until !== null)
+      this.ctx.storage.sql.exec(
+        "INSERT INTO notification_pause (person, until) VALUES (?, ?)",
+        person,
+        until,
+      );
+  }
+
+  /**
+   * Leaves a notification of `app` in a person's inbox, and forgets the oldest past the bound.
+   * Null: they turned those of this app off.
+   */
+  notify(app: string, n: OutgoingNotification): string | null {
+    if (!this.#choice(n.person, app).inApp) return null;
     const id = this.#rows(
       `INSERT INTO notification (person, app, tag, title, body, link, actor, created)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
@@ -3394,6 +3479,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         read: read !== null,
       }));
     return {
+      pausedUntil: this.#pausedUntil(person),
       unread: Number(unread ?? 0),
       entries,
       next: rows.length > INBOX_PAGE ? (entries.at(-1)?.id ?? null) : null,

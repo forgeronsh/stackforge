@@ -466,11 +466,17 @@ pub struct Notification {
 
 /// Where the app's notifications go: the inbox each person has in the Organization.
 pub trait Inbox: Send + Sync {
-    /// Leaves it in the inbox of its person, active in the directory; returns its id.
+    /// Leaves it in the inbox of its person, active in the directory; returns its id, or `None`
+    /// when they turned the notifications of this app off.
     ///
     /// # Errors
     /// When the inbox cannot be written.
-    fn deliver(&self, notification: &Notification) -> Result<String, HostError>;
+    fn deliver(&self, notification: &Notification) -> Result<Option<String>, HostError>;
+
+    /// Whether a person turned off, or paused, the mails that notify them of this app.
+    fn mail_muted(&self, _person: &str) -> bool {
+        false
+    }
 }
 
 /// The server side of the Administration ops (`admin.*`, P2-14): the host has checked the
@@ -1411,7 +1417,13 @@ impl Host {
             ));
         }
         let (id, status) = match &self.inbox {
-            Some(inbox) => (inbox.deliver(&notification)?, "delivered"),
+            Some(inbox) => match inbox.deliver(&notification)? {
+                Some(id) => (id, "delivered"),
+                None => {
+                    let id = lock(&self.store).next_id("ntf");
+                    return Ok(json!({ "id": id, "status": "muted" }));
+                }
+            },
             None => (lock(&self.store).next_id("ntf"), "captured"),
         };
         if let Some(listener) = &self.listener {
@@ -1454,10 +1466,43 @@ impl Host {
         })
     }
 
+    /// A mail less those who turned off, or paused, the mails of its kind; `None`: nobody is left.
+    fn unmuted<'a>(&self, args: &'a Value) -> Option<std::borrow::Cow<'a, Value>> {
+        use std::borrow::Cow;
+        let inbox = self
+            .inbox
+            .as_ref()
+            .filter(|_| args.get("notification").and_then(Value::as_bool) == Some(true));
+        let (Some(inbox), Some(to)) = (inbox, args.get("to").and_then(Value::as_array)) else {
+            return Some(Cow::Borrowed(args));
+        };
+        let left: Vec<Value> = to
+            .iter()
+            .filter(|one| {
+                let person = one.get("person").and_then(Value::as_str);
+                !person.is_some_and(|person| inbox.mail_muted(person))
+            })
+            .cloned()
+            .collect();
+        if left.is_empty() {
+            return None;
+        }
+        let mut args = args.clone();
+        if let Some(fields) = args.as_object_mut() {
+            fields.insert("to".to_owned(), Value::Array(left));
+        }
+        Some(Cow::Owned(args))
+    }
+
     fn send_mail(&self, call: &check::Call, actor: &Actor) -> OpResult {
         let now = self.setup.clock.now();
+        let Some(args) = self.unmuted(&call.args) else {
+            let id = call.args.get("id").and_then(Value::as_str);
+            let id = id.map_or_else(|| lock(&self.store).next_id("eml"), str::to_owned);
+            return Ok(json!({ "message_id": id, "deduplicated": false, "status": "muted" }));
+        };
         let draft = mail::draft(
-            &call.args,
+            &args,
             &self.setup.people,
             &self.setup.app_id,
             now.clone(),

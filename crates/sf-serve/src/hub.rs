@@ -13,6 +13,10 @@
 //!   newest first, 50 a page, with the number of unread ones (`notification.send`).
 //!   `POST /_sf/notifications/<id>/read`, `/<id>/unread` and `POST /_sf/notifications/read-all`
 //!   mark them, with the same header as below.
+//! - `GET /_sf/notifications/settings`: per app, whether the person is notified in the app and by
+//!   mail, and until when they paused everything. A `POST` there changes it, with
+//!   `{"app", "inApp", "email"}` (what is left out stays) or `{"pausedUntil"}` (seconds, or null).
+//!   Paused, the mails are not sent; the inbox still fills, and pages show no count.
 //! - `GET /_sf/waiting`: the approvals of the apps they may open that wait for the person, the
 //!   nearest deadline first, then the oldest. `POST /_sf/waiting/<app>` with
 //!   `{"run", "step", "approved", "comment"}` answers one; the app's own host checks who answers.
@@ -42,10 +46,11 @@ pub const LAUNCHER_PATH: &str = "/_sf/launcher";
 pub const ACCOUNT_PATH: &str = "/_sf/account";
 const NOTIFICATIONS_PATH: &str = "/_sf/notifications";
 const NOTIFICATIONS_PREFIX: &str = "/_sf/notifications/";
+const SETTINGS_PATH: &str = "/_sf/notifications/settings";
 const WAITING_PATH: &str = "/_sf/waiting";
 const WAITING_PREFIX: &str = "/_sf/waiting/";
-/// The largest answer to an approval: its comment holds 2000 characters.
-const ANSWER_FORM_BYTES: usize = 16 * 1024;
+/// The largest JSON a page sends here: the comment of an answer holds 2000 characters.
+const FORM_BYTES: usize = 16 * 1024;
 const ICONS_PREFIX: &str = "/_sf/icons/";
 /// The largest icon the front serves.
 const ICON_BYTES: u64 = 256 * 1024;
@@ -211,9 +216,29 @@ impl Org {
             .collect();
         Ok(json!({
             "unread": page.unread,
+            "pausedUntil": self.members().notices_paused(person, crate::sign_in::now())?,
             "notifications": notifications,
             "next": page.next.map(|id| id.to_string()),
         }))
+    }
+
+    /// What the person chose for each app they may open.
+    fn settings_json(&self, person: &str) -> Result<Value, sf_members::MemberError> {
+        let mut apps = Vec::new();
+        for app in self.launcher_apps(person) {
+            let choice = self.members().notice_choice(person, &app.id)?;
+            apps.push(json!({
+                "app": app.id,
+                "appName": app.name,
+                "icon": app.icon,
+                "inApp": choice.in_app,
+                "email": choice.email,
+            }));
+        }
+        let until = self
+            .members()
+            .notices_paused(person, crate::sign_in::now())?;
+        Ok(json!({ "pausedUntil": until, "apps": apps }))
     }
 
     /// The approvals that wait for the person, across the apps they may open. An app that does not
@@ -347,7 +372,7 @@ pub(crate) fn inbox_for(org: &Arc<Org>, label: &str) -> Arc<dyn sf_host::Inbox> 
 }
 
 impl sf_host::Inbox for AppInbox {
-    fn deliver(&self, n: &sf_host::Notification) -> Result<String, HostError> {
+    fn deliver(&self, n: &sf_host::Notification) -> Result<Option<String>, HostError> {
         let notice = sf_members::Notice {
             app: &self.app,
             person: &n.person,
@@ -360,17 +385,28 @@ impl sf_host::Inbox for AppInbox {
         self.org
             .members()
             .notify(&notice, crate::sign_in::now())
-            .map(|id| id.to_string())
+            .map(|id| id.map(|id| id.to_string()))
             .map_err(|e| HostError::new(ErrorKind::Unavailable, format!("The inbox failed: {e}.")))
+    }
+
+    fn mail_muted(&self, person: &str) -> bool {
+        let members = self.org.members();
+        let off = members
+            .notice_choice(person, &self.app)
+            .is_ok_and(|choice| !choice.email);
+        off || members
+            .notices_paused(person, crate::sign_in::now())
+            .is_ok_and(|until| until.is_some())
     }
 }
 
-/// Whether a request carries a form of the person's own: a secret, on the hub, or the answer to an
-/// approval. The front hands it whole ([`form`]).
+/// Whether a request carries a form of the person's own: a secret, on the hub, the answer to an
+/// approval, what they are notified of. The front hands it whole ([`form`]).
 pub(crate) fn takes_body(app: &str, request: &Request) -> bool {
     let path = request.uri().path();
     request.method() == Method::POST
-        && (path.starts_with(WAITING_PREFIX)
+        && (path == SETTINGS_PATH
+            || path.starts_with(WAITING_PREFIX)
             || (app == HUB_LABEL && path.starts_with(SECRETS_PREFIX)))
 }
 
@@ -378,6 +414,9 @@ pub(crate) fn takes_body(app: &str, request: &Request) -> bool {
 pub(crate) async fn form(org: &Org, info: &SessionInfo, request: Request) -> Response<Body> {
     if !request.headers().contains_key(REQUEST_HEADER) {
         return not_from_a_page();
+    }
+    if request.uri().path() == SETTINGS_PATH {
+        return choose_notifications(org, info, request).await;
     }
     match request.uri().path().strip_prefix(WAITING_PREFIX) {
         Some(label) => {
@@ -387,6 +426,54 @@ pub(crate) async fn form(org: &Org, info: &SessionInfo, request: Request) -> Res
         None => secret_form(org, info, request).await,
     }
 }
+
+/// The JSON a page sends; null when it does not read, or is too long to be one of these.
+async fn json_of(request: Request) -> Value {
+    axum::body::to_bytes(request.into_body(), FORM_BYTES)
+        .await
+        .ok()
+        .and_then(|body| serde_json::from_slice(&body).ok())
+        .unwrap_or_default()
+}
+
+/// Changes what the person is notified of.
+async fn choose_notifications(org: &Org, info: &SessionInfo, request: Request) -> Response<Body> {
+    let body = json_of(request).await;
+    let person = info.person.as_str();
+    let done = match (body.get("app"), body.get("pausedUntil")) {
+        (None, Some(Value::Null)) => org.members().pause_notices(person, None),
+        (None, Some(until)) if until.as_i64().is_some_and(|until| until >= 0) => {
+            org.members().pause_notices(person, until.as_i64())
+        }
+        (Some(Value::String(label)), _) => {
+            let said = |key: &str| match body.get(key) {
+                None => Some(None),
+                Some(value) => value.as_bool().map(Some),
+            };
+            let (Some(in_app), Some(email)) = (said("inApp"), said("email")) else {
+                return bad(CHOICE);
+            };
+            if label == HUB_LABEL || !org.opens(person, label) {
+                return not_found();
+            }
+            let members = org.members();
+            members.notice_choice(person, label).and_then(|before| {
+                let choice = sf_members::NoticeChoice {
+                    in_app: in_app.unwrap_or(before.in_app),
+                    email: email.unwrap_or(before.email),
+                };
+                members.choose_notices(person, label, choice)
+            })
+        }
+        _ => return bad(CHOICE),
+    };
+    done.map_or_else(
+        |_| failed(),
+        |()| reply(StatusCode::OK, &json!({ "ok": true })),
+    )
+}
+const CHOICE: &str =
+    "Send {\"app\": \"...\", \"inApp\": true, \"email\": false} or {\"pausedUntil\": null}.";
 
 /// The person's answer to an approval of one of their apps.
 async fn answer_waiting(
@@ -398,11 +485,7 @@ async fn answer_waiting(
     if !org.opens(&info.person, label) || label == HUB_LABEL {
         return not_found();
     }
-    let args = axum::body::to_bytes(request.into_body(), ANSWER_FORM_BYTES)
-        .await
-        .ok()
-        .and_then(|body| serde_json::from_slice::<Value>(&body).ok())
-        .unwrap_or_default();
+    let args = json_of(request).await;
     let said = org.call_as(label, &info.person, "approval.answer", &args);
     let error = match said {
         Ok(mut answer) => {
@@ -535,6 +618,11 @@ pub(crate) fn answer(
         return org
             .inbox_json(&info.person, before)
             .map_or_else(|_| failed(), |inbox| reply(StatusCode::OK, &inbox));
+    }
+    if path == SETTINGS_PATH && (method == Method::GET || method == Method::HEAD) {
+        return org
+            .settings_json(&info.person)
+            .map_or_else(|_| failed(), |chosen| reply(StatusCode::OK, &chosen));
     }
     if let Some(rest) = path.strip_prefix(NOTIFICATIONS_PREFIX) {
         let number = |suffix: &str| rest.strip_suffix(suffix)?.parse::<i64>().ok();

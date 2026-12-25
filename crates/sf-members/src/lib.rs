@@ -11,7 +11,7 @@ mod oauth;
 mod store;
 mod token;
 
-pub use inbox::{INBOX_KEPT, INBOX_PAGE, InboxPage, Notice, NoticeRow};
+pub use inbox::{INBOX_KEPT, INBOX_PAGE, InboxPage, Notice, NoticeChoice, NoticeRow};
 pub use oauth::{
     ACCESS_TOKEN_TTL, Address, Bearer, ClientKind, Consent, McpConnection, OAUTH_CODE_TTL,
     OAuthClient, OAuthRefusal, REFRESH_TOKEN_TTL, Tokens, address, client_from_document,

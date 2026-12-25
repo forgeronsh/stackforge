@@ -10,6 +10,10 @@
  *   newest first, 50 a page, with the number of unread ones (`notification.send`).
  *   `POST /_sf/notifications/<id>/read`, `/<id>/unread` and `POST /_sf/notifications/read-all`
  *   mark them, with the same header as below.
+ * - `GET /_sf/notifications/settings`: per app, whether the person is notified in the app and by
+ *   mail, and until when they paused everything. A `POST` there changes it, with
+ *   `{"app", "inApp", "email"}` (what is left out stays) or `{"pausedUntil"}` (seconds, or null).
+ *   Paused, the mails are not sent; the inbox still fills, and pages show no count.
  * - `GET /_sf/waiting`: the approvals of the apps they may open that wait for the person, the
  *   nearest deadline first, then the oldest. `POST /_sf/waiting/<app>` with
  *   `{"run", "step", "approved", "comment"}` answers one; the app's own host checks who answers.
@@ -37,6 +41,7 @@ import type { InstalledApp, Launcher, OrgHostObject, ResolvedPerson } from "./or
 const LAUNCHER_PATH = "/_sf/launcher";
 const ACCOUNT_PATH = "/_sf/account";
 const NOTIFICATIONS_PATH = "/_sf/notifications";
+const SETTINGS_PATH = `${NOTIFICATIONS_PATH}/settings`;
 const READ_ALL_PATH = `${NOTIFICATIONS_PATH}/read-all`;
 const WAITING_PATH = "/_sf/waiting";
 const ICONS_PREFIX = "/_sf/icons/";
@@ -45,8 +50,8 @@ const SIGN_OUT_OTHERS_PATH = "/_sf/account/sign-out-others";
 const SECRETS_PREFIX = "/_sf/account/secrets/";
 /** The largest form a secret comes in: the value's bound (host-api/1) and room around it. */
 const SECRET_FORM_BYTES = limits.secret_bytes + 1024;
-/** The largest answer to an approval: its comment holds 2000 characters. */
-const ANSWER_FORM_BYTES = 16 * 1024;
+/** The largest JSON a page sends here: the comment of an answer holds 2000 characters. */
+const FORM_BYTES = 16 * 1024;
 const REQUEST_HEADER = "x-stackforge-request";
 /** The largest icon the door serves. */
 const ICON_BYTES = 256 * 1024;
@@ -149,6 +154,7 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
     const inbox = await c.host.inboxOf(c.person.id, before === null ? null : idOf(before));
     return reply(200, {
       unread: inbox.unread,
+      pausedUntil: inbox.pausedUntil,
       notifications: inbox.entries.map(({ app, link, ...n }) => ({
         ...n,
         app: app.slug,
@@ -159,6 +165,20 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
       next: inbox.next,
     });
   }
+  if (path === SETTINGS_PATH && read) {
+    const { pausedUntil, apps } = await c.host.notificationSettings(c.person.id);
+    return reply(200, {
+      pausedUntil,
+      apps: apps.map(({ app, inApp, email }) => ({
+        app: app.slug,
+        appName: app.name,
+        icon: iconOf(app),
+        inApp,
+        email,
+      })),
+    });
+  }
+  if (path === SETTINGS_PATH) return chooseNotifications(request, c);
   if (path.startsWith(`${NOTIFICATIONS_PATH}/`)) {
     if (request.method !== "POST") return notFound();
     if (!request.headers.has(REQUEST_HEADER)) return notFromAPage();
@@ -253,16 +273,59 @@ async function waiting(c: HubContext): Promise<Response> {
   });
 }
 
+/** The JSON a page sends; null when it does not read, or is too long to be one of these. */
+async function formOf(request: Request): Promise<unknown> {
+  const text = await request.text();
+  try {
+    return text.length <= FORM_BYTES ? (JSON.parse(text) as unknown) : null;
+  } catch {
+    return null;
+  }
+}
+
+type NotificationChoice =
+  | { pausedUntil: number | null }
+  | { app: string; inApp?: boolean | undefined; email?: boolean | undefined };
+
+function choiceOf(body: unknown): NotificationChoice | null {
+  if (typeof body !== "object" || body === null) return null;
+  const { pausedUntil, app, inApp, email } = body as Record<string, unknown>;
+  if (app === undefined)
+    return pausedUntil === null || (Number.isSafeInteger(pausedUntil) && Number(pausedUntil) >= 0)
+      ? { pausedUntil: pausedUntil as number | null }
+      : null;
+  const said = (value: unknown): value is boolean | undefined =>
+    value === undefined || typeof value === "boolean";
+  return typeof app === "string" && said(inApp) && said(email) ? { app, inApp, email } : null;
+}
+
+/** Changes what the person is notified of. */
+async function chooseNotifications(request: Request, c: HubContext): Promise<Response> {
+  if (request.method !== "POST") return notFound();
+  if (!request.headers.has(REQUEST_HEADER)) return notFromAPage();
+  const choice = choiceOf(await formOf(request));
+  if (choice === null)
+    return reply(400, {
+      ok: false,
+      error: {
+        code: "BAD_REQUEST",
+        message: 'Send {"app": "...", "inApp": true, "email": false} or {"pausedUntil": null}.',
+      },
+    });
+  if ("pausedUntil" in choice) {
+    await c.host.pauseNotifications(c.person.id, choice.pausedUntil);
+    return reply(200, { ok: true });
+  }
+  const { app: slug, inApp, email } = choice;
+  const app = (await c.host.launcherOf(c.person.id)).apps.find((a) => a.slug === slug);
+  if (app === undefined) return notFound();
+  await c.host.chooseNotifications(c.person.id, app.app, { inApp, email });
+  return reply(200, { ok: true });
+}
+
 /** The person's answer to an approval of one of their apps. */
 async function answerWaiting(request: Request, slug: string, c: HubContext): Promise<Response> {
-  const text = await request.text();
-  let body: unknown = null;
-  try {
-    body = text.length <= ANSWER_FORM_BYTES ? JSON.parse(text) : null;
-  } catch {
-    body = null;
-  }
-  const args = operations["approval.answer"].args.safeParse(body);
+  const args = operations["approval.answer"].args.safeParse(await formOf(request));
   if (!args.success)
     return reply(400, {
       ok: false,

@@ -751,6 +751,31 @@ fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
     let nobody = request(&url, &hub, "GET", "/_sf/notifications", "", "");
     assert_eq!(nobody.status, 401);
 
+    // She turns Notes off, then on again, and pauses: the inbox says until when.
+    let settings = "/_sf/notifications/settings";
+    let choose = |body: &str, header: &str| {
+        request_with(&url, &hub, "POST", settings, &hub_session, body, header).status
+    };
+    let chosen = || -> Value {
+        let reply = request(&url, &hub, "GET", settings, &hub_session, "");
+        serde_json::from_str(&reply.body).unwrap()
+    };
+    assert_eq!(chosen()["apps"][0]["inApp"], true);
+    assert_eq!(choose(r#"{"app":"notes","inApp":false}"#, ""), 403);
+    assert_eq!(choose(r#"{"app":"notes","inApp":"no"}"#, from_page), 400);
+    assert_eq!(choose(r#"{"app":"tasks","inApp":false}"#, from_page), 404);
+    assert_eq!(choose(r#"{"app":"notes","inApp":false}"#, from_page), 200);
+    assert_eq!(chosen()["apps"][0]["inApp"], false);
+    assert_eq!(chosen()["apps"][0]["email"], true);
+    assert_eq!(notify(&ada, "Unheard")["result"]["status"], "muted");
+    assert_eq!(choose(r#"{"app":"notes","inApp":true}"#, from_page), 200);
+    let later = now() + 3600;
+    assert_eq!(inbox("")["pausedUntil"], Value::Null);
+    let pause = format!("{{\"pausedUntil\":{later}}}");
+    assert_eq!(choose(&pause, from_page), 200);
+    assert_eq!(inbox("")["pausedUntil"], later);
+    assert_eq!(choose(r#"{"pausedUntil":null}"#, from_page), 200);
+
     // Bob asks Ada for a yes in Notes: she finds it from the hub, and answers there.
     let (_, bob_token) = org
         .members()

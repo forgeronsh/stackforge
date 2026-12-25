@@ -2,7 +2,7 @@
 //! apps left there, newest first, until the person has read it. Forgeron Cloud keeps the same
 //! table with the same bounds (`packages/provider-cloudflare/src/org.ts`).
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension as _, params};
 use serde_json::Value;
 
 use crate::store::{MemberError, Members};
@@ -52,12 +52,98 @@ pub struct InboxPage {
     pub next: Option<i64>,
 }
 
+/// What a person chose for the notifications of an app: both on until they turn one off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoticeChoice {
+    pub in_app: bool,
+    pub email: bool,
+}
+
 impl Members {
-    /// Leaves a notification in a person's inbox, and forgets the oldest past [`INBOX_KEPT`].
+    /// What a person chose for an app.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn notice_choice(&self, person: &str, app: &str) -> Result<NoticeChoice, MemberError> {
+        let found = self
+            .conn
+            .query_row(
+                "SELECT in_app, email FROM notification_choice WHERE person = ?1 AND app = ?2",
+                [person, app],
+                |row| {
+                    Ok(NoticeChoice {
+                        in_app: row.get(0)?,
+                        email: row.get(1)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(found.unwrap_or(NoticeChoice {
+            in_app: true,
+            email: true,
+        }))
+    }
+
+    /// Turns the notifications of an app on or off for a person.
     ///
     /// # Errors
     /// When the person is unknown or the store fails.
-    pub fn notify(&self, notice: &Notice<'_>, now: i64) -> Result<i64, MemberError> {
+    pub fn choose_notices(
+        &self,
+        person: &str,
+        app: &str,
+        choice: NoticeChoice,
+    ) -> Result<(), MemberError> {
+        self.conn.execute(
+            "INSERT INTO notification_choice (person, app, in_app, email) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (person, app) DO UPDATE SET in_app = excluded.in_app, email = excluded.email",
+            params![person, app, choice.in_app, choice.email],
+        )?;
+        Ok(())
+    }
+
+    /// Until when a person paused their notifications, in seconds; `None` when they did not.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn notices_paused(&self, person: &str, now: i64) -> Result<Option<i64>, MemberError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT until FROM notification_pause WHERE person = ?1 AND until > ?2",
+                params![person, now],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Pauses the notifications of a person until that second, or starts them again (`None`).
+    /// They still find in their inbox what came meanwhile: only the mails are not sent.
+    ///
+    /// # Errors
+    /// When the person is unknown or the store fails.
+    pub fn pause_notices(&self, person: &str, until: Option<i64>) -> Result<(), MemberError> {
+        match until {
+            Some(until) => self.conn.execute(
+                "INSERT OR REPLACE INTO notification_pause (person, until) VALUES (?1, ?2)",
+                params![person, until],
+            )?,
+            None => self
+                .conn
+                .execute("DELETE FROM notification_pause WHERE person = ?1", [person])?,
+        };
+        Ok(())
+    }
+
+    /// Leaves a notification in a person's inbox, and forgets the oldest past [`INBOX_KEPT`].
+    /// `None`: they turned those of this app off.
+    ///
+    /// # Errors
+    /// When the person is unknown or the store fails.
+    pub fn notify(&self, notice: &Notice<'_>, now: i64) -> Result<Option<i64>, MemberError> {
+        if !self.notice_choice(notice.person, notice.app)?.in_app {
+            return Ok(None);
+        }
         self.conn.execute(
             "INSERT INTO notification (person, app, tag, title, body, link, created, actor) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
@@ -76,7 +162,7 @@ impl Members {
             "DELETE FROM notification WHERE person = ?1 AND id <= (SELECT id FROM notification WHERE person = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)",
             params![notice.person, INBOX_KEPT],
         )?;
-        Ok(id)
+        Ok(Some(id))
     }
 
     /// A page of a person's inbox, older than `before`: only what `apps` sent (those the person
@@ -232,7 +318,10 @@ mod tests {
         let bob = members
             .add_person("bob@acme.fr", Some("Bob"), false, 1)
             .unwrap();
-        let first = members.notify(&notice("notes", &ada, "a"), 1).unwrap();
+        let first = members
+            .notify(&notice("notes", &ada, "a"), 1)
+            .unwrap()
+            .unwrap();
         members.notify(&notice("crm", &ada, "b"), 2).unwrap();
         let notes = ["notes".to_owned()];
         assert_eq!(members.inbox(&ada, &notes, None).unwrap().unread, 1);
@@ -247,5 +336,34 @@ mod tests {
         assert!(members.mark_read(&ada, None, 4).unwrap());
         let both = ["notes".to_owned(), "crm".to_owned()];
         assert_eq!(members.inbox(&ada, &both, None).unwrap().unread, 0);
+    }
+
+    #[test]
+    fn keeps_nothing_for_who_turned_an_app_off_and_pauses_until_a_time() {
+        let members = Members::memory(SessionPolicy::default()).unwrap();
+        let ada = members
+            .add_person("ada@acme.fr", Some("Ada"), false, 1)
+            .unwrap();
+        let off = NoticeChoice {
+            in_app: false,
+            email: true,
+        };
+        members.choose_notices(&ada, "notes", off).unwrap();
+        assert_eq!(members.notice_choice(&ada, "notes").unwrap(), off);
+        assert_eq!(
+            members.notify(&notice("notes", &ada, "a"), 1).unwrap(),
+            None
+        );
+        assert!(
+            members
+                .notify(&notice("crm", &ada, "b"), 1)
+                .unwrap()
+                .is_some()
+        );
+        members.pause_notices(&ada, Some(10)).unwrap();
+        assert_eq!(members.notices_paused(&ada, 9).unwrap(), Some(10));
+        assert_eq!(members.notices_paused(&ada, 10).unwrap(), None);
+        members.pause_notices(&ada, None).unwrap();
+        assert_eq!(members.notices_paused(&ada, 9).unwrap(), None);
     }
 }

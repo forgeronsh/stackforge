@@ -15846,6 +15846,12 @@ pub struct HostOpsEmailSendArgs {
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
+    pub notification: ::std::option::Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub reply_to: ::std::option::Option<HostOpsEmailSendArgsReplyTo>,
     pub subject: HostOpsEmailSendArgsSubject,
     #[serde(
@@ -17367,6 +17373,8 @@ pub enum HostOpsEmailSendResultStatus {
     Queued,
     #[serde(rename = "captured")]
     Captured,
+    #[serde(rename = "muted")]
+    Muted,
 }
 impl ::std::convert::TryFrom<&str> for HostOpsEmailSendResultStatus {
     type Error = self::error::ConversionError;
@@ -17387,6 +17395,7 @@ impl ::std::fmt::Display for HostOpsEmailSendResultStatus {
         match *self {
             Self::Queued => f.write_str("queued"),
             Self::Captured => f.write_str("captured"),
+            Self::Muted => f.write_str("muted"),
         }
     }
 }
@@ -17396,6 +17405,7 @@ impl ::std::str::FromStr for HostOpsEmailSendResultStatus {
         match value {
             "queued" => Ok(Self::Queued),
             "captured" => Ok(Self::Captured),
+            "muted" => Ok(Self::Muted),
             _ => Err("invalid value".into()),
         }
     }
@@ -19368,6 +19378,8 @@ pub enum HostOpsNotificationSendResultStatus {
     Delivered,
     #[serde(rename = "captured")]
     Captured,
+    #[serde(rename = "muted")]
+    Muted,
 }
 impl ::std::convert::TryFrom<&str> for HostOpsNotificationSendResultStatus {
     type Error = self::error::ConversionError;
@@ -19388,6 +19400,7 @@ impl ::std::fmt::Display for HostOpsNotificationSendResultStatus {
         match *self {
             Self::Delivered => f.write_str("delivered"),
             Self::Captured => f.write_str("captured"),
+            Self::Muted => f.write_str("muted"),
         }
     }
 }
@@ -19397,6 +19410,7 @@ impl ::std::str::FromStr for HostOpsNotificationSendResultStatus {
         match value {
             "delivered" => Ok(Self::Delivered),
             "captured" => Ok(Self::Captured),
+            "muted" => Ok(Self::Muted),
             _ => Err("invalid value".into()),
         }
     }

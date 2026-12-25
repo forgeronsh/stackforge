@@ -16,9 +16,9 @@ use sf_host::{
 struct Told(Mutex<Vec<Notification>>);
 
 impl Inbox for Told {
-    fn deliver(&self, notification: &Notification) -> Result<String, HostError> {
+    fn deliver(&self, notification: &Notification) -> Result<Option<String>, HostError> {
         self.0.lock().unwrap().push(notification.clone());
-        Ok("ntf_1".into())
+        Ok(Some("ntf_1".into()))
     }
 }
 

@@ -164,7 +164,8 @@ interface DirectoryHost extends DurableObject {
   /** A value of the Organization's Vault for the app: its own, or a person's. */
   secretValue(app: string, name: string, person: string | null): Promise<string | undefined>;
   /** Leaves a notification of the app in a person's inbox; returns its id. */
-  notify(app: string, notification: OutgoingNotification): Promise<string>;
+  notify(app: string, notification: OutgoingNotification): Promise<string | null>;
+  mailMuted(app: string, person: string): Promise<boolean>;
   /** Tells the admins that an app has used most of a quota. */
   quotaNearlyUsed(app: string, name: QuotaName, used: number, limit: number): Promise<void>;
   /** Those of these addresses no app of the Organization writes to any more. */
@@ -2263,6 +2264,12 @@ export class AppHostObject extends DurableObject<HostBindings> {
               if (org === null || ns === undefined)
                 throw new Failure(hostError("unavailable", "No Organization here."));
               return euStub(ns, org).notify(config.setup.app.id, notification);
+            },
+            mailMuted: async (person: string) => {
+              const org = this.#orgOf(config);
+              const ns = this.env.SF_ORG_HOST;
+              if (org === null || ns === undefined) return false;
+              return euStub(ns, org).mailMuted(config.setup.app.id, person);
             },
           }),
       ...(bridge === undefined ? {} : { bridge }),

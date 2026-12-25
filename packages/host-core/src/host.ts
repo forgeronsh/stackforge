@@ -199,9 +199,12 @@ export interface HostDeps {
   mail(message: OutgoingMail): void;
   /**
    * Leaves a notification in a person's inbox, for an active person of the directory; returns
-   * its id. Absent: the host has no Organization, and keeps nothing.
+   * its id, or null when they turned those of this app off. Absent: the host has no
+   * Organization, and keeps nothing.
    */
-  notify?(notification: OutgoingNotification): string | Promise<string>;
+  notify?(notification: OutgoingNotification): string | null | Promise<string | null>;
+  /** Whether a person turned off, or paused, the mails that notify them of this app. */
+  mailMuted?(person: string): boolean | Promise<boolean>;
   /**
    * The server side of the Administration ops (`admin.*`, P2-14), as the person `by`: it checks
    * that person's own rights and acts. Throws a `Failure` to refuse. Absent: unavailable.
@@ -1093,12 +1096,26 @@ export class Host {
     }
     const { body = null, link = null, by = null, tag = null } = a;
     const id = await this.#deps.notify?.({ person: a.person, title: a.title, body, link, by, tag });
-    return id === undefined
-      ? { id: this.#deps.nextId("ntf"), status: "captured" }
+    if (id === undefined) return { id: this.#deps.nextId("ntf"), status: "captured" };
+    return id === null
+      ? { id: this.#deps.nextId("ntf"), status: "muted" }
       : { id, status: "delivered" };
   }
 
-  #email(call: Call, actor: Actor, a: z.output<(typeof operations)["email.send"]["args"]>) {
+  async #email(call: Call, actor: Actor, a: z.output<(typeof operations)["email.send"]["args"]>) {
+    if (a.notification === true) {
+      const muted = await Promise.all(
+        a.to.map((to) => "person" in to && (this.#deps.mailMuted?.(to.person) ?? false)),
+      );
+      const to = a.to.filter((_, i) => !muted[i]);
+      if (to.length === 0)
+        return {
+          message_id: a.id ?? this.#deps.nextId("eml"),
+          deduplicated: false,
+          status: "muted",
+        };
+      a = { ...a, to };
+    }
     const { state } = this.#deps;
     const status = this.#deps.mailStatus;
     const known = state.sentMail(a.id, a.idempotency_key);
