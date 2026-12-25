@@ -232,7 +232,7 @@ a.fc-node[aria-current]{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
 .fc-pills{margin-left:8px}
 .fg-ws-app .fg-main>.fg-tb:has(.fc-pills>:nth-child(3)){align-items:flex-start;height:auto;padding-top:8px}
 .fg-ws-crumbs:has(.fc-pills>:nth-child(3)){flex-wrap:wrap;row-gap:8px;padding-top:2px}
-.fg-ws-crumbs>.fc-pills:has(>:nth-child(3)){flex-basis:100%;margin-left:-30px}
+.fg-ws-crumbs>.fc-pills:has(>:nth-child(3)){flex-basis:100%;margin-left:0}
 .fc-pills>a.fc-pill{flex:none;padding:0 8px}
 .fc-line-t>*{overflow-wrap:anywhere;white-space:normal}
 .fc-line:has(.fc-line-t>span) .fc-line-m{display:none}
