@@ -81,7 +81,7 @@ export const Versions = z.object({
     .nullable(),
 });
 
-const AuditEvent = z.object({
+export const AuditEvent = z.object({
   seq: z.int(),
   at: z.string(),
   app_id: z.string(),
@@ -97,7 +97,20 @@ const AuditEvent = z.object({
   hash: z.string(),
 });
 
-export const AuditPage = z.object({ events: z.array(AuditEvent), more: z.boolean() });
+export const AuditPage = z.object({
+  events: z.array(AuditEvent),
+  more: z.boolean(),
+  /** What to pass as `before` to read further back; null at the end of the log. */
+  next: z.string().nullable(),
+});
+
+/** What an installed app is at a glance, beside its access: `apps.list` does not say it. */
+export const AppState = z.object({
+  app: z.string(),
+  trust_level: z.enum(["official", "partner", "developer"]).nullable(),
+  live_since: z.string().nullable(),
+  waiting: z.object({ version: z.string(), added: z.array(z.string()) }).nullable(),
+});
 
 export const LiveVersion = z.object({ version: z.string() });
 

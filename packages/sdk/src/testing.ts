@@ -46,6 +46,7 @@ import {
   type Grants,
 } from "@stackforge/host-core";
 import { hostError } from "@stackforge/contracts/host-api";
+import type { AiScript } from "@stackforge/testing";
 import { HostSession, MAIN, type HostTransport } from "./runtime/host.ts";
 import { opening } from "./runtime/history.ts";
 import { tableSql } from "./runtime/migrations.ts";
@@ -53,6 +54,8 @@ import { Registry, type Source } from "./runtime/registry.ts";
 import { refusal } from "./runtime/routes.ts";
 import { TestClock, type Span } from "./testing/clock.ts";
 import { TestPages, type TestPage } from "./testing/pages.ts";
+
+export { script, type AiScript, type Scripted } from "@stackforge/testing";
 
 export interface TestAppOptions {
   /** The default export of app.ts. */
@@ -106,6 +109,8 @@ export interface TestAppOptions {
   http?: Record<string, Answer | readonly Answer[]>;
   /** What answers the addresses `http` does not list. */
   fetch?: (url: string, init: RequestInit) => Response | Promise<Response>;
+  /** What the models answer (`script`); without it the Organization has no AI set up. */
+  ai?: AiScript;
   /**
    * What the app may use, to see what it does at the limit (`{ http_calls: 2 }`): past it, a call
    * is refused as the platform refuses it. Absent, nothing is limited.
@@ -297,7 +302,7 @@ const mailTriggers = (registry: Registry) =>
 
 /** HostFake answers synchronously; host-api/1 clients await. */
 function fakeTransport(host: HostFake): HostTransport {
-  return { call: async (call) => host.call(call) };
+  return { call: async (call) => host.call(call), stream: async (call) => host.stream(call) };
 }
 
 /**
@@ -450,6 +455,7 @@ export function testApp(options: TestAppOptions): TestApp {
         addresses.set(url, grant);
         return url;
       },
+      ...(options.ai === undefined ? {} : { ai: options.ai.service }),
       outside: world.outside,
       realtime: pages.publish,
       secret: (name, person) =>

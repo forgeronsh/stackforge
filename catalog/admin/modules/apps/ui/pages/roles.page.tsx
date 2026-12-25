@@ -1,127 +1,174 @@
-// Roles and permissions: the roles of the Organization, then the roles each app declares in its
-// code and who has each one; Compare puts every team against every app. A role is changed on
-// the app's page (Access) or the team's.
-import { Badge } from "@stackforge/ui/badge";
-import { Segmented } from "@stackforge/ui/controls";
-import { Table } from "@stackforge/ui/table";
+// Roles: which role each team has in each app, in one table; or app by app, what a role lets do
+// and who has it.
+import { Cancel01Icon, Tick01Icon } from "@forgeron/icons";
 import { page } from "@stackforge/sdk";
-import { Link, useQuery } from "@stackforge/sdk/pages";
-import { useState } from "react";
+import { Link, navigate, useParams } from "@stackforge/sdk/pages";
+import { Avatar } from "@stackforge/ui/avatar";
+import { Icon } from "@stackforge/ui/icon";
 
-import type { listTeams } from "../../../people/index.ts";
-import { grantOf, subjectLabel, type AppView, type Grant } from "../../../../shared/ui/roles.ts";
-import { AppIcon, Empty, Head, Loading, Section, Shell } from "../../../../shared/ui/shell.tsx";
-import type { listApps } from "../../queries/list-apps.query.ts";
+import { useSetAccess } from "../../../../shared/ui/access.ts";
+import {
+  ADMIN_TEAM,
+  EVERYONE,
+  active,
+  givenApps,
+  grantOf,
+  inTeam,
+  isAdmin,
+  levelWords,
+  people,
+  personName,
+  roleName,
+  rolesOf,
+  subjectName,
+  valueOf,
+  ways,
+  type AppView,
+  type Org,
+  type PersonView,
+} from "../../../../shared/ui/org.ts";
+import { Fact, Mark, Panel, Part, RolePick } from "../../../../shared/ui/parts.tsx";
+import { Administration, Page, useHere } from "../../../../shared/ui/shell.tsx";
 
-/** A grant, in words, with the app's labels. */
-function grantLabel(app: AppView, grant: Grant | null): string {
-  if (grant === null || grant.kind === "none") return "No access";
-  if (grant.kind === "all") return "Every level";
-  if (grant.kind === "profile")
-    return app.profiles.find((p) => p.name === grant.profile)?.label ?? grant.profile;
-  return `Custom: ${grant.levels.join(", ")}`;
+/** The address of the roles of the Organization itself, where an app's has its label. */
+const ORG = "_";
+
+/** A role as the page says it: what it lets do, what it does not, who has it. */
+interface Role {
+  id: string;
+  name: string;
+  can: string[];
+  not: string[];
+  holders: PersonView[];
+  /** The teams it was given to. */
+  from: string[];
 }
 
-/** Who has this role of the app: the subjects whose grant is it. */
-const holders = (app: AppView, profile: string) =>
-  app.access
-    .filter((line) => line.grant.kind === "profile" && line.grant.profile === profile)
-    .map((line) => line.subject);
+function orgRoles(org: Org): Role[] {
+  const all = active(org);
+  const guests = all.filter((p) => p.kind === "guest");
+  return [
+    {
+      id: "admin",
+      name: "Admin",
+      can: ["Manage members, teams and apps", "Open every app with full access"],
+      not: ["Close the Organization, which is done in the Forgeron Cloud console"],
+      holders: all.filter(isAdmin),
+      from: [],
+    },
+    {
+      id: "member",
+      name: "Member",
+      can: ["Open the apps given to everyone and to their teams", "Ask for an app"],
+      not: ["Open Administration, except the Marketplace"],
+      holders: all.filter((p) => !isAdmin(p) && p.kind === "member"),
+      from: [],
+    },
+    ...(guests.length
+      ? [
+          {
+            id: "guest",
+            name: "Guest",
+            can: ["Open the apps given to everyone and to their teams"],
+            not: ["Open Administration, except the Marketplace"],
+            holders: guests,
+            from: [],
+          },
+        ]
+      : []),
+  ];
+}
 
-function AppRoles(props: { app: AppView; teams: Map<string, string> }) {
-  const { app, teams } = props;
-  const every = app.access.filter((line) => line.grant.kind === "all").map((l) => l.subject);
+function appRoles(org: Org, app: AppView): Role[] {
+  const role = (id: string, value: string, name: string, levels: string[]): Role => ({
+    id,
+    name,
+    can: levels.map(levelWords),
+    not: app.levels.filter((l) => !levels.includes(l)).map(levelWords),
+    holders: active(org).filter((p) => valueOf(ways(p, app)[0]?.grant ?? null) === value),
+    from: app.access.filter((line) => valueOf(line.grant) === value).map((line) => line.subject),
+  });
+  return [
+    ...rolesOf(app).map((r) => role(r.name, `role:${r.name}`, r.label, r.levels)),
+    role("all", "all", "Full access", app.levels),
+  ];
+}
+
+function Roles() {
+  const { org } = useHere();
   return (
-    <section className="adm-sec">
-      <Link to={`/apps/${app.id}`} className="fg-ws-row-link adm-row">
-        <AppIcon id={app.id} name={app.name} size={28} />
-        <b>{app.name}</b>
-        <span className="fg-faint fg-mono">{app.app_id}</span>
-        <span className="fg-sp fg-faint">
-          {app.profiles.length === 0
-            ? "No role in its code"
-            : `${app.profiles.length} ${app.profiles.length === 1 ? "role" : "roles"} from its code`}
-        </span>
-      </Link>
-      <Table
-        columns={[
-          { key: "role", header: "Role", render: (row: Row) => <b>{row.role}</b> },
-          {
-            key: "levels",
-            header: "Access levels",
-            render: (row: Row) => <span className="fg-mono fg-faint">{row.levels}</span>,
-          },
-          {
-            key: "who",
-            header: "Who has it",
-            render: (row: Row) =>
-              row.who.length === 0 ? (
-                <span className="fg-faint">Nobody</span>
-              ) : (
-                <span className="fg-b-row">
-                  {row.who.map((s) => (
-                    <Badge key={s} variant="outline">
-                      {subjectLabel(s, teams)}
-                    </Badge>
-                  ))}
-                </span>
-              ),
-          },
-        ]}
-        rows={[
-          ...app.profiles.map((p) => ({
-            id: p.name,
-            role: p.default ? `${p.label} (default)` : p.label,
-            levels: p.levels.join(" "),
-            who: holders(app, p.name),
-          })),
-          { id: "*all", role: "Every level", levels: app.levels.join(" "), who: every },
-        ]}
-        rowKey={(row: Row) => row.id}
-      />
-    </section>
+    <Page {...views("team")} title="Roles" layout="list">
+      <Matrix org={org} />
+    </Page>
   );
 }
+const views = (value: "team" | "app") => ({
+  views: {
+    value,
+    onChange: (v: "team" | "app") => navigate(v === "app" ? "/roles/apps" : "/roles"),
+    options: [
+      { value: "team" as const, label: "By team" },
+      { value: "app" as const, label: "By app" },
+    ],
+  },
+});
 
-interface Row {
-  id: string;
-  role: string;
-  levels: string;
-  who: string[];
-}
-
-function Compare(props: { apps: AppView[]; teams: Array<{ id: string; name: string }> }) {
-  const subjects = [
-    { subject: "everyone", name: "Everyone" },
-    ...props.teams.map((t) => ({ subject: `team:${t.id}`, name: t.name })),
+function Matrix({ org }: { org: Org }) {
+  const setAccess = useSetAccess();
+  const apps = givenApps(org);
+  const rows = [
+    { id: EVERYONE, name: "Everyone", count: active(org).length },
+    ...org.teams.map((t) => ({
+      id: `team:${t.id}`,
+      name: t.name,
+      count: inTeam(org, t.id).length,
+    })),
   ];
   return (
-    <div className="fg-table-wrap">
-      <table className="fg-table">
+    <div className="ad-matrix">
+      <table>
         <thead>
           <tr>
-            <th className="fg-table-head">Team</th>
-            {props.apps.map((app) => (
-              <th key={app.id} className="fg-table-head">
-                {app.name}
+            <th scope="col">Team</th>
+            {apps.map((app) => (
+              <th scope="col" key={app.id}>
+                <Link to={`/apps/${app.id}`}>
+                  <span className="ad-name">
+                    <Mark app={app} size={18} />
+                    <b>{app.name}</b>
+                  </span>
+                </Link>
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {subjects.map((s) => (
-            <tr key={s.subject}>
-              <td className="fg-table-cell">
-                <b>{s.name}</b>
-              </td>
-              {props.apps.map((app) => {
-                const label = grantLabel(app, grantOf(app.access, s.subject));
+          {rows.map((row) => (
+            <tr key={row.id}>
+              <th scope="row">
+                {row.id === EVERYONE ? (
+                  <b>{row.name}</b>
+                ) : (
+                  <Link to={`/teams/${row.id.slice(5)}`}>{row.name}</Link>
+                )}
+                <small>{row.count}</small>
+              </th>
+              {apps.map((app) => {
+                const grant = grantOf(app, row.id);
+                const everyone = grantOf(app, EVERYONE);
                 return (
-                  <td
-                    key={app.id}
-                    className={label === "No access" ? "fg-table-cell fg-faint" : "fg-table-cell"}
-                  >
-                    {label}
+                  <td key={app.id}>
+                    {row.id === `team:${ADMIN_TEAM}` && grant?.kind === "all" ? (
+                      <span className="ad-full">Full access</span>
+                    ) : (
+                      <RolePick
+                        app={app}
+                        label={`${row.name} in ${app.name}`}
+                        grant={grant}
+                        none={row.id !== EVERYONE && everyone ? roleName(app, everyone) : "None"}
+                        onChange={(next) => setAccess(app, row.id, next)}
+                      />
+                    )}
                   </td>
                 );
               })}
@@ -129,75 +176,169 @@ function Compare(props: { apps: AppView[]; teams: Array<{ id: string; name: stri
           ))}
         </tbody>
       </table>
+      <p className="ad-note">
+        In grey, what everyone already has. Someone in several teams can do all that each of them
+        gives.
+      </p>
     </div>
   );
 }
 
-function Roles() {
-  const apps = useQuery<typeof listApps>("apps.list", {});
-  const teams = useQuery<typeof listTeams>("people.teams", {});
-  const [view, setView] = useState("roles");
-  const list = apps.data ?? [];
-  const teamList = teams.data?.teams ?? [];
-  const names = new Map(teamList.map((t) => [t.id, t.name]));
+function RolesByApp() {
+  const { org } = useHere();
+  const { app: openApp, role: openRole } = useParams<{ app?: string; role?: string }>();
+  const groups = [
+    { id: ORG, name: "In the Organization", app: null, roles: orgRoles(org) },
+    ...givenApps(org).map((app) => ({
+      id: app.id,
+      name: app.name,
+      app,
+      roles: appRoles(org, app),
+    })),
+  ];
+  const group = groups.find((g) => g.id === openApp);
+  const open = group?.roles.find((r) => r.id === openRole);
+  const close = () => navigate("/roles/apps");
   return (
-    <Shell
-      title="Roles and permissions"
-      tools={
-        <Segmented
-          label="View"
-          value={view}
-          onChange={setView}
-          options={[
-            { value: "roles", label: "Roles" },
-            { value: "compare", label: "Compare" },
-          ]}
-        />
-      }
+    <Page
+      {...views("app")}
+      title="Roles"
+      layout="list"
+      panel={group && open ? <RolePanel group={group} role={open} onClose={close} /> : null}
     >
-      <Head
-        title="Roles and permissions"
-        sub="Each app declares its roles in its code. A team gets a role in each app; a person gets teams."
-      />
-      <Loading
-        error={apps.error ?? teams.error}
-        loading={(apps.loading && !apps.data) || (teams.loading && !teams.data)}
-      />
-      {view === "roles" ? (
-        <>
-          <Section title="Organization">
-            <div className="adm-row">
-              <Badge tone="info">Admin</Badge>
-              <span className="fg-ws-row-t fg-muted">
-                The admin team: every level of every app, and Administration.
-              </span>
-            </div>
-            <div className="adm-row">
-              <Badge>Member</Badge>
-              <span className="fg-ws-row-t fg-muted">
-                Everyone else: what Everyone gets in each app, then what their teams get.
-              </span>
-            </div>
-          </Section>
-          {apps.data && list.length === 0 ? (
-            <Empty
-              scene="tray"
-              title="No app yet"
-              description="Deploy an app: its roles show up here."
-            />
-          ) : null}
-          {list.map((app) => (
-            <AppRoles key={app.id} app={app} teams={names} />
-          ))}
-        </>
-      ) : (
-        <Compare apps={list} teams={teamList} />
-      )}
-    </Shell>
+      <div className="ad-roles">
+        {groups.map((g) => (
+          <section key={g.id}>
+            <h2>
+              {g.app ? <Mark app={g.app} size={18} /> : null}
+              {g.name}
+            </h2>
+            {g.roles.map((r) => {
+              const on = g === group && r === open;
+              return (
+                <button
+                  type="button"
+                  key={r.id}
+                  className="ad-role"
+                  aria-pressed={on}
+                  onClick={() => (on ? close() : navigate(`/roles/apps/${g.id}/${r.id}`))}
+                >
+                  <b>{r.name}</b>
+                  <span>{r.can.join(". ")}</span>
+                  <em>{people(r.holders.length)}</em>
+                </button>
+              );
+            })}
+          </section>
+        ))}
+      </div>
+    </Page>
   );
 }
 
+const SHOWN = 12;
+function RolePanel({
+  group,
+  role,
+  onClose,
+}: {
+  group: { name: string; app: AppView | null };
+  role: Role;
+  onClose: () => void;
+}) {
+  const { org } = useHere();
+  const more = role.holders.length - SHOWN;
+  return (
+    <Panel
+      onClose={onClose}
+      title={
+        <span className="ad-name">
+          {group.app ? <Mark app={group.app} size={24} /> : null}
+          <span className="ad-two">
+            <b>{role.name}</b>
+            <small>{group.name}</small>
+          </span>
+        </span>
+      }
+    >
+      <Part title="Can">
+        <ul className="ad-can">
+          {role.can.map((c) => (
+            <li key={c}>
+              <Icon icon={Tick01Icon} size={12} variant="mono" />
+              {c}
+            </li>
+          ))}
+        </ul>
+      </Part>
+      {role.not.length ? (
+        <Part title="Can't">
+          <ul className="ad-can ad-cant">
+            {role.not.map((c) => (
+              <li key={c}>
+                <Icon icon={Cancel01Icon} size={12} variant="mono" />
+                {c}
+              </li>
+            ))}
+          </ul>
+        </Part>
+      ) : null}
+      {role.from.length ? (
+        <Part title="Given to">
+          {role.from.map((subject) => (
+            <Fact key={subject} k={subjectName(org, subject)}>
+              {people(
+                subject === EVERYONE ? active(org).length : inTeam(org, subject.slice(5)).length,
+              )}
+            </Fact>
+          ))}
+        </Part>
+      ) : null}
+      <Part
+        title={
+          role.holders.length
+            ? `${people(role.holders.length)} ${role.holders.length === 1 ? "has" : "have"} it`
+            : "Nobody has it yet"
+        }
+      >
+        {role.holders.slice(0, SHOWN).map((p) => (
+          <button
+            type="button"
+            key={p.id}
+            className="ad-line"
+            onClick={() => navigate(`/members/${p.id}`)}
+          >
+            <Avatar name={personName(p)} size={20} />
+            <span>
+              <b>{personName(p)}</b>
+            </span>
+          </button>
+        ))}
+        {more > 0 ? <p className="ad-q">and {more} more</p> : null}
+      </Part>
+    </Panel>
+  );
+}
+
+const ByApp = () => (
+  <Administration title="Roles">
+    <RolesByApp />
+  </Administration>
+);
+
 export const rolesPage = page(
-  { name: "roles", path: "/roles", title: "Roles and permissions", access: "read" },
-  Roles,
+  { name: "roles", path: "/roles", title: "Roles", access: "read" },
+  () => (
+    <Administration title="Roles">
+      <Roles />
+    </Administration>
+  ),
+);
+export const rolesByAppPage = page(
+  { name: "roles.byApp", path: "/roles/apps", title: "Roles", access: "read" },
+  ByApp,
+);
+export const rolePage = page(
+  { name: "roles.one", path: "/roles/apps/:app/:role", title: "Roles", access: "read" },
+  ByApp,
 );
