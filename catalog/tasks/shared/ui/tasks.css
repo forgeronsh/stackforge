@@ -442,7 +442,7 @@ div.tk-mention:not([role]) {
   color: var(--ink-3);
 }
 .tk-months > span,
-.tk-time .tk-track,
+.tk-time .tk-row-name,
 .tk-now::before {
   flex: 0 0 var(--names);
   width: var(--names);
@@ -460,7 +460,7 @@ div.tk-mention:not([role]) {
   position: static;
   background: none;
 }
-.tk-track {
+.tk-row-name {
   display: flex;
   align-items: center;
   gap: 9px;
