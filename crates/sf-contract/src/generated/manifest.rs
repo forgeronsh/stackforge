@@ -355,6 +355,19 @@ impl<'de> ::serde::Deserialize<'de> for AccessProfilesValueLabel {
 #[serde(deny_unknown_fields)]
 pub struct Action {
     pub access: AccessLevel,
+    #[serde(
+        rename = "asApp",
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub as_app: ::std::option::Option<ActionAsApp>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub audience: ::std::option::Option<Audience>,
     #[serde(rename = "cliArgs")]
     pub cli_args: ::std::vec::Vec<ActionCliArgsItem>,
     pub confirm: bool,
@@ -377,6 +390,63 @@ pub struct Action {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub rate_limit: ::std::option::Option<RateLimit>,
+}
+#[doc = "`ActionAsApp`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct ActionAsApp(::std::string::String);
+impl ::std::ops::Deref for ActionAsApp {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<ActionAsApp> for ::std::string::String {
+    fn from(value: ActionAsApp) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for ActionAsApp {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 2000usize {
+            return Err("longer than 2000 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ActionAsApp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for ActionAsApp {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for ActionAsApp {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ActionAsApp {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 #[doc = "`ActionCliArgsItem`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -926,6 +996,53 @@ impl<'de> ::serde::Deserialize<'de> for AppInfoSummary {
             .map_err(|e: self::error::ConversionError| {
                 <D::Error as ::serde::de::Error>::custom(e.to_string())
             })
+    }
+}
+#[doc = "`Audience`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum Audience {
+    #[serde(rename = "public")]
+    Public,
+}
+impl ::std::convert::TryFrom<&str> for Audience {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Audience {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for Audience {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Public => f.write_str("public"),
+        }
+    }
+}
+impl ::std::str::FromStr for Audience {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "public" => Ok(Self::Public),
+            _ => Err("invalid value".into()),
+        }
     }
 }
 #[doc = "`Bridges`"]
@@ -3168,6 +3285,12 @@ impl<'de> ::serde::Deserialize<'de> for OwnedId {
 #[serde(deny_unknown_fields)]
 pub struct Page {
     pub access: AccessLevel,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub audience: ::std::option::Option<Audience>,
     pub module: PageModule,
     #[serde(
         default,
@@ -3639,6 +3762,8 @@ pub struct RateLimit {
 pub enum RateLimitPer {
     #[serde(rename = "person")]
     Person,
+    #[serde(rename = "caller")]
+    Caller,
     #[serde(rename = "app")]
     App,
 }
@@ -3660,6 +3785,7 @@ impl ::std::fmt::Display for RateLimitPer {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Person => f.write_str("person"),
+            Self::Caller => f.write_str("caller"),
             Self::App => f.write_str("app"),
         }
     }
@@ -3669,6 +3795,7 @@ impl ::std::str::FromStr for RateLimitPer {
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
             "person" => Ok(Self::Person),
+            "caller" => Ok(Self::Caller),
             "app" => Ok(Self::App),
             _ => Err("invalid value".into()),
         }
@@ -5034,6 +5161,19 @@ impl<'de> ::serde::Deserialize<'de> for ResourcesWorkflowsValueWhy {
 #[serde(deny_unknown_fields)]
 pub struct Route {
     pub access: AccessLevel,
+    #[serde(
+        rename = "asApp",
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub as_app: ::std::option::Option<RouteAsApp>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub audience: ::std::option::Option<Audience>,
     pub description: RouteDescription,
     #[serde(
         default,
@@ -5051,6 +5191,63 @@ pub struct Route {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub rate_limit: ::std::option::Option<RateLimit>,
+}
+#[doc = "`RouteAsApp`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct RouteAsApp(::std::string::String);
+impl ::std::ops::Deref for RouteAsApp {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<RouteAsApp> for ::std::string::String {
+    fn from(value: RouteAsApp) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for RouteAsApp {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 2000usize {
+            return Err("longer than 2000 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for RouteAsApp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for RouteAsApp {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for RouteAsApp {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for RouteAsApp {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 #[doc = "`RouteDescription`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -5413,17 +5610,7 @@ impl<'de> ::serde::Deserialize<'de> for Semver {
     }
 }
 #[doc = "`Table`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Table {
     #[serde(
@@ -5446,6 +5633,12 @@ pub struct Table {
     )]
     pub history: ::std::option::Option<TableHistory>,
     pub module: TableModule,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub outside: ::std::option::Option<TableOutside>,
     pub row: SchemaRef,
     #[serde(
         default,
@@ -5637,6 +5830,81 @@ impl ::std::str::FromStr for TableModule {
     }
 }
 impl<'de> ::serde::Deserialize<'de> for TableModule {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`TableOutside`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TableOutside {
+    pub public: TableOutsidePublic,
+}
+#[doc = "`TableOutsidePublic`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TableOutsidePublic {
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub columns: ::std::vec::Vec<TableOutsidePublicColumnsItem>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub insert: ::std::option::Option<bool>,
+    #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
+    pub read: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+#[doc = "`TableOutsidePublicColumnsItem`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct TableOutsidePublicColumnsItem(::std::string::String);
+impl ::std::ops::Deref for TableOutsidePublicColumnsItem {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<TableOutsidePublicColumnsItem> for ::std::string::String {
+    fn from(value: TableOutsidePublicColumnsItem) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for TableOutsidePublicColumnsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for TableOutsidePublicColumnsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for TableOutsidePublicColumnsItem {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for TableOutsidePublicColumnsItem {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for TableOutsidePublicColumnsItem {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,

@@ -351,6 +351,14 @@
         "access": {
           "$ref": "#/$defs/AccessLevel"
         },
+        "audience": {
+          "$ref": "#/$defs/Audience"
+        },
+        "asApp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
         "input": {
           "$ref": "#/$defs/SchemaRef"
         },
@@ -402,6 +410,12 @@
       ],
       "additionalProperties": false
     },
+    "Audience": {
+      "type": "string",
+      "enum": [
+        "public"
+      ]
+    },
     "SchemaRef": {
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9_-]*(\\.[A-Za-z0-9_-]+)*$",
@@ -414,6 +428,7 @@
           "type": "string",
           "enum": [
             "person",
+            "caller",
             "app"
           ]
         },
@@ -457,6 +472,9 @@
         "access": {
           "$ref": "#/$defs/AccessLevel"
         },
+        "audience": {
+          "$ref": "#/$defs/Audience"
+        },
         "params": {
           "$ref": "#/$defs/SchemaRef"
         }
@@ -498,6 +516,14 @@
         },
         "access": {
           "$ref": "#/$defs/AccessLevel"
+        },
+        "audience": {
+          "$ref": "#/$defs/Audience"
+        },
+        "asApp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
         },
         "input": {
           "$ref": "#/$defs/SchemaRef"
@@ -604,6 +630,40 @@
               "maximum": 36500
             }
           },
+          "additionalProperties": false
+        },
+        "outside": {
+          "type": "object",
+          "properties": {
+            "public": {
+              "type": "object",
+              "properties": {
+                "insert": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "read": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
+                "columns": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "public"
+          ],
           "additionalProperties": false
         }
       },

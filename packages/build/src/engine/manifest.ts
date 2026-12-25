@@ -62,6 +62,12 @@ export async function buildManifest(
   return { manifest: issues.length === 0 ? shape.data : null, diagnostics };
 }
 
+/** Who may come in, said only when it is not the members alone. */
+const openness = ({ audience, asApp }: Record<string, unknown>) => ({
+  audience: audience === "members" ? undefined : audience,
+  asApp,
+});
+
 /** The structure of the manifest, from the options of the executed definitions. */
 async function fromDefinitions(
   input: ManifestInput,
@@ -92,6 +98,7 @@ async function fromDefinitions(
       description: text(def.options["description"]) ?? def.name,
       effect: def.kind === "query" ? "read" : "write",
       access: text(def.options["access"]) ?? (def.kind === "query" ? "read" : "write"),
+      ...openness(def.options),
       input: refs["input"],
       output: refs["output"],
       confirm: def.options["confirm"] === true,
@@ -148,6 +155,7 @@ async function fromDefinitions(
       module: d.module,
       description: text(d.options["description"]),
       row: refsOf(d)["row"],
+      outside: d.options["outside"],
     }),
   );
   const schedules = named(
@@ -194,6 +202,7 @@ async function fromDefinitions(
         title: text(d.options["title"]) ?? d.name,
         path: text(d.options["path"]) ?? "/",
         access: text(d.options["access"]) ?? "read",
+        ...openness(d.options),
         params: refsOf(d)["params"],
       }),
     ),
@@ -208,6 +217,7 @@ async function fromDefinitions(
                 method: d.options["method"],
                 path: d.options["path"],
                 access: text(d.options["access"]) ?? "read",
+                ...openness(d.options),
                 input: refsOf(d)["input"],
                 rateLimit: d.options["rateLimit"],
               }),

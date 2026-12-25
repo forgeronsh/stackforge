@@ -22,6 +22,7 @@ pub fn not_ready(permission: &str) -> Option<&'static str> {
         "chat.send" => Some("posting in a chat"),
         "ai.tokens" => Some("calling an AI model"),
         "connectors.use" => Some("using a connector"),
+        "public.expose" => Some("a public address"),
         _ => None,
     }
 }

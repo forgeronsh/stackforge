@@ -119,6 +119,8 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
             "cliArgs",
             "rateLimit",
             "emits",
+            "audience",
+            "asApp",
         ],
         "importer" => &["name", "description", "access", "into", "match"],
         "exporter" => &["name", "description", "access", "from", "filter", "columns"],
@@ -136,7 +138,7 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
         ],
         "trigger" => &["name", "description"],
         "message" => &["name", "description"],
-        "page" => &["name", "path", "title", "access"],
+        "page" => &["name", "path", "title", "access", "audience"],
         "route" => &[
             "name",
             "description",
@@ -144,6 +146,8 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
             "path",
             "access",
             "rateLimit",
+            "audience",
+            "asApp",
         ],
         "view" => &["name", "kind", "title", "description", "access"],
         "event" => &["name", "description"],
@@ -154,6 +158,7 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
             "trash",
             "history",
             "customFields",
+            "outside",
         ],
         "module" => &["name", "uses", "description"],
         "bridge" => &["major", "provides"],
@@ -1300,9 +1305,31 @@ fn check_not_ready(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut Ve
                     }
                 }
             }
+            // Its first users are the doors of the public address, which come next.
+            "action" | "query" | "route" | "page" => {
+                if let Some(node) = d.field("audience")
+                    && node.as_str() != Some("members")
+                {
+                    findings.push(not_ready(
+                        d.path,
+                        node.range,
+                        "`audience: \"public\"`",
+                        "remove `audience`: the members reach it with their access level",
+                    ));
+                }
+            }
             _ => {}
         }
     }
+}
+
+/// Who may come in besides the members, said only when it is somebody.
+fn insert_openness(out: &mut Map<String, Json>, d: &Decl<'_>) {
+    let audience = d.field("audience");
+    if audience.and_then(Node::as_str) != Some("members") {
+        insert_opt(out, "audience", audience);
+    }
+    insert_opt(out, "asApp", d.field("asApp"));
 }
 
 /// The seconds of a window as `rateLimit` writes it (`30s`, `10m`, `1h`, `1d`).
@@ -1331,7 +1358,7 @@ fn check_rate_limits(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
         let json = |key: &str| limit.get(key).and_then(Node::to_json);
         let per = matches!(
             limit.get("per").and_then(Node::as_str),
-            Some("person" | "app")
+            Some("person" | "caller" | "app")
         );
         let max = json("max")
             .and_then(|m| m.as_f64())
@@ -1674,6 +1701,7 @@ fn build_manifest(
                     }),
                 );
                 insert_opt(&mut a, "access", d.field("access"));
+                insert_openness(&mut a, d);
                 if matches!(d.function, "importer" | "exporter") {
                     // The SDK gives both schemas, and the work behind the action is a workflow.
                     for field in ["input", "output"] {
@@ -1731,6 +1759,7 @@ fn build_manifest(
                 for k in ["title", "path", "access"] {
                     insert_opt(&mut p, k, d.field(k));
                 }
+                insert_openness(&mut p, d);
                 if let Some(params) = d.field("params") {
                     p.insert("params".to_owned(), json!(sref(params, &name, "params", d)));
                 }
@@ -1742,6 +1771,7 @@ fn build_manifest(
                 for k in ["description", "method", "path", "access", "rateLimit"] {
                     insert_opt(&mut r, k, d.field(k));
                 }
+                insert_openness(&mut r, d);
                 if let Some(input) = d.field("input") {
                     r.insert("input".to_owned(), json!(sref(input, &name, "input", d)));
                 }
@@ -1768,6 +1798,7 @@ fn build_manifest(
                 }
                 insert_opt(&mut t, "trash", d.field("trash"));
                 insert_opt(&mut t, "customFields", d.field("customFields"));
+                insert_opt(&mut t, "outside", d.field("outside"));
                 match d.field("history").and_then(Node::to_json) {
                     // `history: true` is the history with nothing to say about it.
                     Some(Json::Bool(true)) => {

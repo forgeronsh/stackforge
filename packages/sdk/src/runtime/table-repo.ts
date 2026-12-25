@@ -14,7 +14,7 @@ import { addedColumns, type TableDefinition } from "../data.ts";
 import { StackforgeError } from "../errors.ts";
 import { decode, decodeRow, encode } from "./codec.ts";
 import { select, type Writes } from "./database.ts";
-import { Columns, invalid, quote, type Sql, type Tables } from "./columns.ts";
+import { Columns, closed, invalid, quote, type Sql, type Tables } from "./columns.ts";
 import {
   afterSql,
   condition,
@@ -47,6 +47,8 @@ export function tableRepo(
   tables: Tables,
   writes: Writes,
   stamp: () => { now: string; by: string },
+  /** What every read goes through, on the columns of the whole table (`outside`). */
+  only?: { filter: unknown; table: TableDefinition },
 ): TableRepo<any> {
   const customs = customsOf(writes);
   const columns = new Columns(definition, tables, definition.name, 0, customs);
@@ -54,7 +56,7 @@ export function tableRepo(
   const anyCustom = [...tables.values()].some((table) => table.customFields);
   /** A filter or a sort on custom fields needs their definitions, read before. */
   const ready = async (options: unknown) => {
-    if (anyCustom && mentions(options)) await customs.load();
+    if (anyCustom && (mentions(options) || mentions(only?.filter))) await customs.load();
   };
   const { shape } = columns;
   const { name } = definition;
@@ -92,6 +94,7 @@ export function tableRepo(
   };
   /** The conditions of a read: the filter, and which side of the trash. */
   const conditions = (filter: unknown, trash: InTrash | undefined): Sql[] => {
+    if (trash !== undefined && only !== undefined) throw closed(name, "`trash`");
     if (trash !== undefined) {
       needsTrash("`trash`");
       if (trash !== "only" && trash !== "with")
@@ -104,6 +107,9 @@ export function tableRepo(
           ? [`${columns.sql("deletedAt")} IS NOT NULL`]
           : [];
     return [
+      ...(only === undefined
+        ? []
+        : [condition(new Columns(only.table, tables, name, 0, customs), only.filter)]),
       ...(filter === undefined ? [] : [condition(columns, filter)]),
       ...side.map((sql) => ({ sql, params: [] })),
     ];

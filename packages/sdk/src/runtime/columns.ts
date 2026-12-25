@@ -23,6 +23,13 @@ export const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 export const invalid = (message: string) => new StackforgeError("INVALID_INPUT", message);
 
+/** What a caller who is no member finds shut (`outside.ts`). */
+export const closed = (name: string, what: string) =>
+  new StackforgeError(
+    "FORBIDDEN",
+    `${what} of \`${name}\` is closed to a caller who is no member: open it with \`outside\` in the table, or say why this code needs it with \`asApp\` and use \`ctx.asApp\`.`,
+  );
+
 /** Of the columns a row schema does not name, those that hold a moment. */
 const DATES = new Set(["createdAt", "updatedAt", "deletedAt"]);
 

@@ -141,6 +141,27 @@ export function manifestIssues(manifest: Manifest): Issue[] {
         );
   }
 
+  const open = [
+    ...Object.entries(manifest.actions).map(([name, a]) => ["actions", name, a] as const),
+    ...routes.map(([name, r]) => ["routes", name, r] as const),
+    ...Object.entries(manifest.pages).map(([name, p]) => ["pages", name, p] as const),
+  ];
+  for (const [kind, name, it] of open) {
+    const path = [kind, name];
+    if (it.audience === undefined) {
+      if ("asApp" in it && it.asApp !== undefined)
+        add([...path, "asApp"], `"${name}" is for members: "asApp" goes with an "audience".`);
+      continue;
+    }
+    if (!("public.expose" in manifest.permissions))
+      add(
+        [...path, "audience"],
+        `Opening "${name}" to anyone needs the permission "public.expose".`,
+      );
+    if (kind !== "pages" && !("rateLimit" in it && it.rateLimit !== undefined))
+      add([...path, "rateLimit"], `"${name}" is open to anyone: give it a "rateLimit".`);
+  }
+
   for (const [name, view] of Object.entries(manifest.views)) {
     const path = ["views", name];
     module([...path, "module"], view.module);
@@ -151,6 +172,12 @@ export function manifestIssues(manifest: Manifest): Issue[] {
   for (const [name, table] of Object.entries(manifest.tables)) {
     module(["tables", name, "module"], table.module);
     ref(["tables", name, "row"], table.row);
+    const open = table.outside?.public;
+    if (open !== undefined && (open.read === undefined) !== (open.columns === undefined))
+      add(
+        ["tables", name, "outside"],
+        `"read" and "columns" go together: which rows, which fields.`,
+      );
   }
   for (const [name, job] of Object.entries(manifest.jobs))
     module(["jobs", name, "module"], job.module);

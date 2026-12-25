@@ -1,0 +1,167 @@
+import { expect, test } from "vitest";
+
+import { action, app, event, handler, one, query, route, table, z } from "./index.ts";
+import { testApp } from "./testing.ts";
+
+const Post = z.object({
+  id: z.string(),
+  title: z.string(),
+  published: z.boolean(),
+  note: z.string(),
+});
+const Message = z.object({ id: z.string(), postId: z.string(), text: z.string() });
+
+const posts = table("posts", {
+  row: Post,
+  search: { title: 1 },
+  outside: { public: { read: { published: true }, columns: ["title"] } },
+});
+const drafts = table("drafts", {
+  row: Post,
+  search: { title: 1, note: 1 },
+  outside: { public: { read: {}, columns: ["title"] } },
+});
+const messages = table("messages", {
+  row: Message,
+  relations: { post: one("posts", { by: "postId" }) },
+  outside: { public: { insert: true } },
+});
+const received = event({ name: "message.received", payload: z.object({ id: z.string() }) });
+
+const rateLimit = { per: "caller", max: 100, window: "1h" } as const;
+const open = { access: "read", audience: "public", rateLimit, description: "Open." } as const;
+
+/** Runs `code` as a visitor: what the test asks of the context. */
+const probe = (code: (ctx: any) => unknown, more: object = {}) =>
+  action({ name: "site.probe", input: z.object({}), ...open, ...more }, (_, ctx) => code(ctx));
+
+const send = action(
+  {
+    name: "site.send",
+    input: z.object({ postId: z.string(), text: z.string() }),
+    emits: ["message.received"],
+    ...open,
+  },
+  async ({ postId, text }, { messages, ids, events }) => {
+    const message = await messages.insert({ id: ids.next("m"), postId, text });
+    events.emit("message.received", { id: message.id });
+  },
+);
+const closed = query(
+  { name: "site.closed", description: "Members.", access: "read", input: z.object({}) },
+  () => "in",
+);
+const feed = route(
+  { name: "site.feed", method: "GET", path: "/feed", ...open },
+  async (_, { posts }) => Response.json(await posts.list()),
+);
+const back = route(
+  { name: "site.back", description: "Members.", method: "GET", path: "/back", access: "read" },
+  () => new Response("in"),
+);
+const notified: unknown[] = [];
+const notify = handler(
+  { name: "notify", event: "message.received", mode: "queue" },
+  async ({ id }: any, ctx: any) => {
+    notified.push([ctx.person.kind, (await ctx.messages.get(id)).text]);
+  },
+);
+
+const site = async (...more: any[]) => {
+  const it = testApp({
+    app: app({ id: "acme.site", name: "Site", modules: ["site"] }),
+    definitions: [posts, drafts, messages, received, send, closed, feed, back, notify, ...more],
+  });
+  await it.seed(posts, { id: "p1", title: "Out", published: true, note: "ours" });
+  await it.seed(posts, { id: "p2", title: "Kept", published: false, note: "ours" });
+  return it;
+};
+const asked = async (code: (ctx: any) => unknown, more?: object) => {
+  const op = probe(code, more);
+  return (await site(op)).anyone().run(op, {});
+};
+
+test("what is not open does not exist for a visitor", async () => {
+  const it = await site();
+  await expect(it.anyone().run(closed, {})).rejects.toMatchObject({
+    code: "NOT_FOUND",
+    message: "No action or query named `site.closed`.",
+  });
+  expect((await it.anyone().fetch("/back")).status).toBe(404);
+  expect(await it.run(closed, {})).toBe("in");
+});
+
+test("a visitor reads the open rows and columns, and nothing tells the others", async () => {
+  const it = await site();
+  const out = [{ id: "p1", title: "Out" }];
+  expect(await (await it.anyone().fetch("/feed")).json()).toEqual(out);
+  // The same route gives a member all of it.
+  expect(await (await it.fetch("/feed")).json()).toHaveLength(2);
+
+  expect(await asked(({ posts }) => posts.list())).toEqual(out);
+  expect(await asked(({ posts }) => posts.count())).toBe(1);
+  expect(await asked(({ posts }) => posts.find("p2"))).toBeNull();
+  expect(await asked(({ posts }) => posts.count({ published: false }).catch(String))).toContain(
+    "has no field `published`",
+  );
+  expect(await asked(({ posts }) => posts.search("kept"))).toEqual([]);
+  expect(await asked(({ posts }) => posts.search("out"))).toMatchObject([{ row: out[0] }]);
+  // A search that looks in a closed column would tell what it holds.
+  expect(await asked(({ drafts }) => drafts.search("x").catch(String))).toContain("no search");
+  for (const where of [{ note: "ours" }, { note: { contains: "o" } }, { OR: [{ note: "ours" }] }])
+    await expect(asked(({ posts }) => posts.list({ where }))).rejects.toMatchObject({
+      code: "INVALID_INPUT",
+    });
+  await expect(asked(({ posts }) => posts.list({ orderBy: { note: "asc" } }))).rejects.toThrow(
+    "no field `note`",
+  );
+});
+
+test("a visitor adds a row where the table says so, and writes nothing else", async () => {
+  const it = await site();
+  await it.anyone().run(send, { postId: "p1", text: "Hello" });
+  expect(await it.rows(messages)).toMatchObject([{ text: "Hello" }]);
+  // What comes after is the work of the app.
+  expect(notified).toEqual([["none", "Hello"]]);
+
+  const refused = [
+    (ctx: any) => ctx.messages.list(),
+    (ctx: any) => ctx.messages.insertMany([]),
+    (ctx: any) => ctx.posts.insert({}),
+    (ctx: any) => ctx.posts.patch("p1", { title: "x" }),
+    (ctx: any) => ctx.posts.delete("p1"),
+    (ctx: any) => ctx.posts.history("p1"),
+    (ctx: any) => ctx.db.selectFrom("posts").selectAll().execute(),
+    (ctx: any) => ctx.kv.get("x"),
+    (ctx: any) => ctx.files.list(),
+  ];
+  for (const code of refused)
+    await expect(asked(code)).rejects.toMatchObject({ code: "FORBIDDEN" });
+});
+
+test("`asApp` opens the rest to code that says why, and the audit keeps it", async () => {
+  await expect(asked((ctx) => ctx.asApp.posts.count())).rejects.toMatchObject({ code: "INTERNAL" });
+  const op = probe((ctx) => ctx.asApp.posts.count(), { asApp: "Count the posts." });
+  const it = await site(op);
+  expect(await it.anyone().run(op, {})).toBe(2);
+  expect(it.records).toMatchObject([
+    { event: "app.acts-as-itself", details: { reason: "Count the posts." } },
+  ]);
+  expect(await it.run(op, {})).toBe(2);
+  expect(it.records).toHaveLength(1);
+});
+
+test("`caller` says who came, `person` stays for members", async () => {
+  const who = ({ caller, person }: any) => [caller.kind, caller.id, person.kind, person.id];
+  const op = probe(who, { rateLimit: { per: "caller", max: 1, window: "1h" } });
+  const it = await site(op);
+  expect(await it.anyone().run(op, {})).toEqual(["anyone", "visitor_test", "none", "anonymous"]);
+  expect(await it.run(op, {})).toEqual(["user", "p_test", "user", "p_test"]);
+  await expect(it.anyone().run(op, {})).rejects.toMatchObject({ code: "RATE_LIMITED" });
+});
+
+test("a table opens rows with the columns they show", () => {
+  const opening = (it: object) => () => table("t", { row: Post, outside: { public: it } });
+  expect(opening({ read: {} })).toThrow("`read` with `columns`");
+  expect(opening({ read: {}, columns: ["nope"] })).toThrow("opens `nope`");
+});
