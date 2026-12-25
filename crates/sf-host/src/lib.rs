@@ -39,6 +39,7 @@ mod sms;
 mod store;
 mod telemetry;
 mod tickets;
+pub mod trust;
 mod uploads;
 mod webhooks;
 mod webhooks_out;

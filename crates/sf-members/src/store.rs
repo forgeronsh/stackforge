@@ -1045,7 +1045,7 @@ impl Members {
     }
 
     /// Ends every session, every code, every connection of an MCP client, every key of a
-    /// machine, the token of the directory and every webhook: after a restore, those ended since
+    /// machine and what stands for one, the token of the directory and every webhook: after a restore, those ended since
     /// the backup would live again, and a copy would write to the services of the first.
     ///
     /// # Errors
@@ -1059,6 +1059,7 @@ impl Members {
              DELETE FROM oauth_token;
              DELETE FROM oauth_code;
              DELETE FROM machine_key;
+             DELETE FROM machine_trust;
              DELETE FROM directory_token;
              DELETE FROM webhook_out;
              UPDATE org_session SET revoked = 1;

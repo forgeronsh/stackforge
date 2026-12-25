@@ -105,6 +105,7 @@ import {
   MACHINE_SCHEMA,
   MachineError,
   MachineStore,
+  trustedKeys,
   type MachineView,
   type NewKey,
 } from "./machines.ts";
@@ -201,6 +202,9 @@ import {
   type ScimReply,
   companyAddress,
   companyPerson,
+  issuerOf,
+  machineKeys,
+  trustedBy,
   SETTING_SCHEMA,
   SettingRefused,
   SettingStore,
@@ -1717,7 +1721,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   }
 
   /** Makes a change to them, all of it or nothing; `key` is told here and never again. */
-  changeMachine(change: MachineChange, by: string): { key: NewKey | null } | { refused: string } {
+  async changeMachine(
+    change: MachineChange,
+    by: string,
+  ): Promise<{ key: NewKey | null } | { refused: string }> {
     const known = (name: string, levels: string[]) => {
       const app = this.apps().find((a) => a.slug === name || a.app === name)?.app;
       const found = app === undefined ? null : this.#app(app);
@@ -1729,13 +1736,44 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       return app;
     };
     try {
+      const trust = "trust" in change ? change.trust : undefined;
+      const keys =
+        trust && (await trustedKeys(this.outside(), trust.issuer, ownDomainsOf(this.env)));
       return this.ctx.storage.transactionSync(() => ({
-        key: this.#machines().change(change, by, nowSeconds(), known),
+        key: this.#machines().change(change, by, nowSeconds(), known, keys),
       }));
     } catch (error) {
       if (error instanceof MachineError) return { refused: error.message };
       throw error;
     }
+  }
+
+  /**
+   * A key of one hour for the token of a service that a machine trusts; or why not, in a sentence
+   * for whoever wrote the program. `home`: whom the token is made for, unless the trust says.
+   */
+  async machinePass(
+    machine: string,
+    token: string,
+    home: string,
+  ): Promise<{ key: string } | { refused: string; later?: true }> {
+    const machines = this.#machines();
+    const issuer = issuerOf(token);
+    const trusts = issuer === null ? [] : machines.trusts(machine, issuer);
+    const nobody = { refused: "No machine of this name trusts the service of this token." };
+    if (trusts[0] === undefined) return nobody;
+    const keys = await machineKeys(this.outside(), trusts[0].keys);
+    if (keys === null)
+      return { refused: "The service of this token does not give its keys now.", later: true };
+    const taken = await trustedBy(token, trusts, home, keys, nowSeconds());
+    if (typeof taken === "string")
+      return { refused: `This token is not one the machine trusts: ${taken}.` };
+    // Read again: the machine may have been stopped while the service answered.
+    const trust = machines
+      .trusts(machine, trusts[0].issuer)
+      .find((t) => t.id === trusts[taken.at]?.id);
+    const key = trust === undefined ? null : machines.pass(trust.id, taken.pinned, nowSeconds());
+    return key === null ? nobody : { key };
   }
 
   #webhooksOut(): WebhookStore {

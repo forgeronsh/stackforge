@@ -277,7 +277,7 @@ pub(crate) fn finish(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::{Arc, Mutex};
 
     use axum::body::Body;
@@ -295,22 +295,23 @@ mod tests {
     use super::*;
     use crate::sign_in::{SignInConfig, SignInSite, encode, parse_form};
 
-    const ISSUER: &str = "https://id.acme.example";
+    pub(crate) const ISSUER: &str = "https://id.acme.example";
 
     /// The company's service: a code is what a test wants to be said, given once.
-    struct Service {
-        key: EcdsaKeyPair,
-        used: Mutex<Vec<String>>,
+    #[derive(Clone)]
+    pub(crate) struct Service {
+        key: Arc<EcdsaKeyPair>,
+        used: Arc<Mutex<Vec<String>>>,
     }
 
     impl Service {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let random = SystemRandom::new();
             let of = &ECDSA_P256_SHA256_FIXED_SIGNING;
             let made = EcdsaKeyPair::generate_pkcs8(of, &random).unwrap();
             Self {
-                key: EcdsaKeyPair::from_pkcs8(of, made.as_ref(), &random).unwrap(),
-                used: Mutex::default(),
+                key: Arc::new(EcdsaKeyPair::from_pkcs8(of, made.as_ref(), &random).unwrap()),
+                used: Arc::default(),
             }
         }
 
@@ -328,11 +329,15 @@ mod tests {
             let mut claims = json!({ "iss": ISSUER, "aud": "stackforge", "iat": now(), "exp": now() + 60, "nonce": given["nonce"] });
             let said = given["claims"].as_object().unwrap().clone();
             claims.as_object_mut().unwrap().extend(said);
+            json!({ "access_token": "a", "id_token": self.sign(&claims) })
+        }
+
+        pub(crate) fn sign(&self, claims: &Value) -> String {
             let part = |value: &Value| URL_SAFE_NO_PAD.encode(value.to_string());
-            let signed = format!("{}.{}", part(&json!({ "alg": "ES256" })), part(&claims));
+            let signed = format!("{}.{}", part(&json!({ "alg": "ES256" })), part(claims));
             let seal = self.key.sign(&SystemRandom::new(), signed.as_bytes());
             let seal = URL_SAFE_NO_PAD.encode(seal.unwrap());
-            json!({ "access_token": "a", "id_token": format!("{signed}.{seal}") })
+            format!("{signed}.{seal}")
         }
     }
 

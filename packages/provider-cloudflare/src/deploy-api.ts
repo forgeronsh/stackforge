@@ -91,6 +91,7 @@ import { WebhookChange } from "@stackforge/contracts/webhooks-out";
 import { isExceptional } from "@stackforge/contracts/manifest";
 import { preAuthEncoding } from "@stackforge/contracts/trust";
 import {
+  MACHINE_TOKEN_PATH,
   MAIL_CHOICES,
   chatTool,
   fromBase64,
@@ -584,7 +585,11 @@ export async function deployApi(
       const place = await placed();
       if (place === null) return noInstance();
       const host = door.orgHost(place.storage);
-      if (request.method === "GET") return ok({ machines: await host.machines() });
+      const found = async () => ({
+        machines: await host.machines(),
+        token_address: `${orgOrigin(place.address, domain)}${MACHINE_TOKEN_PATH}`,
+      });
+      if (request.method === "GET") return ok(await found());
       if (request.method !== "POST") return apiError(405, "SF7001", "GET, or POST a change.");
       const change = MachineChange.safeParse(given);
       if (!change.success)
@@ -592,7 +597,7 @@ export async function deployApi(
       const made = await host.changeMachine(change.data, signed.account);
       return "refused" in made
         ? apiError(409, "SF7001", made.refused)
-        : ok({ machines: await host.machines(), ...(made.key === null ? {} : { key: made.key }) });
+        : ok({ ...(await found()), ...(made.key === null ? {} : { key: made.key }) });
     }
     if (parts[2] === "webhooks" && parts.length === 3) {
       const place = await placed();

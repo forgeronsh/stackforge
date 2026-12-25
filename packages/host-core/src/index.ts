@@ -300,6 +300,17 @@ export {
   type CompanyService,
 } from "./oidc.ts";
 export {
+  MACHINE_TOKEN_PATH,
+  PASS_BODY_MAX,
+  PASS_SECONDS,
+  TRUSTS_PER_MACHINE,
+  issuerKeys,
+  issuerOf,
+  machineKeys,
+  trustedBy,
+  type MachineTrust,
+} from "./trust.ts";
+export {
   OLD_SECRET_SECONDS,
   newWebhookSecret,
   webhookRequest,

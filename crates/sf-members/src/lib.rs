@@ -23,7 +23,9 @@ pub use company::{Company, CompanyAccount, CompanyChange, CompanyTrouble};
 pub use directory::DirectoryView;
 pub use gone::FORMER_MEMBER;
 pub use inbox::{INBOX_KEPT, INBOX_PAGE, InboxPage, Notice, NoticeRow};
-pub use machines::{Holder, KeyView, MachineAccess, MachineChange, MachineView, NewKey};
+pub use machines::{
+    HeldTrust, Holder, KeyView, MachineAccess, MachineChange, MachineView, NewKey, Trust, TrustView,
+};
 pub use oauth::{
     ACCESS_TOKEN_TTL, Address, Bearer, ClientKind, Consent, McpConnection, OAUTH_CODE_TTL,
     OAuthClient, OAuthRefusal, REFRESH_TOKEN_TTL, Tokens, address, client_from_document,
