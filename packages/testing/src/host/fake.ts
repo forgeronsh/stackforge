@@ -24,6 +24,7 @@ import {
   type HostDeps,
   type HostSetup,
   type Mailbox,
+  type MailNews,
   type OutgoingNotification,
   type SqlDriver,
 } from "@stackforge/host-core";
@@ -87,6 +88,8 @@ export class HostFake {
   readonly published: { channel: string; key: string | null; event: string; data: unknown }[] = [];
   /** What the host keeps of the runs: `telemetry.search(...)` reads what the app logged. */
   readonly telemetry: Telemetry;
+  /** Says what became of a mail of the outbox, as the provider of a real host does. */
+  readonly mailNews: (id: string, news: MailNews) => number;
   /** What the app may use (the header's `quotas`), and what it used. */
   readonly quotas: AppQuotas;
   /** The failures a test asks for: `host.faults.add("email.send", { times: 2 })`. */
@@ -233,6 +236,7 @@ export class HostFake {
           }),
       },
     );
+    this.mailNews = (id, news) => state.mailNews(id, news);
     this.quotas = {
       read: () => quotas.view(sizeOf(drivers), () => this.#host.fileBytes()),
       set: (name, limit) => quotas.set(name, limit),

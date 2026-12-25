@@ -55,6 +55,14 @@ export default {
       const kept = await call(env, "database.batch", "main", { statements: [], work }, ctx);
       return json(kept.ok ? { id } : kept);
     }
+    if (url.pathname === "/mail/send") {
+      const to = [{ email: "gone@acme.test" }];
+      return json(
+        await call(env, "email.send", null, { id: "eml_1", to, subject: "s", text: "t" }, ctx),
+      );
+    }
+    if (url.pathname === "/mail/state")
+      return json(await call(env, "email.get", null, { id: "eml_1" }, ctx));
     if (url.pathname.startsWith("/run/")) {
       const [name, id] = url.pathname.slice(5).split("/");
       const found = await call(env, "database.run", "main", { name, id }, ctx);

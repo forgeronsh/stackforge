@@ -18,6 +18,7 @@ mod http;
 mod instance;
 pub mod integrity;
 mod mail;
+mod mail_states;
 mod people;
 mod quotas;
 mod search;
@@ -50,6 +51,7 @@ pub use history::HistoryRules;
 pub use http::{Outside, OutsideReply, OutsideRequest};
 pub use instance::{InstanceKey, KeyError, verify_signature};
 pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
+pub use mail_states::MailNews;
 pub use people::{Directory, DirectoryReader, People, Person, PersonKind};
 pub use quotas::{QUOTAS, is_unlimited, quota_amount, quota_text, read_quotas, set_quota};
 pub use telemetry::{AppError, HostCallSeen, RunEnd, RunStart, TELEMETRY_FILE, Telemetry};
@@ -880,6 +882,15 @@ impl Host {
         lock(&self.store).mails()
     }
 
+    /// Notes what became of a mail of this app, for `email.get`; how many recipients it changed
+    /// something for.
+    ///
+    /// # Errors
+    /// When the store cannot be written.
+    pub fn mail_news(&self, id: &str, news: &MailNews) -> Result<usize, rusqlite::Error> {
+        lock(&self.store).mail_news(id, news, &self.setup.clock.now())
+    }
+
     /// Answers one call, given as its JSON body (`{ op, resource, args, ctx }`). Never fails:
     /// every refusal is a reply. `authenticated` says whether the HTTP layer accepted the app's
     /// token; it is checked first, before the call is read, in the order of the contract.
@@ -1154,7 +1165,7 @@ impl Host {
         }
         if self.integrity() == Integrity::Modified {
             let message = match call.op.as_str() {
-                "email.send" | "notification.send" => {
+                "email.send" | "email.get" | "notification.send" => {
                     "This installation was modified: sending is paused."
                 }
                 "http.fetch" => "This installation was modified: calling outside is paused.",
@@ -1180,6 +1191,12 @@ impl Host {
             "people.search" => Ok(people::search(&self.setup.people, &call.args, with_teams)),
             "teams.list" => Ok(people::teams(&self.setup.people)),
             "notification.send" => self.notify(&call.args),
+            "email.get" => lock(&self.store).mail_state(
+                call.args
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            ),
             _ => self.send_mail(call, actor),
         })
     }
@@ -1373,10 +1390,21 @@ impl Host {
         } else {
             "captured"
         };
+        let known =
+            |id: String| json!({ "message_id": id, "deduplicated": true, "status": status });
+        if let Some(asked) = &draft.id
+            && let Some(id) = lock(&self.store).mail_named(asked)?
+        {
+            return Ok(known(id));
+        }
         if let Some(key) = &draft.idempotency_key {
             let since = clock::add_seconds(&now, -86_400).unwrap_or_default();
-            if let Some(id) = lock(&self.store).mail_with_key(key, &since)? {
-                return Ok(json!({ "message_id": id, "deduplicated": true, "status": status }));
+            let store = lock(&self.store);
+            if let Some(id) = store.mail_with_key(key, &since)? {
+                if let Some(asked) = &draft.id {
+                    store.alias_mail(asked, &id)?;
+                }
+                return Ok(known(id));
             }
         }
         let mut mail = draft.mail;
@@ -1386,7 +1414,7 @@ impl Host {
             i64::try_from(recipients).unwrap_or(i64::MAX),
         )?;
         let store = lock(&self.store);
-        mail.message_id = store.next_id("eml");
+        mail.message_id = draft.id.unwrap_or_else(|| store.next_id("eml"));
         // Queued before it is written down as sent: a call tried again after a failure here
         // must not be told it already went.
         if let Some(mailer) = &self.mailer {
@@ -1398,11 +1426,26 @@ impl Host {
                 )
             })?;
         }
+        let mut kept = mail.to_json();
+        // On a server the content is the queue's, which erases it once the mail left.
+        if self.mailer.is_some()
+            && let Some(fields) = kept.as_object_mut()
+        {
+            fields.insert("text".to_owned(), Value::Null);
+            fields.insert("html".to_owned(), Value::Null);
+        }
         store.save_mail(
             &mail.message_id,
             &now,
             draft.idempotency_key.as_deref(),
-            &mail.to_json(),
+            &kept,
+        )?;
+        store.trace_mail(
+            &mail,
+            draft.thread.as_deref(),
+            &draft.recipients,
+            status,
+            &now,
         )?;
         drop(store);
         if let Some(dir) = self.mail_dir.as_ref().filter(|_| self.mailer.is_none()) {

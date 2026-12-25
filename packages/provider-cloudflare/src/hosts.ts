@@ -113,7 +113,7 @@ import { appOrigin, consoleDomainOf, defaultAddress, type Domains } from "./addr
 import { FILE_URL_PATH, signFileUrl, type UploadAnswer } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
 import { CLOUD_QUOTAS, UNLIMITED_APPS } from "./quotas.ts";
-import { MailQueue, isMailQueueTable, type AppMailer } from "./mail-queue.ts";
+import { MailQueue, isMailTable, type AppMailer } from "./mail-queue.ts";
 import { durableSql } from "./sql.ts";
 
 /** The bindings the platform worker gives its hosts. */
@@ -265,7 +265,7 @@ const backedUp = (table: string) =>
   table !== QUOTA_TABLE &&
   table !== "sf_rt_joined" &&
   !(TELEMETRY_TABLES as readonly string[]).includes(table) &&
-  !isMailQueueTable(table) &&
+  !isMailTable(table) &&
   !isUploadTable(table);
 
 /** Of which backup an export or a restore is part. */
@@ -1223,20 +1223,27 @@ export class AppHostObject extends DurableObject<HostBindings> {
       : this.mailer({ org, app });
   }
 
-  /** Sends the mails that are due; a mail given up is logged without its addresses. */
+  /**
+   * Sends the mails that are due and notes what became of each for `email.get`. A mail given up
+   * is logged without its addresses.
+   */
   async #sendMails(): Promise<void> {
     const mailer = this.#open() ? this.#mailer() : null;
     if (mailer === null || this.#config?.now !== undefined) return;
-    await this.#mails.sendDue(mailer, (mail) =>
+    await this.#mails.sendDue(mailer, ({ id, attempts, ...news }) => {
+      this.#state?.mailNews(id, news);
+      if (news.status !== "failed") return;
       console.error(
         JSON.stringify({
           source: "platform",
           event: "app.mail_failed",
           host: this.#config?.name,
-          ...mail,
+          id,
+          reason: news.reason,
+          attempts,
         }),
-      ),
-    );
+      );
+    });
   }
 
   /**

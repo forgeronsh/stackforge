@@ -396,6 +396,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("step.put", Some(ResourceKind::Job)),
     ("realtime.publish", Some(ResourceKind::Realtime)),
     ("email.send", None),
+    ("email.get", None),
     ("notification.send", None),
     ("http.fetch", None),
     ("bridge.call", Some(ResourceKind::Bridge)),
@@ -441,6 +442,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
 /// The ops guarded by a Trust permission instead of a declared resource, with that permission.
 pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("email.send", "email.send"),
+    ("email.get", "email.send"),
     ("notification.send", "notifications.in-app"),
     ("http.fetch", "network.fetch"),
     ("people.get", "directory.members.read"),

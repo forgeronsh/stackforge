@@ -346,7 +346,7 @@ describe("what an action or a step sends", () => {
     await it.drain();
     expect(it.state.sent).toEqual([]);
     await it.until(T + DAY);
-    expect(it.state.sent).toEqual([{ ...mail, idempotency_key: "evt_1" }]);
+    expect(it.state.sent).toEqual([{ ...mail, id: "eml_1" }]);
   });
 
   it("does not leave when the writes are not saved", async () => {

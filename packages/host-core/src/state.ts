@@ -1,14 +1,21 @@
 /**
- * The host's own state for one app (kv, blobs, queues, timers, durable steps, mail
- * keys), in SQLite tables of the host, never in a database the app can query.
+ * The host's own state for one app (kv, blobs, queues, timers, durable steps, the
+ * trace of mails), in SQLite tables of the host, never in a database the app can query.
  */
-import { hostError, limits, type OpArgs, type OpResult } from "@stackforge/contracts/host-api";
+import {
+  hostError,
+  limits,
+  type MailStatus,
+  type OpArgs,
+  type OpResult,
+} from "@stackforge/contracts/host-api";
 
 import { byteLength, fromBase64, fromUtf8, toBase64, toBase64Url, utf8 } from "./bytes.ts";
 import { Failure } from "./failure.ts";
 import { Cron } from "./cron.ts";
 import { md5Hex } from "./digest.ts";
 import type { FileInfo, SentPart } from "./files.ts";
+import { mailMoves, overallStatus, type MailNews } from "./mail-states.ts";
 import { PartsLost, UploadLedger } from "./uploads.ts";
 import { scalar, type SqlCell, type SqlDriver } from "./driver.ts";
 
@@ -32,7 +39,15 @@ const SCHEMA = [
     expression TEXT NOT NULL, timezone TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_step (job TEXT NOT NULL, run_id TEXT NOT NULL, step TEXT NOT NULL,
     value TEXT NOT NULL, PRIMARY KEY (job, run_id, step))`,
-  `CREATE TABLE IF NOT EXISTS sf_mail_key (key TEXT PRIMARY KEY, message_id TEXT NOT NULL)`,
+  // The trace of the mails for 30 days, never their content.
+  `CREATE TABLE IF NOT EXISTS sf_mail (id TEXT PRIMARY KEY, at TEXT NOT NULL, key TEXT,
+    subject TEXT NOT NULL, tag TEXT, thread TEXT)`,
+  `CREATE INDEX IF NOT EXISTS sf_mail_by_key ON sf_mail (key, at)`,
+  `CREATE INDEX IF NOT EXISTS sf_mail_at ON sf_mail (at)`,
+  `CREATE TABLE IF NOT EXISTS sf_mail_to (mail TEXT NOT NULL, email TEXT NOT NULL, person TEXT,
+    status TEXT NOT NULL, at TEXT NOT NULL, reason TEXT, PRIMARY KEY (mail, email))`,
+  // The id of a mail that did not leave since its key had already sent `mail`.
+  `CREATE TABLE IF NOT EXISTS sf_mail_alias (id TEXT PRIMARY KEY, mail TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_preference (person TEXT PRIMARY KEY, value TEXT NOT NULL)`,
   // `until`: when (ms) the calls counted in this row stop counting.
   `CREATE TABLE IF NOT EXISTS sf_rate (key TEXT NOT NULL, until INTEGER NOT NULL,
@@ -650,10 +665,114 @@ export class HostState {
     return { stored: Number(scalar(this.#sql.exec("SELECT changes()"))) > 0 };
   }
 
-  // --- mail idempotency ---
+  // --- mails ---
 
-  mailKey(key: string): string | null {
-    return text(scalar(this.#sql.exec("SELECT message_id FROM sf_mail_key WHERE key = ?", [key])));
+  /** The mail that `id` names, or that `key` sent in the last 24 hours. */
+  sentMail(id: string | undefined, key: string | undefined): string | null {
+    if (id !== undefined) {
+      const found = scalar(
+        this.#sql.exec(
+          `SELECT id FROM sf_mail WHERE id = ?
+           UNION ALL SELECT mail FROM sf_mail_alias WHERE id = ? LIMIT 1`,
+          [id, id],
+        ),
+      );
+      if (found !== null) return String(found);
+    }
+    if (key === undefined) return null;
+    const found = scalar(
+      this.#sql.exec("SELECT id FROM sf_mail WHERE key = ? AND at >= ? ORDER BY at DESC LIMIT 1", [
+        key,
+        plusSeconds(this.#clock.now(), -86_400),
+      ]),
+    );
+    if (found !== null && id !== undefined)
+      this.#sql.exec("INSERT OR IGNORE INTO sf_mail_alias (id, mail) VALUES (?, ?)", [id, found]);
+    return text(found);
+  }
+
+  /** Notes a mail the host took, `to` being its recipients once each. */
+  addMail(
+    mail: {
+      id: string;
+      key: string | null;
+      subject: string;
+      tag: string | null;
+      thread: string | null;
+    },
+    to: { email: string; person: string | null }[],
+    status: MailStatus,
+  ): void {
+    const now = this.#clock.now();
+    const old = "(SELECT id FROM sf_mail WHERE at < ?)";
+    const limit = [plusSeconds(now, -30 * 86_400)];
+    this.#sql.exec(`DELETE FROM sf_mail_to WHERE mail IN ${old}`, limit);
+    this.#sql.exec(`DELETE FROM sf_mail_alias WHERE mail IN ${old}`, limit);
+    this.#sql.exec("DELETE FROM sf_mail WHERE at < ?", limit);
+    this.#sql.exec(
+      "INSERT INTO sf_mail (id, at, key, subject, tag, thread) VALUES (?, ?, ?, ?, ?, ?)",
+      [mail.id, now, mail.key, mail.subject, mail.tag, mail.thread],
+    );
+    for (const { email, person } of to)
+      this.#sql.exec(
+        `INSERT OR IGNORE INTO sf_mail_to (mail, email, person, status, at) VALUES (?, ?, ?, ?, ?)`,
+        [mail.id, email.toLowerCase(), person, status, now],
+      );
+  }
+
+  /** What became of a mail (`email.get`); null when it is unknown. */
+  mail(asked: string): OpResult<"email.get">["mail"] {
+    const id = this.sentMail(asked, undefined);
+    const row = this.#sql.exec("SELECT at, subject, tag, thread FROM sf_mail WHERE id = ?", [id])
+      .rows[0];
+    if (id === null || row === undefined) return null;
+    const recipients = this.#sql
+      .exec(
+        "SELECT email, person, status, at, reason FROM sf_mail_to WHERE mail = ? ORDER BY rowid",
+        [id],
+      )
+      .rows.map(([email, person, status, at, reason]) => ({
+        ...(person === null ? { email: String(email) } : { person: String(person) }),
+        status: String(status) as MailStatus,
+        at: String(at),
+        reason: text(reason ?? null),
+      }));
+    return {
+      id,
+      at: String(row[0]),
+      subject: String(row[1]),
+      tag: text(row[2] ?? null),
+      thread: text(row[3] ?? null),
+      status: overallStatus(recipients.map((r) => r.status)),
+      recipients,
+    };
+  }
+
+  /** Notes what the provider says of a mail; how many recipients it changed something for. */
+  mailNews(id: string, news: MailNews): number {
+    const email = news.email?.toLowerCase();
+    let changed = 0;
+    for (const [address, person, status] of this.#sql.exec(
+      "SELECT email, person, status FROM sf_mail_to WHERE mail = ?",
+      [id],
+    ).rows) {
+      if (email !== undefined && address !== email) continue;
+      if (!mailMoves(String(status) as MailStatus, news.status)) continue;
+      // The servers quote the address in what they answer: a person's stays unknown to the app.
+      const reason =
+        person === null || news.reason == null
+          ? (news.reason ?? null)
+          : news.reason.replace(
+              new RegExp(String(address).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"),
+              "their address",
+            );
+      this.#sql.exec(
+        "UPDATE sf_mail_to SET status = ?, at = ?, reason = ? WHERE mail = ? AND email = ?",
+        [news.status, this.#clock.now(), reason?.slice(0, 500) ?? null, id, address ?? null],
+      );
+      changed += 1;
+    }
+    return changed;
   }
 
   /** A person's preferences for this app, as canonical JSON. */
@@ -727,12 +846,5 @@ export class HostState {
 
   clearRate(key: string): void {
     this.#sql.exec("DELETE FROM sf_rate WHERE key = ?", [key]);
-  }
-
-  rememberMailKey(key: string, messageId: string): void {
-    this.#sql.exec("INSERT OR IGNORE INTO sf_mail_key (key, message_id) VALUES (?, ?)", [
-      key,
-      messageId,
-    ]);
   }
 }

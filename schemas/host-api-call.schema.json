@@ -37,6 +37,7 @@
             "step.put",
             "realtime.publish",
             "email.send",
+            "email.get",
             "notification.send",
             "http.fetch",
             "people.get",

@@ -115,6 +115,15 @@ export interface TestAppOptions {
   >;
 }
 
+/** A mail the app sent, and what may come back for it: for `to`, or for all its recipients. */
+export interface MailDelivery extends Delivery {
+  /** What `ctx.email.send` gave, and `ctx.email.get` takes. */
+  id: string;
+  deliver(what?: { to?: string }): void;
+  bounce(what?: { to?: string; reason?: string }): void;
+  complain(what?: { to?: string }): void;
+}
+
 export interface TestDirectoryPerson {
   email: string;
   name?: string;
@@ -239,9 +248,12 @@ export interface TestApp {
   /**
    * What the app sent, by channel. `email` holds the mails the host kept (`ctx.email.send` and
    * the email of `notify`): `to` is the first address, `message` the tag, `content` the mail.
+   * `t.outbox.email[0].bounce({ reason })` plays what comes back, as `deliver` and `complain` do.
    * `in-app` holds the notifications it delivered: `content` is `{ title, body, link }`.
    */
-  readonly outbox: Readonly<Record<"email" | "sms" | "chat" | "in-app", Delivery[]>>;
+  readonly outbox: Readonly<Record<"sms" | "chat" | "in-app", Delivery[]>> & {
+    readonly email: MailDelivery[];
+  };
   /**
    * The realtime messages the app published (`ctx.realtime.publish`), oldest first: what the
    * pages that joined the channel would have received.
@@ -464,14 +476,28 @@ export function testApp(options: TestAppOptions): TestApp {
   // Mail and notifications go through the host: the testApp outbox reads what the host kept.
   Object.defineProperty(outbox, "email", {
     enumerable: true,
-    get: (): Delivery[] =>
-      host.outbox.map((mail) => ({
-        channel: "email",
-        to: mail.to[0]?.email ?? "",
-        message: mail.tag ?? "",
-        content: mail,
-        at: mail.at,
-      })),
+    get: (): MailDelivery[] =>
+      host.outbox.map((mail) => {
+        const news =
+          (status: "delivered" | "bounced" | "complained") =>
+          ({ to, reason }: { to?: string; reason?: string } = {}) => {
+            const all = [...mail.to, ...mail.cc, ...mail.bcc].map((box) => box.email.toLowerCase());
+            if (to !== undefined && !all.includes(to.toLowerCase()))
+              throw new Error(`This mail was not sent to ${to}, but to ${all.join(", ")}.`);
+            host.mailNews(mail.message_id, { status, email: to, reason });
+          };
+        return {
+          id: mail.message_id,
+          channel: "email",
+          to: mail.to[0]?.email ?? "",
+          message: mail.tag ?? "",
+          content: mail,
+          at: mail.at,
+          deliver: news("delivered"),
+          bounce: news("bounced"),
+          complain: news("complained"),
+        };
+      }),
   });
   Object.defineProperty(outbox, "in-app", {
     enumerable: true,

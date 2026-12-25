@@ -181,6 +181,28 @@ const Mailbox = z.strictObject({
  */
 const Recipient = z.union([Mailbox, z.strictObject({ person: z.string().min(1).max(128) })]);
 
+/** The SDK draws it before the mail leaves, so that the app can keep it with its own rows. */
+const MailId = z.string().regex(/^eml_[A-Za-z0-9_-]{1,64}$/);
+const MailThread = z.string().min(1).max(200);
+
+/**
+ * What became of a mail for one recipient. `captured`: a development host kept it. `sent`: the
+ * provider took it. `delivered`: the recipient's server did. `delayed`: it is tried again.
+ * `blocked`: it did not leave, the Organization no longer writes to that address.
+ */
+export const MailStatus = z.enum([
+  "queued",
+  "captured",
+  "sent",
+  "delivered",
+  "delayed",
+  "bounced",
+  "complained",
+  "blocked",
+  "failed",
+]);
+export type MailStatus = z.infer<typeof MailStatus>;
+
 const Attachment = z.strictObject({
   filename: z.string().min(1).max(255),
   content_type: z.string().min(1).max(255),
@@ -816,6 +838,10 @@ export const operations = {
           .optional(),
         /** Two sends with the same key within 24 hours send one mail. */
         idempotency_key: z.string().min(1).max(256).optional(),
+        /** The id the mail takes, drawn by the SDK: a second send with it sends nothing. */
+        id: MailId.optional(),
+        /** What the mail is about, in the app's own words (the id of an invoice). */
+        thread: MailThread.optional(),
       })
       .refine((a) => a.text !== undefined || a.html !== undefined, {
         message: "give text, html or both",
@@ -828,6 +854,35 @@ export const operations = {
       message_id: z.string(),
       deduplicated: z.boolean(),
       status: z.enum(["queued", "captured"]),
+    }),
+  },
+  /** What became of a mail of this app, for 30 days: null when it knows none of this id. */
+  "email.get": {
+    kind: "email",
+    args: z.strictObject({ id: MailId }),
+    result: z.strictObject({
+      mail: z
+        .strictObject({
+          id: z.string(),
+          at: Timestamp,
+          subject: z.string(),
+          tag: z.string().nullable(),
+          thread: z.string().nullable(),
+          /** The state that asks for the most attention among the recipients'. */
+          status: MailStatus,
+          recipients: z.array(
+            z.strictObject({
+              /** One or the other: a person's address stays unknown to the app. */
+              email: z.string().optional(),
+              person: PersonId.optional(),
+              status: MailStatus,
+              at: Timestamp,
+              /** What the recipient's server or the provider said. */
+              reason: z.string().nullable(),
+            }),
+          ),
+        })
+        .nullable(),
     }),
   },
   /**
@@ -1340,6 +1395,7 @@ export const operations = {
 /** The ops guarded by a Trust permission instead of a declared resource, and that permission. */
 export const permissionOps = {
   "email.send": "email.send",
+  "email.get": "email.send",
   "notification.send": "notifications.in-app",
   "http.fetch": "network.fetch",
   "people.get": "directory.members.read",

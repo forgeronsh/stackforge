@@ -88,6 +88,19 @@ t.recover(); // ends them all
 
 The rows a test reads and writes itself (`t.rows`, `t.seed`) never fail.
 
+## Mails
+
+`ctx.email.send` gives an id, and `ctx.email.get(id)` says what became of the mail, recipient by
+recipient. A test plays what comes back:
+
+```ts
+await t.run(orders.remind, { order: "o1" });
+const [mail] = t.outbox.email;
+mail.bounce({ reason: "550 5.1.1 User unknown" }); // or mail.deliver(), mail.complain()
+```
+
+`{ to: "ada@example.com" }` is for one recipient, all of them without it.
+
 ## Realtime
 
 `t.join(channel, { key, presence })` opens a page of the current person on a channel. It is refused
