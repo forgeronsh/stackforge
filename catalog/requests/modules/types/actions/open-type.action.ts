@@ -11,6 +11,5 @@ export const openType = action(
     input: z.object({ id: z.string(), live: z.boolean() }),
     output: RequestType,
   },
-  async ({ id, live }, { catalog, request_types }) =>
-    request_types.save({ ...(await catalog.get(id)), live }),
+  async ({ id, live }, { catalog, kinds }) => kinds.save({ ...(await catalog.get(id)), live }),
 );

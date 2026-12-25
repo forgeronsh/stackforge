@@ -29,7 +29,7 @@ import { addType } from "./modules/types/actions/add-type.action.ts";
 import { openType } from "./modules/types/actions/open-type.action.ts";
 import { saveSetup } from "./modules/types/actions/save-setup.action.ts";
 import { saveType } from "./modules/types/actions/save-type.action.ts";
-import { request_types } from "./modules/types/data/tables/request-types.table.ts";
+import { kinds } from "./modules/types/data/tables/kinds.table.ts";
 import { setups } from "./modules/types/data/tables/setups.table.ts";
 import { typesApi } from "./modules/types/index.ts";
 import { findApprovers } from "./modules/types/queries/find-approvers.query.ts";
@@ -66,7 +66,7 @@ const definitions = [
   openType,
   saveSetup,
   saveType,
-  request_types,
+  kinds,
   setups,
   typesApi,
   findApprovers,

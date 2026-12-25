@@ -3,7 +3,7 @@ import { message, z } from "@stackforge/sdk";
 /** One piece of news about a request, by mail and behind the bell. */
 export const requestNews = message(
   {
-    name: "request.news",
+    name: "request-news",
     description: "A request waits for someone, was answered, sent back, commented, or is late.",
     payload: z.object({
       id: z.string(),

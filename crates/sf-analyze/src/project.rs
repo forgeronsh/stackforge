@@ -1957,8 +1957,9 @@ fn build_manifest(
     );
     resources.insert(
         "realtime".to_owned(),
-        app_resources
-            .and_then(|r| r.get("realtime"))
+        // `realtime` in app.ts (the SDK's place for it), or under `resources` as the manifest.
+        field("realtime")
+            .or_else(|| app_resources.and_then(|r| r.get("realtime")))
             .and_then(Node::to_json)
             .unwrap_or(json!({})),
     );

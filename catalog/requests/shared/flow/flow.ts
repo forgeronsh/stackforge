@@ -5,7 +5,7 @@ import { z } from "@stackforge/sdk";
 
 /** Who a rule asks. The manager and the owner depend on the request, the others on Settings. */
 export const WHO_KEYS = ["manager", "owner", "finance", "direction", "it", "hr", "office"] as const;
-export const WhoKey = z.enum(WHO_KEYS);
+const WhoKey = z.enum(WHO_KEYS);
 export type Who = z.output<typeof WhoKey>;
 
 /** The roles that Settings gives to a team or to people. */
@@ -22,7 +22,7 @@ export const WHO: Readonly<Record<Who, { label: string; title: string }>> = {
   office: { label: "Office", title: "Office" },
 };
 
-export const Condition = z.object({
+const Condition = z.object({
   field: z.enum(["amount", "days"]),
   op: z.literal("over"),
   value: z.number().min(0),
@@ -49,7 +49,7 @@ export const After = z.object({
 });
 export type AfterValue = z.output<typeof After>;
 
-export const StepState = z.enum(["done", "current", "todo", "declined", "skipped"]);
+const StepState = z.enum(["done", "current", "todo", "declined", "skipped"]);
 
 export const Answer = z.object({
   by: z.string(),
@@ -59,7 +59,7 @@ export const Answer = z.object({
 });
 
 /** One person or group that decides, or that has something to do once it is approved. */
-export const Lane = z.object({
+const Lane = z.object({
   id: z.string(),
   kind: z.enum(["approval", "task"]),
   who: WhoKey,

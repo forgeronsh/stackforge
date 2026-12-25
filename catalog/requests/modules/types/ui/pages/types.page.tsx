@@ -17,7 +17,7 @@ import { useKept } from "../../../../shared/ui/kept.ts";
 import { say, sayError } from "../../../../shared/ui/notices.ts";
 import { Waiting } from "../../../../shared/ui/waiting.tsx";
 import { lasts } from "../../../../shared/ui/time.ts";
-import type { answerTimes } from "../../../requests/index.ts";
+import { useUsualTimes } from "../../../../shared/ui/usual-times.ts";
 import type { openType } from "../../actions/open-type.action.ts";
 import type { getSetup } from "../../queries/get-setup.query.ts";
 import { NewType } from "../new-type.tsx";
@@ -80,7 +80,7 @@ function TypeRow({ type, usual }: { type: TypeView; usual: number | undefined })
 function List() {
   const { types, me } = useApp();
   const setup = useKept<typeof getSetup>("types.setup", {}).data;
-  const times = useKept<typeof answerTimes>("requests.answerTimes", {}).data;
+  const times = useUsualTimes();
   if (!me) return <Waiting error={undefined} />;
   return (
     <People of={setup?.people ?? []}>

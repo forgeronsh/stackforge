@@ -24,7 +24,7 @@ import { useKept } from "./kept.ts";
 import { onNotice } from "./notices.ts";
 import "./requests.css";
 
-export type Place = "decide" | "mine" | "all" | "types" | "settings";
+type Place = "decide" | "mine" | "all" | "types" | "settings";
 
 const TYPING =
   "input:not([type=checkbox]), textarea, [contenteditable=true], [role=dialog], [role=menu], [role=listbox]";

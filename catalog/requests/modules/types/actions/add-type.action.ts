@@ -16,14 +16,14 @@ export const addType = action(
     input: z.object({ name: TypeFields.shape.name, from: z.string() }),
     output: RequestType,
   },
-  async ({ name, from }, { catalog, ids, person, request_types }) => {
+  async ({ name, from }, { catalog, ids, person, kinds }) => {
     const all: RequestTypeRow[] = await catalog.all();
     const base: RequestTypeRow = await catalog.get(from);
     const code = codeFor(
       name,
       all.map((t) => t.code),
     );
-    return request_types.insert(
+    return kinds.insert(
       RequestType.copy(base, { id: ids.next("ty"), name, code, ownerId: person.id }),
     );
   },

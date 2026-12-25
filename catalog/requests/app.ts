@@ -22,7 +22,7 @@ export default app({
   },
   resources: {
     // Quotes and other files joined to a request.
-    blob: { maxSize: "25 MB", types: ["image/*", "application/pdf", "text/*", "application/*"] },
+    blob: { maxSize: "25MB", types: ["image/*", "application/pdf", "text/*", "application/*"] },
   },
   permissions: {
     "mcp.expose": {

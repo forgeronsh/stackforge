@@ -11,6 +11,6 @@ export const saveType = action(
     input: z.object({ id: z.string(), ...TypeFields.partial().shape }),
     output: RequestType,
   },
-  async ({ id, ...changes }, { catalog, request_types }) =>
-    request_types.save(RequestType.edit(await catalog.get(id), changes)),
+  async ({ id, ...changes }, { catalog, kinds }) =>
+    kinds.save(RequestType.edit(await catalog.get(id), changes)),
 );

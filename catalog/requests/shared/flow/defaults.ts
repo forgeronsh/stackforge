@@ -1,5 +1,5 @@
 // The request types every Organization starts with. An admin changes them; what changed is kept in
-// the table `request_types`, under the same id.
+// the table `kinds`, under the same id.
 import type { AfterValue, RuleValue, Who } from "./flow.ts";
 import { FormField, type FormFieldValue } from "./form.ts";
 

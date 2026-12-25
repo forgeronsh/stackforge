@@ -1,4 +1,4 @@
-CREATE TABLE "request_types" (
+CREATE TABLE "kinds" (
   "id" TEXT PRIMARY KEY NOT NULL,
   "name" TEXT NOT NULL,
   "line" TEXT NOT NULL,

@@ -5,9 +5,9 @@ import { domainError, service, type Context } from "@stackforge/sdk";
 import { DEFAULT_TYPES } from "../../../shared/flow/defaults.ts";
 import { RequestType, type RequestTypeRow } from "../domain/entities/request-type.entity.ts";
 
-export const catalog = service("catalog", ({ request_types }: Context) => {
+export const catalog = service("catalog", ({ kinds }: Context) => {
   const all = async (): Promise<RequestTypeRow[]> => {
-    const saved: RequestTypeRow[] = await request_types.list({ limit: 200 });
+    const saved: RequestTypeRow[] = await kinds.list({ limit: 200 });
     const byId = new Map(saved.map((t) => [t.id, t]));
     const defaults = DEFAULT_TYPES.map((t) => byId.get(t.id) ?? RequestType.create({ ...t }));
     const known = new Set(DEFAULT_TYPES.map((t) => t.id));
