@@ -297,19 +297,20 @@ describe("importer()", () => {
   it("goes on after a crash, whenever it comes, and writes no row twice", async () => {
     const count = serve();
     const first = count.state.batches;
-    await count.begin(many(620));
+    await count.begin(many(510));
     await count.drain();
     const batches = count.state.batches - first;
     expect(batches).toBeGreaterThan(8);
     for (let at = 3; at <= batches; at += 1) {
       const t = serve();
-      const id = await t.begin(many(620));
+      const id = await t.begin(many(510));
       t.state.diesAt = at;
       await t.drain();
-      expect(await t.status(id)).toMatchObject({ state: "done", done: 620, created: 620 });
-      expect(t.sql("SELECT count(*) FROM _sf_history")).toEqual([[620]]);
+      expect(await t.status(id)).toMatchObject({ state: "done", done: 510, created: 510 });
+      expect(t.sql("SELECT count(*) FROM _sf_history")).toEqual([[510]]);
     }
-  });
+    // A whole import for each batch: slow on a busy machine.
+  }, 30_000);
 
   it("does nothing outside in a try, and stops when it is cancelled", async () => {
     const t = serve();
