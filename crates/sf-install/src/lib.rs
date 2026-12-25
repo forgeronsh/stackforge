@@ -20,6 +20,7 @@
 
 pub mod certificate;
 mod data;
+pub mod erased;
 mod installer;
 pub mod pause;
 mod release;

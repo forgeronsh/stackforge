@@ -12,10 +12,11 @@ use sf_term::Term;
 
 use crate::cli::{
     HeldMails, OnOff, OrgAppArgs, OrgCreateArgs, OrgDeveloperModeArgs, OrgDevelopersCommand,
-    OrgHandleArgs, OrgHeldMailsArgs, OrgIsolationArgs, OrgPauseArgs, OrgRestoreArgs,
+    OrgHandleArgs, OrgHeldMailsArgs, OrgIsolationArgs, OrgPauseArgs, OrgPlaceArgs, OrgRemoveArgs,
+    OrgRestoreArgs,
 };
 use crate::codes;
-use crate::deploy::{Cloud, answer};
+use crate::deploy::{Cloud, answer, human_bytes};
 use crate::failure::Failure;
 use crate::identity::{failure, settings};
 
@@ -313,17 +314,17 @@ pub fn pause_lines(term: &Term, app: &str, view: &Value) {
     }
 }
 
-/// The address of an app's pause in the API.
-fn pause_path(args: &OrgAppArgs) -> Result<(Cloud, String), Failure> {
+/// The address in the API of what a command does to one app: its `pause`, its `removal`.
+fn app_path(args: &OrgAppArgs, what: &str) -> Result<(Cloud, String), Failure> {
     let cloud = Cloud::new()?;
     let org =
         crate::instance::target(&cloud, args.org.org.as_deref(), &args.instance, None)?.address;
-    Ok((cloud, format!("/v1/orgs/{org}/apps/{}/pause", args.app)))
+    Ok((cloud, format!("/v1/orgs/{org}/apps/{}/{what}", args.app)))
 }
 
 /// `stackforge org pause <app>` and `stackforge org resume <app>`.
 pub fn pause(term: &Term, args: &OrgPauseArgs, paused: bool) -> Result<Exit, Failure> {
-    let (cloud, path) = pause_path(&args.app)?;
+    let (cloud, path) = app_path(&args.app, "pause")?;
     let mut body = json!({ "paused": paused });
     if let (Some(message), Some(body)) = (&args.message, body.as_object_mut()) {
         body.insert("message".into(), json!(message));
@@ -335,7 +336,7 @@ pub fn pause(term: &Term, args: &OrgPauseArgs, paused: bool) -> Result<Exit, Fai
 
 /// `stackforge org held-mails <app> [send|drop]`.
 pub fn held_mails(term: &Term, args: &OrgHeldMailsArgs) -> Result<Exit, Failure> {
-    let (cloud, path) = pause_path(&args.app)?;
+    let (cloud, path) = app_path(&args.app, "pause")?;
     let view = match args.then {
         Some(then) => cloud.post_ok(&path, &json!({ "mails": then.word() }))?,
         None => cloud.get(&path)?,
@@ -352,6 +353,104 @@ pub fn held_lines(term: &Term, then: Option<HeldMails>, view: &Value) {
         Some(HeldMails::Drop) => "  They are dropped.".to_owned(),
         None => format!("  {held} mails wait."),
     });
+}
+
+/// `stackforge org remove <app>`: what goes, then, once confirmed, its removal.
+pub fn remove(term: &Term, args: &OrgRemoveArgs) -> Result<Exit, Failure> {
+    let app = &args.app.app;
+    let (cloud, path) = app_path(&args.app, "removal")?;
+    if args.confirm.as_deref() != Some(app.as_str()) {
+        let plan = cloud.get(&path)?;
+        return Err(Failure::new(
+            Finding::error(
+                codes::NEEDS_ANSWER,
+                removal_text(app, args.keep_days, &plan),
+            )
+            .help(format!("add --confirm {app} to go on")),
+        ));
+    }
+    let body = json!({ "days": args.keep_days, "force": args.force });
+    let done = cloud.post_ok(&path, &body)?;
+    let until = done.pointer("/removed/until").and_then(Value::as_str);
+    match until {
+        Some(until) => {
+            term.line(&format!(
+                "  {app} is removed. Its data waits until {}, then it is erased for good.",
+                day(until)
+            ));
+            term.next(
+                &format!("stackforge org put-back {app}"),
+                "puts it back, with its data",
+            );
+        }
+        None => term.line(&format!("  {app} is erased. No backup brings it back.")),
+    }
+    Ok(term.end(Exit::Done, json!({ "app": app, "removal": done })))
+}
+
+/// The day of a date and time of the API.
+fn day(at: &str) -> &str {
+    at.get(..10).unwrap_or(at)
+}
+
+/// What removing an app does, before it is done.
+fn removal_text(app: &str, days: u16, plan: &Value) -> String {
+    let mut text = if days == 0 {
+        format!("Removing {app} erases its data now, and no backup brings it back.")
+    } else {
+        format!(
+            "Removing {app} closes its address. Its data waits {days} days, then is erased for good."
+        )
+    };
+    let size = |name: &str| plan.get(name).and_then(Value::as_u64);
+    if let (Some(database), Some(files)) = (size("database"), size("files")) {
+        text.push_str(&format!(
+            " It holds {} of data and {} of files.",
+            human_bytes(database),
+            human_bytes(files)
+        ));
+    }
+    let used: Vec<&str> = plan
+        .get("usedBy")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !used.is_empty() {
+        text.push_str(&format!(
+            " Other apps call it: {}. They need --force.",
+            used.join(", ")
+        ));
+    }
+    text
+}
+
+/// `stackforge org removed`.
+pub fn removed(term: &Term, args: &OrgPlaceArgs) -> Result<Exit, Failure> {
+    let cloud = Cloud::new()?;
+    let org =
+        crate::instance::target(&cloud, args.org.org.as_deref(), &args.instance, None)?.address;
+    let found = cloud.get(&format!("/v1/orgs/{org}/removed"))?;
+    let apps = found.get("apps").cloned().unwrap_or_else(|| json!([]));
+    let listed = apps.as_array().map(Vec::as_slice).unwrap_or_default();
+    if listed.is_empty() {
+        term.line(&format!("  No app removed from {org} waits."));
+    }
+    for one in listed {
+        let text = |name: &str| one.get(name).and_then(Value::as_str).unwrap_or("?");
+        term.line(&format!("  {}  until {}", text("app"), day(text("until"))));
+    }
+    Ok(term.end(Exit::Done, json!({ "apps": apps })))
+}
+
+/// `stackforge org put-back <app>`.
+pub fn put_back(term: &Term, args: &OrgAppArgs) -> Result<Exit, Failure> {
+    let (cloud, path) = app_path(args, "removal")?;
+    let (status, body) = cloud.raw("DELETE", &path, &[], "application/json")?;
+    answer(status, &body)?;
+    term.line(&format!("  {} is back, with its data.", args.app));
+    Ok(term.end(Exit::Done, json!({ "app": args.app })))
 }
 
 /// A call about one Organization of the account.

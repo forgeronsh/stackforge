@@ -6,6 +6,7 @@ import type { RecordingHeader } from "@stackforge/contracts/host-api";
 
 import {
   recordedBridge,
+  recordedDatabase,
   recordedOutside,
   type HostDeps,
   type Outside,
@@ -49,6 +50,10 @@ export class AppHostObject extends BaseAppHost {
 
   protected override outside(): Outside {
     return recordedOutside(this.#standIns().outside);
+  }
+
+  protected override database(): HostDeps["database"] {
+    return recordedDatabase;
   }
 
   protected override bridges(): HostDeps["bridge"] {
@@ -123,9 +128,7 @@ export default {
     }
     if (path === "/call") return Response.json(await host(body.name!).call(body.call));
     if (path === "/issue")
-      return Response.json({
-        ticket: await host(body.name!).issueRequestTicket(body.actor!, "r1"),
-      });
+      return Response.json(await host(body.name!).issueRequestTicket(body.actor!, "r1"));
     if (path === "/audit") return Response.json(await host(body.name!).audit());
     if (path === "/capability") {
       const props = { host: body.name!, ...(body.ticket ? { ticket: body.ticket } : {}) };

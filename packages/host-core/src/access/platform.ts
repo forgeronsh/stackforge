@@ -211,11 +211,23 @@ const ADMIN_OPS: Record<string, string> = {
   "admin.ai.usage": "usage.read",
   "admin.quotas.get": "apps.read",
   "admin.quotas.set": "apps.write",
+  "admin.embeds.get": "apps.read",
+  "admin.embeds.set": "apps.write",
   "admin.mail.blocked": "apps.read",
   "admin.mail.unblock": "apps.write",
   "admin.secrets.list": "apps.read",
   "admin.secrets.set": "apps.secrets",
   "admin.secrets.delete": "apps.secrets",
+  "admin.connectors.list": "apps.read",
+  "admin.connectors.set": "apps.secrets",
+  "admin.connectors.connect": "apps.secrets",
+  "admin.connectors.delete": "apps.secrets",
+  "admin.oauth.list": "apps.read",
+  "admin.oauth.set": "apps.secrets",
+  "admin.oauth.delete": "apps.secrets",
+  "admin.agents.list": "apps.read",
+  "admin.agents.create": "apps.secrets",
+  "admin.agents.delete": "apps.secrets",
 };
 
 /**

@@ -6,6 +6,7 @@
  */
 
 import { withBase } from "./base.ts";
+import { answerTo, PROOF_HEADER } from "./proof.ts";
 
 /** What travels as JSON: a date arrives as its RFC 3339 text. */
 export type Wire<T> = T extends Date
@@ -57,6 +58,15 @@ async function reply(response: Response): Promise<unknown> {
   );
 }
 
+/**
+ * The secret of the link that led here (`ctx.guests.link`), read once: the browser sends no
+ * fragment, so each call gives it.
+ */
+const linked: Record<string, string> = (() => {
+  const secret = /^#link=([\w-]{43})$/.exec(globalThis.location?.hash ?? "")?.[1];
+  return secret === undefined ? ({} as Record<string, string>) : { "x-stackforge-link": secret };
+})();
+
 /** Runs a query. `query<typeof listGreetings>("greetings.list", { limit: 5 })`. */
 export async function query<D = unknown>(
   name: string,
@@ -65,20 +75,44 @@ export async function query<D = unknown>(
 ): Promise<ResultOf<D>> {
   const search = input === undefined ? "" : `?input=${encodeURIComponent(JSON.stringify(input))}`;
   const response = await fetch(withBase(`/api/${encodeURIComponent(name)}${search}`), {
-    headers: { accept: "application/json" },
+    headers: { accept: "application/json", ...linked },
     credentials: "same-origin",
     ...(init.signal ? { signal: init.signal } : {}),
   });
   return (await reply(response)) as ResultOf<D>;
 }
 
-/** Runs an action. `action<typeof sayHello>("greetings.sayHello", { name: "Ada" })`. */
+/** The challenge of an action open to anyone (see `proof.ts`), if this is what came back. */
+async function challengeOf(response: Response): Promise<string | undefined> {
+  if (response.status !== 428) return undefined;
+  const body = (await response
+    .clone()
+    .json()
+    .catch(() => null)) as { error?: { challenge?: unknown } } | null;
+  const challenge = body?.error?.challenge;
+  return typeof challenge === "string" ? challenge : undefined;
+}
+
+/**
+ * Runs an action. `action<typeof sayHello>("greetings.sayHello", { name: "Ada" })`. At the public
+ * address of the app it first gives the proof of work the door asks for, about a second.
+ */
 export async function action<D = unknown>(name: string, input?: InputOf<D>): Promise<ResultOf<D>> {
-  const response = await fetch(withBase(`/api/${encodeURIComponent(name)}`), {
-    method: "POST",
-    headers: { accept: "application/json", "content-type": "application/json" },
-    credentials: "same-origin",
-    body: JSON.stringify(input ?? {}),
-  });
+  const send = (proof?: string) =>
+    fetch(withBase(`/api/${encodeURIComponent(name)}`), {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/json",
+        ...linked,
+        ...(proof === undefined ? {} : { [PROOF_HEADER]: proof }),
+      },
+      credentials: "same-origin",
+      body: JSON.stringify(input ?? {}),
+    });
+  let response = await send();
+  const challenge = await challengeOf(response);
+  const proof = challenge === undefined ? null : await answerTo(challenge);
+  if (proof !== null) response = await send(proof);
   return (await reply(response)) as ResultOf<D>;
 }

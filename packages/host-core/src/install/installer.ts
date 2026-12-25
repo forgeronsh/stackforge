@@ -12,6 +12,7 @@
  * - Which migrations may run is the {@link MigrationRule}'s call: sf-install runs sf-migrate on
  *   the server; in Forgeron Cloud the build already ran it, and its seal says so.
  */
+import type { ConnectorDeclaration } from "../connectors.ts";
 import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
 import { compareSemver, type TrustEnvelope } from "@stackforge/contracts/trust";
 import { migrationsDigest } from "@stackforge/contracts/deploy";
@@ -20,6 +21,7 @@ import {
   type ConsumedBridge,
   type MailTrigger,
   type ProvidedBridges,
+  type GuestRules,
   type Webhook,
 } from "@stackforge/contracts/manifest";
 
@@ -65,10 +67,16 @@ export interface Release extends SealedRelease {
   crons: CronJob[];
   /** Absent in a version received before webhooks: none. */
   webhooks?: Record<string, Webhook>;
+  /** The events that may leave as webhooks. Absent in a version received before them: none. */
+  leaving?: string[];
   /** Absent in a version received before the triggers of mails: none. */
   mail?: Record<string, MailTrigger>;
+  /** Who may become a guest of the app; absent, it has none. */
+  guests?: GuestRules;
   /** The secrets it declares, for the Vault's screens. Absent on versions kept from before. */
   secrets?: SecretDeclaration[];
+  /** The connectors it declares, for the Administration. Absent on versions kept from before. */
+  connectors?: ConnectorDeclaration[];
   /** The realtime channels (`resources.realtime`); absent in versions kept before M03. */
   realtime?: Record<string, RealtimeChannelRule>;
   receivedAt: string;
@@ -354,8 +362,11 @@ export class Installer {
       realtime: p.realtime,
       crons: p.crons,
       webhooks: p.webhooks,
+      leaving: p.leaving,
       mail: p.mail,
+      ...(p.guests === undefined ? {} : { guests: p.guests }),
       secrets: p.secrets,
+      ...(p.connectors.length === 0 ? {} : { connectors: p.connectors }),
       receivedAt: now,
       history: historyRules(p.manifest),
       about: aboutOf(p.manifest),

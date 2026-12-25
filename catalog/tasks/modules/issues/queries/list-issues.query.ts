@@ -22,14 +22,14 @@ export const listIssues = query(
     }),
     output: z.array(Issue),
   },
-  async (input, { issues, tracker, finder, person, modules }) => {
+  async (input, { issues, tracker, finder, caller, modules }) => {
     const { teamId, creatorId, viewId, archived, trashed, orderBy, limit, ...conditions } = input;
     const teams = (await tracker.readableTeamIds()) as string[];
     const allowed = teamId === undefined ? teams : teams.filter((t) => t === teamId);
     if (allowed.length === 0) return [];
     const asked = IssueFilter.resolve(
       { ...conditions, ...(creatorId ? { creatorIds: [creatorId] } : {}) },
-      person.id,
+      caller.id,
     );
     const views = modules.views as { filterOf(id: string): Promise<typeof asked> };
     const filters = [asked, ...(viewId ? [await views.filterOf(viewId)] : [])];

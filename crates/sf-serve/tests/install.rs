@@ -341,6 +341,116 @@ fn versions_arrive_through_the_admin_socket() {
     let _cleaned = std::fs::remove_dir_all(&root);
 }
 
+/// A server with the app `notes`, installed through `admin.sock` of `root`.
+fn update_config(root: &Path, policy: sf_install::Policy) -> ServeConfig {
+    ServeConfig {
+        server: None,
+        apps: vec![AppConfig {
+            name: "notes".into(),
+            bundle_dir: PathBuf::new(),
+            secrets: BTreeMap::new(),
+            always_on: false,
+        }],
+        state_dir: root.join("state"),
+        listen: "127.0.0.1:0".parse().unwrap(),
+        base_domain: Some("acme.test".into()),
+        js_runtime: std::env::var_os("STACKFORGE_TEST_JS")
+            .map_or_else(|| "bun".into(), PathBuf::from),
+        policy: quick_policy(None),
+        trust: None,
+        sign_in: None,
+        install: Some(InstallConfig {
+            policy,
+            admin_socket: Some(root.join("admin.sock")),
+            admin_token: None,
+        }),
+    }
+}
+
+/// Two workflows rest while the app is updated. The new code takes the path of one, which goes on
+/// with it; the other ends with the version that had it, started again beside the live one.
+#[test]
+fn a_workflow_at_rest_ends_on_the_version_that_follows_it() {
+    let root = std::env::temp_dir().join(format!("sf-serve-update-{}", std::process::id()));
+    let _fresh = std::fs::remove_dir_all(&root).is_ok();
+    std::fs::create_dir_all(&root).unwrap();
+    pin_runtime(&root);
+    let socket = root.join("admin.sock");
+    let config = update_config(&root, policy());
+    let server = serve(config, |_| {}).expect("the server starts (is Bun on the PATH?)");
+    let url = server.url().to_owned();
+    let jobs = json!({ "jobs.background": { "level": "standard" } });
+    let (status, body) = install(&socket, &sealed(&root, "0.1.0", jobs.clone()));
+    assert_eq!(status, 200, "{body}");
+    for name in ["follows", "changes"] {
+        let run = json!({ "workflow": name, "rest": 4000 }).to_string();
+        let (status, reply) = front(&url, "POST", "/run", &run);
+        assert_eq!(status, 200, "{reply}");
+        assert!(reply.contains("\"ok\":true"), "{reply}");
+    }
+    // Both rest before the update.
+    std::thread::sleep(Duration::from_millis(1500));
+    let (status, body) = install(&socket, &sealed(&root, "0.2.0", jobs));
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["outcome"], "live", "{body}");
+    let mut notes = String::new();
+    for _ in 0..100 {
+        notes = front(&url, "GET", "/notes", "").1;
+        if notes.contains("follows on") && notes.contains("changes on") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(notes.contains("follows on 0.2.0"), "{notes}");
+    assert!(notes.contains("changes on 0.1.0"), "{notes}");
+    server.shutdown();
+    let _cleaned = std::fs::remove_dir_all(&root);
+}
+
+/// The version a workflow needs was revoked while it rested: it fails, and says why.
+#[test]
+fn a_workflow_at_rest_does_not_go_on_with_a_revoked_version() {
+    let root = std::env::temp_dir().join(format!("sf-serve-gone-{}", std::process::id()));
+    let _fresh = std::fs::remove_dir_all(&root).is_ok();
+    std::fs::create_dir_all(&root).unwrap();
+    pin_runtime(&root);
+    let socket = root.join("admin.sock");
+    let config = update_config(&root, trusting_forgeron());
+    let told = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let heard = std::sync::Arc::clone(&told);
+    let server = serve(config, move |event| {
+        *heard.lock().unwrap() += &format!("{event:?}\n");
+    })
+    .unwrap();
+    let url = server.url().to_owned();
+    let jobs = json!({ "jobs.background": { "level": "standard" } });
+    let (status, first) = install(&socket, &sealed(&root, "0.1.0", jobs.clone()));
+    assert_eq!(status, 200, "{first}");
+    let run = json!({ "workflow": "changes", "rest": 4000 }).to_string();
+    assert_eq!(front(&url, "POST", "/run", &run).0, 200);
+    std::thread::sleep(Duration::from_millis(1500));
+    let (status, body) = install(&socket, &sealed(&root, "0.2.0", jobs));
+    assert_eq!(status, 200, "{body}");
+    let list = revocation_list(1, Some(&first["digest"])).to_string();
+    let kind = "application/json";
+    let (status, body) = admin(&socket, "POST", "/v1/revocations", kind, list.as_bytes());
+    assert_eq!(status, 200, "{body}");
+    let refused = || told.lock().unwrap().contains("was revoked");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !refused() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{}",
+            told.lock().unwrap()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let notes = front(&url, "GET", "/notes", "").1;
+    assert!(!notes.contains("changes on"), "{notes}");
+    server.shutdown();
+    let _cleaned = std::fs::remove_dir_all(&root);
+}
+
 /// A production server starts empty: an app comes, is updated under load and leaves, without a
 /// restart, and every start finds what was installed.
 #[test]
@@ -434,8 +544,62 @@ fn an_app_comes_and_goes_without_a_restart() {
     assert_eq!(front(&url, "GET", "/notes", "").0, 404);
     let kept = PathBuf::from(body["kept"].as_str().unwrap());
     assert!(kept.join("data").is_dir());
+
+    // It waits as long as asked, comes back with its data, and is erased when told.
+    let on = |method: &str, path: &str| admin_as("t0ken", &socket, method, path, "text/plain", b"");
+    let (_, waits) = on("GET", "/v1/removed");
+    assert_eq!(waits["apps"][0]["until"], json!(null), "{waits}");
+    let (status, body) = on("DELETE", "/v1/apps/notes?days=30");
+    assert_eq!(status, 200, "{body}");
+    let wait = body["until"].as_i64().unwrap() - body["at"].as_i64().unwrap();
+    assert_eq!(wait, 30 * 86_400);
+    let (status, body) = on("POST", "/v1/removed/notes");
+    assert_eq!(status, 200, "{body}");
+    assert!(front(&url, "GET", "/notes", "").1.contains("kept"));
+    assert_eq!(on("POST", "/v1/removed/notes").0, 404);
+    let (status, body) = on("DELETE", "/v1/apps/notes?days=0");
+    assert_eq!((status, &body["outcome"]), (200, &json!("erased")));
+    assert_eq!(on("GET", "/v1/removed").1, json!({ "apps": [] }));
+    assert_eq!(on("DELETE", "/v1/apps/notes?days=0").0, 404);
+    assert!(!kept.exists());
     server.shutdown();
     let _cleaned = std::fs::remove_dir_all(&root);
+}
+
+fn forgeron_key() -> SigningKey {
+    SigningKey::from_bytes(&[25; 32])
+}
+
+/// Forgeron's signed list, which revokes the version `digest`.
+fn revocation_list(sequence: u64, digest: Option<&Value>) -> Value {
+    let entries: Vec<Value> = digest
+    .iter()
+    .map(|d| json!({ "kind": "bundle", "subject": d, "reason": "malware", "revokedAt": "2026-12-17T11:00:00Z" }))
+    .collect();
+    let kind = "application/vnd.stackforge.revocations+json";
+    let payload = serde_json::to_vec(&json!({
+        "format": "stackforge.revocations/1", "sequence": sequence, "entries": entries,
+        "issuedAt": "2026-12-17T11:00:00Z", "nextUpdate": "2098-12-24T11:00:00Z",
+    }))
+    .unwrap();
+    let sig = forgeron_key().sign(&pre_auth_encoding(kind, &payload));
+    json!({
+        "payloadType": kind, "payload": STANDARD.encode(&payload),
+        "signatures": [{ "keyid": "forgeron-revocation-test", "sig": STANDARD.encode(sig.to_bytes()) }]
+    })
+}
+
+/// The policy of a server that takes Forgeron's lists.
+fn trusting_forgeron() -> sf_install::Policy {
+    let mut trusted = policy();
+    let mut root = serde_json::to_value(&trusted.root).unwrap();
+    root["authorities"].as_array_mut().unwrap().push(json!({
+        "id": "forgeron-revocation-test", "role": "revocation",
+        "key": { "alg": "ed25519", "spki": ed25519_spki(&forgeron_key().verifying_key()) },
+        "validFrom": "2026-01-01T00:00:00Z"
+    }));
+    trusted.root = serde_json::from_value(root).unwrap();
+    trusted
 }
 
 /// Answers every request with what `list` holds, or 404.
@@ -471,32 +635,8 @@ fn forgeron(list: std::sync::Arc<std::sync::Mutex<Option<Value>>>) -> String {
 /// the next list from its operator.
 #[test]
 fn a_server_learns_what_forgeron_revoked() {
-    let forgeron_key = SigningKey::from_bytes(&[25; 32]);
-    let list = |sequence: u64, digest: Option<&Value>| {
-        let entries: Vec<Value> = digest
-            .iter()
-            .map(|d| json!({ "kind": "bundle", "subject": d, "reason": "malware", "revokedAt": "2026-12-17T11:00:00Z" }))
-            .collect();
-        let kind = "application/vnd.stackforge.revocations+json";
-        let payload = serde_json::to_vec(&json!({
-            "format": "stackforge.revocations/1", "sequence": sequence, "entries": entries,
-            "issuedAt": "2026-12-17T11:00:00Z", "nextUpdate": "2098-12-24T11:00:00Z",
-        }))
-        .unwrap();
-        let sig = forgeron_key.sign(&pre_auth_encoding(kind, &payload));
-        json!({
-            "payloadType": kind, "payload": STANDARD.encode(&payload),
-            "signatures": [{ "keyid": "forgeron-revocation-test", "sig": STANDARD.encode(sig.to_bytes()) }]
-        })
-    };
-    let mut trusted = policy();
-    let mut root = serde_json::to_value(&trusted.root).unwrap();
-    root["authorities"].as_array_mut().unwrap().push(json!({
-        "id": "forgeron-revocation-test", "role": "revocation",
-        "key": { "alg": "ed25519", "spki": ed25519_spki(&forgeron_key.verifying_key()) },
-        "validFrom": "2026-01-01T00:00:00Z"
-    }));
-    trusted.root = serde_json::from_value(root).unwrap();
+    let list = revocation_list;
+    let trusted = trusting_forgeron();
 
     let root = std::env::temp_dir().join(format!("sf-serve-revoked-{}", std::process::id()));
     let _fresh = std::fs::remove_dir_all(&root).is_ok();
@@ -551,11 +691,20 @@ fn a_server_learns_what_forgeron_revoked() {
         report()["live"],
         json!([{ "app": "notes", "version": "0.1.0", "reason": "malware", "paused": false }])
     );
-    let mails: Vec<String> = std::fs::read_dir(root.join("state/outbox"))
-        .unwrap()
-        .map(|mail| std::fs::read_to_string(mail.unwrap().path()).unwrap())
-        .filter(|mail| mail.contains("Subject: Forgeron revoked an app you use"))
-        .collect();
+    // The mail leaves after the list is kept, so it may come a moment later.
+    let told = || -> Vec<String> {
+        std::fs::read_dir(root.join("state/outbox"))
+            .into_iter()
+            .flatten()
+            .map(|mail| std::fs::read_to_string(mail.unwrap().path()).unwrap())
+            .filter(|mail| mail.contains("Subject: Forgeron revoked an app you use"))
+            .collect()
+    };
+    while told().is_empty() {
+        assert!(std::time::Instant::now() < deadline, "no mail");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mails = told();
     assert_eq!(mails.len(), 1, "{mails:?}");
     assert!(mails[0].contains("To: ada@acme.test"), "{mails:?}");
 

@@ -1,0 +1,285 @@
+{
+  "suite": "host-api/1",
+  "group": "settings",
+  "title": "Settings and flags: the values that concern whoever calls, and no other",
+  "header": {
+    "now": "2026-12-17T09:00:00Z",
+    "app": {
+      "id": "moreau.tasks",
+      "version": "1.4.0"
+    },
+    "resources": [],
+    "tickets": {
+      "t-lea": {
+        "kind": "user",
+        "id": "per_lea"
+      },
+      "t-max": {
+        "kind": "user",
+        "id": "per_max"
+      },
+      "t-out": {
+        "kind": "user",
+        "id": "per_out"
+      },
+      "t-job": {
+        "kind": "job",
+        "id": "nightly"
+      }
+    },
+    "people": {
+      "per_lea": {
+        "email": "lea@moreau.fr",
+        "teams": ["sales", "finance"]
+      },
+      "per_max": {
+        "email": "max@moreau.fr"
+      },
+      "per_out": {
+        "email": "out@moreau.fr",
+        "teams": ["sales"],
+        "disabled": true
+      }
+    },
+    "teams": {
+      "sales": {
+        "name": "Sales"
+      },
+      "finance": {
+        "name": "Finance"
+      }
+    },
+    "settings": [
+      {
+        "name": "approval.above",
+        "to": "team:finance",
+        "value": 200
+      },
+      {
+        "name": "approval.above",
+        "to": "team:sales",
+        "value": 300
+      },
+      {
+        "name": "theme",
+        "to": "person:per_lea",
+        "value": "dark"
+      },
+      {
+        "name": "theme",
+        "to": "person:per_max",
+        "value": {
+          "any": ["json", 1]
+        }
+      },
+      {
+        "name": "editor",
+        "to": "everyone",
+        "value": true,
+        "percent": 20
+      },
+      {
+        "name": "approval.above",
+        "to": "everyone",
+        "value": 100,
+        "locked": true
+      }
+    ]
+  },
+  "guarantees": [
+    {
+      "id": "HA-SET-01",
+      "title": "A person reads their own values, those of their teams in the order an admin chose, and those of everyone",
+      "steps": [
+        {
+          "call": {
+            "op": "settings.read",
+            "resource": null,
+            "args": {},
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "t-lea"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "values": [
+                {
+                  "name": "approval.above",
+                  "to": "team:finance",
+                  "value": 200
+                },
+                {
+                  "name": "approval.above",
+                  "to": "team:sales",
+                  "value": 300
+                },
+                {
+                  "name": "theme",
+                  "to": "person:per_lea",
+                  "value": "dark"
+                },
+                {
+                  "name": "editor",
+                  "to": "everyone",
+                  "value": true,
+                  "percent": 20
+                },
+                {
+                  "name": "approval.above",
+                  "to": "everyone",
+                  "value": 100,
+                  "locked": true
+                }
+              ]
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "settings.read",
+            "resource": null,
+            "args": {},
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "t-max"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "values": [
+                {
+                  "name": "theme",
+                  "to": "person:per_max",
+                  "value": {
+                    "any": ["json", 1]
+                  }
+                },
+                {
+                  "name": "editor",
+                  "to": "everyone",
+                  "value": true,
+                  "percent": 20
+                },
+                {
+                  "name": "approval.above",
+                  "to": "everyone",
+                  "value": 100,
+                  "locked": true
+                }
+              ]
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-SET-02",
+      "title": "A job, and a call without a ticket, read the values of everyone",
+      "steps": [
+        {
+          "call": {
+            "op": "settings.read",
+            "resource": null,
+            "args": {},
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "t-job"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "values": [
+                {
+                  "name": "editor",
+                  "to": "everyone",
+                  "value": true,
+                  "percent": 20
+                },
+                {
+                  "name": "approval.above",
+                  "to": "everyone",
+                  "value": 100,
+                  "locked": true
+                }
+              ]
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "settings.read",
+            "resource": null,
+            "args": {},
+            "ctx": {
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "values": [
+                {
+                  "name": "editor",
+                  "to": "everyone",
+                  "value": true,
+                  "percent": 20
+                },
+                {
+                  "name": "approval.above",
+                  "to": "everyone",
+                  "value": 100,
+                  "locked": true
+                }
+              ]
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-SET-03",
+      "title": "A person who left has no team",
+      "steps": [
+        {
+          "call": {
+            "op": "settings.read",
+            "resource": null,
+            "args": {},
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "t-out"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "values": [
+                {
+                  "name": "editor",
+                  "to": "everyone",
+                  "value": true,
+                  "percent": 20
+                },
+                {
+                  "name": "approval.above",
+                  "to": "everyone",
+                  "value": 100,
+                  "locked": true
+                }
+              ]
+            }
+          },
+          "audit": []
+        }
+      ]
+    }
+  ]
+}

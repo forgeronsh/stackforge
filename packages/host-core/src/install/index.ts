@@ -19,6 +19,7 @@ export {
   reliesOf,
   revocationOf,
   shownLevel,
+  staleRefusal,
   type HeldRevocations,
 } from "./revocations.ts";
 export {

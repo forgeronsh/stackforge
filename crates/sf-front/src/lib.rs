@@ -15,10 +15,12 @@ pub mod assets;
 mod labels;
 mod lasting;
 pub mod live;
+mod public;
 pub mod realtime;
 pub mod routes;
 
 pub use labels::ByLabel;
+pub use public::frame_ancestors;
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -116,6 +118,24 @@ pub trait OwnRight: Send + Sync {
     fn answer(&self, rest: String, request: Request) -> BoxFuture<'_, Response<Body>>;
 }
 
+/// The cookie of a guest's session, at the public address of an app alone.
+pub const GUEST_COOKIE: &str = "__Host-sf_guest";
+/// Where the guests of an app sign in, at its public address.
+pub const GUEST_PATH: &str = "/_sf/guest";
+
+/// Lets the guests of an app in, at its public address.
+pub trait GuestDoor: Send + Sync {
+    /// What the live version opens to its guests (the targets of `guests.sign-in`). Empty: it
+    /// takes none.
+    fn open(&self) -> Vec<String>;
+    /// The id of the guest whose session `token` is, still open.
+    fn known(&self, token: &str) -> Option<String>;
+    /// What the link to one page whose secret is `token` opens, as the app reads it.
+    fn link(&self, token: &str) -> Option<serde_json::Value>;
+    /// Answers [`GUEST_PATH`] and what is below; `visitor` is who asks, without their address.
+    fn answer(&self, visitor: String, request: Request) -> BoxFuture<'_, Response<Body>>;
+}
+
 /// Where the front answers the addresses of files (`/_sf/files/<token>`, from `blob.url`).
 pub const FILES_PREFIX: &str = "/_sf/files/";
 /// Where the front receives webhooks (`/_sf/hooks/<name>`).
@@ -184,13 +204,23 @@ impl IntoResponse for Limited {
 
 /// Keeps the log of what an app runs, and says when it runs too much.
 pub trait Runs: Send + Sync {
-    /// Counts a request, of `person` when someone is signed in, before anything of it reaches
-    /// the app.
+    /// Counts a request of `actor` before anything of it reaches the app.
     ///
     /// # Errors
-    /// When the person or the app is over what it may do in a minute.
-    fn admit(&self, _person: Option<&str>) -> Result<(), Limited> {
+    /// When the person, the visitor or the app is over what it may do in a minute.
+    fn admit(&self, _actor: &Actor) -> Result<(), Limited> {
         Ok(())
+    }
+
+    /// What the live version opens to anyone, at its public address (the targets of
+    /// `public.expose`). Empty: it has no public address.
+    fn open(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// The sites that may show the `embed` pages of the app in a frame.
+    fn embeds(&self) -> Vec<String> {
+        Vec::new()
     }
 
     /// A request goes to the app; what it returns hears how it ended. `None`: nobody follows it.
@@ -336,6 +366,8 @@ pub struct Front {
     pub files: Option<Arc<dyn OwnRight>>,
     /// What other services post to the app.
     pub hooks: Option<Arc<dyn OwnRight>>,
+    /// Who lets the guests of the app in. `None`: it takes none.
+    pub guests: Option<Arc<dyn GuestDoor>>,
     /// Who keeps the log of what the app runs.
     pub runs: Option<Arc<dyn Runs>>,
     /// Whether it is paused. `None`: nothing pauses it.
@@ -348,9 +380,34 @@ impl Front {
     }
 }
 
-/// The front as an axum router.
+impl Front {
+    /// What the app opens to anyone now.
+    fn open(&self) -> Vec<String> {
+        self.runs.as_ref().map(|r| r.open()).unwrap_or_default()
+    }
+
+    /// What the app opens to its guests now.
+    fn open_to_guests(&self) -> Vec<String> {
+        self.guests.as_ref().map(|g| g.open()).unwrap_or_default()
+    }
+
+    /// Whether the app has a public address now.
+    fn is_public(&self) -> bool {
+        !self.open().is_empty() || !self.open_to_guests().is_empty()
+    }
+}
+
+/// The front as an axum router: the app at every address, and what it opens to anyone at
+/// `<app>-public.localhost`.
 pub fn router(front: Arc<Front>) -> axum::Router {
-    axum::Router::new().fallback(handle).with_state(front)
+    axum::Router::new().fallback(only).with_state(front)
+}
+
+async fn only(State(front): State<Arc<Front>>, request: Request) -> Response<Body> {
+    if public::is_local(request.headers()) {
+        return public::visit(&front, request).await;
+    }
+    handle(State(front), request).await
 }
 
 /// The apps of a server, by the first label of their address.
@@ -358,10 +415,24 @@ pub struct Sites {
     /// The domain the apps live under (`acme.forgeron.cloud`): `notes.acme.forgeron.cloud` goes
     /// to `notes`. `None` takes the first label of any address (`notes.localhost`).
     pub base_domain: Option<String>,
+    /// The domains of their own that apps have, and the label of each one's app:
+    /// `support.acme.com` goes to `helpdesk`.
+    pub domains: BTreeMap<String, String>,
     /// The apps, which may come and go while the server runs.
     pub apps: ByLabel<Arc<Front>>,
     /// Sites that are not apps, by their label (`sign-in`).
     pub sites: BTreeMap<String, Arc<dyn Site>>,
+}
+
+/// The name in a `Host` header, without its port, in lower case.
+#[must_use]
+pub fn host_name(host: &str) -> String {
+    let host = host.trim();
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    };
+    name.trim_end_matches('.').to_ascii_lowercase()
 }
 
 impl Sites {
@@ -375,18 +446,21 @@ impl Sites {
     #[must_use]
     pub fn labels(&self) -> Vec<String> {
         let mut labels = self.apps.labels();
+        let open = self.apps.all().into_iter();
+        labels.extend(
+            open.filter(|(_, front)| front.is_public())
+                .map(|(label, _)| public::address_of(&label)),
+        );
         labels.extend(self.sites.keys().cloned());
         labels
     }
 
-    /// The first label of an address under the base domain.
+    /// The first label of an address under the base domain, or of the app whose domain it is.
     fn label(&self, host: &str) -> Option<String> {
-        let host = host.trim().trim_end_matches('.');
-        let host = match host.rsplit_once(':') {
-            Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
-            _ => host,
-        };
-        let host = host.to_ascii_lowercase();
+        let host = host_name(host);
+        if let Some(label) = self.domains.get(&host) {
+            return Some(label.clone());
+        }
         let label = match &self.base_domain {
             Some(base) => {
                 let base = base.trim_end_matches('.').to_ascii_lowercase();
@@ -419,6 +493,10 @@ async fn route(State(sites): State<Arc<Sites>>, request: Request) -> Response<Bo
     }
     if let Some(site) = sites.sites.get(&label) {
         return site.answer(request).await;
+    }
+    // After the apps and the sites: an app named `notes-public` keeps its address.
+    if let Some(front) = public::app_of(&label).and_then(|app| sites.apps.get(app)) {
+        return public::visit(&front, request).await;
     }
     status_page(StatusCode::NOT_FOUND, "No app at this address.")
 }
@@ -473,7 +551,14 @@ async fn handle(State(front): State<Arc<Front>>, request: Request) -> Response<B
         }
         admission => admission,
     };
-    let answer = assets::answer(front.assets.as_deref(), &method, &path, request.headers());
+    let answer = match &admission {
+        // A machine calls the API: what is made for browsers is not for it.
+        Some(Admission::Pass {
+            actor: Actor::Machine { .. },
+            ..
+        }) => assets::Answer::App,
+        _ => assets::answer(front.assets.as_deref(), &method, &path, request.headers()),
+    };
     let (response, asset) = if path.starts_with(CALLBACK_PREFIX) {
         (status_page(StatusCode::NOT_FOUND, "Not found."), false)
     } else if let Some(Admission::Answer(response)) = admission {
@@ -651,12 +736,12 @@ async fn forward_while(
     for name in names {
         parts.headers.remove(name);
     }
-    let person = match &actor {
-        Actor::User(person) => Some(person.as_str()),
-        _ => None,
-    };
+    if matches!(actor, Actor::Machine { .. }) {
+        // The app gets the machine's name and levels, never its key.
+        parts.headers.remove(header::AUTHORIZATION);
+    }
     if let Some(runs) = &front.runs
-        && let Err(limited) = runs.admit(person)
+        && let Err(limited) = runs.admit(&actor)
     {
         return limited.into_response();
     }
@@ -860,6 +945,7 @@ mod tests {
             realtime: None,
             files: None,
             hooks: None,
+            guests: None,
             paused: None,
             runs: None,
         })
@@ -868,6 +954,7 @@ mod tests {
     fn sites(base: Option<&str>) -> Sites {
         Sites {
             base_domain: base.map(str::to_owned),
+            domains: BTreeMap::from([("support.acme.example".to_owned(), "tasks".to_owned())]),
             apps: BTreeMap::from([("notes".to_owned(), front()), ("tasks".to_owned(), front())])
                 .into(),
             sites: BTreeMap::new(),
@@ -971,6 +1058,8 @@ mod tests {
         assert!(s.app_for("x.notes.acme.forgeron.cloud").is_none());
         assert!(s.app_for("notes.other.forgeron.cloud").is_none());
         assert!(s.app_for("notesacme.forgeron.cloud").is_none());
+        assert!(s.app_for("Support.acme.example:443").is_some());
+        assert!(s.app_for("acme.example").is_none());
     }
 
     #[test]
