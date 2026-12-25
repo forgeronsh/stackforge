@@ -13,6 +13,8 @@ import {
 } from "@stackforge/ui/table";
 import { useEffect, useRef, type ReactNode } from "react";
 
+import { useCrm } from "./store.tsx";
+
 export interface Column<T> {
   key: string;
   label: string;

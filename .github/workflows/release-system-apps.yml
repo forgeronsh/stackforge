@@ -1,9 +1,9 @@
-# Releases the system apps (catalog/hub, catalog/admin) and the base app Tasks (catalog/tasks) of
-# Forgeron Cloud: packs each project, has the Builds service build it and the Seal Worker seal
+# Releases the system apps (catalog/hub, catalog/admin) and the base apps (catalog/tasks,
+# catalog/crm) of Forgeron Cloud: packs each project, has the Builds service build it and the Seal Worker seal
 # it, then reconciles every Organization so it runs the new version. Deploying the platform
 # (deploy-cloud.yml) does not do this: these apps are sealed and published apart from it.
 #
-# Runs on every push to main that changes one of the three apps, and by hand (Actions, Release
+# Runs on every push to main that changes one of these apps, and by hand (Actions, Release
 # system apps, Run workflow; choose one app or all).
 #
 # Secret: SF_OPERATOR_TOKEN, the same repository secret the smoke test of deploy-cloud.yml uses.
@@ -16,6 +16,7 @@ on:
       - "catalog/hub/**"
       - "catalog/admin/**"
       - "catalog/tasks/**"
+      - "catalog/crm/**"
       - ".github/workflows/release-system-apps.yml"
   workflow_dispatch:
     inputs:
@@ -23,7 +24,7 @@ on:
         description: "What to release"
         type: choice
         default: all
-        options: [all, hub, admin, tasks]
+        options: [all, hub, admin, tasks, crm]
 
 permissions: {}
 
@@ -58,8 +59,8 @@ jobs:
             exit 1
           fi
           case "${CHOICE:-all}" in
-            all) apps="hub admin tasks" ;;
-            hub | admin | tasks) apps="$CHOICE" ;;
+            all) apps="hub admin tasks crm" ;;
+            hub | admin | tasks | crm) apps="$CHOICE" ;;
             *) echo "::error::unknown choice $CHOICE"; exit 1 ;;
           esac
           for app in $apps; do
