@@ -9,16 +9,21 @@
  * - A version that stands on something revoked no longer installs, waits or comes back, unless
  *   that is a stolen key and Forgeron's seal, or the day this server took the version, proves it
  *   older than the theft. The live
- *   one is flagged with the reason and keeps serving: C9 never takes an app away from its people.
+ *   one is flagged with the reason and keeps serving.
+ * - A version named by a stop order ({@link verifyStop}) is revoked too, and paused where it is
+ *   live (`pause.ts`). An order holds until its lift is seen, even when it leaves the list.
  */
 import {
   RevocationsSchema,
+  revokedSet,
   revokedUnder,
   TRUST_PAYLOAD_TYPES,
   TrustEnvelopeSchema,
+  verifyStop,
   verifyTrustEnvelope,
   type Revocation,
   type Revocations,
+  type StopOrder,
   type TrustLevel,
   type TrustRoot,
 } from "@stackforge/contracts/trust";
@@ -30,13 +35,43 @@ import {
   type SealPolicy,
 } from "./seal.ts";
 
-/** Whether `envelope` holds a list to put in place of the one of `held` (0: none yet), or why not. */
+/** A list as a server keeps it: the versions the stop orders name are among its `entries`. */
+export type HeldRevocations = Omit<Revocations, "stops"> & {
+  /** The stop orders not lifted, their signatures checked. */
+  orders?: StopOrder[];
+};
+
+/** The orders in force: those `held`, and those of `list`, without the ones lifted. */
+async function ordersOf(
+  list: Revocations,
+  root: TrustRoot,
+  held: readonly StopOrder[],
+): Promise<StopOrder[]> {
+  const revoked = revokedSet(list);
+  const orders = new Map(held.map((o) => [o.id, o]));
+  for (const { order } of list.stops ?? []) {
+    const stop = await verifyStop("stop-order", order, root, revoked);
+    if (stop !== null && !orders.has(stop.id)) orders.set(stop.id, stop);
+  }
+  for (const { lift } of list.stops ?? []) {
+    const lifted = lift === undefined ? null : await verifyStop("stop-lift", lift, root, revoked);
+    if (lifted !== null) orders.delete(lifted.order);
+  }
+  return [...orders.values()];
+}
+
+/**
+ * Whether `envelope` holds a list to put in place of the one of `held` (0: none yet), whose
+ * orders in force were `orders`; or why not. A stop order without its two signatures is left out:
+ * it never makes the list itself refused.
+ */
 export async function acceptRevocations(
   envelope: unknown,
   root: TrustRoot,
   held: number,
   now: string,
-): Promise<{ ok: true; list: Revocations; by: string } | ({ ok: false } & InstallRefusal)> {
+  orders: readonly StopOrder[] = [],
+): Promise<{ ok: true; list: HeldRevocations; by: string } | ({ ok: false } & InstallRefusal)> {
   const refuse = (code: string, message: string) => ({ ok: false as const, code, message });
   const parsed = TrustEnvelopeSchema.safeParse(envelope);
   if (!parsed.success || parsed.data.payloadType !== TRUST_PAYLOAD_TYPES.revocations)
@@ -58,7 +93,20 @@ export async function acceptRevocations(
       "SF6010",
       `The revocation list ${list.data.sequence} is not newer than the one held, ${held}.`,
     );
-  return { ok: true, list: list.data, by: checked.by };
+  const { stops: _signed, ...kept } = list.data;
+  const inForce = await ordersOf(list.data, root, orders);
+  const bundles = new Set(kept.entries.flatMap((e) => (e.kind === "bundle" ? [e.subject] : [])));
+  for (const { versions, reason, issuedAt } of inForce)
+    for (const { digest } of versions) {
+      if (bundles.has(digest)) continue;
+      bundles.add(digest);
+      kept.entries.push({ kind: "bundle", subject: digest, reason, revokedAt: issuedAt });
+    }
+  return {
+    ok: true,
+    list: { ...kept, ...(inForce.length === 0 ? {} : { orders: inForce }) },
+    by: checked.by,
+  };
 }
 
 /** What a release stands on. One kept from before this was recorded: its bundle and its keys. */

@@ -66,6 +66,8 @@ pub(crate) struct Extras {
     pub mailer: Option<Arc<dyn sf_host::Mailer>>,
     /// What other services may post to it (`webhooks` of the manifest).
     pub webhooks: std::collections::BTreeMap<String, sf_host::Webhook>,
+    /// What it does of what became of its mails (`mail` of the manifest).
+    pub mail_triggers: std::collections::BTreeMap<String, sf_host::MailTrigger>,
     /// The failures a developer asks for; `None` but in `stackforge dev`.
     pub faults: Option<Arc<sf_host::Faults>>,
 }
@@ -129,6 +131,7 @@ pub(crate) fn open_host(
         host.serve_admin(admin);
     }
     host.serve_webhooks(extras.webhooks);
+    host.follow_mails(extras.mail_triggers);
     if let Some(mailer) = extras.mailer {
         host.serve_mail(mailer);
     }
@@ -440,6 +443,7 @@ pub(crate) async fn advance(app: &App, socket: &Path, run: &LeasedRun) -> Result
         "cron" => ("cron", "cron"),
         "timer" => ("timer", "timer"),
         "webhook" => ("webhook", "webhook"),
+        "mail" => ("mail", "mail"),
         "workflow" => ("workflow", "workflow"),
         _ => ("queue", "queue"),
     };

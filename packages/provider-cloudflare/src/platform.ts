@@ -191,12 +191,18 @@ export class OrgHostObject extends BaseOrgHost {
   ): Promise<void> {
     const env = this.env as PlatformBindings;
     const apps = [...new Set(versions.map((v) => v.app))];
-    const lines = versions.map((v) => `- ${v.app} ${v.version}: ${REASONS[v.reason] ?? v.reason}`);
+    const lines = versions.map(
+      (v) =>
+        `- ${v.app} ${v.version}: ${REASONS[v.reason] ?? v.reason}${v.paused ? " (paused)" : ""}`,
+    );
+    const paused = versions.some((v) => v.paused)
+      ? " except the paused ones, whose pages, jobs, webhooks and mails are stopped. Their data is kept, and another version starts them again"
+      : "";
     const mail = (to: string) =>
       sendMail(env, handle, {
         to,
         subject: `Forgeron revoked ${apps.length === 1 ? apps[0] : `${apps.length} apps`} in ${handle}`,
-        text: `Forgeron took back something these installed versions stand on:\n\n${lines.join("\n")}\n\nThey can no longer be installed or come back. Those in service still run: open Administration to update or replace them.\n\n${orgOrigin(handle, env.SF_DOMAIN)}\n`,
+        text: `Forgeron took back something these installed versions stand on:\n\n${lines.join("\n")}\n\nThey can no longer be installed or come back. Those in service still run${paused}: open Administration to update or replace them.\n\n${orgOrigin(handle, env.SF_DOMAIN)}\n`,
       });
     // One bad address must not keep the others from knowing, nor write to them again each day.
     const sent = await Promise.allSettled(admins.map(mail));

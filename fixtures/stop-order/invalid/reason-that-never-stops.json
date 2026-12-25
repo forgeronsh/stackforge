@@ -1,0 +1,15 @@
+{
+  "format": "stackforge.stop-order/1",
+  "id": "stop_01JFXAAAAAAAAAAAAAAAAAAAAA",
+  "app": "nordlys.crm",
+  "versions": [
+    {
+      "version": "2.4.0",
+      "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f"
+    }
+  ],
+  "reason": "policy",
+  "message": "This version sends the contacts to an unknown server.",
+  "safeVersion": "2.3.1",
+  "issuedAt": "2026-12-19T09:00:00Z"
+}

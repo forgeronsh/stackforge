@@ -181,6 +181,12 @@ export interface Administration {
       limit: number | null,
     ): Admin<"admin.quotas.set">;
   };
+  /** The addresses the apps no longer write to: they do not exist, or their owner complained. */
+  readonly mail: {
+    blocked(filter?: OpArgs<"admin.mail.blocked">): Admin<"admin.mail.blocked">;
+    /** Lets the apps write to it again; false when it was not blocked. */
+    unblock(email: string): Promise<boolean>;
+  };
   readonly audit: {
     search(filter?: OpArgs<"admin.audit.search">): Admin<"admin.audit.search">;
   };

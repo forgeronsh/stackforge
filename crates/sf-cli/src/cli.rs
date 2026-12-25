@@ -49,7 +49,7 @@ pub enum Command {
     /// The jobs of the app `stackforge dev` runs: when each fires next, or run one now
     #[command(args_conflicts_with_subcommands = true)]
     Jobs(JobsArgs),
-    /// Make things happen to the app `stackforge dev` runs: a call that fails
+    /// Make things happen to the app `stackforge dev` runs: a call that fails, a webhook
     #[command(subcommand)]
     Simulate(SimulateCommand),
     /// Build a .sfb bundle, not sealed
@@ -168,7 +168,7 @@ pub struct LogsArgs {
     pub failed: bool,
 
     /// Only this kind of run
-    #[arg(long, value_parser = ["request", "api", "mcp", "bridge", "cron", "timer", "queue", "webhook", "workflow"])]
+    #[arg(long, value_parser = ["request", "api", "mcp", "bridge", "cron", "timer", "queue", "webhook", "mail", "workflow"])]
     pub kind: Option<String>,
 
     /// Only this operation, job or queue (`deals.move`)
@@ -1099,6 +1099,30 @@ pub struct JobsRunArgs {
 pub enum SimulateCommand {
     /// Make a call of the app fail as in production; without a call, list the failures in force
     Fail(SimulateFailArgs),
+    /// Hand the app a webhook, as if its service had sent it; without a name, list its webhooks
+    Webhook(SimulateWebhookArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SimulateWebhookArgs {
+    /// The name of the trigger
+    pub name: Option<String>,
+
+    /// What the service sends, in JSON, or @file.json
+    #[arg(long, value_name = "JSON", requires = "name", default_value = "{}")]
+    pub data: String,
+
+    /// What happened, in the service's words (without it: the first event the trigger listens to)
+    #[arg(long, requires = "name")]
+    pub event: Option<String>,
+
+    /// The id of the delivery: the same one sent again starts nothing
+    #[arg(long, requires = "name")]
+    pub id: Option<String>,
+
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]

@@ -84,6 +84,17 @@ const JSON_BYTES = 8 * 1024 * 1024;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 /** What only the owner of an Organization reads and sets, under `/v1/orgs/{org}/`. */
 const OWNER_ONLY = ["developers", "developer-mode", "isolation", "ai", "developer", "partner"];
+/** What an owner says of an app's pause, or of the mails that waited; `null` when malformed. */
+function pauseRequest(
+  given: unknown,
+): { mails: "send" | "drop" } | { paused: boolean; message: string | null } | null {
+  const { paused, message, mails } = (given ?? {}) as Record<string, unknown>;
+  if (mails === "send" || mails === "drop") return paused === undefined ? { mails } : null;
+  if (typeof paused !== "boolean" || (message !== undefined && typeof message !== "string"))
+    return null;
+  const text = message?.trim() ?? "";
+  return text.length > 500 ? null : { paused, message: text === "" ? null : text };
+}
 const DEPLOY_ID = /^dep_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 /** An `ApiError` (C7). */
@@ -526,6 +537,28 @@ export async function deployApi(
       const found = await host.appQuotas(app, request.method === "POST" ? set.data : undefined);
       if (found === null) return apiError(404, "SF7001", `There is no app ${app} in ${label}.`);
       return "message" in found ? apiError(409, "SF7001", found.message) : ok(found);
+    }
+    // Pausing an app, or running it again, is its owner's, whoever made it.
+    if (parts.length === 5 && parts[4] === "pause") {
+      if (organization.owner !== signed.account)
+        return apiError(403, "SF7002", `Only the owner of ${org} pauses its apps.`);
+      if (request.method !== "GET" && request.method !== "POST")
+        return apiError(405, "SF7001", "GET, or POST {paused, message} or {mails}.");
+      const asked = request.method === "POST" ? pauseRequest(body()) : undefined;
+      if (asked === null)
+        return apiError(
+          400,
+          "SF7001",
+          "POST {paused: true or false, message}, or {mails: send or drop}.",
+        );
+      const found =
+        asked === undefined
+          ? await host.appPause(app)
+          : "mails" in asked
+            ? await host.settleHeldMails(app, asked.mails)
+            : await host.setAppPause(app, asked, signed.account);
+      if (found === null) return apiError(404, "SF7001", `There is no app ${app} in ${label}.`);
+      return "refused" in found ? apiError(409, "SF6005", found.refused) : ok(found);
     }
     const [owner] = app.split(".");
     if (owner !== org && owner !== signed.handle)

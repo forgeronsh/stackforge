@@ -27,7 +27,7 @@ import { Failure } from "./failure.ts";
 import { WEBHOOK_BYTES } from "./webhooks.ts";
 
 export type Work = NonNullable<z.output<(typeof operations)["database.batch"]["args"]>["work"]>;
-type Start = Omit<NonNullable<Work["start"]>[number], "kind"> & { kind: DueRun["kind"] };
+export type Start = Omit<NonNullable<Work["start"]>[number], "kind"> & { kind: DueRun["kind"] };
 
 /** A run handed to the app, as the callback `run.advance` carries it. */
 export type DueRun = RunAdvance["run"];

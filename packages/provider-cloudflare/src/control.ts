@@ -11,7 +11,7 @@ import { regionStub } from "./jurisdiction.ts";
 import { DEFAULT_REGION, REGIONS, parseRegion, type Region } from "./region.tsx";
 import { DurableObject } from "cloudflare:workers";
 import type { SignatureEntry } from "@stackforge/contracts/bundle";
-import type { Revocations, TrustEnvelope, TrustRoot } from "@stackforge/contracts/trust";
+import type { Revocations, StopOrder, TrustEnvelope, TrustRoot } from "@stackforge/contracts/trust";
 
 import { fromBase64, toBase64, ulid } from "@stackforge/host-core";
 import type { HistoryEntry, InstallState } from "@stackforge/host-core/install";
@@ -30,7 +30,12 @@ import { r2BackupStore, type BackupStore } from "./backup.ts";
 import type { BuildObject } from "./builds.ts";
 import type { StoredIcon } from "./icon.ts";
 import { systemKey, type OrgBindings, type OrgHostObject } from "./org.ts";
-import type { NewRevocation, RevocationRefusal, SignedRevocations } from "./revocations.ts";
+import type {
+  NewRevocation,
+  NewStop,
+  RevocationRefusal,
+  SignedRevocations,
+} from "./revocations.ts";
 import type SealService from "./seal-worker.ts";
 import { addSeal } from "./seal.ts";
 import { blobKey, r2BlobStore, type BlobStore } from "./deploys.ts";
@@ -364,13 +369,18 @@ export class ControlObject extends DurableObject<ControlBindings> {
     return this.#revocationList()?.envelope ?? null;
   }
 
-  /** The bundles taken back, by digest. */
+  /** The bundles taken back or stopped, by digest. */
   #revokedBundles(): Set<string> {
     const envelope = this.revocations();
     if (envelope === null) return new Set();
-    const text = new TextDecoder().decode(fromBase64(envelope.payload));
-    const { entries } = JSON.parse(text) as Revocations;
-    return new Set(entries.filter((e) => e.kind === "bundle").map((e) => e.subject));
+    const read = <T>(signed: TrustEnvelope) =>
+      JSON.parse(new TextDecoder().decode(fromBase64(signed.payload))) as T;
+    const { entries, stops = [] } = read<Revocations>(envelope);
+    const orders = stops.filter((s) => s.lift === undefined).map((s) => read<StopOrder>(s.order));
+    return new Set([
+      ...entries.filter((e) => e.kind === "bundle").map((e) => e.subject),
+      ...orders.flatMap((o) => o.versions.map((v) => v.digest)),
+    ]);
   }
 
   /** Reads the list again from the Seal Worker, which signs it anew each day. */
@@ -452,6 +462,48 @@ export class ControlObject extends DurableObject<ControlBindings> {
     const seal = this.env.SF_SEAL;
     if (seal === undefined) return { ok: false, reason: "not_configured" };
     const done = await seal.revoke(entry);
+    if (!done.ok) return done;
+    this.#keepRevocations(done);
+    return { ok: true, sequence: done.sequence, ...(await this.#spreadRevocations()) };
+  }
+
+  /**
+   * Pauses dangerous versions of an app everywhere they run (C9, stop order). Nothing is signed
+   * before the operator gave back, as `confirm`, how many servers run them: the first call tells.
+   */
+  async stop(
+    order: NewStop,
+    confirm: number | null,
+  ): Promise<
+    | { ok: true; signed: false; running: string[] }
+    | { ok: true; signed: true; order: string; sent: number; waiting: string[] }
+    | { ok: false; reason: RevocationRefusal | "count_changed"; running?: string[] }
+  > {
+    const seal = this.env.SF_SEAL;
+    if (seal === undefined) return { ok: false, reason: "not_configured" };
+    const digests = order.versions.map((v) => v.digest);
+    const running: string[] = [];
+    for (const handle of this.#handles())
+      if (await this.#org(handle).runsOneOf(order.app, digests)) running.push(handle);
+    if (confirm === null) return { ok: true, signed: false, running };
+    if (confirm !== running.length) return { ok: false, reason: "count_changed", running };
+    const done = await seal.stop(order);
+    if (!done.ok) return done;
+    this.#keepRevocations(done);
+    return { ok: true, signed: true, order: done.order.id, ...(await this.#spreadRevocations()) };
+  }
+
+  /** Ends a stop order everywhere. */
+  async liftStop(
+    order: string,
+    message?: string,
+  ): Promise<
+    | { ok: true; sequence: number; sent: number; waiting: string[] }
+    | { ok: false; reason: RevocationRefusal }
+  > {
+    const seal = this.env.SF_SEAL;
+    if (seal === undefined) return { ok: false, reason: "not_configured" };
+    const done = await seal.lift(order, message);
     if (!done.ok) return done;
     this.#keepRevocations(done);
     return { ok: true, sequence: done.sequence, ...(await this.#spreadRevocations()) };

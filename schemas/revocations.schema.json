@@ -30,6 +30,25 @@
           "items": {
             "$ref": "#/$defs/Revocation"
           }
+        },
+        "stops": {
+          "maxItems": 1000,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "order": {
+                "$ref": "#/$defs/TrustEnvelope"
+              },
+              "lift": {
+                "$ref": "#/$defs/TrustEnvelope"
+              }
+            },
+            "required": [
+              "order"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
@@ -93,6 +112,88 @@
         "subject",
         "reason",
         "revokedAt"
+      ],
+      "additionalProperties": false
+    },
+    "TrustEnvelope": {
+      "type": "object",
+      "properties": {
+        "payloadType": {
+          "type": "string",
+          "enum": [
+            "application/vnd.stackforge.countersign+json",
+            "application/vnd.stackforge.clearance+json",
+            "application/vnd.stackforge.partner-approval+json",
+            "application/vnd.stackforge.revocations+json",
+            "application/vnd.stackforge.stop-order+json",
+            "application/vnd.stackforge.stop-lift+json",
+            "application/vnd.stackforge.runtime-release+json",
+            "application/vnd.stackforge.integrity-report+json",
+            "application/vnd.stackforge.integrity-verdict+json",
+            "application/vnd.stackforge.trust-root+json"
+          ]
+        },
+        "payload": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+        },
+        "signatures": {
+          "minItems": 1,
+          "maxItems": 4,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TrustSignature"
+          }
+        }
+      },
+      "required": [
+        "payloadType",
+        "payload",
+        "signatures"
+      ],
+      "additionalProperties": false,
+      "description": "A signed Trust document (DSSE)"
+    },
+    "TrustSignature": {
+      "type": "object",
+      "properties": {
+        "keyid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "sig": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+        },
+        "certificate": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+        },
+        "webauthn": {
+          "type": "object",
+          "properties": {
+            "authenticatorData": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]*$"
+            },
+            "clientDataJSON": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]*$"
+            }
+          },
+          "required": [
+            "authenticatorData",
+            "clientDataJSON"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "keyid",
+        "sig"
       ],
       "additionalProperties": false
     }

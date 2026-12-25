@@ -380,6 +380,11 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             typed::<ops::HostOpsAdminQuotasSetArgs>(args)?;
             ok(within(int(args, "limit"), 0, i64::MAX))
         }
+        "admin.mail.blocked" => {
+            typed::<ops::HostOpsAdminMailBlockedArgs>(args)?;
+            ok(within(int(args, "limit"), 1, 500))
+        }
+        "admin.mail.unblock" => typed::<ops::HostOpsAdminMailUnblockArgs>(args),
         "telemetry.write" => {
             typed::<ops::HostOpsTelemetryWriteArgs>(args)?;
             let spans = args.get("spans").and_then(Value::as_array);

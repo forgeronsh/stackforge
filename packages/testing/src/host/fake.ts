@@ -5,18 +5,23 @@ import {
   type QuotaName,
   type QuotaView,
 } from "@stackforge/contracts/host-api";
+import type { MailTrigger } from "@stackforge/contracts/manifest";
 import {
   answerFile,
   aiLines,
   AppDatabase,
   Host,
   HostState,
+  MAIL_BLOCKED,
+  MAIL_NOBODY,
   Quotas,
   Telemetry,
   WORK_DATABASE,
   WorkStore,
   localDatabases,
   recordedAi,
+  mailBlocks,
+  mailRuns,
   recordedBridge,
   recordedOutside,
   scalar,
@@ -97,6 +102,8 @@ export class HostFake {
   /** The failures a test asks for: `host.faults.add("email.send", { times: 2 })`. */
   readonly faults = new Faults();
   readonly #host: Host;
+  /** The addresses that sent a mail back: the next ones do not leave for them. */
+  readonly #blocked = new Set<string>();
   /** The database that keeps the app's runs, beside its tables. */
   #work: SqlDriver | undefined;
   #runs: WorkStore | undefined;
@@ -120,6 +127,8 @@ export class HostFake {
       admin?: (op: string, args: unknown, by: string) => unknown;
       /** The size and types of files the app declared, as the manifest's `resources.blob`. */
       files?: FileLimits;
+      /** What the app does of what became of its mails, by name (`mail` of the manifest). */
+      mail?: Readonly<Record<string, MailTrigger>>;
       /** The manifest's `bridges.consumes`, and who answers the calls (Bridges v1). */
       bridges?: HostSetup["bridges"];
       bridge?: HostDeps["bridge"];
@@ -242,7 +251,14 @@ export class HostFake {
           }),
       },
     );
-    this.mailNews = (id, news) => state.mailNews(id, news);
+    this.mailNews = (id, news) => {
+      const changes = state.mailChanges(id, news);
+      if (mailBlocks(news.status)) for (const { email } of changes) this.#blocked.add(email);
+      const runs = mailRuns(options.mail ?? {}, changes);
+      if (runs.length > 0) this.runs.start(runs, Date.parse(now()));
+      state.noteMail(changes);
+      return changes.length;
+    };
     this.quotas = {
       read: () => quotas.view(sizeOf(drivers), () => this.#host.fileBytes()),
       set: (name, limit) => quotas.set(name, limit),
@@ -318,8 +334,21 @@ export class HostFake {
   }
 
   /** Answers one call. Never rejects for a refusal: every failure is a HostReply. */
-  call(input: unknown): Promise<HostReply> {
-    return this.#host.call(input);
+  async call(input: unknown): Promise<HostReply> {
+    const before = this.outbox.length;
+    const reply = await this.#host.call(input);
+    if (this.#blocked.size > 0) for (const mail of this.outbox.slice(before)) this.#hold(mail);
+    return reply;
+  }
+
+  /** What a host that sends does of a mail to an address that sent one back. */
+  #hold({ message_id: id, to, cc, bcc }: CapturedMail): void {
+    const all = [...to, ...cc, ...bcc].map((box) => box.email.toLowerCase());
+    for (const email of all)
+      if (this.#blocked.has(email))
+        this.mailNews(id, { status: "blocked", email, reason: MAIL_BLOCKED });
+    if (to.every((box) => this.#blocked.has(box.email.toLowerCase())))
+      this.mailNews(id, { status: "failed", reason: MAIL_NOBODY });
   }
 
   /** The streaming form of a call: its events, then its reply, one JSON object per line. */

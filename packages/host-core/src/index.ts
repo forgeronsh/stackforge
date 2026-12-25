@@ -36,7 +36,14 @@ export {
 export { dropSearch, isSearchTable } from "./search.ts";
 export { stateFiles, withLegacyFiles } from "./state-files.ts";
 export { isUploadTable, partBytesFor, PartsLost, Uploads, type UploadState } from "./uploads.ts";
-export type { MailNews } from "./mail-states.ts";
+export {
+  MAIL_BLOCKED,
+  MAIL_NOBODY,
+  mailBlocks,
+  mailRuns,
+  type MailChange,
+  type MailNews,
+} from "./mail-states.ts";
 export { md5Hex, sha256 } from "./digest.ts";
 export {
   SqlFailure,
@@ -195,6 +202,7 @@ export {
   WorkStore,
   type Attempt,
   type DueRun,
+  type Start,
   type LeasedRun,
   type Member,
   type RunOutcome,

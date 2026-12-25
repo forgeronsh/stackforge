@@ -7,6 +7,7 @@ import type { InstallPlace } from "../src/grants.ts";
 import type { TrustEnvelope } from "@stackforge/contracts/trust";
 import { DurableObject } from "cloudflare:workers";
 import type { RecordingHeader } from "@stackforge/contracts/host-api";
+import type { MailNews } from "@stackforge/host-core";
 
 import { loadedCode, withPlatformModules, type WorkerModules } from "../src/code.ts";
 import { bridgeDispatch, dispatch } from "../src/dispatch.ts";
@@ -463,9 +464,14 @@ export default {
     const host = env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(hostName));
     if (url.pathname === "/__test/open") {
       const body = (await request.json()) as RecordingHeader &
-        Pick<AppHostConfig, "crons" | "webhooks">;
-      const { crons, webhooks } = body;
-      await host.configure({ ...configFromHeader(body), name: hostName, crons, webhooks });
+        Pick<AppHostConfig, "crons" | "webhooks" | "mail">;
+      const { crons, webhooks, mail } = body;
+      await host.configure({ ...configFromHeader(body), name: hostName, crons, webhooks, mail });
+      return Response.json({ ok: true });
+    }
+    if (url.pathname === "/__test/mail-news") {
+      const { id, ...news } = (await request.json()) as { id: string } & MailNews;
+      await host.mailNews(id, news);
       return Response.json({ ok: true });
     }
     if (url.pathname === "/__test/install") {
@@ -544,7 +550,11 @@ export default {
     if (url.pathname === "/__test/app-host") {
       const { method, args } = (await request.json()) as { method: string; args: unknown[] };
       const target = host as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
-      return Response.json({ result: (await target[method]?.(...args)) ?? null });
+      const result = await target[method]?.(...args);
+      // A streamed answer is read whole: its lines, as text.
+      if (result instanceof ReadableStream)
+        return Response.json({ result: await new Response(result).text() });
+      return Response.json({ result: result ?? null });
     }
     if (url.pathname === "/__test/bucket") {
       // The bytes the bucket holds for a key, base64: what a reader of the bucket would see.

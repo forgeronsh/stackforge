@@ -1,4 +1,4 @@
-import type { WebhookSchema, WEBHOOK_PROVIDERS } from "@stackforge/contracts/manifest";
+import type { MAIL_ENDS, WebhookSchema, WEBHOOK_PROVIDERS } from "@stackforge/contracts/manifest";
 import type { z } from "zod";
 
 import type { Context, JobRun } from "./context.ts";
@@ -46,6 +46,46 @@ export type WebhookDefinition = Branded & {
   readonly run: (delivery: WebhookDelivery, ctx: Context) => Promise<void> | void;
 };
 
+export interface MailStatusSource {
+  /** What to be told of: one of these, or several. */
+  status: MailEnd | readonly [MailEnd, ...MailEnd[]];
+  /** The mails sent with this `tag` alone. By default, all the mails of the app. */
+  tag?: string;
+}
+
+/** How a mail may end for a recipient (`SentMail` says what each means). */
+export type MailEnd = (typeof MAIL_ENDS)[number];
+
+/** What became of a mail the app sent, for one of its recipients. */
+export interface MailStatusDelivery {
+  data: {
+    /** The mail, as `email.send` gave it and `email.get` takes it. */
+    id: string;
+    /** As the mail was sent. */
+    tag: string | null;
+    thread: string | null;
+    /** As the mail named them: a person of the Organization, or an address. */
+    recipient: { email: string } | { person: string };
+    status: MailEnd;
+    /** What the recipient's server said, when it said something. */
+    reason: string | null;
+    at: string;
+  };
+  run: JobRun;
+}
+
+export type MailDefinition = Branded & {
+  readonly name: string;
+  readonly options: Readonly<{
+    name: string;
+    description?: string;
+    on: "status";
+    status: readonly MailEnd[];
+    tag?: string;
+  }>;
+  readonly run: (delivery: MailStatusDelivery, ctx: Context) => Promise<void> | void;
+};
+
 interface CronTrigger {
   readonly source: "cron";
   readonly cron: string;
@@ -62,6 +102,9 @@ interface TimerTrigger<I extends z.ZodType> {
 }
 interface WebhookTrigger extends WebhookSource {
   readonly source: "webhook";
+}
+interface MailStatusTrigger extends MailStatusSource {
+  readonly source: "mail-status";
 }
 
 /** What starts a trigger. */
@@ -91,6 +134,14 @@ export const on = {
    * answers the service, keeps the delivery and runs the code, again later when it fails.
    */
   webhook: (options: WebhookSource): WebhookTrigger => ({ source: "webhook", ...options }),
+  /**
+   * What became of the mails of the app, once for each recipient:
+   * `on.mailStatus({ tag: "invoice", status: ["bounced", "complained"] })`.
+   */
+  mailStatus: (options: MailStatusSource): MailStatusTrigger => ({
+    source: "mail-status",
+    ...options,
+  }),
 };
 
 export interface TriggerOptions<On> {
@@ -103,7 +154,7 @@ export interface TriggerOptions<On> {
 /**
  * Code that something else than a person starts. A trigger that fails runs again, for about a
  * day: write it so that running twice does no harm. A cron or a timer needs `jobs.background` in
- * app.ts, a webhook `webhooks.receive`.
+ * app.ts, a webhook `webhooks.receive`, a mail `email.send`.
  */
 export function trigger(
   options: TriggerOptions<CronTrigger>,
@@ -122,10 +173,16 @@ export function trigger(
   run: WebhookDefinition["run"],
 ): WebhookDefinition;
 export function trigger(
+  options: TriggerOptions<MailStatusTrigger>,
+  run: MailDefinition["run"],
+): MailDefinition;
+export function trigger(
   {
     on: from,
     ...named
-  }: TriggerOptions<CronTrigger | EventTrigger | TimerTrigger<z.ZodType> | WebhookTrigger>,
+  }: TriggerOptions<
+    CronTrigger | EventTrigger | TimerTrigger<z.ZodType> | WebhookTrigger | MailStatusTrigger
+  >,
   run: (...args: any[]) => Promise<void> | void,
 ): Branded {
   switch (from.source) {
@@ -141,6 +198,17 @@ export function trigger(
       const options = Object.freeze({ provider, ...named, ...webhook });
       return brand(Object.freeze({ name: named.name, options, run }), {
         kind: "webhook",
+        name: named.name,
+        options,
+        schemas: {},
+      });
+    }
+    case "mail-status": {
+      const { source: _, status, ...mail } = from;
+      const all = typeof status === "string" ? [status] : [...status];
+      const options = Object.freeze({ ...named, on: "status" as const, status: all, ...mail });
+      return brand(Object.freeze({ name: named.name, options, run }), {
+        kind: "mail",
         name: named.name,
         options,
         schemas: {},

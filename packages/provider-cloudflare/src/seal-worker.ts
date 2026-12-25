@@ -10,7 +10,7 @@
  */
 import { WorkerEntrypoint } from "cloudflare:workers";
 
-import type { PartnerApproval } from "@stackforge/contracts/trust";
+import type { PartnerApproval, StopOrder } from "@stackforge/contracts/trust";
 
 import type { BuildObject } from "./builds.ts";
 import {
@@ -25,6 +25,7 @@ import {
 import type { LogObject } from "./log.ts";
 import type {
   NewRevocation,
+  NewStop,
   RevocationRefusal,
   RevocationsObject,
   SignedRevocations,
@@ -185,6 +186,28 @@ export default class SealService extends WorkerEntrypoint<SealBindings> {
     entry: NewRevocation,
   ): Promise<({ ok: true } & SignedRevocations) | { ok: false; reason: RevocationRefusal }> {
     return (await this.#revocations()?.add(entry)) ?? { ok: false, reason: "not_configured" };
+  }
+
+  /**
+   * Pauses versions of an app everywhere (C9, stop order): signed by the revocation and the
+   * review keys, both held here, so the order is as safe as this Worker.
+   */
+  async stop(
+    input: NewStop,
+  ): Promise<
+    ({ ok: true; order: StopOrder } & SignedRevocations) | { ok: false; reason: RevocationRefusal }
+  > {
+    return (await this.#revocations()?.stop(input)) ?? { ok: false, reason: "not_configured" };
+  }
+
+  /** Ends a stop order. */
+  async lift(
+    order: string,
+    message?: string,
+  ): Promise<({ ok: true } & SignedRevocations) | { ok: false; reason: RevocationRefusal }> {
+    return (
+      (await this.#revocations()?.lift(order, message)) ?? { ok: false, reason: "not_configured" }
+    );
   }
 
   /** The revocation list now; `null` while this Worker has no revocation key. */

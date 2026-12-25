@@ -120,13 +120,18 @@ export interface TestAppOptions {
   >;
 }
 
-/** A mail the app sent, and what may come back for it: for `to`, or for all its recipients. */
+/**
+ * A mail the app sent, and what may come back for it: for `to`, or for all its recipients. The
+ * triggers of `on.mailStatus` have run once it is awaited.
+ */
 export interface MailDelivery extends Delivery {
   /** What `ctx.email.send` gave, and `ctx.email.get` takes. */
   id: string;
-  deliver(what?: { to?: string }): void;
-  bounce(what?: { to?: string; reason?: string }): void;
-  complain(what?: { to?: string }): void;
+  deliver(what?: { to?: string }): Promise<void>;
+  /** The address does not exist: the app never writes to it again (`email.get` says `blocked`). */
+  bounce(what?: { to?: string; reason?: string }): Promise<void>;
+  /** Its owner reported it as spam: the app never writes to them again. */
+  complain(what?: { to?: string }): Promise<void>;
 }
 
 export interface TestDirectoryPerson {
@@ -281,6 +286,20 @@ export interface TestApp {
   };
 }
 
+/** The triggers of the mails as a manifest has them, without their code. */
+const mailTriggers = (registry: Registry) =>
+  Object.fromEntries(
+    [...registry.mails].map(([name, { options }]) => [
+      name,
+      {
+        module: "test",
+        on: options.on,
+        status: [...options.status],
+        ...(options.tag === undefined ? {} : { tag: options.tag }),
+      },
+    ]),
+  );
+
 /** HostFake answers synchronously; host-api/1 clients await. */
 function fakeTransport(host: HostFake): HostTransport {
   return { call: async (call) => host.call(call), stream: async (call) => host.stream(call) };
@@ -403,6 +422,7 @@ export function testApp(options: TestAppOptions): TestApp {
           ...registry.schedules.keys(),
           ...registry.jobs.keys(),
           ...registry.webhooks.keys(),
+          ...registry.mails.keys(),
           ...registry.workflows.keys(),
         ].map((name) => ({ kind: "job" as const, name })),
         ...registry.secrets.map((name) => ({ kind: "secret" as const, name })),
@@ -422,6 +442,7 @@ export function testApp(options: TestAppOptions): TestApp {
     },
     {
       now: () => now().toISOString(),
+      mail: mailTriggers(registry),
       person: (id) => ({
         email: `${id.toLowerCase().replace(/[^a-z0-9._-]/g, "-")}@people.test`,
         name: id,
@@ -491,6 +512,7 @@ export function testApp(options: TestAppOptions): TestApp {
             if (to !== undefined && !all.includes(to.toLowerCase()))
               throw new Error(`This mail was not sent to ${to}, but to ${all.join(", ")}.`);
             host.mailNews(mail.message_id, { status, email: to, reason });
+            return clock.settle();
           };
         return {
           id: mail.message_id,

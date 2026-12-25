@@ -18,7 +18,8 @@ import {
   type TrustEnvelope,
 } from "@stackforge/contracts/trust";
 import { isExceptional } from "@stackforge/contracts/manifest";
-import { toBase64, ulid } from "@stackforge/host-core";
+import { toBase64 } from "@stackforge/host-core/bytes";
+import { ulid } from "@stackforge/host-core/ids";
 
 import type { Signer } from "./signer.ts";
 

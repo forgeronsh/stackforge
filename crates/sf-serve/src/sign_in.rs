@@ -186,6 +186,11 @@ impl Org {
         let _set = self.mail.set(queue);
     }
 
+    /// The queue of the server's mails, when it has a provider.
+    pub(crate) fn mail_queue(&self) -> Option<&Arc<crate::smtp::MailQueue>> {
+        self.mail.get()
+    }
+
     /// What an app's running version declares: its access gives the default grants on its
     /// first install; its name shows in the launcher.
     ///

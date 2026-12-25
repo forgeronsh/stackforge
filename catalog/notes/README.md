@@ -15,7 +15,7 @@ project from it, and the end-to-end test of the CLI (`crates/sf-cli/tests/notes_
 | Actions | `actions/` | create, edit, pin, trash, restore, delete (level delete, trash first, audit record) |
 | Queries | `queries/` | list (pinned first, tag, words, trash), get, tags with counts |
 | Events | `events/` | note.created, note.trashed |
-| Job | `jobs/empty-trash.job.ts` | a nightly cron whose deletions are durable steps |
+| Job | `triggers/empty-trash.trigger.ts` | a nightly cron whose deletions are durable steps |
 
 Every declaration has its test next to it, on `testApp` (`test-app.ts` mounts the module).
 

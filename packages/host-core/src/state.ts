@@ -16,7 +16,7 @@ import { Failure } from "./failure.ts";
 import { Cron } from "./cron.ts";
 import { md5Hex } from "./digest.ts";
 import type { FileInfo, SentPart } from "./files.ts";
-import { mailMoves, overallStatus, type MailNews } from "./mail-states.ts";
+import { mailMoves, overallStatus, type MailChange, type MailNews } from "./mail-states.ts";
 import { PartsLost, UploadLedger } from "./uploads.ts";
 import { scalar, type SqlCell, type SqlDriver } from "./driver.ts";
 
@@ -754,31 +754,49 @@ export class HostState {
     };
   }
 
-  /** Notes what the provider says of a mail; how many recipients it changed something for. */
-  mailNews(id: string, news: MailNews): number {
-    const email = news.email?.toLowerCase();
-    let changed = 0;
-    for (const [address, person, status] of this.#sql.exec(
-      "SELECT email, person, status FROM sf_mail_to WHERE mail = ?",
-      [id],
-    ).rows) {
-      if (email !== undefined && address !== email) continue;
-      if (!mailMoves(String(status) as MailStatus, news.status)) continue;
-      // The servers quote the address in what they answer: a person's stays unknown to the app.
-      const reason =
-        person === null || news.reason == null
-          ? (news.reason ?? null)
-          : news.reason.replace(
-              new RegExp(String(address).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"),
-              "their address",
-            );
-      this.#sql.exec(
-        "UPDATE sf_mail_to SET status = ?, at = ?, reason = ? WHERE mail = ? AND email = ?",
-        [news.status, this.#clock.now(), reason?.slice(0, 500) ?? null, id, address ?? null],
-      );
-      changed += 1;
-    }
-    return changed;
+  /** What the provider's news change for the recipients of a mail, before `noteMail`. */
+  mailChanges(id: string, news: MailNews): MailChange[] {
+    const [mail] = this.#sql.exec("SELECT tag, thread FROM sf_mail WHERE id = ?", [id]).rows;
+    if (mail === undefined) return [];
+    const wanted = news.email?.toLowerCase();
+    return this.#sql
+      .exec("SELECT rowid, email, person, status FROM sf_mail_to WHERE mail = ? ORDER BY rowid", [
+        id,
+      ])
+      .rows.flatMap(([row, address, person, status]) => {
+        const email = String(address);
+        if (wanted !== undefined && email !== wanted) return [];
+        if (!mailMoves(String(status) as MailStatus, news.status)) return [];
+        // The servers quote the address in what they answer: a person's stays unknown to the app.
+        const reason =
+          person === null || news.reason == null
+            ? (news.reason ?? null)
+            : news.reason.replace(
+                new RegExp(email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"),
+                "their address",
+              );
+        const move = {
+          id,
+          tag: text(mail[0] ?? null),
+          thread: text(mail[1] ?? null),
+          recipient: person === null ? { email } : { person: String(person) },
+          status: news.status,
+          reason: reason?.slice(0, 500) ?? null,
+          at: this.#clock.now(),
+        };
+        return [{ row: Number(row), email, move }];
+      });
+  }
+
+  /** Notes these changes, which `email.get` then tells. */
+  noteMail(changes: readonly MailChange[]): void {
+    for (const { row, move } of changes)
+      this.#sql.exec("UPDATE sf_mail_to SET status = ?, at = ?, reason = ? WHERE rowid = ?", [
+        move.status,
+        move.at,
+        move.reason,
+        row,
+      ]);
   }
 
   /** A person's preferences for this app, as canonical JSON. */

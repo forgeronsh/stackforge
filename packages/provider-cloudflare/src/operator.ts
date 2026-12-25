@@ -2,7 +2,8 @@
  * The operator's calls of Forgeron Cloud, `console.<domain>/v1/operator/*`: releasing a system
  * app (hub, Administration), bringing every Organization up to date, the review of the
  * Developer Program's submissions (`submissions/list`, `submissions/decide`), taking back
- * a bundle, a device or a key everywhere (`revocations/add`, `revocations/list`), granting
+ * a bundle, a device or a key everywhere (`revocations/add`, `revocations/list`), pausing
+ * dangerous versions of an app where they run (`stops/add`, `stops/lift`), granting
  * exceptional permissions in advance (`clearances/issue`, `clearances/list`,
  * `clearances/withdraw`) and the Partner badge (`partners/list`, `partners/decide`,
  * `partners/end`), and the backups of an Organization (`organizations/backups`, `backup`,
@@ -16,6 +17,7 @@ import type { TrustEnvelope } from "@stackforge/contracts/trust";
 import type { ControlObject } from "./control.ts";
 import type { AccountsObject } from "./accounts.ts";
 import type { NewClearance } from "./grants.ts";
+import type { NewStop } from "./revocations.ts";
 import { orgOrigin } from "./address.ts";
 import { NO_STORE, json, type PlatformMail } from "./http.ts";
 import type { OrgHostObject } from "./org.ts";
@@ -138,6 +140,31 @@ export async function operatorApi(
       );
     case "/v1/operator/revocations/list":
       return reply({ ok: true, revocations: await control.revocations() });
+    case "/v1/operator/stops/add": {
+      // The Seal Worker checks the order and signs it; `confirm` is how many servers run it.
+      const { app, versions, reason, message, safeVersion, confirm } = body;
+      if (typeof app !== "string" || !Array.isArray(versions))
+        return json(400, "BAD_REQUEST", "app and versions ([{version, digest}]) are needed.");
+      return reply(
+        await control.stop(
+          {
+            app,
+            versions,
+            reason,
+            message,
+            ...(safeVersion === undefined ? {} : { safeVersion }),
+          } as NewStop,
+          typeof confirm === "number" ? confirm : null,
+        ),
+      );
+    }
+    case "/v1/operator/stops/lift":
+      return reply(
+        await control.liftStop(
+          typeof body.order === "string" ? body.order : "",
+          typeof body.message === "string" ? body.message : undefined,
+        ),
+      );
     case "/v1/operator/clearances/issue": {
       // Names of people become accounts: a handle may change hands, an account does not.
       const publishers: ClearedPublisher[] = [];

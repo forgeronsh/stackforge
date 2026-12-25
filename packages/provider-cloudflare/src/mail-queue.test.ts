@@ -13,7 +13,11 @@ let worker: Workerd;
 beforeAll(async () => {
   worker = await startWorkerd({
     entry: fileURLToPath(new URL("../test/mail-worker.ts", import.meta.url).href),
-    durableObjects: { SF_APP_HOST: "AppHostObject", SF_DATABASE: "DatabaseObject" },
+    durableObjects: {
+      SF_APP_HOST: "AppHostObject",
+      SF_DATABASE: "DatabaseObject",
+      SF_ORG_HOST: "OrgHostObject",
+    },
   });
 }, 60_000);
 
@@ -184,6 +188,49 @@ describe("the mails of an app, in workerd", () => {
     await service();
   });
 
+  it("never leave again for an address that sent one back, whatever the app", async () => {
+    await open("moreau/crm");
+    await open("moreau/news");
+    await service();
+    await send("moreau/crm", { id: "eml_first", to: [{ email: "Gone@example.com" }] });
+    await settled("moreau/crm");
+    const back = { id: "eml_first", status: "bounced", reason: "550 5.1.1 User unknown" };
+    await post("moreau/crm", "/news", back);
+    expect(await state("moreau/crm", "eml_first")).toMatchObject({ status: "bounced" });
+    await service();
+
+    await send("moreau/news", {
+      id: "eml_both",
+      to: [{ email: "gone@example.com" }, { email: "here@example.com" }],
+    });
+    await settled("moreau/news");
+    expect(await service()).toMatchObject([{ to: ["here@example.com"] }]);
+    const both = await state("moreau/news", "eml_both");
+    expect(both).toMatchObject({ recipients: [{ status: "blocked" }, { status: "sent" }] });
+    await send("moreau/news", {
+      id: "eml_none",
+      to: [{ email: "gone@example.com" }],
+      cc: [{ email: "here@example.com" }],
+    });
+    await expect
+      .poll(() => state("moreau/news", "eml_none"))
+      .toMatchObject({ recipients: [{ status: "blocked" }, { status: "failed" }] });
+    expect(await service()).toEqual([]);
+
+    // An admin sees why, and lets the apps write there again.
+    const [blocked, done] = await post<[unknown[], boolean]>(
+      "moreau/crm",
+      "/unblock",
+      "Gone@example.com",
+    );
+    expect(blocked).toMatchObject([
+      { email: "gone@example.com", why: "bounced", reason: back.reason, app: "moreau.crm" },
+    ]);
+    expect(done).toBe(true);
+    await send("moreau/news", { to: [{ email: "gone@example.com" }] });
+    await expect.poll(() => service()).toMatchObject([{ to: ["gone@example.com"] }]);
+  });
+
   it("stop at 500 recipients in 24 hours", async () => {
     await open("acme/many");
     const fifty = Array.from({ length: 50 }, (_, i) => ({ email: `c${i}@example.com` }));
@@ -212,6 +259,26 @@ describe("the mails of an app, in workerd", () => {
     expect(await post("acme/kept", "/backup")).toBe(false);
     await pass("acme/kept", 60);
     expect(await service()).toEqual([]);
+  });
+
+  it("wait while the app is paused, then for an admin when its version was replaced", async () => {
+    await open("acme/paused");
+    await service({ code: "E_INTERNAL_SERVER_ERROR" });
+    await send("acme/paused");
+    await expect.poll(async () => (await queue("acme/paused")).rows[0]?.attempts).toBe(1);
+    await service(null);
+    const pause = (paused: unknown, mails: string) =>
+      post("acme/paused", "/pause", { paused, mails });
+    await pause({ since: "2026-01-01T00:00:00Z", message: "Paused." }, "send");
+    await pass("acme/paused", 60);
+    expect(await queue("acme/paused")).toMatchObject({ rows: [{ state: "queued" }], alarm: null });
+    await pause(null, "hold");
+    await pass("acme/paused", 60);
+    expect((await queue("acme/paused")).rows).toMatchObject([{ state: "held" }]);
+    expect(await service()).toEqual([]);
+    expect(await post("acme/paused", "/settle", "send")).toBe(1);
+    expect((await settled("acme/paused")).rows).toMatchObject([{ state: "sent" }]);
+    expect(await service()).toHaveLength(1);
   });
 
   it("stay in the host of an app that is in no Organization", async () => {
