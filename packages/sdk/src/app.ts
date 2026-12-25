@@ -54,7 +54,13 @@ export interface AppOptions {
   data?: DataRequest[];
   connectors?: Record<
     string,
-    { type: string; mode: "delegated" | "application"; scopes: string[]; why: string }
+    {
+      /** `http`: an API at an address an admin gives, with its key. */
+      type: string;
+      mode: "delegated" | "application";
+      scopes?: string[];
+      why: string;
+    }
   >;
   /** Secrets the admin sets, by name, like environment variables. */
   secrets?: string[] | Record<string, { why?: string }>;
@@ -106,6 +112,11 @@ export function module<const O extends ModuleOptions>(options: O): Readonly<O> &
 /** The permissions an app definition grants, by id. */
 export function requestedPermissions(definition: AppOptions): string[] {
   return Object.keys(definition.permissions ?? {});
+}
+
+/** The names of the connectors an app definition declares. */
+export function declaredConnectors(definition: AppOptions): string[] {
+  return Object.keys(definition.connectors ?? {});
 }
 
 /** The secret names an app definition declares. */

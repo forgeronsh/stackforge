@@ -601,6 +601,23 @@ impl Runtime {
         }
     }
 
+    /// The same for each connector.
+    fn check_connectors(&mut self, bundle: &AppBundle) {
+        for connector in &bundle.connectors {
+            let variable = format!("{}_URL", connector.variable());
+            if self.config.secrets.contains_key(&variable) {
+                self.told.remove(&variable);
+            } else if self.told.insert(variable.clone()) {
+                (self.sink)(DevEvent::Warning {
+                    message: format!(
+                        "The connector `{}` leads nowhere here: add `{variable}=https://...` to .env.local.",
+                        connector.name
+                    ),
+                });
+            }
+        }
+    }
+
     /// Starts `bundle` beside the version that runs, switches to it once it is ready, then lets
     /// the old one finish. Until then nothing of the old one is touched.
     async fn switch_to(&mut self, bundle: AppBundle) -> Result<(), DevError> {
@@ -675,6 +692,7 @@ impl Runtime {
 
         // The new version is ready: from here on it answers.
         self.check_secrets(&bundle);
+        self.check_connectors(&bundle);
         set(&self.actor_header, header);
         self.realtime.set_channels(bundle.realtime.clone());
         set(&self.files_host, Some(Arc::clone(&opened.host)));

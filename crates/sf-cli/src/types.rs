@@ -1,4 +1,4 @@
-//! `stackforge.d.ts`: the types of the app's tables, so that the context of an action knows the
+//! `stackforge.d.ts`: the types of the app's tables and its connectors, so that the context of an action knows the
 //! rows, the filters and the relations. Written by dev and build in a project whose tsconfig.json
 //! includes it, and committed with it.
 
@@ -51,6 +51,18 @@ fn render(skeleton: &Value) -> String {
     } else {
         format!("  interface AppTables {{\n{fields}  }}\n")
     };
+    let connectors: String = skeleton
+        .pointer("/manifest/connectors")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| format!("    {}: Connector;\n", key(name)))
+        .collect();
+    let body = if connectors.is_empty() {
+        body
+    } else {
+        format!("{body}  interface AppConnectors {{\n{connectors}  }}\n")
+    };
     format!(
         "// Written by Stackforge from the tables of the app: commit it, do not edit it.\n\
          export {{}};\n\ndeclare module \"@stackforge/sdk\" {{\n{body}}}\n"
@@ -89,7 +101,12 @@ mod tests {
             ),
             "{text}"
         );
-        assert!(!text.contains("add"));
+        assert!(!text.contains("add") && !text.contains("AppConnectors"));
+        let text = render(&json!({ "manifest": { "connectors": { "erp": {} } } }));
+        assert!(
+            text.contains("  interface AppConnectors {\n    erp: Connector;\n  }"),
+            "{text}"
+        );
     }
 
     #[test]

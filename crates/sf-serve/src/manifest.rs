@@ -72,6 +72,71 @@ pub struct AppBundle {
     /// The secrets it declares, the app's (`resources.secrets`) then each person's
     /// (`resources.personSecrets`), with what the Administration and the account show of them.
     pub secrets: Vec<SecretDecl>,
+    /// The connectors it declares (`connectors`): the APIs it reaches with an account it never
+    /// sees.
+    pub connectors: Vec<ConnectorDecl>,
+}
+
+/// A connector an app declares, as the Administration shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectorDecl {
+    pub name: String,
+    pub kind: String,
+    /// Why the app needs it.
+    pub why: String,
+}
+
+impl ConnectorDecl {
+    /// How the variables that connect it in development start: `CONNECTOR_ERP`.
+    #[must_use]
+    pub fn variable(&self) -> String {
+        format!("CONNECTOR_{}", self.name.to_uppercase().replace('-', "_"))
+    }
+
+    /// Where it leads in development, from `.env.local`: `CONNECTOR_ERP_URL`, and how to prove
+    /// who calls, `_TOKEN`, `_USERNAME` with `_PASSWORD`, or `_HEADER` (`X-Api-Key: ...`).
+    fn connection_of(&self, given: &BTreeMap<String, String>) -> Option<sf_host::Connection> {
+        let variable = self.variable();
+        let get = |end: &str| given.get(&format!("{variable}_{end}")).cloned();
+        let header = get("HEADER").and_then(|header| {
+            let (name, value) = header.split_once(':')?;
+            Some(sf_host::ConnectionAuth::Header {
+                name: name.trim().to_owned(),
+                value: value.trim().to_owned(),
+            })
+        });
+        Some(sf_host::Connection {
+            url: get("URL")?,
+            auth: match (get("TOKEN"), get("USERNAME"), header) {
+                (Some(token), ..) => sf_host::ConnectionAuth::Bearer { token },
+                (_, Some(username), _) => sf_host::ConnectionAuth::Basic {
+                    username,
+                    password: get("PASSWORD").unwrap_or_default(),
+                },
+                (.., Some(header)) => header,
+                _ => sf_host::ConnectionAuth::None,
+            },
+        })
+    }
+}
+
+fn connector_decls(manifest: &Value) -> Vec<ConnectorDecl> {
+    let connectors = manifest.get("connectors").and_then(Value::as_object);
+    connectors
+        .into_iter()
+        .flatten()
+        .map(|(name, decl)| {
+            let text = |key: &str| {
+                let value = decl.get(key).and_then(Value::as_str);
+                value.unwrap_or_default().to_owned()
+            };
+            ConnectorDecl {
+                name: name.clone(),
+                kind: text("type"),
+                why: text("why"),
+            }
+        })
+        .collect()
 }
 
 /// A secret an app declares, as the Vault's screens show it.
@@ -265,6 +330,13 @@ impl AppBundle {
         for name in realtime.keys() {
             resources.push(Resource::new(ResourceKind::Realtime, name.clone()));
         }
+        let connectors = connector_decls(&manifest);
+        for connector in &connectors {
+            resources.push(Resource::new(
+                ResourceKind::Connector,
+                connector.name.clone(),
+            ));
+        }
         let mut crons = Vec::new();
         if let Some(jobs) = manifest.get("jobs").and_then(Value::as_object) {
             for (name, job) in jobs {
@@ -349,6 +421,7 @@ impl AppBundle {
             permissions,
             access,
             secrets: secret_decls(resources_of),
+            connectors,
             consumes,
             provides,
             realtime,
@@ -363,13 +436,20 @@ impl AppBundle {
     /// `.stackforge/people.json`, or anyone.
     #[must_use]
     pub fn setup(&self, secrets: &BTreeMap<String, String>, people: People) -> Setup {
+        let mut secrets = secrets.clone();
+        for connector in &self.connectors {
+            let given = connector.connection_of(&secrets);
+            if let Some(json) = given.and_then(|c| serde_json::to_string(&c).ok()) {
+                secrets.insert(sf_host::connection_key(&connector.name), json);
+            }
+        }
         Setup {
             app_id: self.id.clone(),
             app_version: self.version.clone(),
             host_version: format!("{} (Local Runtime)", sf_core::version()),
             resources: self.resources.clone(),
             agreements: Vec::new(),
-            secrets: secrets.clone(),
+            secrets,
             vault: None,
             grants: self.permissions.clone(),
             people,

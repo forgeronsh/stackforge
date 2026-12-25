@@ -361,6 +361,9 @@ export interface RelatedOptions<Row = any, Rel = unknown> {
  */
 export interface AppTables {}
 
+/** The connectors of app.ts, by name: filled as `AppTables` is. */
+export interface AppConnectors {}
+
 export type RowIn<T> = T extends keyof AppTables
   ? AppTables[T] extends { readonly row: infer S extends z.ZodType<{ id: string }> }
     ? z.output<S>
@@ -702,6 +705,22 @@ export interface Http {
    */
   fetch(url: string | URL, init?: RequestInit): Promise<Response>;
 }
+
+/** One connector of app.ts: an API reached with an account the app never sees. */
+export interface Connector {
+  /**
+   * fetch, from the address the connector leads to: `fetch("/orders?status=open")`. Also takes a
+   * whole address under it, as an API gives for its next page. The host adds what proves who
+   * calls, in the place of anything the app would write there. `json`: a body, sent as JSON.
+   * NOT_CONNECTED until an admin said where it leads. A redirect to another place comes back as
+   * it is.
+   */
+  fetch(path: string, init?: ConnectorInit): Promise<Response>;
+  /** Whether it is connected, without calling anything. */
+  status(): Promise<{ connected: boolean }>;
+}
+
+export type ConnectorInit = Omit<RequestInit, "redirect"> & { json?: unknown };
 
 export interface Kv {
   get(key: string): Promise<string | null>;
@@ -1125,6 +1144,8 @@ export interface BaseContext {
   readonly approvals: Approvals;
   readonly secrets: Secrets;
   readonly http: Http;
+  /** The connectors of app.ts, by name: `ctx.connectors.erp.fetch("/orders")`. */
+  readonly connectors: Readonly<AppConnectors & Record<string, Connector>>;
   readonly kv: Kv;
   readonly files: Files;
   readonly ai: Ai;
