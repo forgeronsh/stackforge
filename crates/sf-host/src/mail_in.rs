@@ -391,7 +391,7 @@ mod tests {
         Content-Type: multipart/mixed; boundary=m\r\n\r\n\
         --m\r\nContent-Type: multipart/alternative; boundary=a\r\n\r\n\
         --a\r\nContent-Type: text/plain; charset=iso-8859-1\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n\
-        Plus d'encre =E0 l'=E9tage.\r\n\
+        Plus d'encre =E0 l'atelier.\r\n\
         --a\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
         <p onclick=x()>Plus d'encre</p>\r\n\
         --a--\r\n\
@@ -420,7 +420,7 @@ mod tests {
         assert_eq!(mail.subject, "Panne d'imprimé");
         assert_eq!(
             mail.text.as_deref().map(str::trim),
-            Some("Plus d'encre à l'étage.")
+            Some("Plus d'encre à l'atelier.")
         );
         assert_eq!(
             mail.html.as_deref().map(str::trim),
