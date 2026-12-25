@@ -21,6 +21,7 @@ import type {
   QuotaView,
 } from "@stackforge/contracts/host-api";
 import type { MachineChange } from "@stackforge/contracts/machines";
+import type { SettingChange } from "@stackforge/contracts/settings";
 import type { WebhookChange } from "@stackforge/contracts/webhooks-out";
 import {
   revokedSet,
@@ -188,6 +189,9 @@ import {
   CONNECTED_PATH,
   Failure,
   outsideFetch,
+  SETTING_SCHEMA,
+  SettingRefused,
+  SettingStore,
   type AiRequest,
   type AiReservation,
   type Assurance,
@@ -295,6 +299,8 @@ const SCHEMA = [
   ...OAUTH_SCHEMA,
   ...MACHINE_SCHEMA,
   ...WEBHOOK_SCHEMA,
+  // What was given to the settings and flags of the apps (`SettingStore`).
+  SETTING_SCHEMA,
   // The Vault: each value sealed under the Organization's key (vault.ts); `person` is empty for
   // the app's own secret.
   `CREATE TABLE IF NOT EXISTS sf_vault (app TEXT NOT NULL, person TEXT NOT NULL, name TEXT NOT NULL,
@@ -326,6 +332,7 @@ const APP_TABLES = [
   "sf_app_code",
   "sf_mail_sender",
   "app_access",
+  "app_setting",
   "sf_vault",
 ] as const;
 /** What is of no use once the app is gone for good. */
@@ -728,6 +735,7 @@ const DIRECTORY = new Set([
   "team_member",
   "team_grant",
   "app_access",
+  "app_setting",
   "invitation",
   "sf_app",
   "sf_passkey",
@@ -1240,11 +1248,17 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
    * The directory an App Host reads (host-api people.* and the person ops): everyone of the
    * Organization with their teams, disabled ones too, and the teams by id.
    */
-  directory(): {
+  directory(app?: string): {
     people: Record<string, ListedPerson>;
     teams: Record<string, { name: string }>;
+    /**
+     * What was given to the settings and flags of `app`: `GivenSetting[]`, in JSON, since the type
+     * of a Durable Object's stub cannot follow a JSON value, which holds itself.
+     */
+    settings: string;
   } {
     return {
+      settings: JSON.stringify(app === undefined ? [] : this.#settings().given(app)),
       people: Object.fromEntries(
         this.people().map((p) => [
           p.id,
@@ -1587,6 +1601,48 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   }
   webhookTried(app: string, id: string, tried: WebhookTry): void {
     this.#webhooksOut().tried(app, id, tried);
+  }
+
+  #settings(): SettingStore {
+    return new SettingStore(durableSql(this.ctx.storage));
+  }
+
+  /** The settings and flags of an app, by its address or its id; null: there is no such app. */
+  settings(name: string): OpResult<"admin.settings.list"> | null {
+    const app = this.apps().find((a) => a.slug === name || a.app === name)?.app;
+    const declared = app === undefined ? undefined : this.installState(app)?.current?.settings;
+    return app === undefined
+      ? null
+      : this.#settings().view(app, declared ?? { settings: {}, flags: {} });
+  }
+
+  /** Makes a change to them; its host reads it at the next request. */
+  async changeSetting(
+    name: string,
+    change: SettingChange,
+    by: string,
+  ): Promise<{ changed: boolean } | { refused: string }> {
+    const app = this.apps().find((a) => a.slug === name || a.app === name)?.app;
+    if (app === undefined) return { refused: `There is no app ${name}.` };
+    let changed: boolean;
+    try {
+      changed = this.#settings().change(app, change, {
+        declared: this.installState(app)?.current?.settings ?? { settings: {}, flags: {} },
+        known: (kind, id) =>
+          kind === "team" ? this.teams().some((t) => t.id === id) : this.person(id) !== null,
+        called: name,
+        by,
+        now: nowSeconds(),
+      });
+    } catch (error) {
+      if (error instanceof SettingRefused) return { refused: error.message };
+      throw error;
+    }
+    // A host that does not answer reads its directory again within seconds.
+    await this.#appHost(this.#place().storage, app)
+      .directoryChanged()
+      .catch(() => undefined);
+    return { changed };
   }
 
   #resolveCookie(
@@ -3712,6 +3768,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         secretsSet: (a) => this.secretsSet(a, ""),
         setSecret: (a, n, v, b) => this.setSecret(a, "", n, v, b),
         deleteSecret: (a, n) => this.deleteSecret(a, "", n),
+        settings: (a) => this.settings(a),
+        changeSetting: (a, c, b) => this.changeSetting(a, c, b),
         accounts: () => this.#accounts(),
         ai: (by) => this.#ai(by),
         isActive: (id) => this.person(id)?.disabled === false,
