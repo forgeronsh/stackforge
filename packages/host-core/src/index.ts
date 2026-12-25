@@ -190,6 +190,7 @@ export {
   type DueRun,
   type Start,
   type LeasedRun,
+  type Member,
   type RunOutcome,
   type Work,
 } from "./work.ts";

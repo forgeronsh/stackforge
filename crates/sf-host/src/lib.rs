@@ -4,6 +4,7 @@
 //! them over HTTP. The same code answers the recordings of `fixtures/host-api` (in memory, fixed
 //! clock) and the Local Runtime (`stackforge dev`, on disk, system clock).
 
+mod approvals;
 mod audit;
 mod check;
 mod clock;
@@ -1079,6 +1080,9 @@ impl Host {
         } else {
             None
         };
+        if call.op == "approval.list" || call.op == "approval.answer" {
+            return self.approval(&call, &actor, resource);
+        }
         let sensitive = resource.data_domain.is_some() || call.op == "secret.get";
         if sensitive && self.integrity() == Integrity::Modified {
             let error = HostError::new(
@@ -1095,7 +1099,7 @@ impl Host {
             if resource.kind == ResourceKind::Secret {
                 self.secret(resource, person.as_deref())
             } else {
-                self.execute(&call, resource, started, streamed)
+                self.execute(&call, &actor, resource, started, streamed)
             }
         });
         match result {
@@ -1103,6 +1107,52 @@ impl Host {
                 self.deny(&call, &actor, Some(resource), error)
             }
             other => other,
+        }
+    }
+
+    /// Who answers is who the ticket stands for, with the teams they have now: never what the app
+    /// says.
+    fn approval(&self, call: &check::Call, actor: &Actor, resource: &Resource) -> OpResult {
+        let people = &self.setup.people;
+        let by = people
+            .person_of(actor)
+            .ok()
+            .map(|person| approvals::Member {
+                teams: people.person(&person).map(|p| p.teams).unwrap_or_default(),
+                person,
+            });
+        let Some(by) = by else {
+            let error = HostError::new(
+                ErrorKind::PersonUnknown,
+                "An approval needs the ticket of a person of the organization.",
+            );
+            return self.deny(call, actor, Some(resource), error);
+        };
+        let db = self
+            .databases
+            .get(&resource.name)
+            .ok_or_else(|| internal("database not opened"))?;
+        let answers = call.op == "approval.answer";
+        let result = self.simulated(call, || {
+            lock(db).runs(&self.setup.clock, |work, now| {
+                if answers {
+                    work.answer_approval(&call.args, &by, now)
+                } else {
+                    work.approvals(&by)
+                }
+            })
+        });
+        match result {
+            Err(error) if error.kind == ErrorKind::PermissionDenied => {
+                self.deny(call, actor, Some(resource), error)
+            }
+            Ok(done) => {
+                if answers {
+                    self.record(call, "allow", None, actor, Some(resource), None);
+                }
+                Ok(done)
+            }
+            Err(error) => Err(error),
         }
     }
 
@@ -1579,7 +1629,7 @@ impl Host {
     /// # Errors
     /// When the database fails.
     pub fn start_cron(&self, name: &str, scheduled_at: &str) -> Result<(), HostError> {
-        self.work(|work, now| work.start(&cron_run(name, scheduled_at), now))
+        self.work(|work, now| work.start(&cron_run(name, scheduled_at), now, None))
     }
 
     /// What another service posted at `/_sf/hooks/<name>`. It hears "received" once the delivery
@@ -1610,7 +1660,7 @@ impl Host {
                 "key": id,
                 "input": { "id": id, "event": event, "data": data },
             });
-            if let Err(error) = self.work(|work, now| work.start(&run, now)) {
+            if let Err(error) = self.work(|work, now| work.start(&run, now, None)) {
                 let status = match error.kind {
                     ErrorKind::TooLarge => 413,
                     _ => 503,
@@ -1629,7 +1679,7 @@ impl Host {
         let run = cron_run(name, &self.setup.clock.now());
         let id = run.get("id").and_then(Value::as_str).unwrap_or_default();
         self.work(|work, now| {
-            work.start(&run, now)?;
+            work.start(&run, now, None)?;
             Ok(work.lease(now, Some(id), 1)?.pop())
         })
     }
@@ -1688,6 +1738,7 @@ impl Host {
     fn execute(
         &self,
         call: &check::Call,
+        actor: &Actor,
         resource: &Resource,
         started: clock::Started,
         streamed: bool,
@@ -1718,7 +1769,13 @@ impl Host {
                 let mut db = lock(db);
                 let clock = &self.setup.clock;
                 let result = match call.op.as_str() {
-                    "database.batch" => db.batch(args, clock, started, room),
+                    "database.batch" => {
+                        let by = match actor {
+                            Actor::User(person) => Some(person.as_str()),
+                            _ => None,
+                        };
+                        db.batch(args, clock, started, room, by)
+                    }
                     "database.run" => db.runs(clock, |work, _| work.find(args)),
                     "database.search" => db.search(args, clock, started, room),
                     _ => db.query(args, clock, started, room),

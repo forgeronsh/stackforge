@@ -78,7 +78,7 @@ export const RunAdvance = z.strictObject({
       name: z.string(),
       value: z.json(),
       /** What the step was, when it did not run code. */
-      kind: z.enum(["sleep", "event"]).optional(),
+      kind: z.enum(["sleep", "event", "approval"]).optional(),
       failed: z.boolean().optional(),
     }),
   ),

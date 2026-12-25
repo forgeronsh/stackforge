@@ -346,6 +346,8 @@ pub enum HostCallbackStepsItemKind {
     Sleep,
     #[serde(rename = "event")]
     Event,
+    #[serde(rename = "approval")]
+    Approval,
 }
 impl ::std::convert::TryFrom<&str> for HostCallbackStepsItemKind {
     type Error = self::error::ConversionError;
@@ -366,6 +368,7 @@ impl ::std::fmt::Display for HostCallbackStepsItemKind {
         match *self {
             Self::Sleep => f.write_str("sleep"),
             Self::Event => f.write_str("event"),
+            Self::Approval => f.write_str("approval"),
         }
     }
 }
@@ -375,6 +378,7 @@ impl ::std::str::FromStr for HostCallbackStepsItemKind {
         match value {
             "sleep" => Ok(Self::Sleep),
             "event" => Ok(Self::Event),
+            "approval" => Ok(Self::Approval),
             _ => Err("invalid value".into()),
         }
     }

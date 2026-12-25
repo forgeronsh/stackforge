@@ -56,6 +56,7 @@ import {
   WorkStore,
   type Attempt,
   type LeasedRun,
+  type Member,
   type RunOutcome,
   type DueMessage,
   isUploadTable,
@@ -303,6 +304,9 @@ export interface DatabaseCaller {
   /** A fixed clock (the tests): no alarm rings, {@link AppHostObject.wake} alone runs what is due. */
   now?: string | undefined;
 }
+
+/** What an app asks of its database: the op, less the kind of its resource. */
+type DatabaseCall = "query" | "batch" | "search" | "run" | "approvals" | "answer";
 
 /** What a host has in hand, and the runs it did not take, with the time they can come again. */
 interface Driven {
@@ -672,16 +676,21 @@ export class DatabaseObject extends DurableObject<HostBindings> {
   }
 
   async run(
-    kind: "query" | "batch" | "run" | "search",
+    kind: DatabaseCall,
     payload: unknown,
     readOnly: boolean,
     from: DatabaseCaller,
     room: Pick<DatabaseRoom, "max" | "limit"> | null = null,
+    /** Who asks: the person of the ticket, whom the App Host checked. */
+    by: Member | null = null,
   ): Promise<Outcome<unknown> & { size: number }> {
     await this.#checkAlarm();
     // A search may have its index to build.
-    const reads = kind === "query" && READS.test(String((payload as { sql?: unknown }).sql));
-    if (kind !== "run" && !reads) await this.#writable();
+    const reads =
+      kind === "run" ||
+      kind === "approvals" ||
+      (kind === "query" && READS.test(String((payload as { sql?: unknown }).sql)));
+    if (!reads) await this.#writable();
     const db = new AppDatabase(
       durableSql(this.ctx.storage),
       readOnly,
@@ -692,9 +701,17 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       if (kind === "run") return { ok: true, result: db.run(payload as never), size: this.size() };
       if (kind === "query")
         return { ok: true, result: db.query(payload as never), size: this.size() };
+      const member = by ?? { person: "", teams: [] };
+      if (kind === "approvals")
+        return { ok: true, result: db.approvals(member), size: this.size() };
+      if (kind === "answer") {
+        const result = db.answer(payload as never, member, timeOf(from));
+        await this.#arm(from);
+        return { ok: true, result, size: this.size() };
+      }
       if (kind === "search")
         return { ok: true, result: db.search(payload as never), size: this.size() };
-      const result = db.batch(payload as never, timeOf(from));
+      const result = db.batch(payload as never, timeOf(from), by?.person);
       if ((payload as { work?: unknown }).work !== undefined) await this.#arm(from);
       return { ok: true, result, size: this.size() };
     } catch (error) {
@@ -1979,8 +1996,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
     );
     const call = async (
       name: string,
-      kind: "query" | "batch" | "run" | "search",
+      kind: DatabaseCall,
       payload: unknown,
+      by: Member | null = null,
     ) => {
       const outcome = (await this.#database(name).run(
         kind,
@@ -1988,6 +2006,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
         readOnly.has(name),
         this.#caller(),
         await this.#roomOf(name),
+        by,
       )) as Outcome<unknown> & { size: number };
       this.#databaseSizes.set(name, outcome.size);
       this.#quotas?.databaseSize([...this.#databaseSizes.values()].reduce((a, b) => a + b, 0));
@@ -1996,9 +2015,12 @@ export class AppHostObject extends DurableObject<HostBindings> {
     };
     const databases: DatabaseAccess = {
       query: (name, args) => call(name, "query", args),
-      batch: (name, args) => call(name, "batch", args),
+      batch: (name, args, by) =>
+        call(name, "batch", args, by === null ? null : { person: by, teams: [] }),
       search: (name, args) => call(name, "search", args),
       run: (name, args) => call(name, "run", args),
+      approvals: (name, by) => call(name, "approvals", null, by),
+      answer: (name, args, by) => call(name, "answer", args, by),
     };
     const last = () =>
       Array.from(sql.exec("SELECT seq, hash FROM sf_audit ORDER BY seq DESC LIMIT 1").raw())[0];

@@ -372,6 +372,8 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("database.batch", Some(ResourceKind::Database)),
     ("database.search", Some(ResourceKind::Database)),
     ("database.run", Some(ResourceKind::Database)),
+    ("approval.list", Some(ResourceKind::Database)),
+    ("approval.answer", Some(ResourceKind::Database)),
     ("kv.get", Some(ResourceKind::Kv)),
     ("kv.put", Some(ResourceKind::Kv)),
     ("kv.delete", Some(ResourceKind::Kv)),
