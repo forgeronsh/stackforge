@@ -23,4 +23,4 @@ Answers of customers are read in the mailbox of the inbox for now, and written d
 | ----------- | --------------------------------------------------------------- |
 | `desk`      | Inboxes, labels, saved replies, rules, reply times              |
 | `customers` | The companies and the people who write                          |
-| `tickets`   | Tickets, their conversations, what each person read, the reports |
+| `tickets`   | Tickets, their conversations, what each person read, reports    |
