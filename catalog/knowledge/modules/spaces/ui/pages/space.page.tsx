@@ -28,7 +28,7 @@ import {
 
 type View = "all" | "check" | "drafts";
 const EMPTY: Record<View, string> = {
-  all: "Change the filter, or write the first page.",
+  all: "Write the first one: a procedure, a decision, notes.",
   check: "Every page of this space is up to date.",
   drafts: "No draft for now.",
 };
@@ -112,6 +112,7 @@ function SpaceView({ line }: { line: SpaceLine }) {
       ]}
     />
   );
+  const filtered = Object.keys(filters).length > 0;
   const filter = { fields, value: filters, onChange: setFilters };
   return (
     <Shell
@@ -146,17 +147,19 @@ function SpaceView({ line }: { line: SpaceLine }) {
       <div className="fg-ap-scroll">
         <div className="k-sp">
           {pills("fg-ap-only-phone")}
-          <div className="k-sp-h">
-            <Stamp id={space.stamp} size={48} />
-            {space.description ? <p>{space.description}</p> : null}
-          </div>
+          {space.description ? (
+            <div className="k-sp-h">
+              <Stamp id={space.stamp} size={48} />
+              <p>{space.description}</p>
+            </div>
+          ) : null}
           {list.length === 0 ? (
             <Nothing
               scene={view === "all" ? "parts" : "done"}
               title={view === "all" ? "No page here" : "All good"}
-              text={EMPTY[view]}
+              text={filtered ? "Change the filter." : EMPTY[view]}
             />
-          ) : view === "all" && Object.keys(filters).length === 0 ? (
+          ) : view === "all" && !filtered ? (
             <Branch pages={wiki.tree.top(space.id)} depth={0} />
           ) : (
             list.map((p) => <PageRow key={p.id} page={p} />)

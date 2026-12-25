@@ -1,5 +1,5 @@
 // The title of a page, written in place.
-import { action } from "@stackforge/sdk/pages";
+import { useAction } from "@stackforge/sdk/pages";
 import { useEffect, useRef } from "react";
 
 import { useWiki } from "../wiki.tsx";
@@ -14,16 +14,20 @@ export function PageTitle(props: {
 }) {
   const { page, editable, onEnter } = props;
   const wiki = useWiki();
+  const update = useAction<typeof updatePage>("pages.update");
   const box = useRef<HTMLHeadingElement>(null);
   const kept = useRef(page.title);
+  /** What the person wrote; null until they do. The element is gone when the page is left. */
+  const written = useRef<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const save = () => {
     clearTimeout(timer.current);
-    const title = (box.current?.textContent ?? "").replaceAll(/\s+/g, " ").trim().slice(0, 200);
+    if (written.current === null) return;
+    const title = written.current.replaceAll(/\s+/g, " ").trim().slice(0, 200);
     if (title === kept.current) return;
     kept.current = title;
-    void wiki.attempt(() => action<typeof updatePage>("pages.update", { page: page.id, title }));
+    void wiki.attempt(() => update.run({ page: page.id, title }));
   };
   const latest = useRef(save);
   latest.current = save;
@@ -40,6 +44,7 @@ export function PageTitle(props: {
     if (!box.current || page.title === kept.current || document.activeElement === box.current)
       return;
     kept.current = page.title;
+    written.current = null;
     box.current.textContent = page.title;
   }, [page.title]);
 
@@ -55,6 +60,7 @@ export function PageTitle(props: {
       onInput={(event) => {
         // A line left by the browser would hide the placeholder.
         if (!event.currentTarget.textContent) event.currentTarget.textContent = "";
+        written.current = event.currentTarget.textContent;
         clearTimeout(timer.current);
         timer.current = setTimeout(save, PAUSE);
       }}

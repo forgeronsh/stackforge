@@ -114,10 +114,23 @@ const SYSTEM_APPS = ["forgeron.hub", "forgeron.admin"] as const;
 /**
  * Forgeron's base apps: sealed once per version like the system apps and kept the same way, but
  * an Organization installs them (offered, ticked, when it is created, or from its Marketplace)
- * and an admin can remove them. `reconcile` keeps an installed one up to date. `ESSENTIALS` are the ones offered ticked at creation.
+ * and an admin can remove them. `reconcile` keeps an installed one up to date. `ESSENTIALS` are the
+ * ones offered ticked at creation. One that is not released yet is not offered.
  */
-const BASE_APPS = ["forgeron.tasks"] as const;
-const ESSENTIALS: readonly string[] = ["forgeron.tasks"];
+const BASE_APPS = [
+  "forgeron.tasks",
+  "forgeron.knowledge",
+  "forgeron.people",
+  "forgeron.requests",
+  "forgeron.crm",
+  "forgeron.helpdesk",
+] as const;
+const ESSENTIALS: readonly string[] = [
+  "forgeron.tasks",
+  "forgeron.knowledge",
+  "forgeron.people",
+  "forgeron.requests",
+];
 
 /** What the Marketplace shows of a base app, read from its sealed manifest at release. */
 

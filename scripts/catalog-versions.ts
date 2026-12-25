@@ -1,5 +1,5 @@
 /**
- * A system app (Hub, Administration, Tasks) is released from its folder: the release refuses a
+ * A system app (Hub, Administration) or a base app (Tasks, Knowledge) is released from its folder: the release refuses a
  * version that is not newer than the live one (SF7009), so a change to its code that leaves
  * `package.json` at the same version is never published, and the Organizations keep the old app.
  * This fails when such a change comes without a new version.
@@ -11,7 +11,7 @@
  */
 import { spawnSync } from "node:child_process";
 
-const APPS = ["hub", "admin", "tasks"] as const;
+const APPS = ["hub", "admin", "tasks", "knowledge"] as const;
 /** What is not the app's code: its tests and documentation never reach a release. */
 const NOT_CODE = /(\.test\.tsx?|\.md)$/;
 

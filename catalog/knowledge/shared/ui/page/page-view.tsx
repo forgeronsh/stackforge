@@ -215,7 +215,12 @@ export function PageView({ data }: { data: PageData }) {
               <PageTitle
                 page={page}
                 editable={editable && !version}
-                onEnter={() => editor?.commands.focus("start")}
+                onEnter={() => {
+                  // At once: the editor's own command waits for the next frame, and what is typed
+                  // meanwhile would go to the title.
+                  editor?.commands.setTextSelection(1);
+                  editor?.view.focus();
+                }}
               />
               <Meta data={data} saving={saving} />
               {version ? <Changes key={version.id} version={version.id} /> : null}
