@@ -19,6 +19,8 @@ use crate::dev::{DevEvent, Sink};
 const TICK: Duration = Duration::from_millis(500);
 /// Jobs of one app side by side, at most.
 const PARALLEL: usize = 4;
+/// The last lines of a failed script that the server's own log shows.
+const LOG_LINES: usize = 12;
 /// The largest `output.json`: beyond, a job leaves a file.
 const OUTPUT_BYTES: u64 = sf_core::host::limits::STEP_VALUE_BYTES as u64;
 
@@ -126,7 +128,8 @@ impl OneJob {
         let error = match (ended, kept) {
             (Try::Over, Ok(_)) => None,
             (Try::Broken(why), Ok(Some(wait))) => Some(format!("{why} (tried again in {wait} s)")),
-            (Try::Failed { why, .. } | Try::Broken(why), Ok(_)) => Some(why),
+            (Try::Failed { why, log }, Ok(_)) => Some(with_end(why, &log)),
+            (Try::Broken(why), Ok(_)) => Some(why),
             (_, Err(error)) => Some(error.to_string()),
         };
         (self.sink)(DevEvent::Fired {
@@ -238,6 +241,18 @@ fn output_of(folder: &Path) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| format!("`output.json` is not JSON: {e}"))
 }
 
+/// Why a script failed, with the last lines it wrote: where in it, for the developer who reads
+/// this server's log. The workflow has all of the log.
+fn with_end(why: String, log: &str) -> String {
+    let lines: Vec<&str> = log.lines().filter(|line| !line.trim().is_empty()).collect();
+    let end = lines.get(lines.len().saturating_sub(LOG_LINES)..);
+    match end {
+        // One line says no more than `why`, which is made from it.
+        Some(end) if end.len() > 1 => format!("{why}\n{}", end.join("\n")),
+        _ => why,
+    }
+}
+
 /// What the app asked wrongly fails the compute; what the machine failed is tried again.
 fn of_host(error: HostError) -> Try {
     match error.kind {
@@ -267,5 +282,132 @@ impl Folder {
 impl Drop for Folder {
     fn drop(&mut self) {
         let _gone = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use serde_json::json;
+    use sf_core::host::ResourceKind;
+    use sf_host::{Clock, People, Resource, Setup, Storage, TicketBook};
+
+    use super::*;
+
+    #[test]
+    fn a_failure_shows_the_end_of_what_the_script_wrote() {
+        assert_eq!(
+            with_end("ValueError: no".to_owned(), "ValueError: no\n"),
+            "ValueError: no"
+        );
+        assert_eq!(
+            with_end("ValueError: no".to_owned(), "line 3\n\nValueError: no\n"),
+            "ValueError: no\nline 3\nValueError: no"
+        );
+        let long = "x\n".repeat(LOG_LINES * 2);
+        assert_eq!(
+            with_end("no".to_owned(), &long).lines().count(),
+            LOG_LINES + 1
+        );
+    }
+
+    fn host(folder: &Path) -> Host {
+        let setup = Setup {
+            app_id: "lea.sales".into(),
+            app_version: "0.1.0".into(),
+            host_version: "test".into(),
+            resources: vec![
+                Resource::new(ResourceKind::Database, "main"),
+                Resource::new(ResourceKind::Job, "forecast"),
+            ],
+            agreements: Vec::new(),
+            secrets: BTreeMap::new(),
+            grants: vec!["jobs.background".into(), "compute.run".into()],
+            people: People::Local,
+            integrity: Integrity::Development,
+            clock: Clock::Fixed("2026-12-25T09:00:00Z".into()),
+            network: Vec::new(),
+            vault: None,
+        };
+        let tickets = Arc::new(TicketBook::new());
+        let mut host = Host::open(setup, &Storage::Folder(folder.into()), tickets, None)
+            .unwrap()
+            .0;
+        std::fs::write(
+            folder.join("twice.py"),
+            "import json\nn = json.load(open('input.json'))['n']\nif n < 0: raise ValueError('n is negative')\njson.dump({'n': n * 2}, open('output.json', 'w'))",
+        )
+        .unwrap();
+        let compute: Compute = serde_json::from_value(json!({
+            "tools": "python", "script": folder.join("twice.py"), "size": "small",
+            "timeoutSeconds": 60, "outputs": [],
+        }))
+        .unwrap();
+        host.serve_computes([("sales.twice".to_owned(), compute)].into(), folder);
+        host
+    }
+
+    /// Starts a run that waits for the compute, and gives the step's value once it is woken.
+    async fn twice(host: &Host, run: &str, n: i64) -> Value {
+        let batch = |work: Value| {
+            let args = json!({ "statements": [], "work": work });
+            host.call(
+                &json!({ "op": "database.batch", "resource": "main", "args": args }),
+                true,
+            )
+            .unwrap()
+        };
+        batch(
+            json!({ "start": [{ "id": run, "kind": "workflow", "name": "forecast", "input": {} }] }),
+        );
+        let leased = host.lease_runs().unwrap().remove(0);
+        batch(json!({
+            "run": { "id": run, "attempt": leased.attempt },
+            "waits": [{ "step": "twice", "compute": { "name": "sales.twice", "input": { "n": n }, "files": {}, "save": {},
+            } }],
+            "park": true,
+        }));
+        for _ in 0..60 {
+            tokio::time::sleep(TICK).await;
+            if let Some(woken) = host.lease_runs().unwrap().pop() {
+                return woken.steps[0]["value"].clone();
+            }
+        }
+        panic!("the compute did not end");
+    }
+
+    /// `cargo test -p sf-serve -- --ignored`: it builds the box from the Internet the first time.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs Docker"]
+    async fn the_loop_answers_the_runs_that_wait() {
+        let folder = tempfile::tempdir().unwrap();
+        let host = Arc::new(host(folder.path()));
+        let (told, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        let sink: Sink = Arc::new(move |event| match event {
+            DevEvent::Fired { error, .. } => drop(told.send(error)),
+            DevEvent::Warning { message } => drop(told.send(Some(message))),
+            _ => {}
+        });
+        let serving = tokio::spawn(computes_loop(Arc::clone(&host), sink));
+
+        assert_eq!(
+            twice(&host, "wf_1", 21).await,
+            json!({ "status": "done", "output": { "n": 42 }, "files": {} })
+        );
+        assert_eq!(heard.recv().await, Some(None));
+        let failed = twice(&host, "wf_2", -1).await;
+        assert_eq!(failed["status"], "failed");
+        assert_eq!(failed["error"], "ValueError: n is negative");
+        let error = heard.recv().await.flatten().unwrap();
+        assert!(error.contains("line 3"), "{error}");
+        // Nothing stays of a job.
+        assert_eq!(
+            std::fs::read_dir(folder.path().join("compute"))
+                .unwrap()
+                .count(),
+            0
+        );
+        serving.abort();
     }
 }

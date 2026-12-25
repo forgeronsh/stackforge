@@ -145,6 +145,10 @@ pub enum Missing {
         "compute() needs gVisor on a server, so that a job never talks to the machine's own kernel: install it (https://gvisor.dev/docs/user_guide/install/), run `runsc install`, then restart Docker"
     )]
     Runtime,
+    #[error(
+        "compute() needs Docker at an address the apps of this server cannot reach, and `{0}` is a socket that any of them could open, with the whole machine behind it: have Docker listen on 127.0.0.1 with TLS, and set DOCKER_HOST, DOCKER_TLS_VERIFY and DOCKER_CERT_PATH for the server (docs/self-host.md)"
+    )]
+    Socket(String),
     #[error("the `{0}` box of compute() could not be built: {1}")]
     Box(&'static str, String),
 }
@@ -208,6 +212,22 @@ impl Boxes {
     /// # Errors
     /// What is missing.
     pub async fn check(&self) -> Result<(), Missing> {
+        if self.isolated {
+            // The apps run under the server's account, held to Unix sockets: one of Docker's that
+            // the server opens is open to them too, and whoever speaks to Docker is root.
+            let address = self
+                .ask(&[
+                    "context",
+                    "inspect",
+                    "--format",
+                    "{{.Endpoints.docker.Host}}",
+                ])
+                .await
+                .map_err(Missing::Docker)?;
+            if on_a_socket(&address) {
+                return Err(Missing::Socket(address));
+            }
+        }
         let runtimes = self
             .ask(&[
                 "info",
@@ -327,8 +347,8 @@ impl Boxes {
         }
         match status.map(|status| status.code()) {
             Ok(Some(0)) => Ended::Done,
-            // Docker's own refusals.
-            Ok(Some(125..=127)) => Ended::Broken(last_line(&log).to_owned()),
+            // Docker's own refusals; a script may end with one of these codes too.
+            Ok(Some(125..=127)) if let Some(why) = refusal(&log) => Ended::Broken(why.to_owned()),
             Ok(Some(137)) => Ended::Failed {
                 why: format!(
                     "it was killed: a {} GB job most often takes too much memory",
@@ -425,6 +445,13 @@ impl Boxes {
     }
 }
 
+/// Whether Docker is spoken to through a file of this machine: what an app can open.
+fn on_a_socket(address: &str) -> bool {
+    !["tcp://", "ssh://", "http://", "https://"]
+        .iter()
+        .any(|scheme| address.starts_with(scheme))
+}
+
 fn failed(why: String) -> Ended {
     Ended::Failed {
         why,
@@ -462,6 +489,13 @@ fn last_line(text: &str) -> &str {
         .map(str::trim)
         .find(|line| !line.is_empty())
         .unwrap_or_default()
+}
+
+/// Why `docker run` started nothing, in its own words.
+fn refusal(log: &str) -> Option<&str> {
+    log.lines()
+        .find_map(|line| line.strip_prefix("docker: "))
+        .map(str::trim)
 }
 
 /// Reads all of it and keeps the end.
@@ -552,5 +586,21 @@ mod tests {
         let kept = tail(text.as_bytes()).await;
         assert!(kept.len() <= LOG_BYTES && kept.ends_with("the end"));
         assert_eq!(last_line("a\nb\n \n"), "b");
+    }
+
+    #[test]
+    fn docker_says_why_it_started_nothing() {
+        let said = "docker: Error response from daemon: no such path\n\nRun 'docker run --help' for more information";
+        assert_eq!(
+            refusal(said),
+            Some("Error response from daemon: no such path")
+        );
+        assert_eq!(refusal("ValueError: no"), None);
+    }
+
+    #[test]
+    fn a_socket_of_docker_is_not_an_address() {
+        assert!(on_a_socket("unix:///var/run/docker.sock"));
+        assert!(!on_a_socket("tcp://127.0.0.1:2376"));
     }
 }

@@ -1,5 +1,6 @@
 //! Real jobs in real boxes. They need Docker and gVisor, and the first one builds the box from the
-//! Internet: `cargo test -p sf-compute -- --ignored`.
+//! Internet. Docker's own socket is refused on a server, so they speak to it by its address:
+//! `DOCKER_HOST=tcp://127.0.0.1:2375 cargo test -p sf-compute -- --ignored`.
 #![cfg(test)]
 
 use std::time::{Duration, Instant};

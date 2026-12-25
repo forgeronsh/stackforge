@@ -164,7 +164,6 @@ export class HostFake {
   readonly #heldPeople = new Map<string, HoldReason>();
   /** The database that keeps the app's runs, beside its tables. */
   #work: SqlDriver | undefined;
-  readonly #now: () => string;
   #runs: WorkStore | undefined;
   readonly #files: FileLimits | undefined;
   readonly #now: () => string;
