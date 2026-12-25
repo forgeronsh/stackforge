@@ -41,7 +41,7 @@ const EMPTY = new Uint8Array([0, 0]);
 const Id = z.string().min(1).max(100);
 const Bytes = z.string().max(Math.ceil(UPDATE_BYTES / 3) * 4);
 
-export const DocumentCall = z.union([
+const DocumentCall = z.union([
   /** The host asks it for a page that joins the channel of a document. */
   z.strictObject({ channel: z.string(), key: z.string().nullable() }),
   /** Reads it; `have` is what the page already has (a state vector of Yjs). */
@@ -49,7 +49,7 @@ export const DocumentCall = z.union([
   z.strictObject({ do: z.literal("edit"), id: Id, update: Bytes }),
 ]);
 
-export const DocumentAnswer = z.union([
+const DocumentAnswer = z.union([
   z.boolean(),
   z.strictObject({
     write: z.boolean(),
