@@ -205,6 +205,7 @@ impl sf_host::Admin for AdminFor {
                 Ok(json!({ "quotas": sf_host::read_quotas(&data_of(admin, text("app"))?)? }))
             }
             "admin.quotas.set" => quota_set(admin, args),
+            "admin.mail.blocked" | "admin.mail.unblock" => blocked_mail(admin, op, args),
             "admin.secrets.list" => secrets_list(admin, text("app")),
             "admin.secrets.set" | "admin.secrets.delete" => {
                 secret_change(admin, op, text("app"), text("name"), args, by)
@@ -338,6 +339,36 @@ fn quota_set(admin: &OrgAdmin, args: &Value) -> OpResult {
         .into_iter()
         .find(|q| q.get("name") == args.get("name"));
     Ok(set.unwrap_or(Value::Null))
+}
+
+/// The addresses the apps no longer write to; without a mail provider, there is none.
+fn blocked_mail(admin: &OrgAdmin, op: &str, args: &Value) -> OpResult {
+    let failed = |e: crate::smtp::MailError| HostError::new(ErrorKind::Internal, e.to_string());
+    let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+    let queue = admin.org.mail_queue();
+    if op == "admin.mail.unblock" {
+        let unblocked = queue.map(|q| q.unblock(text("email"))).transpose();
+        return Ok(json!({ "unblocked": unblocked.map_err(failed)?.unwrap_or(false) }));
+    }
+    let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(100);
+    let limit = usize::try_from(limit).unwrap_or(100);
+    let found = queue.map(|q| q.blocked(text("search"), limit.saturating_add(1)));
+    let mut found = found.transpose().map_err(failed)?.unwrap_or_default();
+    let more = found.len() > limit;
+    found.truncate(limit);
+    let addresses: Vec<Value> = found
+        .into_iter()
+        .map(|a| {
+            json!({
+                "email": a.email,
+                "why": a.why,
+                "reason": a.reason,
+                "app": a.app,
+                "at": rfc3339(a.at),
+            })
+        })
+        .collect();
+    Ok(json!({ "addresses": addresses, "more": more }))
 }
 
 /// What an app did, read from the folder of its host: it answers for an app that sleeps too.

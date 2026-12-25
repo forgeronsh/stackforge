@@ -10,7 +10,12 @@ import {
   bundleDigest,
 } from "@stackforge/contracts/bundle";
 
-import { WebhookSchema, type Webhook } from "@stackforge/contracts/manifest";
+import {
+  MailTriggerSchema,
+  WebhookSchema,
+  type MailTrigger,
+  type Webhook,
+} from "@stackforge/contracts/manifest";
 import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
 
 import type { HistoryRules } from "../history.ts";
@@ -60,6 +65,7 @@ export interface Parsed {
   resources: DeclaredResource[];
   crons: CronJob[];
   webhooks: Record<string, Webhook>;
+  mail: Record<string, MailTrigger>;
   secrets: SecretDeclaration[];
   /** The realtime channels the manifest declares, by name (`resources.realtime`). */
   realtime: Record<string, RealtimeChannelRule>;
@@ -120,6 +126,7 @@ export async function parseRelease(
       bridges: manifest.bridges ?? null,
       ...resourcesOf(manifest),
       webhooks: webhooksOf(manifest),
+      mail: mailOf(manifest),
     },
   };
 }
@@ -199,6 +206,17 @@ function webhooksOf(manifest: Record<string, unknown>): Record<string, Webhook> 
     if (webhook.success) webhooks[name] = webhook.data;
   }
   return webhooks;
+}
+
+/** The triggers of its mails: none without the permission to send some. */
+function mailOf(manifest: Record<string, unknown>): Record<string, MailTrigger> {
+  if (objectOr(manifest.permissions)["email.send"] === undefined) return {};
+  const triggers: Record<string, MailTrigger> = {};
+  for (const [name, value] of Object.entries(objectOr(manifest.mail))) {
+    const trigger = MailTriggerSchema.safeParse(value);
+    if (trigger.success) triggers[name] = trigger.data;
+  }
+  return triggers;
 }
 
 /** The tables that keep a history, as the host makes their triggers. */

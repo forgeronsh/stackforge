@@ -63,6 +63,7 @@ import {
   type AdminReply,
   type AppTelemetry,
   type AppQuotas,
+  type BlockedAddress,
   type TelemetryOp,
 } from "./admin.ts";
 import { LABEL_MAX, NAME, defaultAddress, mainPlace, type Place } from "./address.ts";
@@ -199,6 +200,9 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sf_vault (app TEXT NOT NULL, person TEXT NOT NULL, name TEXT NOT NULL,
     sealed BLOB NOT NULL, updated INTEGER NOT NULL, updated_by TEXT NOT NULL,
     PRIMARY KEY (app, person, name))`,
+  // The addresses its apps no longer write to. Not in a backup: a restore must not forget one.
+  `CREATE TABLE IF NOT EXISTS sf_mail_blocked (email TEXT PRIMARY KEY, why TEXT NOT NULL,
+    reason TEXT, app TEXT NOT NULL, at INTEGER NOT NULL)`,
   // What the Organization's MCP address did, as an admin reads it (kept short, never restored).
   `CREATE TABLE IF NOT EXISTS sf_mcp_log (seq INTEGER PRIMARY KEY AUTOINCREMENT,
     at INTEGER NOT NULL, person TEXT NOT NULL, session TEXT NOT NULL, op TEXT NOT NULL,
@@ -2516,6 +2520,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           slug,
           crons: release.crons,
           webhooks: release.webhooks ?? {},
+          mail: release.mail ?? {},
           digest: release.digest,
           realtime: release.realtime,
         });
@@ -2741,6 +2746,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         auditOfApps: () => this.#auditOfApps(),
         telemetryOf: (a) => this.#telemetryOf(a),
         quotasOf: (a) => this.#quotasOf(a),
+        blockedAddresses: (search, limit) => this.blockedAddresses(search, limit),
+        unblockMail: (email) => this.unblockMail(email),
         secretDeclarations: (a) => this.secretDeclarations(a),
         secretsSet: (a) => this.secretsSet(a, ""),
         setSecret: (a, n, v, b) => this.setSecret(a, "", n, v, b),
@@ -2875,6 +2882,51 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       if (!done.ok) return { message: done.message };
     }
     return { quotas: await host.quotas() };
+  }
+
+  /** Those of `emails` (in lower case) that no app here writes to any more. */
+  blockedMail(emails: string[]): string[] {
+    const marks = emails.map(() => "?").join(", ");
+    return this.#rows(`SELECT email FROM sf_mail_blocked WHERE email IN (${marks})`, ...emails).map(
+      ([email]) => String(email),
+    );
+  }
+
+  /** An address that does not exist, or whose owner reported a mail of `app` as spam. */
+  blockMail(blocked: Omit<BlockedAddress, "at">): void {
+    this.ctx.storage.sql.exec(
+      `INSERT INTO sf_mail_blocked (email, why, reason, app, at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (email) DO UPDATE SET why = excluded.why, reason = excluded.reason,
+         app = excluded.app, at = excluded.at`,
+      blocked.email,
+      blocked.why,
+      blocked.reason,
+      blocked.app,
+      Date.now(),
+    );
+  }
+
+  /** The blocked addresses, latest first; `search`: only those that hold this text. */
+  blockedAddresses(search: string, limit: number): BlockedAddress[] {
+    return this.#rows(
+      `SELECT email, why, reason, app, at FROM sf_mail_blocked WHERE instr(email, ?) > 0
+       ORDER BY at DESC, email LIMIT ?`,
+      search.toLowerCase(),
+      limit,
+    ).map(([email, why, reason, app, at]) => ({
+      email: String(email),
+      why: why as BlockedAddress["why"],
+      reason: reason === null ? null : String(reason),
+      app: String(app),
+      at: Number(at),
+    }));
+  }
+
+  /** Lets the apps write to an address again; false when it was not blocked. */
+  unblockMail(email: string): boolean {
+    const known = this.blockedMail([email.toLowerCase()]).length > 0;
+    this.ctx.storage.sql.exec("DELETE FROM sf_mail_blocked WHERE email = ?", email.toLowerCase());
+    return known;
   }
 
   /** Tells every admin that an app has used most of a quota, before anything is refused. */

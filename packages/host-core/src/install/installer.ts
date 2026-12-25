@@ -18,6 +18,7 @@ import { migrationsDigest } from "@stackforge/contracts/deploy";
 import {
   bridgeBreaks,
   type ConsumedBridge,
+  type MailTrigger,
   type ProvidedBridges,
   type Webhook,
 } from "@stackforge/contracts/manifest";
@@ -64,6 +65,8 @@ export interface Release extends SealedRelease {
   crons: CronJob[];
   /** Absent in a version received before webhooks: none. */
   webhooks?: Record<string, Webhook>;
+  /** Absent in a version received before the triggers of mails: none. */
+  mail?: Record<string, MailTrigger>;
   /** The secrets it declares, for the Vault's screens. Absent on versions kept from before. */
   secrets?: SecretDeclaration[];
   /** The realtime channels (`resources.realtime`); absent in versions kept before M03. */
@@ -351,6 +354,7 @@ export class Installer {
       realtime: p.realtime,
       crons: p.crons,
       webhooks: p.webhooks,
+      mail: p.mail,
       secrets: p.secrets,
       receivedAt: now,
       history: historyRules(p.manifest),

@@ -9,7 +9,7 @@ import { startWorkerd, type Workerd } from "./testing.ts";
 
 /** A small app with a timer, a cron and a queued handler: each writes to the kv `main`, a data domain's resource. */
 const APP = `
-import { action, app, event, handler, job, schedule, workflow, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
+import { action, app, event, on, trigger, workflow, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
 
 export const notes = app({
   id: "local.notes",
@@ -21,13 +21,13 @@ export const notes = app({
   },
 });
 
-export const ping = schedule(
-  { name: "ping", input: z.object({ note: z.string() }) },
+export const ping = trigger(
+  { name: "ping", on: on.timer({ input: z.object({ note: z.string() }) }) },
   async ({ note }, { kv, run }) => kv.put("ping", note + " " + run.runId),
 );
 
-export const morning = job(
-  { name: "morning", cron: "0 8 * * *", timezone: "Europe/Paris" },
+export const morning = trigger(
+  { name: "morning", on: on.cron("0 8 * * *", { timezone: "Europe/Paris" }) },
   async ({ runId }, { kv }) => kv.put("morning", runId),
 );
 
@@ -59,8 +59,8 @@ export const shout = action(
 );
 
 /** Fails the first time for a note "again", and every time for "never". */
-export const echo = handler(
-  { name: "echo", event: "note.shouted", mode: "queue" },
+export const echo = trigger(
+  { name: "echo", on: on.event("note.shouted", { mode: "queue" }) },
   async ({ note, at }, { kv, person }) => {
     const tries = Number((await kv.get("tries")) ?? 0) + 1;
     await kv.put("tries", String(tries));

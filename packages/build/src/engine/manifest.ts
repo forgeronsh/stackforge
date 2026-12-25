@@ -268,6 +268,18 @@ async function fromDefinitions(
         }),
       (d) => d.name,
     ),
+    mail: named(
+      "mail",
+      (d) =>
+        optional({
+          module: d.module,
+          description: text(d.options["description"]),
+          on: d.options["on"],
+          status: d.options["status"],
+          tag: d.options["tag"],
+        }),
+      (d) => d.name,
+    ),
     events: {
       emits: eventEmits,
       handlers: named(

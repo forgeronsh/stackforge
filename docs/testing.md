@@ -39,7 +39,8 @@ expect(t.outbox.email).toHaveLength(1);
 - `t.clock.set(date)` and `t.clock.jump(span)` go there at once. The crons in between do not fire.
 - After each `t.run`, the handlers of the events it emitted have run. One that fails is in `t.logs`,
   with the time of its next try, and `advance` brings that try.
-- `t.runJob(job)` and `t.runSchedule(schedule, input)` run one now. Its failure fails the test.
+- `t.runJob(trigger)`, `t.runSchedule(trigger, input)` and `t.runWebhook(trigger, { event, data })`
+  run now a trigger of `on.cron`, `on.timer` or `on.webhook`. Its failure fails the test.
 
 ## A server that stops
 
@@ -96,10 +97,21 @@ recipient. A test plays what comes back:
 ```ts
 await t.run(orders.remind, { order: "o1" });
 const [mail] = t.outbox.email;
-mail.bounce({ reason: "550 5.1.1 User unknown" }); // or mail.deliver(), mail.complain()
+await mail.bounce({ reason: "550 5.1.1 User unknown" }); // or mail.deliver(), mail.complain()
 ```
 
-`{ to: "ada@example.com" }` is for one recipient, all of them without it.
+`{ to: "ada@example.com" }` is for one recipient, all of them without it. The triggers of
+`on.mailStatus` have run once it is awaited:
+
+```ts
+export const returned = trigger(
+  { name: "reminder-returned", on: on.mailStatus({ tag: "reminder", status: ["bounced", "blocked"] }) },
+  async ({ data }, { orders }) => orders.update(data.thread, { unreachable: true }),
+);
+```
+
+After a `bounce` or a `complain`, no mail leaves for that address any more: the next ones are
+`blocked`, for every app of the Organization, until an admin unblocks it.
 
 ## Realtime
 
@@ -132,3 +144,16 @@ stackforge simulate fail "kv.*"
 stackforge simulate fail            # what fails now
 stackforge simulate fail --clear    # every call goes through again
 ```
+
+## A webhook in `stackforge dev`
+
+`stackforge simulate webhook` hands the app a delivery, as if its service had sent it. Nothing is
+signed, so the secret needs no value.
+
+```sh
+stackforge simulate webhook                  # the webhooks of the app
+stackforge simulate webhook invoice-paid --event invoice.paid --data '{ "amount": 1200 }'
+stackforge simulate webhook invoice-paid --data @invoice.json --id evt_1
+```
+
+The same `--id` sent again starts nothing, as with the service.
