@@ -1230,7 +1230,10 @@ mod tests {
         }
         call("admin.teams.delete", json!({ "id": "sales" })).unwrap();
         let apps = call("admin.apps.list", json!({})).unwrap();
-        assert!(!apps.to_string().contains("team:sales"), "{apps}");
+        assert!(
+            !apps.to_string().contains("team:sales"),
+            "the deleted team opens nothing"
+        );
 
         // The renewed invitation leaves the deleted team out, and the first one is gone.
         let first = json!({ "invitation": invited["invitation"]["id"] });
@@ -1267,7 +1270,7 @@ mod tests {
                 .iter()
                 .any(|line| line["subject"] == subject.as_str()
                     && line["until"] == "2999-01-01T00:00:00Z"),
-            "{apps}"
+            "Jules has the role until the time it was given for"
         );
         assert!(give(&subject, "2020-01-01T00:00:00Z").is_err());
         assert!(give("person:per_nobody", "2999-01-01T00:00:00Z").is_err());
