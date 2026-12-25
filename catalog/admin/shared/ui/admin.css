@@ -1,129 +1,842 @@
-/* Administration in the Forgeron look: parts that are read are flat, separated by lines, under
-   pixel headings; only what is pressed keeps a box. Layout only, everything else is the kit's. */
-.adm .fg-ws-body {
-  padding-top: 32px;
-  gap: 24px;
+/* Administration: layout only, on top of the shared patterns (patterns.css). Every value is a token of the kit. */
+.ad-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
-.adm .fg-b-h2 {
-  font: 700 24px/32px var(--px);
+.ad-q {
+  color: var(--ink-3);
 }
-.adm .fg-ws-head {
-  margin-bottom: 8px;
+.ad-mark.fg-ws-mark:has(img) {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  flex: none;
+}
+.ad-mark {
+  flex: none;
+  vertical-align: middle;
+}
+.ad-mark img {
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+.ad-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.ad-name b,
+.ad-one b,
+.ad-two b {
+  font-weight: 500;
+}
+.ad-two {
+  display: grid;
+  min-width: 0;
+  text-align: left;
+}
+.ad-two small,
+.ad-one small {
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.ad-two > *,
+.ad-one > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ad-one {
+  display: inline-flex;
+  gap: 9px;
+  align-items: baseline;
+  min-width: 0;
+}
+.ad-stack {
+  display: inline-flex;
+  gap: 5px;
+  vertical-align: middle;
+}
+.ad-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.fg-ws-crumbs .fg-pills {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fg-ws-crumbs .fg-pill {
+  flex: none;
+  white-space: nowrap;
+}
+.fg-ws-crumbs {
+  flex: 1;
+}
+.fg-ws-crumbs > :is(a, b) {
+  flex: none;
+}
+.fg-tb-end {
+  flex: none;
+}
+.fg-main:has(.ap-side) > .fg-tb .ap-word {
+  display: none;
+}
+.fg-ws-switch b {
+  font-size: 15px !important;
+  letter-spacing: -0.04em;
+}
+.ad-tags [data-slot="badge"] button,
+.ad-tags .fg-tag button {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  padding: 0;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.ap-bar .ad-two b {
+  line-height: 18px;
+}
+.ap-bar .ad-two small {
+  font-size: 12px;
+  line-height: 15px;
+}
+.ad-red {
+  color: var(--danger) !important;
+}
+.ad-out {
+  margin-bottom: 4px;
+  color: var(--ink-3);
 }
 
-/* A titled part of a page: its heading on a line, its rows under it. */
-.adm-sec {
+/* ---- a table of records: the kit's Table without its frame, its band and its lines */
+.ad-table {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  overflow: visible;
+}
+.ad-table .fg-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.ad-table .fg-table :is(th, td) {
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  white-space: nowrap;
+}
+.ad-table .fg-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 32px;
+  background: var(--surface);
+  font: 400 13px/1 var(--ui);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-3);
+}
+.ad-table .fg-table td > * {
+  vertical-align: middle;
+}
+.ad-table tbody tr:hover td {
+  background: var(--fill-1);
+}
+.ad-table tbody tr td:first-child {
+  border-radius: var(--r2) 0 0 var(--r2);
+}
+.ad-table tbody tr td:last-child {
+  border-radius: 0 var(--r2) var(--r2) 0;
+}
+.ad-table .fg-table-empty {
+  height: auto;
+}
+.ad-table .fg-table-empty:hover {
+  background: none !important;
+}
+.ad-table .ad-two {
+  display: inline-flex;
+  gap: 9px;
+  align-items: baseline;
+}
+.ad-members td:first-child,
+.ad-members th:first-child {
+  width: 20px;
+  padding-right: 0;
+}
+.ad-members tr:not(:hover) .fg-check:not(:has(:checked, :focus-visible)) {
+  opacity: 0;
+}
+.ad-members.ap-anysel .fg-check {
+  opacity: 1 !important;
+}
+.ad-bulk {
+  position: fixed;
+  z-index: 6;
+  left: 50%;
+  bottom: 40px;
+  translate: -50%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--elev-float);
+}
+
+/* ---- one column: blocks and their rows */
+.ad-block > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+}
+.ad-block h2 {
+  margin: 0;
+  font: 600 14px/20px var(--ui);
+}
+.ad-block > p {
+  margin: 0 0 4px;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 20px;
+}
+.ad-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  margin: 0 -10px;
+  padding: 0 10px;
+  border-radius: var(--r2);
+}
+.ad-row:has(button.ad-row-b):hover {
+  background: var(--fill-1);
+}
+.ad-row-b {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+button.ad-row-b {
+  cursor: pointer;
+}
+.ad-row-m {
+  flex: none;
+  width: 24px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-2);
+}
+.ad-row-t {
+  min-width: 0;
+  display: grid;
+}
+.ad-row-t b {
+  font-weight: 500;
+}
+.ad-row-t small {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-3);
+}
+.ad-row-e {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-2);
+}
+.ad-row-e small {
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.ad-w {
+  width: 260px;
+}
+.ad-say {
+  font-weight: 500;
+}
+.ad-say span {
+  font-weight: 400;
+  color: var(--ink-2);
+}
+.ad-figures {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 0 -14px;
+}
+.ad-figures a {
+  align-content: start;
+}
+.fg-radios + .ad-row,
+.fg-fieldset + .ad-row,
+fieldset + .ad-row {
+  margin-top: 12px;
+}
+.ad-figures a {
+  display: grid;
+  padding: 10px 14px;
+  border-radius: var(--r3);
+  color: inherit;
+  text-decoration: none;
+}
+.ad-figures a:hover {
+  background: var(--fill-1);
+}
+.ad-figures span {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.ad-figures b {
+  font: 700 28px/36px var(--px);
+}
+.ad-figures small {
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.ad-hint {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 20px;
+}
+.ad-hint a {
+  color: inherit;
+}
+
+/* a role you can change in place: quiet until the pointer comes */
+.ad-pick .fg-selm-trigger {
+  height: 28px;
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+}
+.ad-pick .fg-selm-trigger:hover,
+.ad-pick .fg-selm-trigger[data-popup-open] {
+  background: var(--fill-2);
+}
+.ad-matrix .ad-pick .fg-selm-caret {
+  opacity: 0;
+}
+.ad-matrix .ad-pick :is(:hover, :focus-visible, [data-popup-open]) .fg-selm-caret {
+  opacity: 1;
+}
+.ad-pick-none .fg-selm-trigger {
+  color: var(--ink-3);
+}
+
+/* ---- the side panel */
+.ap-side .ap-bar > .ad-name {
+  flex: 1;
+}
+.ap-side .ap-d {
   display: flex;
   flex-direction: column;
+  gap: 22px;
+  padding-top: 10px;
 }
-.adm-sec-h {
+.ad-part {
+  display: grid;
+  gap: 2px;
+}
+.ad-part h3 {
+  margin: 0 0 2px;
+  display: flex;
+  justify-content: space-between;
+  font: 600 14px/24px var(--ui);
+}
+.ad-fact {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr);
+  align-items: center;
+  min-height: 30px;
+}
+.ad-fact > span:first-child {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.ad-fact > span:last-child {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ad-fact .ad-pick {
+  margin-left: -9px;
+}
+.ad-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  margin: 0 -8px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--r2);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ad-line:hover {
+  background: var(--fill-1);
+}
+.ad-line > span:nth-child(2) {
+  flex: 1;
+  display: grid;
+}
+.ad-line b {
+  font-weight: 500;
+}
+.ad-line small {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-3);
+}
+.ad-line em {
+  font-style: normal;
+  color: var(--ink-2);
+}
+.ad-did {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  line-height: 20px;
+  padding: 4px 0;
+}
+.ad-did small {
+  color: var(--ink-3);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.ad-foot {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  padding: 8px 14px 14px;
+}
+.ad-can {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 2px;
+}
+.ad-can li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 26px;
+}
+.ad-can [data-slot="icon"] {
+  color: var(--ok);
+  flex: none;
+}
+li.ad-cant,
+.ad-cant li {
+  color: var(--ink-3);
+}
+li.ad-cant [data-slot="icon"],
+.ad-cant [data-slot="icon"] {
+  color: var(--ink-3);
+}
+
+/* ---- roles */
+.ad-matrix {
+  overflow-x: auto;
+  padding: 0 2px;
+}
+.ad-matrix table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.ad-matrix :is(th, td) {
+  height: 38px;
+  padding: 0 4px;
+  text-align: left;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.ad-matrix thead th {
+  padding: 0 13px;
+  font-weight: 500;
+}
+.ad-matrix thead th:first-child {
+  color: var(--ink-3);
+  font-weight: 400;
+  font-size: 13px;
+}
+.ad-matrix th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  padding: 0 10px;
+  background: var(--surface);
+}
+.ad-matrix tbody th {
+  font-weight: 500;
+}
+.ad-matrix tbody th small {
+  margin-left: 8px;
+  font-weight: 400;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.ad-matrix a {
+  color: inherit;
+  text-decoration: none;
+}
+.ad-matrix a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ad-matrix tbody tr:hover :is(td, th) {
+  background: var(--fill-1);
+}
+.ad-matrix tbody tr > :last-child {
+  border-radius: 0 var(--r2) var(--r2) 0;
+}
+.ad-matrix tbody tr > :first-child {
+  border-radius: var(--r2) 0 0 var(--r2);
+}
+.ad-full {
+  padding: 0 9px;
+  color: var(--ink-3);
+}
+.ad-note {
+  margin: 12px 10px;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.ad-roles h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  margin: 12px 0 0;
+  padding: 0 10px;
+  font: 600 14px/20px var(--ui);
+}
+.ad-roles > h2:first-child {
+  margin-top: 0;
+}
+.ad-role {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r2);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ad-role:hover {
+  background: var(--fill-1);
+}
+.ad-role[aria-pressed="true"] {
+  background: var(--sel);
+}
+.ad-role b {
+  font-weight: 500;
+}
+.ad-role span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+.ad-table th .ad-name {
+  vertical-align: middle;
+}
+.ad-role em {
+  font-style: normal;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+
+/* ---- requests, audit */
+.ad-quote {
+  display: grid;
+  gap: 6px;
+}
+.ad-quote p {
+  margin: 0;
+  line-height: 22px;
+}
+.ad-quote small {
+  font-size: 13px;
+  color: var(--ink-3);
+}
+button.ad-ev {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ad-ev .ap-t {
+  font-weight: 400;
+  color: var(--ink-2);
+}
+.ad-ev .ap-t b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.ad-ev time {
+  width: 38px;
+  text-align: right;
+}
+
+/* ---- marketplace */
+.ad-shop {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 10px 16px 40px;
+  display: grid;
+  gap: 24px;
+}
+.ad-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 16px;
+  margin: 0 -10px;
+}
+.ad-app {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 60px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--r3);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ad-app:hover {
+  background: var(--fill-1);
+}
+.ad-app .ad-two {
+  flex: 1;
+}
+.ad-app > small {
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.ad-hero {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.ad-hero h2 {
+  margin: 0;
+  font: 700 18px/26px var(--px);
+  text-wrap: balance;
+}
+.ad-hero p {
+  margin: 4px 0 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 12px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--line-2);
+  color: var(--ink-3);
+  font-size: 13px;
 }
-.adm-sec-h h3 {
+
+/* ---- windows */
+.ad-form {
+  display: grid;
+  gap: 16px;
+}
+.ad-form p {
   margin: 0;
-  font: 700 15px/22px var(--px);
+  line-height: 20px;
 }
-.adm-sec-h > :last-child:not(h3) {
-  margin-left: auto;
+.ad-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
 }
-.adm-row {
+.ad-perms > b {
+  font-weight: 500;
+}
+.ad-perms .ad-row {
+  margin: 0;
+  padding: 0;
+}
+.ad-opens {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  padding: 12px 0;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-}
-.adm-sec > :last-child {
-  border-bottom: 0;
-}
-.adm a.adm-row:hover {
-  background: var(--fill-2);
-  box-shadow: none;
-}
-.adm a.adm-row:focus-visible {
-  box-shadow: 0 0 0 3px var(--ring);
-}
-.adm-note {
-  margin: 12px 0 0;
-}
-.adm-label {
-  width: 140px;
-}
-
-/* A list on its own, without a heading. */
-.adm-list {
-  border-top: 1px solid var(--line-2);
-  border-bottom: 1px solid var(--line-2);
-}
-.adm-list > :last-child {
-  border-bottom: 0;
-}
-
-/* The figures: no box, the number in the pixel face. */
-.adm-stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 20px 24px;
-  margin-bottom: 8px;
-}
-.adm .adm-stats .fg-stat {
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-}
-.adm .adm-stats .fg-stat-label {
-  font: 400 13px/20px var(--ui);
-  letter-spacing: 0;
-  text-transform: none;
+  gap: 6px 14px;
   color: var(--ink-2);
+  font-size: 13px;
 }
-.adm .adm-stats .fg-stat-value {
-  font: 700 28px/36px var(--px);
-}
-
-/* Tables, cards and empty states read flat. A card you can press keeps its box. */
-.adm .fg-table-wrap {
-  border: 0;
-  border-bottom: 1px solid var(--line-2);
-  border-radius: 0;
-  box-shadow: none;
-  overflow-x: auto;
-}
-.adm .fg-table th {
-  background: none;
-}
-.adm .fg-slab.fg-bempty {
-  border: 0;
-  background: none;
-  box-shadow: none;
-}
-.adm .adm-flat {
-  border: 0;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-  padding: 0;
-}
-.adm .adm-flat [data-slot="card-header"],
-.adm .adm-flat [data-slot="card-content"] {
-  padding-inline: 0;
+.ad-opens .ad-name {
+  gap: 6px;
 }
 
+@media (max-width: 1180px) {
+  .ad-table th:nth-child(n + 5),
+  .ad-table td:nth-child(n + 5):not(:last-child) {
+    display: none;
+  }
+  .ad-table th:last-child {
+    display: table-cell;
+  }
+}
+.fg-main:has(.ap-side) .ad-members :is(th, td):nth-child(4),
+.fg-main:has(.ap-side) .ad-members :is(th, td):nth-child(5) {
+  display: none;
+}
 @media (max-width: 760px) {
-  .adm .fg-ws-body {
-    padding: 20px 16px 80px;
+  .ad-role span {
+    white-space: normal;
   }
-  .adm-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .ad-table .fg-table thead {
+    display: none;
   }
+  .ad-table .fg-table tbody {
+    display: block;
+  }
+  .ad-table .fg-table tbody tr {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 52px;
+  }
+  .ad-table .fg-table td {
+    height: auto;
+    padding: 6px 8px;
+  }
+  .ad-table .fg-table td:not(:last-child):not(:first-child) {
+    display: none;
+  }
+  .ad-table .fg-table td:first-child {
+    flex: 1;
+    min-width: 0;
+  }
+  .ad-table .ad-one,
+  .ad-table .ad-two {
+    display: grid;
+    gap: 0;
+  }
+  .ad-members .fg-table td.fg-table-empty,
+  .ad-members .fg-table td:nth-child(2) {
+    display: block !important;
+    flex: 1;
+    min-width: 0;
+  }
+  .ad-members .fg-table td:first-child:not(.fg-table-empty) {
+    display: none;
+  }
+  .ad-members .ad-name {
+    max-width: 100%;
+  }
+  .ad-figures,
+  .ad-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .ad-grid {
+    grid-template-columns: 1fr;
+  }
+  .ad-row {
+    min-height: 52px;
+  }
+  .ad-row-tall {
+    flex-wrap: wrap;
+    padding-bottom: 8px;
+  }
+  .ad-w {
+    width: 100%;
+  }
+  .ad-role {
+    grid-template-columns: minmax(0, 1fr) auto;
+    height: auto;
+    min-height: 52px;
+    gap: 0 12px;
+    padding: 6px 10px;
+  }
+  .ad-role span {
+    grid-row: 2;
+    grid-column: 1 / 3;
+    font-size: 13px;
+  }
+  .ad-row > .ad-row-b + .ad-row-e > small {
+    display: none;
+  }
+  .fg-tb .fg-search {
+    width: 150px;
+  }
+  .ad-table .fg-table td:nth-child(2):has(.fg-badge, .fg-tag) {
+    display: block;
+  }
+  .ad-table .fg-table tr:has(td:nth-child(2) :is(.fg-badge, .fg-tag)) td:last-child {
+    display: none;
+  }
+  .ap-row.ad-ev {
+    flex-wrap: nowrap;
+  }
+  .ap-row.ad-ev .ap-t {
+    flex: 1;
+  }
+  .ap-row.ad-ev .ad-mark {
+    display: none;
+  }
+}
+
+/* a page while its data comes, or when it could not come */
+.ad-wait {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  min-height: 240px;
+}
+.ad-more {
+  display: flex;
+  justify-content: center;
+  padding: 12px;
 }

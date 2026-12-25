@@ -1,176 +1,215 @@
-// Marketplace: Forgeron's apps this Organization can install. An admin reads what an app asks for
-// before installing it; anyone else asks the admins, with a line on why. Requests wait here.
-import { Alert } from "@stackforge/ui/alert";
-import { Badge } from "@stackforge/ui/badge";
-import { Button } from "@stackforge/ui/button";
-import { Input } from "@stackforge/ui/form";
+// The Marketplace: the apps an Organization can add. An admin installs them; anyone else asks for
+// one, with a line on why.
 import { page } from "@stackforge/sdk";
-import { useAction, useQuery } from "@stackforge/sdk/pages";
+import { Link, navigate, useAction, useLocation, useParams } from "@stackforge/sdk/pages";
+import { Button } from "@stackforge/ui/button";
+import { Dialog } from "@stackforge/ui/dialog";
+import { Field, Textarea } from "@stackforge/ui/form";
+import { SearchBox } from "@stackforge/ui/identity";
 import { useState } from "react";
 
-import {
-  AppIcon,
-  Empty,
-  Head,
-  Loading,
-  Section,
-  Shell,
-  failure,
-  when,
-} from "../../../../shared/ui/shell.tsx";
-import type { dismissRequests } from "../../actions/dismiss-requests.action.ts";
-import type { installApp } from "../../actions/install-app.action.ts";
+import { asks, byMaker, marketSlug, nameOf, type MarketApp } from "../../../../shared/ui/org.ts";
+import { Block, Mark, Permissions } from "../../../../shared/ui/parts.tsx";
+import { Empty } from "../../../../shared/ui/patterns.tsx";
+import { Administration, Page, useChange, useHere } from "../../../../shared/ui/shell.tsx";
 import type { requestApp } from "../../actions/request-app.action.ts";
-import type { listMarketplace } from "../../queries/list-marketplace.query.ts";
-
-const LEVEL = { sensitive: "warning", system: "danger" } as const;
+import { Install } from "../install.tsx";
 
 function Marketplace() {
-  const list = useQuery<typeof listMarketplace>("marketplace.list", {});
-  const install = useAction<typeof installApp>("marketplace.install");
-  const ask = useAction<typeof requestApp>("marketplace.request");
-  const dismiss = useAction<typeof dismissRequests>("marketplace.dismiss");
-  const [open, setOpen] = useState<string | null>(null);
-  const [note, setNote] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const apps = list.data?.apps ?? [];
-  const requests = list.data?.requests ?? [];
-  // Only an admin's list holds other people's requests; a member's holds their own.
-  const run = (work: Promise<unknown>, after: () => void = () => {}) =>
-    work
-      .then(() => {
-        setError(null);
-        setOpen(null);
-        setNote("");
-        after();
-      })
-      .catch((e: unknown) => setError(failure(e)));
+  const { org, admin } = useHere();
+  const [search, setSearch] = useState("");
+  const rows = org.market.apps
+    .filter((a) => `${a.name} ${a.summary}`.toLowerCase().includes(search.trim().toLowerCase()))
+    .toSorted((a, b) => a.name.localeCompare(b.name));
+  const grid = (list: MarketApp[]) => (
+    <div className="ad-grid">
+      {list.map((app) => (
+        <button
+          type="button"
+          key={app.app_id}
+          className="ad-app"
+          onClick={() => navigate(`/marketplace/${marketSlug(app.app_id)}`)}
+        >
+          <Mark app={app} size={36} />
+          <span className="ad-two">
+            <b>{app.name}</b>
+            <small>{app.summary}</small>
+          </span>
+          {app.installed ? null : !admin && app.requested ? <small>Asked</small> : null}
+        </button>
+      ))}
+    </div>
+  );
+  const fresh = rows.filter((a) => !a.installed);
+  const here = rows.filter((a) => a.installed);
   return (
-    <Shell title="Marketplace">
-      <Head
-        title="Marketplace"
-        sub="Forgeron's apps for your Organization. Read what an app asks for, then install it, or ask the admins."
-      />
-      <Loading error={list.error} loading={list.loading && !list.data} />
-      {error ? <Alert tone="danger">{error}</Alert> : null}
-      {list.data && apps.length === 0 ? (
-        <Empty
-          scene="tray"
-          title="Nothing to install yet"
-          description="Forgeron's apps show up here as they are sealed."
+    <Page
+      title="Marketplace"
+      layout="list"
+      tools={
+        <SearchBox
+          placeholder="Find an app"
+          aria-label="Find an app"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
         />
-      ) : null}
-      {apps.length > 0 ? (
-        <div className="adm-list">
-          {apps.map((app) => (
-            <div key={app.app_id} className="adm-row">
-              <div
-                className="fg-ws-line"
-                style={{ justifyContent: "space-between", width: "100%" }}
-              >
-                <span className="fg-ws-line">
-                  <AppIcon id={app.app_id.replace(/^forgeron\./, "")} name={app.name} size={32} />
-                  <span className="fg-ws-row-t">
-                    <span>
-                      {app.name} <span className="fg-faint fg-mono">{app.version}</span>
-                    </span>
-                    <span className="fg-faint">{app.summary}</span>
-                  </span>
-                </span>
-                <span className="fg-ws-line">
-                  <Badge tone="info">By Forgeron</Badge>
-                  {app.requests > 0 ? (
-                    <Badge tone="warning" dot>
-                      {app.requests === 1 ? "1 request" : `${app.requests} requests`}
-                    </Badge>
-                  ) : null}
-                  {app.installed ? (
-                    <Badge tone="success" dot>
-                      Installed
-                    </Badge>
-                  ) : app.requested ? (
-                    <Badge tone="neutral">You asked</Badge>
-                  ) : (
-                    <Button
-                      variant="secondary"
-                      onClick={() => setOpen(open === app.app_id ? null : app.app_id)}
-                    >
-                      {open === app.app_id ? "Close" : "Review"}
-                    </Button>
-                  )}
-                </span>
-              </div>
-              {open === app.app_id && !app.installed ? (
-                <div className="fg-ws-stack">
-                  <b>{app.name} asks for</b>
-                  {app.permissions.length === 0 ? (
-                    <p className="fg-muted">Nothing beyond the roles of its own members.</p>
-                  ) : (
-                    app.permissions.map((p) => (
-                      <div key={p.permission} className="fg-ws-line">
-                        <Badge tone={LEVEL[p.level as keyof typeof LEVEL] ?? "neutral"}>
-                          {p.level ?? "standard"}
-                        </Badge>
-                        <span className="fg-mono">{p.permission}</span>
-                        <span className="fg-muted">{p.why}</span>
-                      </div>
-                    ))
-                  )}
-                  <p className="fg-faint">
-                    Sealed by Forgeron. Members get a role in it from Roles and permissions; an
-                    admin can remove it later.
-                  </p>
-                  <div className="fg-ws-line">
-                    <Input
-                      aria-label="Why do you need it?"
-                      placeholder="Why do you need it? (optional)"
-                      maxLength={280}
-                      value={note}
-                      onChange={(e) => setNote(e.currentTarget.value)}
-                    />
-                    <Button
-                      variant="secondary"
-                      onClick={() => void run(ask.run({ app: app.app_id, note }))}
-                    >
-                      Ask the admins
-                    </Button>
-                    <Button onClick={() => void run(install.run({ app: app.app_id }))}>
-                      Install {app.name}
-                    </Button>
-                  </div>
-                  <p className="fg-faint">Installing is for admins: anyone else is refused.</p>
-                </div>
-              ) : null}
-            </div>
-          ))}
+      }
+    >
+      <div className="ad-shop">
+        {fresh.length ? (
+          <Block title={admin ? "To add" : "You can ask for"}>{grid(fresh)}</Block>
+        ) : null}
+        {here.length ? <Block title="Already here">{grid(here)}</Block> : null}
+        {rows.length ? null : search ? (
+          <Empty
+            scene="search"
+            title="No app found"
+            text={`Nothing matches “${search}”.`}
+            action={<Button onClick={() => setSearch("")}>See every app</Button>}
+          />
+        ) : (
+          <Empty scene="tray" title="Nothing to add yet" text="New apps show up here." />
+        )}
+      </div>
+    </Page>
+  );
+}
+
+function MarketplaceApp() {
+  const { org, admin, launcher } = useHere();
+  const { id = "" } = useParams<{ id?: string }>();
+  const { search } = useLocation();
+  const [asking, setAsking] = useState(false);
+  const app = org.market.apps.find((a) => marketSlug(a.app_id) === id);
+  const up = { label: "Marketplace", to: "/marketplace" };
+  if (!app)
+    return (
+      <Page title="Not found" up={up} layout="list">
+        <Empty
+          scene="lost"
+          title="No such app"
+          text="It is not in the Marketplace."
+          action={<Button onClick={() => navigate("/marketplace")}>See the apps</Button>}
+        />
+      </Page>
+    );
+  const installed = org.apps.find((a) => a.app_id === app.app_id);
+  const url = launcher?.apps.find((a) => a.id === (installed?.id ?? id))?.url;
+  const ask = asks(org.market).find((a) => a.app.app_id === app.app_id);
+  const here = `/marketplace/${id}`;
+  return (
+    <Page
+      title={app.name}
+      up={up}
+      action={
+        app.installed ? (
+          installed ? (
+            <Button onClick={() => navigate(`/apps/${installed.id}`)}>Manage</Button>
+          ) : url ? (
+            <Button href={url}>Open</Button>
+          ) : null
+        ) : admin ? (
+          <Button variant="primary" onClick={() => navigate(`${here}?install=1`)}>
+            Install
+          </Button>
+        ) : app.requested ? (
+          <Button disabled>Asked</Button>
+        ) : (
+          <Button variant="primary" onClick={() => setAsking(true)}>
+            Ask for it
+          </Button>
+        )
+      }
+    >
+      <div className="ad-hero">
+        <Mark app={app} size={56} />
+        <div>
+          <h2>{app.summary}</h2>
+          <p>
+            <span>By {byMaker(app.app_id)}</span>
+            <span>Version {app.version}</span>
+          </p>
         </div>
+      </div>
+      {admin && ask ? (
+        <p className="ad-hint">
+          <span>
+            Asked by {ask.people.map((p) => nameOf(org, p)).join(", ")}.{" "}
+            <Link to={`/requests/${id}`}>See why</Link>
+          </span>
+        </p>
       ) : null}
-      {requests.length > 0 ? (
-        <Section title="Requests">
-          {requests.map((r) => (
-            <div
-              key={`${r.app_id}-${r.person}`}
-              className="adm-row"
-              style={{ justifyContent: "space-between" }}
-            >
-              <span>
-                <span className="fg-mono">{r.person}</span> asked for{" "}
-                <b>{apps.find((a) => a.app_id === r.app_id)?.name ?? r.app_id}</b>
-                {r.note ? <span className="fg-muted">: {r.note}</span> : null}
-                <span className="fg-faint"> · {when(r.requested_at)}</span>
-              </span>
-              <Button variant="secondary" onClick={() => void run(dismiss.run({ app: r.app_id }))}>
-                Dismiss
-              </Button>
-            </div>
-          ))}
-        </Section>
+      <Block title="What it is allowed to do">
+        {app.permissions.length ? (
+          <Permissions list={app.permissions} />
+        ) : (
+          <p className="ad-q">Nothing outside its own pages and its own data.</p>
+        )}
+      </Block>
+      {admin && !app.installed && search.get("install") ? (
+        <Install app={app} onClose={() => navigate(here, { replace: true })} />
       ) : null}
-    </Shell>
+      {asking ? <AskFor app={app} onClose={() => setAsking(false)} /> : null}
+    </Page>
+  );
+}
+
+function AskFor({ app, onClose }: { app: MarketApp; onClose: () => void }) {
+  const change = useChange();
+  const request = useAction<typeof requestApp>("marketplace.request");
+  const [note, setNote] = useState("");
+  const send = async () => {
+    const done = await change(
+      () => request.run({ app: app.app_id, note: note.trim() }),
+      "Your admins see your request",
+    );
+    if (done) onClose();
+  };
+  return (
+    <Dialog
+      title={`Ask for ${app.name}`}
+      description="Your admins see it with your note."
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" disabled={request.pending} onClick={() => void send()}>
+            Send
+          </Button>
+        </>
+      }
+    >
+      <Field label="What would you use it for?">
+        {(control) => (
+          <Textarea
+            {...control}
+            data-autofocus=""
+            rows={3}
+            maxLength={280}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+        )}
+      </Field>
+    </Dialog>
   );
 }
 
 export const marketplacePage = page(
   { name: "marketplace", path: "/marketplace", title: "Marketplace", access: "request" },
-  Marketplace,
+  () => (
+    <Administration title="Marketplace" everyone>
+      <Marketplace />
+    </Administration>
+  ),
+);
+export const marketplaceAppPage = page(
+  { name: "marketplace.app", path: "/marketplace/:id", title: "Marketplace", access: "request" },
+  () => (
+    <Administration title="Marketplace" everyone>
+      <MarketplaceApp />
+    </Administration>
+  ),
 );

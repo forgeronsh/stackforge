@@ -11,6 +11,7 @@ import { rollBack } from "./modules/apps/actions/roll-back.action.ts";
 import { setAccess } from "./modules/apps/actions/set-access.action.ts";
 import { deleteSecret, setSecret } from "./modules/apps/actions/set-secret.action.ts";
 import { getTrustPolicy } from "./modules/apps/queries/get-trust-policy.query.ts";
+import { getOverview } from "./modules/apps/queries/get-overview.query.ts";
 import { getVersions } from "./modules/apps/queries/get-versions.query.ts";
 import { listApps } from "./modules/apps/queries/list-apps.query.ts";
 import { listSecrets } from "./modules/apps/queries/list-secrets.query.ts";
@@ -34,6 +35,7 @@ const definitions = [
   putTeam,
   setTeamMember,
   listApps,
+  getOverview,
   getVersions,
   getTrustPolicy,
   setTrustPolicy,
