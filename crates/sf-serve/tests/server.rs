@@ -237,9 +237,11 @@ fn refusing_provider() -> u16 {
 fn an_app_reads_what_became_of_its_mail() {
     let root = root("mail");
     let manifest = root.join("bundle/manifest.json");
-    let text = std::fs::read_to_string(&manifest).unwrap();
-    let asked = r#""permissions": { "email.send": { "level": "sensitive", "why": "Tests." }, "#;
-    std::fs::write(&manifest, text.replace(r#""permissions": { "#, asked)).unwrap();
+    let mut asked: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    asked["permissions"]["email.send"] =
+        serde_json::json!({ "level": "sensitive", "why": "Tests." });
+    std::fs::write(&manifest, asked.to_string()).unwrap();
     let server = ServerConfig {
         mail: Some(SmtpConfig {
             host: "127.0.0.1".into(),
