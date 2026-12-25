@@ -1,0 +1,10 @@
+{
+  "format": "stackforge.stop-order/1",
+  "id": "stop_01JFXAAAAAAAAAAAAAAAAAAAAA",
+  "app": "nordlys.crm",
+  "versions": [],
+  "reason": "malware",
+  "message": "This version sends the contacts to an unknown server.",
+  "safeVersion": "2.3.1",
+  "issuedAt": "2026-12-19T09:00:00Z"
+}

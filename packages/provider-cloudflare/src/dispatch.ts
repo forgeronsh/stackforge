@@ -29,6 +29,9 @@ export interface Dispatch {
   run?: Pick<RunStart, "kind" | "name">;
 }
 
+/** When a caller of a paused app may try again: a pause lasts until somebody acts. */
+export const PAUSED_RETRY_SECONDS = 3600;
+
 /** Headers only the platform may set: whatever a client sends under these names is dropped. */
 const PLATFORM_HEADERS = [
   "x-stackforge-actor",
@@ -36,6 +39,16 @@ const PLATFORM_HEADERS = [
   "x-stackforge-request-id",
   "x-stackforge-ticket",
 ];
+
+/** What a call to a paused app hears: to come back later, and why. */
+export const pausedAnswer = (message: string): Response =>
+  Response.json(
+    { ok: false, error: { code: "UNAVAILABLE", message } },
+    {
+      status: 503,
+      headers: { "retry-after": String(PAUSED_RETRY_SECONDS), "cache-control": "no-store" },
+    },
+  );
 
 export async function dispatch(d: Dispatch): Promise<Response> {
   const requestId = crypto.randomUUID();
@@ -81,7 +94,8 @@ export async function dispatch(d: Dispatch): Promise<Response> {
     );
   }
   if (typeof issued !== "string") {
-    const { message, retry_after: wait = 1 } = issued.refused;
+    const { kind, message, retry_after: wait = 1 } = issued.refused;
+    if (kind === "unavailable") return pausedAnswer(message);
     console.warn(
       JSON.stringify({ source: "platform", event: "app.limited", host: d.hostName, requestId }),
     );

@@ -256,7 +256,8 @@ export interface AppData {
 /**
  * The host's tables a backup keeps: the audit is never rewound, tickets and the counts of rate
  * limits are short-lived, a mail that waits to leave would leave again after a restore, and a file
- * half sent is not a file. Logs, counters and quotas say what happens here: a restore changes none.
+ * half sent is not a file. Logs, counters, quotas and a pause say what happens here: a restore
+ * changes none.
  */
 const backedUp = (table: string) =>
   table !== "sf_audit" &&
@@ -266,6 +267,7 @@ const backedUp = (table: string) =>
   table !== "sf_rt_joined" &&
   !(TELEMETRY_TABLES as readonly string[]).includes(table) &&
   !isMailQueueTable(table) &&
+  table !== "sf_paused" &&
   !isUploadTable(table);
 
 /** Of which backup an export or a restore is part. */
@@ -706,6 +708,10 @@ const AUDIT = `CREATE TABLE IF NOT EXISTS sf_audit (seq INTEGER PRIMARY KEY, has
   event TEXT NOT NULL)`;
 const MAIL = `CREATE TABLE IF NOT EXISTS sf_outbox (id TEXT PRIMARY KEY, message TEXT NOT NULL)`;
 
+/** Set while the Organization's host pauses this app (`AppHostObject.pause`). */
+const PAUSED = `CREATE TABLE IF NOT EXISTS sf_paused (one INTEGER PRIMARY KEY CHECK (one = 1),
+  since TEXT NOT NULL, message TEXT NOT NULL)`;
+
 /** Where a timer or a cron is handed to the app (contract C4). */
 const SCHEDULE_CALLBACK = "https://app.internal/__stackforge/host/schedule";
 const QUEUE_CALLBACK = "https://app.internal/__stackforge/host/queue";
@@ -780,7 +786,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   constructor(ctx: DurableObjectState, env: HostBindings) {
     super(ctx, env);
-    for (const statement of [CONFIG, TICKETS, AUDIT, MAIL, JOINED_TABLE])
+    for (const statement of [CONFIG, TICKETS, AUDIT, MAIL, JOINED_TABLE, PAUSED])
       ctx.storage.sql.exec(statement);
     this.#mails = new MailQueue(ctx.storage.sql);
     this.#telemetry = new Telemetry({
@@ -816,7 +822,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (url.pathname !== REALTIME_PATH || request.headers.get("upgrade") !== "websocket")
       return new Response("Not found.", { status: 404 });
     const person = personOf(request);
-    if (person === null || !this.#open())
+    if (person === null || !this.#open() || this.#paused() !== null)
       return new Response("This app is not available.", { status: 503 });
     await this.#refreshDirectory();
     const listed = this.#directory?.people[person.id] ?? this.#config?.people?.[person.id];
@@ -828,6 +834,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
   }
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (this.#paused() !== null) return this.#closeSockets();
     const sockets = this.#sockets();
     const peer = sockets.of(ws);
     if (peer === null) return ws.close(1008, "Unknown socket.");
@@ -866,7 +873,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     where: { ch: string; key?: string },
   ): Promise<boolean> {
     const config = this.#open() ? this.#config : null;
-    const code = this.appCode();
+    const code = this.#liveCode();
     if (config?.name === undefined || code === null) return false;
     const requestId = crypto.randomUUID();
     const ticket = await this.#issue(
@@ -1155,7 +1162,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     // A late call finds an app that was never configured, not an error.
-    for (const statement of [CONFIG, TICKETS, AUDIT, MAIL, JOINED_TABLE])
+    for (const statement of [CONFIG, TICKETS, AUDIT, MAIL, JOINED_TABLE, PAUSED])
       this.ctx.storage.sql.exec(statement);
     this.#mails = new MailQueue(this.ctx.storage.sql);
     this.#host = null;
@@ -1181,6 +1188,75 @@ export class AppHostObject extends DurableObject<HostBindings> {
    */
   protected appCode(): AppCode | null {
     return null;
+  }
+
+  /** The app's code, for what runs without a request; `null` while it is paused too. */
+  #liveCode(): AppCode | null {
+    return this.#paused() === null ? this.appCode() : null;
+  }
+
+  /** Why the app is paused now, as its callers are told; `null` when it runs. */
+  #paused(): HostError | null {
+    const row = Array.from(this.ctx.storage.sql.exec("SELECT since, message FROM sf_paused").raw());
+    const [since, message] = row[0] ?? [];
+    return since === undefined || Date.parse(String(since)) > Date.now()
+      ? null
+      : hostError("unavailable", String(message));
+  }
+
+  /** Whether the app is paused, and the mails that wait for an admin. */
+  pauseFacts(): { paused: boolean; heldMails: number } {
+    return { paused: this.#paused() !== null, heldMails: this.#mails.held() };
+  }
+
+  /**
+   * Pauses the app from `since` on (an owner may have been given time), or lets it run again
+   * (`null`): it answers nothing, no job, webhook or mail leaves, its calls to the host are
+   * refused and its data stays as it is. Back in service, its messages, timers and workflows go on
+   * within its quotas, and the crons missed meanwhile are skipped. `mails` says what becomes of
+   * those that waited: `hold` keeps them until {@link settleHeldMails}.
+   */
+  async pause(
+    paused: { since: string; message: string } | null,
+    mails: "send" | "hold",
+  ): Promise<void> {
+    const before = this.#paused();
+    const { sql } = this.ctx.storage;
+    if (paused === null) sql.exec("DELETE FROM sf_paused");
+    else
+      sql.exec(
+        "INSERT OR REPLACE INTO sf_paused (one, since, message) VALUES (1, ?, ?)",
+        paused.since,
+        paused.message,
+      );
+    const now = this.#paused();
+    const host = this.#open();
+    if (now !== null) this.#closeSockets();
+    if (before !== null && mails === "hold") this.#mails.hold();
+    if ((before === null) !== (now === null)) {
+      const nobody = { kind: "none", id: null } as const;
+      host?.note(now === null ? "app.resume" : "app.pause", null, nobody);
+      const crons = this.#config?.crons ?? [];
+      const missed = now === null ? (this.#state?.dueCrons(this.#now(), crons) ?? []) : [];
+      this.#state?.cronsFired(missed, this.#now(), crons);
+      for (const { name } of missed) host?.note("schedule.skipped", name, nobody);
+    }
+    await this.#arm();
+  }
+
+  /** The mails held since a pause leave now, or are dropped. How many there were. */
+  async settleHeldMails(how: "send" | "drop"): Promise<number> {
+    const count = this.#mails.settleHeld(how);
+    await this.#arm();
+    return count;
+  }
+
+  /** Pages of a paused app hear nothing more. */
+  #closeSockets(): void {
+    for (const ws of this.ctx.getWebSockets()) {
+      this.#sockets().forget(ws);
+      ws.close(1013, "This app is paused.");
+    }
   }
 
   /**
@@ -1226,7 +1302,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
   /** Sends the mails that are due; a mail given up is logged without its addresses. */
   async #sendMails(): Promise<void> {
     const mailer = this.#open() ? this.#mailer() : null;
-    if (mailer === null || this.#config?.now !== undefined) return;
+    if (mailer === null || this.#config?.now !== undefined || this.#paused() !== null) return;
     await this.#mails.sendDue(mailer, (mail) =>
       console.error(
         JSON.stringify({
@@ -1286,7 +1362,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const state = this.#open() ? this.#state : null;
     const quotas = this.#quotas;
     const config = this.#config;
-    const code = this.appCode();
+    const code = this.#liveCode();
     if (config?.name !== undefined && state && quotas && code) {
       // To the millisecond: a timer set for 10:00:00.250 is due when the alarm rings then.
       const now = config.now ?? new Date().toISOString();
@@ -1357,8 +1433,14 @@ export class AppHostObject extends DurableObject<HostBindings> {
    * go on, which also keeps this host awake for them.
    */
   async drive(leased: LeasedRun[]): Promise<Driven | null> {
+    // Paused: nothing starts, and what was in hand is not taken for lost.
+    if (this.#paused() !== null)
+      return {
+        held: this.#held,
+        later: { runs: leased.map(attemptOf), wake: Date.now() + NO_CODE_WAIT },
+      };
     const name = this.#open() ? this.#config?.name : undefined;
-    const code = this.appCode();
+    const code = this.#liveCode();
     const quotas = this.#quotas;
     if (name === undefined || code === null || quotas === null) return null;
     const room = quotas.jobsLeft();
@@ -1386,6 +1468,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
    */
   async webhook(name: string, delivery: Delivery): Promise<{ status: number; text: string }> {
     const config = this.#open() ? this.#config : null;
+    const paused = this.#paused();
+    if (paused !== null) return { status: 503, text: "This app is paused: try again later." };
     const webhooks = new Map(Object.entries(config?.webhooks ?? {}));
     const webhook = webhooks.get(name);
     if (config === null || webhook === undefined)
@@ -1426,6 +1510,12 @@ export class AppHostObject extends DurableObject<HostBindings> {
     }
     end({ ok: outcome.ok, ...(answer.error === undefined ? {} : { error: answer.error }) });
     try {
+      // Cut by a pause, which is not its fault: it is tried again once the app runs.
+      if (!outcome.ok && this.#paused() !== null)
+        return await this.#database(WORK_DATABASE).releaseRuns(
+          [attemptOf({ run, steps })],
+          Date.now() + NO_CODE_WAIT,
+        );
       await this.#database(WORK_DATABASE).finishRun(
         attemptOf({ run, steps }),
         outcome,
@@ -1573,8 +1663,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
   async #arm(): Promise<void> {
     if (!this.#open() || this.#config?.now !== undefined) return;
     if (this.#config?.name === undefined) return;
-    const next = this.appCode() === null ? null : (this.#state?.nextWake() ?? null);
-    const mail = this.#mailer() === null ? null : this.#mails.nextDue();
+    const next = this.#liveCode() === null ? null : (this.#state?.nextWake() ?? null);
+    const mail = this.#mailer() === null || this.#paused() !== null ? null : this.#mails.nextDue();
     const times = [
       // An app over its quota of jobs is not rung before it may have more.
       ...(next === null ? [] : [Math.max(Date.parse(next), this.#quotas?.jobsAgain() ?? 0)]),
@@ -1601,6 +1691,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
     requestId: string,
     run?: RunStart,
   ): Promise<string | { refused: HostError }> {
+    const paused = this.#paused();
+    if (paused !== null) return { refused: paused };
     const refused =
       this.#open() && actor.kind === "user" ? this.#quotas?.request(actor.person) : undefined;
     if (refused) return { refused };
@@ -1794,6 +1886,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
         error: hostError("unavailable", "No app is installed on this host yet."),
       };
     }
+    const paused = this.#paused();
+    if (paused !== null) return { ok: false, error: paused };
     await this.#refreshDirectory();
     if (await this.#justJoined(input)) await this.#refreshDirectory(true);
     const reply = await host.call(input);

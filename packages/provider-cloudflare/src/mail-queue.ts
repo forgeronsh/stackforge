@@ -104,6 +104,30 @@ export class MailQueue {
     return typeof due === "number" ? due : null;
   }
 
+  /** Keeps the waiting mails from leaving, until {@link settleHeld}. */
+  hold(): void {
+    this.#sql.exec("UPDATE sf_mail_queue SET state = 'held', due = NULL WHERE state = 'queued'");
+  }
+
+  /** How many mails are held. */
+  held(): number {
+    return Number(
+      this.#rows("SELECT count(*) FROM sf_mail_queue WHERE state = 'held'")[0]?.[0] ?? 0,
+    );
+  }
+
+  /** The held mails leave now, or are forgotten. How many there were. */
+  settleHeld(how: "send" | "drop"): number {
+    const ids = this.#rows("SELECT id FROM sf_mail_queue WHERE state = 'held'");
+    if (how === "drop") for (const [id] of ids) this.#settle(String(id), "failed", "dropped");
+    else
+      this.#sql.exec(
+        "UPDATE sf_mail_queue SET state = 'queued', due = ? WHERE state = 'held'",
+        Date.now(),
+      );
+    return ids.length;
+  }
+
   #read(id: string): OutgoingMail {
     const parts = this.#rows("SELECT data FROM sf_mail_part WHERE id = ? ORDER BY n", id).map(
       ([data]) => new Uint8Array(data as ArrayBuffer),
@@ -140,7 +164,7 @@ export class MailQueue {
   ): Promise<number> {
     const now = Date.now();
     this.#sql.exec(
-      "DELETE FROM sf_mail_queue WHERE state <> 'queued' AND created < ?",
+      "DELETE FROM sf_mail_queue WHERE state NOT IN ('queued', 'held') AND created < ?",
       now - KEEP_MS,
     );
     const due = this.#rows(

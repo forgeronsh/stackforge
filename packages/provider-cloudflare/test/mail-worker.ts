@@ -87,6 +87,16 @@ export default {
         await host.importData(kept as never);
         return Response.json(JSON.stringify(kept).includes("sf_mail_queue"));
       }
+      case "/pause": {
+        const { paused, mails } = body as {
+          paused: { since: string; message: string } | null;
+          mails: "send" | "hold";
+        };
+        await host.pause(paused, mails);
+        return Response.json(null);
+      }
+      case "/settle":
+        return Response.json(await host.settleHeldMails(body as "send" | "drop"));
       default:
         return new Response("not found", { status: 404 });
     }
