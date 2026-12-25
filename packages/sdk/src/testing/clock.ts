@@ -28,9 +28,6 @@ function msOf(span: Span): number {
   return Math.round(Number(count) * UNITS[unit[0] as keyof typeof UNITS] * 1000);
 }
 
-/** What a step sends leaves right after the step is saved: it is still part of it. */
-const LEAVING = new Set(["email.send", "notification.send", "realtime.publish"]);
-
 /** The app stopped in the middle of a run, as when its server does (`app.crash`). */
 class Stopped extends Error {}
 
@@ -186,7 +183,7 @@ export class TestClock {
     let down = false;
     const cut: HostTransport = {
       call: async (call) => {
-        if (stop.afterStep === undefined || (down && !LEAVING.has(call.op))) {
+        if (stop.afterStep === undefined || down) {
           down = true;
           throw new Stopped(`\`${name}\` stopped.`);
         }

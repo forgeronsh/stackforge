@@ -870,7 +870,17 @@ impl Server {
         )));
         if let Some(queue) = &mail {
             let mail_sink = Arc::clone(&sink);
+            let hosts = known.mcp.clone();
             beside.push(tokio::spawn(Arc::clone(queue).run(move |event| {
+                // The app reads what became of its mail (`email.get`); an app that left does not.
+                let (app, mail, news) = event.news();
+                let host = hosts.get(app).and_then(|app| (app.host)());
+                if let Some(host) = host
+                    && let Err(error) = host.mail_news(mail, &news)
+                {
+                    let text = format!("{app}: what became of a mail is not noted ({error})");
+                    mail_sink(ServeEvent::Server(ServerEvent::Warning(text)));
+                }
                 mail_sink(ServeEvent::Server(ServerEvent::Mail(event)));
             })));
         }
@@ -1167,6 +1177,7 @@ fn boot_app(
                 Arc::clone(bridges) as Arc<dyn sf_host::Bridges>,
             )),
             mailer: mailer(mail, &spec.name),
+            webhooks: bundle.webhooks.clone(),
             faults: None,
         },
     )?;
@@ -1234,8 +1245,12 @@ fn boot_app(
             let host = Arc::clone(&opened.host);
             Arc::new(crate::files::HostFiles::new(move || {
                 Some(Arc::clone(&host))
-            })) as Arc<dyn sf_front::Files>
+            })) as Arc<dyn sf_front::OwnRight>
         }),
+        hooks: Some(Arc::new(crate::hooks::HostHooks::new({
+            let host = Arc::clone(&opened.host);
+            move || Some(Arc::clone(&host))
+        }))),
         runs: Some(Arc::new(crate::runs::HostRuns::new({
             let host = Arc::clone(&opened.host);
             move || Some(Arc::clone(&host))

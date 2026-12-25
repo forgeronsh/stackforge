@@ -2,6 +2,7 @@ import { parseScreen, type Screen } from "@stackforge/blocks";
 import {
   CounterName,
   RunPerson,
+  SEND_RUN,
   limits,
   operations,
   permissionOps,
@@ -17,7 +18,9 @@ import type {
   DirectoryPerson,
   JobRun,
   Mail,
+  SentMail,
   MailAddress,
+  PendingApproval,
   Person,
   RunState,
 } from "../context.ts";
@@ -42,20 +45,23 @@ import type { WorkflowDefinition } from "../workflow.ts";
 import { definitionOf, type Branded } from "../definition.ts";
 import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from "../errors.ts";
 import type { OperationDefinition, RateLimit } from "../operations.ts";
+import type { WebhookDelivery } from "../trigger.ts";
 import { decode, toJson } from "./codec.ts";
 import { aiOf } from "./ai.ts";
 import { WriteConflict, Writes, kyselyFor, type Progress } from "./database.ts";
 import { filesOf } from "./files.ts";
 import { HostSession, MAIN, fromHostError, toBase64, type HostTransport } from "./host.ts";
 import { hostFetch } from "./http.ts";
+import { finished, inputOf, readRequest, routeFor } from "./routes.ts";
 import { Registry, type Source } from "./registry.ts";
 import { sequencesOf } from "./sequences.ts";
 import { tableRepo } from "./table-repo.ts";
 import { dropFields } from "./fields.ts";
 import { forget, opening } from "./history.ts";
+import { giveInside } from "./inside.ts";
 import { NIGHTLY_JOB, purge } from "./trash.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
-import { Course } from "./workflow.ts";
+import { Course, answerOf, isFinal } from "./workflow.ts";
 
 /*
  * The one place where definitions run: the app's server (createWorker) and testApp both go
@@ -156,6 +162,8 @@ interface Scope {
   /** What to tell once the writes are saved: a run that saved nothing emitted nothing. */
   onCommit: (() => void)[];
   afterCommit: (() => Promise<void>)[];
+  /** The action that the history names. */
+  action: string;
   /** Business events (`ctx.audit.record`): kept once the writes are. */
   records: BusinessRecord[];
 }
@@ -251,22 +259,8 @@ export class Engine {
       throw new StackforgeError("NOT_FOUND", `No action or query named \`${name}\`.`);
     }
     const options = definition.options;
-    if (!caller.person.levels.includes(options.access)) {
-      throw new StackforgeError(
-        "FORBIDDEN",
-        `\`${name}\` needs the access level \`${options.access}\`.`,
-      );
-    }
-    // JSON has no Date: an ISO string arrives where the schema wants one (as the JSON Schema says).
-    const parsed = options.input.safeParse(decode(input ?? {}, options.input, true));
-    if (!parsed.success) {
-      throw new StackforgeError("INVALID_INPUT", `Invalid input for \`${name}\`.`, {
-        issues: parsed.error.issues.map((i) => ({
-          path: i.path.filter((p): p is string | number => typeof p !== "symbol"),
-          message: i.message,
-        })),
-      });
-    }
+    this.#allow(definition, caller);
+    const given = this.#input(name, options.input, input);
     if (options.rateLimit !== undefined) await this.#limit(name, options.rateLimit, caller);
     const { result, scope } = await this.#transact(
       name,
@@ -277,12 +271,71 @@ export class Engine {
           definition.effect === "write" ? "batch" : "forbid",
           options.emits ?? [],
         ),
-      async (own) => definition.run(parsed.data as never, this.context(own)),
+      async (own) => definition.run(given as never, this.context(own)),
     );
     const output = options.output;
     const value = output === undefined ? result : output.parse(decode(result, output));
     await this.#after(scope);
     return value;
+  }
+
+  #allow({ name, options }: { name: string; options: { access: string } }, caller: Caller): void {
+    if (caller.person.levels.includes(options.access)) return;
+    throw new StackforgeError(
+      "FORBIDDEN",
+      `\`${name}\` needs the access level \`${options.access}\`.`,
+    );
+  }
+
+  #input(name: string, schema: z.ZodType, input: unknown): unknown {
+    // JSON has no Date: an ISO string arrives where the schema wants one (as the JSON Schema says).
+    const parsed = schema.safeParse(decode(input ?? {}, schema, true));
+    if (parsed.success) return parsed.data;
+    throw new StackforgeError("INVALID_INPUT", `Invalid input for \`${name}\`.`, {
+      issues: parsed.error.issues.map((i) => ({
+        path: i.path.filter((p): p is string | number => typeof p !== "symbol"),
+        message: i.message,
+      })),
+    });
+  }
+
+  /**
+   * Answers a request by the `route()` of its path: access, input, code, batch, then the response.
+   * Null when no route has this path.
+   */
+  async answer(request: Request, caller: Caller): Promise<Response | null> {
+    const { pathname } = new URL(request.url);
+    const found = routeFor(this.registry.routes.values(), request.method, pathname);
+    if (found === null) return null;
+    const { definition, params } = found;
+    const { name, options } = definition;
+    this.#allow(definition, caller);
+    const again = await readRequest(request);
+    const input =
+      options.input === undefined
+        ? undefined
+        : this.#input(name, options.input, await inputOf(again()));
+    if (options.rateLimit !== undefined) await this.#limit(name, options.rateLimit, caller);
+    const { result, scope } = await this.#transact(
+      name,
+      () => this.#scope(name, caller, options.method === "GET" ? "forbid" : "batch"),
+      async (own) => {
+        const call = (operation: OperationDefinition, given: unknown) => {
+          // Its writes are its own: a second run of the route would do them again.
+          if (operation.effect === "write") own.session.effects.add(operation.name);
+          return this.run(operation, given, caller);
+        };
+        const response = await definition.run(
+          { request: again(), params, input },
+          this.context(own, { call }) as never,
+        );
+        if (response instanceof Response) return response;
+        throw new StackforgeError("INTERNAL", `The route \`${name}\` must give a Response.`);
+      },
+    );
+    scope.writes.end();
+    await this.#after(scope);
+    return finished(result, request.method);
   }
 
   /**
@@ -371,7 +424,10 @@ export class Engine {
     const at = { runId: run.id, scheduledAt: new Date(run.scheduled_at) };
     if (run.kind === "cron") return this.runJob(run.name, at, caller, own);
     if (run.kind === "timer") return this.runSchedule(run.name, run.input, at, caller, own);
+    if (run.kind === "webhook")
+      return this.runWebhook(run.name, run.input as never, at, caller, own);
     const theirs = { ...caller, person: run.person ?? caller.person };
+    if (run.name === SEND_RUN) return this.#sendKept(run.input, theirs, own);
     if (run.kind === "workflow") return this.#workflow(run, steps, theirs, own);
     await this.#queued(run.name, run.input, theirs, own);
   }
@@ -497,6 +553,27 @@ export class Engine {
     await this.#after(scope);
   }
 
+  /** Runs the trigger of a webhook on a delivery the host checked and kept. */
+  async runWebhook(
+    name: string,
+    delivery: Omit<WebhookDelivery, "run">,
+    run: { runId: string; scheduledAt: Date },
+    caller: Caller,
+    own?: OwnRun,
+  ): Promise<void> {
+    const definition = this.registry.webhooks.get(name);
+    if (definition === undefined)
+      throw new StackforgeError("NOT_FOUND", `No webhook named \`${name}\`.`);
+    this.#require("webhooks.receive", `webhook.${name}`, caller);
+    const { scope } = await this.#transact(
+      name,
+      () => this.#scope(name, caller, "batch", undefined, own),
+      async (scoped) =>
+        definition.run({ ...delivery, run: this.#jobRun(scoped, name, run) }, this.context(scoped)),
+    );
+    await this.#after(scope);
+  }
+
   #scope(
     name: string,
     caller: Caller,
@@ -509,17 +586,18 @@ export class Engine {
       caller.requestId,
       caller.ticket,
     );
-    return {
+    const scope: Scope = {
       caller,
       run,
       session,
+      action: name,
       writes: new Writes(
         session,
         mode,
         opening(this.registry.tables, () => ({
           now: this.now().toISOString(),
           by: caller.person.id,
-          action: name,
+          action: scope.action,
         })),
       ),
       ...(emits === undefined ? {} : { emits }),
@@ -528,6 +606,7 @@ export class Engine {
       afterCommit: [],
       records: [],
     };
+    return scope;
   }
 
   /**
@@ -591,9 +670,16 @@ export class Engine {
     return leave;
   }
 
+  /** Waits for the sync handlers: one may emit in turn, until no new work appears. */
+  async #settle(scope: Scope): Promise<void> {
+    while (scope.syncWork.length > 0) {
+      const ends = await Promise.allSettled(scope.syncWork.splice(0));
+      for (const end of ends) if (end.status === "rejected") throw end.reason;
+    }
+  }
+
   async #commit(scope: Scope, progress: Omit<Progress, "run"> = {}): Promise<void> {
-    // A sync handler may emit in turn: wait until no new work appears.
-    while (scope.syncWork.length > 0) await Promise.all(scope.syncWork.splice(0));
+    await this.#settle(scope);
     const { run } = scope;
     await scope.writes.flush(
       run === undefined ? {} : { run: { id: run.id, attempt: run.attempt }, ...progress },
@@ -860,7 +946,15 @@ export class Engine {
         this.#notify(scope, to, message, payload),
       email: () => {
         this.#require("email.send", "email.send", scope.caller);
-        return { send: async (mail: Mail) => this.#mail(scope, mailArgs(mail)) };
+        return {
+          send: async (mail: Mail) => ({ id: this.#mail(scope, mailArgs(mail)) }),
+          get: async (id: string) => {
+            const { mail } = await scope.session.call<OpResult<"email.get">>("email.get", null, {
+              id,
+            });
+            return mail === null ? null : sentMail(mail);
+          },
+        };
       },
       directory: () => {
         this.#require("directory.members.read", "people.get", scope.caller);
@@ -1023,6 +1117,35 @@ export class Engine {
           return scope.writes.cancel(schedule.name, by) || waited;
         },
       }),
+      approvals: () => ({
+        list: async () => {
+          const { approvals } = await scope.session.call<OpResult<"approval.list">>(
+            "approval.list",
+            MAIN,
+            {},
+          );
+          return approvals.map(({ name, asked_at, until, answers, ...asked }): PendingApproval => ({
+            ...asked,
+            workflow: name,
+            askedAt: new Date(asked_at),
+            until: until === null ? null : new Date(until),
+            answers: answers.map(answerOf),
+          }));
+        },
+        answer: async (
+          { run, step }: { run: string; step: string },
+          { approved, comment }: { approved: boolean; comment?: string },
+        ) => {
+          if (scope.writes.mode === "forbid")
+            throw new StackforgeError("FORBIDDEN", "A query reads only: answer from an action.");
+          return scope.session.call("approval.answer", MAIN, {
+            run,
+            step,
+            approved,
+            ...(comment === undefined ? {} : { comment }),
+          });
+        },
+      }),
       workflows: () => ({
         start: async (
           { name }: { name: string },
@@ -1142,7 +1265,7 @@ export class Engine {
       const service = registry.services.get(name);
       // These came after the first apps: a table or a service of that name keeps it.
       const own =
-        (name === "telemetry" || name === "workflows" || name === "ai") &&
+        ["telemetry", "workflows", "approvals", "ai"].includes(name) &&
         (table !== undefined || service !== undefined);
       if (Object.hasOwn(builtins, name) && !own) value = builtins[name]!();
       else if (table !== undefined) {
@@ -1164,6 +1287,37 @@ export class Engine {
       get: (_target, name) =>
         typeof name === "string" && name !== "then" ? resolve(name) : undefined,
       has: (_target, name) => typeof name === "string",
+    });
+    giveInside(ctx, {
+      tables: registry.tables,
+      writes: scope.writes,
+      settle: () => this.#settle(scope),
+      save: async () => {
+        await this.#commit(scope);
+        await this.#after(scope);
+        // What was done outside is saved with the rows: nothing would do it twice.
+        scope.session.effects.clear();
+      },
+      mark: () => {
+        const writes = scope.writes.mark();
+        const lists = [scope.onCommit, scope.afterCommit, scope.records];
+        const lengths = lists.map((list) => list.length);
+        return () => {
+          writes();
+          for (const [i, list] of lists.entries()) list.length = Math.min(list.length, lengths[i]!);
+        };
+      },
+      dry: async (body) => {
+        scope.session.dry = true;
+        try {
+          return await body();
+        } finally {
+          scope.session.dry = false;
+        }
+      },
+      actAs: (action) => {
+        scope.action = action;
+      },
     });
     return ctx;
   }
@@ -1373,26 +1527,19 @@ export class Engine {
         })),
       });
     }
-    scope.afterCommit.push(async () => {
-      try {
-        await scope.session.call("notification.send", null, parsed.data);
-      } catch (error) {
-        this.#log(scope, "error", "A notification could not be delivered.", {
-          error: describe(error),
-        });
-      }
-    });
+    this.#send(scope, "notification.send", parsed.data);
   }
 
   /**
    * Checks a mail now, so that a wrong one fails in the code that wrote it, and sends it once
-   * the scope's writes are saved: a failed action or job sends nothing.
+   * the scope's writes are saved: a failed action or job sends nothing. Its id is known at once.
    */
-  #mail(scope: Scope, args: MailArgs): void {
+  #mail(scope: Scope, given: MailArgs): string {
     if (scope.writes.mode === "forbid") {
       throw new StackforgeError("INTERNAL", "A query cannot send mail: send it from an action.");
     }
-    const parsed = operations["email.send"].args.safeParse(args);
+    const id = this.#runId("eml");
+    const parsed = operations["email.send"].args.safeParse({ ...given, id });
     if (!parsed.success) {
       throw new StackforgeError("INVALID_INPUT", "Invalid mail.", {
         issues: parsed.error.issues.map((i) => ({
@@ -1401,15 +1548,66 @@ export class Engine {
         })),
       });
     }
+    this.#send(scope, "email.send", parsed.data);
+    return id;
+  }
+
+  /**
+   * Sends once the scope's writes are saved. The host keeps it with them, as a run of its own: a
+   * process that stops in between loses nothing, and a send that fails is tried again. One too big
+   * to be kept (a mail with files) leaves from here, right after the writes.
+   */
+  #send(scope: Scope, op: SendOp, given: unknown): void {
+    const args = JSON.parse(JSON.stringify(given)) as Record<string, Json>;
+    const input = { op, args };
+    const bytes = new TextEncoder().encode(JSON.stringify(input)).length;
+    if (this.#options.queued === "host" && bytes <= limits.queue_message_bytes) {
+      const id = this.#runId("evt");
+      scope.writes.start({
+        id,
+        kind: "event",
+        name: SEND_RUN,
+        input,
+        person: personOf(scope.caller),
+      });
+      return;
+    }
     scope.afterCommit.push(async () => {
       try {
-        await scope.session.call("email.send", null, args);
+        await scope.session.call(op, null, args);
       } catch (error) {
-        this.#log(scope, "error", "A mail could not be sent.", { error: describe(error) });
+        this.#log(scope, "error", NOT_SENT[op], { error: describe(error) });
       }
     });
   }
+
+  /** Does what {@link #send} left with the writes. A refusal that would stay the same ends it. */
+  async #sendKept(input: unknown, caller: Caller, own: OwnRun): Promise<void> {
+    const { op, args } = KEPT.parse(input);
+    const scope = this.#scope(SEND_RUN, caller, "batch", undefined, own);
+    try {
+      // The mail carries its id: one whose answer was lost does not leave twice.
+      await scope.session.call(op, null, args);
+    } catch (error) {
+      if (!isFinal(error)) throw error;
+      this.#log(scope, "error", NOT_SENT[op], { error: describe(error) });
+      caller.recorder?.fail(error);
+    }
+    await this.#commit(scope, { end: true });
+  }
 }
+
+const NOT_SENT = {
+  "email.send": "A mail could not be sent.",
+  "notification.send": "A notification could not be delivered.",
+} as const;
+type SendOp = keyof typeof NOT_SENT;
+
+/** What a run of the name `SEND_RUN` carries. */
+const KEPT = z.object({
+  op: z.enum(["email.send", "notification.send"]),
+  args: z.record(z.string(), z.unknown()),
+});
 
 /** A message's name as the short label a host keeps with what it sends. */
 const tagOf = (name: string) =>
@@ -1459,9 +1657,30 @@ function mailArgs(mail: Mail): MailArgs {
       ...(a.inlineId === undefined ? {} : { inline_id: a.inlineId }),
     })),
     tag: mail.tag,
+    thread: mail.thread,
     idempotency_key: mail.idempotencyKey,
   };
   return Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
+}
+
+/** The answer of `email.get` as the context gives it. */
+function sentMail(mail: NonNullable<OpResult<"email.get">["mail"]>): SentMail {
+  const { tag, thread } = mail;
+  return {
+    id: mail.id,
+    at: new Date(mail.at),
+    subject: mail.subject,
+    status: mail.status,
+    ...(tag === null ? {} : { tag }),
+    ...(thread === null ? {} : { thread }),
+    recipients: mail.recipients.map(({ email, person, status, at, reason }) => ({
+      ...(email === undefined ? {} : { email }),
+      ...(person === undefined ? {} : { person }),
+      status,
+      at: new Date(at),
+      ...(reason === null ? {} : { reason }),
+    })),
+  };
 }
 
 /** The body a message renders for email: text, `{ text, html }`, or anything else as JSON text. */

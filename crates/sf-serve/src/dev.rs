@@ -495,6 +495,10 @@ impl Runtime {
                 let current = Arc::clone(&files_host);
                 move || current.read().ok().and_then(|h| h.clone())
             }))),
+            hooks: Some(Arc::new(crate::hooks::HostHooks::new({
+                let current = Arc::clone(&files_host);
+                move || current.read().ok().and_then(|h| h.clone())
+            }))),
             runs: Some(Arc::new(crate::runs::HostRuns::new({
                 let current = Arc::clone(&files_host);
                 move || current.read().ok().and_then(|h| h.clone())
@@ -627,6 +631,7 @@ impl Runtime {
             app::Extras {
                 mailer: None,
                 ai,
+                webhooks: bundle.webhooks.clone(),
                 faults: Some(self.controlled.faults()),
                 admin: None,
                 inbox: None,

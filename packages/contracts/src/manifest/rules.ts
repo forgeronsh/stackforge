@@ -1,6 +1,7 @@
 import type { z } from "zod";
 
 import { permissionLevel, permissionNeedsTargets } from "./permissions.ts";
+import { compareRoutePaths, routePathsMeet } from "./route-path.ts";
 import {
   BUILT_IN_ACCESS_LEVELS,
   type Manifest,
@@ -96,19 +97,48 @@ export function manifestIssues(manifest: Manifest): Issue[] {
     add(["interfaces", "mcp"], `Offering MCP needs the permission "mcp.expose".`);
   }
 
+  const reserved = (path: string) =>
+    RESERVED_PAGE_PATHS.some((r) => path === r || path.startsWith(`${r}/`));
   const paths = new Map<string, string>();
   for (const [name, page] of Object.entries(manifest.pages)) {
     const path = ["pages", name];
     module([...path, "module"], page.module);
     level([...path, "access"], page.access);
     ref([...path, "params"], page.params);
-    if (RESERVED_PAGE_PATHS.some((r) => page.path === r || page.path.startsWith(`${r}/`))) {
+    if (reserved(page.path)) {
       add([...path, "path"], `Page "${name}" uses the reserved path "${page.path}".`);
     }
     const first = paths.get(page.path);
     if (first !== undefined)
       add([...path, "path"], `Page "${name}" uses "${page.path}", already used by "${first}".`);
     else paths.set(page.path, name);
+  }
+
+  const routes = Object.entries(manifest.routes ?? {});
+  for (const [i, [name, route]] of routes.entries()) {
+    const path = ["routes", name];
+    if (!name.startsWith(`${route.module}.`))
+      add([...path, "module"], `Route "${name}" must start with its module "${route.module}.".`);
+    module([...path, "module"], route.module);
+    level([...path, "access"], route.access);
+    ref([...path, "input"], route.input);
+    if (name in manifest.actions)
+      add(path, `"${name}" is already the name of an action or a query.`);
+    if (reserved(route.path))
+      add([...path, "path"], `Route "${name}" uses the reserved path "${route.path}".`);
+    for (const [other, { method, path: taken }] of routes.slice(0, i)) {
+      const same = compareRoutePaths(taken, route.path) === 0 && routePathsMeet(taken, route.path);
+      if (method === route.method && same)
+        add([...path, "path"], `Route "${name}" and route "${other}" answer the same addresses.`);
+    }
+    if (route.method !== "GET") continue;
+    // `/deals/export` may stand beside the page `/deals/:id`; the other way hides the page.
+    for (const [page, { path: taken }] of Object.entries(manifest.pages))
+      if (routePathsMeet(taken, route.path) && compareRoutePaths(route.path, taken) >= 0)
+        add(
+          [...path, "path"],
+          `Route "${name}" ("${route.path}") hides the page "${page}" ("${taken}"): change one of the paths.`,
+        );
   }
 
   for (const [name, view] of Object.entries(manifest.views)) {
@@ -131,6 +161,17 @@ export function manifestIssues(manifest: Manifest): Issue[] {
   if (background > 0 && !("jobs.background" in manifest.permissions)) {
     add(["jobs"], `Jobs, schedules and workflows need the permission "jobs.background".`);
   }
+
+  for (const [name, webhook] of Object.entries(manifest.webhooks)) {
+    const path = ["webhooks", name];
+    module([...path, "module"], webhook.module);
+    if (!(webhook.secret in manifest.resources.secrets))
+      add([...path, "secret"], `The secret "${webhook.secret}" is not one the app declares.`);
+    if ((webhook.provider === "hmac") !== (webhook.signature !== undefined))
+      add([...path, "signature"], `"signature" goes with the provider "hmac", and it alone.`);
+  }
+  if (Object.keys(manifest.webhooks).length > 0 && !("webhooks.receive" in manifest.permissions))
+    add(["webhooks"], `Webhooks need the permission "webhooks.receive".`);
 
   for (const [name, event] of Object.entries(manifest.events.emits)) {
     ref(["events", "emits", name, "payload"], event.payload);

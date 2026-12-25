@@ -60,14 +60,19 @@ export type {
   ListOptions,
   NewRow,
   Loaded,
+  ApprovalAnswer,
+  Approvals,
   AppTelemetry,
   Logger,
   LogLevel,
   Mail,
   MailAddress,
   MailAttachment,
+  SentMail,
+  SentMailStatus,
   Notify,
   OrderBy,
+  PendingApproval,
   Person,
   RowPage,
   RelatedOptions,
@@ -137,6 +142,13 @@ export {
   type DefinitionInfo,
   type DefinitionKind,
 } from "./definition.ts";
+export {
+  on,
+  trigger,
+  type WebhookDefinition,
+  type WebhookDelivery,
+  type WebhookSource,
+} from "./trigger.ts";
 export { entity, vo, type Named } from "./domain.ts";
 export {
   ERROR_CODES,
@@ -146,8 +158,27 @@ export {
   type ErrorCode,
 } from "./errors.ts";
 export { action, query, type OperationDefinition, type OperationOptions } from "./operations.ts";
+export { csv, sse, type CsvOptions, type Send } from "./responses.ts";
+export {
+  route,
+  type RouteCall,
+  type RouteContext,
+  type RouteDefinition,
+  type RouteMethod,
+  type RouteOptions,
+} from "./route.ts";
+export {
+  exporter,
+  importer,
+  type ExporterDefinition,
+  type ImporterDefinition,
+} from "./importer.ts";
+export type { ExporterOptions, ImportedRow, ImporterOptions } from "./transfers.ts";
 export {
   workflow,
+  type Approved,
+  type ApprovalOptions,
+  type Approver,
   type Duration,
   type Saved,
   type Step,

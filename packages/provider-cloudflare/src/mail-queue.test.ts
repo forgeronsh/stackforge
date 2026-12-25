@@ -51,6 +51,17 @@ const send = (host: string, args: Record<string, unknown> = {}) =>
     ctx: { request_id: "r1", ticket: "tkt" },
   });
 
+/** What `email.get` says of a mail. */
+const state = async (host: string, id: unknown) => {
+  const reply = await post<Reply>(host, "/call", {
+    op: "email.get",
+    resource: null,
+    args: { id },
+    ctx: { request_id: "r2", ticket: "tkt" },
+  });
+  return reply.result?.["mail"];
+};
+
 interface Queue {
   rows: { state: string; attempts: number; reason: string | null }[];
   parts: number;
@@ -89,6 +100,13 @@ describe("the mails of an app, in workerd", () => {
       rows: [{ state: "sent", attempts: 1 }],
       parts: 0,
     });
+    expect(await state("acme/crm", reply.result?.["message_id"])).toMatchObject({
+      status: "sent",
+      recipients: [
+        { email: "client@example.com", status: "sent" },
+        { person: "usr_jeanne", status: "sent" },
+      ],
+    });
     expect(await service()).toEqual([
       {
         from: {
@@ -116,12 +134,16 @@ describe("the mails of an app, in workerd", () => {
   it("are tried again while the service is down, and leave once", async () => {
     await open("acme/retry");
     await service({ code: "E_INTERNAL_SERVER_ERROR" });
-    await send("acme/retry", { idempotency_key: "quote-1" });
+    await send("acme/retry", { id: "eml_quote", idempotency_key: "quote-1" });
     await expect.poll(async () => (await queue("acme/retry")).rows[0]?.attempts).toBe(1);
     const waiting = await queue("acme/retry");
     expect(waiting.rows).toEqual([
       { state: "queued", attempts: 1, reason: "E_INTERNAL_SERVER_ERROR" },
     ]);
+    expect(await state("acme/retry", "eml_quote")).toMatchObject({
+      status: "delayed",
+      recipients: [{ reason: "E_INTERNAL_SERVER_ERROR" }],
+    });
     // The alarm rings for the next try, a minute later.
     expect((waiting.alarm ?? 0) - Date.now()).toBeGreaterThan(30_000);
     expect((waiting.alarm ?? 0) - Date.now()).toBeLessThan(61_000);
@@ -134,6 +156,7 @@ describe("the mails of an app, in workerd", () => {
     await pass("acme/retry", 5);
     expect((await queue("acme/retry")).rows[0]).toMatchObject({ state: "sent", attempts: 3 });
     expect(await service()).toHaveLength(1);
+    expect(await state("acme/retry", "eml_quote")).toMatchObject({ status: "sent" });
     // The same key again sends nothing more.
     expect(await send("acme/retry", { idempotency_key: "quote-1" })).toMatchObject({
       result: { deduplicated: true },

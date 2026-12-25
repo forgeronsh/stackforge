@@ -36,6 +36,7 @@ export {
 export { dropSearch, isSearchTable } from "./search.ts";
 export { stateFiles, withLegacyFiles } from "./state-files.ts";
 export { isUploadTable, partBytesFor, PartsLost, Uploads, type UploadState } from "./uploads.ts";
+export type { MailNews } from "./mail-states.ts";
 export { md5Hex, sha256 } from "./digest.ts";
 export {
   SqlFailure,
@@ -182,11 +183,20 @@ export {
   type Listener,
 } from "./ai/index.ts";
 export {
+  receiveWebhook,
+  WEBHOOK_BYTES,
+  WEBHOOKS_PATH,
+  type Delivery,
+  type Received,
+  type WebhookAnswer,
+} from "./webhooks.ts";
+export {
   PARALLEL_RUNS,
   WorkStore,
   type Attempt,
   type DueRun,
   type LeasedRun,
+  type Member,
   type RunOutcome,
   type Work,
 } from "./work.ts";

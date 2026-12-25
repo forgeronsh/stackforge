@@ -7,14 +7,19 @@
     "blob": { "maxSize": "1MB", "types": ["text/plain"] },
     "queue": {},
     "schedules": { "reminders": {} },
-    "secrets": { "NOTES_KEY": {} },
+    "secrets": { "NOTES_KEY": {}, "HOOK_KEY": {} },
     "personSecrets": {},
     "realtime": {}
   },
   "permissions": {
     "notifications.in-app": { "level": "standard" },
-    "ai.tokens": { "level": "sensitive" }
+    "ai.tokens": { "level": "sensitive" },
+    "webhooks.receive": { "level": "sensitive" }
   },
   "jobs": {},
+  "webhooks": {
+    "mail-moved": { "module": "notes", "provider": "microsoft-graph", "secret": "NOTES_KEY" },
+    "no-secret": { "module": "notes", "provider": "standard", "secret": "HOOK_KEY" }
+  },
   "data": []
 }

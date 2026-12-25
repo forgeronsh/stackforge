@@ -57,6 +57,10 @@ export const PERMISSIONS = {
     level: "sensitive",
     summary: "Run tasks in the background and on a schedule",
   },
+  "webhooks.receive": {
+    level: "sensitive",
+    summary: "Receive what other services send it, once their signature is checked",
+  },
   "mcp.expose": { level: "sensitive", summary: "Offer its actions as tools to AI assistants" },
   "bridges.consume": {
     level: "sensitive",

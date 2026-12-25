@@ -61,7 +61,7 @@ export const RunAdvance = z.strictObject({
   ticket: z.string().optional(),
   run: z.strictObject({
     id: z.string().min(1).max(256),
-    kind: z.enum(["event", "timer", "cron", "workflow"]),
+    kind: z.enum(["event", "timer", "cron", "webhook", "workflow"]),
     name: z.string(),
     input: z.json(),
     person: RunPerson.nullable(),
@@ -78,7 +78,7 @@ export const RunAdvance = z.strictObject({
       name: z.string(),
       value: z.json(),
       /** What the step was, when it did not run code. */
-      kind: z.enum(["sleep", "event"]).optional(),
+      kind: z.enum(["sleep", "event", "approval"]).optional(),
       failed: z.boolean().optional(),
     }),
   ),

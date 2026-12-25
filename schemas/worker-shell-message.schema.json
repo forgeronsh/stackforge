@@ -109,12 +109,14 @@
                           "query",
                           "job",
                           "page",
+                          "route",
                           "view",
                           "table",
                           "entity",
                           "value_object",
                           "event",
                           "schedule",
+                          "webhook",
                           "workflow",
                           "bridge"
                         ]

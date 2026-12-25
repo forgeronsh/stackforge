@@ -1,0 +1,97 @@
+[
+  {
+    "path": "/",
+    "pathname": "/",
+    "params": {}
+  },
+  {
+    "path": "/deals.csv",
+    "pathname": "/deals.csv",
+    "params": {}
+  },
+  {
+    "path": "/deals.csv",
+    "pathname": "/deals.csv/",
+    "params": {}
+  },
+  {
+    "path": "/deals.csv",
+    "pathname": "/deals.csv/x",
+    "params": null
+  },
+  {
+    "path": "/deals.csv",
+    "pathname": "/Deals.csv",
+    "params": null
+  },
+  {
+    "path": "/deals/:id",
+    "pathname": "/deals/a%20b",
+    "params": {
+      "id": "a b"
+    }
+  },
+  {
+    "path": "/deals/:id",
+    "pathname": "/deals",
+    "params": null
+  },
+  {
+    "path": "/deals/:id/lines/:line",
+    "pathname": "/deals/4/lines/2",
+    "params": {
+      "id": "4",
+      "line": "2"
+    }
+  },
+  {
+    "path": "/planning/:key.ics",
+    "pathname": "/planning/k1.ics",
+    "params": {
+      "key": "k1"
+    }
+  },
+  {
+    "path": "/planning/:key.ics",
+    "pathname": "/planning/a.b.ics",
+    "params": {
+      "key": "a.b"
+    }
+  },
+  {
+    "path": "/planning/:key.ics",
+    "pathname": "/planning/.ics",
+    "params": null
+  },
+  {
+    "path": "/planning/:key.ics",
+    "pathname": "/planning/k1",
+    "params": null
+  },
+  {
+    "path": "/files/*",
+    "pathname": "/files/a/b%2Fc.txt",
+    "params": {
+      "*": "a/b/c.txt"
+    }
+  },
+  {
+    "path": "/files/*",
+    "pathname": "/files",
+    "params": {
+      "*": ""
+    }
+  },
+  {
+    "path": "/files/*",
+    "pathname": "/other",
+    "params": null
+  },
+  {
+    "path": "/deals/:id",
+    "pathname": "/deals/%E0%A4%A",
+    "params": {
+      "id": "%E0%A4%A"
+    }
+  }
+]

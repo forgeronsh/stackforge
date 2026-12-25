@@ -177,6 +177,10 @@ pub enum HostCallOp {
     DatabaseSearch,
     #[serde(rename = "database.run")]
     DatabaseRun,
+    #[serde(rename = "approval.list")]
+    ApprovalList,
+    #[serde(rename = "approval.answer")]
+    ApprovalAnswer,
     #[serde(rename = "kv.get")]
     KvGet,
     #[serde(rename = "kv.put")]
@@ -225,6 +229,8 @@ pub enum HostCallOp {
     RealtimePublish,
     #[serde(rename = "email.send")]
     EmailSend,
+    #[serde(rename = "email.get")]
+    EmailGet,
     #[serde(rename = "notification.send")]
     NotificationSend,
     #[serde(rename = "http.fetch")]
@@ -338,6 +344,8 @@ impl ::std::fmt::Display for HostCallOp {
             Self::DatabaseBatch => f.write_str("database.batch"),
             Self::DatabaseSearch => f.write_str("database.search"),
             Self::DatabaseRun => f.write_str("database.run"),
+            Self::ApprovalList => f.write_str("approval.list"),
+            Self::ApprovalAnswer => f.write_str("approval.answer"),
             Self::KvGet => f.write_str("kv.get"),
             Self::KvPut => f.write_str("kv.put"),
             Self::KvDelete => f.write_str("kv.delete"),
@@ -362,6 +370,7 @@ impl ::std::fmt::Display for HostCallOp {
             Self::StepPut => f.write_str("step.put"),
             Self::RealtimePublish => f.write_str("realtime.publish"),
             Self::EmailSend => f.write_str("email.send"),
+            Self::EmailGet => f.write_str("email.get"),
             Self::NotificationSend => f.write_str("notification.send"),
             Self::HttpFetch => f.write_str("http.fetch"),
             Self::PeopleGet => f.write_str("people.get"),
@@ -419,6 +428,8 @@ impl ::std::str::FromStr for HostCallOp {
             "database.batch" => Ok(Self::DatabaseBatch),
             "database.search" => Ok(Self::DatabaseSearch),
             "database.run" => Ok(Self::DatabaseRun),
+            "approval.list" => Ok(Self::ApprovalList),
+            "approval.answer" => Ok(Self::ApprovalAnswer),
             "kv.get" => Ok(Self::KvGet),
             "kv.put" => Ok(Self::KvPut),
             "kv.delete" => Ok(Self::KvDelete),
@@ -443,6 +454,7 @@ impl ::std::str::FromStr for HostCallOp {
             "step.put" => Ok(Self::StepPut),
             "realtime.publish" => Ok(Self::RealtimePublish),
             "email.send" => Ok(Self::EmailSend),
+            "email.get" => Ok(Self::EmailGet),
             "notification.send" => Ok(Self::NotificationSend),
             "http.fetch" => Ok(Self::HttpFetch),
             "people.get" => Ok(Self::PeopleGet),

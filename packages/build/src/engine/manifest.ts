@@ -161,6 +161,14 @@ async function fromDefinitions(
     (d) => d.name,
   );
 
+  // An importer or an exporter is an action, and the workflow behind it.
+  const transfers = defs.filter(
+    (d) => d.kind === "action" && text(d.options["work"]) !== undefined,
+  );
+  for (const { options } of transfers)
+    workflows[String(options["work"])] = optional({ why: text(options["description"]) });
+  const ownResources = isRecord(o["resources"]) ? o["resources"] : {};
+
   return {
     format: MANIFEST_FORMAT,
     app: optional({
@@ -189,6 +197,24 @@ async function fromDefinitions(
         params: refsOf(d)["params"],
       }),
     ),
+    ...(defs.some((d) => d.kind === "route")
+      ? {
+          routes: named(
+            "route",
+            (d) =>
+              optional({
+                module: d.module,
+                description: text(d.options["description"]) ?? d.name,
+                method: d.options["method"],
+                path: d.options["path"],
+                access: text(d.options["access"]) ?? "read",
+                input: refsOf(d)["input"],
+                rateLimit: d.options["rateLimit"],
+              }),
+            (d) => d.name,
+          ),
+        }
+      : {}),
     views: named("view", (d) =>
       optional({
         module: d.module,
@@ -208,6 +234,19 @@ async function fromDefinitions(
           cron: d.options["cron"],
           timezone: text(d.options["timezone"]) ?? "UTC",
           description: text(d.options["description"]),
+        }),
+      (d) => d.name,
+    ),
+    webhooks: named(
+      "webhook",
+      (d) =>
+        optional({
+          module: d.module,
+          description: text(d.options["description"]),
+          provider: d.options["provider"],
+          secret: d.options["secret"],
+          events: d.options["events"],
+          signature: d.options["signature"],
         }),
       (d) => d.name,
     ),
@@ -239,6 +278,7 @@ async function fromDefinitions(
       ...(Object.keys(tables).length > 0 ? { database: {} } : {}),
       schedules,
       ...(Object.keys(workflows).length > 0 ? { workflows } : {}),
+      ...(transfers.length > 0 ? { blob: withTransfers(ownResources["blob"]) } : {}),
       secrets: recordOf(o["secrets"]),
       personSecrets: isRecord(o["personSecrets"]) ? o["personSecrets"] : {},
       realtime: isRecord(o["realtime"]) ? o["realtime"] : {},
@@ -248,6 +288,13 @@ async function fromDefinitions(
     data: Array.isArray(o["data"]) ? o["data"] : [],
     bridges,
   };
+}
+
+/** Imports and exports go through the files of the app, which then takes their types. */
+function withTransfers(blob: unknown): Record<string, unknown> {
+  const own = isRecord(blob) ? blob : { maxSize: "100MB" };
+  const types = ["text/csv", "application/json", "application/x-ndjson"];
+  return { ...own, types: [...new Set([...strings(own["types"], []), ...types])] };
 }
 
 /** `access` as app.ts writes it (`levels: { approve: "label" }`, profiles with `levels`). */

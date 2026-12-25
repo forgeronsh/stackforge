@@ -68,6 +68,15 @@
             "$ref": "#/$defs/Page"
           }
         },
+        "routes": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/ActionName"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Route"
+          }
+        },
         "views": {
           "default": {},
           "type": "object",
@@ -97,6 +106,17 @@
           },
           "additionalProperties": {
             "$ref": "#/$defs/Job"
+          }
+        },
+        "webhooks": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Webhook"
           }
         },
         "events": {
@@ -360,31 +380,7 @@
           }
         },
         "rateLimit": {
-          "type": "object",
-          "properties": {
-            "per": {
-              "type": "string",
-              "enum": [
-                "person",
-                "app"
-              ]
-            },
-            "max": {
-              "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991
-            },
-            "window": {
-              "type": "string",
-              "pattern": "^[1-9][0-9]*[smhd]$"
-            }
-          },
-          "required": [
-            "per",
-            "max",
-            "window"
-          ],
-          "additionalProperties": false
+          "$ref": "#/$defs/RateLimit"
         },
         "emits": {
           "type": "array",
@@ -410,6 +406,33 @@
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9_-]*(\\.[A-Za-z0-9_-]+)*$",
       "description": "The id of an entry of the manifest's schemas"
+    },
+    "RateLimit": {
+      "type": "object",
+      "properties": {
+        "per": {
+          "type": "string",
+          "enum": [
+            "person",
+            "app"
+          ]
+        },
+        "max": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*[smhd]$"
+        }
+      },
+      "required": [
+        "per",
+        "max",
+        "window"
+      ],
+      "additionalProperties": false
     },
     "EventName": {
       "type": "string",
@@ -441,6 +464,52 @@
       "required": [
         "module",
         "title",
+        "path",
+        "access"
+      ],
+      "additionalProperties": false
+    },
+    "Route": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,39}$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^\\/(?:(?:[A-Za-z0-9._~-]+|:[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9._~-]+)?)(?:\\/(?:[A-Za-z0-9._~-]+|:[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9._~-]+)?))*(?:\\/\\*)?|\\*)?$"
+        },
+        "access": {
+          "$ref": "#/$defs/AccessLevel"
+        },
+        "input": {
+          "$ref": "#/$defs/SchemaRef"
+        },
+        "rateLimit": {
+          "$ref": "#/$defs/RateLimit"
+        }
+      },
+      "required": [
+        "module",
+        "description",
+        "method",
         "path",
         "access"
       ],
@@ -570,6 +639,82 @@
         "module",
         "cron",
         "timezone"
+      ],
+      "additionalProperties": false
+    },
+    "Webhook": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,39}$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "provider": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "stripe",
+            "github",
+            "slack",
+            "shopify",
+            "microsoft-graph",
+            "hmac"
+          ]
+        },
+        "secret": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+        },
+        "events": {
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "signature": {
+          "type": "object",
+          "properties": {
+            "header": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,99}$"
+            },
+            "encoding": {
+              "type": "string",
+              "enum": [
+                "hex",
+                "base64"
+              ]
+            },
+            "prefix": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,99}$"
+            }
+          },
+          "required": [
+            "header",
+            "encoding"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "module",
+        "provider",
+        "secret"
       ],
       "additionalProperties": false
     },

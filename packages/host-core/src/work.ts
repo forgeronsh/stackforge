@@ -15,6 +15,7 @@ import {
   hostError,
   limits,
   operations,
+  type OpArgs,
   type OpResult,
   type RunAdvance,
 } from "@stackforge/contracts/host-api";
@@ -23,6 +24,7 @@ import type { z } from "zod";
 import { byteLength } from "./bytes.ts";
 import { scalar, type SqlCell, type SqlDriver } from "./driver.ts";
 import { Failure } from "./failure.ts";
+import { WEBHOOK_BYTES } from "./webhooks.ts";
 
 export type Work = NonNullable<z.output<(typeof operations)["database.batch"]["args"]>["work"]>;
 type Start = Omit<NonNullable<Work["start"]>[number], "kind"> & { kind: DueRun["kind"] };
@@ -33,12 +35,22 @@ export interface LeasedRun {
   run: DueRun;
   steps: RunAdvance["steps"];
 }
+/** A person, with the teams they are in now. */
+export interface Member {
+  person: string;
+  teams: readonly string[];
+}
+type Answers = OpResult<"approval.list">["approvals"][number]["answers"];
+
 /** One attempt of a run. */
 export type Attempt = Pick<DueRun, "id" | "attempt">;
 export type RunOutcome = { ok: true } | { ok: false; error: string };
 
 /** Runs of one app handed over at the same time, at most: a slow one does not hold the others. */
 export const PARALLEL_RUNS = 10;
+
+/** The most the delivery of a webhook takes: its body, its id and its event. */
+const WEBHOOK_INPUT_BYTES = WEBHOOK_BYTES + 4096;
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS _sf_run (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE,
@@ -60,12 +72,23 @@ const SCHEMA = [
   // The events that workflows wait for, while one goes on: an event may come before the wait.
   `CREATE TABLE IF NOT EXISTS _sf_signal (seq INTEGER PRIMARY KEY, name TEXT NOT NULL,
     payload TEXT NOT NULL)`,
+  // The approvals runs ask for, and who said what. They stay as long as their run.
+  `CREATE TABLE IF NOT EXISTS _sf_approval (run TEXT NOT NULL, step TEXT NOT NULL,
+    title TEXT NOT NULL, show TEXT NOT NULL, who TEXT NOT NULL, need INTEGER NOT NULL,
+    self INTEGER NOT NULL, asked_at INTEGER NOT NULL, until INTEGER, state TEXT NOT NULL,
+    PRIMARY KEY (run, step))`,
+  `CREATE INDEX IF NOT EXISTS _sf_approval_open ON _sf_approval (asked_at) WHERE state = 'open'`,
+  `CREATE TABLE IF NOT EXISTS _sf_answer (run TEXT NOT NULL, step TEXT NOT NULL,
+    person TEXT NOT NULL, approved INTEGER NOT NULL, comment TEXT, at INTEGER NOT NULL,
+    PRIMARY KEY (run, step, person))`,
 ];
 /** Columns that came after the tables: an app installed before gets them here. */
 const ADDED = [
   ["_sf_run", "since", "INTEGER NOT NULL DEFAULT 0"],
   ["_sf_run", "output", "TEXT"],
   ["_sf_run", "sequence", "TEXT"],
+  // Who started it, as their ticket says: what they started, a run it starts is theirs too.
+  ["_sf_run", "starter", "TEXT"],
   ["_sf_step", "kind", "TEXT NOT NULL DEFAULT 'run'"],
   ["_sf_step", "failed", "INTEGER NOT NULL DEFAULT 0"],
 ] as const;
@@ -113,6 +136,21 @@ function matches(match: SqlCell, payload: unknown): boolean {
   );
 }
 
+/** Who started a run: their ticket said so, else the app did (a run that a job started). */
+const STARTER = "coalesce(r.starter, r.person ->> '$.id')";
+
+/** Why a person may not answer an approval, or null. */
+function mayAnswer(by: Member, who: SqlCell, self: SqlCell, starter: SqlCell): string | null {
+  const asked = (JSON.parse(String(who)) as { person?: string; team?: string }[]).some(
+    ({ person, team }) =>
+      person === undefined ? by.teams.includes(String(team)) : person === by.person,
+  );
+  if (!asked) return "This approval does not exist, or is not for this person.";
+  if (Number(self) === 0 && starter === by.person)
+    return "Nobody approves what they asked for themselves.";
+  return null;
+}
+
 export class WorkStore {
   readonly #sql: SqlDriver;
 
@@ -132,7 +170,7 @@ export class WorkStore {
   }
 
   /** Saves the work of a batch, in the batch's own transaction. */
-  apply(work: Work, now: number): void {
+  apply(work: Work, now: number, by: string | null = null): void {
     const { run, step, waits, park, end, cancel = [], start = [], signal = [] } = work;
     if (run !== undefined) this.#holds(run);
     else if (step !== undefined || waits !== undefined || park === true || end === true)
@@ -159,7 +197,12 @@ export class WorkStore {
         [name, id ?? key ?? null],
       );
     }
-    this.start(start, now);
+    const from =
+      by ??
+      (run === undefined
+        ? null
+        : scalar(this.#sql.exec("SELECT starter FROM _sf_run WHERE id = ?", [run.id])));
+    this.start(start, now, from === null ? null : String(from));
     for (const { name, payload } of signal) this.#signal(name, payload, now);
   }
 
@@ -207,7 +250,11 @@ export class WorkStore {
   }
 
   /** Keeps what a run waits for. An event that came since the run started may already answer. */
-  #wait(run: string, { step, at, event }: NonNullable<Work["waits"]>[number], now: number): void {
+  #wait(
+    run: string,
+    { step, at, event, approval }: NonNullable<Work["waits"]>[number],
+    now: number,
+  ): void {
     const known = this.#sql.exec(
       `SELECT 1 FROM _sf_wait WHERE run = ? AND step = ?
        UNION ALL SELECT 1 FROM _sf_step WHERE run = ? AND name = ?`,
@@ -224,6 +271,29 @@ export class WorkStore {
       match,
       at === undefined ? null : Date.parse(at),
     ]);
+    if (approval !== undefined) {
+      const { title, show = {}, to, need = 1, self } = approval;
+      const text = JSON.stringify(show);
+      if (byteLength(text) > limits.queue_message_bytes)
+        throw new Failure(
+          hostError("too_large", `An approval shows at most ${limits.queue_message_bytes} bytes.`),
+        );
+      this.#sql.exec(
+        `INSERT INTO _sf_approval (run, step, title, show, who, need, self, asked_at, until, state)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')`,
+        [
+          run,
+          step,
+          title,
+          text,
+          JSON.stringify(to),
+          need,
+          self === true ? 1 : 0,
+          now,
+          at === undefined ? null : Date.parse(at),
+        ],
+      );
+    }
     if (name === null) return;
     const after = scalar(
       this.#sql.exec(
@@ -291,16 +361,123 @@ export class WorkStore {
     }
   }
 
+  #answersOf(run: string, step: string): Answers {
+    return this.#sql
+      .exec(
+        "SELECT person, approved, comment, at FROM _sf_answer WHERE run = ? AND step = ? ORDER BY at, rowid",
+        [run, step],
+      )
+      .rows.map(([person, approved, comment, at]) => ({
+        person: String(person),
+        approved: Number(approved) === 1,
+        comment: comment === null ? null : String(comment),
+        at: iso(Number(at)),
+      }));
+  }
+
+  /** The approvals that wait for a person: those they may answer and did not. */
+  approvals(by: Member): OpResult<"approval.list"> {
+    const open = this.#sql.exec(
+      `SELECT a.run, a.step, r.name, a.title, a.show, a.asked_at, a.until, a.need, a.who, a.self,
+         ${STARTER} FROM _sf_approval a JOIN _sf_run r ON r.id = a.run
+       WHERE a.state = 'open' AND NOT EXISTS (SELECT 1 FROM _sf_answer
+         WHERE run = a.run AND step = a.step AND person = ?) ORDER BY a.asked_at, a.rowid`,
+      [by.person],
+    ).rows;
+    return {
+      approvals: open
+        .filter((row) => mayAnswer(by, row[8]!, row[9]!, row[10]!) === null)
+        .map(([run, step, name, title, show, asked, until, need]) => ({
+          run: String(run),
+          step: String(step),
+          name: String(name),
+          title: String(title),
+          show: parse(show),
+          asked_at: iso(Number(asked)),
+          until: until === null ? null : iso(Number(until)),
+          need: Number(need),
+          answers: this.#answersOf(String(run), String(step)),
+        })),
+    };
+  }
+
+  /** What a person says to an approval. The last answer it needs wakes the run. */
+  answer(
+    { run, step, approved, comment }: OpArgs<"approval.answer">,
+    by: Member,
+    now: number,
+  ): OpResult<"approval.answer"> {
+    const row = this.#sql.exec(
+      `SELECT a.state, a.until, a.need, a.who, a.self, ${STARTER}
+       FROM _sf_approval a JOIN _sf_run r ON r.id = a.run WHERE a.run = ? AND a.step = ?`,
+      [run, step],
+    ).rows[0];
+    // Whoever is not asked does not learn whether it exists.
+    const refusal =
+      row === undefined
+        ? "This approval does not exist, or is not for this person."
+        : mayAnswer(by, row[3]!, row[4]!, row[5]!);
+    if (row === undefined || refusal !== null)
+      throw new Failure(hostError("permission_denied", refusal ?? ""));
+    const [state, until, need] = row;
+    if (state !== "open" || (until !== null && Number(until) <= now))
+      throw new Failure(hostError("precondition_failed", "This approval is over."));
+    this.#sql.exec(
+      `INSERT OR IGNORE INTO _sf_answer (run, step, person, approved, comment, at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [run, step, by.person, approved ? 1 : 0, comment ?? null, now],
+    );
+    if (this.#changes() === 0)
+      throw new Failure(hostError("precondition_failed", "This person has already answered."));
+    const answers = this.#answersOf(run, step);
+    const missing = Math.max(0, Number(need) - answers.filter((a) => a.approved).length);
+    const status = !approved ? "declined" : missing === 0 ? "approved" : "open";
+    if (status !== "open") {
+      this.#sql.exec("UPDATE _sf_approval SET state = ? WHERE run = ? AND step = ?", [
+        status,
+        run,
+        step,
+      ]);
+      this.#sql.exec("UPDATE _sf_wait SET due = ?, value = ? WHERE run = ? AND step = ?", [
+        now,
+        JSON.stringify({ status, answers }),
+        run,
+        step,
+      ]);
+      this.#sql.exec("UPDATE _sf_run SET wake = ? WHERE id = ? AND state = 'waiting'", [now, run]);
+    }
+    return { status, missing };
+  }
+
   /** The waits that are over become steps, in the order they ended. */
   #give(run: string, now: number): void {
+    const late = this.#sql.exec(
+      "SELECT step, until FROM _sf_approval WHERE run = ? AND state = 'open' AND until <= ?",
+      [run, now],
+    ).rows;
+    for (const [step, until] of late) {
+      const value = { status: "expired", answers: this.#answersOf(run, String(step)) };
+      this.#sql.exec("UPDATE _sf_wait SET due = ?, value = ? WHERE run = ? AND step = ?", [
+        until ?? null,
+        JSON.stringify(value),
+        run,
+        step ?? null,
+      ]);
+      this.#sql.exec("UPDATE _sf_approval SET state = 'expired' WHERE run = ? AND step = ?", [
+        run,
+        step ?? null,
+      ]);
+    }
     this.#sql.exec(
       `UPDATE _sf_wait SET due = at, value = 'null' WHERE run = ? AND due IS NULL AND at <= ?`,
       [run, now],
     );
     this.#sql.exec(
       `INSERT INTO _sf_step (run, name, value, kind)
-       SELECT run, step, value, CASE WHEN event IS NULL THEN 'sleep' ELSE 'event' END
-       FROM _sf_wait WHERE run = ? AND given = 0 AND due IS NOT NULL ORDER BY due, rowid`,
+       SELECT run, step, value, CASE WHEN event IS NOT NULL THEN 'event' WHEN EXISTS (SELECT 1
+           FROM _sf_approval a WHERE a.run = w.run AND a.step = w.step) THEN 'approval'
+         ELSE 'sleep' END
+       FROM _sf_wait w WHERE run = ? AND given = 0 AND due IS NOT NULL ORDER BY due, rowid`,
       [run],
     );
     this.#sql.exec(
@@ -313,15 +490,13 @@ export class WorkStore {
    * Keeps new runs. A key names one run: a second start with it is ignored (`replace`: takes the
    * place of the one that waits; one already handed over goes on, without its key).
    */
-  start(runs: readonly Start[], now: number): void {
+  start(runs: readonly Start[], now: number, by: string | null = null): void {
     for (const run of runs) {
       const input = JSON.stringify(run.input ?? null);
-      if (byteLength(input) > limits.queue_message_bytes)
+      const most = run.kind === "webhook" ? WEBHOOK_INPUT_BYTES : limits.queue_message_bytes;
+      if (byteLength(input) > most)
         throw new Failure(
-          hostError(
-            "too_large",
-            `The input of a run holds at most ${limits.queue_message_bytes} bytes.`,
-          ),
+          hostError("too_large", `The input of a run holds at most ${most} bytes.`),
         );
       if (run.replace === true && run.key !== undefined) {
         const of = [run.name, run.key];
@@ -339,8 +514,9 @@ export class WorkStore {
         ).rows.length > 0;
       this.#sql.exec(
         `INSERT OR IGNORE INTO _sf_run (id, kind, name, key, input, person, state, wake, due_at,
-          sequence, since)
-         VALUES (?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, coalesce((SELECT max(seq) FROM _sf_signal), 0))`,
+          sequence, starter, since)
+         VALUES (?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?,
+           coalesce((SELECT max(seq) FROM _sf_signal), 0))`,
         [
           run.id,
           run.kind,
@@ -351,6 +527,7 @@ export class WorkStore {
           behind ? null : at,
           at,
           order,
+          by,
         ],
       );
     }
@@ -503,6 +680,9 @@ export class WorkStore {
       [state, now, error, id],
     );
     this.#sql.exec("DELETE FROM _sf_wait WHERE run = ?", [id]);
+    this.#sql.exec("UPDATE _sf_approval SET state = 'cancelled' WHERE run = ? AND state = 'open'", [
+      id,
+    ]);
     // The next of its sequence takes its turn.
     this.#sql.exec(
       `UPDATE _sf_run SET wake = max(due_at, ?) WHERE seq = (
@@ -523,7 +703,8 @@ export class WorkStore {
       [now - KEEP.done, now - KEEP.failed],
     ).rows;
     for (const [gone] of old) {
-      this.#sql.exec("DELETE FROM _sf_step WHERE run = ?", [gone ?? null]);
+      for (const table of ["_sf_step", "_sf_approval", "_sf_answer"])
+        this.#sql.exec(`DELETE FROM ${table} WHERE run = ?`, [gone ?? null]);
       this.#sql.exec("DELETE FROM _sf_run WHERE id = ?", [gone ?? null]);
     }
   }

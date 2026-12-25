@@ -22,8 +22,9 @@ import type { Person } from "./context.ts";
 import type { TableDefinition } from "./data.ts";
 import type { JobDefinition, ScheduleDefinition, ScreenDefinition } from "./declarations.ts";
 import { definitionOf, type Branded } from "./definition.ts";
-import { isStackforgeError } from "./errors.ts";
+import { StackforgeError, isStackforgeError } from "./errors.ts";
 import type { OperationDefinition } from "./operations.ts";
+import type { WebhookDefinition } from "./trigger.ts";
 import { shapeOf, toJson, unwrap } from "./runtime/codec.ts";
 import { Writes } from "./runtime/database.ts";
 import { tableRepo } from "./runtime/table-repo.ts";
@@ -50,6 +51,7 @@ import { HostSession, MAIN, type HostTransport } from "./runtime/host.ts";
 import { opening } from "./runtime/history.ts";
 import { tableSql } from "./runtime/migrations.ts";
 import { Registry, type Source } from "./runtime/registry.ts";
+import { refusal } from "./runtime/routes.ts";
 import { TestClock, type Span } from "./testing/clock.ts";
 import { TestPages, type TestPage } from "./testing/pages.ts";
 
@@ -116,6 +118,15 @@ export interface TestAppOptions {
   quotas?: Partial<
     Record<"http_calls" | "mail_recipients" | "database_bytes" | "file_bytes", number>
   >;
+}
+
+/** A mail the app sent, and what may come back for it: for `to`, or for all its recipients. */
+export interface MailDelivery extends Delivery {
+  /** What `ctx.email.send` gave, and `ctx.email.get` takes. */
+  id: string;
+  deliver(what?: { to?: string }): void;
+  bounce(what?: { to?: string; reason?: string }): void;
+  complain(what?: { to?: string }): void;
 }
 
 export interface TestDirectoryPerson {
@@ -185,13 +196,19 @@ export interface TestApp {
    */
   nightly(): Promise<void>;
   runJob(job: JobDefinition, run?: { runId?: string }): Promise<void>;
+  /** Hands a webhook what its service would send, as if its signature had been checked. */
+  runWebhook(
+    webhook: WebhookDefinition,
+    delivery: { data: unknown; event?: string; id?: string },
+  ): Promise<void>;
   runSchedule<I extends z.ZodType>(
     schedule: ScheduleDefinition<I>,
     input: z.input<I>,
     run?: { runId?: string },
   ): Promise<void>;
   /**
-   * What a browser gets at an address the app handed out (`files.url`, `files.upload`): pass it
+   * What a `route()` answers the current person: `app.fetch("/deals.csv")`. Or what a browser
+   * gets at an address the app handed out (`files.url`, `files.upload`): pass `fetch`
    * to `uploadFile` as `fetch` to send a file as the page does. An address expires with `clock`.
    */
   fetch(url: string, init?: RequestInit): Promise<Response>;
@@ -236,9 +253,12 @@ export interface TestApp {
   /**
    * What the app sent, by channel. `email` holds the mails the host kept (`ctx.email.send` and
    * the email of `notify`): `to` is the first address, `message` the tag, `content` the mail.
+   * `t.outbox.email[0].bounce({ reason })` plays what comes back, as `deliver` and `complain` do.
    * `in-app` holds the notifications it delivered: `content` is `{ title, body, link }`.
    */
-  readonly outbox: Readonly<Record<"email" | "sms" | "chat" | "in-app", Delivery[]>>;
+  readonly outbox: Readonly<Record<"sms" | "chat" | "in-app", Delivery[]>> & {
+    readonly email: MailDelivery[];
+  };
   /**
    * The realtime messages the app published (`ctx.realtime.publish`), oldest first: what the
    * pages that joined the channel would have received.
@@ -378,10 +398,11 @@ export function testApp(options: TestAppOptions): TestApp {
           kind: "schedule" as const,
           name,
         })),
-        // Jobs, schedules and workflows keep their durable steps under a resource of kind "job".
+        // Jobs, schedules, webhooks and workflows keep their durable steps under a resource of kind "job".
         ...[
           ...registry.schedules.keys(),
           ...registry.jobs.keys(),
+          ...registry.webhooks.keys(),
           ...registry.workflows.keys(),
         ].map((name) => ({ kind: "job" as const, name })),
         ...registry.secrets.map((name) => ({ kind: "secret" as const, name })),
@@ -461,14 +482,28 @@ export function testApp(options: TestAppOptions): TestApp {
   // Mail and notifications go through the host: the testApp outbox reads what the host kept.
   Object.defineProperty(outbox, "email", {
     enumerable: true,
-    get: (): Delivery[] =>
-      host.outbox.map((mail) => ({
-        channel: "email",
-        to: mail.to[0]?.email ?? "",
-        message: mail.tag ?? "",
-        content: mail,
-        at: mail.at,
-      })),
+    get: (): MailDelivery[] =>
+      host.outbox.map((mail) => {
+        const news =
+          (status: "delivered" | "bounced" | "complained") =>
+          ({ to, reason }: { to?: string; reason?: string } = {}) => {
+            const all = [...mail.to, ...mail.cc, ...mail.bcc].map((box) => box.email.toLowerCase());
+            if (to !== undefined && !all.includes(to.toLowerCase()))
+              throw new Error(`This mail was not sent to ${to}, but to ${all.join(", ")}.`);
+            host.mailNews(mail.message_id, { status, email: to, reason });
+          };
+        return {
+          id: mail.message_id,
+          channel: "email",
+          to: mail.to[0]?.email ?? "",
+          message: mail.tag ?? "",
+          content: mail,
+          at: mail.at,
+          deliver: news("delivered"),
+          bounce: news("bounced"),
+          complain: news("complained"),
+        };
+      }),
   });
   Object.defineProperty(outbox, "in-app", {
     enumerable: true,
@@ -600,6 +635,16 @@ export function testApp(options: TestAppOptions): TestApp {
       ...where,
       ...(ticket === undefined ? {} : { ticket }),
     });
+    const routed = async (request: Request): Promise<Response> => {
+      try {
+        const response = await engine.answer(request, caller());
+        if (response !== null) return response;
+        throw new StackforgeError("NOT_FOUND", `No route at ${new URL(request.url).pathname}.`);
+      } catch (error) {
+        if (isStackforgeError(error) && error.code !== "INTERNAL") return refusal(error);
+        throw error;
+      }
+    };
     const self: TestApp = {
       host,
       clock,
@@ -668,8 +713,19 @@ export function testApp(options: TestAppOptions): TestApp {
       runJob: (job, run) => direct(job.name, run, (at, by) => engine.runJob(job.name, at, by)),
       runSchedule: (schedule, input, run) =>
         direct(schedule.name, run, (at, by) => engine.runSchedule(schedule.name, input, at, by)),
+      runWebhook: (webhook, { data, event = null, id = null }) =>
+        direct(webhook.name, id === null ? {} : { runId: id }, (at, by) =>
+          engine.runWebhook(
+            webhook.name,
+            { id, event, data: JSON.parse(JSON.stringify(data)) },
+            at,
+            by,
+          ),
+        ),
       crash: (target, how = {}) => clock.stop(target.name, how.afterStep),
       fetch: async (url, init) => {
+        if (url.startsWith("/"))
+          return settled(routed(new Request(`https://app.test${url}`, init)));
         const grant = addresses.get(url.split("?")[0]!);
         if (grant === undefined || Date.parse(grant.expiresAt) <= now().getTime())
           return Response.json(

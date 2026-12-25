@@ -108,6 +108,7 @@ async function installed(handle: string): Promise<string> {
       "index.html": '<!doctype html><script src="/_sf/pages/app-1.js"></script>',
       "_sf/pages/app-1.js": "console.log('cache')",
       "logo.svg": "<svg></svg>",
+      "_sf/routes.json": '["/who", "/feeds/:key.ics"]',
     },
   });
   const reply = await worker.fetch(`/__test/install?org=${handle}`, {
@@ -352,7 +353,13 @@ export default {
     const page = { cookie: acme.cookie, headers: { accept: "text/html" } };
     const home = await at("https://cache-acme.forgeron.test/", page);
     expect(home.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(home.headers.get("content-security-policy")).toBe("frame-ancestors 'self'");
     expect(await home.text()).toContain("/_sf/pages/app-1.js");
+    // The path of a route, opened in the browser: the app answers, not its page.
+    const who = await at("https://cache-acme.forgeron.test/who", page);
+    expect(await who.json()).toMatchObject({ kind: "user" });
+    const feed = await at("https://cache-acme.forgeron.test/feeds/k1.ics", page);
+    expect(await feed.text()).not.toContain("<!doctype html>");
     // A page of the app's router is a navigation: index.html too.
     const deep = await at("https://cache-acme.forgeron.test/issues/42", page);
     expect(await deep.text()).toContain("<!doctype html>");

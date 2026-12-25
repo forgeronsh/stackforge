@@ -96,7 +96,9 @@ impl Decl<'_> {
     /// query name, the folder for the rest.
     fn module(&self) -> String {
         match (self.function, &self.name) {
-            ("action" | "query", Some(name)) => name.split('.').next().unwrap_or(name).to_owned(),
+            ("action" | "query" | "importer" | "exporter" | "route", Some(name)) => {
+                name.split('.').next().unwrap_or(name).to_owned()
+            }
             _ => self.folder.clone(),
         }
     }
@@ -118,12 +120,31 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
             "rateLimit",
             "emits",
         ],
+        "importer" => &["name", "description", "access", "into", "match"],
+        "exporter" => &["name", "description", "access", "from", "filter", "columns"],
         "job" => &["name", "cron", "timezone", "description"],
         "schedule" => &["name", "description"],
         "workflow" => &["name", "description", "waitsFor"],
         "handler" => &["name", "event", "mode", "from"],
+        "webhook" => &[
+            "name",
+            "description",
+            "provider",
+            "secret",
+            "events",
+            "signature",
+        ],
+        "trigger" => &["name", "description"],
         "message" => &["name", "description"],
         "page" => &["name", "path", "title", "access"],
+        "route" => &[
+            "name",
+            "description",
+            "method",
+            "path",
+            "access",
+            "rateLimit",
+        ],
         "view" => &["name", "kind", "title", "description", "access"],
         "event" => &["name", "description"],
         "table" => &[
@@ -145,11 +166,16 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
 fn required_fields(function: &str) -> &'static [&'static str] {
     match function {
         "action" | "query" => &["name", "access", "input"],
+        "importer" => &["name", "access", "into", "row"],
+        "exporter" => &["name", "access", "from", "columns"],
         "job" => &["name", "cron"],
         "schedule" | "workflow" => &["name", "input"],
         "handler" => &["name", "event"],
+        "webhook" => &["name", "secret"],
+        "trigger" => &["name", "on"],
         "message" => &["name", "payload"],
         "page" => &["name", "path", "title", "access"],
+        "route" => &["name", "method", "path", "access"],
         "view" => &["name", "kind", "title", "description", "access"],
         "event" => &["name", "payload"],
         "table" => &["row"],
@@ -165,10 +191,14 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
     Some(match function {
         "action" => &["actions/"],
         "query" => &["queries/"],
-        "job" | "schedule" => &["jobs/"],
+        "job" | "schedule" => &["triggers/", "jobs/"],
+        "handler" => &["triggers/", "handlers/"],
+        "webhook" | "trigger" => &["triggers/"],
+        "importer" => &["imports/"],
+        "exporter" => &["exports/"],
         "workflow" => &["workflows/"],
-        "handler" => &["handlers/"],
         "message" => &["messages/"],
+        "route" => &["routes/"],
         "page" => &["ui/pages/"],
         "view" => &["ui/views/"],
         "table" => &["data/tables/"],
@@ -184,16 +214,18 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
 /// The skeleton kind of a declaration (worker/1 `DefinitionKind`), when it has one.
 fn skeleton_kind(function: &str) -> Option<&'static str> {
     Some(match function {
-        "action" => "action",
+        "action" | "importer" | "exporter" => "action",
         "query" => "query",
         "job" => "job",
         "page" => "page",
+        "route" => "route",
         "view" => "view",
         "table" => "table",
         "entity" => "entity",
         "vo" => "value_object",
         "event" => "event",
         "schedule" => "schedule",
+        "webhook" => "webhook",
         "workflow" => "workflow",
         "bridge" => "bridge",
         _ => return None,
@@ -400,10 +432,14 @@ fn is_declaration_file(path: &str) -> bool {
     [
         ".action.ts",
         ".query.ts",
+        ".import.ts",
+        ".export.ts",
         ".job.ts",
         ".schedule.ts",
         ".workflow.ts",
         ".handler.ts",
+        ".route.ts",
+        ".trigger.ts",
         ".table.ts",
         ".page.tsx",
         ".message.tsx",
@@ -448,12 +484,29 @@ fn check_fields(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
                         findings.push(not_literal(d, bad, key));
                     }
                 }
+                if d.function == "trigger"
+                    && let Some(on) = o.get("on")
+                {
+                    findings.push(
+                        Finding::new(
+                            "SF1013",
+                            d.path,
+                            on.range,
+                            "trigger() must say in place what starts it".to_owned(),
+                        )
+                        .help("write `on: on.cron(...)`, `on.event(...)`, `on.timer(...)` or `on.webhook(...)`, with plain values"),
+                    );
+                }
                 for key in required_fields(d.function) {
                     if o.get(key).is_none() {
                         findings.push(missing(d, key));
                     }
                 }
-                if matches!(d.function, "action" | "query") && o.get("description").is_none() {
+                if matches!(
+                    d.function,
+                    "action" | "query" | "importer" | "exporter" | "route"
+                ) && o.get("description").is_none()
+                {
                     findings.push(
                         Finding::new(
                             "SF1010",
@@ -588,7 +641,7 @@ fn check_folders(decls: &[Decl<'_>], paths: &HashSet<&str>, findings: &mut Vec<F
         }
         // Tests sit next to the code (SF1001, SF1002).
         let needs_test = match d.function {
-            "action" => Some("SF1001"),
+            "action" | "importer" => Some("SF1001"),
             "vo" | "entity" | "policy" => Some("SF1002"),
             _ => None,
         };
@@ -632,7 +685,10 @@ fn check_names(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
     let mut others: HashMap<(&str, String), &Decl<'_>> = HashMap::new();
     for d in decls {
         let Some(name) = &d.name else { continue };
-        if matches!(d.function, "action" | "query") {
+        if matches!(
+            d.function,
+            "action" | "query" | "importer" | "exporter" | "route"
+        ) {
             let folder = &d.folder;
             if folder != "app" && !name.starts_with(&format!("{folder}.")) {
                 findings.push(
@@ -653,7 +709,7 @@ fn check_names(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
                         "SF1015",
                         d.path,
                         d.name_range,
-                        format!("`{name}` is already the name of another action or query"),
+                        format!("`{name}` is already the name of another action, query or route"),
                     )
                     .related(
                         first.path,
@@ -992,7 +1048,10 @@ fn unknown_level(path: &str, range: Range, level: &str) -> Finding {
 
 fn check_access(decls: &[Decl<'_>], levels: &HashSet<String>, findings: &mut Vec<Finding>) {
     for d in decls {
-        if !matches!(d.function, "action" | "query" | "page" | "view") {
+        if !matches!(
+            d.function,
+            "action" | "query" | "importer" | "exporter" | "route" | "page" | "view"
+        ) {
             continue;
         }
         if let Some(node) = d.field("access")
@@ -1102,12 +1161,20 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
                     }
                 }
             }
-            "job" | "schedule" | "workflow" => {
+            "job" | "schedule" | "workflow" | "importer" | "exporter" => {
                 uses.push((
                     "jobs.background",
                     d.path,
                     d.name_range,
                     format!("{}()", d.function),
+                ));
+            }
+            "webhook" => {
+                uses.push((
+                    "webhooks.receive",
+                    d.path,
+                    d.name_range,
+                    "on.webhook()".to_owned(),
                 ));
             }
             _ => {}
@@ -1426,6 +1493,21 @@ fn schema_ref(
     named(index, export).unwrap_or(fallback)
 }
 
+/// Imports and exports go through the files of the app, which then takes their types.
+/// `packages/build/src/engine/manifest.ts` does the same.
+fn accept_transfers(resources: &mut Map<String, Json>) {
+    let blob = resources
+        .entry("blob")
+        .or_insert_with(|| json!({ "maxSize": "100MB", "types": [] }));
+    if let Some(Json::Array(types)) = blob.get_mut("types") {
+        for one in ["text/csv", "application/json", "application/x-ndjson"] {
+            if !types.iter().any(|t| t == one) {
+                types.push(json!(one));
+            }
+        }
+    }
+}
+
 /// A manifest key for a name the manifest keys only in lowercase and dashes (pages, bridges):
 /// `deals.board` gives `deals-board`, `openDeal` gives `open-deal`.
 pub fn key_of(name: &str) -> String {
@@ -1564,9 +1646,11 @@ fn build_manifest(
 
     let mut actions = Map::new();
     let mut pages = Map::new();
+    let mut routes = Map::new();
     let mut views = Map::new();
     let mut tables = Map::new();
     let mut jobs = Map::new();
+    let mut webhooks = Map::new();
     let mut emits = Map::new();
     let mut handlers = Map::new();
     let mut messages = Map::new();
@@ -1577,19 +1661,28 @@ fn build_manifest(
     for d in decls {
         let Some(name) = d.name.clone() else { continue };
         match d.function {
-            "action" | "query" => {
+            "action" | "query" | "importer" | "exporter" => {
                 let mut a = Map::new();
                 a.insert("module".to_owned(), json!(d.module()));
                 insert_opt(&mut a, "description", d.field("description"));
                 a.insert(
                     "effect".to_owned(),
-                    json!(if d.function == "action" {
-                        "write"
-                    } else {
+                    json!(if d.function == "query" {
                         "read"
+                    } else {
+                        "write"
                     }),
                 );
                 insert_opt(&mut a, "access", d.field("access"));
+                if matches!(d.function, "importer" | "exporter") {
+                    // The SDK gives both schemas, and the work behind the action is a workflow.
+                    for field in ["input", "output"] {
+                        a.insert(field.to_owned(), json!(format!("{name}.{field}")));
+                    }
+                    let mut w = Map::new();
+                    insert_opt(&mut w, "why", d.field("description"));
+                    workflows.insert(name.replace('.', "-"), Json::Object(w));
+                }
                 if let Some(input) = d.field("input") {
                     a.insert("input".to_owned(), json!(sref(input, &name, "input", d)));
                 }
@@ -1643,6 +1736,17 @@ fn build_manifest(
                 }
                 pages.insert(key_of(&name), Json::Object(p));
             }
+            "route" => {
+                let mut r = Map::new();
+                r.insert("module".to_owned(), json!(d.module()));
+                for k in ["description", "method", "path", "access", "rateLimit"] {
+                    insert_opt(&mut r, k, d.field(k));
+                }
+                if let Some(input) = d.field("input") {
+                    r.insert("input".to_owned(), json!(sref(input, &name, "input", d)));
+                }
+                routes.insert(name, Json::Object(r));
+            }
             "view" => {
                 let mut v = Map::new();
                 v.insert("module".to_owned(), json!(d.folder));
@@ -1688,6 +1792,20 @@ fn build_manifest(
                 );
                 insert_opt(&mut j, "description", d.field("description"));
                 jobs.insert(name, Json::Object(j));
+            }
+            "webhook" => {
+                let mut w = Map::new();
+                w.insert("module".to_owned(), json!(d.folder));
+                let provider = match (d.field("provider"), d.field("signature")) {
+                    (Some(node), _) => node.to_json().unwrap_or(Json::Null),
+                    (None, Some(_)) => json!("hmac"),
+                    (None, None) => json!("standard"),
+                };
+                w.insert("provider".to_owned(), provider);
+                for k in ["description", "secret", "events", "signature"] {
+                    insert_opt(&mut w, k, d.field(k));
+                }
+                webhooks.insert(name, Json::Object(w));
             }
             "schedule" => {
                 let mut s = Map::new();
@@ -1774,6 +1892,12 @@ fn build_manifest(
     for k in ["kv", "blob", "queue"] {
         insert_opt(&mut resources, k, app_resources.and_then(|r| r.get(k)));
     }
+    if decls
+        .iter()
+        .any(|d| matches!(d.function, "importer" | "exporter"))
+    {
+        accept_transfers(&mut resources);
+    }
     if let Some(Json::Object(extra)) = app_resources
         .and_then(|r| r.get("schedules"))
         .and_then(Node::to_json)
@@ -1817,7 +1941,7 @@ fn build_manifest(
     // provider's hash, which only the deployment knows (agreed with the build worker).
     let consumes = Map::new();
 
-    json!({
+    let mut manifest = json!({
         "format": MANIFEST_FORMAT,
         "app": info,
         "interfaces": interfaces,
@@ -1828,6 +1952,7 @@ fn build_manifest(
         "views": views,
         "tables": tables,
         "jobs": jobs,
+        "webhooks": webhooks,
         "events": { "emits": emits, "handlers": handlers },
         "messages": messages,
         "resources": resources,
@@ -1836,7 +1961,14 @@ fn build_manifest(
         "data": field("data").and_then(Node::to_json).unwrap_or(json!([])),
         "bridges": { "provides": provides, "consumes": consumes },
         "schemas": {},
-    })
+    });
+    // Said only by the apps that have some: a server of before knows nothing of them.
+    if let Some(manifest) = manifest.as_object_mut()
+        && !routes.is_empty()
+    {
+        manifest.insert("routes".to_owned(), Json::Object(routes));
+    }
+    manifest
 }
 
 fn capitalize(s: &str) -> String {

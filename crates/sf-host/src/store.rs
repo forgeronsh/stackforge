@@ -13,6 +13,8 @@ use sf_core::host::{ErrorKind, HostError, OpResult, limits};
 use crate::audit::{self, AuditEvent, Entry};
 use crate::clock::add_seconds;
 use crate::disk::{Busy, Content, Disk, Incoming, StoredFile};
+use crate::mail::{CapturedMail, Recipient};
+use crate::mail_states::{self, MailNews};
 
 const SCHEMA: &str = "
 PRAGMA journal_mode = WAL;
@@ -25,6 +27,10 @@ INSERT OR IGNORE INTO counter (id, value) VALUES (0, 0);
 CREATE TABLE IF NOT EXISTS audit (seq INTEGER PRIMARY KEY, event TEXT NOT NULL, hash TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS mail (id TEXT PRIMARY KEY, at TEXT NOT NULL, idempotency_key TEXT, mail TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS mail_key ON mail (idempotency_key, at);
+CREATE TABLE IF NOT EXISTS mail_trace (id TEXT PRIMARY KEY, at TEXT NOT NULL, subject TEXT NOT NULL, tag TEXT, thread TEXT);
+CREATE INDEX IF NOT EXISTS mail_trace_at ON mail_trace (at);
+CREATE TABLE IF NOT EXISTS mail_to (mail TEXT NOT NULL, email TEXT NOT NULL, person TEXT, status TEXT NOT NULL, at TEXT NOT NULL, reason TEXT, PRIMARY KEY (mail, email));
+CREATE TABLE IF NOT EXISTS mail_alias (id TEXT PRIMARY KEY, mail TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS preference (person TEXT PRIMARY KEY, value TEXT NOT NULL);
 -- The answers of `ai.generate` that a key asks for again; `until` in ms.
 CREATE TABLE IF NOT EXISTS ai_answer (key TEXT PRIMARY KEY, digest TEXT NOT NULL, result TEXT NOT NULL, until INTEGER NOT NULL);
@@ -217,6 +223,149 @@ impl Store {
             )
             .optional()
             .map_err(|e| store_error(&e))
+    }
+
+    /// The mail that `id` names: its own, or the one its idempotency key had already sent.
+    pub fn mail_named(&self, id: &str) -> Result<Option<String>, HostError> {
+        self.conn
+            .query_row(
+                "SELECT id FROM mail_trace WHERE id = ?1
+                 UNION ALL SELECT mail FROM mail_alias WHERE id = ?1 LIMIT 1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| store_error(&e))
+    }
+
+    /// `id` did not leave: its key had already sent `mail`.
+    pub fn alias_mail(&self, id: &str, mail: &str) -> Result<(), HostError> {
+        self.conn
+            .execute(
+                "INSERT OR IGNORE INTO mail_alias (id, mail) VALUES (?1, ?2)",
+                params![id, mail],
+            )
+            .map(drop)
+            .map_err(|e| store_error(&e))
+    }
+
+    /// Notes who a mail goes to, for `email.get`: kept 30 days, without the content.
+    pub(crate) fn trace_mail(
+        &self,
+        mail: &CapturedMail,
+        thread: Option<&str>,
+        recipients: &[Recipient],
+        status: &str,
+        now: &str,
+    ) -> Result<(), HostError> {
+        let old = add_seconds(now, -30 * 86_400).unwrap_or_default();
+        let write = || -> Result<(), rusqlite::Error> {
+            for table in ["mail_to", "mail_alias"] {
+                self.conn.execute(
+                    &format!(
+                        "DELETE FROM {table} WHERE mail IN (SELECT id FROM mail_trace WHERE at < ?1)"
+                    ),
+                    params![old],
+                )?;
+            }
+            self.conn
+                .execute("DELETE FROM mail_trace WHERE at < ?1", params![old])?;
+            self.conn.execute(
+                "INSERT INTO mail_trace (id, at, subject, tag, thread) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![mail.message_id, now, mail.subject, mail.tag, thread],
+            )?;
+            for to in recipients {
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO mail_to (mail, email, person, status, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![mail.message_id, to.email.to_lowercase(), to.person, status, now],
+                )?;
+            }
+            Ok(())
+        };
+        write().map_err(|e| store_error(&e))
+    }
+
+    /// What became of a mail (`email.get`); null when it is unknown.
+    pub fn mail_state(&self, asked: &str) -> OpResult {
+        let Some(id) = self.mail_named(asked)? else {
+            return Ok(json!({ "mail": null }));
+        };
+        let read = || -> Result<Value, rusqlite::Error> {
+            let mut statement = self.conn.prepare(
+                "SELECT email, person, status, at, reason FROM mail_to WHERE mail = ?1 ORDER BY rowid",
+            )?;
+            let mut statuses = Vec::new();
+            let mut recipients = Vec::new();
+            let mut rows = statement.query(params![id])?;
+            while let Some(row) = rows.next()? {
+                let (status, person): (String, Option<String>) = (row.get(2)?, row.get(1)?);
+                let mut one = json!({
+                    "status": status,
+                    "at": row.get::<_, String>(3)?,
+                    "reason": row.get::<_, Option<String>>(4)?,
+                });
+                if let Some(fields) = one.as_object_mut() {
+                    match person {
+                        Some(person) => fields.insert("person".to_owned(), json!(person)),
+                        None => fields.insert("email".to_owned(), json!(row.get::<_, String>(0)?)),
+                    };
+                }
+                statuses.push(status);
+                recipients.push(one);
+            }
+            self.conn.query_row(
+                "SELECT at, subject, tag, thread FROM mail_trace WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok(json!({ "mail": {
+                        "id": id,
+                        "at": row.get::<_, String>(0)?,
+                        "subject": row.get::<_, String>(1)?,
+                        "tag": row.get::<_, Option<String>>(2)?,
+                        "thread": row.get::<_, Option<String>>(3)?,
+                        "status": mail_states::overall(&statuses),
+                        "recipients": recipients,
+                    }}))
+                },
+            )
+        };
+        read().map_err(|e| store_error(&e))
+    }
+
+    /// Notes what the provider says of a mail; how many recipients it changed something for.
+    pub fn mail_news(
+        &self,
+        id: &str,
+        news: &MailNews,
+        now: &str,
+    ) -> Result<usize, rusqlite::Error> {
+        let known: Vec<(String, Option<String>, String)> = self
+            .conn
+            .prepare("SELECT email, person, status FROM mail_to WHERE mail = ?1")?
+            .query_map(params![id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        let mut changed = 0;
+        for (email, person, status) in known {
+            let concerned = news
+                .email
+                .as_ref()
+                .is_none_or(|e| e.to_lowercase() == email);
+            if !concerned || !mail_states::moves(&status, news.status) {
+                continue;
+            }
+            let reason = news.reason.as_deref().map(|text| match person {
+                Some(_) => mail_states::without_address(text, &email),
+                None => text.to_owned(),
+            });
+            let reason = reason.map(|r| r.chars().take(500).collect::<String>());
+            changed += self.conn.execute(
+                "UPDATE mail_to SET status = ?3, at = ?4, reason = ?5 WHERE mail = ?1 AND email = ?2",
+                params![id, email, news.status, now, reason],
+            )?;
+        }
+        Ok(changed)
     }
 
     pub fn save_mail(

@@ -15,7 +15,7 @@ const valid = jsonCases("manifest/valid");
 
 describe("manifest", () => {
   it("has the reference manifests", () => {
-    expect(valid.map(([name]) => name)).toEqual(["crm", "invoices", "notes", "views"]);
+    expect(valid.map(([name]) => name)).toEqual(["crm", "invoices", "notes", "routes", "views"]);
   });
 
   it.each(valid)("accepts %s", async (_, value) => {
@@ -30,10 +30,13 @@ describe("manifest", () => {
 
   const expected: Record<string, string> = {
     "duplicate-page-path": 'already used by "pipeline"',
+    "duplicate-route-path": 'route "note.a" answer the same addresses',
     "email-channel-without-permission": 'needs the permission "email.send"',
     "mcp-without-permission": '"mcp.expose"',
     "network-without-targets": "needs targets",
     "reserved-page-path": "reserved path",
+    "reserved-route-path": "reserved path",
+    "route-hides-page": 'hides the page "detail"',
     "sensitive-without-why": "say why",
     "unknown-access-level": 'Access level "exporter"',
     "unknown-permission": 'Unknown permission "files.everything"',

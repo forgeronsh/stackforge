@@ -7,7 +7,6 @@ import type { InstallPlace } from "../src/grants.ts";
 import type { TrustEnvelope } from "@stackforge/contracts/trust";
 import { DurableObject } from "cloudflare:workers";
 import type { RecordingHeader } from "@stackforge/contracts/host-api";
-import type { CronJob } from "@stackforge/host-core";
 
 import { loadedCode, withPlatformModules, type WorkerModules } from "../src/code.ts";
 import { bridgeDispatch, dispatch } from "../src/dispatch.ts";
@@ -16,6 +15,7 @@ import {
   AppHostObject as BaseAppHost,
   configFromHeader,
   type AppCode,
+  type AppHostConfig,
   type BridgeTarget,
   type CapabilityProps,
   type HostBindings,
@@ -81,6 +81,8 @@ interface Env extends HostBindings {
   SF_LOG?: DurableObjectNamespace<LogObject>;
   APP: string;
   LOADER: Parameters<typeof loadedCode>[0];
+  /** Only where a test waits for the ticket of a request to end. */
+  SF_TICKET_SECONDS?: string;
   /** Only where a test calls the operator API. */
   SF_OPERATOR_TOKEN?: string;
 }
@@ -344,6 +346,10 @@ export class AppHostObject extends BaseAppHost {
     return codeOf(this.env as Env);
   }
 
+  protected override requestTicketSeconds(): number {
+    return Number((this.env as Env).SF_TICKET_SECONDS ?? super.requestTicketSeconds());
+  }
+
   stop(): void {
     this.ctx.abort("stopped by a test");
   }
@@ -396,6 +402,9 @@ export default {
         },
         capability: (props) => ctx.exports.HostCapability({ props }),
         later: (work) => ctx.waitUntil(work),
+        ...(env.SF_TICKET_SECONDS === undefined
+          ? {}
+          : { againEvery: Number(env.SF_TICKET_SECONDS) * 500 }),
         assets: {
           index: async () =>
             viewFiles === null
@@ -453,8 +462,10 @@ export default {
     const hostName = url.searchParams.get("host") ?? "acme/hello";
     const host = env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(hostName));
     if (url.pathname === "/__test/open") {
-      const body = (await request.json()) as RecordingHeader & { crons?: CronJob[] };
-      await host.configure({ ...configFromHeader(body), name: hostName, crons: body.crons });
+      const body = (await request.json()) as RecordingHeader &
+        Pick<AppHostConfig, "crons" | "webhooks">;
+      const { crons, webhooks } = body;
+      await host.configure({ ...configFromHeader(body), name: hostName, crons, webhooks });
       return Response.json({ ok: true });
     }
     if (url.pathname === "/__test/install") {

@@ -4,14 +4,16 @@
  * Runtime's front (crates/sf-front, assets.rs):
  *
  *  1. `/api`, `/mcp`, `/cli`, `/__stackforge` go to the app;
- *  2. a GET or HEAD of a file the bundle has answers with it (`/` and `dir/` give index.html);
- *  3. a navigation (`Sec-Fetch-Mode: navigate`, or a GET that accepts HTML) gets index.html;
- *  4. anything else goes to the app.
+ *  2. so does a GET or HEAD at the path of a `route()` of the app (`_sf/routes.json`);
+ *  3. a GET or HEAD of a file the bundle has answers with it (`/` and `dir/` give index.html);
+ *  4. a navigation (`Sec-Fetch-Mode: navigate`, or a GET that accepts HTML) gets index.html;
+ *  5. anything else goes to the app.
  *
  * `/_sf/pages/*` (hashed names) are cached a year; the rest is revalidated by ETag (the file's
- * digest in bundle.json).
+ * digest in bundle.json). No page of another address may show an app's page in a frame.
  */
 import { BUNDLE_INDEX, BundleSchema, bundleDigest } from "@stackforge/contracts/bundle";
+import { matchRoutePath, ROUTES_FILE } from "@stackforge/contracts/manifest";
 
 import type { BackupStore } from "./backup.ts";
 
@@ -79,6 +81,21 @@ export function storeAssets(store: BackupStore): AssetReader {
     },
     file: (digest, path) => store.get(assetKey(digest, path)),
   };
+}
+
+/** The paths of each version's routes that answer a GET, remembered as the indexes are. */
+const routes = new Map<string, string[]>();
+
+async function routesOf(digest: string, index: AssetIndex, reader: AssetReader): Promise<string[]> {
+  if (!(ROUTES_FILE in index)) return [];
+  const known = routes.get(digest);
+  if (known !== undefined) return known;
+  const bytes = await reader.file(digest, ROUTES_FILE);
+  if (bytes === null) return [];
+  const paths = JSON.parse(decoder.decode(bytes)) as string[];
+  if (routes.size > 200) routes.clear();
+  routes.set(digest, paths);
+  return paths;
 }
 
 const APP_PATHS = ["/api", "/mcp", "/cli", "/__stackforge"];
@@ -153,6 +170,8 @@ export async function serveAsset(
   if (request.method !== "GET" && request.method !== "HEAD") return null;
   const index = await reader.index(digest);
   if (index === null) return null;
+  const answered = await routesOf(digest, index, reader);
+  if (answered.some((path) => matchRoutePath(path, url.pathname) !== null)) return null;
   let path = fileOf(url.pathname, index);
   if (path === null) {
     const navigation =
@@ -172,6 +191,7 @@ export async function serveAsset(
       : "no-cache",
     "x-content-type-options": "nosniff",
   });
+  if (path.endsWith(".html")) headers.set("content-security-policy", "frame-ancestors 'self'");
   if (request.headers.get("if-none-match") === etag)
     return new Response(null, { status: 304, headers });
   if (request.method === "HEAD") return new Response(null, { status: 200, headers });

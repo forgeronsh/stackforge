@@ -13,8 +13,10 @@
 
 pub mod assets;
 mod labels;
+mod lasting;
 pub mod live;
 pub mod realtime;
+pub mod routes;
 
 pub use labels::ByLabel;
 
@@ -107,15 +109,17 @@ pub trait Gate: Send + Sync {
     fn admit(&self, request: &Request) -> Admission;
 }
 
-/// Answers the addresses of an app's files (`/_sf/files/<token>`, from `blob.url`): they carry
-/// their own right, so they are served before any session is asked for.
-pub trait Files: Send + Sync {
-    /// The answer to `request`, whose path is `/_sf/files/<token>`.
-    fn answer(&self, token: String, request: Request) -> BoxFuture<'_, Response<Body>>;
+/// Answers addresses that carry their own right (a token, a signature), so before any session is
+/// asked for.
+pub trait OwnRight: Send + Sync {
+    /// The answer to `request`; `rest` is what follows the prefix in its path.
+    fn answer(&self, rest: String, request: Request) -> BoxFuture<'_, Response<Body>>;
 }
 
-/// Where the front answers the addresses of files.
+/// Where the front answers the addresses of files (`/_sf/files/<token>`, from `blob.url`).
 pub const FILES_PREFIX: &str = "/_sf/files/";
+/// Where the front receives webhooks (`/_sf/hooks/<name>`).
+pub const HOOKS_PREFIX: &str = "/_sf/hooks/";
 
 /// A site of a server that is not an app (the sign-in of members).
 pub trait Site: Send + Sync {
@@ -272,6 +276,37 @@ fn strip_own_cookies(headers: &mut axum::http::HeaderMap) {
     }
 }
 
+/// Keeps the cookies an app sets to its own address: no `Domain`, and none under the front's
+/// own names.
+fn own_cookies(headers: &mut axum::http::HeaderMap) {
+    let set: Vec<HeaderValue> = headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .filter(|line| {
+            let line = line.trim_start().to_ascii_lowercase();
+            !line.starts_with("__host-sf_")
+        })
+        .map(|line| {
+            let mut parts = line.split(';');
+            let pair = parts.next().unwrap_or_default();
+            let kept = parts.filter(|attribute| {
+                let name = attribute.split('=').next().unwrap_or_default();
+                !name.trim().eq_ignore_ascii_case("domain")
+            });
+            std::iter::once(pair)
+                .chain(kept)
+                .collect::<Vec<_>>()
+                .join(";")
+        })
+        .filter_map(|line| HeaderValue::from_str(&line).ok())
+        .collect();
+    headers.remove(header::SET_COOKIE);
+    for line in set {
+        headers.append(header::SET_COOKIE, line);
+    }
+}
+
 /// What the front door needs.
 pub struct Front {
     /// Where the app's socket comes from.
@@ -292,7 +327,9 @@ pub struct Front {
     /// The app's realtime channels, served at [`realtime::REALTIME_PATH`]. `None`: not served.
     pub realtime: Option<Arc<realtime::Hub>>,
     /// The addresses of the app's files, when its host hands them out.
-    pub files: Option<Arc<dyn Files>>,
+    pub files: Option<Arc<dyn OwnRight>>,
+    /// What other services post to the app.
+    pub hooks: Option<Arc<dyn OwnRight>>,
     /// Who keeps the log of what the app runs.
     pub runs: Option<Arc<dyn Runs>>,
 }
@@ -376,9 +413,11 @@ async fn handle(State(front): State<Arc<Front>>, request: Request) -> Response<B
     let started = Instant::now();
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
-    if let (Some(files), Some(token)) = (&front.files, path.strip_prefix(FILES_PREFIX)) {
-        let token = token.to_owned();
-        let response = files.answer(token, request).await;
+    let own_right = [(FILES_PREFIX, &front.files), (HOOKS_PREFIX, &front.hooks)]
+        .into_iter()
+        .find_map(|(prefix, answers)| Some((path.strip_prefix(prefix)?, answers.as_ref()?)));
+    if let Some((rest, answers)) = own_right {
+        let response = answers.answer(rest.to_owned(), request).await;
         (front.on_served)(Served {
             method: method.to_string(),
             path,
@@ -436,7 +475,13 @@ async fn handle(State(front): State<Arc<Front>>, request: Request) -> Response<B
             true,
         )
     } else if let Some(Admission::Pass { actor, header }) = admission {
-        (forward(&front, request, actor, header, None).await, false)
+        // An action answers at once; a route may stream for as long as it wants.
+        let allowed = (!assets::is_app_path(&path))
+            .then(|| lasting::still_allowed(&front, &request, &actor, header.as_deref()));
+        (
+            forward_while(&front, request, actor, header, None, allowed).await,
+            false,
+        )
     } else {
         (status_page(StatusCode::NOT_FOUND, "Not found."), false)
     };
@@ -549,6 +594,18 @@ pub async fn forward(
     actor_header: Option<String>,
     request_id: Option<&str>,
 ) -> Response<Body> {
+    forward_while(front, request, actor, actor_header, request_id, None).await
+}
+
+/// [`forward`], for an answer that may last: while it is sent, `allowed` is asked again.
+async fn forward_while(
+    front: &Front,
+    request: Request,
+    actor: Actor,
+    actor_header: Option<String>,
+    request_id: Option<&str>,
+    allowed: Option<lasting::Allowed>,
+) -> Response<Body> {
     let (mut parts, body) = request.into_parts();
     if front.gate.is_some() {
         strip_own_cookies(&mut parts.headers);
@@ -616,17 +673,33 @@ pub async fn forward(
         }
     };
     match send(&lease.socket, request).await {
-        Ok(response) => {
+        Ok(mut response) => {
             following.ended(response.status().as_u16(), None);
+            own_cookies(response.headers_mut());
             // The ticket and the lease live as long as the response: let go once its body is
             // dropped.
             let tickets = Arc::clone(&front.tickets);
+            let lasts = !response.headers().contains_key(header::CONTENT_LENGTH);
+            let lasting = allowed
+                .filter(|_| lasts)
+                .map(|allowed| (allowed, Arc::clone(&tickets), ticket.clone()));
             let guard = (Revoke { tickets, ticket }, lease.guard);
             response.map(move |incoming| {
-                Body::new(incoming.map_frame(move |frame| {
+                let body = incoming.map_frame(move |frame| {
                     let _keep = &guard;
                     frame
-                }))
+                });
+                let Some((allowed, tickets, ticket)) = lasting else {
+                    return Body::new(body);
+                };
+                let every = lasting::AGAIN_EVERY;
+                Body::new(lasting::Lasting {
+                    body,
+                    allowed,
+                    again: tokio::time::interval_at(tokio::time::Instant::now() + every, every),
+                    tickets,
+                    ticket,
+                })
             })
         }
         Err(error) => {
@@ -754,6 +827,7 @@ mod tests {
             live_reload: None,
             realtime: None,
             files: None,
+            hooks: None,
             runs: None,
         })
     }
@@ -781,6 +855,21 @@ mod tests {
         strip_own_cookies(&mut headers);
         let left: Vec<_> = headers.get_all(header::COOKIE).iter().collect();
         assert_eq!(left, vec![HeaderValue::from_static("a=1; b=2")]);
+    }
+
+    #[test]
+    fn an_app_sets_cookies_for_its_own_address_only() {
+        let mut headers = axum::http::HeaderMap::new();
+        for line in [
+            "theme=dark; Path=/; Domain=example.com; Secure",
+            "__Host-sf_session=forged; Path=/",
+            "a=1",
+        ] {
+            headers.append(header::SET_COOKIE, HeaderValue::from_static(line));
+        }
+        own_cookies(&mut headers);
+        let left: Vec<_> = headers.get_all(header::SET_COOKIE).iter().collect();
+        assert_eq!(left, ["theme=dark; Path=/; Secure", "a=1"]);
     }
 
     #[tokio::test]

@@ -2530,6 +2530,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           address,
           slug,
           crons: release.crons,
+          webhooks: release.webhooks ?? {},
           digest: release.digest,
           realtime: release.realtime,
         });

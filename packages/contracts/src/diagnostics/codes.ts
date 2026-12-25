@@ -111,7 +111,11 @@ export const CODES = {
   SF1007: { title: "A ui/ file imports from data/", severity: "error", fixes: [] },
   SF1008: { title: "A node: or bun: import in modules/ or shared/", severity: "error", fixes: [] },
   SF1009: { title: "A file of the app is longer than 300 lines", severity: "warning", fixes: [] },
-  SF1010: { title: "An action or query has no description", severity: "error", fixes: [] },
+  SF1010: {
+    title: "An action, a query or a route has no description",
+    severity: "error",
+    fixes: [],
+  },
   SF1011: {
     title: "A declaration is not at the top level of its file",
     severity: "error",

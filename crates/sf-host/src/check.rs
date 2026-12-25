@@ -140,6 +140,18 @@ fn list(args: &Value) -> Result<(), ()> {
     ok(within(int(args, "limit"), 1, 1000))
 }
 
+/// What a wait asks for: a time, an event or an approval, and never the last two together.
+fn wait(wait: &Value) -> Result<(), ()> {
+    let has = |key: &str| wait.get(key).is_some();
+    ok(has("at") || has("event") || has("approval"))?;
+    let Some(approval) = wait.get("approval") else {
+        return Ok(());
+    };
+    ok(!has("event"))?;
+    ok((1..=50).contains(&len(approval, "to")))?;
+    ok(within(int(approval, "need"), 1, 50))
+}
+
 fn check_args(op: &str, args: &Value) -> Result<(), ()> {
     match op {
         "host.hello" => typed::<ops::HostOpsHostHelloArgs>(args),
@@ -181,6 +193,8 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             if let Some(work) = work {
                 ok(len(work, "cancel") <= limits::BATCH_RUNS)?;
                 ok(len(work, "start") <= limits::BATCH_RUNS)?;
+                let waits = work.get("waits").and_then(Value::as_array);
+                waits.into_iter().flatten().try_for_each(wait)?;
             }
             statements.iter().try_for_each(statement)?;
             let reads = args.pointer("/reads/queries").and_then(Value::as_array);
@@ -196,6 +210,8 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             })
         }
         "database.run" => typed::<ops::HostOpsDatabaseRunArgs>(args),
+        "approval.list" => typed::<ops::HostOpsApprovalListArgs>(args),
+        "approval.answer" => typed::<ops::HostOpsApprovalAnswerArgs>(args),
         "kv.get" => typed::<ops::HostOpsKvGetArgs>(args),
         "kv.put" => {
             typed::<ops::HostOpsKvPutArgs>(args)?;
@@ -285,6 +301,7 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             ok(len(args, "attachments") <= limits::EMAIL_ATTACHMENTS)?;
             ok(args.get("text").is_some() || args.get("html").is_some())
         }
+        "email.get" => typed::<ops::HostOpsEmailGetArgs>(args),
         "notification.send" => typed::<ops::HostOpsNotificationSendArgs>(args),
         "http.fetch" => {
             typed::<ops::HostOpsHttpFetchArgs>(args)?;

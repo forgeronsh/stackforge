@@ -135,6 +135,8 @@ pub enum HostCallbackRunKind {
     Timer,
     #[serde(rename = "cron")]
     Cron,
+    #[serde(rename = "webhook")]
+    Webhook,
     #[serde(rename = "workflow")]
     Workflow,
 }
@@ -158,6 +160,7 @@ impl ::std::fmt::Display for HostCallbackRunKind {
             Self::Event => f.write_str("event"),
             Self::Timer => f.write_str("timer"),
             Self::Cron => f.write_str("cron"),
+            Self::Webhook => f.write_str("webhook"),
             Self::Workflow => f.write_str("workflow"),
         }
     }
@@ -169,6 +172,7 @@ impl ::std::str::FromStr for HostCallbackRunKind {
             "event" => Ok(Self::Event),
             "timer" => Ok(Self::Timer),
             "cron" => Ok(Self::Cron),
+            "webhook" => Ok(Self::Webhook),
             "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }
@@ -338,6 +342,8 @@ pub enum HostCallbackStepsItemKind {
     Sleep,
     #[serde(rename = "event")]
     Event,
+    #[serde(rename = "approval")]
+    Approval,
 }
 impl ::std::convert::TryFrom<&str> for HostCallbackStepsItemKind {
     type Error = self::error::ConversionError;
@@ -358,6 +364,7 @@ impl ::std::fmt::Display for HostCallbackStepsItemKind {
         match *self {
             Self::Sleep => f.write_str("sleep"),
             Self::Event => f.write_str("event"),
+            Self::Approval => f.write_str("approval"),
         }
     }
 }
@@ -367,6 +374,7 @@ impl ::std::str::FromStr for HostCallbackStepsItemKind {
         match value {
             "sleep" => Ok(Self::Sleep),
             "event" => Ok(Self::Event),
+            "approval" => Ok(Self::Approval),
             _ => Err("invalid value".into()),
         }
     }

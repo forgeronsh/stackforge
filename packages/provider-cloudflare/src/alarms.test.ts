@@ -15,7 +15,10 @@ export const notes = app({
   id: "local.notes",
   name: "Notes",
   modules: ["notes"],
-  permissions: { "jobs.background": { level: "sensitive", why: "Remind and tidy up." } },
+  permissions: {
+    "jobs.background": { level: "sensitive", why: "Remind and tidy up." },
+    "email.send": { level: "sensitive", why: "Say who left." },
+  },
 });
 
 export const ping = schedule(
@@ -70,10 +73,32 @@ export const echo = handler(
 export const trip = workflow(
   { name: "trip", input: z.object({ note: z.string() }), waitsFor: ["note.shouted"] },
   async ({ note }, { step }) => {
-    await step.run("leave", ({ kv }) => kv.put("trip", "left"));
+    await step.run("leave", async ({ kv, email }) => {
+      await kv.put("trip", "left");
+      await email.send({ to: "ada@moreau.fr", subject: "Left", text: note });
+    });
     await step.sleep("rest", "1s");
     const heard = await step.waitFor("heard", { event: shouted, match: { note }, within: "1d" });
     await step.run("arrive", ({ kv }) => kv.put("trip", "heard " + (heard?.note ?? "nothing")));
+  },
+);
+
+export const leave = workflow(
+  { name: "leave", input: z.object({ who: z.string() }) },
+  async ({ who }, { step }) => {
+    const answer = await step.approval("chief", { to: { person: who }, title: "A week off", self: true });
+    await step.run("note", ({ kv }) => kv.put("leave", answer.status));
+  },
+);
+export const rest = action(
+  { name: "notes.rest", description: "Asks for a week off.", access: "write", input: z.object({}) },
+  (_, { workflows, person }) => workflows.start(leave, { who: person.id }),
+);
+export const allow = action(
+  { name: "notes.allow", description: "Says yes.", access: "write", input: z.object({}) },
+  async (_, { approvals }) => {
+    const [asked] = await approvals.list();
+    return asked === undefined ? null : approvals.answer(asked, { approved: true });
   },
 );
 
@@ -95,8 +120,11 @@ const header = (now?: string) => ({
     { kind: "schedule", name: "ping" },
     { kind: "queue", name: "main" },
     { kind: "job", name: "trip" },
+    { kind: "job", name: "leave" },
   ],
   agreements: ["notes"],
+  grants: ["jobs.background", "email.send"],
+  people: { per_01JF0000000000000000000ADA: { email: "ada@moreau.fr", teams: [] } },
   crons: [{ name: "morning", cron: "0 8 * * *", timezone: "Europe/Paris" }],
 });
 
@@ -209,6 +237,12 @@ describe("workflows, in workerd", () => {
     const steps = async () =>
       (await writes("acme/trip")).filter((e) => e.actor.id === "trip").length;
     await expect.poll(steps).toBe(1);
+    // The mail of a step is work of its own, kept with the step.
+    const mails = async () =>
+      ((await (await worker.fetch("/__test/audit?host=acme/trip")).json()) as AuditEvent[])
+        .filter((e) => e.op === "email.send")
+        .map((e) => [e.actor.id, e.decision]);
+    await expect.poll(mails).toEqual([["_sf.send", "allow"]]);
     await worker.fetch("/__test/stop?host=acme/trip");
     // Longer than its rest: it waits for the event now, and another one is not for it.
     await new Promise((done) => setTimeout(done, 1500));
@@ -219,6 +253,23 @@ describe("workflows, in workerd", () => {
     await expect.poll(steps, { timeout: 5000 }).toBe(2);
     await new Promise((done) => setTimeout(done, 300));
     expect(await steps()).toBe(2);
+  }, 20_000);
+});
+
+describe("approvals, in workerd", () => {
+  it("wake the workflow at the answer of the person asked", async () => {
+    await open("acme/leave");
+    const post = async (name: string) =>
+      (
+        await worker.fetch(`/api/${name}?host=acme/leave`, { method: "POST", body: "{}" })
+      ).json() as Promise<{ ok: boolean; result?: unknown }>;
+    expect(await post("notes.rest")).toMatchObject({ ok: true });
+    await expect
+      .poll(async () => (await post("notes.allow")).result, { timeout: 5000 })
+      .toEqual({ status: "approved", missing: 0 });
+    await expect
+      .poll(async () => (await writes("acme/leave")).map((e) => e.actor.id), { timeout: 5000 })
+      .toEqual(["leave"]);
   }, 20_000);
 });
 

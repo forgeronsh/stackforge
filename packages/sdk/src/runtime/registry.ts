@@ -15,10 +15,13 @@ import type {
   ScreenDefinition,
   ServiceDefinition,
 } from "../declarations.ts";
+import type { WebhookDefinition } from "../trigger.ts";
 import { definitionOf, definitionsIn, type Branded, type DefinitionKind } from "../definition.ts";
 import type { OperationDefinition } from "../operations.ts";
+import type { RouteDefinition } from "../route.ts";
 import type { WorkflowDefinition } from "../workflow.ts";
 import { checkRelations } from "./columns.ts";
+import { workOf } from "./transfer.ts";
 
 const BUILT_IN_LEVELS = ["read", "write", "delete", "admin"] as const;
 
@@ -29,6 +32,7 @@ export type Source = Branded | Record<string, unknown>;
 export class Registry {
   readonly app: AppOptions;
   readonly operations = new Map<string, OperationDefinition>();
+  readonly routes = new Map<string, RouteDefinition>();
   readonly screens = new Map<string, ScreenDefinition>();
   readonly tables = new Map<string, TableDefinition>();
   readonly policies = new Map<string, PolicyDefinition>();
@@ -39,6 +43,7 @@ export class Registry {
   readonly awaited = new Set<string>();
   readonly events = new Map<string, EventDefinition>();
   readonly handlers = new Map<string, HandlerDefinition>();
+  readonly webhooks = new Map<string, WebhookDefinition>();
   readonly messages = new Map<string, MessageDefinition>();
   readonly services = new Map<string, ServiceDefinition>();
   readonly publicApis = new Map<string, ServiceDefinition>();
@@ -69,6 +74,11 @@ export class Registry {
           throw new TypeError(`Two ${info.kind} definitions are named \`${info.name}\`.`);
         }
         target.set(info.name, definition as never);
+        const work = workOf(definition);
+        if (work === undefined) continue;
+        if (this.workflows.has(work.name))
+          throw new TypeError(`Two workflow definitions are named \`${work.name}\`.`);
+        this.workflows.set(work.name, work);
       }
     }
     if (app === undefined)
@@ -84,6 +94,8 @@ export class Registry {
       case "action":
       case "query":
         return this.operations;
+      case "route":
+        return this.routes;
       case "screen":
         return this.screens;
       case "table":
@@ -100,6 +112,8 @@ export class Registry {
         return this.events;
       case "handler":
         return this.handlers;
+      case "webhook":
+        return this.webhooks;
       case "message":
         return this.messages;
       case "service":

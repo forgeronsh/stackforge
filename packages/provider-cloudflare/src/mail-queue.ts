@@ -10,6 +10,7 @@ import {
   toBase64,
   utf8,
   type Mailbox,
+  type MailNews,
   type OutgoingMail,
 } from "@stackforge/host-core";
 
@@ -40,9 +41,11 @@ const TABLES = [
     data BLOB NOT NULL, PRIMARY KEY (id, n))`,
 ];
 
-/** The tables of this queue: a backup leaves them out, or a restore would send its mails again. */
-export const isMailQueueTable = (table: string): boolean =>
-  table === "sf_mail_queue" || table === "sf_mail_part";
+/**
+ * The tables of this queue and the trace of the mails: a backup leaves them out, or a restore
+ * would send its mails again and forget what left since.
+ */
+export const isMailTable = (table: string): boolean => table.startsWith("sf_mail");
 
 /** What the provider's errors that never pass say of themselves (Email Service's codes). */
 const PERMANENT =
@@ -133,10 +136,10 @@ export class MailQueue {
     );
   }
 
-  /** Sends the mails that are due. `failed` hears of each one given up, never of its content. */
+  /** Sends the mails that are due. `news` hears what becomes of each one, never its content. */
   async sendDue(
     mailer: AppMailer,
-    failed: (mail: { id: string; reason: string; attempts: number }) => void,
+    news: (mail: { id: string; attempts: number } & MailNews) => void,
   ): Promise<number> {
     const now = Date.now();
     this.#sql.exec(
@@ -160,6 +163,7 @@ export class MailQueue {
       try {
         await mailer.send(this.#read(id));
         this.#settle(id, "sent", null);
+        news({ id, attempts, status: "sent" });
       } catch (error) {
         const { retry, reason } = failureOf(error);
         const minutes = RETRY_MINUTES[attempts - 1];
@@ -170,9 +174,10 @@ export class MailQueue {
             reason,
             id,
           );
+          news({ id, attempts, status: "delayed", reason });
         } else {
           this.#settle(id, "failed", reason);
-          failed({ id, reason, attempts });
+          news({ id, attempts, status: "failed", reason });
         }
       }
     }

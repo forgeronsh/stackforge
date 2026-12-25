@@ -134,6 +134,7 @@
                     "event",
                     "timer",
                     "cron",
+                    "webhook",
                     "workflow"
                   ]
                 },
@@ -235,7 +236,8 @@
                     "type": "string",
                     "enum": [
                       "sleep",
-                      "event"
+                      "event",
+                      "approval"
                     ]
                   },
                   "failed": {

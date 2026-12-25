@@ -1,10 +1,10 @@
-import type { OpArgs, RunAdvance } from "@stackforge/contracts/host-api";
+import type { OpArgs, OpResult, RunAdvance } from "@stackforge/contracts/host-api";
 import type { Json } from "@stackforge/contracts/realtime";
 import type { z } from "zod";
 
 import type { Context } from "../context.ts";
 import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from "../errors.ts";
-import type { Duration, Step, StepInfo } from "../workflow.ts";
+import type { Approved, Approver, Duration, Step, StepInfo } from "../workflow.ts";
 import { decode } from "./codec.ts";
 import { WriteConflict } from "./database.ts";
 
@@ -19,7 +19,7 @@ import { WriteConflict } from "./database.ts";
 
 type SavedStep = RunAdvance["steps"][number];
 type Wait = NonNullable<NonNullable<OpArgs<"database.batch">["work"]>["waits"]>[number];
-type Kind = "run" | "sleep" | "event";
+type Kind = "run" | "sleep" | "event" | "approval";
 
 /** What the engine does for the steps. `saved` is called once the host has the step. */
 export interface StepHost {
@@ -62,9 +62,18 @@ export function milliseconds(duration: Duration): number {
   return ms;
 }
 
+type ApprovalValue = {
+  status: Approved["status"];
+  answers: OpResult<"approval.list">["approvals"][number]["answers"];
+};
+export const answerOf = ({ at, ...answer }: ApprovalValue["answers"][number]) => ({
+  ...answer,
+  at: new Date(at),
+});
+
 /** Another try may pass; any other code is an answer, the same each time. */
 const PASSING = new Set<ErrorCode>(["INTERNAL", "UNAVAILABLE", "RATE_LIMITED"]);
-const isFinal = (error: unknown) =>
+export const isFinal = (error: unknown) =>
   isStackforgeError(error) && !(error instanceof WriteConflict) && !PASSING.has(error.code);
 
 const failureOf = (error: unknown): Json =>
@@ -125,6 +134,11 @@ export class Course {
     this.#known = new Map(saved.map((step) => [step.name, step]));
   }
 
+  /** The time after that long. */
+  #in(duration: Duration): string {
+    return new Date(this.#host.now().getTime() + milliseconds(duration)).toISOString();
+  }
+
   /** Runs `body` as far as it goes. Throws when this attempt failed and another may not. */
   go(body: (step: Step) => unknown): Promise<Outcome> {
     return new Promise<Outcome>((end, fail) => {
@@ -168,10 +182,7 @@ export class Course {
           "INTERNAL",
           `The event \`${event.name}\` is not declared in the \`waitsFor\` of the workflow.`,
         );
-      const at =
-        within === undefined
-          ? undefined
-          : new Date(this.#host.now().getTime() + milliseconds(within)).toISOString();
+      const at = within === undefined ? undefined : this.#in(within);
       const fields = Object.entries(match ?? {}).filter(([, value]) => value !== undefined);
       const { value } = await this.#ask(name, "event", (step) => {
         this.#waits.push({
@@ -187,6 +198,23 @@ export class Course {
       });
       const payload = event.payload as z.ZodType;
       return value === null ? null : (payload.parse(decode(value, payload)) as never);
+    },
+    approval: async (name, { to, title, show, need, within, self }) => {
+      const { value } = await this.#ask(name, "approval", (step) => {
+        this.#waits.push({
+          step,
+          ...(within === undefined ? {} : { at: this.#in(within) }),
+          approval: {
+            title,
+            to: Array.isArray(to) ? [...(to as readonly Approver[])] : [to as Approver],
+            ...(show === undefined ? {} : { show: { ...show } }),
+            ...(need === undefined ? {} : { need }),
+            ...(self === undefined ? {} : { self }),
+          },
+        });
+      });
+      const { status, answers } = value as unknown as ApprovalValue;
+      return { status, answers: answers.map(answerOf) };
     },
   };
 

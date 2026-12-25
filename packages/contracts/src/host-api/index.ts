@@ -32,8 +32,10 @@ export { HostError, HostErrorKind, hostError, hostErrors } from "./errors.ts";
 export { hostApiBasePath, hostEnv } from "./http.ts";
 export {
   HostOps,
+  MailStatus,
   OpName,
   RunPerson,
+  SEND_RUN,
   limits,
   operations,
   permissionOps,

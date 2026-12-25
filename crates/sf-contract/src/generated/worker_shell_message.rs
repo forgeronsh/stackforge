@@ -212,6 +212,8 @@ pub enum ShellMessageVariant1SkeletonDefinitionsItemKind {
     Job,
     #[serde(rename = "page")]
     Page,
+    #[serde(rename = "route")]
+    Route,
     #[serde(rename = "view")]
     View,
     #[serde(rename = "table")]
@@ -224,6 +226,8 @@ pub enum ShellMessageVariant1SkeletonDefinitionsItemKind {
     Event,
     #[serde(rename = "schedule")]
     Schedule,
+    #[serde(rename = "webhook")]
+    Webhook,
     #[serde(rename = "workflow")]
     Workflow,
     #[serde(rename = "bridge")]
@@ -252,12 +256,14 @@ impl ::std::fmt::Display for ShellMessageVariant1SkeletonDefinitionsItemKind {
             Self::Query => f.write_str("query"),
             Self::Job => f.write_str("job"),
             Self::Page => f.write_str("page"),
+            Self::Route => f.write_str("route"),
             Self::View => f.write_str("view"),
             Self::Table => f.write_str("table"),
             Self::Entity => f.write_str("entity"),
             Self::ValueObject => f.write_str("value_object"),
             Self::Event => f.write_str("event"),
             Self::Schedule => f.write_str("schedule"),
+            Self::Webhook => f.write_str("webhook"),
             Self::Workflow => f.write_str("workflow"),
             Self::Bridge => f.write_str("bridge"),
         }
@@ -271,12 +277,14 @@ impl ::std::str::FromStr for ShellMessageVariant1SkeletonDefinitionsItemKind {
             "query" => Ok(Self::Query),
             "job" => Ok(Self::Job),
             "page" => Ok(Self::Page),
+            "route" => Ok(Self::Route),
             "view" => Ok(Self::View),
             "table" => Ok(Self::Table),
             "entity" => Ok(Self::Entity),
             "value_object" => Ok(Self::ValueObject),
             "event" => Ok(Self::Event),
             "schedule" => Ok(Self::Schedule),
+            "webhook" => Ok(Self::Webhook),
             "workflow" => Ok(Self::Workflow),
             "bridge" => Ok(Self::Bridge),
             _ => Err("invalid value".into()),

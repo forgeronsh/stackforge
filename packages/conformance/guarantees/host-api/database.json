@@ -1178,6 +1178,65 @@
           }
         }
       ]
+    },
+    {
+      "id": "HA-DB-19",
+      "title": "What an action sends is kept with its writes, in an app that declares no queue",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "start": [
+                  {
+                    "id": "evt_1",
+                    "kind": "event",
+                    "name": "_sf.send",
+                    "input": {
+                      "op": "email.send",
+                      "args": {}
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "start": [
+                  {
+                    "id": "evt_2",
+                    "kind": "event",
+                    "name": "greet",
+                    "input": null
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "resource_not_declared"
+            }
+          }
+        }
+      ]
     }
   ]
 }

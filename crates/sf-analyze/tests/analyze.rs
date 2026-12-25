@@ -488,6 +488,47 @@ fn a_workflow_is_a_job_of_the_app_that_reads_its_steps() {
 }
 
 #[test]
+fn an_importer_is_an_action_with_a_workflow_and_the_files_it_takes() {
+    let files = |resources: &str| {
+        vec![
+            SourceFile {
+                path: "app.ts".to_owned(),
+                text: format!(
+                    "import {{ app }} from \"@stackforge/sdk\";\nexport default app({{ id: \"a.b\", name: \"A\", modules: [\"deals\"], {resources} }});\n"
+                ),
+            },
+            SourceFile {
+                path: "modules/deals/module.ts".to_owned(),
+                text: "import { module } from \"@stackforge/sdk\";\nexport default module({ name: \"deals\" });\n".to_owned(),
+            },
+            SourceFile {
+                path: "modules/deals/imports/deals.import.ts".to_owned(),
+                text: "import { importer, z } from \"@stackforge/sdk\";\nexport const load = importer({ name: \"deals.import\", description: \"Loads.\", access: \"write\", into: \"deals\", row: z.object({}) }, (row, { deals }) => deals.insert(row));\n".to_owned(),
+            },
+        ]
+    };
+    let analysis = analyze_sources(&files("")).unwrap();
+    let action = &analysis.manifest["actions"]["deals.import"];
+    assert_eq!(action["effect"], "write");
+    assert_eq!(action["input"], "deals.import.input");
+    let resources = &analysis.manifest["resources"];
+    assert_eq!(
+        resources["workflows"],
+        json!({ "deals-import": { "why": "Loads." } })
+    );
+    assert_eq!(resources["blob"]["maxSize"], "100MB");
+    let missing = serde_json::to_string(&analysis.diagnostics).unwrap();
+    assert!(missing.contains("jobs.background"), "{missing}");
+
+    let own = "resources: { blob: { maxSize: \"5MB\", types: [\"text/csv\"] } }";
+    let analysis = analyze_sources(&files(own)).unwrap();
+    assert_eq!(
+        analysis.manifest["resources"]["blob"],
+        json!({ "maxSize": "5MB", "types": ["text/csv", "application/json", "application/x-ndjson"] })
+    );
+}
+
+#[test]
 fn a_local_literal_constant_is_read_and_aliases_are_followed() {
     let files = vec![
         SourceFile {
@@ -535,4 +576,121 @@ fn the_hello_example_of_the_sdk_reads_clean() {
         json!([])
     );
     assert!(analysis.manifest["actions"]["greetings.sayHello"].is_object());
+}
+
+#[test]
+fn a_route_is_in_the_manifest_and_told_when_it_is_wrong() {
+    let route = |options: &str| {
+        let app = r#"import { app } from "@stackforge/sdk";
+export default app({ id: "a.b", name: "A", modules: ["deals"] });
+"#;
+        let file = format!(
+            "import {{ route, z }} from \"@stackforge/sdk\";\nexport const file = route({{ {options} }}, () => new Response());\n"
+        );
+        [
+            ("app.ts".to_owned(), app.to_owned()),
+            ("modules/deals/routes/file.route.ts".to_owned(), file),
+        ]
+        .map(|(path, text)| SourceFile { path, text })
+    };
+    let analysis = analyze_sources(&route(
+        r#"name: "deals.file", description: "A file.", method: "GET", path: "/deals/:id.csv", access: "read", input: z.object({}), rateLimit: { per: "person", max: 5, window: "1h" }"#,
+    ))
+    .unwrap();
+    assert!(!analysis.has_errors(), "{:?}", codes(&analysis));
+    assert_eq!(
+        analysis.manifest["routes"],
+        json!({ "deals.file": {
+            "module": "deals",
+            "description": "A file.",
+            "method": "GET",
+            "path": "/deals/:id.csv",
+            "access": "read",
+            "input": "deals.file.input",
+            "rateLimit": { "per": "person", "max": 5, "window": "1h" },
+        } })
+    );
+    let wrong = analyze_sources(&route(
+        r#"name: "file", method: "GET", path: "/deals", access: "nobody""#,
+    ))
+    .unwrap();
+    let found = codes(&wrong);
+    for code in ["SF1010", "SF1015", "SF1027"] {
+        assert!(found.iter().any(|c| c == code), "{code}: {found:?}");
+    }
+}
+
+#[test]
+fn a_trigger_is_read_by_what_starts_it() {
+    let on = |on: &str| {
+        let text = format!(
+            "import {{ on, trigger, z }} from \"@stackforge/sdk\";\nconst ZONE = \"Europe/Paris\";\nexport const paid = trigger({{ name: \"paid\", description: \"Runs.\", on: {on} }}, async () => {{}});\n"
+        );
+        let app = r#"import { app } from "@stackforge/sdk";
+export default app({
+  id: "a.b", name: "A", modules: ["deals"], secrets: ["HOOK"],
+  permissions: {
+    "webhooks.receive": { level: "sensitive", why: "Know what is paid." },
+    "jobs.background": { level: "sensitive", why: "Tidy up." },
+  },
+});
+"#;
+        analyze_sources(
+            &[
+                ("app.ts", app),
+                ("modules/deals/triggers/paid.trigger.ts", text.as_str()),
+            ]
+            .map(|(path, text)| SourceFile {
+                path: path.to_owned(),
+                text: text.to_owned(),
+            }),
+        )
+        .unwrap()
+    };
+    let read = |source: &str| {
+        let analysis = on(source);
+        let told: Vec<Value> = analysis
+            .diagnostics
+            .iter()
+            .map(|d| serde_json::to_value(d).unwrap())
+            .filter(|d| {
+                d["file"] == "modules/deals/triggers/paid.trigger.ts" || d["code"] == "SF1013"
+            })
+            .collect();
+        assert!(told.is_empty(), "{source}: {told:#?}");
+        analysis.manifest
+    };
+    let weekly = read(r#"on.cron("0 8 * * 1", { timezone: ZONE })"#);
+    assert_eq!(
+        weekly["jobs"]["paid"],
+        json!({ "module": "deals", "cron": "0 8 * * 1", "timezone": "Europe/Paris", "description": "Runs." })
+    );
+    assert_eq!(
+        read(r#"on.event("deal.moved")"#)["events"]["handlers"]["paid"],
+        json!({ "module": "deals", "event": "deal.moved", "mode": "queue" })
+    );
+    assert_eq!(
+        read("on.timer({ input: z.object({}) })")["resources"]["schedules"]["paid"],
+        json!({ "why": "Runs." })
+    );
+    assert_eq!(
+        read(r#"on.webhook({ provider: "stripe", secret: "HOOK", events: ["invoice.paid"] })"#)["webhooks"]
+            ["paid"],
+        json!({ "module": "deals", "provider": "stripe", "description": "Runs.", "secret": "HOOK", "events": ["invoice.paid"] })
+    );
+    for (source, provider) in [
+        (r#"on.webhook({ secret: "HOOK" })"#, "standard"),
+        (
+            r#"on.webhook({ secret: "HOOK", signature: { header: "x-sign", encoding: "hex" } })"#,
+            "hmac",
+        ),
+    ] {
+        assert_eq!(read(source)["webhooks"]["paid"]["provider"], provider);
+    }
+    for computed in ["SOURCE", "on.mail({})", "on.cron(...ALL)"] {
+        assert!(
+            codes(&on(computed)).contains(&"SF1013".to_owned()),
+            "{computed}"
+        );
+    }
 }

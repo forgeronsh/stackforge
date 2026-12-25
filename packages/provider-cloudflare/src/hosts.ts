@@ -28,6 +28,7 @@ import {
   verifyTicket,
   type TicketClaims,
 } from "@stackforge/contracts/trust";
+import type { Webhook } from "@stackforge/contracts/manifest";
 import {
   aiGateway,
   aiLines,
@@ -51,11 +52,15 @@ import {
   Failure,
   Host,
   HostState,
+  receiveWebhook,
+  type Delivery,
+  type Received,
   PARALLEL_RUNS,
   WORK_DATABASE,
   WorkStore,
   type Attempt,
   type LeasedRun,
+  type Member,
   type RunOutcome,
   type DueMessage,
   isUploadTable,
@@ -117,7 +122,7 @@ import { appOrigin, consoleDomainOf, defaultAddress, type Domains } from "./addr
 import { FILE_URL_PATH, signFileUrl, type UploadAnswer } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
 import { CLOUD_QUOTAS, UNLIMITED_APPS } from "./quotas.ts";
-import { MailQueue, isMailQueueTable, type AppMailer } from "./mail-queue.ts";
+import { MailQueue, isMailTable, type AppMailer } from "./mail-queue.ts";
 import { durableSql } from "./sql.ts";
 
 /** The bindings the platform worker gives its hosts. */
@@ -211,6 +216,8 @@ export interface AppHostConfig {
   address?: string;
   /** The crons of the manifest (`jobs`). */
   crons?: CronJob[];
+  /** What other services may post to it, by name (`webhooks`). */
+  webhooks?: Record<string, Webhook>;
   /** The bundle that serves (`sha256:` of its bundle.json): where the platform finds its code. */
   digest?: string;
   now?: string;
@@ -230,6 +237,7 @@ export interface AppHostConfig {
 
 /** An App Host config from a recording header: the form the conformance suite speaks. */
 export function configFromHeader(header: RecordingHeader): AppHostConfig {
+  const databases = header.resources.filter((r) => r.kind === "database");
   return {
     setup: {
       app: header.app,
@@ -241,12 +249,9 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
       network: header.network,
       bridges: header.bridges,
     },
-    migrations: Object.fromEntries(
-      header.resources
-        .filter((r) => r.kind === "database")
-        .map((r) => [r.name, r.migrations ?? []]),
-    ),
-    history: Object.fromEntries(header.resources.map((r) => [r.name, r.history ?? {}])),
+    // The files and the database of an app have one name, `main`.
+    migrations: Object.fromEntries(databases.map((r) => [r.name, r.migrations ?? []])),
+    history: Object.fromEntries(databases.map((r) => [r.name, r.history ?? {}])),
     now: header.now,
     tickets: header.tickets,
     secrets: header.secrets,
@@ -279,7 +284,7 @@ const backedUp = (table: string) =>
   table !== QUOTA_TABLE &&
   table !== "sf_rt_joined" &&
   !(TELEMETRY_TABLES as readonly string[]).includes(table) &&
-  !isMailQueueTable(table) &&
+  !isMailTable(table) &&
   !isUploadTable(table);
 
 /** Of which backup an export or a restore is part. */
@@ -308,6 +313,9 @@ export interface DatabaseCaller {
   /** A fixed clock (the tests): no alarm rings, {@link AppHostObject.wake} alone runs what is due. */
   now?: string | undefined;
 }
+
+/** What an app asks of its database: the op, less the kind of its resource. */
+type DatabaseCall = "query" | "batch" | "search" | "run" | "approvals" | "answer";
 
 /** What a host has in hand, and the runs it did not take, with the time they can come again. */
 interface Driven {
@@ -410,6 +418,20 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       return { id, kind: "cron" as const, name, at: scheduledAt, input: null };
     });
     this.ctx.storage.transactionSync(() => this.#runs().start(runs, timeOf(from)));
+    await this.#arm(from);
+  }
+
+  /** Keeps the delivery of a webhook as a run; one with the id of another is not started again. */
+  async startWebhook(name: string, received: Received, from: DatabaseCaller): Promise<void> {
+    await this.#writable();
+    const run = {
+      id: crypto.randomUUID(),
+      kind: "webhook" as const,
+      name,
+      input: { ...received, data: received.data as null },
+      ...(received.id === null ? {} : { key: received.id }),
+    };
+    this.ctx.storage.transactionSync(() => this.#runs().start([run], timeOf(from)));
     await this.#arm(from);
   }
 
@@ -656,16 +678,21 @@ export class DatabaseObject extends DurableObject<HostBindings> {
   }
 
   async run(
-    kind: "query" | "batch" | "run" | "search",
+    kind: DatabaseCall,
     payload: unknown,
     readOnly: boolean,
     from: DatabaseCaller,
     room: Pick<DatabaseRoom, "max" | "limit"> | null = null,
+    /** Who asks: the person of the ticket, whom the App Host checked. */
+    by: Member | null = null,
   ): Promise<Outcome<unknown> & { size: number }> {
     await this.#checkAlarm();
     // A search may have its index to build.
-    const reads = kind === "query" && READS.test(String((payload as { sql?: unknown }).sql));
-    if (kind !== "run" && !reads) await this.#writable();
+    const reads =
+      kind === "run" ||
+      kind === "approvals" ||
+      (kind === "query" && READS.test(String((payload as { sql?: unknown }).sql)));
+    if (!reads) await this.#writable();
     const db = new AppDatabase(
       durableSql(this.ctx.storage),
       readOnly,
@@ -676,9 +703,17 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       if (kind === "run") return { ok: true, result: db.run(payload as never), size: this.size() };
       if (kind === "query")
         return { ok: true, result: db.query(payload as never), size: this.size() };
+      const member = by ?? { person: "", teams: [] };
+      if (kind === "approvals")
+        return { ok: true, result: db.approvals(member), size: this.size() };
+      if (kind === "answer") {
+        const result = db.answer(payload as never, member, timeOf(from));
+        await this.#arm(from);
+        return { ok: true, result, size: this.size() };
+      }
       if (kind === "search")
         return { ok: true, result: db.search(payload as never), size: this.size() };
-      const result = db.batch(payload as never, timeOf(from));
+      const result = db.batch(payload as never, timeOf(from), by?.person);
       if ((payload as { work?: unknown }).work !== undefined) await this.#arm(from);
       return { ok: true, result, size: this.size() };
     } catch (error) {
@@ -739,7 +774,7 @@ function recipientsOf(input: unknown): string[] {
 const JOB_TICKET_SECONDS = 300;
 /** How long the app has to answer one of its jobs: as long as the job's ticket lives. */
 const CALLBACK_MS = JOB_TICKET_SECONDS * 1000;
-/** How long the ticket of one request lasts: the request is over long before. */
+/** How long the ticket of one request lasts. A stream that goes on is extended (`extendTicket`). */
 const REQUEST_TICKET_SECONDS = 300;
 
 /** Who a ticket stands for (C9): a person through their session, or a job run. */
@@ -1249,20 +1284,27 @@ export class AppHostObject extends DurableObject<HostBindings> {
       : this.mailer({ org, app });
   }
 
-  /** Sends the mails that are due; a mail given up is logged without its addresses. */
+  /**
+   * Sends the mails that are due and notes what became of each for `email.get`. A mail given up
+   * is logged without its addresses.
+   */
   async #sendMails(): Promise<void> {
     const mailer = this.#open() ? this.#mailer() : null;
     if (mailer === null || this.#config?.now !== undefined) return;
-    await this.#mails.sendDue(mailer, (mail) =>
+    await this.#mails.sendDue(mailer, ({ id, attempts, ...news }) => {
+      this.#state?.mailNews(id, news);
+      if (news.status !== "failed") return;
       console.error(
         JSON.stringify({
           source: "platform",
           event: "app.mail_failed",
           host: this.#config?.name,
-          ...mail,
+          id,
+          reason: news.reason,
+          attempts,
         }),
-      ),
-    );
+      );
+    });
   }
 
   /**
@@ -1404,6 +1446,25 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (later.length === 0) return { held: this.#held };
     const wake = quotas.jobsAgain() ?? Date.now() + RUN_CHECK;
     return { held: this.#held, later: { runs: later.map(attemptOf), wake } };
+  }
+
+  /**
+   * What another service posted at `/_sf/hooks/<name>`. It hears "received" once the delivery
+   * is kept; the app gets it right after, and again later when it fails.
+   */
+  async webhook(name: string, delivery: Delivery): Promise<{ status: number; text: string }> {
+    const config = this.#open() ? this.#config : null;
+    const webhooks = new Map(Object.entries(config?.webhooks ?? {}));
+    const webhook = webhooks.get(name);
+    if (config === null || webhook === undefined)
+      return { status: 404, text: "No webhook at this address." };
+    const secret = await this.#secret(config, webhook.secret);
+    if (secret === undefined)
+      return { status: 503, text: "The secret of this webhook is not set yet." };
+    const { received, ...answer } = await receiveWebhook(webhook, secret, delivery, Date.now());
+    if (received !== undefined)
+      await this.#database(WORK_DATABASE).startWebhook(name, received, this.#caller());
+    return answer;
   }
 
   /** One attempt of a run: the app does it, the database keeps what became of it. */
@@ -1612,7 +1673,39 @@ export class AppHostObject extends DurableObject<HostBindings> {
       this.#open() && actor.kind === "user" ? this.#quotas?.request(actor.person) : undefined;
     if (refused) return { refused };
     if (run !== undefined) this.#telemetry.open(run);
-    return this.#issue(actor, requestId, REQUEST_TICKET_SECONDS);
+    return this.#issue(actor, requestId, this.requestTicketSeconds());
+  }
+
+  /** The tests make it short. */
+  protected requestTicketSeconds(): number {
+    return REQUEST_TICKET_SECONDS;
+  }
+
+  /**
+   * Gives a request whose answer is still being sent as long again: the front door asks, once it
+   * read again that the person is signed in and kept their levels.
+   */
+  extendTicket(requestId: string): void {
+    const sql = this.ctx.storage.sql;
+    const now = Math.floor(Date.now() / 1000);
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS sf_open_request (id TEXT PRIMARY KEY, until INT NOT NULL)",
+    );
+    sql.exec("DELETE FROM sf_open_request WHERE until <= ?", now);
+    sql.exec(
+      "INSERT OR REPLACE INTO sf_open_request (id, until) VALUES (?, ?)",
+      requestId.slice(0, 128),
+      now + this.requestTicketSeconds(),
+    );
+  }
+
+  /** Until when `extendTicket` let a request go on; 0 when it did not. */
+  #extendedUntil(requestId: string): number {
+    const sql = this.ctx.storage.sql;
+    const known = "SELECT 1 FROM sqlite_master WHERE name = 'sf_open_request'";
+    if (Array.from(sql.exec(known).raw()).length === 0) return 0;
+    const [row] = sql.exec("SELECT until FROM sf_open_request WHERE id = ?", requestId).raw();
+    return Number(row?.[0] ?? 0);
   }
 
   /** The end of a run the front door handed to the app, `ms` after it started. */
@@ -1723,6 +1816,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const checked = await verifyTicket(ticket, await this.#ticketKey(), {
       app,
       now: Math.floor(Date.now() / 1000),
+      extended: (claims) => this.#extendedUntil(claims.rid),
     });
     if (!checked.ok) return undefined;
     const actor = checked.claims.actor;
@@ -1907,6 +2001,19 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return euStub(ns, `${this.ctx.id.toString()}/${name}`);
   }
 
+  /**
+   * An Organization's app reads its Vault, in the Org Host; a host without one (the conformance
+   * suite) its fixed values.
+   */
+  async #secret(config: AppHostConfig, name: string, person?: string): Promise<string | undefined> {
+    const org = this.#orgOf(config);
+    const ns = this.env.SF_ORG_HOST;
+    if (org === null || ns === undefined)
+      return person === undefined ? config.secrets?.[name] : config.personSecrets?.[person]?.[name];
+    const app = config.name?.split("/")[1] ?? config.setup.app.id;
+    return euStub(ns, org).secretValue(app, name, person ?? null);
+  }
+
   #open(): Host | null {
     if (this.#host) return this.#host;
     const sql = this.ctx.storage.sql;
@@ -1925,8 +2032,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
     );
     const call = async (
       name: string,
-      kind: "query" | "batch" | "run" | "search",
+      kind: DatabaseCall,
       payload: unknown,
+      by: Member | null = null,
     ) => {
       const outcome = (await this.#database(name).run(
         kind,
@@ -1934,6 +2042,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
         readOnly.has(name),
         this.#caller(),
         await this.#roomOf(name),
+        by,
       )) as Outcome<unknown> & { size: number };
       this.#databaseSizes.set(name, outcome.size);
       this.#quotas?.databaseSize([...this.#databaseSizes.values()].reduce((a, b) => a + b, 0));
@@ -1942,9 +2051,12 @@ export class AppHostObject extends DurableObject<HostBindings> {
     };
     const databases: DatabaseAccess = {
       query: (name, args) => call(name, "query", args),
-      batch: (name, args) => call(name, "batch", args),
+      batch: (name, args, by) =>
+        call(name, "batch", args, by === null ? null : { person: by, teams: [] }),
       search: (name, args) => call(name, "search", args),
       run: (name, args) => call(name, "run", args),
+      approvals: (name, by) => call(name, "approvals", null, by),
+      answer: (name, args, by) => call(name, "answer", args, by),
     };
     const last = () =>
       Array.from(sql.exec("SELECT seq, hash FROM sf_audit ORDER BY seq DESC LIMIT 1").raw())[0];
@@ -2007,18 +2119,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
         )[0];
         return found ? { kind: found[0] as "user" | "job", id: String(found[1]) } : undefined;
       },
-      // An Organization's app reads its Vault, in the Org Host; a host without one (the
-      // conformance suite) its fixed values.
-      secret: async (name, person) => {
-        const org = this.#orgOf(config);
-        const ns = this.env.SF_ORG_HOST;
-        if (org === null || ns === undefined)
-          return person === undefined
-            ? config.secrets?.[name]
-            : config.personSecrets?.[person]?.[name];
-        const app = config.name?.split("/")[1] ?? config.setup.app.id;
-        return euStub(ns, org).secretValue(app, name, person ?? null);
-      },
+      secret: (name, person) => this.#secret(config, name, person),
       person: () => undefined,
       directory: () =>
         this.#directory ?? { people: config.people ?? {}, teams: config.teams ?? {} },

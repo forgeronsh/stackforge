@@ -7,12 +7,13 @@ import { hostError, limits, type OpResult, type SqlValue } from "@stackforge/con
 import { byteLength, fromBase64, toBase64 } from "./bytes.ts";
 import { fingerprint } from "./digest.ts";
 import { FIELD_TABLES, keepFields, touchesFields } from "./fields.ts";
+import { TRANSFER_TABLES } from "./transfer.ts";
 import { HISTORY_TABLES, keepHistory, type HistoryRules } from "./history.ts";
 import { SqlFailure, scalar, type SqlCell, type SqlDriver, type SqlParam } from "./driver.ts";
 import { Failure } from "./failure.ts";
 import { quotaRefusal } from "./quota-text.ts";
 import { dropSearch, ensureIndex, search, SearchWords, type Search } from "./search.ts";
-import { WorkStore, type Work } from "./work.ts";
+import { WorkStore, type Member, type Work } from "./work.ts";
 
 export type QueryResult = OpResult<"database.query">;
 type SearchResult = OpResult<"database.search">;
@@ -36,7 +37,7 @@ const forbidden =
   /^\s*(create|alter|drop|attach|detach|pragma|vacuum|reindex|begin|commit|rollback|savepoint|release)\b/i;
 
 /** The host's own tables beside the app's: its migrations, its runs. */
-const hidden = /\b_sf_(run|step|wait|signal|host)\b/i;
+const hidden = /\b_sf_(run|step|wait|signal|approval|answer|host)\b/i;
 
 /**
  * What every database holds besides the app's own tables, made before its migrations: the last
@@ -48,6 +49,7 @@ export const HOST_TABLES: readonly string[] = [
   n INTEGER NOT NULL, PRIMARY KEY (name, per)) WITHOUT ROWID`,
   ...FIELD_TABLES,
   ...HISTORY_TABLES,
+  ...TRANSFER_TABLES,
 ];
 
 /** Only an insert has a row id of its own; SQLite would repeat the previous one otherwise. */
@@ -193,7 +195,11 @@ export class AppDatabase {
     return seen[0]!;
   }
 
-  batch({ statements, reads, work }: Batch, now: number): { results: QueryResult[] } {
+  batch(
+    { statements, reads, work }: Batch,
+    now: number,
+    by: string | null = null,
+  ): { results: QueryResult[] } {
     // Before the transaction: it may create its tables.
     const runs = work === undefined ? undefined : this.#work();
     return this.#guarded(() => {
@@ -204,7 +210,7 @@ export class AppDatabase {
         const statement = statements[index];
         if (statement !== undefined) results.push(this.#run(statement, index));
       }
-      if (work !== undefined) runs?.apply(work, now);
+      if (work !== undefined) runs?.apply(work, now, by);
       if (touchesFields(statements)) keepFields(this.#driver);
       return { results };
     });
@@ -213,6 +219,20 @@ export class AppDatabase {
   /** The run of a name by its id, or the last one of its key. */
   run(by: Parameters<WorkStore["find"]>[0]): ReturnType<WorkStore["find"]> {
     return this.#work().find(by);
+  }
+
+  /** The approvals that wait for a person. */
+  approvals(by: Member): OpResult<"approval.list"> {
+    return this.#work().approvals(by);
+  }
+
+  answer(
+    args: Parameters<WorkStore["answer"]>[0],
+    by: Member,
+    now: number,
+  ): OpResult<"approval.answer"> {
+    const runs = this.#work();
+    return this.#driver.transaction(() => runs.answer(args, by, now));
   }
 
   #work(): WorkStore {
