@@ -189,6 +189,10 @@ describe("reading", () => {
     await expect(
       hr.read((ctx) => ctx.db.selectFrom("_sf_history").selectAll().execute()),
     ).rejects.toMatchObject(forbidden);
+    // The host keeps the text of a search in tables of its own.
+    await expect(
+      hr.read((ctx) => ctx.db.selectFrom("_sf_search_employees$").selectAll().execute()),
+    ).rejects.toMatchObject(forbidden);
   });
 
   it("writes the values of a rule safely in the statement", async () => {

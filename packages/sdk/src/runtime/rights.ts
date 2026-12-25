@@ -45,11 +45,14 @@ export class Rights implements Guard {
     return this.#sql(columns, rights?.write ?? rights?.read);
   }
 
-  /** Raw SQL goes through no rule: it does not reach the tables that have some. */
+  /**
+   * Raw SQL goes through no rule: it does not reach the tables that have some, nor what the host
+   * keeps of their rows in tables of its own (their history, the text of their search).
+   */
   readonly checkSql = (sql: string): void => {
     for (const { name, rights } of this.#tables.values()) {
       if (rights === undefined) continue;
-      if (new RegExp(`(?<![\\w$])(?:${escaped(name)}|_sf_history)(?![\\w$])`, "i").test(sql))
+      if (new RegExp(`(?<![\\w$])(?:${escaped(name)}(?![\\w$])|_sf_)`, "i").test(sql))
         throw new StackforgeError(
           "FORBIDDEN",
           `\`${name}\` has rights, which raw SQL would go around: read and write it by its table, \`${name}.list(...)\`.`,

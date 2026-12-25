@@ -56,6 +56,12 @@ const rights = await employees.rights(rows.map((row) => row.id));
 - The filter of a right sees every row, whatever the rights of the tables it goes through. It does not
   take custom fields.
 - Raw SQL (`db`) does not reach a table that has rights.
+- Rights stop at the table: a file that a guarded field points at, the payload of an event or a value
+  that an action copies elsewhere are not covered.
+- Deleting a row deletes what follows it (`onDelete`), whatever the rights on those rows, and a row
+  that something still points at says so, even when the person does not read what does.
+- Writing under an id that is taken is refused, even when the person does not read that row: it tells
+  that the id exists, nothing more.
 - The past of a row (`history`) follows the rights it has now.
 - A row may point at one the person does not read: loaded with `with`, it is null.
 
