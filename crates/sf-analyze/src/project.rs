@@ -96,7 +96,9 @@ impl Decl<'_> {
     /// query name, the folder for the rest.
     fn module(&self) -> String {
         match (self.function, &self.name) {
-            ("action" | "query", Some(name)) => name.split('.').next().unwrap_or(name).to_owned(),
+            ("action" | "query" | "importer" | "exporter", Some(name)) => {
+                name.split('.').next().unwrap_or(name).to_owned()
+            }
             _ => self.folder.clone(),
         }
     }
@@ -118,6 +120,8 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
             "rateLimit",
             "emits",
         ],
+        "importer" => &["name", "description", "access", "into", "match"],
+        "exporter" => &["name", "description", "access", "from", "filter", "columns"],
         "job" => &["name", "cron", "timezone", "description"],
         "schedule" => &["name", "description"],
         "workflow" => &["name", "description", "waitsFor"],
@@ -154,6 +158,8 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
 fn required_fields(function: &str) -> &'static [&'static str] {
     match function {
         "action" | "query" => &["name", "access", "input"],
+        "importer" => &["name", "access", "into", "row"],
+        "exporter" => &["name", "access", "from", "columns"],
         "job" => &["name", "cron"],
         "schedule" | "workflow" => &["name", "input"],
         "handler" => &["name", "event"],
@@ -179,6 +185,8 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
         "job" | "schedule" => &["triggers/", "jobs/"],
         "handler" => &["triggers/", "handlers/"],
         "webhook" | "trigger" => &["triggers/"],
+        "importer" => &["imports/"],
+        "exporter" => &["exports/"],
         "workflow" => &["workflows/"],
         "message" => &["messages/"],
         "page" => &["ui/pages/"],
@@ -196,7 +204,7 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
 /// The skeleton kind of a declaration (worker/1 `DefinitionKind`), when it has one.
 fn skeleton_kind(function: &str) -> Option<&'static str> {
     Some(match function {
-        "action" => "action",
+        "action" | "importer" | "exporter" => "action",
         "query" => "query",
         "job" => "job",
         "page" => "page",
@@ -413,6 +421,8 @@ fn is_declaration_file(path: &str) -> bool {
     [
         ".action.ts",
         ".query.ts",
+        ".import.ts",
+        ".export.ts",
         ".job.ts",
         ".schedule.ts",
         ".workflow.ts",
@@ -480,7 +490,9 @@ fn check_fields(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
                         findings.push(missing(d, key));
                     }
                 }
-                if matches!(d.function, "action" | "query") && o.get("description").is_none() {
+                if matches!(d.function, "action" | "query" | "importer" | "exporter")
+                    && o.get("description").is_none()
+                {
                     findings.push(
                         Finding::new(
                             "SF1010",
@@ -615,7 +627,7 @@ fn check_folders(decls: &[Decl<'_>], paths: &HashSet<&str>, findings: &mut Vec<F
         }
         // Tests sit next to the code (SF1001, SF1002).
         let needs_test = match d.function {
-            "action" => Some("SF1001"),
+            "action" | "importer" => Some("SF1001"),
             "vo" | "entity" | "policy" => Some("SF1002"),
             _ => None,
         };
@@ -659,7 +671,7 @@ fn check_names(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
     let mut others: HashMap<(&str, String), &Decl<'_>> = HashMap::new();
     for d in decls {
         let Some(name) = &d.name else { continue };
-        if matches!(d.function, "action" | "query") {
+        if matches!(d.function, "action" | "query" | "importer" | "exporter") {
             let folder = &d.folder;
             if folder != "app" && !name.starts_with(&format!("{folder}.")) {
                 findings.push(
@@ -1019,7 +1031,10 @@ fn unknown_level(path: &str, range: Range, level: &str) -> Finding {
 
 fn check_access(decls: &[Decl<'_>], levels: &HashSet<String>, findings: &mut Vec<Finding>) {
     for d in decls {
-        if !matches!(d.function, "action" | "query" | "page" | "view") {
+        if !matches!(
+            d.function,
+            "action" | "query" | "importer" | "exporter" | "page" | "view"
+        ) {
             continue;
         }
         if let Some(node) = d.field("access")
@@ -1129,7 +1144,7 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
                     }
                 }
             }
-            "job" | "schedule" | "workflow" => {
+            "job" | "schedule" | "workflow" | "importer" | "exporter" => {
                 uses.push((
                     "jobs.background",
                     d.path,
@@ -1461,6 +1476,21 @@ fn schema_ref(
     named(index, export).unwrap_or(fallback)
 }
 
+/// Imports and exports go through the files of the app, which then takes their types.
+/// `packages/build/src/engine/manifest.ts` does the same.
+fn accept_transfers(resources: &mut Map<String, Json>) {
+    let blob = resources
+        .entry("blob")
+        .or_insert_with(|| json!({ "maxSize": "100MB", "types": [] }));
+    if let Some(Json::Array(types)) = blob.get_mut("types") {
+        for one in ["text/csv", "application/json", "application/x-ndjson"] {
+            if !types.iter().any(|t| t == one) {
+                types.push(json!(one));
+            }
+        }
+    }
+}
+
 /// A manifest key for a name the manifest keys only in lowercase and dashes (pages, bridges):
 /// `deals.board` gives `deals-board`, `openDeal` gives `open-deal`.
 pub fn key_of(name: &str) -> String {
@@ -1613,19 +1643,28 @@ fn build_manifest(
     for d in decls {
         let Some(name) = d.name.clone() else { continue };
         match d.function {
-            "action" | "query" => {
+            "action" | "query" | "importer" | "exporter" => {
                 let mut a = Map::new();
                 a.insert("module".to_owned(), json!(d.module()));
                 insert_opt(&mut a, "description", d.field("description"));
                 a.insert(
                     "effect".to_owned(),
-                    json!(if d.function == "action" {
-                        "write"
-                    } else {
+                    json!(if d.function == "query" {
                         "read"
+                    } else {
+                        "write"
                     }),
                 );
                 insert_opt(&mut a, "access", d.field("access"));
+                if matches!(d.function, "importer" | "exporter") {
+                    // The SDK gives both schemas, and the work behind the action is a workflow.
+                    for field in ["input", "output"] {
+                        a.insert(field.to_owned(), json!(format!("{name}.{field}")));
+                    }
+                    let mut w = Map::new();
+                    insert_opt(&mut w, "why", d.field("description"));
+                    workflows.insert(name.replace('.', "-"), Json::Object(w));
+                }
                 if let Some(input) = d.field("input") {
                     a.insert("input".to_owned(), json!(sref(input, &name, "input", d)));
                 }
@@ -1823,6 +1862,12 @@ fn build_manifest(
     }
     for k in ["kv", "blob", "queue"] {
         insert_opt(&mut resources, k, app_resources.and_then(|r| r.get(k)));
+    }
+    if decls
+        .iter()
+        .any(|d| matches!(d.function, "importer" | "exporter"))
+    {
+        accept_transfers(&mut resources);
     }
     if let Some(Json::Object(extra)) = app_resources
         .and_then(|r| r.get("schedules"))

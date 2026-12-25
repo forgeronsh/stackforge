@@ -147,6 +147,13 @@ export {
 } from "./errors.ts";
 export { action, query, type OperationDefinition, type OperationOptions } from "./operations.ts";
 export {
+  exporter,
+  importer,
+  type ExporterDefinition,
+  type ImporterDefinition,
+} from "./importer.ts";
+export type { ExporterOptions, ImportedRow, ImporterOptions } from "./transfers.ts";
+export {
   workflow,
   type Duration,
   type Saved,

@@ -20,6 +20,7 @@ import { definitionOf, definitionsIn, type Branded, type DefinitionKind } from "
 import type { OperationDefinition } from "../operations.ts";
 import type { WorkflowDefinition } from "../workflow.ts";
 import { checkRelations } from "./columns.ts";
+import { workOf } from "./transfer.ts";
 
 const BUILT_IN_LEVELS = ["read", "write", "delete", "admin"] as const;
 
@@ -71,6 +72,11 @@ export class Registry {
           throw new TypeError(`Two ${info.kind} definitions are named \`${info.name}\`.`);
         }
         target.set(info.name, definition as never);
+        const work = workOf(definition);
+        if (work === undefined) continue;
+        if (this.workflows.has(work.name))
+          throw new TypeError(`Two workflow definitions are named \`${work.name}\`.`);
+        this.workflows.set(work.name, work);
       }
     }
     if (app === undefined)
