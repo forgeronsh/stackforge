@@ -35,7 +35,7 @@ export function ActiveFilters({ m }: { m: InboxModel }) {
   return (
     <div className="hd-filters">
       {on.map(({ name, off }) => (
-        <Badge key={name} variant="outline" onRemove={off} removeLabel={`Remove ${name}`}>
+        <Badge key={name} onRemove={off} removeLabel={`Remove ${name}`}>
           {name}
         </Badge>
       ))}

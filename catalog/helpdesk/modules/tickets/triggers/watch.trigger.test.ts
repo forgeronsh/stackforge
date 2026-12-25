@@ -29,16 +29,16 @@ test("a silent customer gets one reminder, then the ticket is solved", async () 
     text: "{{first_name}}, all good?",
   });
   const silent = (days: number) => ({ on: "silent" as const, days });
-  await app.run(saveRule, { when: silent(2), steps: [{ do: "reply", replyId: reminder.id }] });
-  await app.run(saveRule, { when: silent(4), steps: [{ do: "solve" }] });
+  await app.run(saveRule, { when: silent(1), steps: [{ do: "reply", replyId: reminder.id }] });
+  await app.run(saveRule, { when: silent(2), steps: [{ do: "solve" }] });
   await app.run(replyTicket, { ticket: 1, text: "Did it arrive?" });
-  await app.clock.advance("3 days");
+  await app.clock.advance("30 hours");
   expect(app.outbox.email).toHaveLength(2);
   expect(app.outbox.email[1]).toMatchObject({
     content: { text: expect.stringContaining("Julien, all good?") },
   });
   expect((await app.run(getTicket, { ticket: 1 })).ticket.state).toBe("waiting");
-  await app.clock.advance("2 days");
+  await app.clock.advance("19 hours");
   const { ticket, messages } = await app.run(getTicket, { ticket: 1 });
   expect(ticket.state).toBe("solved");
   expect(messages.at(-1)?.text).toBe("Solved, by a rule");

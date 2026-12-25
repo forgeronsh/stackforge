@@ -7,7 +7,7 @@ export interface Named {
 /** The addresses the app keeps for itself: an inbox of that name is reached by its id. */
 const TAKEN = new Set(["my", "unassigned", "all", "customers", "reports", "settings"]);
 
-export const slug = (text: string): string =>
+const slug = (text: string): string =>
   text
     .normalize("NFD")
     .toLowerCase()

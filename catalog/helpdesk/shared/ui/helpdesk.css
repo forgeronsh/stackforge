@@ -797,7 +797,7 @@ button.hd-saved:hover,
   gap: 6px;
 }
 .hd-day input[type="time"] {
-  width: 122px;
+  width: 96px;
 }
 .hd-week {
   display: grid;
@@ -1129,4 +1129,23 @@ a.hd-crow:hover {
 .hd-many {
   justify-content: flex-start;
   min-width: 0;
+}
+/* The clock of the browser takes the room of a second hour. */
+.hd-day input[type="time"]::-webkit-calendar-picker-indicator {
+  display: none;
+}
+@media (max-width: 760px) {
+  .hd-layout {
+    display: none;
+  }
+  .hd-day {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .hd-part {
+    flex-wrap: wrap;
+  }
+  .hd-pair {
+    grid-template-columns: 1fr;
+  }
 }
