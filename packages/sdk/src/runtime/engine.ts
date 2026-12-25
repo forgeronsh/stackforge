@@ -59,6 +59,7 @@ import { hostFetch } from "./http.ts";
 import { finished, inputOf, readRequest, routeFor } from "./routes.ts";
 import { Registry, type Source } from "./registry.ts";
 import { Rights } from "./rights.ts";
+import { settingsOf, type Known } from "./settings.ts";
 import { sequencesOf } from "./sequences.ts";
 import { takeOnce } from "./once.ts";
 import { CLOSED_OUTSIDE, outsideRepo } from "./outside.ts";
@@ -67,6 +68,7 @@ import { dropFields } from "./fields.ts";
 import { forget, opening } from "./history.ts";
 import { giveInside } from "./inside.ts";
 import { eraseRows, keptSince, rowsOf } from "./guests.ts";
+import { linkTo, openedBy, type HeldLink } from "./links.ts";
 import { NIGHTLY_JOB, purge } from "./trash.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
 import { Course, answerOf, isFinal, type Replayed } from "./workflow.ts";
@@ -85,6 +87,8 @@ export interface Caller {
     teams?: readonly string[];
     locale?: string | null;
     timeZone?: string | null;
+    /** The page that the link they hold opens, as the host found it. */
+    link?: HeldLink;
   };
   requestId: string;
   /** The Organization's instance, by name; absent, the main one. */
@@ -178,6 +182,8 @@ interface Scope {
   action: string;
   /** Business events (`ctx.audit.record`): kept once the writes are. */
   records: BusinessRecord[];
+  /** The settings and flags of whoever calls, read before the code runs. */
+  known?: Known;
 }
 
 const WINDOW_UNITS = { s: 1, m: 60, h: 3600, d: 86_400 };
@@ -234,6 +240,7 @@ export class Engine {
   /** Ends when the last run that waits for its turn is done (`#turn`). */
   #lastTurn: Promise<void> = Promise.resolve();
   readonly #grants: Set<string>;
+  readonly #known = new WeakMap<Caller, Promise<Known>>();
   /** Steps of jobs, only for a host that does not answer step.get / step.put (P1-17). */
   readonly #steps = new Map<string, unknown>();
 
@@ -475,6 +482,7 @@ export class Engine {
       input = parsed.data;
     }
     const scope = this.#scope(name, caller, "forbid", []);
+    await this.#settings(scope);
     const body = await definition.run(input as never, this.context(scope));
     await this.#commit(scope);
     try {
@@ -782,6 +790,7 @@ export class Engine {
       for (let run = 1; ; run += 1) {
         const scope = open();
         try {
+          await this.#settings(scope);
           const result = await code(scope);
           await save(scope, result);
           return { result, scope };
@@ -806,6 +815,45 @@ export class Engine {
     }
   }
 
+  /**
+   * Reads what was given to the app's settings and flags, so that the code reads them without
+   * waiting: once for a caller, however many operations they go through.
+   */
+  async #settings(scope: Scope): Promise<void> {
+    const { settings, flags, app } = this.registry;
+    if (settings.size === 0 && flags.size === 0) return;
+    const { caller } = scope;
+    let known = this.#known.get(caller);
+    if (known === undefined) {
+      const read = async () => {
+        const reply = await scope.session.reply("settings.read", null, {});
+        // A host from before settings has none to give: the defaults of the code stand.
+        if (!reply.ok && reply.error.kind !== "unknown_op")
+          throw fromHostError("settings.read", reply.error);
+        const { values } = reply.ok ? (reply.result as OpResult<"settings.read">) : { values: [] };
+        const { kind, id } = caller.person;
+        const who = kind === "user" || kind === "guest" ? id : null;
+        const declared = (name: string) => settings.has(name) || flags.has(name);
+        return settingsOf(app.id, values, declared, who, (name, to, why) =>
+          this.#log(
+            scope,
+            "warn",
+            `The value of \`${name}\` is passed over: this version refuses it.`,
+            {
+              to,
+              why,
+            },
+          ),
+        );
+      };
+      known = read();
+      this.#known.set(caller, known);
+      // A failure is this run's to tell; the next one asks again.
+      known.catch(() => this.#known.delete(caller));
+    }
+    scope.known = await known;
+  }
+
   /** Waits for the runs that asked before; gives what ends this turn. */
   async #turn(): Promise<() => void> {
     const before = this.#lastTurn;
@@ -820,6 +868,14 @@ export class Engine {
     await Promise.race([before, late]);
     clearTimeout(timer);
     return leave;
+  }
+
+  #given({ known }: Scope): Known {
+    if (known !== undefined) return known;
+    throw new StackforgeError(
+      "INTERNAL",
+      "This app has no `setting()` nor `flag()`: declare one in a module before you read it.",
+    );
   }
 
   /** Waits for the sync handlers: one may emit in turn, until no new work appears. */
@@ -1098,6 +1154,7 @@ export class Engine {
           id: caller.id,
           levels: Object.freeze([...caller.levels]),
           has: (l: string) => caller.levels.includes(l),
+          link: (page: string) => openedBy(caller.link, page),
         }),
       asApp: () => {
         if (scope.asApp === undefined)
@@ -1260,6 +1317,10 @@ export class Engine {
             scope.afterCommit.push(async () => void (await call("guests.remove", { id })));
             return true;
           },
+          link: (link: { to: string; params?: Record<string, string>; for: string }) =>
+            call<OpResult<"guests.link">>("guests.link", linkTo(link)),
+          unlink: async (id: string) =>
+            (await call<OpResult<"guests.unlink">>("guests.unlink", { id })).removed,
         };
       },
       admin: () => {
@@ -1475,6 +1536,8 @@ export class Engine {
           return (await scope.session.call<{ value: string }>("secret.get", name, {})).value;
         },
       }),
+      settings: () => this.#given(scope).settings,
+      flags: () => this.#given(scope).flags,
       http: () => {
         this.#require("network.fetch", "http.fetch", scope.caller);
         // The host checks the address against the declared hosts, makes the call and audits it.
@@ -1537,7 +1600,16 @@ export class Engine {
       const service = registry.services.get(name);
       // These came after the first apps: a table or a service of that name keeps it.
       const own =
-        ["telemetry", "workflows", "approvals", "ai", "caller", "asApp"].includes(name) &&
+        [
+          "telemetry",
+          "workflows",
+          "approvals",
+          "ai",
+          "caller",
+          "asApp",
+          "settings",
+          "flags",
+        ].includes(name) &&
         (table !== undefined || service !== undefined);
       if (Object.hasOwn(builtins, name) && !own) {
         if (outsider && CLOSED_OUTSIDE.has(name))

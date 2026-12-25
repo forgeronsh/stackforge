@@ -9,6 +9,8 @@ import type {
 import type { Kysely } from "kysely";
 import type { z } from "zod";
 
+import type { FlagDefinition, SettingDefinition } from "./setting.ts";
+
 /*
  * What the code of an action, query, job or handler receives as its second argument. It is
  * destructured (`{ greetings, clock, events }`): only the names read are built, and a name that
@@ -86,6 +88,11 @@ export interface CallerInfo {
   readonly id: string;
   readonly levels: readonly string[];
   has(level: string): boolean;
+  /**
+   * What the link they came with opens (`ctx.guests.link`): the parameters of `page`. Refused with
+   * `UNAUTHENTICATED` to whoever holds no link to this page, or one that ended.
+   */
+  link(page: string): Readonly<Record<string, string>>;
 }
 
 /** A person of the Organization as an app sees them: never an address (mail them with `{ person }`). */
@@ -697,6 +704,20 @@ export interface Secrets {
   get(name: string): Promise<string>;
 }
 
+export interface Settings {
+  /**
+   * The value of a `setting()` for whoever calls: the closest one given to them, or the default
+   * of the code. It does not change during a request. A job, which has no person, reads the value
+   * of everyone; a workflow that must keep one for days reads it in a step.
+   */
+  get<S extends z.ZodType>(setting: SettingDefinition<S>): z.output<S>;
+}
+
+export interface Flags {
+  /** Whether a `flag()` is on for whoever calls. It does not change during a request. */
+  on(flag: FlagDefinition): boolean;
+}
+
 export interface Http {
   /**
    * fetch, limited to the hosts app.ts lists under `network.fetch` (`api.stripe.com`,
@@ -1177,6 +1198,19 @@ export interface GuestBook {
    * of `guests` says, each night.
    */
   remove(id: string): Promise<boolean>;
+  /**
+   * An address that opens one page for whoever holds it, without an account: a quote to read, a
+   * form to fill in. `to` is a page with `audience: "public"`, as declared (`/quotes/:id`), and
+   * `for` is in `days`, 366 at most. The page and its actions ask `ctx.caller.link(to)` what it
+   * opens. Give it as it is, and keep the id to end it: the address is not shown again.
+   */
+  link(link: {
+    to: string;
+    params?: Record<string, string>;
+    for: `${number} days`;
+  }): Promise<{ id: string; url: string }>;
+  /** Ends a link at once. Says whether there was one. */
+  unlink(id: string): Promise<boolean>;
 }
 
 /** Where the app runs: one of its Organization's instances. */
@@ -1301,6 +1335,8 @@ export interface BaseContext {
   readonly workflows: Workflows;
   readonly approvals: Approvals;
   readonly secrets: Secrets;
+  readonly settings: Settings;
+  readonly flags: Flags;
   readonly http: Http;
   /** The connectors of app.ts, by name: `ctx.connectors.erp.fetch("/orders")`. */
   readonly connectors: Readonly<AppConnectors & Record<string, Connector & SqlConnector>>;

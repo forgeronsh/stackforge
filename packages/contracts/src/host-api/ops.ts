@@ -3,6 +3,7 @@ import { z } from "zod";
 import { MAIL_ADDRESS } from "../common.ts";
 import { Connection, connectionAuthKinds, OAuthClient, oauthProviders } from "./connection.ts";
 import { QuotaName, QuotaView } from "./quotas.ts";
+import { GivenSetting } from "./settings.ts";
 import {
   AiGenerateArgs,
   AiGenerateResult,
@@ -232,6 +233,11 @@ const Mailbox = z.strictObject({
 const Recipient = z.union([Mailbox, z.strictObject({ person: z.string().min(1).max(128) })]);
 
 const GuestId = z.string().regex(/^gst_[0-9A-Z]{26}$/);
+const LinkId = z.string().regex(/^lnk_[0-9A-Z]{26}$/);
+const LinkPath = z
+  .string()
+  .max(2048)
+  .regex(/^\/(?![/\\])[!"$-[\]-~]*$/);
 const GuestView = z.strictObject({
   id: GuestId,
   email: z.string(),
@@ -1262,6 +1268,29 @@ export const operations = {
     result: z.strictObject({ removed: z.boolean() }),
   },
   /**
+   * Makes an address that opens one page of the public address for whoever holds it, without an
+   * account, until it expires or is ended. The secret is in its fragment, which no server gets by
+   * opening it: the page gives it with its calls, and the app is told of `page` and `params`.
+   */
+  "guests.link": {
+    kind: "guests",
+    args: z.strictObject({
+      /** The page as the app declares it (`/quotes/:id`), and its address with `params` in it. */
+      page: LinkPath,
+      path: LinkPath,
+      params: z.record(z.string().min(1).max(64), z.string().min(1).max(256)),
+      /** A year at most. */
+      seconds: z.int().min(60).max(31_622_400),
+    }),
+    result: z.strictObject({ id: LinkId, url: z.string() }),
+  },
+  /** Ends a link: it opens nothing any more. */
+  "guests.unlink": {
+    kind: "guests",
+    args: z.strictObject({ id: LinkId }),
+    result: z.strictObject({ removed: z.boolean() }),
+  },
+  /**
    * Calls an operation another app publishes (Bridges v1). The resource is the name under which
    * the manifest consumes it (`bridges.consumes`); the op is guarded by the Trust permission
    * `bridges.consume` and needs the ticket of a person, since the provider runs the operation
@@ -1361,6 +1390,17 @@ export const operations = {
       /** Seconds before a call is allowed again; 0 when this one was. */
       retry_after: z.int().nonnegative(),
     }),
+  },
+  /**
+   * What was given to the app's settings and flags for whoever the ticket stands for: their own
+   * values, those of their teams, the first in the order an admin chose first, and those of
+   * everyone. Which one counts, and whether its schema takes it, is the SDK's to say. A job or a
+   * call without a person reads those of everyone. No resource, no permission, not audited.
+   */
+  "settings.read": {
+    kind: "settings",
+    args: z.strictObject({}),
+    result: z.strictObject({ values: z.array(GivenSetting) }),
   },
   /**
    * What the app says of the run it is in: its log lines, spans, counters, and the error it did
@@ -1878,6 +1918,8 @@ export const permissionOps = {
   "guests.get": "guests.sign-in",
   "guests.list": "guests.sign-in",
   "guests.remove": "guests.sign-in",
+  "guests.link": "guests.sign-in",
+  "guests.unlink": "guests.sign-in",
   "ai.generate": "ai.tokens",
   "ai.models": "ai.tokens",
   "admin.members.list": "system.members.manage",
@@ -1939,6 +1981,7 @@ export const resourceSchemaFor = (op: OpName) =>
   op === "audit.record" ||
   op === "rate.take" ||
   op === "webhook.send" ||
+  op === "settings.read" ||
   op === "telemetry.write" ||
   op in permissionOps ||
   (personOps as readonly string[]).includes(op)

@@ -343,6 +343,11 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             ok(within(int(args, "limit"), 1, 100))
         }
         "guests.remove" => typed::<ops::HostOpsGuestsRemoveArgs>(args),
+        "guests.link" => {
+            typed::<ops::HostOpsGuestsLinkArgs>(args)?;
+            ok(within(int(args, "seconds"), 60, 31_622_400))
+        }
+        "guests.unlink" => typed::<ops::HostOpsGuestsUnlinkArgs>(args),
         "bridge.call" => {
             typed::<ops::HostOpsBridgeCallArgs>(args)?;
             ok(args.get("input").is_some())
@@ -424,6 +429,7 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
                 && spans.is_none_or(|spans| spans.iter().all(timed)))
         }
         "person.preferences.get" => typed::<ops::HostOpsPersonPreferencesGetArgs>(args),
+        "settings.read" => typed::<ops::HostOpsSettingsReadArgs>(args),
         "audit.record" => typed::<ops::HostOpsAuditRecordArgs>(args),
         "rate.take" => {
             typed::<ops::HostOpsRateTakeArgs>(args)?;

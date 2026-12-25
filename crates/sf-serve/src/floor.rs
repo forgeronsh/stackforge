@@ -12,6 +12,7 @@ use tokio::sync::{Mutex, Notify};
 use crate::dev::{DevError, DevEvent};
 use crate::install::{self, Ground, LiveApp};
 use crate::mcp::McpApp;
+use crate::removed::{self, Removed};
 use crate::serve::{AppConfig, AppSlot, ServeError, ServeEvent, check_label};
 use crate::sign_in::Org;
 
@@ -24,6 +25,17 @@ pub(crate) struct Known {
     pub installed: ByLabel<Arc<LiveApp>>,
     /// Told when an address comes: its certificate is asked for.
     pub changed: Arc<Notify>,
+}
+
+/// Why a removed app was not put back.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum PutBackError {
+    #[error("another app has its address: remove that one first")]
+    Taken,
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Boot(Box<DevError>),
 }
 
 pub(crate) struct Floor {
@@ -89,6 +101,15 @@ impl Floor {
         Ok(live)
     }
 
+    fn spec(&self, label: &str) -> AppConfig {
+        AppConfig {
+            name: label.to_owned(),
+            bundle_dir: PathBuf::new(),
+            secrets: std::collections::BTreeMap::new(),
+            always_on: self.always_on.contains(label),
+        }
+    }
+
     /// The app at `label`, made when there is none; whether it was made.
     pub(crate) async fn open(&self, label: &str) -> Result<(Arc<LiveApp>, bool), ServeError> {
         let _turn = self.turn.lock().await;
@@ -96,12 +117,7 @@ impl Floor {
             return Ok((app, false));
         }
         check_label(label)?;
-        let spec = AppConfig {
-            name: label.to_owned(),
-            bundle_dir: PathBuf::new(),
-            secrets: std::collections::BTreeMap::new(),
-            always_on: self.always_on.contains(label),
-        };
+        let spec = self.spec(label);
         let live =
             tokio::task::block_in_place(|| self.boot(&spec)).map_err(|source| ServeError::App {
                 app: label.to_owned(),
@@ -147,14 +163,96 @@ impl Floor {
         }
     }
 
-    /// Takes an app off the server and sets its folder aside, where nothing reads it.
-    pub(crate) async fn remove(&self, label: &str) -> std::io::Result<PathBuf> {
+    /// The apps removed that can still be put back.
+    pub(crate) fn removed(&self) -> std::io::Result<Vec<Removed>> {
+        removed::list(&self.ground.state_dir)
+    }
+
+    /// Takes an app off the server and sets its folder aside, where nothing reads it, for `days`
+    /// days; `0` erases it now. Of an app already removed, changes how long it waits. `None` when
+    /// there is no such app.
+    pub(crate) async fn remove(
+        &self,
+        label: &str,
+        days: Option<u16>,
+    ) -> std::io::Result<Option<Removed>> {
         let _turn = self.turn.lock().await;
-        self.forget(label).await;
-        let removed = self.ground.state_dir.join("removed");
-        crate::private::folder(&removed)?;
-        let kept = removed.join(format!("{label}-{}", crate::sign_in::now()));
-        std::fs::rename(self.home(label), &kept)?;
-        Ok(kept)
+        let state = &self.ground.state_dir;
+        let one = if self.installed.get(label).is_some() {
+            self.forget(label).await;
+            Some(removed::set_aside(state, label, &self.home(label), days)?)
+        } else {
+            let mut last = self.removed()?.into_iter().rfind(|r| r.app == label);
+            if let (Some(one), Some(days)) = (&mut last, days) {
+                removed::keep(one, days)?;
+            }
+            last
+        };
+        if let (Some(one), Some(0)) = (&one, days) {
+            self.erase(one)?;
+        }
+        Ok(one)
+    }
+
+    /// Puts the app last removed from `label` back, as it was; `None` when there is none.
+    pub(crate) async fn put_back(&self, label: &str) -> Result<Option<Removed>, PutBackError> {
+        let _turn = self.turn.lock().await;
+        let Some(one) = self.removed()?.into_iter().rfind(|r| r.app == label) else {
+            return Ok(None);
+        };
+        let home = self.home(label);
+        if home.exists() {
+            return Err(PutBackError::Taken);
+        }
+        removed::put_back(&one, &home)?;
+        let spec = self.spec(label);
+        if let Err(source) = tokio::task::block_in_place(|| self.boot(&spec)) {
+            self.forget(label).await;
+            std::fs::rename(&home, &one.folder)?;
+            return Err(PutBackError::Boot(Box::new(source)));
+        }
+        self.settled();
+        Ok(Some(one))
+    }
+
+    /// Erases a removed app for good, with who had access to it and its secrets, unless its
+    /// address has an app again, or an older one that waits.
+    fn erase(&self, one: &Removed) -> std::io::Result<()> {
+        removed::erase(&self.ground.state_dir, one)?;
+        if self.home(&one.app).exists() || self.removed()?.iter().any(|r| r.app == one.app) {
+            return Ok(());
+        }
+        if let Some(org) = &self.ground.org {
+            org.members()
+                .forget_app(&one.app)
+                .map_err(std::io::Error::other)?;
+            org.vault()
+                .and_then(|vault| vault.forget_app(&one.app))
+                .map_err(std::io::Error::other)?;
+        }
+        Ok(())
+    }
+
+    /// Each hour: the removed apps whose time is over go. One that fails is tried again.
+    pub(crate) async fn erase_removed(self: Arc<Self>) {
+        loop {
+            {
+                let _turn = self.turn.lock().await;
+                let now = crate::sign_in::now();
+                let due = |r: &Removed| r.until.is_some_and(|until| until <= now);
+                let all = tokio::task::block_in_place(|| self.removed()).unwrap_or_default();
+                for one in all.into_iter().filter(due) {
+                    if let Err(error) = tokio::task::block_in_place(|| self.erase(&one)) {
+                        (self.ground.sink)(ServeEvent::App {
+                            app: one.app,
+                            event: DevEvent::Warning {
+                                message: format!("cannot erase {}: {error}", one.folder.display()),
+                            },
+                        });
+                    }
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+        }
     }
 }

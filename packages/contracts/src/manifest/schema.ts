@@ -1,6 +1,13 @@
 import { z } from "zod";
 
-import { DigestSchema, MAIL_ADDRESS, OwnedIdSchema, SemverSchema, TextSchema } from "../common.ts";
+import {
+  DigestSchema,
+  MAIL_ADDRESS,
+  OwnedIdSchema,
+  SemverSchema,
+  SettingNameSchema,
+  TextSchema,
+} from "../common.ts";
 import { ROUTE_PATH } from "./route-path.ts";
 
 // C2, `stackforge.manifest/4`: what an app exposes and asks for. The build writes it with every
@@ -329,6 +336,37 @@ export const MessageSchema = z
   })
   .meta({ id: "Message" });
 
+/** Something an admin chooses for good: `setting()`. */
+export const SettingSchema = z
+  .strictObject({
+    module: NameSchema,
+    /** What the admin reads beside the field. */
+    label: z.string().min(1).max(80),
+    description: TextSchema.optional(),
+    /** The closest it may be set to a person: for all, for a team, or by each person. */
+    scope: z.enum(["instance", "team", "person"]),
+    /** Its values. The default of the code is in it, unless the setting is required. */
+    schema: SchemaRefSchema,
+    /** It has no default: the app is not complete until an admin gives a value. */
+    required: z.boolean(),
+    /** The name it had before: what was given under it still counts. */
+    was: SettingNameSchema.optional(),
+  })
+  .meta({ id: "Setting" });
+
+/** New code opened little by little, then removed: `flag()`. On or off, for all or for some. */
+export const FlagSchema = z
+  .strictObject({
+    module: NameSchema,
+    description: TextSchema,
+    /** What the code does where nobody said anything. */
+    default: z.boolean(),
+    /** The day it should be gone from the code. */
+    until: z.iso.date().optional(),
+    was: SettingNameSchema.optional(),
+  })
+  .meta({ id: "Flag" });
+
 export const RealtimeChannelSchema = z
   .strictObject({
     /** Who may listen. */
@@ -522,6 +560,9 @@ export const ManifestShapeSchema = z
     permissions: z.record(PermissionIdSchema, PermissionRequestSchema),
     connectors: z.record(NameSchema, ConnectorSchema),
     guests: GuestsSchema.optional(),
+    /** Only in the manifest of an app that has some, like `flags`. */
+    settings: z.record(SettingNameSchema, SettingSchema).optional(),
+    flags: z.record(SettingNameSchema, FlagSchema).optional(),
     data: z.array(DataAccessSchema),
     bridges: BridgesSchema,
     /** The executed part (D4): JSON Schemas from the app's Zod definitions, by id. */
@@ -535,6 +576,8 @@ export type GuestRules = z.infer<typeof GuestsSchema>;
 export type MailTrigger = z.infer<typeof MailTriggerSchema>;
 export type MailStatusTrigger = z.infer<typeof MailStatusTriggerSchema>;
 export type MailReceivedTrigger = z.infer<typeof MailReceivedTriggerSchema>;
+export type SettingDeclaration = z.infer<typeof SettingSchema>;
+export type FlagDeclaration = z.infer<typeof FlagSchema>;
 export type Action = z.infer<typeof ActionSchema>;
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 export type DataAccess = z.infer<typeof DataAccessSchema>;

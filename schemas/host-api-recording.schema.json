@@ -1163,6 +1163,40 @@
             "guests": {
               "$ref": "#/$defs/Guests"
             },
+            "settings": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "$ref": "#/$defs/SettingName"
+                  },
+                  "to": {
+                    "type": "string",
+                    "maxLength": 140,
+                    "pattern": "^(everyone|team:.+|person:.+)$"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/__schema1"
+                  },
+                  "percent": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "to",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            },
             "quotas": {
               "default": {},
               "type": "object",
@@ -1403,6 +1437,42 @@
         "keep"
       ],
       "additionalProperties": false
+    },
+    "SettingName": {
+      "type": "string",
+      "maxLength": 80,
+      "pattern": "^[a-z][a-zA-Z0-9-]*(\\.[a-z][a-zA-Z0-9-]*){0,2}$"
+    },
+    "__schema1": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema1"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema1"
+          }
+        }
+      ]
     }
   }
 }

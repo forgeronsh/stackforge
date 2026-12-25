@@ -34,6 +34,7 @@ use crate::app;
 use crate::dev_control::{self, Control};
 use crate::manifest::{self, AppBundle};
 use crate::people::DevPeople;
+use crate::settings::DevSettings;
 use crate::sign_in::{connected_page, leave_for, not_connected_page, parse_form, safe_return};
 
 /// What `stackforge dev` gives the Local Runtime.
@@ -618,6 +619,21 @@ impl Runtime {
         }
     }
 
+    /// Tells the developer of a name of `.stackforge/settings.json` the app does not declare.
+    fn check_settings(&mut self, bundle: &AppBundle) {
+        let message = match DevSettings::of(&self.config.project_root).unknown(&bundle.settings) {
+            Ok(names) if names.is_empty() => return,
+            Ok(names) => format!(
+                "The app has no setting or flag named {}: see .stackforge/settings.json.",
+                names.into_iter().collect::<Vec<_>>().join(", ")
+            ),
+            Err(why) => format!(".stackforge/settings.json cannot be read: {why}."),
+        };
+        if self.told.insert(message.clone()) {
+            (self.sink)(DevEvent::Warning { message });
+        }
+    }
+
     /// The same for each connector.
     fn check_connectors(&mut self, bundle: &AppBundle) {
         for connector in &bundle.connectors {
@@ -674,6 +690,7 @@ impl Runtime {
                     &self.accounts,
                     self.accounts.app(),
                 )),
+                settings: Some(Arc::new(DevSettings::of(&self.config.project_root))),
                 ai,
                 webhooks: bundle.webhooks.clone(),
                 leaving: bundle.leaving.clone(),
@@ -721,6 +738,7 @@ impl Runtime {
 
         // The new version is ready: from here on it answers.
         self.check_secrets(&bundle);
+        self.check_settings(&bundle);
         self.check_connectors(&bundle);
         set(&self.actor_header, header);
         self.realtime.set_channels(bundle.realtime.clone());

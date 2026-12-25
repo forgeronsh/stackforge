@@ -6,6 +6,7 @@ import { GuestsSchema } from "../manifest/schema.ts";
 import { HostReply } from "./envelope.ts";
 import { ResourceKind } from "./ops.ts";
 import { QuotaName } from "./quotas.ts";
+import { GivenSetting } from "./settings.ts";
 import { ResourceName, SecretName, Timestamp } from "./values.ts";
 
 /*
@@ -160,6 +161,8 @@ export const RecordingHeader = z.strictObject({
   providers: z.record(z.string(), z.record(z.string(), ProvidedStandIn)).default({}),
   /** Who may become a guest of the app (`guests` of its manifest); absent, it has none. */
   guests: GuestsSchema.optional(),
+  /** What was given to its settings and flags; the teams of a setting in the order that counts. */
+  settings: z.array(GivenSetting).default([]),
   /** What the app may use (`admin.quotas.*`): a quota not named has no limit. */
   quotas: z.partialRecord(QuotaName, z.int().nonnegative()).default({}),
 });

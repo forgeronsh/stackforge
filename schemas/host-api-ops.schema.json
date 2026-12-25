@@ -4610,6 +4610,108 @@
           ],
           "additionalProperties": false
         },
+        "guests.link": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "page": {
+                  "type": "string",
+                  "maxLength": 2048,
+                  "pattern": "^\\/(?![/\\\\])[!\"$-[\\]-~]*$"
+                },
+                "path": {
+                  "type": "string",
+                  "maxLength": 2048,
+                  "pattern": "^\\/(?![/\\\\])[!\"$-[\\]-~]*$"
+                },
+                "params": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "seconds": {
+                  "type": "integer",
+                  "minimum": 60,
+                  "maximum": 31622400
+                }
+              },
+              "required": [
+                "page",
+                "path",
+                "params",
+                "seconds"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^lnk_[0-9A-Z]{26}$"
+                },
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "url"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "guests.unlink": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^lnk_[0-9A-Z]{26}$"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "removed": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "removed"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "bridge.call": {
           "type": "object",
           "properties": {
@@ -4914,6 +5016,63 @@
           ],
           "additionalProperties": false
         },
+        "settings.read": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "$ref": "#/$defs/SettingName"
+                      },
+                      "to": {
+                        "type": "string",
+                        "maxLength": 140,
+                        "pattern": "^(everyone|team:.+|person:.+)$"
+                      },
+                      "value": {
+                        "$ref": "#/$defs/__schema21"
+                      },
+                      "percent": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 100
+                      },
+                      "locked": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "to",
+                      "value"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "values"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "telemetry.write": {
           "type": "object",
           "properties": {
@@ -4951,7 +5110,7 @@
                           "type": "string"
                         },
                         "additionalProperties": {
-                          "$ref": "#/$defs/__schema21"
+                          "$ref": "#/$defs/__schema22"
                         }
                       }
                     },
@@ -5215,7 +5374,7 @@
                                       "type": "string"
                                     },
                                     "opaque": {
-                                      "$ref": "#/$defs/__schema22"
+                                      "$ref": "#/$defs/__schema23"
                                     }
                                   },
                                   "required": [
@@ -5241,7 +5400,7 @@
                                       "pattern": "^[a-zA-Z0-9_-]{1,64}$"
                                     },
                                     "input": {
-                                      "$ref": "#/$defs/__schema23"
+                                      "$ref": "#/$defs/__schema24"
                                     }
                                   },
                                   "required": [
@@ -5289,7 +5448,7 @@
                                   "pattern": "^[a-zA-Z0-9_-]{1,64}$"
                                 },
                                 "output": {
-                                  "$ref": "#/$defs/__schema24"
+                                  "$ref": "#/$defs/__schema25"
                                 },
                                 "error": {
                                   "type": "boolean"
@@ -5335,7 +5494,7 @@
                           "type": "string"
                         },
                         "additionalProperties": {
-                          "$ref": "#/$defs/__schema25"
+                          "$ref": "#/$defs/__schema26"
                         }
                       },
                       "strict": {
@@ -5360,7 +5519,7 @@
                         "type": "string"
                       },
                       "additionalProperties": {
-                        "$ref": "#/$defs/__schema25"
+                        "$ref": "#/$defs/__schema26"
                       }
                     },
                     "strict": {
@@ -5441,7 +5600,7 @@
                                 "type": "string"
                               },
                               "opaque": {
-                                "$ref": "#/$defs/__schema22"
+                                "$ref": "#/$defs/__schema23"
                               }
                             },
                             "required": [
@@ -5467,7 +5626,7 @@
                                 "pattern": "^[a-zA-Z0-9_-]{1,64}$"
                               },
                               "input": {
-                                "$ref": "#/$defs/__schema23"
+                                "$ref": "#/$defs/__schema24"
                               }
                             },
                             "required": [
@@ -6620,7 +6779,7 @@
                 "history": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/__schema26"
+                    "$ref": "#/$defs/__schema27"
                   }
                 }
               },
@@ -8154,7 +8313,7 @@
                 "events": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/__schema27"
+                    "$ref": "#/$defs/__schema28"
                   }
                 },
                 "more": {
@@ -8361,7 +8520,7 @@
                                 "type": "string"
                               },
                               "additionalProperties": {
-                                "$ref": "#/$defs/__schema21"
+                                "$ref": "#/$defs/__schema22"
                               }
                             }
                           },
@@ -8572,7 +8731,7 @@
                                       "type": "string"
                                     },
                                     "additionalProperties": {
-                                      "$ref": "#/$defs/__schema21"
+                                      "$ref": "#/$defs/__schema22"
                                     }
                                   }
                                 },
@@ -10793,6 +10952,8 @@
         "guests.get",
         "guests.list",
         "guests.remove",
+        "guests.link",
+        "guests.unlink",
         "bridge.call",
         "teams.list",
         "person.preferences.get",
@@ -10800,6 +10961,7 @@
         "audit.record",
         "webhook.send",
         "rate.take",
+        "settings.read",
         "telemetry.write",
         "ai.generate",
         "ai.models",
@@ -11505,6 +11667,11 @@
         }
       ]
     },
+    "SettingName": {
+      "type": "string",
+      "maxLength": 80,
+      "pattern": "^[a-z][a-zA-Z0-9-]*(\\.[a-z][a-zA-Z0-9-]*){0,2}$"
+    },
     "__schema21": {
       "anyOf": [
         {
@@ -11718,6 +11885,37 @@
           },
           "additionalProperties": {
             "$ref": "#/$defs/__schema27"
+          }
+        }
+      ]
+    },
+    "__schema28": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema28"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema28"
           }
         }
       ]

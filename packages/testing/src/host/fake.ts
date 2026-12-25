@@ -93,6 +93,9 @@ const devMailbox = (appId: string, box: string): string => `${box}.${devSender(a
  * SQLite in memory with the fixed clock, tickets and secrets of a recording header. Tests of app
  * code use it instead of a real host, and the recordings of fixtures/host-api/ replay against it.
  */
+/** The public address of an app under test. */
+const PUBLIC_ORIGIN = "https://app-public.test";
+
 export class HostFake {
   readonly audit: AuditEvent[] = [];
   /** Every mail sent, oldest first: a fake host never sends, it keeps them. */
@@ -163,6 +166,8 @@ export class HostFake {
       /** The events that may leave, and who listens to them; absent, what the header says. */
       leaving?: readonly string[];
       webhooks?: NonNullable<HostDeps["webhooks"]>;
+      /** What was given to its settings and flags; absent, the header's `settings`. */
+      settings?: NonNullable<HostDeps["settings"]>;
       /** The request ids of the test itself, whose calls no simulated failure touches. */
       own?: readonly string[];
     } = {},
@@ -219,7 +224,7 @@ export class HostFake {
           cc: [],
           bcc: [],
         },
-        ...invitationMail(h.app.id, `https://app-public.test${path}`),
+        ...invitationMail(h.app.id, `${PUBLIC_ORIGIN}${path}`),
         ...{ reply_to: null, html: null, attachments: [], tag: "guest-invitation", headers: {} },
         ...{ request_id: null, actor: { kind: "none", id: null } },
       });
@@ -265,6 +270,7 @@ export class HostFake {
           options.connection ??
           ((name, person) =>
             person === null ? h.connections[name] : h.person_connections[person]?.[name]),
+        settings: () => options.settings?.() ?? h.settings,
         person,
         directory: () => ({ people: h.people, teams: h.teams }),
         sender: (appId, fromName) => ({ email: devSender(appId), name: fromName ?? appId }),
@@ -276,7 +282,9 @@ export class HostFake {
           options.ai ?? (h.ai === undefined ? undefined : recordedAi(store, h.ai, { now, nextId })),
         outside: options.outside ?? recordedOutside(h.outside),
         webhooks: options.webhooks ?? recordedWebhooks(h.webhooks_out),
-        ...(h.guests === undefined ? {} : { guests: { known: this.guests, mail: invite } }),
+        ...(h.guests === undefined
+          ? {}
+          : { guests: { known: this.guests, mail: invite, origin: () => PUBLIC_ORIGIN } }),
         database: options.database ?? recordedDatabase,
         realtime: (channel, key, event, data) => {
           this.published.push({ channel, key: key ?? null, event, data });

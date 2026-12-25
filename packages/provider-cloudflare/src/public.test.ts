@@ -53,6 +53,17 @@ const invite = action(
   { name: "site.invite", ...open, asApp: "Invites who asks.", rateLimit: { per: "app", max: 9, window: "1h" }, input: z.object({ email: z.string() }) },
   ({ email }, { asApp }) => asApp.guests.invite({ email, path: "/account" }),
 );
+const share = action(
+  { name: "site.share", ...open, asApp: "Links who asks.", rateLimit: { per: "app", max: 9, window: "1h" }, input: z.object({ end: z.string().optional() }) },
+  ({ end }, { asApp }) =>
+    end === undefined
+      ? asApp.guests.link({ to: "/quotes/:id", params: { id: "q é" }, for: "30 days" })
+      : asApp.guests.unlink(end),
+);
+const quote = query(
+  { name: "site.quote", input: z.object({}), ...open },
+  (_, { caller }) => [caller.kind, caller.link("/quotes/:id").id],
+);
 const account = route(
   { name: "site.account", method: "GET", path: "/account", ...forGuests },
   () => new Response("yours"),
@@ -69,7 +80,7 @@ const back = route(
   { name: "site.back", description: "Back.", method: "GET", path: "/back", access: "read" },
   () => new Response("in"),
 );
-export default createWorker({ definitions: [site, messages, orders, order, mine, invite, account, send, peek, all, feed, back] });
+export default createWorker({ definitions: [site, messages, orders, order, mine, invite, share, quote, account, send, peek, all, feed, back] });
 `;
 
 let worker: Workerd;
@@ -114,7 +125,7 @@ beforeAll(async () => {
       body: JSON.stringify({ method, args }),
     });
   for (const id of ["local.site", "local.shut"]) await org("installApp", id, {});
-  const open = ["site.feed", "site.invite", "site.peek", "site.send"];
+  const open = ["site.feed", "site.invite", "site.peek", "site.quote", "site.send", "site.share"];
   await org("openToAnyoneForTest", "local.site", open, ["/account", "site.mine", "site.order"]);
 }, 60_000);
 
@@ -190,6 +201,38 @@ const asGuest = (cookie: string, name: string, input: unknown, headers = {}) =>
     body: JSON.stringify(input),
     headers: { cookie, ...headers },
   });
+
+describe("a link to one page", () => {
+  it("opens that page to who holds it, until it is ended", async () => {
+    const ip = "203.0.113.41";
+    const share = async (input: object) => {
+      const answer = await post("site.share", input, ip, await proofFor("site.share", ip));
+      return ((await answer.json()) as { result: { id: string; url: string } }).result;
+    };
+    const { id, url } = await share({});
+    const [page, secret = ""] = url.split("#link=");
+    expect(page).toBe(`${SITE}/quotes/q%20%C3%A9`);
+    const read = (link?: string) =>
+      at(
+        `${SITE}/api/site.quote`,
+        link === undefined ? {} : { headers: { "x-stackforge-link": link } },
+      );
+    expect(await (await read(secret)).json()).toMatchObject({ result: ["anyone", "q é"] });
+    for (const none of [undefined, "x", `${secret}x`]) expect((await read(none)).status).toBe(401);
+    // Nobody says themselves what they hold.
+    const forged = await at(`${SITE}/api/site.quote`, {
+      headers: {
+        "x-stackforge-actor": JSON.stringify({
+          ...{ kind: "anyone", id: "v", levels: [] },
+          link: { id: "l", page: "/quotes/:id", params: { id: "q2" } },
+        }),
+      },
+    });
+    expect(forged.status).toBe(401);
+    expect(await share({ end: id })).toBe(true);
+    expect((await read(secret)).status).toBe(401);
+  });
+});
 
 describe("the guests of an app", () => {
   it("sign in with a code by mail, and find their own rows alone", async () => {

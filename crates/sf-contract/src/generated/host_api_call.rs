@@ -255,6 +255,10 @@ pub enum HostCallOp {
     GuestsList,
     #[serde(rename = "guests.remove")]
     GuestsRemove,
+    #[serde(rename = "guests.link")]
+    GuestsLink,
+    #[serde(rename = "guests.unlink")]
+    GuestsUnlink,
     #[serde(rename = "bridge.call")]
     BridgeCall,
     #[serde(rename = "teams.list")]
@@ -269,6 +273,8 @@ pub enum HostCallOp {
     WebhookSend,
     #[serde(rename = "rate.take")]
     RateTake,
+    #[serde(rename = "settings.read")]
+    SettingsRead,
     #[serde(rename = "telemetry.write")]
     TelemetryWrite,
     #[serde(rename = "ai.generate")]
@@ -425,6 +431,8 @@ impl ::std::fmt::Display for HostCallOp {
             Self::GuestsGet => f.write_str("guests.get"),
             Self::GuestsList => f.write_str("guests.list"),
             Self::GuestsRemove => f.write_str("guests.remove"),
+            Self::GuestsLink => f.write_str("guests.link"),
+            Self::GuestsUnlink => f.write_str("guests.unlink"),
             Self::BridgeCall => f.write_str("bridge.call"),
             Self::TeamsList => f.write_str("teams.list"),
             Self::PersonPreferencesGet => f.write_str("person.preferences.get"),
@@ -432,6 +440,7 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AuditRecord => f.write_str("audit.record"),
             Self::WebhookSend => f.write_str("webhook.send"),
             Self::RateTake => f.write_str("rate.take"),
+            Self::SettingsRead => f.write_str("settings.read"),
             Self::TelemetryWrite => f.write_str("telemetry.write"),
             Self::AiGenerate => f.write_str("ai.generate"),
             Self::AiModels => f.write_str("ai.models"),
@@ -530,6 +539,8 @@ impl ::std::str::FromStr for HostCallOp {
             "guests.get" => Ok(Self::GuestsGet),
             "guests.list" => Ok(Self::GuestsList),
             "guests.remove" => Ok(Self::GuestsRemove),
+            "guests.link" => Ok(Self::GuestsLink),
+            "guests.unlink" => Ok(Self::GuestsUnlink),
             "bridge.call" => Ok(Self::BridgeCall),
             "teams.list" => Ok(Self::TeamsList),
             "person.preferences.get" => Ok(Self::PersonPreferencesGet),
@@ -537,6 +548,7 @@ impl ::std::str::FromStr for HostCallOp {
             "audit.record" => Ok(Self::AuditRecord),
             "webhook.send" => Ok(Self::WebhookSend),
             "rate.take" => Ok(Self::RateTake),
+            "settings.read" => Ok(Self::SettingsRead),
             "telemetry.write" => Ok(Self::TelemetryWrite),
             "ai.generate" => Ok(Self::AiGenerate),
             "ai.models" => Ok(Self::AiModels),

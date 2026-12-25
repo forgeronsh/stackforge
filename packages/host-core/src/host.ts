@@ -14,6 +14,7 @@ import {
   personOps,
   type AuditEvent,
   type Connection,
+  type GivenSetting,
   type HostReply,
   type OpName,
   type OpResult,
@@ -70,6 +71,7 @@ import { webhookRequest, type WebhookTargets } from "./webhooks-out.ts";
 import type { Quotas } from "./quotas.ts";
 import type { HostState } from "./state.ts";
 import type { Telemetry } from "./telemetry.ts";
+import { givenTo } from "./settings.ts";
 import { Uploads, type NewUpload, type UploadState } from "./uploads.ts";
 import type { Member, Start, Work } from "./work.ts";
 
@@ -235,6 +237,11 @@ export interface HostDeps {
     person: string | null,
     stale?: string,
   ): Connection | undefined | Promise<Connection | undefined>;
+  /**
+   * Everything given to the settings and flags of the app, the teams of each in the order an
+   * admin chose. Absent: nothing was, and the app reads its own defaults.
+   */
+  settings?(): readonly GivenSetting[];
   /** Runs a statement on a database outside. Absent: no database is reachable from this host. */
   database?(query: DatabaseQuery): Promise<SqlAnswer>;
   /** Has an agent of the Organization make a call from its network. Absent: there is none. */
@@ -286,6 +293,8 @@ export interface HostDeps {
     known: Guests;
     /** Mails `to` the way to the page `path` of the public address. */
     mail(to: string, path: string): void | Promise<void>;
+    /** The public address of the app, with no `/` at its end. */
+    origin(): string;
   };
   /** Serves the models of the Organization (`ai.*`). Absent: it has not set up AI. */
   ai?: AiService | undefined;
@@ -492,6 +501,15 @@ export class Host {
         // Under a name of its own: the app never counts on the host's counters.
         this.#deps.state.takeRate({ ...args, key: `app:${args.key}` }),
       );
+    }
+
+    // What the app reads to know how it is set: nothing to allow, like its own configuration.
+    if (call.op === "settings.read") {
+      const id = actor.kind === "user" ? actor.id : null;
+      const known = id === null ? null : this.#active(id);
+      const person = id === null ? null : { id, teams: known?.teams ?? [] };
+      const { settings } = this.#deps;
+      return this.#guard(call, () => ({ values: givenTo(settings?.() ?? [], person) }));
     }
 
     // The person's own ops: no permission, not audited, but a person's ticket.
@@ -755,6 +773,16 @@ export class Host {
         );
       await guests.mail(guest.email, path);
       return { id: guest.id };
+    }
+    if (op === "guests.link") {
+      const { page, path, params, seconds } = operations["guests.link"].args.parse(args);
+      const origin = guests.origin();
+      const { id, token } = guests.known.link(page, params, seconds);
+      return { id, url: `${origin}${path}#link=${token}` };
+    }
+    if (op === "guests.unlink") {
+      const { id } = operations["guests.unlink"].args.parse(args);
+      return { removed: guests.known.unlink(id) };
     }
     if (op === "guests.remove") {
       const { id } = operations["guests.remove"].args.parse(args);

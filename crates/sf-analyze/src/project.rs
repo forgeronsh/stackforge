@@ -161,6 +161,8 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
         ],
         "view" => &["name", "kind", "title", "description", "access"],
         "event" => &["name", "description"],
+        "setting" => &["name", "label", "description", "scope", "required", "was"],
+        "flag" => &["name", "description", "default", "until", "was"],
         "table" => &[
             "description",
             "indexes",
@@ -195,6 +197,8 @@ fn required_fields(function: &str) -> &'static [&'static str] {
         "route" => &["name", "method", "path", "access"],
         "view" => &["name", "kind", "title", "description", "access"],
         "event" => &["name", "payload"],
+        "setting" => &["name", "label", "schema"],
+        "flag" => &["name", "description"],
         "table" => &["row"],
         "module" => &["name"],
         "app" => &["id", "name"],
@@ -224,6 +228,8 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
         "entity" => &["domain/entities/"],
         "service" => &["services/"],
         "event" => &["events/"],
+        "setting" => &["settings/"],
+        "flag" => &["flags/"],
         _ => return None,
     })
 }
@@ -246,6 +252,8 @@ fn skeleton_kind(function: &str) -> Option<&'static str> {
         "mail" | "receivedMail" => "mail",
         "workflow" => "workflow",
         "bridge" => "bridge",
+        "setting" => "setting",
+        "flag" => "flag",
         _ => return None,
     })
 }
@@ -743,6 +751,8 @@ fn check_names(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
             // A timer and a workflow are both runs of the host, known by their name and key.
             let family = match d.function {
                 "workflow" => "schedule",
+                // An admin names either by its name alone.
+                "flag" => "setting",
                 function => function,
             };
             let key = (family, name.clone());
@@ -1790,6 +1800,8 @@ fn build_manifest(
     let mut emits = Map::new();
     let mut handlers = Map::new();
     let mut messages = Map::new();
+    let mut settings = Map::new();
+    let mut flags = Map::new();
     let mut schedules = Map::new();
     let mut workflows = Map::new();
     let mut provides = Map::new();
@@ -2005,6 +2017,30 @@ fn build_manifest(
                 }
                 emits.insert(name, Json::Object(e));
             }
+            "setting" => {
+                let mut s = Map::new();
+                s.insert("module".to_owned(), json!(d.folder));
+                for key in ["label", "description", "was"] {
+                    insert_opt(&mut s, key, d.field(key));
+                }
+                let or = |key: &str, default: Json| {
+                    d.field(key).and_then(Node::to_json).unwrap_or(default)
+                };
+                s.insert("scope".to_owned(), or("scope", json!("instance")));
+                s.insert("required".to_owned(), or("required", json!(false)));
+                s.insert("schema".to_owned(), json!(format!("{name}.schema")));
+                settings.insert(name, Json::Object(s));
+            }
+            "flag" => {
+                let mut f = Map::new();
+                f.insert("module".to_owned(), json!(d.folder));
+                for key in ["description", "until", "was"] {
+                    insert_opt(&mut f, key, d.field(key));
+                }
+                let default = d.field("default").and_then(Node::to_json);
+                f.insert("default".to_owned(), default.unwrap_or(json!(false)));
+                flags.insert(name, Json::Object(f));
+            }
             "handler" => {
                 let mut h = Map::new();
                 h.insert("module".to_owned(), json!(d.folder));
@@ -2164,6 +2200,11 @@ fn build_manifest(
             manifest.insert("routes".to_owned(), Json::Object(routes));
         }
         insert_opt(manifest, "guests", field("guests"));
+        for (key, declared) in [("settings", settings), ("flags", flags)] {
+            if !declared.is_empty() {
+                manifest.insert(key.to_owned(), Json::Object(declared));
+            }
+        }
     }
     manifest
 }
