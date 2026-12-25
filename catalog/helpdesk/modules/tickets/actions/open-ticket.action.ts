@@ -3,7 +3,7 @@ import { action, domainError, z } from "@stackforge/sdk";
 import type { ContactRow } from "../../customers/index.ts";
 import type { InboxRow } from "../../desk/index.ts";
 import { MessageText } from "../domain/entities/message.entity.ts";
-import { CHANNELS, Ticket } from "../domain/entities/ticket.entity.ts";
+import { CHANNELS, Ticket, type TicketRow } from "../domain/entities/ticket.entity.ts";
 import { GivenFiles } from "../domain/value-objects/ticket-ref.vo.ts";
 
 export const openTicket = action(
@@ -27,7 +27,7 @@ export const openTicket = action(
     output: Ticket,
     cliArgs: ["email", "subject", "text"],
   },
-  async (input, { modules, keeper, post, rulebook, sequences, ids, clock, person }) => {
+  async (input, { modules, keeper, post, intake, person }) => {
     const [first]: InboxRow[] = await modules.desk.inboxes();
     const inboxId = input.inboxId ?? first?.id;
     if (inboxId === undefined) throw domainError("CONFLICT", "Add an inbox in the settings first.");
@@ -35,43 +35,21 @@ export const openTicket = action(
     if (input.assigneeId) await keeper.nameOf(input.assigneeId);
     const files = await post.checked(input.files);
     const contact: ContactRow = await modules.customers.writer(input);
-    const now = clock.now();
     const ours = input.from === "us";
     const work = keeper.begin([]);
-    const ticket = Ticket.create({
-      id: ids.next("tk"),
-      number: await sequences.next("ticket"),
+    const ticket: TicketRow = await intake.blank({
       subject: input.subject,
       inboxId,
       contactId: contact.id,
       customerId: contact.customerId,
-      state: "open",
       assigneeId: input.assigneeId === undefined && ours ? person.id : (input.assigneeId ?? null),
-      priority: 0,
-      labelIds: [],
       channel: input.channel,
-      openedAt: now,
-      lastAt: now,
-      lastInAt: null,
-      askedAt: null,
-      replyDue: null,
-      firstReplyAt: null,
-      waitingSince: null,
-      snoozedUntil: null,
-      solvedAt: null,
-      spam: false,
-      mergedIntoId: null,
-      issue: null,
-      ruled: [],
-      rev: 0,
     });
     if (ours) {
       work.open(ticket);
       await post.answer(work, ticket.id, { text: input.text, files, authorId: person.id });
     } else {
-      work.open(Ticket.asked(ticket, now, await post.due(contact.customerId, now)));
-      work.say(ticket.id, { kind: "in", text: input.text, files });
-      await rulebook.heard(work, ticket.id, "opened", input.text);
+      await intake.opened(work, ticket, { text: input.text, files });
     }
     const opened = work.ticket(ticket.id);
     await post.tell(

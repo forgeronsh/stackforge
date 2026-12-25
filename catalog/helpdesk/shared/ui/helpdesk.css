@@ -814,6 +814,14 @@ button.hd-saved:hover,
   flex-direction: column;
   gap: 14px;
 }
+.hd-forward {
+  display: grid;
+  gap: 6px;
+}
+.hd-forward .fg-copy-pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .hd-form > .fg-btn {
   align-self: flex-start;
 }

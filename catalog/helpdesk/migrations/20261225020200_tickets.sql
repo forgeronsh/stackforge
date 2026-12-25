@@ -65,6 +65,8 @@ CREATE INDEX "messages_ticketId_at" ON "messages" ("ticketId", "at");
 
 CREATE INDEX "messages_kind_at" ON "messages" ("kind", "at");
 
+CREATE INDEX "messages_mailId" ON "messages" ("mailId");
+
 CREATE TABLE "readings" (
   "id" TEXT PRIMARY KEY NOT NULL,
   "ticketId" TEXT NOT NULL,

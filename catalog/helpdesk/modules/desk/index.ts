@@ -34,6 +34,7 @@ export const deskApi = publicApi("desk", ({ inboxes, labels, replies, rules, tim
 }));
 
 /** The queries and actions the pages call, as types (nothing of the server reaches them). */
+export type { inboxAddress } from "./queries/inbox-address.query.ts";
 export type { getDesk } from "./queries/get-desk.query.ts";
 export type { listPeople } from "./queries/list-people.query.ts";
 export type { listReplies } from "./queries/list-replies.query.ts";

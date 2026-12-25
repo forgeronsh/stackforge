@@ -4,6 +4,7 @@ import { workingBetween } from "@stackforge/app-kit/hours";
 import { domainError, service, type Context } from "@stackforge/sdk";
 
 import { fillReply } from "../../../shared/fill.ts";
+import { MAILBOX, ticketThread } from "../../../shared/mail-thread.ts";
 import { personName } from "../../../shared/person-name.ts";
 import type { ContactRow } from "../../customers/index.ts";
 import { Inbox, ServiceTimes, type InboxRow, type ServiceTimesRow } from "../../desk/index.ts";
@@ -42,6 +43,21 @@ export const post = service("post", (ctx: Context) => {
   };
   const send = (message: MessageRow, at: Date) =>
     timers.set(deliver, at, { messageId: message.id }, { key: message.id });
+
+  /** Where the answer comes: back in the ticket, or in the mailbox of the team without mail here. */
+  const answersTo = async (inbox: InboxRow, thread: string) => {
+    const address = await email.address({ to: MAILBOX, thread }).catch(() => inbox.address);
+    return { email: address, name: inbox.name };
+  };
+  /** The last mail of the customer: an answer of the desk itself goes on with it. */
+  const lastMail = async (ticketId: string): Promise<string | null> => {
+    const [last]: MessageRow[] = await messages.list({
+      where: { ticketId, kind: "in", mailId: { ne: null } },
+      orderBy: { at: "desc", id: "desc" },
+      limit: 1,
+    });
+    return last?.mailId ?? null;
+  };
 
   return {
     /** When a message that comes now must be answered. */
@@ -144,17 +160,28 @@ export const post = service("post", (ctx: Context) => {
           attachments.push({ filename: file.name, content, contentType: file.type });
       }
       const signature = fillReply(inbox.signature, names);
-      const { id: mailId } = await email.send({
+      const thread = ticketThread(ticket.id, message.side?.id);
+      const mail = {
         to,
-        replyTo: { email: inbox.address, name: inbox.name },
+        replyTo: await answersTo(inbox, thread),
         fromName: inbox.name,
         subject: `${ticket.lastInAt === null || message.side !== null ? "" : "Re: "}${ticket.subject} [#${ticket.number}]`,
         text: Inbox.signed({ ...inbox, signature }, message.text),
         tag: message.side === null ? "reply" : "side-chat",
-        thread: ticket.id,
+        thread,
         idempotencyKey: message.id,
         ...(attachments.length > 0 ? { attachments } : {}),
-      });
+      };
+      // An answer by a rule says so to the other server, and one address gets 20 a day at most:
+      // two robots never write to each other for ever.
+      const received = message.authorId === null ? await lastMail(ticket.id) : null;
+      const { id: mailId } =
+        received === null
+          ? await email.send(mail)
+          : await email.reply(
+              { id: received, address: MAILBOX, from: to, subject: ticket.subject },
+              mail,
+            );
       await messages.update({ ...message, sentAt: clock.now(), mailId });
     },
   };

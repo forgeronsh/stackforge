@@ -47,6 +47,41 @@ export type TicketState = TicketRow["state"];
 const make = (values: z.input<typeof TicketSchema>): TicketRow =>
   Object.freeze(TicketSchema.parse(values));
 
+export type NewTicket = Pick<
+  TicketRow,
+  | "id"
+  | "number"
+  | "subject"
+  | "inboxId"
+  | "contactId"
+  | "customerId"
+  | "assigneeId"
+  | "channel"
+  | "openedAt"
+>;
+
+/** A ticket as it starts: open, nothing said yet. */
+export const newTicket = (given: NewTicket): TicketRow =>
+  make({
+    ...given,
+    state: "open",
+    priority: 0,
+    labelIds: [],
+    lastAt: given.openedAt,
+    lastInAt: null,
+    askedAt: null,
+    replyDue: null,
+    firstReplyAt: null,
+    waitingSince: null,
+    snoozedUntil: null,
+    solvedAt: null,
+    spam: false,
+    mergedIntoId: null,
+    issue: null,
+    ruled: [],
+    rev: 0,
+  });
+
 const living = (ticket: TicketRow): TicketRow => {
   if (ticket.mergedIntoId !== null)
     throw domainError("CONFLICT", `#${ticket.number} was merged into another ticket.`);

@@ -14,8 +14,9 @@ stackforge dev -C catalog/helpdesk
 - **Rules** run when a ticket opens, when a customer writes or stays silent, when a reply is due.
 - **Tasks**: a ticket becomes an issue, through the bridge `file-issue`.
 
-Answers of customers are read in the mailbox of the inbox for now, and written down in the ticket with
-"Add the customer's answer".
+Customers go on writing to the address they know. Forward its mails to the address shown in
+Settings, Inboxes: each new one opens a ticket, and an answer goes back to its ticket or its side chat.
+What is said by phone is written down with "Add the customer's answer".
 
 ## Modules
 

@@ -1,14 +1,16 @@
 import { Button } from "@stackforge/ui/button";
+import { CopyBlock } from "@stackforge/ui/copy-block";
 import { Dialog } from "@stackforge/ui/dialog";
 import { Field, Input, Textarea } from "@stackforge/ui/form";
-import { useAction } from "@stackforge/sdk/pages";
+import { useAction, useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";
 
 import { useDesk, type Desk } from "../../../shared/ui/desk.tsx";
+import type { inboxAddress } from "../queries/inbox-address.query.ts";
 import type { saveInbox } from "../actions/save-inbox.action.ts";
 import { Setting } from "./rows.tsx";
 
-type Inbox = Desk["inboxes"][number];
+type Inbox = Omit<Desk["inboxes"][number], "place">;
 
 export interface SectionProps {
   /** The button of the title bar opened a new one. */
@@ -35,12 +37,41 @@ export function Inboxes({ adding, onAdded }: SectionProps) {
         </Setting>
       ))}
       {desk.ready && desk.inboxes.length === 0 ? <p className="fg-muted">No inbox yet.</p> : null}
-      {adding || editing ? <InboxDialog inbox={editing} onClose={close} /> : null}
+      {adding || editing ? (
+        // A new inbox stays open once added: what is left to do is to send its mails here.
+        <InboxDialog key={editing?.id} inbox={editing} onAdded={setEditing} onClose={close} />
+      ) : null}
     </div>
   );
 }
 
-function InboxDialog({ inbox, onClose }: { inbox: Inbox | null; onClose: () => void }) {
+/** Where the mail server of the team sends what customers write to the inbox. */
+function Forwarding({ inbox }: { inbox: Inbox }) {
+  const { data } = useQuery<typeof inboxAddress>("desk.inboxAddress", { id: inbox.id });
+  if (!data) return null;
+  if (data.address === null)
+    return (
+      <p className="fg-muted">
+        This server receives no mail yet: read {inbox.address} yourself, and add the answers to
+        their tickets.
+      </p>
+    );
+  return (
+    <div className="hd-forward">
+      <CopyBlock label="Forward its mails to" value={data.address} />
+      <small className="fg-muted">
+        Set it once at your mail provider. Each new mail then opens a ticket here.
+      </small>
+    </div>
+  );
+}
+
+function InboxDialog(props: {
+  inbox: Inbox | null;
+  onAdded: (inbox: Inbox) => void;
+  onClose: () => void;
+}) {
+  const { inbox, onClose } = props;
   const desk = useDesk();
   const { run, pending } = useAction<typeof saveInbox>("desk.saveInbox");
   const [name, setName] = useState(inbox?.name ?? "");
@@ -49,8 +80,10 @@ function InboxDialog({ inbox, onClose }: { inbox: Inbox | null; onClose: () => v
   const ready = name.trim() !== "" && address.includes("@") && !pending;
   const save = async () => {
     const values = { ...(inbox ? { id: inbox.id } : {}), name, address, signature };
-    if (await desk.attempt(() => run(values), inbox ? "Inbox saved" : `${name} is ready`))
-      onClose();
+    const saved = await desk.attempt(() => run(values), inbox ? "Inbox saved" : `${name} added`);
+    if (!saved) return;
+    if (inbox) onClose();
+    else props.onAdded(saved);
   };
   return (
     <Dialog
@@ -74,7 +107,7 @@ function InboxDialog({ inbox, onClose }: { inbox: Inbox | null; onClose: () => v
             />
           )}
         </Field>
-        <Field label="Email address" hint="Answers go out with it">
+        <Field label="Email address" hint="The one your customers write to">
           {(c) => (
             <Input
               {...c}
@@ -95,6 +128,7 @@ function InboxDialog({ inbox, onClose }: { inbox: Inbox | null; onClose: () => v
             />
           )}
         </Field>
+        {inbox ? <Forwarding inbox={inbox} /> : null}
       </div>
     </Dialog>
   );

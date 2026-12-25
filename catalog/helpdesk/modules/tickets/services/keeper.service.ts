@@ -80,7 +80,8 @@ export const keeper = service("keeper", (ctx: Context) => {
         say(ticketId, one) {
           const row = Message.create({
             ...PLAIN,
-            at: clock.now(),
+            // A millisecond apart: what is said together keeps its order.
+            at: new Date(clock.now().getTime() + said.length),
             ...one,
             id: one.id ?? ids.next("ms"),
             ticketId,

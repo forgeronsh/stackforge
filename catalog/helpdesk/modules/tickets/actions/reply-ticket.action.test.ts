@@ -16,7 +16,7 @@ test("a reply leaves a moment later, signed, and answers the customer", async ()
     content: {
       subject: "Re: Credit note for the return [#1]",
       text: "It left this morning.\n\nAda, Atelier Moreau",
-      reply_to: { email: "support@moreau.test" },
+      reply_to: { email: expect.stringMatching(/^r-/) },
     },
   });
   const { ticket, messages } = await app.run(getTicket, { ticket: 1 });

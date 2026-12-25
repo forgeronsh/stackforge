@@ -3,7 +3,7 @@ import { entity, z } from "@stackforge/sdk";
 const InboxSchema = z.object({
   id: z.string(),
   name: z.string().trim().min(1).max(60),
-  /** Where the customers answer: put as the reply address of every mail. */
+  /** The one customers know: the team forwards its mails to the app. */
   address: z.email().max(254),
   /** Added under each reply. */
   signature: z.string().trim().max(2_000),

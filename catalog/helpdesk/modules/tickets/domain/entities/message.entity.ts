@@ -24,6 +24,7 @@ const MessageSchema = z.object({
   /** A mail leaves at this time; until then it can be called back. */
   sendAt: z.date().nullable(),
   sentAt: z.date().nullable(),
+  /** The mail it left or came in. */
   mailId: z.string().nullable(),
   /** Who a side chat is with: an address, or a person of the Organization. */
   side: z

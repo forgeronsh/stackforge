@@ -35,6 +35,10 @@ export default app({
       level: "sensitive",
       why: "Send the replies to the customers, and the side chats to the people they are for.",
     },
+    "email.receive": {
+      level: "sensitive",
+      why: "Turn the mails of the customers into tickets, and their answers into the conversation.",
+    },
     "directory.members.read": {
       level: "sensitive",
       why: "Show who a ticket is assigned to and who wrote, by name.",

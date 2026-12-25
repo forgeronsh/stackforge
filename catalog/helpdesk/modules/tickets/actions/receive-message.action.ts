@@ -1,8 +1,7 @@
 import { action, z } from "@stackforge/sdk";
 
-import type { ContactRow } from "../../customers/index.ts";
 import { MessageText } from "../domain/entities/message.entity.ts";
-import { Ticket, type TicketRow } from "../domain/entities/ticket.entity.ts";
+import type { TicketRow } from "../domain/entities/ticket.entity.ts";
 import { Changed, GivenFiles, TicketRef } from "../domain/value-objects/ticket-ref.vo.ts";
 
 export const receiveMessage = action(
@@ -15,21 +14,11 @@ export const receiveMessage = action(
     output: Changed,
     cliArgs: ["ticket", "text"],
   },
-  async (input, { keeper, post, rulebook, modules, clock }) => {
+  async (input, { keeper, post, intake }) => {
     const ticket: TicketRow = await keeper.find(input.ticket);
     const files = await post.checked(input.files);
-    const now = clock.now();
     const work = keeper.begin([ticket]);
-    work.set(Ticket.asked(ticket, now, await post.due(ticket.customerId, now)));
-    work.say(ticket.id, { kind: "in", text: input.text, files });
-    await rulebook.heard(work, ticket.id, "wrote", input.text);
-    const contact: ContactRow = await modules.customers.contact(ticket.contactId);
-    await post.tell(
-      [ticket.assigneeId],
-      ticket,
-      `${contact.name} wrote back on #${ticket.number}`,
-      input.text,
-    );
+    await intake.wrote(work, ticket.id, { text: input.text, files });
     return { change: await work.save(), numbers: [ticket.number] };
   },
 );

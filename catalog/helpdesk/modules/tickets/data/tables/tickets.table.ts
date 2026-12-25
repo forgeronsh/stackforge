@@ -7,5 +7,6 @@ export const tickets = table("tickets", {
   row: Ticket,
   unique: [["number"]],
   indexes: [["state", "replyDue"], ["assigneeId", "state"], ["inboxId", "state"], ["customerId"]],
+  people: { assigneeId: "mention" },
   search: { subject: 5 },
 });

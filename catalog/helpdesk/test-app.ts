@@ -25,6 +25,7 @@ import { replies } from "./modules/desk/data/tables/replies.table.ts";
 import { rules } from "./modules/desk/data/tables/rules.table.ts";
 import { times } from "./modules/desk/data/tables/times.table.ts";
 import { getDesk } from "./modules/desk/queries/get-desk.query.ts";
+import { inboxAddress } from "./modules/desk/queries/inbox-address.query.ts";
 import { listPeople } from "./modules/desk/queries/list-people.query.ts";
 import { listReplies } from "./modules/desk/queries/list-replies.query.ts";
 import { listRules } from "./modules/desk/queries/list-rules.query.ts";
@@ -56,12 +57,14 @@ import { listTickets } from "./modules/tickets/queries/list-tickets.query.ts";
 import { reportTickets } from "./modules/tickets/queries/report-tickets.query.ts";
 import { searchTickets } from "./modules/tickets/queries/search-tickets.query.ts";
 import { ticketsByCustomer } from "./modules/tickets/queries/tickets-by-customer.query.ts";
+import { intake } from "./modules/tickets/services/intake.service.ts";
 import { keeper } from "./modules/tickets/services/keeper.service.ts";
 import { lister } from "./modules/tickets/services/lister.service.ts";
 import { post } from "./modules/tickets/services/post.service.ts";
 import { rulebook } from "./modules/tickets/services/rulebook.service.ts";
 import { deliver } from "./modules/tickets/triggers/deliver.trigger.ts";
 import { mailCameBack } from "./modules/tickets/triggers/mail-came-back.trigger.ts";
+import { mailCameIn } from "./modules/tickets/triggers/mail-came-in.trigger.ts";
 import { tidy } from "./modules/tickets/triggers/tidy.trigger.ts";
 import { watch } from "./modules/tickets/triggers/watch.trigger.ts";
 
@@ -89,6 +92,7 @@ const definitions = [
   rules,
   times,
   getDesk,
+  inboxAddress,
   listPeople,
   listReplies,
   listRules,
@@ -120,12 +124,14 @@ const definitions = [
   reportTickets,
   searchTickets,
   ticketsByCustomer,
+  intake,
   keeper,
   lister,
   post,
   rulebook,
   deliver,
   mailCameBack,
+  mailCameIn,
   tidy,
   watch,
 ];
