@@ -1708,6 +1708,18 @@ impl Host {
                 format!("Work goes with the database `{WORK_DATABASE}` only."),
             ));
         }
+        // No person has a passkey on a server yet; in development, nobody signs.
+        let mut waits = work
+            .get("waits")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten();
+        if self.integrity() != Integrity::Development && waits.any(approvals::signed) {
+            return Err(HostError::new(
+                ErrorKind::PermissionDenied,
+                "A signed approval needs the passkeys of Forgeron Cloud: this server has none.",
+            ));
+        }
         let starts = work.get("start").and_then(Value::as_array);
         for run in starts.into_iter().flatten() {
             let text = |key: &str| run.get(key).and_then(Value::as_str).unwrap_or_default();

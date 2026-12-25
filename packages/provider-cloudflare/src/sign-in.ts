@@ -8,7 +8,14 @@
  * app's page, which runs code the Organization did not write, can never use one.
  */
 import { FORGERON_ICON, ORG_ICON_PATH } from "./icon.ts";
-import { NAME, appOrigin, consoleOrigin, type Domains, type Place } from "./address.ts";
+import {
+  APPROVE_PATH,
+  NAME,
+  appOrigin,
+  consoleOrigin,
+  type Domains,
+  type Place,
+} from "./address.ts";
 import type { AccountsObject } from "./accounts.ts";
 import {
   NO_STORE,
@@ -24,7 +31,10 @@ import {
 import type { AssertionResponse, RegistrationResponse } from "./passkey.ts";
 import { SIGN_IN_CODE, type ForgeronRefusal, type OrgHostObject } from "./org.ts";
 import {
+  approvalGonePage,
+  approvalPage,
   codePage,
+  comesBack,
   continueUrl,
   inviteGonePage,
   invitePage,
@@ -208,12 +218,23 @@ export async function signIn(
       const name = (url.searchParams.get("name") ?? "").slice(0, 100);
       return page(invitePage(org, { email: found.email, token: invited }, nonce, name), nonce);
     }
+    if (path === APPROVE_PATH) {
+      const asked = ["app", "run", "step"].map((name) => url.searchParams.get(name) ?? "");
+      const [app = "", run = "", step = ""] = asked;
+      const here: Continue = { app: null, return: `${APPROVE_PATH}${url.search}` };
+      const signed = token === undefined ? null : await host.whoIs(token, party.rpId);
+      if (token === undefined || signed === null)
+        return page(signInPage(org, here, nonce, undefined, await forgeron()), nonce);
+      const approval = await host.approvalOf(token, app, run, step);
+      if (approval === null) return page(approvalGonePage(nonce), nonce);
+      if (signed.passkeys === 0) return page(offerPasskeyPage(signed.name, here, nonce), nonce);
+      return page(approvalPage(approval, nonce), nonce);
+    }
     if (path !== "/") return json(404, "NOT_FOUND", "Nothing here.");
     const go = continueOf(url.searchParams.get("app"), url.searchParams.get("return"));
     const who = token === undefined ? null : await host.whoIs(token, party.rpId);
     if (who === null) return page(signInPage(org, go, nonce, undefined, await forgeron()), nonce);
-    if (go.app === null && go.return.startsWith("/authorize?"))
-      return redirect(go.return, NO_STORE);
+    if (go.app === null && comesBack(go)) return redirect(go.return, NO_STORE);
     if (go.app === null) {
       // Signed in, nowhere asked for: the Organization's hub, where it has one.
       if ((await host.appAt("hub")) !== null)
@@ -320,6 +341,21 @@ export async function signIn(
         party,
       );
       return Response.json(added, { status: added.ok ? 200 : 400, headers: NO_STORE });
+    }
+    case `${APPROVE_PATH}/options`: {
+      const body = await readJson(request);
+      const [app, run, step] = [text(body.app), text(body.run), text(body.step)];
+      const answer = { app, run, step, approved: body.approved === true };
+      const options = token === undefined ? null : await host.approvalOptions(token, answer, party);
+      if (options === null)
+        return json(403, "FORBIDDEN", "This approval does not wait for you.", NO_STORE);
+      return Response.json({ ...options, rpId: party.rpId }, { headers: NO_STORE });
+    }
+    case `${APPROVE_PATH}/sign`: {
+      if (token === undefined) return json(401, "UNAUTHENTICATED", "Sign in first.", NO_STORE);
+      const { credential } = await readJson(request);
+      const signed = await host.signApproval(token, credential as AssertionResponse, party);
+      return Response.json(signed, { status: signed.ok ? 200 : 403, headers: NO_STORE });
     }
     case "/sign-out":
       if (token !== undefined) await host.endSession({ token });

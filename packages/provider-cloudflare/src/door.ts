@@ -10,7 +10,14 @@ import { REALTIME_PATH } from "@stackforge/contracts/realtime";
 import { WEBHOOK_BYTES, WEBHOOKS_PATH } from "@stackforge/host-core";
 import { pauseText } from "@stackforge/host-core/install";
 
-import { addressOf, consoleOrigin, mainPlace, orgOrigin, type Place } from "./address.ts";
+import {
+  APPROVE_PATH,
+  addressOf,
+  consoleOrigin,
+  mainPlace,
+  orgOrigin,
+  type Place,
+} from "./address.ts";
 import { REALTIME_PERSON_HEADER } from "./realtime.ts";
 import { serveAsset, type AssetReader } from "./assets.ts";
 import { ORG_ICON_PATH, iconResponse } from "./icon.ts";
@@ -217,6 +224,7 @@ const requestInit = (request: Request): RequestInit => ({
 /** The paths of `<org>.<domain>` that are the sign-in's, never an app's. */
 const SIGN_IN_PATHS = new Set([
   "/signed-out",
+  APPROVE_PATH,
   "/invite",
   "/code",
   "/verify",
@@ -248,7 +256,7 @@ async function bodyUpTo(request: Request, most: number): Promise<Uint8Array> {
 const FAVICON = /^\/favicon\.(?:ico|png|svg)$/;
 
 function signInPath(url: URL): boolean {
-  if (SIGN_IN_PATHS.has(url.pathname) || url.pathname.startsWith("/passkey/")) return true;
+  if (SIGN_IN_PATHS.has(url.pathname) || /^\/(?:passkey|approve)\//.test(url.pathname)) return true;
   // The handshake's first half: `/?app=<slug>` hands a code to an app.
   return url.pathname === "/" && url.searchParams.has("app");
 }

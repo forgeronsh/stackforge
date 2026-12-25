@@ -396,6 +396,11 @@ const Approval = z.strictObject({
   need: z.int().min(1).max(50).optional(),
   /** Whoever started the run may answer as well; they may not by default. */
   self: z.boolean().optional(),
+  /**
+   * A yes is signed with the person's passkey, on the sign-in address: never through the app. A
+   * development host takes it unsigned; a host without passkeys refuses to ask.
+   */
+  sign: z.boolean().optional(),
 });
 
 const Answer = z.strictObject({
@@ -403,6 +408,8 @@ const Answer = z.strictObject({
   approved: z.boolean(),
   comment: z.string().nullable(),
   at: Timestamp,
+  /** Given with the person's passkey: the host keeps the signature. */
+  signed: z.literal(true).optional(),
 });
 
 /**
@@ -644,13 +651,17 @@ export const operations = {
           until: Timestamp.nullable(),
           need: z.int(),
           answers: z.array(Answer),
+          /** A yes takes the person's passkey, at `sign_at`. */
+          sign: z.literal(true).optional(),
+          /** Where they read it and sign; absent on a development host, which takes any answer. */
+          sign_at: z.url().optional(),
         }),
       ),
     }),
   },
   /**
    * The answer of the person of the ticket: one of those asked, now, and not who started the run
-   * unless the approval says so.
+   * unless the approval says so. `precondition_failed` for a yes that must be signed.
    */
   "approval.answer": {
     kind: "database",

@@ -1176,13 +1176,17 @@ export class Engine {
             MAIN,
             {},
           );
-          return approvals.map(({ name, asked_at, until, answers, ...asked }): PendingApproval => ({
-            ...asked,
-            workflow: name,
-            askedAt: new Date(asked_at),
-            until: until === null ? null : new Date(until),
-            answers: answers.map(answerOf),
-          }));
+          return approvals.map((found): PendingApproval => {
+            const { name, asked_at, until, answers, sign: _, sign_at, ...asked } = found;
+            return {
+              ...asked,
+              workflow: name,
+              askedAt: new Date(asked_at),
+              until: until === null ? null : new Date(until),
+              answers: answers.map(answerOf),
+              signAt: sign_at ?? null,
+            };
+          });
         },
         answer: async (
           { run, step }: { run: string; step: string },

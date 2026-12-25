@@ -17,6 +17,7 @@ import {
   type OpName,
   type OpResult,
   type RecordingHeader,
+  type OpArgs,
 } from "@stackforge/contracts/host-api";
 import type { ConsumedBridge } from "@stackforge/contracts/manifest";
 import type { Json } from "@stackforge/contracts/realtime";
@@ -141,7 +142,8 @@ export interface DatabaseAccess {
   run(name: string, args: unknown): unknown;
   /** The approvals that wait for a person (`approval.list`), and their answer. */
   approvals(name: string, by: Member): unknown;
-  answer(name: string, args: unknown, by: Member): unknown;
+  /** `signature`: what the person signed, or whether a yes needs none here. */
+  answer(name: string, args: unknown, by: Member, signature: string | boolean): unknown;
 }
 
 /** What an address from `blob.url` lets its holder do, for the host to sign. */
@@ -255,7 +257,8 @@ export function localDatabases(
     batch: (name, args, by) => get(name).batch(args as never, Date.parse(now()), by),
     run: (name, args) => get(name).run(args as never),
     approvals: (name, by) => get(name).approvals(by),
-    answer: (name, args, by) => get(name).answer(args as never, by, Date.parse(now())),
+    answer: (name, args, by, signature) =>
+      get(name).answer(args as never, by, Date.parse(now()), signature),
     search: (name, args) => get(name).search(args as never),
   };
 }
@@ -543,26 +546,8 @@ export class Host {
       person = id;
     }
     // Who answers is who the ticket stands for, with the teams they have now: never what the app says.
-    if (call.op === "approval.list" || call.op === "approval.answer") {
-      const id = actor.kind === "user" ? actor.id : null;
-      const member = id === null ? null : this.#active(id);
-      if (id === null || member === null)
-        return deny(
-          fail("person_unknown", "An approval needs the ticket of a person of the organization."),
-          actor,
-          resource,
-        );
-      const by = { person: id, teams: member.teams };
-      const { databases } = this.#deps;
-      const args = operations[call.op].args.parse(call.args);
-      if (call.op === "approval.list")
-        return this.#guard(call, () => databases.approvals(resource.name, by));
-      const reply = await this.#guard(call, () => databases.answer(resource.name, args, by));
-      if (reply.ok) this.#record(call, "allow", null, actor, resource, null);
-      return !reply.ok && reply.error.kind === "permission_denied"
-        ? deny(reply, actor, resource)
-        : reply;
-    }
+    if (call.op === "approval.list" || call.op === "approval.answer")
+      return this.#approval(call, actor, resource, this.#setup.integrity === "development");
     const sensitive = resource.data_domain !== undefined || call.op === "secret.get";
     if (sensitive && this.#setup.integrity === "modified") {
       return deny(
@@ -583,6 +568,52 @@ export class Host {
     return !reply.ok && reply.error.kind === "permission_denied"
       ? deny(reply, actor, resource)
       : reply;
+  }
+
+  async #approval(
+    call: Call,
+    actor: Actor,
+    resource: Resource,
+    signature: string | boolean,
+  ): Promise<HostReply> {
+    const refuse = (reply: HostReply): HostReply => {
+      if (!reply.ok) this.#record(call, "deny", reply.error.kind, actor, resource, null);
+      return reply;
+    };
+    const id = actor.kind === "user" ? actor.id : null;
+    const member = id === null ? null : this.#active(id);
+    if (id === null || member === null)
+      return refuse(
+        fail("person_unknown", "An approval needs the ticket of a person of the organization."),
+      );
+    const by = { person: id, teams: member.teams };
+    const { databases } = this.#deps;
+    if (call.op === "approval.list")
+      return this.#guard(call, () => databases.approvals(resource.name, by));
+    const args = operations["approval.answer"].args.parse(call.args);
+    const reply = await this.#guard(call, () =>
+      databases.answer(resource.name, args, by, signature),
+    );
+    if (reply.ok) this.#record(call, "allow", null, actor, resource, null);
+    return !reply.ok && reply.error.kind === "permission_denied" ? refuse(reply) : reply;
+  }
+
+  /**
+   * An approval as the sign-in address handles it, outside of the app: what waits for a person,
+   * or their answer with what they signed (`signature`, checked by the caller).
+   */
+  async approvalFor(
+    person: string,
+    signed: { args: OpArgs<"approval.answer">; signature: string } | null,
+  ): Promise<HostReply> {
+    const resource = this.#setup.resources.find(
+      (r) => r.kind === "database" && r.name === WORK_DATABASE,
+    );
+    if (resource === undefined) return fail("resource_not_declared", "This app has no database.");
+    const op = signed === null ? "approval.list" : "approval.answer";
+    const call = { op, resource: WORK_DATABASE, args: signed?.args ?? {} } as Call;
+    const actor: Actor = { kind: "user", id: person };
+    return this.#approval(call, actor, resource, signed?.signature ?? false);
   }
 
   /** Work goes with the app's own database, and starts only what the manifest declares. */

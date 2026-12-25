@@ -11533,6 +11533,18 @@ pub struct HostOpsApprovalListResultApprovalsItem {
     pub need: i64,
     pub run: ::std::string::String,
     pub show: ::std::collections::HashMap<::std::string::String, Schema6>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub sign: ::std::option::Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub sign_at: ::std::option::Option<::std::string::String>,
     pub step: ::std::string::String,
     pub title: ::std::string::String,
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
@@ -11557,6 +11569,12 @@ pub struct HostOpsApprovalListResultApprovalsItemAnswersItem {
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub comment: ::std::option::Option<::std::string::String>,
     pub person: ::std::string::String,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub signed: ::std::option::Option<bool>,
 }
 #[doc = "`HostOpsAuditRecord`"]
 #[derive(
@@ -16458,6 +16476,12 @@ pub struct HostOpsDatabaseBatchArgsWorkWaitsItemApproval {
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
     pub show:
         ::std::collections::HashMap<HostOpsDatabaseBatchArgsWorkWaitsItemApprovalShowKey, Schema1>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub sign: ::std::option::Option<bool>,
     pub title: HostOpsDatabaseBatchArgsWorkWaitsItemApprovalTitle,
     pub to: ::std::vec::Vec<HostOpsDatabaseBatchArgsWorkWaitsItemApprovalToItem>,
 }
