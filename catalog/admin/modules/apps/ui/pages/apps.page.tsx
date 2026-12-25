@@ -1,91 +1,98 @@
-// Apps: every app of the Organization, its version, and a mark on the ones whose new version
-// waits for an approval.
-import { Badge } from "@stackforge/ui/badge";
-import { Switch } from "@stackforge/ui/controls";
+// Apps: what is installed, the ones with a version that waits first.
 import { page } from "@stackforge/sdk";
-import { Link, useAction, useQuery } from "@stackforge/sdk/pages";
+import { navigate, useQuery } from "@stackforge/sdk/pages";
+import { Badge } from "@stackforge/ui/badge";
+import { Table } from "@stackforge/ui/table";
 
-import { AppIcon, Empty, Head, Loading, Shell } from "../../../../shared/ui/shell.tsx";
-import type { setTrustPolicy } from "../../actions/set-trust-policy.action.ts";
-import type { getTrustPolicy } from "../../queries/get-trust-policy.query.ts";
-import type { listApps } from "../../queries/list-apps.query.ts";
+import {
+  EVERYONE,
+  aboutOf,
+  dayOf,
+  grantOf,
+  isSystem,
+  makerOf,
+  people,
+  peopleOf,
+} from "../../../../shared/ui/org.ts";
+import { AddButton, Mark } from "../../../../shared/ui/parts.tsx";
+import { Administration, Page, useHere } from "../../../../shared/ui/shell.tsx";
+import type { getOverview } from "../../queries/get-overview.query.ts";
 
 function Apps() {
-  const apps = useQuery<typeof listApps>("apps.list", {});
-  const list = apps.data ?? [];
-  const policy = useQuery<typeof getTrustPolicy>("apps.trust", {});
-  const setPolicy = useAction<typeof setTrustPolicy>("apps.setTrust");
+  const { org } = useHere();
+  const states = useQuery<typeof getOverview>("apps.overview", {});
+  const stateOf = (id: string) => states.data?.find((s) => s.app === id);
   return (
-    <Shell title="Apps">
-      <Head title="Apps" sub="Every app of the Organization, its version, and who opens it." />
-      <Loading error={apps.error} loading={apps.loading && !apps.data} />
-      {policy.data ? (
-        <div className="adm-list">
-          <div className="adm-row">
-            <span className="fg-ws-row-t">
-              <span>Only Official and Partner apps</span>
-              <span className="fg-faint">
-                Refuse versions made by a Developer. Apps already installed keep running.
+    <Page
+      title="Apps"
+      layout="list"
+      action={<AddButton onClick={() => navigate("/marketplace")}>Add an app</AddButton>}
+    >
+      <Table
+        label="Apps"
+        className="ad-table ad-apps"
+        rows={org.apps.toSorted((a, b) => Number(b.waiting) - Number(a.waiting))}
+        rowKey={(a) => a.id}
+        onRowClick={(a) => navigate(`/apps/${a.id}${a.waiting ? "/versions" : ""}`)}
+        columns={[
+          {
+            key: "name",
+            header: "App",
+            render: (a) => (
+              <span className="ad-name">
+                <Mark app={a} />
+                <span className="ad-one">
+                  <b>{a.name}</b>
+                  <small>{aboutOf(org, a)}</small>
+                </span>
               </span>
-            </span>
-            <Switch
-              aria-label="Only Official and Partner apps"
-              checked={policy.data.only_trusted}
-              disabled={setPolicy.pending}
-              onCheckedChange={(on: boolean) =>
-                void setPolicy.run({
-                  only_trusted: on,
-                  official_builds_only: policy.data?.official_builds_only ?? false,
-                })
-              }
-            />
-          </div>
-          <div className="adm-row">
-            <span className="fg-ws-row-t">
-              <span>Only apps built by Forgeron Cloud</span>
-              <span className="fg-faint">
-                Refuse versions a developer built themselves, even counter-signed by Forgeron. Apps
-                already installed keep running.
+            ),
+          },
+          {
+            key: "waiting",
+            header: "",
+            render: (a) =>
+              a.waiting ? (
+                <Badge tone="info">{stateOf(a.id)?.waiting?.version ?? "An update"} waits</Badge>
+              ) : null,
+          },
+          {
+            key: "open",
+            header: "Open to",
+            render: (a) => (
+              <span className="ad-q">
+                {isSystem(a) || grantOf(a, EVERYONE) ? "Everyone" : people(peopleOf(org, a).length)}
               </span>
-            </span>
-            <Switch
-              aria-label="Only apps built by Forgeron Cloud"
-              checked={policy.data.official_builds_only}
-              disabled={setPolicy.pending}
-              onCheckedChange={(on: boolean) =>
-                void setPolicy.run({
-                  only_trusted: policy.data?.only_trusted ?? false,
-                  official_builds_only: on,
-                })
-              }
-            />
-          </div>
-        </div>
-      ) : null}
-      {apps.data && list.length === 0 ? (
-        <Empty scene="tray" title="No app yet" description="Deploy an app: it shows up here." />
-      ) : null}
-      {list.length > 0 ? (
-        <div className="adm-list">
-          {list.map((app) => (
-            <Link key={app.id} to={`/apps/${app.id}`} className="fg-ws-row-link adm-row">
-              <AppIcon id={app.id} name={app.name} size={28} />
-              <span className="fg-ws-row-t">
-                <span>{app.name}</span>
-                <span className="fg-faint fg-mono">{app.app_id}</span>
-              </span>
-              {app.waiting ? (
-                <Badge tone="warning" dot>
-                  Waiting for approval
-                </Badge>
-              ) : null}
-              <span className="fg-faint fg-mono">{app.version}</span>
-            </Link>
-          ))}
-        </div>
-      ) : null}
-    </Shell>
+            ),
+          },
+          {
+            key: "maker",
+            header: "Made by",
+            render: (a) => <span className="ad-q">{makerOf(a.app_id)}</span>,
+          },
+          {
+            key: "since",
+            header: "Updated",
+            align: "end",
+            render: (a) => {
+              const since = stateOf(a.id)?.live_since;
+              return since ? <span className="ad-q">{dayOf(since)}</span> : null;
+            },
+          },
+          {
+            key: "version",
+            header: "Version",
+            align: "end",
+            render: (a) => <span className="ad-q">{a.version}</span>,
+          },
+        ]}
+      />
+    </Page>
   );
 }
 
-export const appsPage = page({ name: "apps", path: "/apps", title: "Apps", access: "read" }, Apps);
+export const appsPage = page({ name: "apps", path: "/apps", title: "Apps", access: "read" }, () => (
+  <Administration title="Apps">
+    <Apps />
+  </Administration>
+));

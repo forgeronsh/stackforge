@@ -77,6 +77,8 @@ export type DeployOrgHost = Remote<
     | "setDeveloperMode"
     | "isolation"
     | "setIsolation"
+    | "aiOverview"
+    | "setAi"
   >
 >;
 

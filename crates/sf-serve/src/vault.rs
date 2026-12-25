@@ -69,7 +69,7 @@ impl std::fmt::Debug for Vault {
     }
 }
 
-fn now() -> String {
+pub(crate) fn now() -> String {
     chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
