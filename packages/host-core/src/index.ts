@@ -222,6 +222,7 @@ export {
   type RealtimePeers,
   type RealtimePerson,
 } from "./realtime.ts";
+export { EMBED_TABLE, embedSites, setEmbedSites } from "./embeds.ts";
 export { quotaText } from "./quota-text.ts";
 export {
   QUOTA_TABLE,

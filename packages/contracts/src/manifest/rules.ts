@@ -16,7 +16,7 @@ import {
 
 /**
  * What a manifest opens to anyone, as the targets of `public.expose`: the names of its actions
- * and routes, the paths of its pages, and what a visitor's code reaches in a table (`posts:add`,
+ * and routes, the paths of its pages (and `embed:<path>` for those another site may show), and what a visitor's code reaches in a table (`posts:add`,
  * `posts.title`, `posts?<filter>`). The admin approves this list, and a version that opens
  * something else asks again, as any permission that changes.
  */
@@ -51,7 +51,11 @@ function openTo(audience: "public" | "guests", manifest: Openable): string[] {
   const { actions, routes = {}, pages } = manifest;
   const open = (all: Record<string, { audience?: string | undefined }>) =>
     Object.entries(all).flatMap(([name, it]) => (it.audience === audience ? [name] : []));
-  return [...open(actions), ...open(routes), ...open(pages).map((name) => pages[name]!.path)];
+  const paths = open(pages).flatMap((name) => {
+    const { path, embed } = pages[name]!;
+    return embed === true ? [path, `embed:${path}`] : [path];
+  });
+  return [...open(actions), ...open(routes), ...paths];
 }
 
 type Issue = { path: (string | number)[]; message: string };
@@ -207,6 +211,8 @@ export function manifestIssues(manifest: Manifest): Issue[] {
     if (it.audience === undefined) {
       if ("asApp" in it && it.asApp !== undefined)
         add([...path, "asApp"], `"${name}" is for members: "asApp" goes with an "audience".`);
+      if ("embed" in it && it.embed !== undefined)
+        add([...path, "embed"], `"${name}" is for members: "embed" goes with an "audience".`);
       continue;
     }
     const [whom, permission] =

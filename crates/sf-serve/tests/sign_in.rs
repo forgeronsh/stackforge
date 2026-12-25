@@ -988,6 +988,8 @@ fn a_guest_signs_in_at_the_public_address_with_a_code() {
     manifest["guests"] = serde_json::json!({ "signUp": "open", "keep": "12 months" });
     manifest["permissions"]["guests.sign-in"] =
         serde_json::json!({ "level": "sensitive", "targets": ["/actor", "site.mine"] });
+    manifest["permissions"]["public.expose"] =
+        serde_json::json!({ "level": "sensitive", "targets": ["/chat", "/help", "embed:/chat"] });
     std::fs::write(&file, manifest.to_string()).unwrap();
     let server = serve(config, |_| {}).expect("the server starts (is Bun on the PATH?)");
     let url = server.url().to_owned();
@@ -1047,6 +1049,36 @@ fn a_guest_signs_in_at_the_public_address_with_a_code() {
     let actor: Value = serde_json::from_str(&seen.body).unwrap();
     assert_eq!(actor["kind"], "guest");
     assert!(actor["id"].as_str().unwrap().starts_with("gst_"), "{actor}");
+
+    // The sites an admin lists show the pages declared for it, and the sign-in, in a frame.
+    let document = root.join("bundles/notes/assets/_sf/public/index.html");
+    std::fs::create_dir_all(document.parent().unwrap()).unwrap();
+    std::fs::write(&document, "<html></html>").unwrap();
+    let ancestors = |path: &str| {
+        let policy = get(path, "")
+            .header("content-security-policy")
+            .unwrap()
+            .to_owned();
+        let at = policy.find("frame-ancestors").unwrap();
+        policy[at..].to_owned()
+    };
+    assert_eq!(ancestors("/chat"), "frame-ancestors 'self'");
+    assert_eq!(ancestors("/_sf/guest"), "frame-ancestors 'none'");
+    let data = root.join("state/apps/notes/data");
+    sf_host::set_embeds(&data, &["https://shop.example".to_owned()]).unwrap();
+    let shop = "frame-ancestors 'self' https://shop.example";
+    assert_eq!(ancestors("/chat"), shop);
+    assert_eq!(ancestors("/help"), "frame-ancestors 'self'");
+    assert_eq!(ancestors("/_sf/guest"), shop);
+    assert_eq!(get("/_sf/guest", "").header("x-frame-options"), None);
+    let sign_out = |dest: &str| {
+        let dest = format!("Sec-Fetch-Dest: {dest}\r\n");
+        let out = request_with(&url, &notes, "POST", "/_sf/guest/sign-out", "", "", &dest);
+        out.header("set-cookie").unwrap().to_owned()
+    };
+    assert!(sign_out("iframe").contains("SameSite=None; Partitioned"));
+    assert!(sign_out("document").contains("SameSite=Lax"));
+    std::fs::remove_file(&document).unwrap();
 
     // The link a page gives tells the app what it opens, whatever the client says it does.
     let secret = "s".repeat(43);

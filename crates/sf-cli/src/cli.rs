@@ -71,6 +71,8 @@ pub enum Command {
     Errors(ErrorsArgs),
     /// What an app may use (requests, mails, calls outside, storage), and what it used
     Quotas(QuotasArgs),
+    /// The sites that may show the `embed` pages of an app in a frame
+    Embeds(EmbedsArgs),
     /// The mails of an app, and the addresses the apps no longer write to
     #[command(subcommand)]
     Mail(MailCommand),
@@ -252,6 +254,20 @@ pub struct QuotasArgs {
     /// Takes a limit away: the platform's own applies again (may be repeated)
     #[arg(long, value_name = "NAME")]
     pub reset: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct EmbedsArgs {
+    #[command(flatten)]
+    pub at: WhereArgs,
+
+    /// Lets a site show them: `https://www.example.com` (may be repeated)
+    #[arg(long, value_name = "SITE")]
+    pub add: Vec<String>,
+
+    /// No longer lets it (may be repeated)
+    #[arg(long, value_name = "SITE")]
+    pub remove: Vec<String>,
 }
 
 #[derive(Debug, Subcommand)]

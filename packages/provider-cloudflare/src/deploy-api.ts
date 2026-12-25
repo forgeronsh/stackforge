@@ -743,6 +743,23 @@ export async function deployApi(
       if (found === null) return apiError(404, "SF7001", `There is no app ${app} in ${label}.`);
       return "message" in found ? apiError(409, "SF7001", found.message) : ok(found);
     }
+    // Which sites may show its pages in a frame: the owner's to say.
+    if (parts.length === 5 && parts[4] === "embeds") {
+      if (organization.owner !== signed.account)
+        return apiError(403, "SF7002", `Only the owner of ${org} says which sites show its apps.`);
+      if (request.method !== "GET" && request.method !== "POST")
+        return apiError(405, "SF7001", "GET, or POST {sites}.");
+      const set = operations["admin.embeds.set"].args.omit({ app: true }).safeParse(body());
+      if (request.method === "POST" && !set.success)
+        return apiError(400, "SF7001", `The sites are malformed: ${set.error.message}`);
+      const found = await host.appEmbeds(
+        app,
+        request.method === "POST" ? set.data?.sites : undefined,
+      );
+      return found === null
+        ? apiError(404, "SF7001", `There is no app ${app} in ${label}.`)
+        : ok(found);
+    }
     // Pausing an app, or running it again, is its owner's, whoever made it.
     if (parts.length === 5 && parts[4] === "pause") {
       if (organization.owner !== signed.account)

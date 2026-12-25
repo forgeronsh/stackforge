@@ -103,6 +103,10 @@ pub struct HostOps {
     pub admin_connectors_list: HostOpsAdminConnectorsList,
     #[serde(rename = "admin.connectors.set")]
     pub admin_connectors_set: HostOpsAdminConnectorsSet,
+    #[serde(rename = "admin.embeds.get")]
+    pub admin_embeds_get: HostOpsAdminEmbedsGet,
+    #[serde(rename = "admin.embeds.set")]
+    pub admin_embeds_set: HostOpsAdminEmbedsSet,
     #[serde(rename = "admin.errors.list")]
     pub admin_errors_list: HostOpsAdminErrorsList,
     #[serde(rename = "admin.logs.run")]
@@ -6480,6 +6484,405 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsAdminConnectorsSetArgsUrl {
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminConnectorsSetResult {
     pub updated_at: ::chrono::DateTime<::chrono::offset::Utc>,
+}
+#[doc = "`HostOpsAdminEmbedsGet`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminEmbedsGet {
+    pub args: HostOpsAdminEmbedsGetArgs,
+    pub result: HostOpsAdminEmbedsGetResult,
+}
+#[doc = "`HostOpsAdminEmbedsGetArgs`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminEmbedsGetArgs {
+    pub app: HostOpsAdminEmbedsGetArgsApp,
+}
+#[doc = "`HostOpsAdminEmbedsGetArgsApp`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminEmbedsGetArgsApp(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminEmbedsGetArgsApp {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminEmbedsGetArgsApp> for ::std::string::String {
+    fn from(value: HostOpsAdminEmbedsGetArgsApp) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminEmbedsGetArgsApp {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 63usize {
+            return Err("longer than 63 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminEmbedsGetArgsApp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminEmbedsGetArgsApp {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminEmbedsGetArgsApp {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminEmbedsGetArgsApp {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminEmbedsGetResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminEmbedsGetResult {
+    pub sites: ::std::vec::Vec<HostOpsAdminEmbedsGetResultSitesItem>,
+}
+#[doc = "`HostOpsAdminEmbedsGetResultSitesItem`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminEmbedsGetResultSitesItem(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminEmbedsGetResultSitesItem {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminEmbedsGetResultSitesItem> for ::std::string::String {
+    fn from(value: HostOpsAdminEmbedsGetResultSitesItem) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminEmbedsGetResultSitesItem {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 264usize {
+            return Err("longer than 264 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(
+            || {
+                :: regress :: Regex :: with_flags ("^(?:https:\\/\\/[a-z0-9-]+(?:\\.[a-z0-9-]+)*|http:\\/\\/(?:[a-z0-9-]+\\.)?localhost)(?::[0-9]{1,5})?$" , "u") . unwrap ()
+            },
+        );
+        if PATTERN.find(value).is_none() {
+            return Err ("doesn't match pattern \"^(?:https:\\/\\/[a-z0-9-]+(?:\\.[a-z0-9-]+)*|http:\\/\\/(?:[a-z0-9-]+\\.)?localhost)(?::[0-9]{1,5})?$\"" . into ()) ;
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminEmbedsGetResultSitesItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminEmbedsGetResultSitesItem {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminEmbedsGetResultSitesItem {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminEmbedsGetResultSitesItem {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminEmbedsSet`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminEmbedsSet {
+    pub args: HostOpsAdminEmbedsSetArgs,
+    pub result: HostOpsAdminEmbedsSetResult,
+}
+#[doc = "`HostOpsAdminEmbedsSetArgs`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminEmbedsSetArgs {
+    pub app: HostOpsAdminEmbedsSetArgsApp,
+    pub sites: ::std::vec::Vec<HostOpsAdminEmbedsSetArgsSitesItem>,
+}
+#[doc = "`HostOpsAdminEmbedsSetArgsApp`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminEmbedsSetArgsApp(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminEmbedsSetArgsApp {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminEmbedsSetArgsApp> for ::std::string::String {
+    fn from(value: HostOpsAdminEmbedsSetArgsApp) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminEmbedsSetArgsApp {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 63usize {
+            return Err("longer than 63 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminEmbedsSetArgsApp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminEmbedsSetArgsApp {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminEmbedsSetArgsApp {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminEmbedsSetArgsApp {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminEmbedsSetArgsSitesItem`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminEmbedsSetArgsSitesItem(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminEmbedsSetArgsSitesItem {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminEmbedsSetArgsSitesItem> for ::std::string::String {
+    fn from(value: HostOpsAdminEmbedsSetArgsSitesItem) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminEmbedsSetArgsSitesItem {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 264usize {
+            return Err("longer than 264 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(
+            || {
+                :: regress :: Regex :: with_flags ("^(?:https:\\/\\/[a-z0-9-]+(?:\\.[a-z0-9-]+)*|http:\\/\\/(?:[a-z0-9-]+\\.)?localhost)(?::[0-9]{1,5})?$" , "u") . unwrap ()
+            },
+        );
+        if PATTERN.find(value).is_none() {
+            return Err ("doesn't match pattern \"^(?:https:\\/\\/[a-z0-9-]+(?:\\.[a-z0-9-]+)*|http:\\/\\/(?:[a-z0-9-]+\\.)?localhost)(?::[0-9]{1,5})?$\"" . into ()) ;
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminEmbedsSetArgsSitesItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminEmbedsSetArgsSitesItem {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminEmbedsSetArgsSitesItem {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminEmbedsSetArgsSitesItem {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminEmbedsSetResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminEmbedsSetResult {
+    pub sites: ::std::vec::Vec<HostOpsAdminEmbedsSetResultSitesItem>,
+}
+#[doc = "`HostOpsAdminEmbedsSetResultSitesItem`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminEmbedsSetResultSitesItem(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminEmbedsSetResultSitesItem {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminEmbedsSetResultSitesItem> for ::std::string::String {
+    fn from(value: HostOpsAdminEmbedsSetResultSitesItem) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminEmbedsSetResultSitesItem {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 264usize {
+            return Err("longer than 264 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(
+            || {
+                :: regress :: Regex :: with_flags ("^(?:https:\\/\\/[a-z0-9-]+(?:\\.[a-z0-9-]+)*|http:\\/\\/(?:[a-z0-9-]+\\.)?localhost)(?::[0-9]{1,5})?$" , "u") . unwrap ()
+            },
+        );
+        if PATTERN.find(value).is_none() {
+            return Err ("doesn't match pattern \"^(?:https:\\/\\/[a-z0-9-]+(?:\\.[a-z0-9-]+)*|http:\\/\\/(?:[a-z0-9-]+\\.)?localhost)(?::[0-9]{1,5})?$\"" . into ()) ;
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminEmbedsSetResultSitesItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminEmbedsSetResultSitesItem {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminEmbedsSetResultSitesItem {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminEmbedsSetResultSitesItem {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 #[doc = "`HostOpsAdminErrorsList`"]
 #[derive(

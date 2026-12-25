@@ -70,6 +70,7 @@ export type DeployOrgHost = Remote<
     | "deploys"
     | "readTelemetry"
     | "appQuotas"
+    | "appEmbeds"
     | "appPause"
     | "setAppPause"
     | "settleHeldMails"

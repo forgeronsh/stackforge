@@ -1381,6 +1381,10 @@ export class Engine {
             set: (app: string, name: string, limit: number | null) =>
               call("admin.quotas.set", { app, name, limit }),
           },
+          embeds: {
+            get: (app: string) => call("admin.embeds.get", { app }),
+            set: (app: string, sites: string[]) => call("admin.embeds.set", { app, sites }),
+          },
           mail: {
             blocked: (filter: Record<string, unknown> = {}) => call("admin.mail.blocked", filter),
             unblock: async (email: string) =>

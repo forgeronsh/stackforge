@@ -365,6 +365,10 @@ pub enum HostCallOp {
     AdminQuotasGet,
     #[serde(rename = "admin.quotas.set")]
     AdminQuotasSet,
+    #[serde(rename = "admin.embeds.get")]
+    AdminEmbedsGet,
+    #[serde(rename = "admin.embeds.set")]
+    AdminEmbedsSet,
     #[serde(rename = "admin.mail.blocked")]
     AdminMailBlocked,
     #[serde(rename = "admin.mail.unblock")]
@@ -486,6 +490,8 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AdminAiUsage => f.write_str("admin.ai.usage"),
             Self::AdminQuotasGet => f.write_str("admin.quotas.get"),
             Self::AdminQuotasSet => f.write_str("admin.quotas.set"),
+            Self::AdminEmbedsGet => f.write_str("admin.embeds.get"),
+            Self::AdminEmbedsSet => f.write_str("admin.embeds.set"),
             Self::AdminMailBlocked => f.write_str("admin.mail.blocked"),
             Self::AdminMailUnblock => f.write_str("admin.mail.unblock"),
         }
@@ -594,6 +600,8 @@ impl ::std::str::FromStr for HostCallOp {
             "admin.ai.usage" => Ok(Self::AdminAiUsage),
             "admin.quotas.get" => Ok(Self::AdminQuotasGet),
             "admin.quotas.set" => Ok(Self::AdminQuotasSet),
+            "admin.embeds.get" => Ok(Self::AdminEmbedsGet),
+            "admin.embeds.set" => Ok(Self::AdminEmbedsSet),
             "admin.mail.blocked" => Ok(Self::AdminMailBlocked),
             "admin.mail.unblock" => Ok(Self::AdminMailUnblock),
             _ => Err("invalid value".into()),

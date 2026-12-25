@@ -206,6 +206,19 @@ impl sf_host::Admin for AdminFor {
                 Ok(json!({ "quotas": sf_host::read_quotas(&data_of(admin, text("app"))?)? }))
             }
             "admin.quotas.set" => quota_set(admin, args),
+            "admin.embeds.get" => {
+                Ok(json!({ "sites": sf_host::read_embeds(&data_of(admin, text("app"))?)? }))
+            }
+            "admin.embeds.set" => {
+                let sites = args.get("sites").and_then(Value::as_array);
+                let sites: Vec<String> = sites
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|site| site.as_str().map(str::to_owned))
+                    .collect();
+                let data = data_of(admin, text("app"))?;
+                Ok(json!({ "sites": sf_host::set_embeds(&data, &sites)? }))
+            }
             "admin.mail.blocked" | "admin.mail.unblock" => blocked_mail(admin, op, args),
             "admin.secrets.list" => secrets_list(admin, text("app")),
             "admin.secrets.set" | "admin.secrets.delete" => {

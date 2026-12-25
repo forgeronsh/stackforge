@@ -12,7 +12,8 @@
 //!
 //! Files under `/_sf/pages/` have a hash in their name: cached for a year. Every other file is
 //! revalidated, with an `ETag` (the file's SHA-256), and a matching `If-None-Match` gets a 304.
-//! No page of another address may show an app's page in a frame.
+//! No page of another address may show an app's page in a frame, but for the `embed` pages at its
+//! public address, for the sites an admin listed (`public.rs`).
 
 use std::path::{Component, Path, PathBuf};
 
