@@ -829,7 +829,7 @@ fn audit_search(admin: &OrgAdmin, args: &Value) -> OpResult {
     }
     let person = args.get("person").and_then(Value::as_str);
     let decision = args.get("decision").and_then(Value::as_str);
-    let before = args.get("before").and_then(Value::as_str);
+    let before = args.get("before").and_then(Value::as_str).map(instant);
     let limit = args
         .get("limit")
         .and_then(Value::as_u64)
@@ -851,23 +851,34 @@ fn audit_search(admin: &OrgAdmin, args: &Value) -> OpResult {
         events.extend(found.into_iter().map(|e| e.0).filter(|e| {
             person.is_none_or(|p| e.pointer("/actor/id").and_then(Value::as_str) == Some(p))
                 && decision.is_none_or(|d| e.get("decision").and_then(Value::as_str) == Some(d))
-                && before
-                    .is_none_or(|b| e.get("at").and_then(Value::as_str).is_some_and(|at| at < b))
+                && before.is_none_or(|b| {
+                    e.get("at")
+                        .and_then(Value::as_str)
+                        .is_some_and(|at| instant(at) < b)
+                })
         }));
     }
-    let key = |e: &Value| {
-        (
-            e.get("at")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            e.get("seq").and_then(Value::as_u64).unwrap_or_default(),
-        )
-    };
-    events.sort_by_key(|e| std::cmp::Reverse(key(e)));
+    newest_first(&mut events);
     let more = events.len() > limit;
     events.truncate(limit);
     Ok(json!({ "events": events, "more": more }))
+}
+
+/// When `at` is. As text, `09:00:00Z` (a whole second, written without its milliseconds) would come
+/// after `09:00:00.250Z`.
+fn instant(at: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::parse_from_rfc3339(at)
+        .ok()
+        .map(|at| at.to_utc())
+}
+
+fn newest_first(events: &mut [Value]) {
+    events.sort_by_cached_key(|e| {
+        std::cmp::Reverse((
+            e.get("at").and_then(Value::as_str).and_then(instant),
+            e.get("seq").and_then(Value::as_u64).unwrap_or_default(),
+        ))
+    });
 }
 
 #[cfg(test)]
@@ -875,6 +886,18 @@ mod tests {
     use super::*;
 
     use crate::sign_in::SignInConfig;
+
+    #[test]
+    fn an_event_on_a_whole_second_comes_before_the_later_ones_of_that_second() {
+        let mut events = vec![
+            json!({ "seq": 1, "at": "2026-12-25T09:00:00.250Z" }),
+            json!({ "seq": 0, "at": "2026-12-25T09:00:00Z" }),
+            json!({ "seq": 2, "at": "2026-12-25T09:00:01Z" }),
+        ];
+        newest_first(&mut events);
+        let order: Vec<u64> = events.iter().map(|e| e["seq"].as_u64().unwrap()).collect();
+        assert_eq!(order, [2, 1, 0]);
+    }
 
     struct Fixture {
         dir: PathBuf,
