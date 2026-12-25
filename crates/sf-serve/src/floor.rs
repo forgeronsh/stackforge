@@ -11,9 +11,10 @@ use sf_core::access::ADMIN_TEAM;
 use sf_front::{ByLabel, Front};
 use tokio::sync::{Mutex, Notify};
 
+use crate::agreements;
 use crate::dev::{DevError, DevEvent};
 use crate::holds;
-use crate::install::{self, Ground, LiveApp, SetHold};
+use crate::install::{self, Ground, LiveApp, SetAgreement, SetHold};
 use crate::mcp::McpApp;
 use crate::removed::{self, Removed};
 use crate::serve::{AppConfig, AppSlot, ServeError, ServeEvent, check_label};
@@ -245,6 +246,47 @@ impl Floor {
         Ok(json!({ "people": people, "rows": rows }))
     }
 
+    /// What the live version of an app asks for of the Enclave (`data` of its manifest).
+    fn asked(&self, label: &str) -> std::io::Result<Value> {
+        let manifest = self.home(label).join("live").join("manifest.json");
+        let mut manifest: Value = match std::fs::read(manifest) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            // It has no version yet.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Value::Null),
+            Err(e) => return Err(e),
+        };
+        Ok(manifest
+            .get_mut("data")
+            .map(Value::take)
+            .unwrap_or_default())
+    }
+
+    /// The Enclave fields the apps ask for, and what was agreed to.
+    pub(crate) fn agreements(&self) -> std::io::Result<Vec<Value>> {
+        let mut all = Vec::new();
+        for label in self.found() {
+            let asked = self.asked(&label)?;
+            all.extend(agreements::of(&self.ground.state_dir, &label, &asked)?);
+        }
+        Ok(all)
+    }
+
+    /// Agrees to what an app asks for in a data domain, or no more; false when it asks nothing there.
+    pub(crate) async fn set_agreement(&self, set: &SetAgreement) -> std::io::Result<bool> {
+        let _turn = self.turn.lock().await;
+        if !self.found().contains(&set.app) {
+            return Ok(false);
+        }
+        let terms = agreements::Terms {
+            days: set.days,
+            per_day: set.per_day,
+        };
+        let terms = (!set.ended).then_some(&terms);
+        let asked = self.asked(&set.app)?;
+        let state = &self.ground.state_dir;
+        agreements::set(state, &set.app, &asked, &set.domain, terms)
+    }
+
     /// Holds a person or a row, or no more without a reason; false when there is none such.
     pub(crate) async fn set_hold(&self, asked: &SetHold) -> std::io::Result<bool> {
         let _turn = self.turn.lock().await;
@@ -327,6 +369,7 @@ impl Floor {
         let state = &self.ground.state_dir;
         let one = if self.installed.get(label).is_some() {
             self.forget(label).await;
+            agreements::forget_app(state, label)?;
             Some(removed::set_aside(state, label, &self.home(label), days)?)
         } else {
             let mut last = self.removed()?.into_iter().rfind(|r| r.app == label);

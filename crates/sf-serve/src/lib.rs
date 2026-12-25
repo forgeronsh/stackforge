@@ -7,6 +7,7 @@ mod accounts;
 pub mod acme;
 mod admin;
 pub mod agent;
+mod agreements;
 pub mod ai;
 mod app;
 mod archive;

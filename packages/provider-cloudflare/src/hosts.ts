@@ -7,7 +7,7 @@ import { instanceHeader, actorHeader, type Outsider, type PersonAbout } from "./
 import { euStub, euStubOf } from "./jurisdiction.ts";
 import { connect } from "cloudflare:sockets";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
-import type { AgentCall } from "@stackforge/host-core";
+import type { Agreement, AgentCall } from "@stackforge/host-core";
 import {
   type Connection,
   hostError,
@@ -53,6 +53,7 @@ import {
   isSearchTable,
   dropHistory,
   cutAudit,
+  enclaveKey,
   eraseAgain,
   type Erased,
   erasedRows,
@@ -61,6 +62,7 @@ import {
   keepFields,
   keepHistory,
   keepRetention,
+  recordedAgreement,
   dropHolds,
   heldRows,
   holdPeople,
@@ -284,6 +286,8 @@ interface DirectoryHost extends DurableObject {
     teams: Record<string, { name: string }>;
     /** What was given to its settings and flags (`GivenSetting[]`, in JSON). */
     settings: string;
+    /** What the Organization agreed to for its Enclave fields, by data domain. */
+    agreements?: Record<string, Agreement>;
   }>;
   /** Why a version of the app may not run any more (revoked since, or expired); else `null`. */
   goneVersion(app: string, digest: string): Promise<string | null>;
@@ -437,6 +441,7 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
       hostVersion: "0.0.0-cloud",
       resources: header.resources,
       agreements: header.agreements,
+      enclave: header.enclave,
       grants: header.grants,
       integrity: header.integrity,
       network: header.network,
@@ -1165,6 +1170,7 @@ interface Directory {
   people: Record<string, ListedPerson>;
   teams: Record<string, { name: string }>;
   settings: GivenSetting[];
+  agreements?: Record<string, Agreement>;
 }
 
 /**
@@ -2907,6 +2913,28 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return actor.kind === "job" ? { kind: "job", id: actor.name } : actor;
   }
 
+  /** Who keeps the Enclave fields of the app: the key comes from the platform's secret. */
+  #enclave(config: AppHostConfig): Pick<HostDeps, "enclave"> {
+    const { SF_BACKUP_KEY: secret } = this.env;
+    const { enclave: uses, agreements: agreed } = config.setup;
+    if (uses === undefined) return {};
+    // A recording (the conformance suite): no Organization agrees to anything.
+    if (this.#orgOf(config) === null)
+      return {
+        enclave: {
+          key: () => new Uint8Array(32).fill(7),
+          agreement: recordedAgreement(uses, agreed),
+        },
+      };
+    if (secret === undefined) return {};
+    return {
+      enclave: {
+        key: () => enclaveKey(secret, config.name!),
+        agreement: (domain) => this.#directory?.agreements?.[domain] ?? null,
+      },
+    };
+  }
+
   /**
    * The addresses `blob.url` hands out, for an app installed in an Organization: the front door
    * of its own address checks them (see file-url.ts). Without a bucket, a domain or the secret,
@@ -3251,6 +3279,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       quotas: this.#quotas,
       telemetry: this.#telemetry,
       ...this.#fileUrls(config),
+      ...this.#enclave(config),
       ...pictures(this.env.SF_LOADER, bucket, this.ctx.id.toString()),
       ...(bucket === undefined
         ? {}

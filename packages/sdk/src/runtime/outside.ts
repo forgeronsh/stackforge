@@ -23,6 +23,7 @@ export const CLOSED_OUTSIDE: ReadonlySet<string> = new Set([
   "bridges",
   "db",
   "directory",
+  "enclave",
   "files",
   "guests",
   "kv",

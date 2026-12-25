@@ -4,6 +4,7 @@
  * `AppBundle::read`.
  */
 import type { ConnectorDeclaration } from "../connectors.ts";
+import type { EnclaveRequest } from "../enclave.ts";
 import { declaredSettings, type DeclaredSettings } from "../settings.ts";
 import {
   BUNDLE_INDEX,
@@ -89,6 +90,8 @@ export interface Parsed {
   guests?: GuestRules;
   secrets: SecretDeclaration[];
   connectors: ConnectorDeclaration[];
+  /** Its Enclave fields (`data` of the manifest); absent, it has none. */
+  enclave?: EnclaveRequest[];
   /** Its settings and flags; absent, it has none. */
   settings?: DeclaredSettings;
   /** The realtime channels the manifest declares, by name (`resources.realtime`). */
@@ -156,6 +159,9 @@ export async function parseRelease(
       mail: mailOf(manifest),
       ...guestsOf(manifest),
       ...computesOf(manifest),
+      ...(Array.isArray(manifest.data) && manifest.data.length > 0
+        ? { enclave: manifest.data as EnclaveRequest[] }
+        : {}),
       ...((manifest.settings ?? manifest.flags) === undefined
         ? {}
         : { settings: declaredSettings(manifest) }),

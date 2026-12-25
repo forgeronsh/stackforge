@@ -667,6 +667,12 @@ pub enum HostCommand {
     Retention(HostRetentionArgs),
     /// How long the audit log of the apps is kept, or set it
     AuditRetention(KeepAudit),
+    /// The protected fields the apps ask for, and what was agreed to
+    Agreements,
+    /// Let an app open the protected fields it asks for in a data domain
+    Agree(AgreeArgs),
+    /// Close them again, at once
+    EndAgreement(AgreementOf),
     /// What nothing erases for now: people, and rows of the apps
     Holds,
     /// Hold a person or a row, for a dispute say: nothing erases them until you end it
@@ -900,6 +906,12 @@ pub enum OrgCommand {
     Retention(OrgRetentionArgs),
     /// How long the audit log of the apps is kept, or set it
     AuditRetention(OrgAuditRetentionArgs),
+    /// The protected fields the apps ask for, and what was agreed to
+    Agreements(OrgPlaceArgs),
+    /// Let an app open the protected fields it asks for in a data domain
+    Agree(OrgAgreeArgs),
+    /// Close them again, at once
+    EndAgreement(OrgEndAgreementArgs),
     /// What nothing erases for now: people, and rows of the apps
     Holds(OrgPlaceArgs),
     /// Hold a person or a row, for a dispute say: nothing erases them until you end it
@@ -1146,6 +1158,43 @@ pub struct KeepAudit {
 pub struct OrgAuditRetentionArgs {
     #[command(flatten)]
     pub keep: KeepAudit,
+    #[command(flatten)]
+    pub at: OrgPlaceArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct AgreementOf {
+    /// The app
+    pub app: String,
+    /// The data domain, as `agreements` shows it (`acme.payroll`)
+    #[arg(long)]
+    pub domain: String,
+}
+
+#[derive(Debug, Args)]
+pub struct AgreeArgs {
+    #[command(flatten)]
+    pub of: AgreementOf,
+    /// For how many days; without it, until you end it
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=36_500))]
+    pub days: Option<u16>,
+    /// How many rows may be opened in a day, by everybody
+    #[arg(long, value_name = "ROWS", value_parser = clap::value_parser!(u32).range(1..=1_000_000))]
+    pub per_day: Option<u32>,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgAgreeArgs {
+    #[command(flatten)]
+    pub agree: AgreeArgs,
+    #[command(flatten)]
+    pub at: OrgPlaceArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgEndAgreementArgs {
+    #[command(flatten)]
+    pub of: AgreementOf,
     #[command(flatten)]
     pub at: OrgPlaceArgs,
 }

@@ -58,6 +58,18 @@ pub fn run(term: &Term, args: &HostArgs) -> Result<Exit, Failure> {
                 None => socket.json("GET", "/v1/audit", &Value::Null),
             })
         }
+        HostCommand::Agreements => {
+            let all = Socket::of(path)?.json("GET", "/v1/agreements", &Value::Null)?;
+            Ok(crate::agreements::show(term, &all))
+        }
+        HostCommand::Agree(agree) => {
+            let all = Socket::of(path)?.json("POST", "/v1/agreements", &agree.request())?;
+            Ok(crate::agreements::show(term, &all))
+        }
+        HostCommand::EndAgreement(of) => {
+            let all = Socket::of(path)?.json("POST", "/v1/agreements", &of.end())?;
+            Ok(crate::agreements::show(term, &all))
+        }
         HostCommand::Holds => {
             let held = Socket::of(path)?.json("GET", "/v1/holds", &Value::Null)?;
             Ok(crate::holds::show(term, &held))

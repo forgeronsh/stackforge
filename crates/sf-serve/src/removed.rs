@@ -162,8 +162,9 @@ fn register(state: &Path) -> std::io::Result<Vec<Erased>> {
 /// those that wait stay as they are, those erased do not come back. Their labels.
 pub(crate) fn replay(state: &Path, fresh: &Path, created: i64) -> std::io::Result<Vec<String>> {
     let erased = register(state)?;
-    // The register of now knows all that the one of the backup does, and what is held now stays so.
-    for name in [REGISTER, crate::holds::PEOPLE] {
+    // The register of now knows all that the one of the backup does, and what is held or
+    // agreed to now stays so.
+    for name in [REGISTER, crate::holds::PEOPLE, crate::agreements::FILE] {
         if state.join(name).exists() && fresh.join(name).exists() {
             std::fs::remove_file(fresh.join(name))?;
         }

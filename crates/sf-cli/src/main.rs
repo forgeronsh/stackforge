@@ -5,6 +5,7 @@
 //! Local Runtime (sf-serve).
 
 mod agent;
+mod agreements;
 mod ai;
 mod audit;
 mod build;
@@ -129,6 +130,9 @@ fn main() -> ExitCode {
         Command::Org(OrgCommand::Removed(args)) => org::removed(&term, &args),
         Command::Org(OrgCommand::PutBack(args)) => org::put_back(&term, &args),
         Command::Org(OrgCommand::Retention(args)) => retention::org(&term, &args),
+        Command::Org(OrgCommand::Agreements(args)) => agreements::org_list(&term, &args),
+        Command::Org(OrgCommand::Agree(args)) => agreements::org_agree(&term, &args),
+        Command::Org(OrgCommand::EndAgreement(args)) => agreements::org_end(&term, &args),
         Command::Org(OrgCommand::AuditRetention(args)) => retention::org_audit(&term, &args),
         Command::Org(OrgCommand::Holds(at)) => holds::org_list(&term, &at),
         Command::Org(OrgCommand::Hold(args)) => holds::org_hold(&term, &args),

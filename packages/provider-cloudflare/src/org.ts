@@ -166,6 +166,8 @@ import type {
   WebhookTry,
   PersonHold,
   RowHold,
+  Agreement,
+  EnclaveRequest,
   MailLogLine,
   Retention,
 } from "@stackforge/host-core";
@@ -348,6 +350,10 @@ const SCHEMA = [
   // a restore must not end a hold.
   `CREATE TABLE IF NOT EXISTS sf_hold (person TEXT PRIMARY KEY, why TEXT NOT NULL, at TEXT NOT NULL,
     by TEXT NOT NULL)`,
+  // What the Organization agreed to for the Enclave fields of its apps. Not in a backup: a restore
+  // must not bring back an agreement that ended.
+  `CREATE TABLE IF NOT EXISTS sf_agreement (app TEXT NOT NULL, domain TEXT NOT NULL,
+    agreement TEXT NOT NULL, PRIMARY KEY (app, domain))`,
   // The mail servers of the Organization its apps write through; their passwords are in the Vault.
   `CREATE TABLE IF NOT EXISTS sf_mail_sender (app TEXT PRIMARY KEY, sender TEXT NOT NULL,
     updated INTEGER NOT NULL, updated_by TEXT NOT NULL)`,
@@ -381,6 +387,7 @@ const APP_LEFTOVERS = [
   "sf_app_request",
   "sf_app_pause",
   "machine_access",
+  "sf_agreement",
 ] as const;
 /** How long a removed app can be put back, unless its owner says otherwise, and at most. */
 export const REMOVED_DAYS = { default: 30, max: 365 } as const;
@@ -825,6 +832,13 @@ const restored = (table: string) => DIRECTORY.has(table) && table !== "sf_instal
 export interface Holds {
   people: (PersonHold & { email: string | null })[];
   rows: (RowHold & { app: string })[];
+}
+
+/** What an app asks for in a data domain, and what the Organization agreed to. */
+export interface AgreementView extends EnclaveRequest {
+  app: string;
+  /** `null`: nothing opens. */
+  agreement: (Agreement & { by: string; at: string }) | null;
 }
 
 /** One backup, as sealed. */
@@ -1339,8 +1353,11 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
      * of a Durable Object's stub cannot follow a JSON value, which holds itself.
      */
     settings: string;
+    agreements?: Record<string, Agreement>;
   } {
+    const agreements = app === undefined ? {} : this.#agreementsOf(app);
     return {
+      ...(Object.keys(agreements).length === 0 ? {} : { agreements }),
       settings: JSON.stringify(app === undefined ? [] : this.#settings().given(app)),
       people: Object.fromEntries(
         this.people().map((p) => [
@@ -2360,6 +2377,62 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       { at, action: why === null ? "hold-ended" : "hold", version: "", table, row, by },
     ]);
     return this.holds();
+  }
+
+  #agreementsOf(app: string): Record<string, NonNullable<AgreementView["agreement"]>> {
+    const rows = this.#rows("SELECT domain, agreement FROM sf_agreement WHERE app = ?", app);
+    return Object.fromEntries(
+      rows.map(([domain, given]) => [String(domain), JSON.parse(String(given))]),
+    );
+  }
+
+  /** What the live versions of the apps ask for of their Enclave fields, and what was agreed. */
+  agreements(): AgreementView[] {
+    return this.#hostedApps().flatMap((app) => {
+      const given = this.#agreementsOf(app);
+      const asked = this.installState(app)?.current?.enclave ?? [];
+      return asked.map((one) => ({ ...one, app, agreement: given[one.domain] ?? null }));
+    });
+  }
+
+  /**
+   * Agrees to what the live version of an app asks for in a data domain, or no more when `terms` is
+   * null. A field that a later version adds waits for another agreement. `null`: it asks nothing there.
+   */
+  async setAgreement(
+    name: string,
+    domain: string,
+    terms: { days: number | null; perDay: number | null } | null,
+    by: string,
+  ): Promise<AgreementView[] | null> {
+    const asked = this.agreements().find(
+      (one) => (one.app === name || this.#addressOf(one.app) === name) && one.domain === domain,
+    );
+    if (asked === undefined) return null;
+    const { app, mode, fields } = asked;
+    const now = Date.now();
+    const at = rfc3339(now);
+    const { sql } = this.ctx.storage;
+    if (terms === null)
+      sql.exec("DELETE FROM sf_agreement WHERE app = ? AND domain = ?", app, domain);
+    else {
+      const { days, perDay } = terms;
+      const agreement = {
+        ...{ mode, fields, by, at },
+        ...(days === null ? {} : { until: rfc3339(now + days * DAY_MS) }),
+        ...(perDay === null ? {} : { per_day: perDay }),
+      };
+      sql.exec(
+        "INSERT OR REPLACE INTO sf_agreement (app, domain, agreement) VALUES (?, ?, ?)",
+        ...[app, domain, JSON.stringify(agreement)],
+      );
+    }
+    this.#history(app, [
+      { at, action: terms === null ? "agreement-ended" : "agreement", version: "", domain, by },
+    ]);
+    // An end counts at once: it is not said before the app's host knows it.
+    await this.#appHost(this.#place().storage, app).directoryChanged();
+    return this.agreements();
   }
 
   /** How many days the audit log of the apps is kept; `null`: without end. */
@@ -3890,6 +3963,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
               r.kind === "database" ? { ...r, migrations: sqls } : r,
             ),
             agreements: [],
+            ...(release.enclave === undefined ? {} : { enclave: release.enclave }),
             grants: Object.keys(release.permissions),
             // What an admin approved: a version that names more hosts waits for an approval.
             network: networkTargets(release.permissions),
