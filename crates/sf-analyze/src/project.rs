@@ -1318,16 +1318,24 @@ fn check_not_ready(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut Ve
                     }
                 }
             }
-            // Its first users are the doors of the public address, which come next.
-            "action" | "query" | "route" | "page" => {
+            // The pages open to anyone are a module of their own, made of whole files: the code of
+            // a page for the members would leave with it.
+            "page" => {
+                let shut = |d: &Decl<'_>| {
+                    let audience = d.field("audience").and_then(Node::as_str);
+                    d.function == "page" && audience.unwrap_or("members") == "members"
+                };
                 if let Some(node) = d.field("audience")
-                    && node.as_str() != Some("members")
+                    && !shut(d)
+                    && decls
+                        .iter()
+                        .any(|other| other.path == d.path && shut(other))
                 {
                     findings.push(not_ready(
                         d.path,
                         node.range,
-                        "`audience: \"public\"`",
-                        "remove `audience`: the members reach it with their access level",
+                        "a page open to anyone in the file of one for the members",
+                        "give it a file of its own",
                     ));
                 }
             }

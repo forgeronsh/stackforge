@@ -7911,6 +7911,8 @@ pub enum HostOpsAdminQuotasGetResultQuotasItemName {
     RequestsPerPerson,
     #[serde(rename = "requests")]
     Requests,
+    #[serde(rename = "visits")]
+    Visits,
     #[serde(rename = "http_calls")]
     HttpCalls,
     #[serde(rename = "mail_recipients")]
@@ -7941,6 +7943,7 @@ impl ::std::fmt::Display for HostOpsAdminQuotasGetResultQuotasItemName {
         match *self {
             Self::RequestsPerPerson => f.write_str("requests_per_person"),
             Self::Requests => f.write_str("requests"),
+            Self::Visits => f.write_str("visits"),
             Self::HttpCalls => f.write_str("http_calls"),
             Self::MailRecipients => f.write_str("mail_recipients"),
             Self::Jobs => f.write_str("jobs"),
@@ -7955,6 +7958,7 @@ impl ::std::str::FromStr for HostOpsAdminQuotasGetResultQuotasItemName {
         match value {
             "requests_per_person" => Ok(Self::RequestsPerPerson),
             "requests" => Ok(Self::Requests),
+            "visits" => Ok(Self::Visits),
             "http_calls" => Ok(Self::HttpCalls),
             "mail_recipients" => Ok(Self::MailRecipients),
             "jobs" => Ok(Self::Jobs),
@@ -8075,6 +8079,8 @@ pub enum HostOpsAdminQuotasSetArgsName {
     RequestsPerPerson,
     #[serde(rename = "requests")]
     Requests,
+    #[serde(rename = "visits")]
+    Visits,
     #[serde(rename = "http_calls")]
     HttpCalls,
     #[serde(rename = "mail_recipients")]
@@ -8105,6 +8111,7 @@ impl ::std::fmt::Display for HostOpsAdminQuotasSetArgsName {
         match *self {
             Self::RequestsPerPerson => f.write_str("requests_per_person"),
             Self::Requests => f.write_str("requests"),
+            Self::Visits => f.write_str("visits"),
             Self::HttpCalls => f.write_str("http_calls"),
             Self::MailRecipients => f.write_str("mail_recipients"),
             Self::Jobs => f.write_str("jobs"),
@@ -8119,6 +8126,7 @@ impl ::std::str::FromStr for HostOpsAdminQuotasSetArgsName {
         match value {
             "requests_per_person" => Ok(Self::RequestsPerPerson),
             "requests" => Ok(Self::Requests),
+            "visits" => Ok(Self::Visits),
             "http_calls" => Ok(Self::HttpCalls),
             "mail_recipients" => Ok(Self::MailRecipients),
             "jobs" => Ok(Self::Jobs),
@@ -8170,6 +8178,8 @@ pub enum HostOpsAdminQuotasSetResultName {
     RequestsPerPerson,
     #[serde(rename = "requests")]
     Requests,
+    #[serde(rename = "visits")]
+    Visits,
     #[serde(rename = "http_calls")]
     HttpCalls,
     #[serde(rename = "mail_recipients")]
@@ -8200,6 +8210,7 @@ impl ::std::fmt::Display for HostOpsAdminQuotasSetResultName {
         match *self {
             Self::RequestsPerPerson => f.write_str("requests_per_person"),
             Self::Requests => f.write_str("requests"),
+            Self::Visits => f.write_str("visits"),
             Self::HttpCalls => f.write_str("http_calls"),
             Self::MailRecipients => f.write_str("mail_recipients"),
             Self::Jobs => f.write_str("jobs"),
@@ -8214,6 +8225,7 @@ impl ::std::str::FromStr for HostOpsAdminQuotasSetResultName {
         match value {
             "requests_per_person" => Ok(Self::RequestsPerPerson),
             "requests" => Ok(Self::Requests),
+            "visits" => Ok(Self::Visits),
             "http_calls" => Ok(Self::HttpCalls),
             "mail_recipients" => Ok(Self::MailRecipients),
             "jobs" => Ok(Self::Jobs),

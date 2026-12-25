@@ -746,6 +746,7 @@
                 "enum": [
                   "requests_per_person",
                   "requests",
+                  "visits",
                   "http_calls",
                   "mail_recipients",
                   "jobs",

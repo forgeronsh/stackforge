@@ -6,6 +6,7 @@
  */
 
 import { withBase } from "./base.ts";
+import { answerTo, PROOF_HEADER } from "./proof.ts";
 
 /** What travels as JSON: a date arrives as its RFC 3339 text. */
 export type Wire<T> = T extends Date
@@ -72,13 +73,36 @@ export async function query<D = unknown>(
   return (await reply(response)) as ResultOf<D>;
 }
 
-/** Runs an action. `action<typeof sayHello>("greetings.sayHello", { name: "Ada" })`. */
+/** The challenge of an action open to anyone (see `proof.ts`), if this is what came back. */
+async function challengeOf(response: Response): Promise<string | undefined> {
+  if (response.status !== 428) return undefined;
+  const body = (await response
+    .clone()
+    .json()
+    .catch(() => null)) as { error?: { challenge?: unknown } } | null;
+  const challenge = body?.error?.challenge;
+  return typeof challenge === "string" ? challenge : undefined;
+}
+
+/**
+ * Runs an action. `action<typeof sayHello>("greetings.sayHello", { name: "Ada" })`. At the public
+ * address of the app it first gives the proof of work the door asks for, about a second.
+ */
 export async function action<D = unknown>(name: string, input?: InputOf<D>): Promise<ResultOf<D>> {
-  const response = await fetch(withBase(`/api/${encodeURIComponent(name)}`), {
-    method: "POST",
-    headers: { accept: "application/json", "content-type": "application/json" },
-    credentials: "same-origin",
-    body: JSON.stringify(input ?? {}),
-  });
+  const send = (proof?: string) =>
+    fetch(withBase(`/api/${encodeURIComponent(name)}`), {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/json",
+        ...(proof === undefined ? {} : { [PROOF_HEADER]: proof }),
+      },
+      credentials: "same-origin",
+      body: JSON.stringify(input ?? {}),
+    });
+  let response = await send();
+  const challenge = await challengeOf(response);
+  const proof = challenge === undefined ? null : await answerTo(challenge);
+  if (proof !== null) response = await send(proof);
   return (await reply(response)) as ResultOf<D>;
 }

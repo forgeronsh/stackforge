@@ -433,7 +433,8 @@ impl Runtime {
         let actor_header = Arc::new(RwLock::new(header));
         let tickets = Arc::new(
             SignedTickets::new(crate::LOCAL_HOST, bundle.id.clone(), Clock::System)
-                .map_err(DevError::Random)?,
+                .map_err(DevError::Random)?
+                .with_quick_proofs(),
         );
         let listener = TcpListener::bind(("127.0.0.1", config.port))
             .await
@@ -633,6 +634,7 @@ impl Runtime {
                 mailer: None,
                 ai,
                 webhooks: bundle.webhooks.clone(),
+                open: bundle.open.clone(),
                 mail_triggers: bundle.mail_triggers.clone(),
                 faults: Some(self.controlled.faults()),
                 admin: None,
