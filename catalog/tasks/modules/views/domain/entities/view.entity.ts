@@ -34,6 +34,9 @@ export const View = entity("View", ViewSchema, {
   archive(view, now: Date): ViewRow {
     return make({ ...view, archivedAt: view.archivedAt ?? now });
   },
+  restore(view): ViewRow {
+    return make({ ...view, archivedAt: null });
+  },
   /** Who sees it: its owner; when shared, the members of its team, or everyone without one. */
   visibleTo(view, personId: string, teamMemberIds: readonly string[] | null): boolean {
     if (view.ownerId === personId) return true;

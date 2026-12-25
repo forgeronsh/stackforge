@@ -26,3 +26,14 @@ test("a duplicate goes to Duplicate, links to the original, its followers follow
     code: "CONFLICT",
   });
 });
+
+test("undo puts it back in triage, without the link", async () => {
+  const { app } = await withIssues();
+  await app.run(markDuplicate, { issue: "OPS-3", of: "OPS-1" });
+  const back = await app.run(markDuplicate, { issue: "OPS-3", of: "OPS-1", undo: true });
+  expect(back).toMatchObject({ family: "triage", duplicateOfId: null });
+  expect((await app.run(getIssue, { issue: "OPS-1" })).relations).toEqual([]);
+  await expect(
+    app.run(markDuplicate, { issue: "OPS-3", of: "OPS-1", undo: true }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+});

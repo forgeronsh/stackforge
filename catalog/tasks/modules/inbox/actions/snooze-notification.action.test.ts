@@ -12,6 +12,9 @@ test("a snoozed line comes back unread on time, and only its owner snoozes it", 
   const [line] = (await bob.run(listInbox, {})).items;
   await bob.run(snoozeNotification, { id: line!.id, until: new Date("2027-01-02T09:00:00Z") });
   expect((await bob.run(listInbox, {})).items).toEqual([]);
+  await bob.run(snoozeNotification, { id: line!.id, until: null });
+  expect((await bob.run(listInbox, {})).items).toHaveLength(1);
+  await bob.run(snoozeNotification, { id: line!.id, until: new Date("2027-01-02T09:00:00Z") });
   app.clock.set("2027-01-02T09:00:00Z");
   expect((await bob.run(listInbox, {})).unread).toBe(1);
   await expect(

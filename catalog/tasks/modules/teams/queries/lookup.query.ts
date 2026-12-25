@@ -8,10 +8,15 @@ export const lookup = query(
   {
     name: "teams.lookup",
     description:
-      "What a list of issues needs to name things: the teams the person can see, their statuses in workflow order and the labels their issues can carry.",
+      "What a list of issues needs to name things: the teams the person can see, their statuses in workflow order, the labels their issues can carry, and whether the person is an admin of the app.",
     access: "read",
     input: z.object({}),
-    output: z.object({ teams: z.array(Team), statuses: z.array(Status), labels: z.array(Label) }),
+    output: z.object({
+      teams: z.array(Team),
+      statuses: z.array(Status),
+      labels: z.array(Label),
+      admin: z.boolean(),
+    }),
   },
   async (_input, { db, teams, statuses, person }) => {
     const all: TeamRow[] = await teams.list({ orderBy: { name: "a-z" } });
@@ -33,6 +38,7 @@ export const lookup = query(
       teams: seen,
       statuses: own.length ? Status.sort(own[0]!, own) : [],
       labels: found.filter((l) => l.teamId === null || ids.has(l.teamId as string)),
+      admin: person.has("admin"),
     };
   },
 );

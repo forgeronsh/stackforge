@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { describe, readable, type Names } from "./activity.ts";
+import { describe, partsOf, withMentions, type Names } from "./activity.ts";
 
 const names: Names = {
   person: () => "Ada",
@@ -25,6 +25,22 @@ test("an id with no name left never shows", () => {
   expect(said("projectId", null, "pr_1")).toBe("changed the project");
 });
 
-test("a mention shows the name", () => {
-  expect(readable("Ask [Bob](person:p_bob) first")).toBe("Ask @Bob first");
+test("a mention stands apart from the text around it", () => {
+  expect(partsOf("Ask [Bob](person:p_bob) first")).toEqual([
+    { text: "Ask ", mention: false },
+    { text: "@Bob", mention: true },
+    { text: " first", mention: false },
+  ]);
+  expect(partsOf("No one")).toEqual([{ text: "No one", mention: false }]);
+});
+
+test("a name typed after @ becomes a mention, the longest one first", () => {
+  const people = [
+    { id: "p1", name: "Ana" },
+    { id: "p2", name: "Ana Silva" },
+  ];
+  expect(withMentions("Ask @Ana Silva, then @Ana.", people)).toBe(
+    "Ask [Ana Silva](person:p2), then [Ana](person:p1).",
+  );
+  expect(withMentions("@Anabelle or a@b.io", people)).toBe("@Anabelle or a@b.io");
 });

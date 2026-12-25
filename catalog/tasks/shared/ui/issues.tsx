@@ -1,368 +1,501 @@
-// How issues show: one line in a list, grouped and selectable, or cards in the columns of a
-// board that drag from one status to the next.
-import { BoxIcon, Calendar01Icon, Cancel01Icon } from "@forgeron/icons";
-import { Badge } from "@stackforge/ui/badge";
-import { Button } from "@stackforge/ui/button";
+// How issues show in a list: one line each, grouped, with the keyboard, a menu under the right
+// button, and a bar for what is ticked. Its marks are pickers: a click changes the issue there.
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@stackforge/ui/dropdown-menu";
+  ArchiveIcon,
+  BoxIcon,
+  Calendar01Icon,
+  Cancel01Icon,
+  Flag01Icon,
+  LinkIcon,
+  PlusIcon,
+  Timer01Icon,
+  UserCircleIcon,
+  ZapIcon,
+} from "@forgeron/icons";
+import type { ActionMenuEntry } from "@stackforge/ui/action-menu";
+import { Badge } from "@stackforge/ui/badge";
+import { ListGroup, ListRow, RowPick } from "@stackforge/ui/blocks/app-view";
+import { Button } from "@stackforge/ui/button";
+import { ContextMenu } from "@stackforge/ui/context-menu";
 import { PriorityGlyph, StatusGlyph, type PriorityLevel } from "@stackforge/ui/glyphs";
-import { Checkbox } from "@stackforge/ui/form";
 import { Icon } from "@stackforge/ui/icon";
-import { Count } from "@stackforge/ui/trame-marks";
-import { Link, navigate } from "@stackforge/sdk/pages";
-import { useContext, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { IconButton } from "@stackforge/ui/identity";
+import { DatePicker } from "@stackforge/ui/overlays";
+import { OptionPicker, PersonPicker, PriorityPicker } from "@stackforge/ui/pickers";
+import { ProgressRing } from "@stackforge/ui/trame-marks";
+import { navigate, useLauncher } from "@stackforge/sdk/pages";
+import { useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
-import { CatalogContext } from "./catalog.ts";
+import { CatalogContext, statusesOf } from "./catalog.ts";
+import { pickable } from "./fields.tsx";
 import {
   glyphOf,
   group,
+  isClosed,
+  nearDay,
+  NONE,
   PRIORITIES,
-  shortDay,
+  timeLeft,
   today,
   type Grouping,
   type IssueLike,
+  type SlaLike,
 } from "./model.ts";
 import { PeopleContext, Who } from "./people.tsx";
+import { busy, useTools, type BulkChange, type Draft } from "./use-tools.ts";
 
-export type { IssueLike } from "./model.ts";
+/** An issue as a list shows it. */
+export type Listed = IssueLike & { sla?: SlaLike | null };
 
-const level = (priority: number) => priority as PriorityLevel;
+/** Done and total sub-issues, by the id of their parent. */
+export type SubCounts = ReadonlyMap<string, { done: number; total: number }>;
 
-/** A due date, short, in the danger tone once it has passed on an open issue. */
+export const level = (priority: number) => priority as PriorityLevel;
+
+/** A due date: late and today are said in colour, a date further away stays quiet. */
 export function Due(props: { date: string | null; closed?: boolean }) {
   if (!props.date) return null;
-  const late = !props.closed && props.date < today();
+  const now = today();
+  const tone =
+    props.closed || props.date > now ? "" : props.date < now ? "fg-ap-late" : "fg-ap-soon";
   return (
-    <Badge variant="outline" icon={Calendar01Icon} {...(late ? { tone: "danger" as const } : {})}>
-      {shortDay(props.date)}
+    <Badge variant="plain" icon={Calendar01Icon} className={tone}>
+      {nearDay(props.date)}
     </Badge>
   );
 }
 
-/** A label: its name after a square of its colour. */
-function Label(props: { id: string }) {
+/** The time left to solve an issue, for the teams that count it. */
+export function TimeLeft(props: { sla: SlaLike | null | undefined; long?: boolean }) {
+  const left = timeLeft(props.sla ?? null);
+  if (!left) return null;
+  return (
+    <Badge
+      variant="plain"
+      icon={Timer01Icon}
+      className={left.late ? "fg-ap-late" : left.soon ? "fg-ap-soon" : ""}
+    >
+      {left.text}
+      {props.long && !left.late ? " to solve it" : ""}
+    </Badge>
+  );
+}
+
+/** A label: its name after a dot of its colour. */
+export function Label(props: { id: string; className?: string }) {
   const label = useContext(CatalogContext).labels.find((l) => l.id === props.id);
   if (!label) return null;
   return (
-    <Badge variant="outline" className="tk-label">
+    <Badge variant="plain" className={`tk-label ${props.className ?? ""}`}>
       <i className="tk-swatch" style={{ "--c": label.color } as CSSProperties} />
       {label.name}
     </Badge>
   );
 }
 
-const closed = (family: string) => family === "completed" || family === "canceled";
+type Field = "status" | "priority" | "assignee";
 
-/** One issue on one line, the kit's issue row: priority, key, status, title, then its marks. */
-export function IssueRow(props: {
-  issue: IssueLike;
-  extra?: ReactNode;
+/** One issue on one line. The line opens it; its marks change it. */
+export function Row(props: {
+  issue: Listed;
+  /** The facts shown, by the ids of the display options. */
+  show: readonly string[];
+  onOpen: () => void;
+  subs?: SubCounts | undefined;
+  current?: boolean;
+  open?: boolean;
   selected?: boolean;
-  onSelect?: (() => void) | undefined;
+  onSelect?: () => void;
+  /** The picker the keyboard opened, if any. */
+  pick?: Field | null;
+  onPick?: (field: Field | null) => void;
+  /** What ends the line, after its facts. */
+  end?: ReactNode;
 }) {
-  const { issue } = props;
+  const { issue, onPick, pick } = props;
   const catalog = useContext(CatalogContext);
+  const people = useContext(PeopleContext);
+  const me = useLauncher()?.person.id;
+  const { set } = useTools();
+  const has = (fact: string) => props.show.includes(fact);
   const status = catalog.statuses.find((s) => s.id === issue.statusId);
   const project = catalog.projects.find((p) => p.id === issue.projectId);
-  const to = `/issues/${issue.key}`;
-  // The whole line opens the issue; its own controls and its link keep their clicks.
-  const open = (event: MouseEvent) => {
-    if (!(event.target as Element).closest("a, button, input, label")) navigate(to);
-  };
+  const subs = props.subs?.get(issue.id);
+  const held = (field: Field) =>
+    onPick
+      ? { open: pick === field, onOpenChange: (on: boolean) => onPick(on ? field : null) }
+      : {};
   return (
-    <div className={props.selected ? "fg-irow tk-row fg-sel" : "fg-irow tk-row"} onClick={open}>
-      {props.onSelect ? (
-        <span className="tk-check">
-          <Checkbox
-            label=""
-            aria-label={`Select ${issue.key}`}
-            checked={Boolean(props.selected)}
-            onChange={props.onSelect}
-          />
+    <ListRow
+      id={issue.key}
+      title={issue.title}
+      href={`/issues/${issue.key}`}
+      onOpen={props.onOpen}
+      current={props.current ?? false}
+      open={props.open ?? false}
+      selected={props.selected ?? false}
+      {...(props.onSelect ? { onSelect: props.onSelect } : {})}
+      start={
+        <>
+          <RowPick title={PRIORITIES[issue.priority] ?? ""}>
+            <PriorityPicker
+              value={level(issue.priority)}
+              onChange={(priority) => set(issue, { priority })}
+              {...held("priority")}
+            >
+              <PriorityGlyph level={level(issue.priority)} size={12} />
+            </PriorityPicker>
+          </RowPick>
+          {has("id") ? <span className="fg-ap-id">{issue.key}</span> : null}
+          <RowPick title={status?.name ?? ""}>
+            <OptionPicker
+              label="Status"
+              numbered
+              value={issue.statusId}
+              onChange={(statusId) => set(issue, { statusId })}
+              options={statusesOf(catalog, issue.teamId, issue.statusId).map((s) => ({
+                value: s.id,
+                label: s.name,
+                glyph: <StatusGlyph status={glyphOf(s.family, s.name)} size={12} />,
+              }))}
+              {...held("status")}
+            >
+              <StatusGlyph status={glyphOf(issue.family, status?.name)} size={12} />
+            </OptionPicker>
+          </RowPick>
+        </>
+      }
+    >
+      {has("subs") && subs ? (
+        <span className="fg-mline fg-ap-not-phone">
+          <ProgressRing value={subs.done} max={subs.total} size="sm" />
+          {subs.done}/{subs.total}
         </span>
-      ) : (
-        <span aria-hidden="true" />
-      )}
-      <PriorityGlyph level={level(issue.priority)} size={12} />
-      <span className="fg-irow-id">{issue.key}</span>
-      <StatusGlyph status={glyphOf(issue.family, status?.name)} size={12} />
-      <Link to={to} className="fg-irow-t">
-        {issue.title}
-      </Link>
-      <span className="fg-irow-meta">
-        {props.extra}
-        {issue.labelIds.map((id) => (
-          <Label key={id} id={id} />
-        ))}
-        {project ? (
-          <Badge variant="outline" icon={BoxIcon} className="tk-project">
-            {project.name}
-          </Badge>
-        ) : null}
-        <Due date={issue.dueDate} closed={closed(issue.family)} />
-        <Who id={issue.assigneeId} />
-      </span>
-    </div>
+      ) : null}
+      {has("sla") ? <TimeLeft sla={issue.sla} /> : null}
+      {has("labels")
+        ? issue.labelIds
+            .slice(0, 2)
+            .map((id) => <Label key={id} id={id} className="fg-ap-not-phone" />)
+        : null}
+      {has("project") && project ? (
+        <Badge variant="plain" icon={BoxIcon} className="fg-ap-not-phone">
+          {project.name}
+        </Badge>
+      ) : null}
+      {has("due") ? <Due date={issue.dueDate} closed={isClosed(issue.family)} /> : null}
+      {has("owner") ? (
+        <RowPick title={people.name(issue.assigneeId)}>
+          <PersonPicker
+            people={pickable(people)}
+            {...(me ? { me } : {})}
+            noneLabel="Nobody"
+            value={issue.assigneeId}
+            onChange={(assigneeId) => set(issue, { assigneeId })}
+            {...held("assignee")}
+          >
+            <Who id={issue.assigneeId} size={20} />
+          </PersonPicker>
+        </RowPick>
+      ) : null}
+      {props.end}
+    </ListRow>
   );
-}
-
-interface BulkChange {
-  family?: "backlog" | "unstarted" | "started" | "completed" | "canceled";
-  priority?: number;
-  assigneeId?: string | null;
-  projectId?: string | null;
 }
 
 const FAMILIES = [
-  ["backlog", "Backlog"],
-  ["unstarted", "Todo"],
-  ["started", "In progress"],
-  ["completed", "Done"],
-  ["canceled", "Canceled"],
+  { value: "backlog", label: "Backlog" },
+  { value: "unstarted", label: "Todo" },
+  { value: "started", label: "In progress" },
+  { value: "completed", label: "Done" },
+  { value: "canceled", label: "Canceled" },
 ] as const;
 
-function Choice(props: { label: string; children: ReactNode }) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger render={<Button size="sm" variant="ghost" />}>
-        {props.label}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side="top">{props.children}</DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
+const mark = (icon: typeof ZapIcon, text: string) => (
+  <>
+    <Icon icon={icon} size={12} variant="mono" />
+    {text}
+  </>
+);
 
-/** What can be done to the selected issues at once. */
-function BulkBar(props: {
-  count: number;
-  busy: boolean;
-  onClear: () => void;
-  onChange: (change: BulkChange) => void;
-  onArchive: () => void;
-}) {
+/** What can be done at once to the issues that are ticked. */
+function SelectionBar(props: { issues: readonly Listed[]; onClear: () => void }) {
   const people = useContext(PeopleContext);
-  const { projects } = useContext(CatalogContext);
+  const me = useLauncher()?.person.id;
+  const tools = useTools();
+  const all = (change: BulkChange, done: string) => {
+    tools.setMany(props.issues, change, done);
+    props.onClear();
+  };
   return (
-    <div className="tk-bulk fg-slab" role="toolbar" aria-label="Selected issues">
-      <span>
-        <b>{props.count}</b> selected
+    <div className="fg-selbar" role="toolbar" aria-label="Selected issues">
+      <span className="fg-selbar-n">{props.issues.length} selected</span>
+      <span className="fg-vr" />
+      <span className="fg-ap-chips tk-bulk">
+        <OptionPicker<(typeof FAMILIES)[number]["value"]>
+          label="Status"
+          numbered
+          onChange={(family) =>
+            all({ family }, `moved to ${FAMILIES.find((f) => f.value === family)?.label}`)
+          }
+          options={FAMILIES.map((f) => ({
+            ...f,
+            glyph: <StatusGlyph status={glyphOf(f.value)} size={12} />,
+          }))}
+        >
+          {mark(ZapIcon, "Status")}
+        </OptionPicker>
+        <PriorityPicker
+          onChange={(priority) => all({ priority }, `set to ${PRIORITIES[priority]}`)}
+        >
+          {mark(Flag01Icon, "Priority")}
+        </PriorityPicker>
+        <PersonPicker
+          people={pickable(people)}
+          {...(me ? { me } : {})}
+          noneLabel="Nobody"
+          onChange={(assigneeId) =>
+            all({ assigneeId }, `given to ${assigneeId ? people.name(assigneeId) : "nobody"}`)
+          }
+        >
+          {mark(UserCircleIcon, "Assignee")}
+        </PersonPicker>
+        <DatePicker
+          label="Due date"
+          onChange={(dueDate) =>
+            all({ dueDate }, dueDate ? `due ${nearDay(dueDate)}` : "without a date")
+          }
+        >
+          {mark(Calendar01Icon, "Due date")}
+        </DatePicker>
       </span>
-      <Button size="sm" variant="ghost" aria-label="Clear the selection" onClick={props.onClear}>
-        <Icon icon={Cancel01Icon} size={12} variant="mono" />
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => {
+          tools.archive(props.issues);
+          props.onClear();
+        }}
+      >
+        {mark(ArchiveIcon, "Archive")}
       </Button>
-      <Choice label="Status">
-        {FAMILIES.map(([family, label]) => (
-          <DropdownMenuItem key={family} onClick={() => props.onChange({ family })}>
-            {label}
-          </DropdownMenuItem>
-        ))}
-      </Choice>
-      <Choice label="Priority">
-        {PRIORITIES.map((label, priority) => (
-          <DropdownMenuItem key={label} onClick={() => props.onChange({ priority })}>
-            {label}
-          </DropdownMenuItem>
-        ))}
-      </Choice>
-      <Choice label="Assignee">
-        <DropdownMenuItem onClick={() => props.onChange({ assigneeId: null })}>
-          No assignee
-        </DropdownMenuItem>
-        {people.list.map((p) => (
-          <DropdownMenuItem key={p.id} onClick={() => props.onChange({ assigneeId: p.id })}>
-            {p.name}
-          </DropdownMenuItem>
-        ))}
-      </Choice>
-      {projects.length > 0 ? (
-        <Choice label="Project">
-          <DropdownMenuItem onClick={() => props.onChange({ projectId: null })}>
-            No project
-          </DropdownMenuItem>
-          {projects.map((p) => (
-            <DropdownMenuItem key={p.id} onClick={() => props.onChange({ projectId: p.id })}>
-              {p.name}
-            </DropdownMenuItem>
-          ))}
-        </Choice>
-      ) : null}
-      <Button size="sm" variant="ghost" disabled={props.busy} onClick={props.onArchive}>
-        Archive
-      </Button>
+      <IconButton
+        icon={Cancel01Icon}
+        label="Clear the selection"
+        size="sm"
+        onClick={props.onClear}
+      />
     </div>
   );
 }
 
-export interface Selection {
-  busy: boolean;
-  change: (ids: string[], change: BulkChange) => Promise<unknown>;
-  archive: (ids: string[]) => Promise<unknown>;
+/** The same actions under the right button of a row or a long press. */
+function useRowMenu() {
+  const catalog = useContext(CatalogContext);
+  const people = useContext(PeopleContext);
+  const tools = useTools();
+  const items = (issue: Listed): ActionMenuEntry[] => [
+    { id: "open", label: "Open the page", icon: LinkIcon },
+    {
+      id: "status",
+      label: "Status",
+      icon: ZapIcon,
+      items: statusesOf(catalog, issue.teamId).map((s) => ({
+        id: `status:${s.id}`,
+        label: s.name,
+        glyph: <StatusGlyph status={glyphOf(s.family, s.name)} size={12} />,
+        checked: issue.statusId === s.id,
+      })),
+    },
+    {
+      id: "priority",
+      label: "Priority",
+      icon: Flag01Icon,
+      items: [1, 2, 3, 4, 0].map((p) => ({
+        id: `priority:${p}`,
+        label: PRIORITIES[p]!,
+        glyph: <PriorityGlyph level={level(p)} size={12} />,
+        checked: issue.priority === p,
+      })),
+    },
+    {
+      id: "assignee",
+      label: "Assignee",
+      icon: UserCircleIcon,
+      items: [{ id: null, name: "Nobody" }, ...people.list].map((p) => ({
+        id: `assignee:${p.id ?? ""}`,
+        label: p.name,
+        glyph: <Who id={p.id} size={16} />,
+        checked: issue.assigneeId === p.id,
+      })),
+    },
+    { separator: true },
+    { id: "archive", label: "Archive", icon: ArchiveIcon },
+  ];
+  const run = (issue: Listed, id: string) => {
+    const at = id.indexOf(":");
+    const value = id.slice(at + 1);
+    if (id === "open") navigate(`/issues/${issue.key}`);
+    else if (id === "archive") tools.archive([issue]);
+    else if (id.startsWith("status:")) tools.set(issue, { statusId: value });
+    else if (id.startsWith("priority:")) tools.set(issue, { priority: Number(value) });
+    else tools.set(issue, { assigneeId: value || null });
+  };
+  return { items, run };
 }
 
-/** Issues in groups that fold; with `selection`, ticked lines take the same change at once. */
+/** Beside its panel a row keeps what fits: its number, its date, its face. */
+const NARROW = ["id", "due", "owner"];
+
+/**
+ * Issues in groups that fold. J and K move, Enter opens, X ticks, S P A change the line under
+ * the cursor, Escape clears what is ticked.
+ */
 export function IssueList(props: {
-  issues: readonly IssueLike[];
-  grouping?: Grouping;
-  selection?: Selection;
+  issues: readonly Listed[];
+  grouping: Grouping;
+  show: readonly string[];
+  /** The key of the issue in the side panel. */
+  open: string | null;
+  onOpen: (key: string) => void;
+  subs?: SubCounts | undefined;
+  /** Parts the page made itself, in place of the grouping. */
+  sections?: readonly { label: string; issues: Listed[] }[] | undefined;
 }) {
   const catalog = useContext(CatalogContext);
   const people = useContext(PeopleContext);
-  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
-  const flip = (set: ReadonlySet<string>, id: string) => {
-    const next = new Set(set);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    return next;
+  const tools = useTools();
+  const menu = useRowMenu();
+  const [ticked, setTicked] = useState<readonly string[]>([]);
+  const [folded, setFolded] = useState<readonly string[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [pick, setPick] = useState<{ id: string; field: Field } | null>(null);
+  const flip = (list: readonly string[], id: string) =>
+    list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
+
+  const parts: { key: string; label: string; family?: string; issues: Listed[] }[] =
+    props.sections?.map((s) => ({ key: s.label, ...s })) ??
+    group(props.issues, props.grouping, {
+      statuses: catalog.statuses,
+      person: people.name,
+      projects: catalog.projects,
+    });
+  const flat = parts.filter((p) => !folded.includes(p.key)).flatMap((p) => p.issues);
+  // Only what is still on screen is ticked: a filter or another page drops the rest.
+  const chosen = flat.filter((i) => ticked.includes(i.id));
+  const openId = flat.find((i) => i.key === props.open)?.id ?? null;
+
+  const live = useRef({ flat, cursor, openId, ticked, onOpen: props.onOpen });
+  live.current = { flat, cursor, openId, ticked, onOpen: props.onOpen };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (busy(event)) return;
+      const { flat, cursor, openId, ticked, onOpen } = live.current;
+      const at = openId ?? cursor;
+      const key = event.key.toLowerCase();
+      const step =
+        key === "j" || key === "arrowdown" ? 1 : key === "k" || key === "arrowup" ? -1 : 0;
+      const fields: Record<string, Field> = { s: "status", p: "priority", a: "assignee" };
+      if (step !== 0) {
+        const index = flat.findIndex((i) => i.id === at) + step;
+        const next = flat[Math.max(0, Math.min(flat.length - 1, index))];
+        if (!next) return;
+        event.preventDefault();
+        // The keys now lead: a button left with the focus must not take the next Enter.
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        setCursor(next.id);
+        if (openId) onOpen(next.key);
+        document
+          .querySelector(`[data-id="${CSS.escape(next.key)}"]`)
+          ?.scrollIntoView({ block: "nearest" });
+      } else if (key === "x" && at) setTicked(flip(ticked, at));
+      else if (key === "escape" && ticked.length > 0) {
+        event.stopImmediatePropagation();
+        setTicked([]);
+      } else if (at && !openId && fields[key]) {
+        event.preventDefault();
+        setPick({ id: at, field: fields[key] });
+      } else if (key === "enter" && cursor && !openId) {
+        // A row or a button that has the focus answers Enter itself.
+        if ((event.target as HTMLElement).closest("button, a, [role=button]")) return;
+        const found = flat.find((i) => i.id === cursor);
+        if (found) onOpen(found.key);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
+  /** What a new issue takes from the group whose "+" files it. */
+  const startOf = (part: (typeof parts)[number]): Partial<Draft> => {
+    if (props.grouping === "status") return { statusName: part.label };
+    if (props.grouping === "priority") return { priority: Number(part.key) };
+    const id = part.key === NONE ? null : part.key;
+    return props.grouping === "assignee" ? { assigneeId: id } : { projectId: id };
   };
-  const groups = group(props.issues, props.grouping ?? "status", {
-    statuses: catalog.statuses,
-    person: (id) => people.name(id),
-    projects: catalog.projects,
-  });
-  // Only what is still on screen is selected: a filter or another page drops the rest.
-  const ids = props.issues.filter((i) => picked.has(i.id)).map((i) => i.id);
-  const done = (work: Promise<unknown>) =>
-    void work.then(
-      () => setPicked(new Set()),
-      () => {},
-    );
-  return (
-    <>
-      {groups.map((g) => (
-        <section key={g.key} aria-label={g.label}>
-          {props.grouping === "none" ? null : (
-            <button
-              type="button"
-              className="fg-grp-h tk-grp"
-              aria-expanded={!folded.has(g.key)}
-              onClick={() => setFolded(flip(folded, g.key))}
-            >
-              {g.family ? <StatusGlyph status={glyphOf(g.family, g.label)} size={12} /> : null}
-              {g.label}
-              <Count value={g.issues.length} />
-            </button>
-          )}
-          {folded.has(g.key)
-            ? null
-            : g.issues.map((issue) => (
-                <IssueRow
-                  key={issue.id}
-                  issue={issue}
-                  selected={picked.has(issue.id)}
-                  onSelect={props.selection ? () => setPicked(flip(picked, issue.id)) : undefined}
-                />
-              ))}
-        </section>
-      ))}
-      {props.selection && ids.length > 0 ? (
-        <BulkBar
-          count={ids.length}
-          busy={props.selection.busy}
-          onClear={() => setPicked(new Set())}
-          onChange={(change) => done(props.selection!.change(ids, change))}
-          onArchive={() => done(props.selection!.archive(ids))}
-        />
-      ) : null}
-    </>
-  );
-}
-
-/**
- * The same issues as columns, one per status. A card dragged to another column takes the status
- * of that name in its own team, or the first one of the same family.
- */
-export function IssueBoard(props: {
-  issues: readonly IssueLike[];
-  onMove?: (issue: IssueLike, statusId: string) => void;
-}) {
-  const catalog = useContext(CatalogContext);
-  const [over, setOver] = useState<string | null>(null);
-  const byStatus = group(props.issues, "status", {
-    statuses: catalog.statuses,
-    person: String,
-    projects: [],
-  });
-  // The columns of the workflow stay, empty or not, so that a card has where to go.
-  const teams = new Set(props.issues.map((i) => i.teamId));
-  const columns = new Map<string, string>();
-  for (const s of catalog.statuses) {
-    if (teams.has(s.teamId) && !["triage", "duplicate", "canceled"].includes(s.family))
-      columns.set(s.name, s.family);
-  }
-  for (const g of byStatus) columns.set(g.label, g.family ?? "");
-  const order = catalog.statuses.map((s) => s.name);
-  const names = [...columns.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b));
-
-  const drop = (name: string, id: string) => {
-    setOver(null);
-    const issue = props.issues.find((i) => i.id === id);
-    if (!issue) return;
-    const own = catalog.statuses.filter((s) => s.teamId === issue.teamId);
-    const target =
-      own.find((s) => s.name === name) ?? own.find((s) => s.family === columns.get(name));
-    if (target && target.id !== issue.statusId) props.onMove?.(issue, target.id);
+  const glyph = (part: (typeof parts)[number]) => {
+    if (part.family) return <StatusGlyph status={glyphOf(part.family, part.label)} size={12} />;
+    if (props.sections) return null;
+    if (props.grouping === "assignee")
+      return <Who id={part.key === NONE ? null : part.key} size={16} />;
+    if (props.grouping === "priority")
+      return <PriorityGlyph level={level(Number(part.key))} size={12} />;
+    return <Icon icon={BoxIcon} size={12} variant="mono" />;
   };
 
+  const show = props.open ? props.show.filter((p) => NARROW.includes(p)) : props.show;
   return (
-    <div className="fg-kb tk-board" style={{ "--cols": names.length } as CSSProperties}>
-      {names.map((name) => {
-        const cards = byStatus.find((g) => g.label === name)?.issues ?? [];
-        return (
-          <div
-            key={name}
-            className="fg-kb-col"
-            data-over={over === name ? "" : undefined}
-            onDragOver={(event) => {
-              event.preventDefault();
-              setOver(name);
-            }}
-            onDragLeave={() => setOver((o) => (o === name ? null : o))}
-            onDrop={(event) => {
-              event.preventDefault();
-              drop(name, event.dataTransfer.getData("text/x-issue"));
-            }}
+    <div className={chosen.length ? "fg-ap-scroll fg-ap-anysel" : "fg-ap-scroll"}>
+      {parts.map((part) => {
+        const rows = part.issues.map((issue) => (
+          <ContextMenu
+            key={issue.id}
+            label={issue.key}
+            items={menu.items(issue)}
+            onSelect={(id) => menu.run(issue, id)}
           >
-            <div className="fg-kb-h">
-              <StatusGlyph status={glyphOf(columns.get(name) ?? "", name)} size={12} />
-              {name}
-              <span className="fg-kb-n">{cards.length}</span>
-            </div>
-            {cards.map((issue) => (
-              <div
-                key={issue.id}
-                draggable={Boolean(props.onMove)}
-                onDragStart={(event) => event.dataTransfer.setData("text/x-issue", issue.id)}
-              >
-                <Link to={`/issues/${issue.key}`} className="fg-kb-card">
-                  <span className="fg-kb-card-top">
-                    {issue.key}
-                    <Who id={issue.assigneeId} />
-                  </span>
-                  <span className="fg-kb-card-t">{issue.title}</span>
-                  <span className="fg-kb-card-meta">
-                    <Badge
-                      variant="outline"
-                      className="fg-badge-glyph"
-                      aria-label={PRIORITIES[issue.priority]}
-                    >
-                      <PriorityGlyph level={level(issue.priority)} size={12} />
-                    </Badge>
-                    <Due date={issue.dueDate} closed={closed(issue.family)} />
-                    {issue.labelIds.slice(0, 2).map((id) => (
-                      <Label key={id} id={id} />
-                    ))}
-                  </span>
-                </Link>
-              </div>
-            ))}
-          </div>
+            <Row
+              issue={issue}
+              show={show}
+              subs={props.subs}
+              current={cursor === issue.id}
+              open={openId === issue.id}
+              selected={ticked.includes(issue.id)}
+              onSelect={() => setTicked(flip(ticked, issue.id))}
+              onOpen={() => {
+                setCursor(issue.id);
+                props.onOpen(issue.key);
+              }}
+              pick={pick?.id === issue.id ? pick.field : null}
+              onPick={(field) => setPick(field ? { id: issue.id, field } : null)}
+            />
+          </ContextMenu>
+        ));
+        if (!props.sections && props.grouping === "none") return <div key={part.key}>{rows}</div>;
+        return (
+          <ListGroup
+            key={part.key}
+            glyph={glyph(part)}
+            label={part.label}
+            count={part.issues.length}
+            closed={folded.includes(part.key)}
+            onToggle={() => setFolded(flip(folded, part.key))}
+            add={
+              props.sections ? null : (
+                <IconButton
+                  icon={PlusIcon}
+                  label={`New issue in ${part.label}`}
+                  size="sm"
+                  onClick={() => tools.create(startOf(part))}
+                />
+              )
+            }
+          >
+            {rows}
+          </ListGroup>
         );
       })}
+      {chosen.length > 0 ? <SelectionBar issues={chosen} onClear={() => setTicked([])} /> : null}
     </div>
   );
 }
