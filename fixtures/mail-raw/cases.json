@@ -1,0 +1,98 @@
+[
+  {
+    "file": "answer.eml",
+    "mail": {
+      "from": {
+        "email": "Lea@example.com",
+        "name": "Léa Martin"
+      },
+      "to": [
+        {
+          "email": "support.helpdesk-acme@apps.test",
+          "name": "Support"
+        },
+        {
+          "email": "second@example.com"
+        }
+      ],
+      "cc": [
+        {
+          "email": "paul@example.com",
+          "name": "Durand, Paul"
+        }
+      ],
+      "reply_to": {
+        "email": "team@example.com"
+      },
+      "subject": "Réf: facture",
+      "text": "Voilà la facture.",
+      "html": "<p>Voilà la <b>facture</b>.</p>",
+      "headers": {
+        "message-id": "<a1@example.com>",
+        "references": "<b0@example.com> <b1@example.com>"
+      },
+      "attachments": [
+        {
+          "filename": "facture.pdf",
+          "content_type": "application/pdf",
+          "content": "JVBERi0xLjcK",
+          "inline_id": null
+        },
+        {
+          "filename": null,
+          "content_type": "image/png",
+          "content": "iVBORw0KGgo=",
+          "inline_id": "logo@example.com"
+        }
+      ]
+    }
+  },
+  {
+    "file": "html-only.eml",
+    "mail": {
+      "from": {
+        "email": "robot@example.com"
+      },
+      "to": [
+        {
+          "email": "support.helpdesk-acme@apps.test"
+        }
+      ],
+      "cc": [],
+      "reply_to": null,
+      "subject": "Hello",
+      "text": null,
+      "html": "<p>Thé</p>",
+      "headers": {
+        "auto-submitted": "auto-replied"
+      },
+      "attachments": []
+    }
+  },
+  {
+    "file": "plain.eml",
+    "mail": {
+      "from": {
+        "email": "ada@example.com"
+      },
+      "to": [],
+      "cc": [],
+      "reply_to": null,
+      "subject": "Two lines",
+      "text": "One.\nTwo.",
+      "html": null,
+      "headers": {
+        "subject": "Two lines"
+      },
+      "attachments": []
+    }
+  },
+  {
+    "file": "two-senders.eml",
+    "mail": null
+  },
+  {
+    "file": "no-sender.eml",
+    "mail": null
+  }
+]

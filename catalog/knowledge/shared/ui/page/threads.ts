@@ -105,6 +105,8 @@ export function useThreads(page: string, editor: Editor | null, saver: Saver): T
       const words = wordsBetween(editor.state.doc, { from, to });
       if (words === "") return false;
       setPlaces(editor, new Map(placesIn(editor)).set(DRAFT, { from, to }));
+      // The words are marked from now on: the selection and its bar step aside.
+      editor.commands.setTextSelection(to);
       setDraft(words.slice(0, 500));
       setFocus(DRAFT);
       return true;

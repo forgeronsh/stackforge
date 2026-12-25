@@ -4,30 +4,42 @@
 //! them over HTTP. The same code answers the recordings of `fixtures/host-api` (in memory, fixed
 //! clock) and the Local Runtime (`stackforge dev`, on disk, system clock).
 
+mod agents;
 mod approvals;
 mod audit;
 mod check;
 mod clock;
+mod connectors;
 mod database;
 mod disk;
+mod embeds;
 mod faults;
 mod fields;
 mod file_access;
 mod files;
+mod guests;
 mod history;
 mod http;
 mod instance;
 pub mod integrity;
 mod mail;
+mod mail_door;
+mod mail_in;
 mod mail_states;
+mod mail_text;
+pub mod oauth;
 mod people;
+mod proof;
 mod quotas;
 mod search;
+mod settings;
+mod sms;
 mod store;
 mod telemetry;
 mod tickets;
 mod uploads;
 mod webhooks;
+mod webhooks_out;
 mod work;
 
 use std::collections::BTreeMap;
@@ -41,27 +53,45 @@ use sf_core::host::{
 };
 use sha2::{Digest as _, Sha256};
 
+pub use agents::AgentTarget;
 pub use audit::{
     AuditEvent, Break, CHECKPOINT_FORMAT, ExportProblem, ExportSummary, verify as verify_audit,
     verify_chain, verify_export,
 };
 pub use clock::Clock;
+pub use connectors::{
+    ClientAuth, ConnectedAccount, Connection, ConnectionAuth, DatabaseAddress, DatabaseQuery,
+    connection_key, is_database, refused_connection, split_login,
+};
 pub use database::{Migration, MigrationError};
 pub use disk::{Incoming, IncomingPart, StoredFile};
+pub use embeds::{read_embeds, set_embeds};
 pub use faults::{Fault, Faults, UnknownCall};
 pub use files::{FILE_URL_PATH, FileGrant, FileLimits, FileUrls};
+pub use guests::{
+    GUEST_CODE_SECONDS, GuestEntry, GuestMail, GuestSession, erase_guests_since, sign_guests_out,
+};
 pub use history::HistoryRules;
 pub use http::{Outside, OutsideReply, OutsideRequest};
 pub use instance::{InstanceKey, KeyError, verify_signature};
 pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
+pub use mail_door::Mailboxes;
+pub use mail_in::{IncomingMail, MailAddress, MailAnswer, MailAuth};
 pub use mail_states::{MailNews, MailTrigger};
 pub use people::{Directory, DirectoryReader, People, Person, PersonKind};
-pub use quotas::{QUOTAS, is_unlimited, quota_amount, quota_text, read_quotas, set_quota};
+pub use quotas::{
+    QUOTAS, is_unlimited, quota_amount, quota_text, read_mails, read_quotas, set_quota,
+};
+pub use settings::SettingSource;
+pub use sms::{SmsParts, sms_parts};
 pub use telemetry::{AppError, HostCallSeen, RunEnd, RunStart, TELEMETRY_FILE, Telemetry};
 pub use tickets::{
     IssueError, JOB_TICKET_SECONDS, SignedTickets, TicketBook, TicketProblem, USER_TICKET_SECONDS,
 };
 pub use webhooks::{Delivery, Received, WEBHOOK_BYTES, Webhook, WebhookAnswer};
+pub use webhooks_out::{
+    OLD_SECRET_SECONDS, WebhookTarget, WebhookTargets, refused_webhook, webhook_secret,
+};
 pub use work::{Attempt, LeasedRun, PARALLEL_RUNS, WaitingTimer};
 
 /// The run that sends what an action or a step asked to send (`SEND_RUN` of the contract): no
@@ -132,6 +162,8 @@ pub struct Resource {
     /// For a secret: each person gives their own value (`resources.personSecrets`), read with
     /// that person's ticket.
     pub per_person: bool,
+    /// For a connector to a database: its statements may change something.
+    pub write: bool,
 }
 
 impl Resource {
@@ -146,6 +178,7 @@ impl Resource {
             history: HistoryRules::new(),
             files: None,
             per_person: false,
+            write: false,
         }
     }
 
@@ -268,6 +301,10 @@ pub enum HostEvent {
     Mail(Box<CapturedMail>),
     /// A notification the app sent a person.
     Notification(Box<Notification>),
+    /// A message for a chat channel: the arguments of `chat.send`.
+    Chat(Box<Value>),
+    /// A text message: the arguments of `sms.send`.
+    Sms(Box<Value>),
     /// The audit log read at start is not a whole chain (SF6014): someone changed the store.
     /// An official or community host then counts as modified; a development host only warns.
     AuditChainBroken { seq: usize },
@@ -307,8 +344,12 @@ pub struct Host {
     /// Who sends the mails; `None`: they are kept, never sent.
     mailer: Option<Arc<dyn Mailer>>,
     webhooks: BTreeMap<String, Webhook>,
-    /// What the app does of what became of its mails, by name.
+    /// What the app opens to anyone (the targets of `public.expose`).
+    open: Vec<String>,
+    /// What the app does of the mails it receives and of what became of those it sent, by name.
     mail_triggers: BTreeMap<String, MailTrigger>,
+    /// The whole address of each mailbox; `None`: this host receives no mail.
+    mailboxes: Option<Mailboxes>,
     listener: Option<Box<dyn Fn(HostEvent) + Send + Sync>>,
     /// For a development version (C9): past this time (RFC 3339), every call is refused.
     expires_at: Option<String>,
@@ -326,9 +367,21 @@ pub struct Host {
     realtime: Option<Arc<dyn Realtime>>,
     /// The inboxes of the Organization (`notification.send`); `None`: nobody has one here.
     inbox: Option<Arc<dyn Inbox>>,
+    /// Who posts in the app's chat channels; `None`: its messages are kept, never posted.
+    chat: Option<Arc<dyn Chat>>,
+    sms: Option<Arc<dyn Sms>>,
     /// Who makes the app's calls outside (`http.fetch`); `None`: nothing is reachable.
     outside: Option<Arc<dyn Outside>>,
+    /// Who knows its connectors; `None`: none is connected.
+    connections: Option<Arc<dyn Connections>>,
+    /// The events of the app that leave it (`webhook: true`).
+    leaving: Vec<String>,
+    /// Who knows the addresses they go to; `None`: nobody gave any.
+    webhooks_out: Option<Arc<dyn WebhookTargets>>,
+    settings: Option<Arc<dyn SettingSource>>,
     ai: Option<Arc<dyn Ai>>,
+    /// How the guests of the app come in; `None`: it takes none.
+    guests: Option<GuestEntry>,
     /// The failures a developer asked for (`stackforge simulate fail`); `None` but in dev.
     faults: Option<Arc<Faults>>,
 }
@@ -463,6 +516,65 @@ pub struct Notification {
     /// A path of the app.
     pub link: Option<String>,
     pub tag: Option<String>,
+    /// The message it tells (`msg_…`): its mail leaves only if this stays unread.
+    pub message: Option<String>,
+}
+
+/// When the mail of a message leaves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MailChoice {
+    /// Once its notification stayed unread for a while.
+    #[default]
+    Wait,
+    Now,
+    Never,
+}
+
+/// How long a person has to see a notification before its mail leaves, in seconds.
+const MAIL_WAIT: i64 = 5 * 60;
+
+/// Where the app's messages for its chat channels go (`chat.send`).
+pub trait Chat: Send + Sync {
+    /// Keeps a message until the chat tool takes it, once for each `id`.
+    ///
+    /// # Errors
+    /// When it cannot be kept, or when too many already wait.
+    fn queue(&self, id: &str, message: &Value) -> Result<(), HostError>;
+}
+
+/// How long before the text message of an urgent message leaves, in seconds.
+const SMS_WAIT: i64 = 15 * 60;
+
+/// A text message of the app, for a whole number.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OutgoingSms<'a> {
+    pub id: &'a str,
+    pub to: &'a str,
+    pub text: &'a str,
+    pub tag: Option<&'a str>,
+    /// How many messages the provider bills it as.
+    pub parts: usize,
+}
+
+/// Where the app's text messages go (`sms.send`).
+pub trait Sms: Send + Sync {
+    /// The number a person gave and proved; `None` when they gave none.
+    ///
+    /// # Errors
+    /// When the directory cannot be read.
+    fn phone(&self, person: &str) -> Result<Option<String>, HostError>;
+
+    /// Keeps a message until the provider takes it, once for each id.
+    ///
+    /// # Errors
+    /// When it cannot be kept, or when too many already wait.
+    fn queue(&self, message: &OutgoingSms<'_>) -> Result<(), HostError>;
+
+    /// What became of a message, as `sms.get` answers it; `None` when none is known by this id.
+    ///
+    /// # Errors
+    /// When the queue cannot be read.
+    fn state(&self, id: &str) -> Result<Option<Value>, HostError>;
 }
 
 /// Where the app's notifications go: the inbox each person has in the Organization.
@@ -472,7 +584,38 @@ pub trait Inbox: Send + Sync {
     /// # Errors
     /// When the inbox cannot be written.
     fn deliver(&self, notification: &Notification) -> Result<String, HostError>;
+
+    /// What was chosen for the mail of the message `id` named `tag`, and whether the person saw
+    /// its notification.
+    ///
+    /// # Errors
+    /// When the inbox cannot be read.
+    fn notice(
+        &self,
+        person: &str,
+        id: &str,
+        tag: Option<&str>,
+    ) -> Result<(MailChoice, bool), HostError>;
 }
+
+/// Who knows where the app's connectors lead, and renews the accounts behind them.
+pub trait Connections: Send + Sync {
+    /// What a call through the connector `name` uses now; `None`: it is not connected.
+    /// `person`: whose account, for a connector each person connects. `stale`: the token the
+    /// service just refused.
+    ///
+    /// # Errors
+    /// When the account cannot be renewed for now.
+    fn connection(
+        &self,
+        name: &str,
+        person: Option<&str>,
+        stale: Option<&str>,
+    ) -> Result<Option<Connection>, HostError>;
+}
+
+/// Where a person connects an account of theirs, on the app's own address, before its name.
+pub const CONNECT_PATH: &str = "/_sf/connect/";
 
 /// The server side of the Administration ops (`admin.*`, P2-14): the host has checked the
 /// app's system permission, the integrity and the person of the ticket, and audited the call;
@@ -565,7 +708,9 @@ impl Host {
             mail_dir,
             mailer: None,
             webhooks: BTreeMap::new(),
+            open: Vec::new(),
             mail_triggers: BTreeMap::new(),
+            mailboxes: None,
             listener: None,
             expires_at: None,
             file_urls: None,
@@ -575,8 +720,15 @@ impl Host {
             bridges: None,
             realtime: None,
             inbox: None,
+            chat: None,
+            sms: None,
             outside: None,
+            connections: None,
+            leaving: Vec::new(),
+            webhooks_out: None,
+            settings: None,
             ai: None,
+            guests: None,
             faults: None,
         };
         Ok((host, events))
@@ -611,18 +763,36 @@ impl Host {
     /// `rate_limited`, with the wait, when the person or the app is over what it may do in a
     /// minute.
     pub fn take_request(&self, person: Option<&str>) -> Result<(), HostError> {
-        let limits = [
-            (
-                "requests_per_person",
-                person.map_or(Ok(None), |_| self.quota("requests_per_person"))?,
-            ),
-            ("requests", self.quota("requests")?),
-        ];
+        let per_person = person.map_or(Ok(None), |_| self.quota("requests_per_person"))?;
+        let limits = quotas::Limits {
+            per_person,
+            all: self.quota("requests")?,
+        };
         let now = self.telemetry.now() / 1000;
         for (name, used) in self.minute.take(person.unwrap_or_default(), now, limits)? {
             self.near(name, used);
         }
         Ok(())
+    }
+
+    /// Counts one request of a visitor nobody signed in, at the public address of the app.
+    ///
+    /// # Errors
+    /// `rate_limited`, with the wait, when the visitor, all of them or the app is over what it
+    /// may do in a minute.
+    pub fn take_visit(&self, visitor: &str) -> Result<(), HostError> {
+        let limits = quotas::Limits {
+            per_person: self.quota("requests_per_person")?,
+            all: self.quota("requests")?,
+        };
+        let now = self.telemetry.now() / 1000;
+        // What one visitor used says nothing of the quota of a member.
+        for (name, used) in self.minute.take_visit(visitor, now, limits)? {
+            if name == "requests" {
+                self.near(name, used);
+            }
+        }
+        self.take("visits", 1)
     }
 
     /// Counts `n` more of a quota by day, or refuses them all with `rate_limited`.
@@ -729,6 +899,7 @@ impl Host {
                     )),
                     link: None,
                     tag: Some(format!("quota.{name}")),
+                    message: None,
                 });
             }
         }
@@ -763,7 +934,45 @@ impl Host {
         self.webhooks = webhooks;
     }
 
-    /// What the app does of what became of its mails, by name (`mail` of the manifest).
+    /// What the app opens to anyone, as its manifest lists it (the targets of `public.expose`).
+    pub fn expose(&mut self, open: Vec<String>) {
+        self.open = open;
+    }
+
+    /// What the app opens to anyone; empty when nothing is, or when an admin closed its public
+    /// address (`visits=0`).
+    #[must_use]
+    pub fn open_to_anyone(&self) -> Vec<String> {
+        self.unless_closed(&self.open)
+    }
+
+    /// The same for its guests (the targets of `guests.sign-in`).
+    #[must_use]
+    pub fn open_to_guests(&self) -> Vec<String> {
+        let entry = self.guests.as_ref();
+        entry.map_or_else(Vec::new, |entry| self.unless_closed(&entry.targets))
+    }
+
+    /// The sites that may show its `embed` pages in a frame; empty when it has no such page.
+    #[must_use]
+    pub fn embeds(&self) -> Vec<String> {
+        let guests = self.guests.iter().flat_map(|entry| &entry.targets);
+        let mut open = self.open.iter().chain(guests);
+        if !open.any(|target| target.starts_with("embed:/")) {
+            return Vec::new();
+        }
+        // A list that cannot be read lets no site in.
+        lock(&self.store).embeds().unwrap_or_default()
+    }
+
+    fn unless_closed(&self, targets: &[String]) -> Vec<String> {
+        if targets.is_empty() || matches!(self.quota("visits"), Ok(Some(0))) {
+            return Vec::new();
+        }
+        targets.to_vec()
+    }
+
+    /// What the app does of mails, by name (`mail` of the manifest).
     pub fn follow_mails(&mut self, triggers: BTreeMap<String, MailTrigger>) {
         self.mail_triggers = triggers;
     }
@@ -799,14 +1008,49 @@ impl Host {
         self.inbox = Some(inbox);
     }
 
+    /// Posts the app's messages for its chat channels through `chat`.
+    pub fn serve_chat(&mut self, chat: Arc<dyn Chat>) {
+        self.chat = Some(chat);
+    }
+
+    /// Sends the app's text messages through `sms`.
+    pub fn serve_sms(&mut self, sms: Arc<dyn Sms>) {
+        self.sms = Some(sms);
+    }
+
     /// Lets this app call the hosts its manifest names (`network.fetch`) through `outside`.
     pub fn serve_outside(&mut self, outside: Arc<dyn Outside>) {
         self.outside = Some(outside);
     }
 
+    /// Lets this app call through its connectors, as `connections` knows them.
+    pub fn serve_connections(&mut self, connections: Arc<dyn Connections>) {
+        self.connections = Some(connections);
+    }
+
+    /// Lets the events `leaving` names go to the addresses `targets` knows; `None`: nowhere.
+    pub fn serve_webhooks_out(
+        &mut self,
+        leaving: Vec<String>,
+        targets: Option<Arc<dyn WebhookTargets>>,
+    ) {
+        self.leaving = leaving;
+        self.webhooks_out = targets;
+    }
+
+    /// Lets this app read what was given to its settings and flags.
+    pub fn serve_settings(&mut self, settings: Arc<dyn SettingSource>) {
+        self.settings = Some(settings);
+    }
+
     /// Lets this app ask the Organization's models (`ai.*`) through `ai`.
     pub fn serve_ai(&mut self, ai: Arc<dyn Ai>) {
         self.ai = Some(ai);
+    }
+
+    /// Lets the app take guests, who come in as `entry` says.
+    pub fn serve_guests(&mut self, entry: GuestEntry) {
+        self.guests = Some(entry);
     }
 
     /// Makes the app's calls fail as `faults` asks: for the runtime of `stackforge dev` only.
@@ -1034,9 +1278,19 @@ impl Host {
             if call.op == "audit.record" {
                 return self.business_event(&call, &actor);
             }
+            if call.op == "webhook.send" {
+                return self.send_webhook(&call, &actor);
+            }
             if call.op == "rate.take" {
                 return self.simulated(&call, || {
                     lock(&self.store).take_rate(&call.args, &self.setup.clock.now())
+                });
+            }
+            if call.op == "settings.read" {
+                return self.simulated(&call, || {
+                    let given = self.settings.as_ref();
+                    let all = given.map_or(Ok(Vec::new()), |s| s.given(&self.setup.app_id))?;
+                    settings::read(all, &actor, &self.setup.people)
                 });
             }
             if host::is_person_op(&call.op) {
@@ -1093,7 +1347,7 @@ impl Host {
             .with_data_domain(domain);
             return self.deny(&call, &actor, Some(resource), error);
         }
-        // A person's secret is read with that person's ticket only.
+        // What is a person's own is used with that person's ticket only.
         let person = if resource.per_person {
             match self.setup.people.person_of(&actor) {
                 Ok(person) => Some(person),
@@ -1101,7 +1355,8 @@ impl Host {
                     let error = HostError::new(
                         ErrorKind::PersonUnknown,
                         format!(
-                            "The secret `{}` is each person's own: read it with the ticket of a person of the organization.",
+                            "The {} `{}` is each person's own: use it with the ticket of a person of the organization.",
+                            resource.kind.as_str(),
                             resource.name
                         ),
                     );
@@ -1113,6 +1368,9 @@ impl Host {
         };
         if call.op == "approval.list" || call.op == "approval.answer" {
             return self.approval(&call, &actor, resource);
+        }
+        if resource.kind == ResourceKind::Connector {
+            return self.connector(&call, &actor, resource, person.as_deref());
         }
         let sensitive = resource.data_domain.is_some() || call.op == "secret.get";
         if sensitive && self.integrity() == Integrity::Modified {
@@ -1139,6 +1397,56 @@ impl Host {
             }
             other => other,
         }
+    }
+
+    /// Tells those an approval asks, in their inbox. The approval is kept: a failure here undoes
+    /// nothing.
+    fn tell_asked(&self, args: &Value) {
+        let run = args.pointer("/work/run/id").and_then(Value::as_str);
+        let waits = args.pointer("/work/waits").and_then(Value::as_array);
+        let (Some(run), Some(inbox)) = (run, &self.inbox) else {
+            return;
+        };
+        for wait in waits.into_iter().flatten() {
+            let step = wait.get("step").and_then(Value::as_str);
+            let title = wait.pointer("/approval/title").and_then(Value::as_str);
+            let (Some(step), Some(title)) = (step, title) else {
+                continue;
+            };
+            let among = self.named(wait.pointer("/approval/to"));
+            let asked = self.work(|work, _| work.asked(run, step, among));
+            for person in asked.unwrap_or_default() {
+                let _told = inbox.deliver(&Notification {
+                    person,
+                    title: title.to_owned(),
+                    body: None,
+                    link: None,
+                    tag: Some("approval".to_owned()),
+                    message: None,
+                });
+            }
+        }
+    }
+
+    /// The active people an approval names, by themselves or by a team.
+    fn named(&self, to: Option<&Value>) -> Vec<approvals::Member> {
+        let people = &self.setup.people;
+        let mut ids = std::collections::BTreeSet::new();
+        for one in to.and_then(Value::as_array).into_iter().flatten() {
+            let text = |key: &str| one.get(key).and_then(Value::as_str);
+            ids.extend(text("person").map(str::to_owned));
+            ids.extend(
+                text("team")
+                    .into_iter()
+                    .flat_map(|team| people.in_team(team)),
+            );
+        }
+        ids.into_iter()
+            .filter_map(|person| {
+                let teams = people.person(&person)?.teams;
+                Some(approvals::Member { person, teams })
+            })
+            .collect()
     }
 
     /// Who answers is who the ticket stands for, with the teams they have now: never what the app
@@ -1277,7 +1585,8 @@ impl Host {
         }
         if self.integrity() == Integrity::Modified {
             let message = match call.op.as_str() {
-                "email.send" | "email.get" | "notification.send" => {
+                "email.send" | "email.get" | "email.address" | "notification.send"
+                | "chat.send" | "sms.send" | "sms.get" => {
                     "This installation was modified: sending is paused."
                 }
                 "http.fetch" => "This installation was modified: calling outside is paused.",
@@ -1310,15 +1619,119 @@ impl Host {
                 None => Ok(json!({ "models": [] })),
             },
             "teams.list" => Ok(people::teams(&self.setup.people)),
+            "guests.invite" | "guests.get" | "guests.list" | "guests.remove" | "guests.link"
+            | "guests.unlink" => self.guests(call),
             "notification.send" => self.notify(&call.args),
+            "chat.send" => self.post_chat(&call.args),
+            "sms.send" => self.send_sms(&call.args),
+            "sms.get" => {
+                let id = store::text(&call.args, "id").unwrap_or_default();
+                let found = self.sms.as_ref().map(|sms| sms.state(id)).transpose()?;
+                Ok(json!({ "sms": found.flatten() }))
+            }
             "email.get" => lock(&self.store).mail_state(
                 call.args
                     .get("id")
                     .and_then(Value::as_str)
                     .unwrap_or_default(),
             ),
+            "email.address" => self.reply_address(&call.args),
             _ => self.send_mail(call, actor),
         })
+    }
+
+    /// The guests of the app, told by their id: no address goes to the audit.
+    fn guests(&self, call: &check::Call) -> OpResult {
+        let Some(entry) = &self.guests else {
+            return Err(HostError::new(
+                ErrorKind::Unavailable,
+                "This app takes no guests.",
+            ));
+        };
+        match call.op.as_str() {
+            "guests.get" => lock(&self.store).guest(&call.args),
+            "guests.list" => lock(&self.store).guest_list(&call.args),
+            "guests.remove" => lock(&self.store).remove_guest(&call.args, &self.setup.clock.now()),
+            "guests.unlink" => lock(&self.store).remove_link(&call.args),
+            "guests.link" => {
+                let origin = entry.mail.origin();
+                lock(&self.store).make_link(&origin, &call.args, &self.setup.clock.now())
+            }
+            _ => {
+                let email = store::text(&call.args, "email").unwrap_or_default();
+                let invited = lock(&self.store).invite_guest(email, &self.setup.clock.now())?;
+                entry.invite(invited, &call.args)
+            }
+        }
+    }
+
+    /// The name of the app as its guests read it; `None` when it takes none.
+    #[must_use]
+    pub fn guests_app(&self) -> Option<&str> {
+        self.guests.as_ref().map(|entry| entry.app.as_str())
+    }
+
+    /// Mails a code to whoever asks to sign in as a guest, if they may; the caller answers the
+    /// same either way.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn guest_code(&self, email: &str, visitor: &str) -> Result<(), HostError> {
+        let Some(entry) = &self.guests else {
+            return Ok(());
+        };
+        let now = self.setup.clock.now();
+        let code = lock(&self.store).guest_code(email, entry.open, visitor, &now)?;
+        if let Some((to, code)) = code {
+            entry.send_code(&to, &code);
+        }
+        Ok(())
+    }
+
+    /// Opens a guest's session for the code they got by mail; `None` when it is not right.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn sign_in_guest(
+        &self,
+        email: &str,
+        code: &str,
+    ) -> Result<Option<GuestSession>, HostError> {
+        let Some(entry) = &self.guests else {
+            return Ok(None);
+        };
+        let now = self.setup.clock.now();
+        lock(&self.store).sign_in_guest(email, code, entry.open, &now)
+    }
+
+    /// The id of the guest whose session `token` is, still open.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn known_guest(&self, token: &str) -> Result<Option<String>, HostError> {
+        if self.guests.is_none() {
+            return Ok(None);
+        }
+        lock(&self.store).known_guest(token, &self.setup.clock.now())
+    }
+
+    /// What the link whose secret is `token` opens, as an app reads it; `None`: nothing any more.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn opened_link(&self, token: &str) -> Result<Option<Value>, HostError> {
+        if self.guests.is_none() {
+            return Ok(None);
+        }
+        lock(&self.store).opened_link(token, &self.setup.clock.now())
+    }
+
+    /// Ends a guest's session.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn sign_out_guest(&self, token: &str) -> Result<(), HostError> {
+        lock(&self.store).sign_out_guest(token)
     }
 
     /// A bridge call: a consumed operation, the permission `bridges.consume`, an unmodified
@@ -1444,6 +1857,7 @@ impl Host {
             body: text("body"),
             link: text("link"),
             tag: text("tag"),
+            message: text("message"),
         };
         if self.setup.people.person(&notification.person).is_none() {
             return Err(HostError::new(
@@ -1459,6 +1873,93 @@ impl Host {
             listener(HostEvent::Notification(Box::new(notification)));
         }
         Ok(json!({ "id": id, "status": status }))
+    }
+
+    fn post_chat(&self, args: &Value) -> OpResult {
+        let id = args
+            .get("id")
+            .and_then(Value::as_str)
+            .map_or_else(|| lock(&self.store).next_id("cht"), str::to_owned);
+        let status = match &self.chat {
+            Some(chat) => {
+                chat.queue(&id, args)?;
+                "queued"
+            }
+            None => "captured",
+        };
+        if let Some(listener) = &self.listener {
+            listener(HostEvent::Chat(Box::new(args.clone())));
+        }
+        Ok(json!({ "id": id, "status": status }))
+    }
+
+    /// The text of an urgent message leaves only when its person did not see the notification.
+    fn send_sms(&self, args: &Value) -> OpResult {
+        let text = store::text(args, "text").unwrap_or_default();
+        let tag = store::text(args, "tag");
+        let parts = sms_parts(text).parts;
+        let id =
+            store::text(args, "id").map_or_else(|| lock(&self.store).next_id("sms"), str::to_owned);
+        let answer = |status: &str| json!({ "id": id, "parts": parts, "status": status });
+        // Sent before, and the answer was lost.
+        if let Some(sms) = &self.sms
+            && sms.state(&id)?.is_some()
+        {
+            return Ok(answer("queued"));
+        }
+        let to = match args.pointer("/to/person").and_then(Value::as_str) {
+            None => store::text(args, "to").map(str::to_owned),
+            Some(person) => {
+                if self.setup.people.person(person).is_none() {
+                    return Err(HostError::new(
+                        ErrorKind::PreconditionFailed,
+                        format!("No person `{person}` in this organization."),
+                    ));
+                }
+                if let (Some(message), Some(inbox)) = (args.get("message"), &self.inbox) {
+                    let seen = store::text(message, "id").unwrap_or_default();
+                    if inbox.notice(person, seen, tag)?.1 {
+                        return Ok(answer("skipped"));
+                    }
+                    let until = store::text(message, "at")
+                        .and_then(|at| clock::add_seconds(at, SMS_WAIT))
+                        .filter(|until| clock::is_before(&self.setup.clock.now(), until));
+                    if let (Some(until), Some(true)) =
+                        (until, message.get("wait").and_then(Value::as_bool))
+                    {
+                        let mut held = answer("held");
+                        if let Some(fields) = held.as_object_mut() {
+                            fields.insert("retry_at".to_owned(), json!(until));
+                        }
+                        return Ok(held);
+                    }
+                }
+                match &self.sms {
+                    Some(sms) => sms.phone(person)?,
+                    None => Some(person.to_owned()),
+                }
+            }
+        };
+        let Some(to) = to else {
+            return Ok(answer("skipped"));
+        };
+        let status = match &self.sms {
+            Some(sms) => {
+                sms.queue(&OutgoingSms {
+                    id: &id,
+                    to: &to,
+                    text,
+                    tag,
+                    parts,
+                })?;
+                "queued"
+            }
+            None => "captured",
+        };
+        if let Some(listener) = &self.listener {
+            listener(HostEvent::Sms(Box::new(args.clone())));
+        }
+        Ok(answer(status))
     }
 
     /// A call outside the Organization: an address among the declared hosts, then the call
@@ -1482,16 +1983,253 @@ impl Host {
             return self.deny(&audited, actor, None, error);
         }
         let request = http::request(url, &call.args)?;
+        self.leave(&audited, actor, permission, &request)
+    }
+
+    /// The call itself, counted and audited, once its address passed the checks.
+    fn leave(
+        &self,
+        audited: &check::Call,
+        actor: &Actor,
+        permission: &str,
+        request: &OutsideRequest,
+    ) -> OpResult {
         self.take("http_calls", 1)?;
-        self.record(&audited, "allow", None, actor, None, Some(permission));
-        self.simulated(&audited, || {
+        self.record(audited, "allow", None, actor, None, Some(permission));
+        self.simulated(audited, || {
             let outside = self.outside.as_ref().ok_or_else(|| {
                 HostError::new(
                     ErrorKind::Unavailable,
                     "This host does not call outside addresses.",
                 )
             })?;
-            outside.call(&request).map(http::reply)
+            outside.call(request).map(http::reply)
+        })
+    }
+
+    /// An event that leaves the app: without `to`, the addresses that listen to it; with one, the
+    /// call itself, signed. No permission: the manifest says what leaves, an admin says where to.
+    fn send_webhook(&self, call: &check::Call, actor: &Actor) -> OpResult {
+        let message: webhooks_out::WebhookMessage = serde_json::from_value(call.args.clone())
+            .map_err(|_| internal("a webhook was not checked"))?;
+        if !self.leaving.contains(&message.event) {
+            let why = format!(
+                "The event `{}` stays inside the app: mark it `webhook: true`.",
+                message.event
+            );
+            let error = HostError::new(ErrorKind::PermissionDenied, why);
+            return self.deny(call, actor, None, error);
+        }
+        let targets = self.webhooks_out.as_ref();
+        let Some(to) = call.args.get("to").and_then(Value::as_str) else {
+            return self.simulated(call, || {
+                let ids = targets.map(|t| t.listening(&message.event)).transpose()?;
+                Ok(json!({ "to": ids.unwrap_or_default() }))
+            });
+        };
+        let integrity = self.integrity();
+        if integrity == Integrity::Modified {
+            let error = HostError::new(
+                ErrorKind::IntegrityDegraded,
+                "This installation was modified: sending is paused.",
+            );
+            return self.deny(call, actor, None, error);
+        }
+        let Some(targets) = targets else {
+            return Ok(json!({ "to": [] }));
+        };
+        let Some(target) = targets.open(to, &message.event)? else {
+            return Ok(json!({ "to": [] }));
+        };
+        let url = http::call_address(&target.url)
+            .ok_or_else(|| internal("the address of a webhook was not checked"))?;
+        // Checked when it was given too: what is refused may have changed since.
+        let opens = |host: &str| self.outside.as_ref().is_some_and(|o| o.opens(host));
+        if let Some(why) = connectors::refused(&url, integrity == Integrity::Development, opens) {
+            return Err(HostError::new(ErrorKind::PermissionDenied, why));
+        }
+        let outside = self.outside.as_ref().ok_or_else(|| {
+            HostError::new(
+                ErrorKind::Unavailable,
+                "This host does not call outside addresses.",
+            )
+        })?;
+        self.take("http_calls", 1)?;
+        let host = url.host_str().unwrap_or_default();
+        let audited = check::Call {
+            resource: Some(host.to_owned()),
+            ..call.clone()
+        };
+        self.record(&audited, "allow", None, actor, None, None);
+        let now = self.setup.clock.now();
+        let sent_at = work::millis(&now).ok_or_else(|| internal("the clock is not readable"))?;
+        let request = webhooks_out::request(&target, &message, sent_at)?;
+        self.simulated(&audited, || {
+            let reply = outside.call(&request);
+            let status = reply.as_ref().ok().map(|r| r.status);
+            targets.tried(to, &now, status)?;
+            let status = reply?.status;
+            if status == 410 || (200..300).contains(&status) {
+                return Ok(json!({ "to": [to] }));
+            }
+            Err(HostError::new(
+                ErrorKind::Unavailable,
+                format!("`{host}` answered {status}."),
+            ))
+        })
+    }
+
+    /// A call through a connector: what the admin gave says where it goes and with what proof,
+    /// and the app learns neither.
+    fn connector(
+        &self,
+        call: &check::Call,
+        actor: &Actor,
+        resource: &Resource,
+        person: Option<&str>,
+    ) -> OpResult {
+        let permission = "connectors.use";
+        let refuse = |why: String| {
+            HostError::new(ErrorKind::PermissionDenied, why).with_permission(permission)
+        };
+        if !self.setup.grants.iter().any(|g| g == permission) {
+            let why = format!("The permission `{permission}` is not granted to this app.");
+            return self.deny(call, actor, None, refuse(why));
+        }
+        let name = resource.name.as_str();
+        let find = |stale: Option<&str>| match &self.connections {
+            Some(known) => known.connection(name, person, stale),
+            None => Ok(None),
+        };
+        let connection = find(None)?;
+        if call.op == "connector.status" {
+            let account = connection.as_ref().and_then(|c| c.account.as_ref());
+            return Ok(json!({
+                "connected": connection.is_some(),
+                "account": account.and_then(|a| a.label.as_ref()),
+                "connect": person.map(|_| format!("{CONNECT_PATH}{name}")),
+            }));
+        }
+        let integrity = self.integrity();
+        if integrity == Integrity::Modified {
+            let error = HostError::new(
+                ErrorKind::IntegrityDegraded,
+                "This installation was modified: calling outside is paused.",
+            );
+            return self.deny(call, actor, None, error);
+        }
+        let reachable = |c: &Connection| {
+            connectors::base(&c.url).is_some() || connectors::database(&c.url).is_some()
+        };
+        let Some(connection) = connection.filter(reachable) else {
+            let why = match person {
+                None => format!(
+                    "The connector `{name}` is not connected yet: an admin does it in Administration."
+                ),
+                Some(_) => format!(
+                    "This person has not connected `{name}` yet: they do it at {CONNECT_PATH}{name}."
+                ),
+            };
+            return Err(HostError::new(ErrorKind::NotConnected, why));
+        };
+        let opens = |host: &str| self.outside.as_ref().is_some_and(|o| o.opens(host));
+        let development = integrity == Integrity::Development;
+        let base = match (connectors::base(&connection.url), call.op.as_str()) {
+            (None, "connector.query") => {
+                let address = connectors::database(&connection.url);
+                let address = address.ok_or_else(|| internal("the address was read before"))?;
+                if let Some(why) = connectors::refused_database(&address, development, opens) {
+                    return self.deny(call, actor, None, refuse(why));
+                }
+                return self.statement(call, actor, permission, resource, &connection, &address);
+            }
+            (Some(base), op) if op != "connector.query" => base,
+            (leads, _) => {
+                let (what, how) = match leads {
+                    Some(_) => ("an API", "fetch"),
+                    None => ("a database", "query"),
+                };
+                return Err(HostError::new(
+                    ErrorKind::MalformedCall,
+                    format!("The connector `{name}` leads to {what}: call it with {how}."),
+                ));
+            }
+        };
+        let path = call.args.get("path").and_then(Value::as_str);
+        let hosts = connection.account.as_ref().map(|a| a.hosts.as_slice());
+        let Some(url) =
+            connectors::address(&base, path.unwrap_or_default(), hosts.unwrap_or_default())
+        else {
+            let why = format!("This path leads outside the connector `{name}`.");
+            return self.deny(call, actor, None, refuse(why));
+        };
+        if let Some(why) = connectors::refused(&url, development, opens) {
+            return self.deny(call, actor, None, refuse(why));
+        }
+        let send = |auth: &ConnectionAuth| {
+            for value in auth.hidden() {
+                self.telemetry.hide(&value);
+            }
+            let mut request = http::request(url.clone(), &call.args)?;
+            auth.prove(&mut request.headers);
+            self.leave(call, actor, permission, &request)
+        };
+        let reply = send(&connection.auth)?;
+        // The service took the access back early: it is renewed, and the call made once more. A
+        // 401 did nothing there.
+        let refused = reply.get("status").and_then(Value::as_u64) == Some(401);
+        let (true, Some(_), ConnectionAuth::Bearer { token }) =
+            (refused, &connection.account, &connection.auth)
+        else {
+            return Ok(reply);
+        };
+        match find(Some(token.as_str()))? {
+            Some(Connection {
+                auth: auth @ ConnectionAuth::Bearer { .. },
+                ..
+            }) if auth != connection.auth => send(&auth),
+            _ => Ok(reply),
+        }
+    }
+
+    /// One statement on a database, audited like any call outside.
+    fn statement(
+        &self,
+        call: &check::Call,
+        actor: &Actor,
+        permission: &str,
+        resource: &Resource,
+        connection: &Connection,
+        address: &DatabaseAddress,
+    ) -> OpResult {
+        for value in connection.auth.hidden() {
+            self.telemetry.hide(&value);
+        }
+        let (user, password) = match &connection.auth {
+            ConnectionAuth::Basic { username, password } => (username.as_str(), password.as_str()),
+            _ => ("", ""),
+        };
+        let params = call.args.get("params").and_then(Value::as_array);
+        let query = DatabaseQuery {
+            address,
+            user,
+            password,
+            write: resource.write,
+            sql: call
+                .args
+                .get("sql")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            params: params.map(Vec::as_slice).unwrap_or_default(),
+        };
+        self.take("http_calls", 1)?;
+        self.record(call, "allow", None, actor, None, Some(permission));
+        self.simulated(call, || match &self.outside {
+            Some(outside) => outside.query(&query),
+            None => Err(HostError::new(
+                ErrorKind::Unavailable,
+                "This host does not reach databases.",
+            )),
         })
     }
 
@@ -1545,7 +2283,7 @@ impl Host {
         };
         let person = match actor {
             Actor::User(id) => Some(id.as_str()),
-            Actor::Job(_) | Actor::None => None,
+            _ => None,
         };
         self.simulated(&audited, || {
             let asked = match &self.ai {
@@ -1588,6 +2326,39 @@ impl Host {
         })
     }
 
+    /// What to answer for the mail of a message that does not leave now: its person wants none,
+    /// saw it elsewhere, or still has time to.
+    fn message_mail(&self, args: &Value, now: &str) -> Result<Option<Value>, HostError> {
+        let (Some(message), Some(inbox)) = (args.get("message"), &self.inbox) else {
+            return Ok(None);
+        };
+        let text = |of: &Value, key: &str| of.get(key).and_then(Value::as_str).map(str::to_owned);
+        let person = args
+            .pointer("/to/0/person")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let id = text(message, "id").unwrap_or_default();
+        let (choice, read) = inbox.notice(person, &id, text(args, "tag").as_deref())?;
+        let name = text(args, "id").unwrap_or(id);
+        let mut answer = json!({ "message_id": name, "deduplicated": false, "status": "skipped" });
+        match choice {
+            MailChoice::Now => return Ok(None),
+            MailChoice::Never => return Ok(Some(answer)),
+            MailChoice::Wait if read => return Ok(Some(answer)),
+            MailChoice::Wait => {}
+        }
+        let until = text(message, "at").and_then(|at| clock::add_seconds(&at, MAIL_WAIT));
+        let waits = message.get("wait") == Some(&Value::Bool(true));
+        let Some(until) = until.filter(|until| waits && clock::is_before(now, until)) else {
+            return Ok(None);
+        };
+        if let Some(fields) = answer.as_object_mut() {
+            fields.insert("status".to_owned(), json!("held"));
+            fields.insert("retry_at".to_owned(), json!(until));
+        }
+        Ok(Some(answer))
+    }
+
     fn send_mail(&self, call: &check::Call, actor: &Actor) -> OpResult {
         let now = self.setup.clock.now();
         let draft = mail::draft(
@@ -1620,7 +2391,17 @@ impl Host {
                 return Ok(known(id));
             }
         }
+        if let Some(answer) = self.message_mail(&call.args, &now)? {
+            return Ok(answer);
+        }
         let mut mail = draft.mail;
+        let sent_from = self.sent_from(&call.args, draft.thread.as_deref())?;
+        if mail.reply_to.is_none() {
+            mail.reply_to = sent_from.reply_to;
+        }
+        if let Some(id) = store::text(&call.args, "in_reply_to") {
+            mail.headers = self.answer_headers(id, actor)?;
+        }
         let recipients = mail.to.len() + mail.cc.len() + mail.bcc.len();
         self.take(
             "mail_recipients",
@@ -1632,6 +2413,11 @@ impl Host {
         // must not be told it already went.
         if let Some(mailer) = &self.mailer {
             mail.from.email = mailer.sender();
+        }
+        if let Some(address) = sent_from.address {
+            mail.from.email = address;
+        }
+        if let Some(mailer) = &self.mailer {
             mailer.queue(&mail).map_err(|e| {
                 HostError::new(
                     ErrorKind::Unavailable,
@@ -1706,6 +2492,18 @@ impl Host {
             return Err(HostError::new(
                 ErrorKind::MalformedCall,
                 format!("Work goes with the database `{WORK_DATABASE}` only."),
+            ));
+        }
+        // No person has a passkey on a server yet; in development, nobody signs.
+        let mut waits = work
+            .get("waits")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten();
+        if self.integrity() != Integrity::Development && waits.any(approvals::signed) {
+            return Err(HostError::new(
+                ErrorKind::PermissionDenied,
+                "A signed approval needs the passkeys of Forgeron Cloud: this server has none.",
             ));
         }
         let starts = work.get("start").and_then(Value::as_array);
@@ -1886,6 +2684,22 @@ impl Host {
         self.work(|work, now| work.reclaim(now))
     }
 
+    /// Keeps which version of the app, by digest, has a run in hand.
+    ///
+    /// # Errors
+    /// When the database fails.
+    pub fn ran_by(&self, run: &Attempt, code: &str) -> Result<(), HostError> {
+        self.work(|work, _| work.ran_by(run, code))
+    }
+
+    /// The versions of the app that runs not over yet may still need, by digest.
+    ///
+    /// # Errors
+    /// When the database fails.
+    pub fn versions_in_use(&self) -> Result<Vec<String>, HostError> {
+        self.work(|work, _| work.codes())
+    }
+
     /// Puts back runs the app could not be called for: they are due again in `seconds`.
     ///
     /// # Errors
@@ -1958,10 +2772,13 @@ impl Host {
                     "database.search" => db.search(args, clock, started, room),
                     _ => db.query(args, clock, started, room),
                 };
-                if room.is_some() {
-                    let size = db.size()?;
-                    drop(db);
+                let size = room.map(|_| db.size()).transpose()?;
+                drop(db);
+                if let Some(size) = size {
                     self.near("database_bytes", others + size);
+                }
+                if call.op == "database.batch" && result.is_ok() {
+                    self.tell_asked(args);
                 }
                 result
             }
@@ -1991,6 +2808,7 @@ impl Host {
                 lock(&self.store).blob(&call.op, &resource.name, args, &now, max)
             }
             ResourceKind::Secret => self.secret(resource, None),
+            ResourceKind::Connector => Err(internal("a connector call is not a resource op")),
             ResourceKind::Bridge => Err(internal("a bridge call is not a resource op")),
             ResourceKind::Realtime => {
                 let data = args.get("data").cloned().unwrap_or(Value::Null);

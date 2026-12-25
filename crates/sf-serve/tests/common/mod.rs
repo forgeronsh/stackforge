@@ -11,11 +11,12 @@ use base64::engine::general_purpose::STANDARD;
 
 use serde_json::{Value, json};
 use sf_ai::{AiBook, Gateway, Keys, NotReached, Provider, ProviderReply, WireRequest};
-use sf_core::host::{Actor, ErrorKind, HostError, OpResult, ResourceKind};
+use sf_core::host::{Actor, ErrorKind, HostError, OpResult, ResourceKind, canonical_json};
 use sf_host::{
-    BridgeRequest, Bridges, Clock, Consumed, Directory, FixedSecrets, Host, Integrity, Mailbox,
-    Migration, Outside, OutsideReply, OutsideRequest, People, Person, PersonKind, Resource, Setup,
-    Storage, TicketBook, Vault,
+    BridgeRequest, Bridges, Clock, Connection, Connections, Consumed, DatabaseQuery, Directory,
+    FixedSecrets, Host, Integrity, Mailbox, Migration, Outside, OutsideReply, OutsideRequest,
+    People, Person, PersonKind, Resource, Setup, Storage, TicketBook, Vault, WebhookTarget,
+    WebhookTargets,
 };
 use sf_jobs::Jobs;
 
@@ -33,6 +34,7 @@ pub fn host_for(header: &Value) -> Host {
             resource.data_domain = r["data_domain"].as_str().map(str::to_owned);
             resource.read_only = r["data_mode"].as_str() == Some("read");
             resource.per_person = r["scope"].as_str() == Some("person");
+            resource.write = r["write"].as_bool() == Some(true);
             resource.migrations = r["migrations"]
                 .as_array()
                 .map(|m| {
@@ -72,9 +74,11 @@ pub fn host_for(header: &Value) -> Host {
             .map(|s| {
                 s.iter()
                     .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned()))
-                    .collect()
+                    .collect::<Vec<_>>()
             })
-            .unwrap_or_default(),
+            .unwrap_or_default()
+            .into_iter()
+            .collect(),
         vault: Some(Vault(Arc::new(FixedSecrets {
             person: header["person_secrets"]
                 .as_object()
@@ -114,14 +118,41 @@ pub fn host_for(header: &Value) -> Host {
         host.set_quota(name, limit.as_i64()).unwrap();
     }
     host.serve_outside(Arc::new(RecordedOutside(header["outside"].clone())));
+    host.serve_settings(Arc::new(RecordedSettings(
+        header["settings"].as_array().cloned().unwrap_or_default(),
+    )));
+    host.serve_connections(Arc::new(RecordedConnections(header.clone())));
+    let leaving = header["leaving"].as_array().into_iter().flatten();
+    host.serve_webhooks_out(
+        leaving.map(|e| e.as_str().unwrap().to_owned()).collect(),
+        Some(Arc::new(RecordedWebhooks(header["webhooks_out"].clone()))),
+    );
     if !header["ai"].is_null() {
         host.serve_ai(recorded_ai(&header["ai"], header["now"].as_str().unwrap()));
+    }
+    if let Some(sign_up) = header["guests"]["signUp"].as_str() {
+        host.serve_guests(sf_host::GuestEntry {
+            app: "shop".to_owned(),
+            open: sign_up == "open",
+            targets: Vec::new(),
+            mail: Arc::new(NoMail),
+        });
     }
     host.serve_bridges(
         Consumed::from_manifest(&json!({ "bridges": { "consumes": header["bridges"] } })),
         Arc::new(RecordedApps(header["providers"].clone())),
     );
     host
+}
+
+/// A recording mails nobody.
+struct NoMail;
+
+impl sf_host::GuestMail for NoMail {
+    fn origin(&self) -> String {
+        "https://shop-public.moreau.test".to_owned()
+    }
+    fn send(&self, _to: &str, _subject: &str, _text: &str, _ttl: i64) {}
 }
 
 /// The AI of a recording: its settings, and providers that answer each call in turn
@@ -171,11 +202,83 @@ impl Provider for RecordedProvider {
     fn wait(&self, _duration: Duration) {}
 }
 
+/// The connections of a recording: the app's, and each person's.
+struct RecordedSettings(Vec<Value>);
+
+impl sf_host::SettingSource for RecordedSettings {
+    fn given(&self, _app: &str) -> Result<Vec<Value>, sf_core::host::HostError> {
+        Ok(self.0.clone())
+    }
+}
+
+struct RecordedConnections(Value);
+
+impl Connections for RecordedConnections {
+    fn connection(
+        &self,
+        name: &str,
+        person: Option<&str>,
+        _stale: Option<&str>,
+    ) -> Result<Option<Connection>, HostError> {
+        let found = match person {
+            Some(person) => &self.0["person_connections"][person][name],
+            None => &self.0["connections"][name],
+        };
+        Ok(serde_json::from_value(found.clone()).unwrap())
+    }
+}
+
+/// The addresses of a recording: the events each one listens to, its url and its secrets.
+struct RecordedWebhooks(Value);
+
+impl WebhookTargets for RecordedWebhooks {
+    fn listening(&self, event: &str) -> Result<Vec<String>, HostError> {
+        let given = self.0.as_object().into_iter().flatten();
+        Ok(given
+            .filter(|(_, to)| to["events"].as_array().unwrap().contains(&json!(event)))
+            .map(|(id, _)| id.clone())
+            .collect())
+    }
+
+    fn open(&self, id: &str, event: &str) -> Result<Option<WebhookTarget>, HostError> {
+        let listens = self.listening(event)?.iter().any(|one| one == id);
+        Ok(listens.then(|| serde_json::from_value(self.0[id].clone()).unwrap()))
+    }
+
+    fn tried(&self, _id: &str, _at: &str, _status: Option<u16>) -> Result<(), HostError> {
+        Ok(())
+    }
+}
+
 /// The world outside of a recording: each address answers what the header says, any other is
 /// unreachable (`recordedOutside` of host-core).
 struct RecordedOutside(Value);
 
 impl Outside for RecordedOutside {
+    /// One row, which says what was received (`recordedDatabase` of host-core).
+    fn query(&self, query: &DatabaseQuery<'_>) -> OpResult {
+        let address = query.address;
+        let engine = sf_sql::Engine::of(address.engine).unwrap();
+        sf_sql::check(engine, query.sql, query.write)?;
+        let received = canonical_json(&json!({
+            "engine": address.engine,
+            "host": address.host,
+            "port": address.port,
+            "database": address.database,
+            "user": query.user,
+            "password": query.password,
+            "write": query.write,
+            "sql": query.sql,
+            "params": query.params,
+        }));
+        Ok(json!({
+            "columns": ["received"],
+            "rows": [[received]],
+            "affected": 1,
+            "inserted": null,
+        }))
+    }
+
     fn call(&self, request: &OutsideRequest) -> Result<OutsideReply, HostError> {
         let fails = |kind| Err(HostError::new(kind, "The address did not answer."));
         let headers = |list: &Value| -> Vec<(String, String)> {

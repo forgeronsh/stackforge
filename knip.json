@@ -1,5 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignoreBinaries": ["openssl"],
   "workspaces": {
     ".": {
       "ignoreDependencies": ["playwright-core", "@forgeron/ui"]
@@ -31,7 +32,8 @@
         "src/builds-worker.ts",
         "scripts/*.ts"
       ],
-      "ignoreDependencies": ["cloudflare"]
+      "ignoreDependencies": ["cloudflare"],
+      "ignoreBinaries": ["openssl"]
     }
   },
   "ignore": ["fixtures/**", "packages/build/fixtures/**", "crates/**", "npm/**"]

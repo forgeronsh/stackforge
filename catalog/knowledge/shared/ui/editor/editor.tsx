@@ -61,7 +61,6 @@ export function PageEditor(props: PageEditorProps) {
   }
   const [touch] = useState(() => window.matchMedia("(max-width: 760px)").matches);
   const [linking, setLinking] = useState(false);
-  const scroller = editor.isInitialized ? undefined : undefined;
   useEffect(() => props.onReady(editor), [editor]);
   useEffect(() => editor.setEditable(editable, false), [editor, editable]);
 
@@ -74,8 +73,7 @@ export function PageEditor(props: PageEditorProps) {
         options={{
           placement: "top",
           offset: 8,
-          // Inside the page: the scroller cuts what leaves it.
-          shift: { padding: 8, boundary: scroller },
+          shift: { padding: 8 },
           onHide: () => setLinking(false),
         }}
         shouldShow={({ editor: now, state, view, element }) => {
