@@ -163,7 +163,7 @@ function Track(props: {
   const dates = [project.startDate, project.targetDate].map((d) => (d ? shortDay(d) : "no date"));
   return (
     <div className="fg-ap-row tk-tr" onClick={() => navigate(`/projects/${project.id}`)}>
-      <span className="tk-pn">
+      <span className="tk-track">
         <ProjectMark status={project.status} />
         <Link className="fg-ap-t" to={`/projects/${project.id}`}>
           {project.name}
