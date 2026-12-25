@@ -910,7 +910,7 @@ impl Host {
                     "key": change.key(),
                     "input": change.input(),
                 });
-                self.work(|work, now| work.start(&run, now))?;
+                self.work(|work, now| work.start(&run, now, None))?;
             }
         }
         lock(&self.store).note_mail(&changes)?;
