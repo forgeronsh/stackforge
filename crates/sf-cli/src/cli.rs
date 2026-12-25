@@ -101,6 +101,10 @@ pub enum Command {
     /// The addresses the events of the Organization's apps are sent to
     #[command(args_conflicts_with_subcommands = true)]
     Webhooks(WebhooksArgs),
+
+    /// How the Organization's members sign in: with their company's own accounts (OpenID Connect)
+    #[command(args_conflicts_with_subcommands = true)]
+    SignIn(SignInArgs),
     /// The settings of an app: what may be chosen, what was, for whom
     Settings(SettingsArgs),
     /// The flags of an app: new code, open to all, to some or to nobody
@@ -1576,6 +1580,66 @@ pub struct FlagsArgs {
     #[command(flatten)]
     pub whom: ForArgs,
 
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInArgs {
+    #[command(subcommand)]
+    pub change: Option<SignInCommand>,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SignInCommand {
+    /// Sign members in with the company's accounts; the client secret is read on stdin
+    Company(SignInCompanyArgs),
+    /// Leave only the company's accounts, admins aside (`off`: the other ways come back)
+    Require(SignInRequireArgs),
+    /// Stop signing in with the company's accounts; the members stay
+    Remove(SignInRemoveArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SignInCompanyArgs {
+    /// Who vouches for the people: `https://login.microsoftonline.com/<tenant id>/v2.0`,
+    /// `https://accounts.google.com`, `https://example.okta.com`
+    pub issuer: String,
+
+    /// The client id of the application you declared there
+    #[arg(long, value_name = "ID")]
+    pub client_id: String,
+
+    /// Google: the main domain of your Workspace, whose accounts alone sign in
+    #[arg(long, value_name = "NAME")]
+    pub domain: Option<String>,
+
+    /// What the button says after "Continue with" (default: Microsoft or Google, by the issuer)
+    #[arg(long, value_name = "TEXT")]
+    pub name: Option<String>,
+
+    /// Never recognize a member by their address: only invitations bring people in
+    #[arg(long)]
+    pub not_by_address: bool,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInRequireArgs {
+    #[arg(value_enum)]
+    pub set: OnOff,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInRemoveArgs {
     #[command(flatten)]
     pub at: AiWhere,
 }

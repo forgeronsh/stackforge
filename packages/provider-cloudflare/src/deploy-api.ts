@@ -83,6 +83,7 @@ import {
 } from "@stackforge/contracts/deploy";
 import { MetricsFilter, RunFilter, operations } from "@stackforge/contracts/host-api";
 import { MachineChange } from "@stackforge/contracts/machines";
+import { CompanyChange } from "@stackforge/contracts/company";
 import { SettingChange } from "@stackforge/contracts/settings";
 import { WebhookChange } from "@stackforge/contracts/webhooks-out";
 import { isExceptional } from "@stackforge/contracts/manifest";
@@ -137,6 +138,7 @@ const OWNER_ONLY = [
   "ai",
   "machines",
   "webhooks",
+  "sign-in",
   "settings",
   "developer",
   "partner",
@@ -593,6 +595,18 @@ export async function deployApi(
       return "refused" in done
         ? apiError(409, "SF7001", done.refused)
         : ok({ webhooks: await host.webhooksOut(), ...(done.made === null ? {} : done.made) });
+    }
+    if (parts[2] === "sign-in" && parts.length === 3) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      if (request.method === "GET") return ok(await host.companySignIn());
+      if (request.method !== "POST") return apiError(405, "SF7001", "GET, or POST a change.");
+      const change = CompanyChange.safeParse(given);
+      if (!change.success)
+        return apiError(400, "SF7001", `The change is malformed: ${change.error.message}`);
+      const done = await host.changeCompany(change.data, signed.account);
+      return done === null ? ok(await host.companySignIn()) : apiError(409, "SF7001", done.refused);
     }
     if (parts[2] === "settings" && parts.length === 3) {
       const place = await placed();

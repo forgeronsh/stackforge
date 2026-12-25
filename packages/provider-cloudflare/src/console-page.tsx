@@ -406,15 +406,15 @@ function shell(frame: Frame): string {
   const crumbs = path.map(([label, href], i) =>
     i === path.length - 1 ? (
       <b key={i}>{label}</b>
-    ) : (
-      <span key={i}>
-        {href === undefined ? (
-          <span className="fg-muted">{label}</span>
-        ) : (
-          <a href={href}>{label}</a>
-        )}
-        <span className="fg-faint"> / </span>
+    ) : href === undefined ? (
+      // The kit draws the separator after a link; a group has no page, so no link.
+      <span key={i} className="fg-muted">
+        {`${label}\u00a0/\u00a0`}
       </span>
+    ) : (
+      <a key={i} href={href}>
+        {label}
+      </a>
     ),
   );
   return doc(
@@ -444,8 +444,7 @@ function shell(frame: Frame): string {
             >
               <Avatar name={account.name} size={20} />
               <span className="fg-ws-acct-n">
-                {account.name}
-                <span className="fg-faint">@{account.handle}</span>
+                {account.name} <span className="fg-faint">@{account.handle}</span>
               </span>
             </a>
           }
