@@ -80,6 +80,7 @@ export type DeployOrgHost = Remote<
     | "putBackApp"
     | "erasePerson"
     | "exportPerson"
+    | "retention"
     | "appMails"
     | "mailSender"
     | "setMailSender"

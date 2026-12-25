@@ -74,6 +74,7 @@ import { giveInside } from "./inside.ts";
 import { eraseRows, keptSince, rowsOf } from "./guests.ts";
 import { linkTo, openedBy, type HeldLink } from "./links.ts";
 import { copyOf, erasePerson, type PersonCopy, type PersonReport } from "./people.ts";
+import { eraseOver } from "./retain.ts";
 import { NIGHTLY_JOB, purge } from "./trash.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
 import { Course, answerOf, isFinal, type Replayed } from "./workflow.ts";
@@ -609,9 +610,22 @@ export class Engine {
     caller.recorder?.fail(outcome.error);
   }
 
-  /** Deletes what was kept long enough: trash, history, custom fields removed, guests gone. */
+  /** Deletes what was kept long enough: rows, trash, history, custom fields removed, guests gone. */
   async nightly(run: { scheduledAt: Date }, caller: Caller, own?: OwnRun): Promise<void> {
     const scope = this.#scope(NIGHTLY_JOB, caller, "batch", undefined, own);
+    await eraseOver(this.registry.tables, scope.writes, run.scheduledAt, (table, what) => {
+      if ("erased" in what)
+        this.#log(scope, "info", `Erased the rows of \`${table}\` kept long enough.`, {
+          rows: what.erased,
+        });
+      else
+        this.#log(
+          scope,
+          "warn",
+          `\`${table}\` asks to keep its rows a shorter time, which would erase some at once: an admin has to agree.`,
+          { rows: what.waiting },
+        );
+    });
     await purge(this.registry.tables, scope.writes, run.scheduledAt, (table, rows) =>
       this.#log(scope, "info", `Emptied the trash of \`${table}\`.`, { rows }),
     );

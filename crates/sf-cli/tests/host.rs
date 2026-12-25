@@ -397,6 +397,12 @@ fn an_organization_runs_its_own_server() {
     assert_eq!(code, 0, "{end}");
     let backup = end["backup"]["path"].as_str().unwrap().to_owned();
 
+    // `notes` says of no table how long it keeps its rows: there is nothing to set.
+    let (code, end) = host.run(&["retention", "notes"]);
+    assert_eq!((code, &end["tables"]), (0, &json!([])), "{end}");
+    let set = ["retention", "notes", "--table", "notes", "--days", "9"];
+    assert_ne!(host.run(&set).0, 0);
+
     // The copy of what is held of a person, then their erasure, once confirmed.
     let who = "jules@acme.test";
     let copy = dir.path().join("jules.json");

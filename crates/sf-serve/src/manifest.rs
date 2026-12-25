@@ -304,6 +304,7 @@ impl AppBundle {
         let mut database = Resource::new(ResourceKind::Database, SINGLE);
         database.migrations = migrations;
         database.history = history_rules(&manifest);
+        database.retain = retain_rules(&manifest);
         resources.push(database);
         if declared("kv") {
             resources.push(Resource::new(ResourceKind::Kv, SINGLE));
@@ -424,7 +425,7 @@ impl AppBundle {
                 .and_then(Value::as_object)
                 .is_some_and(|tables| {
                     tables.values().any(|t| {
-                        ["trash", "history", "customFields"]
+                        ["trash", "retain", "history", "customFields"]
                             .iter()
                             .any(|k| t.get(k).is_some())
                     })
@@ -526,6 +527,24 @@ fn history_rules(manifest: &Value) -> sf_host::HistoryRules {
         .collect()
 }
 
+/// How long the tables that say so keep their rows.
+fn retain_rules(manifest: &Value) -> sf_host::RetainRules {
+    let tables = manifest.get("tables").and_then(Value::as_object);
+    tables
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, table)| {
+            let retain = table.get("retain")?;
+            let after = retain.get("after").and_then(Value::as_str);
+            let days = retain.get("days").and_then(Value::as_i64)?;
+            Some((
+                name.clone(),
+                (after.unwrap_or("createdAt").to_owned(), days),
+            ))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -611,9 +630,12 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         for table in manifest["tables"].as_object_mut().unwrap().values_mut() {
             table["trash"] = serde_json::json!({ "days": 30 });
+            table["retain"] = serde_json::json!({ "days": 9, "after": "leftAt" });
         }
         std::fs::write(&path, manifest.to_string()).unwrap();
         let bundle = AppBundle::read(&dir).unwrap();
+        let rules = super::retain_rules(&manifest);
+        assert_eq!(rules.values().next().unwrap(), &("leftAt".to_owned(), 9));
         assert_eq!(
             bundle
                 .crons

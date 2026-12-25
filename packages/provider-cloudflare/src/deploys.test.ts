@@ -354,6 +354,16 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     ] as const)
       expect((await lea.call(method, path, body)).status).toBe(status);
     expect((await lea.call("GET", "/v1/orgs/moreau/removed")).body).toMatchObject({ apps: [] });
+    // How long its tables keep their rows: `notes` has no table that says so.
+    const retention = "/v1/orgs/moreau/apps/notes/retention";
+    expect(await lea.call("GET", retention)).toMatchObject({ status: 200, body: { tables: [] } });
+    for (const [given, status] of [
+      [{ table: "notes", days: 0 }, 400],
+      [{ table: "notes" }, 400],
+      [{ table: "notes", days: null }, 409],
+    ] as const)
+      expect((await lea.call("POST", retention, given)).status).toBe(status);
+    expect((await lea.call("GET", retention.replace("notes/", "gone/"))).status).toBe(404);
     // What is held of a person, and their erasure.
     await org("addPerson", { name: "Max", email: "max@moreau.fr" });
     const max = "/v1/orgs/moreau/people/max%40moreau.fr";

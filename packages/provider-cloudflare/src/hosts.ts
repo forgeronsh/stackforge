@@ -57,6 +57,14 @@ import {
   type HistoryRules,
   keepFields,
   keepHistory,
+  keepRetention,
+  putRetention,
+  type RetainRules,
+  type Retention,
+  retentionOf,
+  type SavedRetention,
+  savedRetention,
+  setRetention,
   newRevisions,
   type Revisions,
   fromBase64,
@@ -329,6 +337,8 @@ export interface AppHostConfig {
   migrations: Record<string, string[]>;
   /** The tables of each database that keep a history (`tables.*.history`). */
   history?: Record<string, HistoryRules>;
+  /** How long the tables of each database keep their rows (`tables.*.retain`). */
+  retain?: Record<string, RetainRules>;
   /**
    * The name of this host (`<org>/<app>`, the first part the instance's name in storage): the
    * capability of a job is bound to it.
@@ -400,6 +410,7 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
     // The files and the database of an app have one name, `main`.
     migrations: Object.fromEntries(databases.map((r) => [r.name, r.migrations ?? []])),
     history: Object.fromEntries(databases.map((r) => [r.name, r.history ?? {}])),
+    retain: Object.fromEntries(databases.map((r) => [r.name, r.retain ?? {}])),
     now: header.now,
     tickets: header.tickets,
     secrets: header.secrets,
@@ -461,6 +472,12 @@ const PREPARED = 0;
 const READS = /^\s*(select|explain)\b/i;
 
 export type Outcome<T> = { ok: true; result: T } | { ok: false; error: HostError };
+
+/** What an older copy of a database must not undo. */
+interface Carried {
+  erased: Erased[];
+  retention: SavedRetention;
+}
 
 /** Where a database can go back to (see {@link DatabaseObject.restorePoint}). */
 export type RestorePoint = { kind: "bookmark"; bookmark: string } | { kind: "copy"; id: number };
@@ -626,7 +643,11 @@ export class DatabaseObject extends DurableObject<HostBindings> {
   }
 
   /** Applies the migrations not applied yet, all or none; returns how many ran. */
-  async migrate(migrations: string[], history: HistoryRules = {}): Promise<number> {
+  async migrate(
+    migrations: string[],
+    history: HistoryRules = {},
+    retain: RetainRules = {},
+  ): Promise<number> {
     await this.#writable();
     const driver = durableSql(this.ctx.storage);
     // Applied once: a migration already in place is never run again.
@@ -643,6 +664,7 @@ export class DatabaseObject extends DurableObject<HostBindings> {
         driver.exec("INSERT INTO _sf_migration (n) VALUES (?)", [done + i]);
       }
       keepHistory(driver, history);
+      keepRetention(driver, retain);
       keepFields(driver);
     });
     return pending.length;
@@ -670,14 +692,41 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     this.ctx.abort();
   }
 
-  /** The rows the app erased so far: read before a bookmark is restored, for {@link eraseAgain}. */
-  erased(): Erased[] {
-    return erasedRows(durableSql(this.ctx.storage));
+  /**
+   * What an older copy must not undo: the rows the app erased so far, and how long its tables keep
+   * theirs. Read before a bookmark is restored, for {@link carryOver}.
+   */
+  carried(): Carried {
+    const driver = durableSql(this.ctx.storage);
+    return { erased: erasedRows(driver), retention: savedRetention(driver) };
   }
 
-  /** Erases again what was erased since the copy just put back. */
-  eraseAgain(erased: Erased[]): void {
-    this.ctx.storage.transactionSync(() => eraseAgain(durableSql(this.ctx.storage), erased));
+  /** Puts it in the copy just put back. */
+  carryOver(carried: Carried): void {
+    this.ctx.storage.transactionSync(() => this.#carryOver(carried));
+  }
+
+  #carryOver({ erased, retention }: Carried): void {
+    const driver = durableSql(this.ctx.storage);
+    eraseAgain(driver, erased);
+    putRetention(driver, retention);
+  }
+
+  /** How long the tables that say so keep their rows. */
+  retention(now: number): Retention[] {
+    const driver = durableSql(this.ctx.storage);
+    // An app without a database has never been here.
+    for (const sql of HOST_TABLES) driver.exec(sql);
+    return retentionOf(driver, now);
+  }
+
+  /** Sets it for one (`setRetention` of host-core). */
+  setRetention(
+    table: string,
+    days: number | null | "declared",
+    how: { now: number; sure: boolean },
+  ): number | null {
+    return setRetention(durableSql(this.ctx.storage), table, days, how);
   }
 
   /** Every table of the app, with its rows: what a backup keeps of a small database. */
@@ -843,7 +892,7 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     );
     this.ctx.storage.transactionSync(() => {
       const driver = durableSql(this.ctx.storage);
-      const erased = erasedRows(driver);
+      const carried = this.carried();
       // Tables come back in any order: references are checked when the transaction ends.
       sql.exec("PRAGMA defer_foreign_keys = ON");
       dropSearch(driver);
@@ -858,7 +907,7 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       }
       // A copy from before one of these tables existed has it all the same.
       for (const statement of HOST_TABLES) sql.exec(statement);
-      eraseAgain(driver, erased);
+      this.#carryOver(carried);
     });
   }
 
@@ -1193,7 +1242,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
       );
     const migrated: Record<string, number> = {};
     for (const [name, migrations] of Object.entries(config.migrations)) {
-      migrated[name] = await this.#database(name).migrate(migrations, config.history?.[name]);
+      migrated[name] = await this.#database(name).migrate(
+        migrations,
+        config.history?.[name],
+        config.retain?.[name],
+      );
     }
     this.#host = null;
     this.#open();
@@ -1217,13 +1270,14 @@ export class AppHostObject extends DurableObject<HostBindings> {
   async restore(points: Record<string, RestorePoint>): Promise<void> {
     for (const [name, point] of Object.entries(points)) {
       if (point.kind === "bookmark") {
-        const erased = await this.#database(name).erased();
+        // The types of a call between objects forget how long a tuple is.
+        const carried = (await this.#database(name).carried()) as unknown as Carried;
         // A bookmark restore ends the database's session (ctx.abort): its call fails by design,
         // and the next call opens the database on the bookmark. Not reproducible in workerd.
         await this.#database(name)
           .restore(point)
           .catch(() => undefined);
-        await this.#database(name).eraseAgain(erased);
+        await this.#database(name).carryOver(carried);
       } else await this.#database(name).restore(point);
       if (name === WORK_DATABASE) await this.#database(name).resumeRuns(this.#caller());
     }
@@ -1307,6 +1361,21 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const parts = this.#backupParts(where);
     if (parts === null) throw new Error("Backups are not set up on this platform.");
     for (const part of saved.parts) yield await parts.open(part);
+  }
+
+  /** How long the tables of this app keep their rows. */
+  async retention(): Promise<Retention[]> {
+    return this.#database(WORK_DATABASE).retention(Date.parse(this.#now()));
+  }
+
+  /** Sets it for one (`setRetention` of host-core); null when it has no `retain`. */
+  async setRetention(
+    table: string,
+    days: number | null | "declared",
+    sure: boolean,
+  ): Promise<number | null> {
+    const how = { now: Date.parse(this.#now()), sure };
+    return this.#database(WORK_DATABASE).setRetention(table, days, how);
   }
 
   /** What this app takes, in bytes: its databases, its own host, and the files it keeps. */

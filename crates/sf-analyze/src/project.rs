@@ -168,6 +168,7 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
             "indexes",
             "unique",
             "trash",
+            "retain",
             "history",
             "customFields",
             "outside",
@@ -1904,6 +1905,7 @@ fn build_manifest(
                     t.insert("row".to_owned(), json!(sref(row, &name, "row", d)));
                 }
                 insert_opt(&mut t, "trash", d.field("trash"));
+                insert_opt(&mut t, "retain", d.field("retain"));
                 insert_opt(&mut t, "customFields", d.field("customFields"));
                 insert_opt(&mut t, "outside", d.field("outside"));
                 match d.field("history").and_then(Node::to_json) {

@@ -655,6 +655,8 @@ pub enum HostCommand {
     Removed,
     /// Put a removed app back, with its data
     PutBack(HostAppArgs),
+    /// How long an app keeps its rows, or set it for one of its tables
+    Retention(HostRetentionArgs),
     /// The copy of all that is held of a person, in every app, in a file
     ExportPerson(ExportPerson),
     /// Erase a person for good, from every app and from the server
@@ -878,6 +880,8 @@ pub enum OrgCommand {
     Removed(OrgPlaceArgs),
     /// Put a removed app back, with its data
     PutBack(OrgAppArgs),
+    /// How long an app keeps its rows, or set it for one of its tables
+    Retention(OrgRetentionArgs),
     /// The copy of all that is held of a person, in every app, in a file
     ExportPerson(OrgExportPersonArgs),
     /// Erase a person for good, from every app and from the Organization
@@ -1057,6 +1061,48 @@ pub struct OrgPlaceArgs {
     pub org: OrgArgs,
     #[command(flatten)]
     pub instance: InstanceArg,
+}
+
+#[derive(Debug, Args)]
+pub struct KeepArgs {
+    /// The table to set it for
+    #[arg(long, requires = "time")]
+    pub table: Option<String>,
+    #[command(flatten)]
+    pub time: KeepTime,
+    /// The table again, when rows would be erased the next night
+    #[arg(long, value_name = "TABLE")]
+    pub confirm: Option<String>,
+}
+
+#[derive(Debug, Args)]
+#[group(id = "time", multiple = false, requires = "table")]
+pub struct KeepTime {
+    /// How many days a row is kept
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=36_500))]
+    pub days: Option<u16>,
+    /// Never erase a row for its age
+    #[arg(long)]
+    pub forever: bool,
+    /// What the app asks for
+    #[arg(long)]
+    pub declared: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HostRetentionArgs {
+    #[command(flatten)]
+    pub app: HostAppArgs,
+    #[command(flatten)]
+    pub keep: KeepArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgRetentionArgs {
+    #[command(flatten)]
+    pub app: OrgAppArgs,
+    #[command(flatten)]
+    pub keep: KeepArgs,
 }
 
 #[derive(Debug, Args)]
