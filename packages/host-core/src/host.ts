@@ -70,6 +70,7 @@ import {
   type HttpHeader,
   type Outside,
 } from "./http.ts";
+import { Enclave, type EnclaveSource, leaves, Opened, sealedIn } from "./enclave.ts";
 import { webhookRequest, type WebhookTargets } from "./webhooks-out.ts";
 import type { Quotas } from "./quotas.ts";
 import type { HostState } from "./state.ts";
@@ -82,6 +83,9 @@ export type Resource = RecordingHeader["resources"][number];
 export type Actor = AuditEvent["actor"];
 export type Integrity = RecordingHeader["integrity"];
 type Call = z.infer<typeof HostCall>;
+type EnclaveUse = Pick<RecordingHeader["enclave"][number], "domain" | "mode" | "fields">;
+
+const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 /** A person the directory lists, disabled ones too (the recording header's shape). */
 export type ListedPerson = RecordingHeader["people"][string];
@@ -161,6 +165,8 @@ export interface HostSetup {
   resources: Resource[];
   /** Signed agreements of the organization, by data domain. */
   agreements: string[];
+  /** Its Enclave fields, by data domain (`data` of the manifest). */
+  enclave?: readonly EnclaveUse[];
   /** Trust permissions granted to the app (`email.send`). */
   grants: string[];
   integrity: Integrity;
@@ -258,6 +264,8 @@ export interface HostDeps {
   /** Where the files (`blob.*`) are kept; absent, `state` keeps them in its SQLite. */
   files?: FileStore;
   databases: DatabaseAccess;
+  /** Who keeps its Enclave fields; absent, nobody does. */
+  enclave?: EnclaveSource;
   audit: AuditLog;
   now(): string;
   nextId(prefix: string): string;
@@ -459,6 +467,7 @@ const writes = new Set([
 ]);
 
 export class Host {
+  readonly #opened = new Opened();
   readonly #setup: HostSetup;
   readonly #deps: HostDeps;
   /** The files themselves, behind no check: the platform serves the signed addresses from it. */
@@ -556,6 +565,17 @@ export class Host {
       this.#record({ ...call, resource: event }, "allow", null, actor, undefined, null, details);
       return ok({});
     }
+
+    // What was opened stays here: a mail or a request would carry it out.
+    if (leaves(call) && this.#opened.has(call.ctx?.ticket))
+      return deny(
+        fail(
+          "permission_denied",
+          "This run opened Enclave fields: it sends nothing outside any more.",
+        ),
+        actor,
+      );
+    if (call.op === "enclave.seal" || call.op === "enclave.open") return this.#enclave(call, actor);
 
     if (call.op === "webhook.send") return this.#webhook(call, actor);
 
@@ -925,6 +945,124 @@ export class Host {
         ),
       );
     }
+  }
+
+  /** `enclave.seal` and `enclave.open`: the checks, then the audit event, then the work. */
+  async #enclave(call: Call, actor: Actor): Promise<HostReply> {
+    const open =
+      call.op === "enclave.open" ? operations["enclave.open"].args.parse(call.args) : null;
+    const seal = open === null ? operations["enclave.seal"].args.parse(call.args) : null;
+    const table = (open ?? seal)!.table;
+    const fields = open?.fields ?? Object.keys(seal!.values);
+    const of = { ...call, resource: table };
+    const details = open === null ? { fields } : { fields, row: open.id, why: open.why };
+    const { reply, uses } = this.#mayUse(table, fields, open === null, actor);
+    const domains = uses.length === 0 ? [null] : uses.map((use) => use.domain);
+    for (const domain of domains)
+      this.#record(
+        of,
+        reply === null ? "allow" : "deny",
+        reply === null || reply.ok ? null : reply.error.kind,
+        actor,
+        undefined,
+        null,
+        canonicalJson(details),
+        domain,
+      );
+    if (reply !== null) return reply;
+    const { enclave: source, databases, state } = this.#deps;
+    return this.#guard(call, async () => {
+      if (source === undefined)
+        throw new Failure(hostError("unavailable", "This host keeps no Enclave fields."));
+      const enclave = await Enclave.with(await source.key());
+      const name = (field: string) => [this.#setup.app.id, table, field];
+      if (seal !== null) {
+        const sealed: Record<string, string> = {};
+        for (const [field, value] of Object.entries(seal.values))
+          sealed[field] = await enclave.seal(name(field), value);
+        return { sealed };
+      }
+      const ticket = call.ctx?.ticket;
+      if (ticket !== undefined) this.#opened.add(ticket);
+      for (const { domain } of uses) {
+        const max = source.agreement(domain)?.per_day;
+        if (max === undefined) continue;
+        const taken = state.takeRate({ key: `enclave:${domain}`, max, window_seconds: 86_400 });
+        if (!taken.allowed)
+          throw new Failure(
+            hostError(
+              "rate_limited",
+              `The agreement on \`${domain}\` opens ${max} rows a day at most.`,
+            ),
+          );
+      }
+      const found = (await databases.query("main", {
+        sql: `SELECT ${open!.fields.map(quoted).join(", ")} FROM ${quoted(table)} WHERE "id" = ?`,
+        params: [open!.id],
+      })) as { rows: unknown[][] };
+      const values: Record<string, string | null> = {};
+      for (const [index, cell] of (found.rows[0] ?? []).entries()) {
+        const field = open!.fields[index]!;
+        values[field] = cell === null ? null : await enclave.open(name(field), sealedIn(cell));
+      }
+      return { values };
+    });
+  }
+
+  /** The agreements these fields come under, or why they are not used. */
+  #mayUse(
+    table: string,
+    fields: readonly string[],
+    write: boolean,
+    actor: Actor,
+  ): { reply: HostReply | null; uses: EnclaveUse[] } {
+    const uses = new Map<string, EnclaveUse>();
+    for (const field of fields) {
+      const use = this.#setup.enclave?.find((one) => one.fields.includes(`${table}.${field}`));
+      if (use === undefined)
+        return {
+          reply: fail(
+            "resource_not_declared",
+            `\`${table}.${field}\` is in no \`data\` of the manifest.`,
+          ),
+          uses: [],
+        };
+      uses.set(use.domain, use);
+    }
+    const all = [...uses.values()];
+    const refuse = (reply: HostReply) => ({ reply, uses: all });
+    const now = this.#deps.now();
+    for (const { domain, mode } of all) {
+      const given = this.#deps.enclave?.agreement(domain) ?? null;
+      const asked = fields.map((field) => `${table}.${field}`);
+      if (
+        given === null ||
+        (given.until !== undefined && given.until <= now) ||
+        asked.some(
+          (name) => uses.get(domain)!.fields.includes(name) && !given.fields.includes(name),
+        )
+      )
+        return refuse(
+          fail(
+            "data_agreement_missing",
+            `No agreement of the Organization covers these fields of the data domain \`${domain}\`.`,
+            { data_domain: domain },
+          ),
+        );
+      if (write && (mode === "read" || given.mode === "read"))
+        return refuse(
+          fail("permission_denied", `The data domain \`${domain}\` is granted for reading only.`, {
+            data_domain: domain,
+          }),
+        );
+    }
+    if (!write && (actor.kind !== "user" || actor.id === null || this.#active(actor.id) === null))
+      return refuse(fail("person_unknown", "Enclave fields open for a person who is signed in."));
+    if (this.#setup.integrity === "modified")
+      return refuse(
+        fail("integrity_degraded", "This installation was modified: sensitive data is paused."),
+      );
+    return { reply: null, uses: all };
   }
 
   /** The value of a secret from the Vault: the app's, or the person's when `person` is given. */
@@ -2050,6 +2188,7 @@ export class Host {
     resource: Resource | undefined,
     permission: string | null,
     details?: string,
+    domain: string | null = resource?.data_domain ?? null,
   ) {
     const { audit } = this.#deps;
     const body = {
@@ -2063,7 +2202,7 @@ export class Host {
       reason,
       actor,
       request_id: call.ctx?.request_id ?? null,
-      data_domain: resource?.data_domain ?? null,
+      data_domain: domain,
       permission,
       ...(details === undefined ? {} : { details }),
       prev_hash: audit.lastHash(),

@@ -525,8 +525,8 @@ export const ConnectorSchema = z
   .meta({ id: "Connector" });
 
 /**
- * Access to a data domain (an Enclave) an organization signed for (`edicia.police`): the app is installed
- * waiting until an owner of the domain approves it with their passkey, in the organization.
+ * Access to a data domain (an Enclave) an organization agrees to (`edicia.police`): `fields` are
+ * those of its tables (`employees.iban`), closed until an owner of the organization agrees.
  */
 export const DataAccessSchema = z
   .strictObject({

@@ -463,6 +463,15 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         }
         "person.preferences.get" => typed::<ops::HostOpsPersonPreferencesGetArgs>(args),
         "settings.read" => typed::<ops::HostOpsSettingsReadArgs>(args),
+        "enclave.seal" => {
+            typed::<ops::HostOpsEnclaveSealArgs>(args)?;
+            let values = args.get("values").and_then(Value::as_object);
+            ok(values.is_some_and(|values| (1..=20).contains(&values.len())))
+        }
+        "enclave.open" => {
+            typed::<ops::HostOpsEnclaveOpenArgs>(args)?;
+            ok((1..=20).contains(&len(args, "fields")))
+        }
         "audit.record" => typed::<ops::HostOpsAuditRecordArgs>(args),
         "rate.take" => {
             typed::<ops::HostOpsRateTakeArgs>(args)?;

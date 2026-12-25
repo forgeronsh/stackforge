@@ -14,6 +14,7 @@ mod connectors;
 mod database;
 mod disk;
 mod embeds;
+mod enclave;
 mod faults;
 mod fields;
 mod file_access;
@@ -72,6 +73,7 @@ pub use connectors::{
 pub use database::{Migration, MigrationError};
 pub use disk::{Incoming, IncomingPart, StoredFile};
 pub use embeds::{read_embeds, set_embeds};
+pub use enclave::{Agreements, EnclaveUse};
 pub use faults::{Fault, Faults, UnknownCall};
 pub use files::{FILE_URL_PATH, FileGrant, FileLimits, FileUrls, type_of};
 pub use guests::{
@@ -395,6 +397,7 @@ pub struct Host {
     /// Who knows the addresses they go to; `None`: nobody gave any.
     webhooks_out: Option<Arc<dyn WebhookTargets>>,
     settings: Option<Arc<dyn SettingSource>>,
+    enclave: enclave::Enclave,
     ai: Option<Arc<dyn Ai>>,
     /// How the guests of the app come in; `None`: it takes none.
     guests: Option<GuestEntry>,
@@ -760,6 +763,7 @@ impl Host {
             leaving: Vec::new(),
             webhooks_out: None,
             settings: None,
+            enclave: enclave::Enclave::default(),
             ai: None,
             guests: None,
             faults: None,
@@ -1038,6 +1042,19 @@ impl Host {
         self.bridges = Some((consumes, bridges));
     }
 
+    /// Keeps the Enclave fields of the app (`data` of its manifest) with `key`,
+    /// as far as `agreements` allow.
+    pub fn serve_enclave(
+        &mut self,
+        uses: Vec<EnclaveUse>,
+        key: &[u8; 32],
+        agreements: Arc<dyn Agreements>,
+    ) {
+        self.enclave.uses = uses;
+        self.enclave.agreements = Some(agreements);
+        self.enclave.sealer = enclave::Sealer::new(key);
+    }
+
     /// Hands the app's realtime messages to `realtime` (the front's sockets).
     pub fn serve_realtime(&mut self, realtime: Arc<dyn Realtime>) {
         self.realtime = Some(realtime);
@@ -1314,7 +1331,16 @@ impl Host {
                 }
             }
         }
+        // What was opened stays here: a mail or a request would carry it out.
+        if self.leaves_with_opened(&call) {
+            let why = "This run opened Enclave fields: it sends nothing outside any more.";
+            let error = HostError::new(ErrorKind::PermissionDenied, why);
+            return self.deny(&call, &actor, None, error);
+        }
         let Some(kind) = call.kind else {
+            if call.op.starts_with("enclave.") {
+                return self.enclave_op(&call, &actor);
+            }
             if call.op == "audit.record" {
                 return self.business_event(&call, &actor);
             }
@@ -2954,9 +2980,13 @@ impl Host {
             permission,
             details,
         };
+        self.append(&entry);
+    }
+
+    fn append(&self, entry: &audit::Entry<'_>) {
         // An audit write that fails must not pass silently, but it cannot change the reply
         // either: the listener hears of it as an event with an empty hash.
-        let event = lock(&self.store).append_audit(&entry);
+        let event = lock(&self.store).append_audit(entry);
         if let (Some(listener), Ok(event)) = (&self.listener, event) {
             listener(HostEvent::Audit(event));
         }

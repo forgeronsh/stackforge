@@ -639,6 +639,7 @@ pub fn restore(
             || text == crate::removed::FOLDER
             || text == crate::removed::REGISTER
             || text == crate::holds::PEOPLE
+            || text == crate::agreements::FILE
             || text.starts_with(ASIDE)
             || backups.is_some_and(|b| b.starts_with(&from))
             || path.starts_with(&from)

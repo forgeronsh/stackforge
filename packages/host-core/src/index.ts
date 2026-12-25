@@ -351,6 +351,14 @@ export {
   type Work,
 } from "./work.ts";
 export { AUDIT_DAYS, cutAudit } from "./audit-cut.ts";
+export { newestFirst } from "./audit-search.ts";
+export {
+  type Agreement,
+  enclaveKey,
+  type EnclaveRequest,
+  type EnclaveSource,
+  recordedAgreement,
+} from "./enclave.ts";
 export { eraseAgain, type Erased, erasedRows } from "./erased.ts";
 export { keepFields } from "./fields.ts";
 export {

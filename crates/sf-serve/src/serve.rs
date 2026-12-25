@@ -1249,6 +1249,22 @@ fn boot_app(
         source: std::io::Error::other(e.to_string()),
     })?;
     setup.vault = Some(vault.for_app(&spec.name));
+    let agreements: Arc<dyn sf_host::Agreements> = if config.server.is_some() {
+        Arc::new(crate::agreements::OfApp {
+            state: config.state_dir.clone(),
+            app: spec.name.clone(),
+        })
+    } else {
+        Arc::new(crate::agreements::AllAsked(sf_host::EnclaveUse::list(
+            &bundle.data,
+        )))
+    };
+    let enclave = crate::agreements::Keeper {
+        key: vault
+            .enclave_key(&spec.name)
+            .map_err(|e| DevError::Enclave(Box::new(e)))?,
+        agreements,
+    };
     let book = crate::ai::shared(&config.state_dir).map_err(|e| DevError::State {
         path: config.state_dir.clone(),
         source: std::io::Error::other(e.to_string()),
@@ -1291,6 +1307,7 @@ fn boot_app(
                     .map(|r| &r.domain),
                 &spec.name,
             ),
+            enclave: Some((bundle.data.clone(), enclave)),
             faults: None,
         },
     )?;

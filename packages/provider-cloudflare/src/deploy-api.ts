@@ -41,6 +41,8 @@
  *   POST /v1/orgs/{org}/people/{person}        erases them, by id or address
  *   GET  /v1/orgs/{org}/holds                 the people and rows nothing erases meanwhile
  *   POST /v1/orgs/{org}/holds {person | app, table, row, why}   its owner holds one; why null ends it
+ *   GET  /v1/orgs/{org}/agreements            the Enclave fields its apps ask for, and what it agreed to
+ *   POST /v1/orgs/{org}/agreements {app, domain, days, perDay}   its owner agrees; {ended: true} ends it
  *   GET  /v1/orgs/{org}/audit                 how many days the audit log is kept; null: without end
  *   POST /v1/orgs/{org}/audit {days, sure}    its owner sets it; not done when events would go unsure
  *   GET  /v1/orgs/{org}/apps/{app}/retention   how long its tables keep their rows
@@ -153,6 +155,7 @@ const OWNER_ONLY = [
   "people",
   "holds",
   "audit",
+  "agreements",
   "blocked-mail",
   "message-mail",
   "sms",
@@ -205,6 +208,22 @@ function retentionRequest(
   if (days === null || days === "declared") return { table, days, sure };
   if (typeof days !== "number" || !Number.isInteger(days)) return null;
   return days >= 1 && days <= 36_500 ? { table, days, sure } : null;
+}
+
+/** Which agreement, and its terms: null to end it. */
+function agreementRequest(
+  given: unknown,
+):
+  | [app: string, domain: string, terms: { days: number | null; perDay: number | null } | null]
+  | null {
+  const asked = (given ?? {}) as Record<string, unknown>;
+  const { app, domain, days = null, perDay = null, ended = false } = asked;
+  const whole = (n: unknown, max: number): n is number | null =>
+    n === null || (typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= max);
+  if (typeof app !== "string" || typeof domain !== "string" || typeof ended !== "boolean")
+    return null;
+  if (ended) return [app, domain, null];
+  return whole(days, 36_500) && whole(perDay, 1_000_000) ? [app, domain, { days, perDay }] : null;
 }
 
 /** How long the audit log is kept: some days, or null for no end. */
@@ -575,6 +594,23 @@ export async function deployApi(
       if (found === null)
         return apiError(404, "SF7001", `There is no ${who.slice(0, 100)} in ${org}.`);
       return "refused" in found ? apiError(409, "SF7001", found.refused) : ok(found);
+    }
+    if (parts[2] === "agreements" && parts.length === 3) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      if (request.method === "GET") return ok({ agreements: await host.agreements() });
+      const asked = request.method === "POST" ? agreementRequest(given) : null;
+      if (asked === null)
+        return apiError(
+          400,
+          "SF7001",
+          "GET, or POST {app, domain, days, perDay}, or {app, domain, ended: true}.",
+        );
+      const agreements = await host.setAgreement(...asked, signed.account);
+      return agreements === null
+        ? apiError(404, "SF7001", `${asked[0]} asks for nothing in ${asked[1]}.`)
+        : ok({ agreements });
     }
     if (parts[2] === "audit" && parts.length === 3) {
       const place = await placed();
