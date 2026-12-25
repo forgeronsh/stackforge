@@ -92,9 +92,61 @@ const { affected } = await ctx.connectors.stock.execute("update items set n = ? 
 - **Address**: an administrator gives `postgres://db.example.com:5432/sales` (or `mysql://`), and the name
   and the password apart. The connection is always encrypted, with a certificate of a public authority.
 - **In Forgeron Cloud**: the database needs a public address that Cloudflare does not host itself, and a
-  certificate of a private authority is refused.
+  certificate of a private authority is refused. For any other, run [an agent](#a-private-network).
 - **On your own server**: it also reaches the databases of your network that you name in
   `STACKFORGE_PRIVATE_HOSTS`. There, a certificate is not checked and encryption is not required.
+
+## A private network
+
+An API or a database that has no public address is reached by an agent: `stackforge agent`, a program
+you run on a machine of that network. It calls Forgeron Cloud, so you open no port, and the addresses
+and the passwords stay on that machine.
+
+1. An administrator names the agent (`admin.agents.create`), and gets its address and its token, shown once.
+2. On the machine, `/etc/stackforge/agent.toml` says what the agent may reach. It reaches nothing else.
+
+   ```toml
+   url = "https://moreau.forgeron.run/_sf/agent"
+   token_file = "agent.token" # or STACKFORGE_AGENT_TOKEN
+
+   [targets.sales]
+   url = "postgres://db.lan:5432/sales"
+   username = "stackforge"
+   password_file = "sales.password"
+
+   [targets.erp]
+   url = "http://erp.lan:8069/api"
+   token_file = "erp.token" # with header = "X-Api-Key" when it is not a bearer token
+   ```
+
+3. `stackforge agent check` says whether each target answers, and `stackforge agent start` runs the agent.
+4. The administrator connects the connector to `agent://paris/sales` (the agent, then the target), with no
+   key. The app does not change.
+
+- **`write`**: a statement changes something only when the app declares `write: true` and the target says
+  `write = true`.
+- **When it is not there**: calls throw `UNAVAILABLE`. It connects again by itself, within a minute. Run
+  two with the same file and the calls are shared; one is enough when the other stops.
+- **To end it**: `admin.agents.delete`, or `admin.agents.create` again for a new token. Agents with the old
+  token stop.
+- **Its way out**: `HTTPS_PROXY` when it is set. The machine trusts the authorities of its system.
+- **Certificates**: as on your own server, the one of a database at a private address is not checked.
+
+With systemd:
+
+```ini
+[Service]
+ExecStart=/usr/local/bin/stackforge agent start
+Restart=on-failure
+RestartSec=30
+# Who alone may read /etc/stackforge:
+User=stackforge
+
+[Install]
+WantedBy=multi-user.target
+```
+
+A server of your own needs no agent: it reaches its network by itself.
 
 ## In `stackforge dev`
 

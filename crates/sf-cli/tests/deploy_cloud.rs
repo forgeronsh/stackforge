@@ -512,6 +512,23 @@ fn deploys_an_app_then_rolls_it_back() {
     let (code, events) = stackforge(&cloud, home.path(), dir, &args);
     assert_eq!(code, 0, "{events:?}");
     assert!(end(&events)["pause"]["paused"].is_null());
+    // Removed once confirmed, listed, then put back with its data.
+    let args = ["org", "remove", "lea.greeter"];
+    let (code, events) = stackforge(&cloud, home.path(), dir, &args);
+    assert_ne!(code, 0, "{events:?}");
+    let args = ["org", "remove", "lea.greeter", "--confirm", "lea.greeter"];
+    let (code, events) = stackforge(&cloud, home.path(), dir, &args);
+    assert_eq!(code, 0, "{events:?}");
+    assert!(end(&events)["removal"]["removed"]["until"].is_string());
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["org", "removed"]);
+    assert_eq!(code, 0, "{events:?}");
+    assert_eq!(end(&events)["apps"][0]["app"], "lea.greeter");
+    let args = ["org", "put-back", "lea.greeter"];
+    let (code, events) = stackforge(&cloud, home.path(), dir, &args);
+    assert_eq!(code, 0, "{events:?}");
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["org", "removed"]);
+    assert_eq!(code, 0, "{events:?}");
+    assert_eq!(end(&events)["apps"], serde_json::json!([]));
     // The Organization joins the Developer Program; Forgeron granted nothing in advance.
     let args = ["developer", "join", "--org", "moreau", "--name", "Moreau"];
     let (code, events) = stackforge(&cloud, home.path(), dir, &args);

@@ -229,7 +229,11 @@ function resourcesOf(manifest: Record<string, unknown>): {
     });
   }
   const tables = Object.values(objectOr(manifest.tables)).map(objectOr);
-  if (tables.some((t) => (t.trash ?? t.history ?? t.customFields) !== undefined)) {
+  // Guests who no longer come are erased each night too.
+  if (
+    guestsOf(manifest).guests !== undefined ||
+    tables.some((t) => (t.trash ?? t.history ?? t.customFields) !== undefined)
+  ) {
     resources.push({ kind: "job", name: NIGHTLY_CRON.name });
     crons.push(NIGHTLY_CRON);
   }

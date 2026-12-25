@@ -168,7 +168,7 @@ fn open(engine: Engine, key: &Key, inside: bool) -> Result<Connection<Net>, Host
 }
 
 /// The system's authorities, read once.
-fn authorities() -> Arc<rustls::RootCertStore> {
+pub(crate) fn authorities() -> Arc<rustls::RootCertStore> {
     static ROOTS: OnceLock<Arc<rustls::RootCertStore>> = OnceLock::new();
     Arc::clone(ROOTS.get_or_init(|| {
         let mut roots = rustls::RootCertStore::empty();

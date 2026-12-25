@@ -233,7 +233,10 @@ export const welcome = route(
         project.join("app.ts"),
         source.replace(
             "permissions: {",
-            "permissions: {\n    \"public.expose\": { level: \"sensitive\", why: \"Welcome anyone.\" },",
+            r#"guests: { signUp: "open", keep: "12 months" },
+  permissions: {
+    "public.expose": { level: "sensitive", why: "Welcome anyone." },
+    "guests.sign-in": { level: "sensitive", why: "Let the club in." },"#,
         ),
     )
     .unwrap();
@@ -244,6 +247,17 @@ export const welcome = route(
 export const hall = page(
   { name: "hall", title: "Hall", path: "/hall/:name", access: "read", audience: "public" },
   () => <h1>The hall is open</h1>,
+);
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("modules/greetings/ui/pages/club.page.tsx"),
+        r#"import { page } from "@stackforge/sdk";
+
+export const club = page(
+  { name: "club", title: "Club", path: "/club", access: "read", audience: "guests" },
+  () => <h1>The club</h1>,
 );
 "#,
     )
@@ -273,6 +287,12 @@ export const hall = page(
     assert!(head.contains("immutable"), "{head}");
     assert!(module.contains("The hall is open"));
     assert!(!module.contains("Hello again"));
+    // a page of the guests asks them to sign in first
+    let (head, _) = raw(&url, "/club", &public);
+    assert!(head.starts_with("HTTP/1.1 303"), "{head}");
+    assert!(head.contains("/_sf/guest?return=/club"), "{head}");
+    let (_, body) = raw(&url, "/_sf/guest?return=/club", &public);
+    assert!(body.contains("Send me a code"), "{body}");
     for path in ["/", &changed, "/_sf/public/../pages/x.js", "/favicon.svg"] {
         let (head, _) = raw(&url, path, &public);
         assert!(head.starts_with("HTTP/1.1 404"), "{path}: {head}");

@@ -224,6 +224,9 @@ impl sf_host::Admin for AdminFor {
                 }
                 Accounts(&*admin.org).admin(op, app, args, by)
             }
+            "admin.agents.list" | "admin.agents.create" | "admin.agents.delete" => Err(refused(
+                "This host has no agents: it reaches the network it is in by itself.",
+            )),
             "admin.trust.get" => Ok(trust_json(admin)),
             "admin.trust.set" => {
                 let trust = admin.trust()?;

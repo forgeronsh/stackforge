@@ -421,38 +421,13 @@ impl Org {
     }
 
     /// Mails `text`. `ttl`: how many seconds it is worth something, for a mail that waits.
-    fn mail(&self, to: &str, subject: &str, text: &str, ttl: i64) {
-        let mut id = [0_u8; 8];
-        let _filled = getrandom::fill(&mut id).is_ok();
-        let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
-        let mut mail = CapturedMail {
-            message_id: format!("eml_sign_in_{hex}"),
-            at: chrono::DateTime::<chrono::Utc>::from(SystemTime::now())
-                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-            from: Mailbox {
-                email: self.mail.get().map_or_else(
-                    || format!("no-reply@{}", self.domain),
-                    |queue| queue.from().to_owned(),
-                ),
-                name: Some(self.config.org_name.clone()),
-            },
-            to: vec![Mailbox {
-                email: to.to_owned(),
-                name: None,
-            }],
-            cc: Vec::new(),
-            bcc: Vec::new(),
-            reply_to: None,
-            subject: subject.to_owned(),
-            text: Some(text.to_owned()),
-            html: None,
-            attachments: Vec::new(),
-            tag: Some("sign-in".to_owned()),
-            headers: Vec::new(),
-            request_id: None,
-            actor: Actor::None,
-            path: None,
-        };
+    pub(crate) fn mail(&self, to: &str, subject: &str, text: &str, ttl: i64) {
+        let from = self.mail.get().map_or_else(
+            || format!("no-reply@{}", self.domain),
+            |queue| queue.from().to_owned(),
+        );
+        let name = Some(self.config.org_name.clone());
+        let mut mail = server_mail(&from, name, to, subject, text);
         if let Some(queue) = self.mail.get() {
             let kept = queue.push(SIGN_IN_LABEL, &mail, Some(ttl));
             // The text holds a code or a link: it goes to the person only, never to the logs.
@@ -520,6 +495,44 @@ impl Org {
             ),
             None,
         ))
+    }
+}
+
+/// A mail of the server itself: a code or an invitation.
+pub(crate) fn server_mail(
+    from: &str,
+    name: Option<String>,
+    to: &str,
+    subject: &str,
+    text: &str,
+) -> CapturedMail {
+    let mut id = [0_u8; 8];
+    let _filled = getrandom::fill(&mut id).is_ok();
+    let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
+    CapturedMail {
+        message_id: format!("eml_sign_in_{hex}"),
+        at: chrono::DateTime::<chrono::Utc>::from(SystemTime::now())
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        from: Mailbox {
+            email: from.to_owned(),
+            name,
+        },
+        to: vec![Mailbox {
+            email: to.to_owned(),
+            name: None,
+        }],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        reply_to: None,
+        subject: subject.to_owned(),
+        text: Some(text.to_owned()),
+        html: None,
+        attachments: Vec::new(),
+        tag: Some("sign-in".to_owned()),
+        headers: Vec::new(),
+        request_id: None,
+        actor: Actor::None,
+        path: None,
     }
 }
 
@@ -1066,7 +1079,7 @@ fn hidden(app: &str, back: &str) -> String {
     )
 }
 
-fn notice(message: Option<&str>) -> String {
+pub(crate) fn notice(message: Option<&str>) -> String {
     message.map_or_else(String::new, |m| {
         format!(
             "<div role=\"alert\" class=\"fg-alert fg-c-red\"><p class=\"fg-alert-body\">{}</p></div>",
@@ -1076,14 +1089,23 @@ fn notice(message: Option<&str>) -> String {
 }
 
 /// A field of a form, as the kit's `Field` draws it.
-fn field(id: &str, label: &str, input: &str) -> String {
+pub(crate) fn field(id: &str, label: &str, input: &str) -> String {
     format!(
         "<div class=\"fg-field\"><label class=\"fg-field-label\" for=\"{id}\">{label}</label><input class=\"fg-input\" id=\"{id}\" {input}></div>"
     )
 }
 
+/// The field of the code sent by mail.
+pub(crate) fn code_field() -> String {
+    field(
+        "code",
+        "Code",
+        "name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" pattern=\"[0-9]{6}\" placeholder=\"6 digits\" required autofocus",
+    )
+}
+
 /// The primary key of a form.
-fn submit(label: &str) -> String {
+pub(crate) fn submit(label: &str) -> String {
     format!("<button type=\"submit\" class=\"fg-btn fg-btn-primary fg-btn-lg\">{label}</button>")
 }
 
@@ -1115,11 +1137,7 @@ fn code_form(email: &str, app: &str, back: &str, message: Option<&str>) -> Respo
             notice(message),
             escape(email),
             escape(email),
-            field(
-                "code",
-                "Code",
-                "name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" pattern=\"[0-9]{6}\" placeholder=\"6 digits\" required autofocus"
-            ),
+            code_field(),
             hidden(app, back),
             submit("Sign in")
         ),

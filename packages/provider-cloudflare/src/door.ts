@@ -9,6 +9,7 @@
 import { RESERVED_PAGE_PATHS } from "@stackforge/contracts/manifest";
 import { REALTIME_PATH } from "@stackforge/contracts/realtime";
 import {
+  AGENT_PATH,
   CONNECT_PATH,
   CONNECTED_PATH,
   WEBHOOK_BYTES,
@@ -151,6 +152,8 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
     return iconResponse(door.control ? await door.control().iconOf(place.organization) : null);
 
   if (address.kind === "org") {
+    // An agent calls from the Organization's network (agents.ts); it gives a token, no cookie.
+    if (url.pathname === AGENT_PATH) return org.fetch(request);
     // The MCP address of the Organization: its tools, and the OAuth that opens them.
     if (isMcpPath(url.pathname))
       return mcpService(

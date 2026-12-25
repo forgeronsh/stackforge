@@ -222,6 +222,7 @@ pub fn admin_op_permission(op: &str) -> Option<&'static str> {
         "admin.secrets.list"
         | "admin.connectors.list"
         | "admin.oauth.list"
+        | "admin.agents.list"
         | "admin.logs.search"
         | "admin.logs.run"
         | "admin.metrics.get"
@@ -235,7 +236,9 @@ pub fn admin_op_permission(op: &str) -> Option<&'static str> {
         | "admin.connectors.connect"
         | "admin.connectors.delete"
         | "admin.oauth.set"
-        | "admin.oauth.delete" => "apps.secrets",
+        | "admin.oauth.delete"
+        | "admin.agents.create"
+        | "admin.agents.delete" => "apps.secrets",
         "admin.ai.get" => "settings.read",
         "admin.ai.set" => "settings.write",
         "admin.ai.usage" => "usage.read",

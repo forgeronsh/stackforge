@@ -4,6 +4,7 @@
 //! the Static Analyser (sf-analyze), the build worker (sf-worker), the bundle (sf-bundle) and the
 //! Local Runtime (sf-serve).
 
+mod agent;
 mod ai;
 mod audit;
 mod build;
@@ -61,6 +62,7 @@ fn main() -> ExitCode {
         Command::Jobs(args) => jobs::run(&term, &args),
         Command::Simulate(command) => simulate::run(&term, &command),
         Command::Build(args) => build::run(&term, &args),
+        Command::Agent(args) => agent::run(&term, &args),
         Command::Serve(args) => serve::run(&term, &args),
         Command::Host(args) => host::run(&term, &args),
         Command::Trust(TrustCommand::InitRoot(args)) => seal::run_init_root(&term, &args),
@@ -104,6 +106,9 @@ fn main() -> ExitCode {
         Command::Org(OrgCommand::Pause(args)) => org::pause(&term, &args, true),
         Command::Org(OrgCommand::Resume(args)) => org::pause(&term, &args, false),
         Command::Org(OrgCommand::HeldMails(args)) => org::held_mails(&term, &args),
+        Command::Org(OrgCommand::Remove(args)) => org::remove(&term, &args),
+        Command::Org(OrgCommand::Removed(args)) => org::removed(&term, &args),
+        Command::Org(OrgCommand::PutBack(args)) => org::put_back(&term, &args),
         Command::Org(OrgCommand::Backups(args)) => org::backups(&term, &args),
         Command::Org(OrgCommand::Backup(args)) => org::backup(&term, &args),
         Command::Org(OrgCommand::Restore(args)) => org::restore(&term, &args),

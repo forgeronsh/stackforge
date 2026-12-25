@@ -94,6 +94,22 @@ export function dumpTables(
   return { schema, rows };
 }
 
+/** The rows of each of `tables` whose `column` is `value`, as {@link insertRows} puts them back. */
+export function dumpRows(
+  storage: Storage,
+  tables: readonly string[],
+  column: string,
+  value: string,
+): TableDump["rows"] {
+  return Object.fromEntries(
+    tables.map((table) => {
+      const cursor = storage.sql.exec(`SELECT * FROM "${table}" WHERE "${column}" = ?`, value);
+      const values = Array.from(cursor.raw(), (row) => row.map(encode));
+      return [table, { columns: cursor.columnNames, values }];
+    }),
+  );
+}
+
 /** Where a reading of tables in slices stopped: in which table, and after which row. */
 export interface SliceMark {
   table: number;

@@ -117,6 +117,22 @@ pub trait OwnRight: Send + Sync {
     fn answer(&self, rest: String, request: Request) -> BoxFuture<'_, Response<Body>>;
 }
 
+/// The cookie of a guest's session, at the public address of an app alone.
+pub const GUEST_COOKIE: &str = "__Host-sf_guest";
+/// Where the guests of an app sign in, at its public address.
+pub const GUEST_PATH: &str = "/_sf/guest";
+
+/// Lets the guests of an app in, at its public address.
+pub trait GuestDoor: Send + Sync {
+    /// What the live version opens to its guests (the targets of `guests.sign-in`). Empty: it
+    /// takes none.
+    fn open(&self) -> Vec<String>;
+    /// The id of the guest whose session `token` is, still open.
+    fn known(&self, token: &str) -> Option<String>;
+    /// Answers [`GUEST_PATH`] and what is below; `visitor` is who asks, without their address.
+    fn answer(&self, visitor: String, request: Request) -> BoxFuture<'_, Response<Body>>;
+}
+
 /// Where the front answers the addresses of files (`/_sf/files/<token>`, from `blob.url`).
 pub const FILES_PREFIX: &str = "/_sf/files/";
 /// Where the front receives webhooks (`/_sf/hooks/<name>`).
@@ -342,6 +358,8 @@ pub struct Front {
     pub files: Option<Arc<dyn OwnRight>>,
     /// What other services post to the app.
     pub hooks: Option<Arc<dyn OwnRight>>,
+    /// Who lets the guests of the app in. `None`: it takes none.
+    pub guests: Option<Arc<dyn GuestDoor>>,
     /// Who keeps the log of what the app runs.
     pub runs: Option<Arc<dyn Runs>>,
     /// Whether it is paused. `None`: nothing pauses it.
@@ -358,6 +376,16 @@ impl Front {
     /// What the app opens to anyone now.
     fn open(&self) -> Vec<String> {
         self.runs.as_ref().map(|r| r.open()).unwrap_or_default()
+    }
+
+    /// What the app opens to its guests now.
+    fn open_to_guests(&self) -> Vec<String> {
+        self.guests.as_ref().map(|g| g.open()).unwrap_or_default()
+    }
+
+    /// Whether the app has a public address now.
+    fn is_public(&self) -> bool {
+        !self.open().is_empty() || !self.open_to_guests().is_empty()
     }
 }
 
@@ -398,7 +426,7 @@ impl Sites {
         let mut labels = self.apps.labels();
         let open = self.apps.all().into_iter();
         labels.extend(
-            open.filter(|(_, front)| !front.open().is_empty())
+            open.filter(|(_, front)| front.is_public())
                 .map(|(label, _)| public::address_of(&label)),
         );
         labels.extend(self.sites.keys().cloned());
@@ -897,6 +925,7 @@ mod tests {
             realtime: None,
             files: None,
             hooks: None,
+            guests: None,
             paused: None,
             runs: None,
         })

@@ -247,6 +247,14 @@ pub enum HostCallOp {
     PeopleGet,
     #[serde(rename = "people.search")]
     PeopleSearch,
+    #[serde(rename = "guests.invite")]
+    GuestsInvite,
+    #[serde(rename = "guests.get")]
+    GuestsGet,
+    #[serde(rename = "guests.list")]
+    GuestsList,
+    #[serde(rename = "guests.remove")]
+    GuestsRemove,
     #[serde(rename = "bridge.call")]
     BridgeCall,
     #[serde(rename = "teams.list")]
@@ -323,6 +331,12 @@ pub enum HostCallOp {
     AdminOauthSet,
     #[serde(rename = "admin.oauth.delete")]
     AdminOauthDelete,
+    #[serde(rename = "admin.agents.list")]
+    AdminAgentsList,
+    #[serde(rename = "admin.agents.create")]
+    AdminAgentsCreate,
+    #[serde(rename = "admin.agents.delete")]
+    AdminAgentsDelete,
     #[serde(rename = "admin.audit.search")]
     AdminAuditSearch,
     #[serde(rename = "admin.logs.search")]
@@ -405,6 +419,10 @@ impl ::std::fmt::Display for HostCallOp {
             Self::HttpFetch => f.write_str("http.fetch"),
             Self::PeopleGet => f.write_str("people.get"),
             Self::PeopleSearch => f.write_str("people.search"),
+            Self::GuestsInvite => f.write_str("guests.invite"),
+            Self::GuestsGet => f.write_str("guests.get"),
+            Self::GuestsList => f.write_str("guests.list"),
+            Self::GuestsRemove => f.write_str("guests.remove"),
             Self::BridgeCall => f.write_str("bridge.call"),
             Self::TeamsList => f.write_str("teams.list"),
             Self::PersonPreferencesGet => f.write_str("person.preferences.get"),
@@ -443,6 +461,9 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AdminOauthList => f.write_str("admin.oauth.list"),
             Self::AdminOauthSet => f.write_str("admin.oauth.set"),
             Self::AdminOauthDelete => f.write_str("admin.oauth.delete"),
+            Self::AdminAgentsList => f.write_str("admin.agents.list"),
+            Self::AdminAgentsCreate => f.write_str("admin.agents.create"),
+            Self::AdminAgentsDelete => f.write_str("admin.agents.delete"),
             Self::AdminAuditSearch => f.write_str("admin.audit.search"),
             Self::AdminLogsSearch => f.write_str("admin.logs.search"),
             Self::AdminLogsRun => f.write_str("admin.logs.run"),
@@ -502,6 +523,10 @@ impl ::std::str::FromStr for HostCallOp {
             "http.fetch" => Ok(Self::HttpFetch),
             "people.get" => Ok(Self::PeopleGet),
             "people.search" => Ok(Self::PeopleSearch),
+            "guests.invite" => Ok(Self::GuestsInvite),
+            "guests.get" => Ok(Self::GuestsGet),
+            "guests.list" => Ok(Self::GuestsList),
+            "guests.remove" => Ok(Self::GuestsRemove),
             "bridge.call" => Ok(Self::BridgeCall),
             "teams.list" => Ok(Self::TeamsList),
             "person.preferences.get" => Ok(Self::PersonPreferencesGet),
@@ -540,6 +565,9 @@ impl ::std::str::FromStr for HostCallOp {
             "admin.oauth.list" => Ok(Self::AdminOauthList),
             "admin.oauth.set" => Ok(Self::AdminOauthSet),
             "admin.oauth.delete" => Ok(Self::AdminOauthDelete),
+            "admin.agents.list" => Ok(Self::AdminAgentsList),
+            "admin.agents.create" => Ok(Self::AdminAgentsCreate),
+            "admin.agents.delete" => Ok(Self::AdminAgentsDelete),
             "admin.audit.search" => Ok(Self::AdminAuditSearch),
             "admin.logs.search" => Ok(Self::AdminLogsSearch),
             "admin.logs.run" => Ok(Self::AdminLogsRun),

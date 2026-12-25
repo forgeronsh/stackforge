@@ -105,6 +105,10 @@ export class AppHostObject extends BaseAppHost {
     return digest === null ? null : appCode(this.env as PlatformBindings, this.codeStore(), digest);
   }
 
+  protected override platformMail(org: string, message: PlatformMail): Promise<void> {
+    return sendMail(this.env as PlatformBindings, org, message);
+  }
+
   protected override mailer({ org, app }: { org: string; app: string }): AppMailer | null {
     const { SF_EMAIL: email, SF_APP_MAIL_DOMAIN: domain } = this.env as PlatformBindings;
     return email === undefined || domain === undefined

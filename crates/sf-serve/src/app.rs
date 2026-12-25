@@ -71,6 +71,8 @@ pub(crate) struct Extras {
     pub webhooks: std::collections::BTreeMap<String, sf_host::Webhook>,
     /// What it opens to anyone (the targets of `public.expose`).
     pub open: Vec<String>,
+    /// How its guests come in; `None`: it takes none.
+    pub guests: Option<sf_host::GuestEntry>,
     /// What it does of mails (`mail` of the manifest).
     pub mail_triggers: std::collections::BTreeMap<String, sf_host::MailTrigger>,
     /// The addresses it receives mails at; `None`: it receives none.
@@ -139,6 +141,9 @@ pub(crate) fn open_host(
     }
     host.serve_webhooks(extras.webhooks);
     host.expose(extras.open);
+    if let Some(guests) = extras.guests {
+        host.serve_guests(guests);
+    }
     host.follow_mails(extras.mail_triggers);
     if let Some(mailboxes) = extras.mailboxes {
         host.serve_mailboxes(mailboxes);

@@ -13,6 +13,7 @@ import {
   type OAuthProvider,
 } from "@stackforge/contracts/host-api";
 
+import { AGENT_PATH, agentAddress } from "./agents.ts";
 import { toBase64Url, utf8 } from "./bytes.ts";
 import {
   connectionKey,
@@ -39,6 +40,8 @@ import {
 
 /** The label the clients of the Organization are kept under: no app can be called this. */
 export const OAUTH_LABEL = "sf:oauth";
+/** The label the agents of the Organization are kept under. */
+const AGENTS_LABEL = "sf:agents";
 /** Where a person starts connecting an account, on the app's own address. */
 export const CONNECT_PATH = "/_sf/connect/";
 /** Where the services send people back, on the Organization's address. */
@@ -103,6 +106,8 @@ export interface AccountsDeps {
   ownDomains: readonly string[];
   /** Where the services send people back (`CONNECTED_PATH`): what an admin registers there. */
   callback(): string;
+  /** The agents that are connected now. Absent, this host has none (`agents.ts`). */
+  agents?: { connected(name: string): number; close(name: string): void };
 }
 
 /** The Administration ops answered here. */
@@ -113,8 +118,12 @@ type AdminOp =
   | "admin.connectors.delete"
   | "admin.oauth.list"
   | "admin.oauth.set"
-  | "admin.oauth.delete";
-export const isAccountsOp = (op: string): op is AdminOp => /^admin\.(connectors|oauth)\./.test(op);
+  | "admin.oauth.delete"
+  | "admin.agents.list"
+  | "admin.agents.create"
+  | "admin.agents.delete";
+export const isAccountsOp = (op: string): op is AdminOp =>
+  /^admin\.(connectors|oauth|agents)\./.test(op);
 
 export type Started = { ok: true; url: string } | { ok: false; why: string };
 export type Finished =
@@ -169,6 +178,40 @@ export class Accounts {
   async client(provider: OAuthProvider): Promise<OAuthClient | null> {
     const kept = await this.#deps.open(OAUTH_LABEL, "", provider);
     return kept === undefined ? null : (OAuthClient.safeParse(JSON.parse(kept)).data ?? null);
+  }
+
+  /** The agent a token was given to, or null. */
+  async agentOf(token: string): Promise<string | null> {
+    const name = /^sfa\.([a-z0-9-]+)\./.exec(token)?.[1];
+    if (name === undefined) return null;
+    const kept = await this.#deps.open(AGENTS_LABEL, "", name);
+    // Compared as digests: how long it takes says nothing of the token.
+    return kept !== undefined && kept === (await s256(token)) ? name : null;
+  }
+
+  async #agents(op: AdminOp, name: string, by: string) {
+    const { agents, keep, forget, known, callback, random } = this.#deps;
+    if (agents === undefined)
+      return {
+        ok: false as const,
+        why: "This host has no agents: it reaches the network it is in by itself.",
+      };
+    const url = new URL(AGENT_PATH, callback()).href;
+    if (op === "admin.agents.list") {
+      const all = Array.from(known(AGENTS_LABEL), ([agent, set]) => ({
+        name: agent,
+        connected: agents.connected(agent),
+        created_at: set.at,
+        created_by: set.by,
+      }));
+      return { ok: true as const, value: { url, agents: all } };
+    }
+    agents.close(name);
+    if (op === "admin.agents.delete")
+      return { ok: true as const, value: { deleted: forget(AGENTS_LABEL, "", name) } };
+    const token = `sfa.${name}.${random()}`;
+    await keep(AGENTS_LABEL, "", name, await s256(token), by);
+    return { ok: true as const, value: { url, token } };
   }
 
   async #service(app: string, declared: ConnectorDeclaration): Promise<OAuthService | null> {
@@ -365,6 +408,7 @@ export class Accounts {
   ): Promise<{ ok: true; value: unknown } | { ok: false; why: string }> {
     const ok = (value: unknown) => ({ ok: true as const, value });
     const { keep, forget, known, callback } = this.#deps;
+    if (/^admin\.agents\./.test(op)) return this.#agents(op, args.name, by);
     if (op === "admin.connectors.list")
       return ok({
         connectors: await Promise.all(this.#deps.declared(app).map((d) => this.#shown(app, d))),
@@ -447,6 +491,14 @@ export class Accounts {
       return declared.type === "oauth2"
         ? "This connector takes the addresses of an OAuth 2.0 service, and its client."
         : "This connector takes an address and its key, not an OAuth 2.0 service.";
+    const through = agentAddress(url);
+    if (through !== null) {
+      if (auth.kind !== "none")
+        return "What an agent reaches is described in its own file: give its address alone.";
+      return this.#deps.agents !== undefined && this.#deps.known(AGENTS_LABEL).has(through.agent)
+        ? null
+        : `No agent \`${through.agent}\` here.`;
+    }
     if (isDatabase(declared.type) && auth.kind !== "basic")
       return "A database takes a name and a password.";
     const given = auth.kind === "oauth2" ? [url, auth.token_url, auth.authorize_url] : [url];

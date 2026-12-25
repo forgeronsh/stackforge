@@ -1309,16 +1309,6 @@ fn check_not_ready(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut Ve
             "remove `data`; to read another app's data, consume one of its bridge operations",
         ));
     }
-    if let Some(app) = app
-        && let Some(node) = app.field("guests")
-    {
-        findings.push(not_ready(
-            app.path,
-            node.range,
-            "the guests of an app",
-            "remove `guests`; `audience: \"public\"` opens something to anyone",
-        ));
-    }
     if let Some(app) = app {
         for (name, node) in app
             .field("connectors")

@@ -62,7 +62,7 @@ impl Runs for HostRuns {
             return Ok(());
         };
         match tokio::task::block_in_place(|| match actor {
-            Actor::Anyone(visitor) => host.take_visit(visitor),
+            Actor::Anyone(visitor) | Actor::Guest(visitor) => host.take_visit(visitor),
             _ => host.take_request(actor.member()),
         }) {
             Err(error) if error.kind == ErrorKind::RateLimited => Err(Limited {

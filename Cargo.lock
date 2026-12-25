@@ -3360,6 +3360,7 @@ dependencies = [
  "chrono",
  "ed25519-dalek",
  "flate2",
+ "futures-util",
  "getrandom 0.4.4",
  "hickory-resolver",
  "http-body",
@@ -3392,6 +3393,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "ureq",
  "x509-parser",
 ]
