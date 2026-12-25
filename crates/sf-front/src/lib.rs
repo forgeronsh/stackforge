@@ -15,6 +15,7 @@ pub mod assets;
 mod labels;
 mod lasting;
 pub mod live;
+mod public;
 pub mod realtime;
 pub mod routes;
 
@@ -184,13 +185,18 @@ impl IntoResponse for Limited {
 
 /// Keeps the log of what an app runs, and says when it runs too much.
 pub trait Runs: Send + Sync {
-    /// Counts a request, of `person` (or a machine) when someone is signed in, before anything of it reaches
-    /// the app.
+    /// Counts a request of `actor` before anything of it reaches the app.
     ///
     /// # Errors
-    /// When the person or the app is over what it may do in a minute.
-    fn admit(&self, _person: Option<&str>) -> Result<(), Limited> {
+    /// When the person, the visitor or the app is over what it may do in a minute.
+    fn admit(&self, _actor: &Actor) -> Result<(), Limited> {
         Ok(())
+    }
+
+    /// What the live version opens to anyone, at its public address (the targets of
+    /// `public.expose`). Empty: it has no public address.
+    fn open(&self) -> Vec<String> {
+        Vec::new()
     }
 
     /// A request goes to the app; what it returns hears how it ended. `None`: nobody follows it.
@@ -348,9 +354,24 @@ impl Front {
     }
 }
 
-/// The front as an axum router.
+impl Front {
+    /// What the app opens to anyone now.
+    fn open(&self) -> Vec<String> {
+        self.runs.as_ref().map(|r| r.open()).unwrap_or_default()
+    }
+}
+
+/// The front as an axum router: the app at every address, and what it opens to anyone at
+/// `<app>-public.localhost`.
 pub fn router(front: Arc<Front>) -> axum::Router {
-    axum::Router::new().fallback(handle).with_state(front)
+    axum::Router::new().fallback(only).with_state(front)
+}
+
+async fn only(State(front): State<Arc<Front>>, request: Request) -> Response<Body> {
+    if public::is_local(request.headers()) {
+        return public::visit(&front, request).await;
+    }
+    handle(State(front), request).await
 }
 
 /// The apps of a server, by the first label of their address.
@@ -375,6 +396,11 @@ impl Sites {
     #[must_use]
     pub fn labels(&self) -> Vec<String> {
         let mut labels = self.apps.labels();
+        let open = self.apps.all().into_iter();
+        labels.extend(
+            open.filter(|(_, front)| !front.open().is_empty())
+                .map(|(label, _)| public::address_of(&label)),
+        );
         labels.extend(self.sites.keys().cloned());
         labels
     }
@@ -419,6 +445,10 @@ async fn route(State(sites): State<Arc<Sites>>, request: Request) -> Response<Bo
     }
     if let Some(site) = sites.sites.get(&label) {
         return site.answer(request).await;
+    }
+    // After the apps and the sites: an app named `notes-public` keeps its address.
+    if let Some(front) = public::app_of(&label).and_then(|app| sites.apps.get(app)) {
+        return public::visit(&front, request).await;
     }
     status_page(StatusCode::NOT_FOUND, "No app at this address.")
 }
@@ -663,7 +693,7 @@ async fn forward_while(
         parts.headers.remove(header::AUTHORIZATION);
     }
     if let Some(runs) = &front.runs
-        && let Err(limited) = runs.admit(actor.member())
+        && let Err(limited) = runs.admit(&actor)
     {
         return limited.into_response();
     }

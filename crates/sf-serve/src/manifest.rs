@@ -67,6 +67,8 @@ pub struct AppBundle {
     pub realtime: BTreeMap<String, sf_front::realtime::Channel>,
     /// The hosts `network.fetch` names (`targets`): what `http.fetch` may reach.
     pub network: Vec<String>,
+    /// What it opens to anyone, at its public address (the targets of `public.expose`).
+    pub open: Vec<String>,
     /// The secrets it declares, the app's (`resources.secrets`) then each person's
     /// (`resources.personSecrets`), with what the Administration and the account show of them.
     pub secrets: Vec<SecretDecl>,
@@ -208,6 +210,15 @@ fn names(value: Option<&Value>) -> Vec<String> {
         .and_then(Value::as_object)
         .map(|o| o.keys().cloned().collect())
         .unwrap_or_default()
+}
+
+/// What a permission of the manifest names.
+fn targets(manifest: &Value, permission: &str) -> Vec<String> {
+    let found = manifest
+        .get("permissions")
+        .and_then(|p| p.get(permission)?.get("targets")?.as_array());
+    let named = found.into_iter().flatten();
+    named.filter_map(Value::as_str).map(str::to_owned).collect()
 }
 
 impl AppBundle {
@@ -381,13 +392,8 @@ impl AppBundle {
         }
         let assets = Some(dir.join("assets")).filter(|a| a.is_dir());
         let permissions = names(manifest.get("permissions"));
-        let network = manifest
-            .get("permissions")
-            .and_then(|p| p.get("network.fetch")?.get("targets")?.as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(|t| t.as_str().map(str::to_owned))
-            .collect();
+        let open = targets(&manifest, "public.expose");
+        let network = targets(&manifest, "network.fetch");
         let access = manifest
             .get("access")
             .map(AppAccess::from_manifest)
@@ -420,6 +426,7 @@ impl AppBundle {
             provides,
             realtime,
             network,
+            open,
         })
     }
 

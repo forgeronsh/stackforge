@@ -110,7 +110,7 @@ impl Floor {
         Ok((live, true))
     }
 
-    /// A new app has its first version: its address is worth a certificate.
+    /// An app may have a new version: its addresses are worth a certificate.
     pub(crate) fn settled(&self) {
         self.known.changed.notify_one();
     }

@@ -19,7 +19,7 @@ import type { HostState } from "./state.ts";
 
 export type QuotaLimits = Partial<Record<QuotaName, number | undefined>>;
 /** The quotas counted by day, in the store. */
-export type DailyQuota = "http_calls" | "mail_recipients" | "jobs";
+export type DailyQuota = "visits" | "http_calls" | "mail_recipients" | "jobs";
 
 export interface QuotaOptions {
   sql: SqlDriver;
@@ -154,6 +154,10 @@ export class Quotas {
       }
       return refusal(name, limit, Math.max(1, Math.ceil(until - now / 1000)));
     }
+    if (visitor) {
+      const refused = this.#spend("visits", 1);
+      if (refused !== null) return refused;
+    }
     const until = Math.floor(now / 1000) + 61;
     let last = this.#minute.at(-1);
     if (last?.until !== until) {
@@ -170,13 +174,21 @@ export class Quotas {
 
   /** Counts `n` more, or refuses them all with `rate_limited`. */
   take(name: DailyQuota, n = 1): void {
+    const refused = this.#spend(name, n);
+    if (refused !== null) throw new Failure(refused);
+  }
+
+  #spend(name: DailyQuota, n: number): HostError | null {
     const limit = this.limit(name);
     const { state } = this.#options;
-    if (limit !== null) {
-      const taken = state.takeRate({ key: `host:${name}`, max: limit, window_seconds: DAY }, n);
-      if (!taken.allowed) throw new Failure(refusal(name, limit, taken.retry_after));
-      this.#nearly(name, limit - taken.remaining);
-    } else state.spendRate(`host:${name}`, n, DAY);
+    if (limit === null) {
+      state.spendRate(`host:${name}`, n, DAY);
+      return null;
+    }
+    const taken = state.takeRate({ key: `host:${name}`, max: limit, window_seconds: DAY }, n);
+    if (!taken.allowed) return refusal(name, limit, taken.retry_after);
+    this.#nearly(name, limit - taken.remaining);
+    return null;
   }
 
   /** How many jobs the app may still be handed now. */
@@ -272,6 +284,7 @@ export class Quotas {
     const used: Record<QuotaName, number> = {
       requests_per_person: Math.max(0, ...people.values()),
       requests: minute.reduce((sum, s) => sum + s.all, 0),
+      visits: day("visits"),
       http_calls: day("http_calls"),
       mail_recipients: day("mail_recipients"),
       jobs: day("jobs"),

@@ -2,6 +2,7 @@
  * The public address of an app, on the cloud's hosts in workerd: what the live version opens
  * answers to anyone, and nothing else does.
  */
+import { pbkdf2Sync } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -103,8 +104,32 @@ const at = (url: string, init: RequestInit = {}, ip = "203.0.113.7") =>
       "cf-connecting-ip": ip,
     },
   });
-const send = (text: string, ip?: string) =>
-  at(`${SITE}/api/site.send`, { method: "POST", body: JSON.stringify({ text }) }, ip);
+const post = (name: string, input: unknown, ip?: string, proof?: string) =>
+  at(
+    `${SITE}/api/${name}`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+      headers: proof === undefined ? {} : { "x-stackforge-proof": proof },
+    },
+    ip,
+  );
+/** The proof of work, as the pages of the SDK find it. */
+async function proofFor(name: string, ip?: string): Promise<string> {
+  const asked = await post(name, {}, ip);
+  expect(asked.status).toBe(428);
+  const { error } = (await asked.json()) as { error: { code: string; challenge: string } };
+  expect(error.code).toBe("PROOF_REQUIRED");
+  const [, max, salt = "", target] = error.challenge.split(".");
+  let n = 0;
+  while (pbkdf2Sync(String(n), salt, 5000, 32, "sha256").toString("hex") !== target) {
+    if (n > Number(max)) throw new Error("no number answers the challenge");
+    n++;
+  }
+  return `${error.challenge}.${n}`;
+}
+const send = async (text: string, ip?: string) =>
+  post("site.send", { text }, ip, await proofFor("site.send", ip));
 
 describe("the public address of an app", () => {
   it("answers what is open, to a visitor the app can count but not name", async () => {
@@ -116,6 +141,17 @@ describe("the public address of an app", () => {
     const over = await send("Too many");
     expect(over.status).toBe(429);
     expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
+  });
+
+  it("runs an action for a proof of work, good once and for that action", async () => {
+    const ip = "203.0.113.30";
+    const other = await proofFor("site.peek", ip);
+    expect((await post("site.send", { text: "Hi" }, ip, other)).status).toBe(428);
+    const proof = await proofFor("site.send", ip);
+    const wrong = proof.replace(/\d+$/, (n) => String(Number(n) + 1));
+    expect((await post("site.send", { text: "Hi" }, ip, wrong)).status).toBe(428);
+    expect((await post("site.send", { text: "Hi" }, ip, proof)).status).toBe(200);
+    expect((await post("site.send", { text: "Hi" }, ip, proof)).status).toBe(428);
   });
 
   it("answers 404 for the rest, and keeps tables shut", async () => {
@@ -146,7 +182,22 @@ describe("the public address of an app", () => {
       },
     });
     expect(await forged.text()).toBe("theme=dark");
-    expect((await send("x".repeat((1 << 20) + 1), "203.0.113.9")).status).toBe(413);
+    expect((await post("site.send", { text: "x".repeat(1 << 20) })).status).toBe(413);
+  });
+
+  it("is closed by an admin with no visit a day, and the app goes on", async () => {
+    const visits = (limit: number | null) =>
+      worker.fetch("/__test/app-host?host=acme/local.site", {
+        method: "POST",
+        body: JSON.stringify({ method: "setQuota", args: ["visits", limit] }),
+      });
+    await visits(0);
+    expect((await at(`${SITE}/feed`, {}, "203.0.113.20")).status).toBe(404);
+    await visits(1);
+    // Those of the tests above count too.
+    expect((await at(`${SITE}/feed`, {}, "203.0.113.20")).status).toBe(429);
+    await visits(null);
+    expect((await at(`${SITE}/feed`, {}, "203.0.113.20")).status).toBe(200);
   });
 
   it("answers nothing while the app is paused", async () => {

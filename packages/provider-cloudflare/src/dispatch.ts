@@ -7,13 +7,17 @@ import type { HostError } from "@stackforge/contracts/host-api";
 import { runOfPath, type RunEnd, type RunStart } from "@stackforge/host-core";
 
 import { actorHeader, instanceHeader, machineHeader, visitorHeader } from "./actor.ts";
+import { json } from "./http.ts";
 import type { AppCode, AppHostObject, BridgeTarget, CapabilityProps } from "./hosts.ts";
 import { euStub } from "./jurisdiction.ts";
 import type { ResolvedMachine, ResolvedPerson } from "./org.ts";
+import type { ProofGiven } from "./proof.ts";
 
 /** Whoever asks at the public address of an app: the network address they ask from. */
 interface Visitor {
   visitor: string;
+  /** For an action, which one, and the proof of work that came with the call. */
+  proof?: ProofGiven;
 }
 
 export interface Dispatch {
@@ -86,17 +90,27 @@ function lasting(response: Response, d: Dispatch, requestId: string): Response {
   return new Response(readable, response);
 }
 
+type Issued =
+  | { ticket: string; actor: string }
+  | { refused: HostError }
+  /** An admin closed the public address. */
+  | { closed: true }
+  /** The proof of work to give first. */
+  | { challenge: string };
+
+/** What a public address answers for all that is not open there. */
+export const nothingOpen = (): Response =>
+  json(404, "NOT_FOUND", "Nothing is open at this address.", { "cache-control": "no-store" });
+
 /** The ticket of a request, and what the app is told of who asks. */
 async function ticketFor(
   { host, person: p }: Dispatch,
   requestId: string,
   run: RunStart,
-): Promise<{ ticket: string; actor: string } | { refused: HostError }> {
+): Promise<Issued> {
   if ("visitor" in p) {
-    const issued = await host.issueVisitorTicket(p.visitor, requestId, run);
-    return "refused" in issued
-      ? issued
-      : { ticket: issued.ticket, actor: visitorHeader(issued.id) };
+    const issued = await host.issueVisitorTicket(p.visitor, requestId, run, p.proof);
+    return "ticket" in issued ? { ticket: issued.ticket, actor: visitorHeader(issued.id) } : issued;
   }
   const { id, session, levels: access } = p;
   const issued = await host.issueRequestTicket(
@@ -138,7 +152,7 @@ export async function dispatch(d: Dispatch): Promise<Response> {
     path: path.slice(0, 512),
     person: "visitor" in p ? null : p.id,
   };
-  let issued: { ticket: string; actor: string } | { refused: HostError };
+  let issued: Issued;
   let code: AppCode;
   try {
     [issued, code] = await Promise.all([ticketFor(d, requestId, run), d.code]);
@@ -156,6 +170,14 @@ export async function dispatch(d: Dispatch): Promise<Response> {
     return Response.json(
       { ok: false, error: { code: "UNAVAILABLE", message: "This app is not available." } },
       { status: 503 },
+    );
+  }
+  if ("closed" in issued) return nothingOpen();
+  if ("challenge" in issued) {
+    const message = "An action open to anyone runs after a proof of work.";
+    return Response.json(
+      { ok: false, error: { code: "PROOF_REQUIRED", message, challenge: issued.challenge } },
+      { status: 428, headers: { "cache-control": "no-store" } },
     );
   }
   if ("refused" in issued) {
