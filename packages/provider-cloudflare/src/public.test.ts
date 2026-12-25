@@ -126,7 +126,16 @@ beforeAll(async () => {
     });
   for (const id of ["local.site", "local.shut"]) await org("installApp", id, {});
   const open = ["site.feed", "site.invite", "site.peek", "site.quote", "site.send", "site.share"];
-  await org("openToAnyoneForTest", "local.site", open, ["/account", "site.mine", "site.order"]);
+  await org("openToAnyoneForTest", "local.site", open, [
+    "/account",
+    "embed:/account",
+    "site.mine",
+    "site.order",
+  ]);
+  await worker.fetch("/__test/app-host?host=acme/local.site", {
+    method: "POST",
+    body: JSON.stringify({ method: "setEmbeds", args: [["https://shop.example"]] }),
+  });
 }, 60_000);
 
 afterAll(async () => {
@@ -251,6 +260,25 @@ describe("the guests of an app", () => {
     expect(await (await at(`${SITE}/account`, { headers: { cookie: ada } })).text()).toBe("yours");
     await guestForm("/sign-out", {}, { cookie: ada });
     expect((await asGuest(ada, "site.mine", {})).status).toBe(401);
+  });
+
+  it("sign in inside the sites an admin listed, with a session of that site alone", async () => {
+    const page = await at(`${SITE}/_sf/guest`);
+    expect(page.headers.get("content-security-policy")).toContain(
+      "frame-ancestors 'self' https://shop.example;",
+    );
+    expect(page.headers.get("x-frame-options")).toBeNull();
+    const email = "di@example.com";
+    const code = await codeFor(email);
+    const frame = { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" };
+    const opened = await guestForm("/verify", { email, code, return: "/account" }, frame);
+    const set = opened.headers.get("set-cookie") ?? "";
+    expect(set).toContain("; Secure; HttpOnly; SameSite=None; Partitioned;");
+    const cookie = set.split(";")[0] ?? "";
+    expect((await asGuest(cookie, "site.mine", {})).status).toBe(200);
+    // The site around the frame does not use that session.
+    const around = { "sec-fetch-site": "cross-site", origin: "https://shop.example" };
+    expect((await asGuest(cookie, "site.order", { item: "x" }, around)).status).toBe(403);
   });
 
   it("are invited by a mail that leads to a page and gives no right", async () => {

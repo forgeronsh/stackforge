@@ -43,6 +43,7 @@ describe("manifest", () => {
     "mail-address-twice": 'Two triggers receive the mails of "support"',
     "mail-without-permission": 'needs the permission "email.receive"',
     "mcp-without-permission": '"mcp.expose"',
+    "embed-for-members": '"embed" goes with an "audience"',
     "guests-target-missing": '"guests.sign-in" lists what the app opens',
     "guests-without-permission": 'needs the permission "guests.sign-in"',
     "network-without-targets": "needs targets",

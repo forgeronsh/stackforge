@@ -343,6 +343,14 @@ const AccessGrant = z.discriminatedUnion("kind", [
 
 /** An app of the Organization, by its address label (`notes` for notes.<domain>). */
 const AppId = z.string().min(1).max(63);
+/** The origin of a site that may show the app in a frame: what a CSP takes, and nothing more. */
+const EmbedSite = z
+  .string()
+  .max(264)
+  .regex(
+    /^(?:https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*|http:\/\/(?:[a-z0-9-]+\.)?localhost)(?::[0-9]{1,5})?$/,
+  );
+const EmbedSites = z.strictObject({ sites: z.array(EmbedSite).max(50) });
 
 /** What Forgeron revoked under a version, and why. */
 const Revoked = z.strictObject({
@@ -1830,6 +1838,18 @@ export const operations = {
     }),
     result: QuotaView,
   },
+  /** The sites that may show the `embed` pages of an app in a frame, under `system.logs.read`. */
+  "admin.embeds.get": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId }),
+    result: EmbedSites,
+  },
+  /** Replaces that list; empty, no other site shows them. Under `system.apps.manage`. */
+  "admin.embeds.set": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId, ...EmbedSites.shape }),
+    result: EmbedSites,
+  },
   /**
    * The addresses the apps no longer write to, latest first: the ones that do not exist
    * (`bounced`) and the people who reported a mail as spam (`complained`). Writing to them again
@@ -1924,6 +1944,8 @@ export const permissionOps = {
   "admin.ai.usage": "system.usage.manage",
   "admin.quotas.get": "system.logs.read",
   "admin.quotas.set": "system.apps.manage",
+  "admin.embeds.get": "system.logs.read",
+  "admin.embeds.set": "system.apps.manage",
   "admin.mail.blocked": "system.logs.read",
   "admin.mail.unblock": "system.apps.manage",
 } as const satisfies Partial<Record<keyof typeof operations, string>>;

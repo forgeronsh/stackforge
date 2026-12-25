@@ -81,6 +81,13 @@ impl Runs for HostRuns {
         tokio::task::block_in_place(|| host.open_to_anyone())
     }
 
+    fn embeds(&self) -> Vec<String> {
+        let Some(host) = (self.host)() else {
+            return Vec::new();
+        };
+        tokio::task::block_in_place(|| host.embeds())
+    }
+
     fn begin(&self, handed: &Handed<'_>) -> Option<OnEnding> {
         let host = (self.host)()?;
         let person = handed.actor.member().map(str::to_owned);

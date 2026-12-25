@@ -73,6 +73,7 @@ fn main() -> ExitCode {
         Command::Metrics(args) => observe::metrics(&term, &args),
         Command::Errors(args) => observe::errors(&term, &args),
         Command::Quotas(args) => observe::quotas(&term, &args),
+        Command::Embeds(args) => observe::embeds(&term, &args),
         Command::Mail(MailCommand::List(args)) => mail::list(&term, &args),
         Command::Mail(MailCommand::Blocked(BlockedCommand::List(args))) => {
             mail::blocked(&term, &args)

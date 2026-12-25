@@ -331,6 +331,15 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect(await limitOf(set(null))).toBe(20_000);
     expect((await lea.call("GET", "/v1/orgs/moreau/apps/gone/quotas")).status).toBe(404);
 
+    // Which sites may show its pages in a frame.
+    const embeds = "/v1/orgs/moreau/apps/notes/embeds";
+    expect(await lea.call("GET", embeds)).toMatchObject({ status: 200, body: { sites: [] } });
+    const sites = ["https://www.example.com"];
+    expect(await lea.call("POST", embeds, { sites })).toMatchObject({ body: { sites } });
+    expect(await lea.call("GET", embeds)).toMatchObject({ body: { sites } });
+    expect((await lea.call("POST", embeds, { sites: ["*"] })).status).toBe(400);
+    expect((await lea.call("POST", embeds, { sites: [] })).body).toMatchObject({ sites: [] });
+
     // What a removal takes away, and what it refuses.
     const removal = "/v1/orgs/moreau/apps/lea.notes/removal";
     expect(await lea.call("GET", removal)).toMatchObject({
@@ -450,6 +459,7 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes")).status).toBe(403);
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/logs")).status).toBe(403);
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/quotas")).status).toBe(403);
+    expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/embeds")).status).toBe(403);
     expect((await eve.call("GET", "/v1/orgs/moreau/ai")).status).toBe(403);
     expect((await eve.call("GET", "/v1/orgs/moreau/machines")).status).toBe(403);
 

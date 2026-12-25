@@ -147,6 +147,7 @@ export class OrgFake {
   readonly #audit: () => AuditEvent[];
   readonly #telemetry: Record<string, Telemetry>;
   readonly #quotas: Record<string, AppQuotas>;
+  readonly #embeds = new Map<string, string[]>();
   readonly #now: () => string;
   /** The accounts and the clients of `admin.connectors.*` and `admin.oauth.*`. */
   readonly accounts: Accounts;
@@ -439,6 +440,12 @@ export class OrgFake {
         const quotas = this.#quotasOf(args.app);
         quotas.set(args.name, args.limit);
         return quotas.read().then((all) => all.find((q) => q.name === args.name));
+      }
+      case "admin.embeds.get":
+      case "admin.embeds.set": {
+        if (!this.apps.has(args.app)) refuse("precondition_failed", `No app ${args.app} here.`);
+        if (op === "admin.embeds.set") this.#embeds.set(args.app, args.sites);
+        return { sites: this.#embeds.get(args.app) ?? [] };
       }
       case "admin.mail.blocked": {
         const found = this.blockedMail.filter((a) => a.email.includes(args.search ?? ""));

@@ -488,6 +488,8 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("admin.ai.usage", None),
     ("admin.quotas.get", None),
     ("admin.quotas.set", None),
+    ("admin.embeds.get", None),
+    ("admin.embeds.set", None),
     ("admin.mail.blocked", None),
     ("admin.mail.unblock", None),
     ("telemetry.write", None),
@@ -553,6 +555,8 @@ pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("admin.ai.usage", "system.usage.manage"),
     ("admin.quotas.get", "system.logs.read"),
     ("admin.quotas.set", "system.apps.manage"),
+    ("admin.embeds.get", "system.logs.read"),
+    ("admin.embeds.set", "system.apps.manage"),
     ("admin.mail.blocked", "system.logs.read"),
     ("admin.mail.unblock", "system.apps.manage"),
 ];

@@ -103,7 +103,8 @@
       "title": "Notes",
       "path": "/",
       "access": "read",
-      "audience": "public"
+      "audience": "public",
+      "embed": true
     },
     "detail": {
       "module": "note",
@@ -164,6 +165,7 @@
       "why": "Let customers read and write to us.",
       "targets": [
         "/",
+        "embed:/",
         "note.create",
         "note.export",
         "notes.title",

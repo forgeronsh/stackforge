@@ -138,6 +138,8 @@ export const PageSchema = z
     path: z.string().regex(/^\/[A-Za-z0-9._~:@/-]*$/),
     access: AccessLevelSchema,
     audience: AudienceSchema.optional(),
+    /** The sites an admin lists may show it in a frame. */
+    embed: z.literal(true).optional(),
     params: SchemaRefSchema.optional(),
   })
   .meta({ id: "Page" });
