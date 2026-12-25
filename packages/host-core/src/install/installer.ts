@@ -21,6 +21,7 @@ import {
   type ConsumedBridge,
   type MailTrigger,
   type ProvidedBridges,
+  type GuestRules,
   type Webhook,
 } from "@stackforge/contracts/manifest";
 
@@ -68,6 +69,8 @@ export interface Release extends SealedRelease {
   webhooks?: Record<string, Webhook>;
   /** Absent in a version received before the triggers of mails: none. */
   mail?: Record<string, MailTrigger>;
+  /** Who may become a guest of the app; absent, it has none. */
+  guests?: GuestRules;
   /** The secrets it declares, for the Vault's screens. Absent on versions kept from before. */
   secrets?: SecretDeclaration[];
   /** The connectors it declares, for the Administration. Absent on versions kept from before. */
@@ -358,6 +361,7 @@ export class Installer {
       crons: p.crons,
       webhooks: p.webhooks,
       mail: p.mail,
+      ...(p.guests === undefined ? {} : { guests: p.guests }),
       secrets: p.secrets,
       ...(p.connectors.length === 0 ? {} : { connectors: p.connectors }),
       receivedAt: now,

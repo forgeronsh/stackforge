@@ -182,3 +182,56 @@ test("the rights of a person do not hide what a table opens, nor what the app do
   expect(await it.anyone().run(seen, {})).toEqual([1, 2]);
   expect(await it.as({ levels: ["read"] }).run(seen, {})).toEqual([0, 2]);
 });
+
+test("a guest has their own rows, and what is open to guests or to anyone", async () => {
+  const orders = table("orders", {
+    row: z.object({
+      id: z.string(),
+      who: z.string(),
+      title: z.string(),
+      postId: z.string().nullable(),
+    }),
+    relations: { post: one("posts", { by: "postId" }) },
+    outside: { guests: { own: "who" } },
+  });
+  const guests = { audience: "guests" };
+  const order = probe(
+    ({ orders }) => orders.insert({ id: "o3", title: "New", who: "gst_b", postId: null }),
+    guests,
+  );
+  const asGuest = async (code: (ctx: any) => unknown, more: object = guests) => {
+    const op = probe(code, more);
+    const it = await site(orders, op);
+    await it.seed(orders, { id: "o1", who: "gst_a", title: "Mine", postId: null });
+    await it.seed(orders, { id: "o2", who: "gst_b", title: "Theirs", postId: null });
+    return { it, result: await it.guest("gst_a").run(op, {}) };
+  };
+  const mine = { id: "o1", who: "gst_a", title: "Mine", postId: null };
+  expect((await asGuest(({ orders }) => orders.list())).result).toEqual([mine]);
+  expect((await asGuest(({ orders }) => orders.find("o2"))).result).toBeNull();
+  // Where the table says nothing of guests, they see what anyone does.
+  expect((await asGuest(({ posts }) => posts.count())).result).toBe(1);
+  expect((await asGuest(({ caller }) => [caller.kind, caller.id])).result).toEqual([
+    "guest",
+    "gst_a",
+  ]);
+  const { it } = await asGuest(({ orders }) => orders.patch("o1", { title: "Changed" }));
+  expect(await it.rows(orders)).toMatchObject([{ title: "Changed" }, { title: "Theirs" }]);
+
+  const refused: [string, (ctx: any) => unknown][] = [
+    ["NOT_FOUND", ({ orders }) => orders.patch("o2", { title: "x" })],
+    ["FORBIDDEN", ({ orders }) => orders.patch("o1", { who: "gst_b" })],
+    ["FORBIDDEN", ({ orders }) => orders.delete("o1")],
+    ["INVALID_INPUT", ({ orders }) => orders.list({ with: { post: true } })],
+    ["FORBIDDEN", ({ messages }) => messages.list()],
+    ["FORBIDDEN", (ctx) => ctx.db.selectFrom("orders").selectAll().execute()],
+  ];
+  for (const [code, run] of refused) await expect(asGuest(run)).rejects.toMatchObject({ code });
+
+  // A new row is theirs, whatever the code says.
+  const shop = await site(orders, order);
+  await shop.guest("gst_a").run(order, {});
+  expect(await shop.rows(orders)).toMatchObject([{ id: "o3", who: "gst_a" }]);
+  await expect(shop.anyone().run(order, {})).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+  await expect(shop.guest().run(closed, {})).rejects.toMatchObject({ code: "NOT_FOUND" });
+});

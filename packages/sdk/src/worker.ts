@@ -12,6 +12,7 @@ import { StackforgeError, isStackforgeError } from "./errors.ts";
 import { Engine, type Caller, type Delivery, type Sinks } from "./runtime/engine.ts";
 import { httpTransport, type HostTransport } from "./runtime/host.ts";
 import { MCP_PATH, mcpEndpoint, offersMcp } from "./runtime/mcp.ts";
+import { OPENAPI_PATH, openApiFor } from "./runtime/openapi.ts";
 
 export type { HostCallInput, HostTransport } from "./runtime/host.ts";
 import { followed, refusal as fail } from "./runtime/routes.ts";
@@ -27,6 +28,7 @@ import { RunRecorder, inRun, print, printLine } from "./runtime/telemetry.ts";
  * - GET /api/<module.verb>?input=<json>: a query.
  *   Reply: { ok: true, result } or { ok: false, error: { code, message, ... } }, with the HTTP
  *   status of the code.
+ * - GET /api/openapi.json: what a caller may call, described in OpenAPI (runtime/openapi.ts).
  * - Any other path: the `route()` that has it, which gives its own response.
  * - POST /mcp: the actions and queries offered over MCP, as tools (runtime/mcp.ts), when app.ts
  *   lists the interface "mcp". Same actor, access and engine as the API.
@@ -107,7 +109,7 @@ function consoleSinks(outbox: Delivery[]): Sinks {
   };
 }
 
-const KINDS = ["job", "none", "anyone"] as const;
+const KINDS = ["job", "none", "anyone", "guest"] as const;
 
 /**
  * A machine comes without `id`, on purpose: an SDK from before machines finds nobody in such a
@@ -196,7 +198,7 @@ export function createWorker(options: WorkerOptions) {
       const caller = () => callerOf(request);
 
       if (url.pathname === MCP_PATH) {
-        if (!offersMcp(app) || caller().person.kind === "anyone") {
+        if (!offersMcp(app) || ["anyone", "guest"].includes(caller().person.kind)) {
           throw new StackforgeError(
             "NOT_FOUND",
             'This app does not offer MCP: add "mcp" to the interfaces of app.ts.',
@@ -219,6 +221,18 @@ export function createWorker(options: WorkerOptions) {
             }),
         });
         return await mcp.fetch(request);
+      }
+
+      if (url.pathname === OPENAPI_PATH) {
+        const { person } = caller();
+        // What an app opens to anyone is for its own pages: the description is for who has a key.
+        if (person.kind === "anyone")
+          throw new StackforgeError("NOT_FOUND", `Nothing at ${url.pathname}.`);
+        if (person.kind === "none")
+          throw new StackforgeError("UNAUTHENTICATED", "Sign in, or send the key of a machine.");
+        if (request.method !== "GET" && request.method !== "HEAD")
+          throw new StackforgeError("METHOD_NOT_ALLOWED", "Read the description with GET.");
+        return json(200, openApiFor(app.registry, person.levels));
       }
 
       if (url.pathname.startsWith("/api/")) {

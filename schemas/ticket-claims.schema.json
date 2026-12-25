@@ -133,6 +133,23 @@
               "properties": {
                 "kind": {
                   "type": "string",
+                  "const": "guest"
+                },
+                "id": {
+                  "$ref": "#/$defs/GuestId"
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
                   "const": "machine"
                 },
                 "machine": {
@@ -192,6 +209,10 @@
       "maxLength": 80,
       "pattern": "^[a-z][a-z0-9-]{0,38}(\\.[a-z][a-z0-9-]{0,38}){1,2}$",
       "description": "<owner>.<name>, like moreau.crm"
+    },
+    "GuestId": {
+      "type": "string",
+      "pattern": "^gst_[0-9A-HJKMNP-TV-Z]{26}$"
     }
   }
 }

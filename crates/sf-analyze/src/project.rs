@@ -1139,8 +1139,9 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
             );
         }
         let targets = request.get("targets").and_then(Node::as_array);
-        // What `public.expose` reaches is what the app opens: the manifest lists it.
-        let takes_targets = catalog::needs_targets(id) && id != "public.expose";
+        // What these two reach is what the app opens: the manifest lists it.
+        let listed = matches!(id.as_str(), "public.expose" | "guests.sign-in");
+        let takes_targets = catalog::needs_targets(id) && !listed;
         if takes_targets && targets.is_none_or(<[Node]>::is_empty) {
             findings.push(Finding::new(
                 "SF1026",
@@ -1308,6 +1309,16 @@ fn check_not_ready(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut Ve
             "remove `data`; to read another app's data, consume one of its bridge operations",
         ));
     }
+    if let Some(app) = app
+        && let Some(node) = app.field("guests")
+    {
+        findings.push(not_ready(
+            app.path,
+            node.range,
+            "the guests of an app",
+            "remove `guests`; `audience: \"public\"` opens something to anyone",
+        ));
+    }
     if let Some(app) = app {
         for (name, node) in app
             .field("connectors")
@@ -1380,14 +1391,17 @@ fn check_not_ready(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut Ve
     }
 }
 
-/// What the app opens to anyone: `openTargets` of the contracts, which the build compares with.
+/// What the app opens to anyone, or to its guests: `openTargets` and `guestTargets` of the
+/// contracts, which the build compares with.
 fn open_targets(
+    audience: &str,
     actions: &Map<String, Json>,
     routes: &Map<String, Json>,
     pages: &Map<String, Json>,
     tables: &Map<String, Json>,
 ) -> BTreeSet<String> {
-    let open = |(_, it): &(&String, &Json)| it.get("audience").is_some();
+    let open =
+        |(_, it): &(&String, &Json)| it.get("audience").and_then(Json::as_str) == Some(audience);
     let mut targets: BTreeSet<String> = actions
         .iter()
         .chain(routes)
@@ -1401,9 +1415,12 @@ fn open_targets(
             .filter_map(|(_, page)| page.get("path").and_then(Json::as_str).map(str::to_owned)),
     );
     for (name, table) in tables {
-        let Some(public) = table.pointer("/outside/public") else {
+        let Some(public) = table.pointer(&format!("/outside/{audience}")) else {
             continue;
         };
+        if public.get("own").is_some() {
+            targets.insert(format!("{name}:own"));
+        }
         if public.get("insert").is_some() {
             targets.insert(format!("{name}:add"));
         }
@@ -2116,12 +2133,14 @@ fn build_manifest(
         .and_then(Node::to_json)
         .unwrap_or(json!({}));
     // The app says why, the build lists what: the admin reads both.
-    if let Some(exposed) = permissions
-        .get_mut("public.expose")
-        .and_then(Json::as_object_mut)
-    {
-        let targets = open_targets(&actions, &routes, &pages, &tables);
-        exposed.insert("targets".to_owned(), json!(targets));
+    for (permission, audience) in [("public.expose", "public"), ("guests.sign-in", "guests")] {
+        if let Some(asked) = permissions
+            .get_mut(permission)
+            .and_then(Json::as_object_mut)
+        {
+            let targets = open_targets(audience, &actions, &routes, &pages, &tables);
+            asked.insert("targets".to_owned(), json!(targets));
+        }
     }
 
     let mut manifest = json!({
@@ -2147,10 +2166,11 @@ fn build_manifest(
         "schemas": {},
     });
     // Said only by the apps that have some: a server of before knows nothing of them.
-    if let Some(manifest) = manifest.as_object_mut()
-        && !routes.is_empty()
-    {
-        manifest.insert("routes".to_owned(), Json::Object(routes));
+    if let Some(manifest) = manifest.as_object_mut() {
+        if !routes.is_empty() {
+            manifest.insert("routes".to_owned(), Json::Object(routes));
+        }
+        insert_opt(manifest, "guests", field("guests"));
     }
     manifest
 }

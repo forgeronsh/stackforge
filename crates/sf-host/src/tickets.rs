@@ -334,6 +334,7 @@ impl SignedTickets {
             }),
             Actor::Job(name) => serde_json::json!({ "kind": "job", "name": name, "run": rid }),
             Actor::Anyone(id) => serde_json::json!({ "kind": "anyone", "id": id }),
+            Actor::Guest(id) => serde_json::json!({ "kind": "guest", "id": id }),
             Actor::Machine { id, key } => {
                 serde_json::json!({ "kind": "machine", "machine": id, "key": key, "access": [] })
             }
@@ -366,6 +367,7 @@ impl Tickets for SignedTickets {
             TicketClaimsActor::User { person, .. } => Actor::User(person.to_string()),
             TicketClaimsActor::Job { name, .. } => Actor::Job(name.to_string()),
             TicketClaimsActor::Anyone { id } => Actor::Anyone(id.to_string()),
+            TicketClaimsActor::Guest { id } => Actor::Guest(id.to_string()),
             TicketClaimsActor::Machine { machine, key, .. } => Actor::Machine {
                 id: machine.to_string(),
                 key: key.to_string(),

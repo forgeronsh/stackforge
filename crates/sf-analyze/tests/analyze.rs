@@ -669,6 +669,42 @@ export const posts = table("posts", { row: z.object({ id: z.string(), title: z.s
 }
 
 #[test]
+fn what_is_open_to_guests_is_in_the_manifest() {
+    let files = [
+        (
+            "app.ts",
+            r#"import { app } from "@stackforge/sdk";
+export default app({ id: "a.b", name: "A", modules: ["site"], guests: { signUp: "invited", keep: "12 months" }, permissions: { "guests.sign-in": { level: "sensitive", why: "Customers follow their orders." } } });
+"#,
+        ),
+        (
+            "modules/site/queries/mine.query.ts",
+            r#"import { query, z } from "@stackforge/sdk";
+export const mine = query({ name: "site.mine", description: "Mine.", access: "read", audience: "guests", input: z.object({}) }, () => []);
+"#,
+        ),
+        (
+            "modules/site/data/tables/orders.table.ts",
+            r#"import { table, z } from "@stackforge/sdk";
+export const orders = table("orders", { row: z.object({ id: z.string(), who: z.string() }), outside: { guests: { own: "who" } } });
+"#,
+        ),
+    ];
+    let analysis = analyze_sources(&files.map(|(path, text)| SourceFile {
+        path: path.to_owned(),
+        text: text.to_owned(),
+    }))
+    .unwrap();
+    // No host signs guests in yet.
+    assert_eq!(codes(&analysis), ["SF1039"]);
+    assert_eq!(analysis.manifest["guests"]["keep"], "12 months");
+    assert_eq!(
+        analysis.manifest["permissions"]["guests.sign-in"]["targets"],
+        json!(["orders:own", "site.mine"])
+    );
+}
+
+#[test]
 fn a_page_open_to_anyone_has_its_own_file() {
     let found = |more: &str| {
         let page = format!(

@@ -618,6 +618,8 @@ pub enum Actor {
     Job(String),
     /// Whoever asks at the public address of an app, by the name the door made for the day.
     Anyone(String),
+    /// A guest of the app, who is no member (`gst_<ULID>`).
+    Guest(String),
     /// A program with an account of its own, and the key it came with.
     Machine {
         id: String,
@@ -633,6 +635,7 @@ impl Actor {
             Self::User(id) => json!({ "kind": "user", "id": id }),
             Self::Job(id) => json!({ "kind": "job", "id": id }),
             Self::Anyone(id) => json!({ "kind": "anyone", "id": id }),
+            Self::Guest(id) => json!({ "kind": "guest", "id": id }),
             Self::Machine { id, .. } => json!({ "kind": "machine", "id": id }),
             Self::None => json!({ "kind": "none", "id": null }),
         }
@@ -641,9 +644,11 @@ impl Actor {
     #[must_use]
     pub fn id(&self) -> Option<&str> {
         match self {
-            Self::User(id) | Self::Job(id) | Self::Anyone(id) | Self::Machine { id, .. } => {
-                Some(id)
-            }
+            Self::User(id)
+            | Self::Job(id)
+            | Self::Anyone(id)
+            | Self::Guest(id)
+            | Self::Machine { id, .. } => Some(id),
             Self::None => None,
         }
     }

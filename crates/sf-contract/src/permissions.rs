@@ -18,6 +18,7 @@ pub const PERMISSIONS: &[(&str, &str, bool, bool)] = &[
     ("jobs.background", "sensitive", false, false),
     ("webhooks.receive", "sensitive", false, false),
     ("public.expose", "sensitive", true, false),
+    ("guests.sign-in", "sensitive", true, false),
     ("mcp.expose", "sensitive", false, false),
     ("bridges.consume", "sensitive", false, false),
     ("connectors.use", "sensitive", false, false),

@@ -89,6 +89,8 @@ import {
   type HostSetup,
   type ListedPerson,
   type Outside,
+  GUEST_SIGN_IN_TABLES,
+  Guests,
   QUOTA_TABLE,
   Quotas,
   type SentPart,
@@ -104,7 +106,7 @@ import {
   withLegacyFiles,
 } from "@stackforge/host-core";
 
-import type { ConsumedBridge, MailTrigger } from "@stackforge/contracts/manifest";
+import type { ConsumedBridge, GuestRules, MailTrigger } from "@stackforge/contracts/manifest";
 import { REALTIME_PATH, type RealtimeChannelRule } from "@stackforge/contracts/realtime";
 import { RealtimeHub } from "@stackforge/host-core";
 
@@ -262,6 +264,8 @@ export interface AppHostConfig {
   webhooks?: Record<string, Webhook>;
   /** What the app does of what became of its mails, by name (`mail`). */
   mail?: Record<string, MailTrigger>;
+  /** Who may become a guest of the app; absent, it has none. */
+  guests?: GuestRules;
   /** The bundle that serves (`sha256:` of its bundle.json): where the platform finds its code. */
   digest?: string;
   now?: string;
@@ -279,6 +283,15 @@ export interface AppHostConfig {
   ai?: RecordingHeader["ai"];
   /** The most the app may use; absent, what the platform allows every app. */
   quotas?: QuotaLimits;
+}
+
+/** Whoever asks at the public address of an app: the network address they ask from. */
+export interface Visitor {
+  visitor: string;
+  /** The session of a guest of the app, when the browser gave one. */
+  guest?: string;
+  /** For an action, which one, and the proof of work that came with the call. */
+  proof?: ProofGiven;
 }
 
 /** An App Host config from a recording header: the form the conformance suite speaks. */
@@ -331,6 +344,7 @@ const backedUp = (table: string) =>
   table !== "sf_ticket" &&
   table !== "sf_rate" &&
   table !== QUOTA_TABLE &&
+  !GUEST_SIGN_IN_TABLES.includes(table) &&
   table !== "sf_rt_joined" &&
   !(TELEMETRY_TABLES as readonly string[]).includes(table) &&
   !isMailTable(table) &&
@@ -1936,40 +1950,71 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /**
    * The ticket of a request at the public address of the app. Its `id` holds for a day: the app
-   * counts the calls of one visitor with it, and learns no address.
+   * counts the calls of one visitor with it, and learns no address. A guest who signed in keeps
+   * their own, and has no proof of work to give.
    */
   async issueVisitorTicket(
-    ip: string,
+    { visitor, guest, proof }: Visitor,
     requestId: string,
     run: RunStart,
-    proof?: ProofGiven,
   ): Promise<
-    | { ticket: string; id: string }
+    | { ticket: string; who: { kind: "anyone" | "guest"; id: string } }
     | { refused: HostError }
     | { closed: true }
     | { challenge: string }
   > {
     const paused = this.#paused();
     if (paused !== null) return { refused: paused };
-    const day = new Date().toISOString().slice(0, 10);
-    const told = new TextEncoder().encode(`visitor|${day}|${networkOf(ip)}`);
-    const mac = new Uint8Array(await crypto.subtle.sign("HMAC", await this.#ticketKey(), told));
-    const id = `v_${Array.from(mac.subarray(0, 8), (b) => b.toString(16).padStart(2, "0")).join("")}`;
+    const known = guest === undefined ? null : (this.#guests()?.whoIs(guest) ?? null);
+    const who =
+      known === null
+        ? { kind: "anyone" as const, id: await this.#visitorId(visitor) }
+        : { kind: "guest" as const, id: known.id };
     if (this.visitsClosed()) return { closed: true };
-    const refused = this.#open() ? this.#quotas?.request(id, true) : undefined;
+    const refused = this.#open() ? this.#quotas?.request(who.id, true) : undefined;
     if (refused) return { refused };
-    if (proof !== undefined) {
+    if (proof !== undefined && known === null) {
       const key = await this.#ticketKey();
       const challenge = await this.#proofs.challenge(key, proof, this.proofMax());
       if (challenge !== null) return { challenge };
     }
     this.#telemetry.open(run);
-    const ticket = await this.#issue(
-      { kind: "anyone", id },
-      requestId,
-      this.requestTicketSeconds(),
-    );
-    return { ticket, id };
+    return { ticket: await this.#issue(who, requestId, this.requestTicketSeconds()), who };
+  }
+
+  /** What stands for a network address, for a day: nobody finds the address again from it. */
+  async #visitorId(ip: string): Promise<string> {
+    const day = new Date().toISOString().slice(0, 10);
+    const told = new TextEncoder().encode(`visitor|${day}|${networkOf(ip)}`);
+    const mac = new Uint8Array(await crypto.subtle.sign("HMAC", await this.#ticketKey(), told));
+    return `v_${Array.from(mac.subarray(0, 8), (b) => b.toString(16).padStart(2, "0")).join("")}`;
+  }
+
+  /** The guests of the app; null when its live version takes none, or while it is paused. */
+  #guests(): Guests | null {
+    if (this.#open() === null || this.#config?.guests === undefined) return null;
+    if (this.#paused() !== null) return null;
+    return new Guests(durableSql(this.ctx.storage), () => Math.floor(Date.now() / 1000));
+  }
+
+  /** The code that signs a guest in, for the front door to send; null when none leaves. */
+  async guestCode(email: string, ip: string): Promise<{ to: string; code: string } | null> {
+    const visitor = await this.#visitorId(ip);
+    const open = this.#config?.guests?.signUp === "open";
+    return this.#guests()?.requestCode(email, open, visitor) ?? null;
+  }
+
+  signInGuest(email: string, code: string): { token: string; expires: number } | null {
+    return this.#guests()?.signIn(email, code, this.#config?.guests?.signUp === "open") ?? null;
+  }
+
+  /** Whether `token` is the open session of a guest. */
+  knowsGuest(token: string): boolean {
+    return (this.#guests()?.whoIs(token) ?? null) !== null;
+  }
+
+  signOutGuest(token: string): void {
+    this.#guests()?.signOut(token);
   }
 
   /** Whether an admin closed the public address of the app (`visits` at 0). */

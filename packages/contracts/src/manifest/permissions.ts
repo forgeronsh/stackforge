@@ -70,6 +70,11 @@ export const PERMISSIONS = {
     summary: "Open the listed pages, actions and data to anyone, without an account",
     targets: true,
   },
+  "guests.sign-in": {
+    level: "sensitive",
+    summary: "Let guests, who are no members, sign in to use the listed pages, actions and data",
+    targets: true,
+  },
   "mcp.expose": { level: "sensitive", summary: "Offer its actions as tools to AI assistants" },
   "bridges.consume": {
     level: "sensitive",

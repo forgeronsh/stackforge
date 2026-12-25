@@ -251,6 +251,8 @@ export interface TestApp {
   as(person: TestPerson): TestApp;
   /** The same app, as a visitor of its public address, whom nobody signed in. */
   anyone(): TestApp;
+  /** The same app, as a guest of it, by their id (`gst_test` by default). */
+  guest(id?: string): TestApp;
   /** The same app, as a program with a key: `app.machine({ levels: ["read"] })`. */
   machine(machine: { levels: string[]; name?: string }): TestApp;
   /**
@@ -853,7 +855,10 @@ export function testApp(options: TestAppOptions): TestApp {
   const make = (person: Caller["person"]): TestApp => {
     // Each call carries a ticket for its person, as the front door gives one per request.
     const ticket =
-      person.kind === "none" || person.kind === "anyone" || person.kind === "machine"
+      person.kind === "none" ||
+      person.kind === "anyone" ||
+      person.kind === "guest" ||
+      person.kind === "machine"
         ? undefined
         : host.ticket({ kind: person.kind, id: person.id });
     const caller = (): Caller => ({
@@ -899,6 +904,7 @@ export function testApp(options: TestAppOptions): TestApp {
         return make({ kind: "user", id: who.id ?? `p_${who.profile ?? "other"}`, levels });
       },
       anyone: () => make({ kind: "anyone", id: "visitor_test", levels: [] }),
+      guest: (id = "gst_test") => make({ kind: "guest", id, levels: [] }),
       machine: ({ levels, name = "Test machine" }) =>
         make({ kind: "machine", id: "mch_00000000000000000000000000", levels, name }),
       seed: async (table, values = {}) => {
