@@ -1172,6 +1172,7 @@ fn boot_app(
                 Arc::clone(bridges) as Arc<dyn sf_host::Bridges>,
             )),
             mailer: mailer(mail, &spec.name),
+            webhooks: bundle.webhooks.clone(),
             faults: None,
         },
     )?;
@@ -1239,8 +1240,12 @@ fn boot_app(
             let host = Arc::clone(&opened.host);
             Arc::new(crate::files::HostFiles::new(move || {
                 Some(Arc::clone(&host))
-            })) as Arc<dyn sf_front::Files>
+            })) as Arc<dyn sf_front::OwnRight>
         }),
+        hooks: Some(Arc::new(crate::hooks::HostHooks::new({
+            let host = Arc::clone(&opened.host);
+            move || Some(Arc::clone(&host))
+        }))),
         runs: Some(Arc::new(crate::runs::HostRuns::new({
             let host = Arc::clone(&opened.host);
             move || Some(Arc::clone(&host))

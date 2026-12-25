@@ -16,6 +16,7 @@ pub mod dev_control;
 pub mod door;
 mod files;
 mod floor;
+mod hooks;
 pub mod host_http;
 pub mod hub;
 pub mod install;

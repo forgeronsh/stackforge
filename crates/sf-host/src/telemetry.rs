@@ -1191,8 +1191,8 @@ fn view(cursor: i64, run: &Run) -> Value {
 mod tests {
     use super::*;
 
-    const KINDS: [&str; 8] = [
-        "request", "api", "mcp", "bridge", "cron", "timer", "queue", "workflow",
+    const KINDS: [&str; 9] = [
+        "request", "api", "mcp", "bridge", "cron", "timer", "queue", "webhook", "workflow",
     ];
 
     fn start_of(value: &Value) -> RunStart {

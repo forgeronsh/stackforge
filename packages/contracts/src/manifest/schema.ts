@@ -159,6 +159,46 @@ export const JobSchema = z
   })
   .meta({ id: "Job" });
 
+const HeaderNameSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/);
+
+/** How each service signs what it posts; `standard` is standardwebhooks.com. */
+export const WEBHOOK_PROVIDERS = [
+  "standard",
+  "stripe",
+  "github",
+  "slack",
+  "shopify",
+  "microsoft-graph",
+  "hmac",
+] as const;
+
+/**
+ * What another service posts at `/_sf/hooks/<name>` of the app. The host checks its signature
+ * with the secret before it hands anything to the app.
+ */
+export const WebhookSchema = z
+  .strictObject({
+    module: NameSchema,
+    description: TextSchema.optional(),
+    provider: z.enum(WEBHOOK_PROVIDERS),
+    /** One of `resources.secrets`: what the service signs with. */
+    secret: SecretNameSchema,
+    /** The events wanted (`invoice.paid`); the others are answered and dropped. Absent: all. */
+    events: z.array(z.string().min(1).max(200)).min(1).max(100).optional(),
+    /** For `hmac`: HMAC-SHA256 of the body, in a header. */
+    signature: z
+      .strictObject({
+        header: HeaderNameSchema,
+        encoding: z.enum(["hex", "base64"]),
+        /** What stands before it in the header (`sha256=`). */
+        prefix: z.string().min(1).max(40).optional(),
+        /** The header with the id of the delivery: the same one sent again starts nothing. */
+        id: HeaderNameSchema.optional(),
+      })
+      .optional(),
+  })
+  .meta({ id: "Webhook" });
+
 export const EventsSchema = z
   .strictObject({
     /** Events the app publishes, with the schema of their payload. */
@@ -353,6 +393,8 @@ export const ManifestShapeSchema = z
     views: z.record(NameSchema, ViewSchema).default({}),
     tables: z.record(NameSchema, TableSchema),
     jobs: z.record(NameSchema, JobSchema),
+    /** Absent in a manifest written before webhooks: none. */
+    webhooks: z.record(NameSchema, WebhookSchema).default({}),
     events: EventsSchema,
     messages: z.record(NameSchema, MessageSchema),
     resources: ResourcesSchema,
@@ -366,6 +408,7 @@ export const ManifestShapeSchema = z
   .meta({ id: "Manifest", description: "manifest.json, stackforge.manifest/4" });
 
 export type Manifest = z.infer<typeof ManifestShapeSchema>;
+export type Webhook = z.infer<typeof WebhookSchema>;
 export type Action = z.infer<typeof ActionSchema>;
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 export type DataAccess = z.infer<typeof DataAccessSchema>;

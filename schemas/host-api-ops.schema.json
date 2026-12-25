@@ -6021,6 +6021,7 @@
                     "cron",
                     "timer",
                     "queue",
+                    "webhook",
                     "workflow"
                   ]
                 },
@@ -6100,6 +6101,7 @@
                           "cron",
                           "timer",
                           "queue",
+                          "webhook",
                           "workflow"
                         ]
                       },
@@ -6309,6 +6311,7 @@
                                 "cron",
                                 "timer",
                                 "queue",
+                                "webhook",
                                 "workflow"
                               ]
                             },
@@ -6694,6 +6697,7 @@
                           "cron",
                           "timer",
                           "queue",
+                          "webhook",
                           "workflow"
                         ]
                       },
@@ -6836,6 +6840,7 @@
                           "cron",
                           "timer",
                           "queue",
+                          "webhook",
                           "workflow"
                         ]
                       },
