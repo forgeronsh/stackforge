@@ -72,9 +72,9 @@ describe("manifest", () => {
   });
 
   it("stops an app that calls by itself once the provider closes that", () => {
-    const consumed = (valid.find(([n]) => n === "invoices")?.[1] as Manifest).bridges.consumes.crm!;
+    const consumed = (valid.find(([n]) => n === "invoices")![1] as Manifest).bridges.consumes.crm!;
     const provides = structuredClone(
-      (valid.find(([n]) => n === "crm")?.[1] as Manifest).bridges.provides,
+      (valid.find(([n]) => n === "crm")![1] as Manifest).bridges.provides,
     );
     // The fixtures were built from two copies of the contract that differ.
     consumed.hash = provides["deal-get"]!.hash;

@@ -65,7 +65,6 @@ import {
   type DueMessage,
   isUploadTable,
   outsideFetch,
-  type Actor,
   type Assurance,
   type BridgeAnswer,
   type BridgeCall,

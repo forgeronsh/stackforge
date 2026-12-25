@@ -191,7 +191,9 @@ describe("another app that calls by itself", () => {
       definitions: [{ closeIssue, pass, open }],
       providers,
     });
-    await expect(t.as({ app: "forgeron.crm" }).run(pass, { issue: "x" })).rejects.toThrow();
+    await expect(t.as({ app: "forgeron.crm" }).run(pass, { issue: "x" })).rejects.toThrow(
+      "A bridge call needs the ticket",
+    );
     expect(t.audit.at(-1)).toMatchObject({
       decision: "deny",
       reason: "person_unknown",
