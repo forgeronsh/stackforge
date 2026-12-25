@@ -117,6 +117,8 @@ pub struct SignedTickets {
     clock: Clock,
     /// Tickets given back before they expire, with their `exp`, forgotten once past it.
     revoked: Mutex<HashMap<String, i64>>,
+    /// Tickets of requests still being answered, with the later `exp` they were given.
+    extended: Mutex<HashMap<String, i64>>,
 }
 
 impl std::fmt::Debug for SignedTickets {
@@ -160,6 +162,7 @@ impl SignedTickets {
             app: RwLock::new(app.into()),
             clock,
             revoked: Mutex::new(HashMap::new()),
+            extended: Mutex::new(HashMap::new()),
         }
     }
 
@@ -254,7 +257,7 @@ impl SignedTickets {
         if claims.iat > now + SKEW_SECONDS {
             return Err(TicketProblem::NotYetValid);
         }
-        if claims.exp <= now {
+        if claims.exp <= now && self.extended_until(ticket) <= now {
             return Err(TicketProblem::Expired);
         }
         if claims.app.as_str() != self.app() {
@@ -278,6 +281,27 @@ impl SignedTickets {
         let mut revoked = self.revoked_map();
         revoked.retain(|_, exp| *exp > now);
         revoked.insert(ticket.to_owned(), claims.exp);
+        self.extended_map().remove(ticket);
+    }
+
+    /// Lets a request that is still being answered go on, as long again as a person's ticket: the
+    /// front door asks once it read again that they may.
+    pub fn extend(&self, ticket: &str) {
+        if self.verify(ticket).is_err() {
+            return;
+        }
+        let now = self.now();
+        let mut extended = self.extended_map();
+        extended.retain(|_, until| *until > now);
+        extended.insert(ticket.to_owned(), now + USER_TICKET_SECONDS);
+    }
+
+    fn extended_until(&self, ticket: &str) -> i64 {
+        self.extended_map().get(ticket).copied().unwrap_or(0)
+    }
+
+    fn extended_map(&self) -> std::sync::MutexGuard<'_, HashMap<String, i64>> {
+        self.extended.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn revoked_map(&self) -> std::sync::MutexGuard<'_, HashMap<String, i64>> {
@@ -337,6 +361,10 @@ impl TicketIssuer for SignedTickets {
 
     fn revoke(&self, ticket: &str) {
         Self::revoke(self, ticket);
+    }
+
+    fn extend(&self, ticket: &str) {
+        Self::extend(self, ticket);
     }
 }
 
@@ -443,6 +471,21 @@ mod tests {
         let job = tickets.issue(Actor::Job("queue:main".into())).unwrap();
         let claims = tickets.verify(&job).unwrap();
         assert_eq!(claims.exp - claims.iat, JOB_TICKET_SECONDS);
+    }
+
+    #[test]
+    fn an_extended_ticket_goes_on_until_it_is_given_back() {
+        let mut tickets = signed("2026-12-17T09:00:00Z");
+        let ticket = tickets.issue(Actor::User(PERSON.into())).unwrap();
+        tickets.clock = Clock::Fixed("2026-12-17T09:14:00Z".into());
+        TicketIssuer::extend(&tickets, &ticket);
+        tickets.clock = Clock::Fixed("2026-12-17T09:28:00Z".into());
+        assert!(tickets.resolve(&ticket).is_some());
+        TicketIssuer::revoke(&tickets, &ticket);
+        assert_eq!(tickets.resolve(&ticket), None);
+        // One that is over is not brought back.
+        TicketIssuer::extend(&tickets, &ticket);
+        assert_eq!(tickets.resolve(&ticket), None);
     }
 
     #[test]

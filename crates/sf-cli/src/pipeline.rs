@@ -57,7 +57,12 @@ impl Analysis {
             }
         };
         let mut parts = vec![plural(self.modules(), "module")];
-        for (kind, word) in [("action", "action"), ("query", "query"), ("page", "page")] {
+        for (kind, word) in [
+            ("action", "action"),
+            ("query", "query"),
+            ("route", "route"),
+            ("page", "page"),
+        ] {
             let n = self.count(kind);
             if n > 0 {
                 parts.push(plural(n, word));

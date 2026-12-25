@@ -18,6 +18,7 @@ import type {
 import type { WebhookDefinition } from "../trigger.ts";
 import { definitionOf, definitionsIn, type Branded, type DefinitionKind } from "../definition.ts";
 import type { OperationDefinition } from "../operations.ts";
+import type { RouteDefinition } from "../route.ts";
 import type { WorkflowDefinition } from "../workflow.ts";
 import { checkRelations } from "./columns.ts";
 import { workOf } from "./transfer.ts";
@@ -31,6 +32,7 @@ export type Source = Branded | Record<string, unknown>;
 export class Registry {
   readonly app: AppOptions;
   readonly operations = new Map<string, OperationDefinition>();
+  readonly routes = new Map<string, RouteDefinition>();
   readonly screens = new Map<string, ScreenDefinition>();
   readonly tables = new Map<string, TableDefinition>();
   readonly policies = new Map<string, PolicyDefinition>();
@@ -92,6 +94,8 @@ export class Registry {
       case "action":
       case "query":
         return this.operations;
+      case "route":
+        return this.routes;
       case "screen":
         return this.screens;
       case "table":

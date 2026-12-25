@@ -437,5 +437,5 @@
       "additionalProperties": false
     }
   },
-  "routes": {}
+  "widgets": {}
 }
