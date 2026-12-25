@@ -145,14 +145,17 @@ export function safeHtml(html: string): string {
   return out;
 }
 
+const ENDS_LINE = /^(br|hr|\/(p|div|li|tr|h[1-6]|blockquote|pre|table|dd|dt))$/;
+
 /** The words of a mail that came without its text: of what `safeHtml` gave. */
 export const textOfHtml = (safe: string): string =>
   decode(
     safe
       .replace(/\s+/g, " ")
-      .replace(/<(br|hr)>|<\/(p|div|li|tr|h[1-6]|blockquote|pre|table|dd|dt)>/g, "\n")
-      .replace(/<\/t[dh]>/g, "\t")
-      .replace(/<[^>]*>/g, ""),
+      // Each `<` left is a tag's: `safeHtml` wrote the others as `&lt;`.
+      .replace(/<([^>]*)>/g, (_, tag) =>
+        ENDS_LINE.test(tag) ? "\n" : /^\/t[dh]$/.test(tag) ? "\t" : "",
+      ),
   )
     .replaceAll("\u00a0", " ")
     .split("\n")
