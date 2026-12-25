@@ -1,23 +1,21 @@
 import { describe, expect, it } from "vitest";
+import { here as consoleHere, metricsOf } from "../test/console.ts";
 import {
-  HostingPage,
   bytesOf,
   eventsOf,
   relative,
   stampOf,
   storedOf,
   type AppFactsView,
-  type HostingData,
   type HostingFactsView,
-  type HostingOrg,
-  type HostingTab,
-} from "./console-hosting.tsx";
-import { doc } from "./console-ui.tsx";
+} from "./console-facts.ts";
+import { hostedAppPage, hostingPage, type HostingTab } from "./console-hosting.tsx";
+import type { OrganizationView } from "./console-model.ts";
 
 const now = Date.parse("2026-12-20T12:00:00Z");
 const created = Date.parse("2026-12-18T09:00:00Z") / 1000;
 
-const org: HostingOrg = {
+const org: Partial<OrganizationView> = {
   handle: "acme",
   name: "Acme",
   region: "eu",
@@ -49,7 +47,6 @@ const org: HostingOrg = {
       pending: false,
     },
   ],
-  members: [{ disabled: false }, { disabled: false }, { disabled: true }],
 };
 
 const facts: HostingFactsView = {
@@ -100,11 +97,14 @@ const facts: HostingFactsView = {
   ],
 };
 
-const empty: HostingOrg = { ...org, apps: [], members: [{ disabled: false }] };
 const noFacts: HostingFactsView = { server: 4096, apps: [], backups: [], history: [] };
+const day = [
+  metricsOf("acme.tasks", "tasks", { runs: 1200, errors: 3, p50: 41, p95: 230 }),
+  { app: "forgeron.hub", slug: "hub", metrics: null },
+];
 
-const render = (o: HostingOrg, data: HostingData, tab: HostingTab = "overview") =>
-  doc(HostingPage({ org: o, data, tab, now }));
+const render = (over: Partial<OrganizationView>, data = facts, tab: HostingTab = "overview") =>
+  hostingPage(consoleHere(over, now), tab, { facts: data, day }).html;
 
 const tasks: AppFactsView = {
   app: "acme.tasks",
@@ -200,12 +200,12 @@ const notes = {
   pending: false,
 };
 
-describe("hosting formats", () => {
+describe("the figures of the console", () => {
   it("says sizes, times and spans plainly", () => {
     expect(bytesOf(0)).toBe("0 B");
     expect(bytesOf(212_000)).toBe("207 KB");
     expect(bytesOf(6_800_000)).toBe("6.5 MB");
-    expect(bytesOf(null)).toBe("—");
+    expect(bytesOf(null)).toBe("Not measured");
     expect(stampOf("2026-12-20T12:31:00Z")).toBe("Dec 20, 12:31");
     expect(relative(now + 13 * 3600_000, now)).toBe("in 13 h");
     expect(relative(now - 9 * 3600_000, now)).toBe("9 h ago");
@@ -214,129 +214,87 @@ describe("hosting formats", () => {
     expect(storedOf(facts)).toMatchObject({
       databases: 8_412_000,
       files: 3_000_000,
-      backups: 2_600_000,
+      server: facts.server,
     });
   });
   it("orders the events newest first, and tells an install from an update", () => {
-    const titles = eventsOf(org, facts).map((e) => e.title);
-    expect(titles[0]).toBe("Tasks updated to 0.1.5");
-    expect(titles[1]).toBe("Tasks 0.1.1 installed");
-    expect(titles.at(-1)).toBe("Organization created in Europe");
-    expect(titles).toContain("Hub 0.3.2 installed");
-    expect(titles.filter((t) => t === "Nightly backup")).toHaveLength(2);
+    const titles = eventsOf(consoleHere(org, now).org, facts).map((e) => e.title);
+    expect(titles[0]).toBe("Tasks 0.1.5 is live");
+    expect(titles[1]).toBe("Tasks 0.1.1 is installed");
+    expect(titles.at(-1)).toBe("Organization created");
+    expect(titles).toContain("Hub 0.3.2 is installed");
+    expect(titles.filter((t) => t.startsWith("Backup"))).toHaveLength(2);
   });
 });
 
-describe("hosting overview", () => {
-  const html = render(org, { facts });
-  it("frames the map by the region, with its guarantee, and the other regions as Soon", () => {
-    expect(html).toContain("Hosting");
-    expect(html).toContain("Europe");
-    expect(html).toContain("Servers and data stay in the European Union.");
-    expect(html).toContain("Kept inside it: stored and run there.");
-    expect(html).toContain("USA");
-    expect(html).toContain("Asia");
-    expect(html).toContain("Soon");
-  });
-  it("draws Addresses, Organization server and Backups, with the server naming its apps", () => {
+describe("the Hosting pages", () => {
+  it("draws what leads to the server, what it runs, and its backups", () => {
+    const html = render(org);
     for (const column of ["Addresses", "Organization server", "Backups"])
-      expect(html).toContain(column);
-    expect(html).toContain("Hub, Administration, Tasks");
-    expect(html).toContain("2 members");
-    expect(html).toContain("acme.forgeron.sh");
-    // Hub and Administration open on the Organization's own address.
-    expect(html).toContain(">/admin<");
-    expect(html).toContain("Your own domain");
+      expect(html).toContain(`<h3>${column}</h3>`);
+    expect(html).toContain("<b>Europe</b>");
+    expect(html).toContain("1,200");
+    expect(html).toContain("Median, Tasks");
+    expect(html).toContain("41 ms");
+    expect(html).toContain("Databases by app");
   });
-  it("has no box per app: the apps are in their own tab", () => {
-    expect(html).not.toContain("fc-click");
-    expect(html).not.toContain("/hosting/apps/tasks");
+  it("links its views to their own paths and lights the one it is", () => {
+    const html = render(org, facts, "domains");
+    for (const path of ["", "/apps", "/domains", "/backups"])
+      expect(html).toContain(`href="/orgs/acme/hosting${path}"`);
+    expect(html).toContain(
+      '<a href="/orgs/acme/hosting/domains" class="fc-pill" aria-current="page">Domains</a>',
+    );
   });
-  it("shows sizes without a ceiling, a facts row and the recent events", () => {
-    expect(html).toContain("No limit yet");
-    expect(html).toContain("Resources");
-    expect(html).toContain("Recent events");
-    expect(html).toContain("Tasks updated to 0.1.5");
-    expect(html).toContain("Preview, no limit yet");
-    expect(html).toContain("3 installed, all live");
+  it("lists the apps, and says it when a host did not answer", () => {
+    const html = render(org, facts, "apps");
+    expect(html).toContain('href="/orgs/acme/hosting/apps/tasks"');
+    expect(html).toContain("6.5 MB");
+    expect(html).toContain("Unknown");
+  });
+  it("gives each app its address: Hub and Administration open on the Organization's", () => {
+    const html = render(org, facts, "domains");
+    expect(html).toContain("tasks-acme.forgeron.sh");
+    expect(html).toContain(">acme.forgeron.sh/admin<");
+  });
+  it("lists the backups with what they hold; one that was not measured says so", () => {
+    const html = render(org, facts, "backups");
+    expect(html).toContain("Dec 20, 03:14");
     expect(html).toContain("2.5 MB");
+    expect(html).toContain("3 apps");
+    expect(html).toContain("Not measured");
+    expect(html).toContain("30 days");
   });
-  it("shows no figure that nothing counts", () => {
-    for (const word of ["Requests", "Median", "CPU time", "p95"]) expect(html).not.toContain(word);
+  it("offers nothing that does not exist, and never names the platform underneath", () => {
+    for (const tab of ["overview", "apps", "domains", "backups"] as const) {
+      const html = render(org, facts, tab);
+      expect(html).not.toMatch(/cloudflare/i);
+      expect(html).not.toMatch(/>Soon<|>Restore<|Add domain/);
+    }
   });
-  it("never names the platform underneath", () => {
-    for (const tab of ["overview", "apps", "domains", "backups"] as const)
-      expect(render(org, { facts }, tab)).not.toMatch(/cloudflare/i);
-  });
-  it("renders for an Organization with no app and no backup", () => {
-    const html = render(empty, { facts: noFacts });
-    expect(html).toContain("None yet");
-    expect(html).toContain("Organization created in Europe");
-    expect(html).toContain("0 B");
-  });
-  it("links its tabs to their own paths and lights the one it is", () => {
-    expect(html).toContain('href="/orgs/acme/hosting"');
-    expect(html).toContain('href="/orgs/acme/hosting/apps"');
-    expect(html).toContain('href="/orgs/acme/hosting/domains"');
-    expect(html).toContain('href="/orgs/acme/hosting/backups"');
-    expect(html).toMatch(
-      /<a class="fg-tab" href="\/orgs\/acme\/hosting" aria-current="page">Overview/,
+  it("draws a new Organization, before its first backup", () => {
+    expect(render({ ...org, apps: [] }, noFacts)).toContain("None yet");
+    expect(render({ ...org, apps: [] }, noFacts, "backups")).toContain(
+      "The first backup runs tonight",
     );
   });
 });
 
-describe("hosting apps, domains and backups", () => {
-  it("lists the apps with version, state, sizes and a link to each detail", () => {
-    const html = render(org, { facts }, "apps");
-    expect(html).toContain('href="/orgs/acme/hosting/apps/tasks"');
-    expect(html).toContain("0.1.5");
-    expect(html).toContain("Live");
-    expect(html).toContain("6.5 MB");
-    expect(html).toContain("System");
-    expect(html).toContain("Dec 20, 10:33");
-  });
-  it("says there is no app", () => {
-    expect(render(empty, { facts: noFacts }, "apps")).toContain("No app yet");
-  });
-  it("shows the organization address, each app's address and the own domain as Soon", () => {
-    const html = render(org, { facts }, "domains");
-    expect(html).toContain("https://acme.forgeron.sh");
-    expect(html).toContain("tasks-acme.forgeron.sh");
-    expect(html).toContain("Certificate covered by forgeron.sh");
-    expect(html).toContain("Your own domain");
-    expect(html).toMatch(/<button[^>]*disabled[^>]*>Add domain/);
-  });
-  it("lists the backups with size and what they hold, and Restore waits as Soon", () => {
-    const html = render(org, { facts }, "backups");
-    expect(html).toContain("Dec 20, 03:14");
-    expect(html).toContain("2.5 MB");
-    expect(html).toContain("3 apps · 4 files");
-    expect(html).toMatch(/<button[^>]*disabled[^>]*>Restore/);
-    expect(html).toContain("Soon");
-    expect(html).toContain("what changed");
-    expect(html).toContain("30 days");
-    expect(html).toContain("Full export");
-  });
-  it("says when the first backup comes, with no backup yet", () => {
-    const html = render(empty, { facts: noFacts }, "backups");
-    expect(html).toContain("No backup yet");
-    expect(html).toContain("between 01:00 and 04:00 UTC");
-    expect(html).not.toMatch(/<button[^>]*>Restore/);
-  });
-});
-
-describe("hosting app detail", () => {
-  const data = (item?: string, app: AppFactsView | null = tasks): HostingData => ({
-    facts,
-    app: { slug: app?.slug ?? "tasks", facts: app },
-    ...(item === undefined ? {} : { item }),
-  });
-  it("draws the header and the three columns from the installed manifest", () => {
-    const html = render(org, data());
-    expect(html).toContain("Tasks");
-    expect(html).toContain("0.1.5");
-    expect(html).toContain("tasks-acme.forgeron.sh");
-    for (const column of ["Entry points", "The app", "Resources"]) expect(html).toContain(column);
+describe("how one app is hosted", () => {
+  const quotas = [
+    { name: "jobs", limit: 5000, ceiling: 20_000, used: 212, window_seconds: 86_400 },
+  ] as const;
+  const detail = (app: AppFactsView | null, item: string | null = null, slug = "tasks") =>
+    hostedAppPage(consoleHere({ ...org, apps: [...(org.apps ?? []), notes] }, now), slug, {
+      facts: app,
+      day: day[0],
+      quotas: [...quotas],
+      item,
+    });
+  it("draws its ways in, the app and what it uses, from the version that runs", () => {
+    const { html } = detail(tasks);
+    for (const column of ["Ways in", "App", "What it uses"])
+      expect(html).toContain(`<h3>${column}</h3>`);
     for (const box of [
       "Pages",
       "Actions",
@@ -346,67 +304,30 @@ describe("hosting app detail", () => {
       "Realtime",
       "Permissions",
     ])
-      expect(html).toContain(box);
-    expect(html).toContain("web, ai, cli");
-    expect(html).toContain('href="/orgs/acme/logs"');
-    expect(html).toContain("Open in Logs");
+      expect(html).toContain(`<b>${box}</b>`);
+    expect(html).toContain("212 of 5,000");
+    expect(html).toContain("230 ms");
+    expect(html).toContain('href="/orgs/acme/logs?app=tasks"');
   });
-  it("makes each box a link to ?item= and lights the one that is open", () => {
-    const closed = render(org, data());
-    expect(closed).toContain('href="/orgs/acme/hosting/apps/tasks?item=jobs#pick"');
-    expect(closed).not.toContain('fc-on" href="/orgs/acme/hosting/apps/tasks?item=jobs');
-    const open = render(org, data("jobs"));
-    expect(open).toMatch(
-      /fc-click fc-on" href="\/orgs\/acme\/hosting\/apps\/tasks\?item=jobs#pick"/,
+  it("opens the box its address names, and only that one", () => {
+    const { html } = detail(tasks, "jobs");
+    expect(html).toContain(
+      'href="/orgs/acme/hosting/apps/tasks?item=jobs#open" aria-current="true"',
     );
-    expect(open).toContain("5 * * * * · Europe/Paris");
-    // Opening a box does not light another.
-    expect(open.match(/fc-on/g)?.length).toBeGreaterThanOrEqual(1);
-    expect(open).not.toMatch(/fc-click fc-on" href="[^"]*item=actions/);
-    const perms = render(org, data("perms"));
-    expect(perms).toContain("mcp.expose");
-    expect(perms).toContain("Let an assistant file issues.");
+    expect(html).toContain("5 * * * *");
+    expect(html).toContain("Europe/Paris");
+    expect(html).not.toContain("Let an assistant file issues.");
+    expect(detail(tasks, "perms").html).toContain("Let an assistant file issues.");
   });
-  it("names what the app does not use, and gives the versions with the roll back as Soon", () => {
-    const html = render(org, data());
-    expect(html).toMatch(/Not used:<\/b> [^<]*Files/);
-    expect(html).toContain("Cache");
-    expect(html).toContain("Queue");
-    expect(html).toContain("Current");
-    expect(html).toContain("Roll back");
-    expect(html).toContain("0.1.1");
-    expect(html).toContain("Soon");
-  });
-  it("shows no figure of the last 24 hours, only the way to Logs", () => {
-    const html = render(org, data());
-    expect(html).toContain("Last 24 hours");
-    expect(html).toContain("are not counted yet");
-    for (const word of ["Median", "p95", "ms<"]) expect(html).not.toContain(word);
-  });
-  it("opens Hub and Administration on the Organization's own address", () => {
-    const hub: AppFactsView = { ...bare, app: "forgeron.hub", slug: "hub", paths: ["/"] };
-    const admin: AppFactsView = {
-      ...bare,
-      app: "forgeron.admin",
-      slug: "admin",
-      paths: ["/admin"],
-    };
-    const page = (a: AppFactsView) => render(org, { facts, app: { slug: a.slug, facts: a } });
-    expect(page(hub)).toContain('href="https://acme.forgeron.sh/"');
-    expect(page(admin)).toContain('href="https://acme.forgeron.sh/admin"');
-    expect(page(admin)).toContain("acme.forgeron.sh/admin");
-  });
-  it("draws an app with nothing: no outline is said, not guessed", () => {
-    const withNotes: HostingOrg = { ...org, apps: [...org.apps, notes] };
-    const html = render(withNotes, { facts, app: { slug: "notes", facts: bare } });
+  it("draws an app that declares nothing without guessing", () => {
+    const { html } = detail(bare, null, "notes");
     expect(html).toContain("Notes");
-    expect(html).toContain("received before they were recorded");
-    expect(html).toContain("Not used:");
-    expect(html).toContain("Database");
-    expect(html).not.toContain("Actions");
+    expect(html).not.toContain("<b>Database</b>");
+    expect(html).not.toContain("<b>Actions</b>");
   });
-  it("says so for an app the Organization does not have", () => {
-    const html = render(org, { facts, app: { slug: "ghost", facts: null } });
-    expect(html).toContain("No such app");
+  it("is not found for an app the Organization does not have", () => {
+    const page = detail(null, null, "ghost");
+    expect(page.status).toBe(404);
+    expect(page.html).toContain("No such app");
   });
 });

@@ -249,6 +249,17 @@ const Runs = ({ of, what }: { of: AppMetrics | undefined; what: "runs" | "errors
 
 function Apps({ here, data }: TabProps) {
   const { org } = here;
+  if (org.apps.length === 0)
+    return (
+      <Empty
+        stamp="marketplace"
+        title="No app yet"
+        text="Each app runs apart from the others, with its own database and files."
+        action={
+          <LinkKey href={`/orgs/${org.handle}/setup?step=apps`}>Choose the first apps</LinkKey>
+        }
+      />
+    );
   return (
     <Rows
       label="Apps on the server"

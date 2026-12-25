@@ -261,29 +261,36 @@ export function overviewPage(here: OrgHere, data: OverviewData, message?: Messag
         {measured ? <Figures here={here} data={data} /> : null}
         <div className="fc-two">
           <Sect title="Apps" action={<More href={`${base}/apps`}>All apps</More>}>
-            <List>
-              {org.apps.map((a) => {
-                const runs = data.day.find((d) => d.app === a.app)?.metrics?.total.runs;
-                return (
-                  <Line
-                    key={a.app}
-                    href={`${base}/apps/${a.slug}`}
-                    mark={<Stamp name={appStamp(a.app)} size={24} />}
-                    title={appName(a.app, a.slug)}
-                    {...(runs === undefined
-                      ? {}
-                      : { meta: <span className="fc-num">{count(runs)} today</span> })}
-                    end={
-                      a.live ? (
-                        <span className="fg-mono fg-muted">{a.version}</span>
-                      ) : (
-                        <span className="fg-faint">Not live</span>
-                      )
-                    }
-                  />
-                );
-              })}
-            </List>
+            {org.apps.length === 0 ? (
+              <p className="fc-prose fg-muted">
+                No app yet. <a href={`${base}/setup?step=apps`}>Choose the first ones</a>, or send
+                your own with <code className="fg-mono">stackforge deploy</code>.
+              </p>
+            ) : (
+              <List>
+                {org.apps.map((a) => {
+                  const runs = data.day.find((d) => d.app === a.app)?.metrics?.total.runs;
+                  return (
+                    <Line
+                      key={a.app}
+                      href={`${base}/apps/${a.slug}`}
+                      mark={<Stamp name={appStamp(a.app)} size={24} />}
+                      title={appName(a.app, a.slug)}
+                      {...(runs === undefined
+                        ? {}
+                        : { meta: <span className="fc-num">{count(runs)} today</span> })}
+                      end={
+                        a.live ? (
+                          <span className="fg-mono fg-muted">{a.version}</span>
+                        ) : (
+                          <span className="fg-faint">Not live</span>
+                        )
+                      }
+                    />
+                  );
+                })}
+              </List>
+            )}
           </Sect>
           <Sect title="Recent activity">
             <ul className="fc-act">

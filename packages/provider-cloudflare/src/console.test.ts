@@ -172,11 +172,10 @@ describe("the console, without the CLI", () => {
     const welcome = await (await at(`${CONSOLE}/`)).text();
     expect(welcome).toContain('href="/sign-up"');
     const signUpPage = await (await at(`${CONSOLE}/sign-up`)).text();
-    for (const label of ["Username", "Full name", "Work email"])
+    for (const label of ["Your name", "Work email", "Username"])
       expect(signUpPage).toContain(`>${label}</label>`);
     expect(signUpPage).toContain('class="fg-field-hint"');
-    expect(signUpPage).toContain('class="fg-stepsbar"');
-    expect(signUpPage).toContain("Create a passkey and continue");
+    expect(signUpPage).toContain("Create a passkey");
   });
 
   it("proves the mail address by a code before anything else", async () => {
@@ -224,7 +223,7 @@ describe("the console, without the CLI", () => {
   it("creates an Organization, joins it as admin, invites and manages its members", async () => {
     const cookie = await verifiedAccount("lea", "Léa Moreau", "lea@acme.test");
     const newOrg = await page("/orgs/new", cookie);
-    expect(newOrg).toContain(">Organization name</label>");
+    expect(newOrg).toContain(">Name</label>");
     expect(newOrg).toContain(".forgeron.test</span>");
 
     const refused = await form(`${CONSOLE}/orgs/new`, { name: "Admin", handle: "admin" }, cookie);
@@ -234,12 +233,10 @@ describe("the console, without the CLI", () => {
     // The form asks only its name and address: no app to tick, no icon.
     expect(newOrg).not.toContain('type="checkbox"');
     expect(newOrg).not.toContain('type="file"');
-    // Where its servers are: one line, Europe open, USA and Asia "Soon" and not selectable.
-    expect(newOrg).toMatch(/name="region" checked="" value="eu"/);
-    expect(newOrg).toMatch(/disabled="" name="region" value="us"/);
-    expect(newOrg).toMatch(/disabled="" name="region" value="asia"/);
-    expect(newOrg.match(/class="fc-flag"/g)).toHaveLength(3);
-    expect(newOrg.match(/>Soon</g)).toHaveLength(2);
+    // Where its servers are is said, not asked: only Europe is open.
+    expect(newOrg).toContain("Europe");
+    expect(newOrg).not.toContain('type="radio"');
+    expect(newOrg).not.toContain(">Soon<");
     // A closed region is not created, even when the form is forged.
     const closed = await form(
       `${CONSOLE}/orgs/new`,
@@ -273,28 +270,14 @@ describe("the console, without the CLI", () => {
     expect(acme).not.toContain("Join as admin");
     expect(acme).toContain('href="https://acme.forgeron.test/forgeron/start"');
     expect(acme).toContain("No app yet");
-    expect(acme).toContain("each build, with its steps and logs, is in Builds");
     expect(acme).toContain("acme.forgeron.test");
-    // The sidebar of an Organization, as the prototype: Overview to AI access; Hosting after Apps.
-    for (const section of [
-      "usage",
-      "apps",
-      "hosting",
-      "updates",
-      "logs",
-      "audit",
-      "support",
-      "settings",
-    ])
+    // Its sidebar: what runs, then its people. The audit log lives in Administration.
+    for (const section of ["apps", "hosting", "builds", "logs", "usage", "settings"])
       expect(acme).toContain(`href="/orgs/acme/${section}"`);
     for (const section of ["members", "mcp"])
       expect(acme).toContain(`href="/orgs/acme/settings/${section}"`);
-    // Hosting, Domains and Data and backups are no longer entries of Settings.
-    for (const gone of ["hosting", "domains", "data"])
-      expect(acme).not.toContain(`href="/orgs/acme/settings/${gone}"`);
-    expect(acme).not.toContain("Hosting and limits");
-    expect(acme).not.toContain("Data and backups");
-    expect(acme).toContain("All organizations");
+    expect(acme).not.toContain('href="/orgs/acme/audit"');
+    expect(acme).toContain('id="fc-switch"');
     acme = await page("/orgs/acme/settings/members", cookie);
     expect(acme).toContain("lea@acme.test");
     expect(acme).toContain(">Admin</span>");
@@ -320,8 +303,9 @@ describe("the console, without the CLI", () => {
     expect(entries).toContain("/developer/submissions");
     for (const href of [
       ...entries,
-      "/orgs/acme/logs",
-      "/orgs/acme/hosting",
+      ...["", "/apps", "/hosting", "/builds", "/logs", "/usage", "/settings"].map(
+        (path) => `/orgs/acme${path}`,
+      ),
       "/orgs/acme/settings/mcp",
     ]) {
       const opened = await at(`${CONSOLE}${href}`, { cookie });
@@ -334,9 +318,9 @@ describe("the console, without the CLI", () => {
     // Hosting is one page with four tabs, each at its own path, all lit as Hosting.
     for (const [tab, text] of [
       ["", "Organization server"],
-      ["/apps", "Each app runs on its own host"],
-      ["/domains", "Organization address"],
-      ["/backups", "Every night"],
+      ["/apps", "No app yet"],
+      ["/domains", "acme.forgeron.test"],
+      ["/backups", "The first backup runs tonight"],
     ] as const) {
       const opened = await at(`${CONSOLE}/orgs/acme/hosting${tab}`, { cookie });
       expect({ tab, status: opened.status }).toEqual({ tab, status: 200 });
@@ -357,9 +341,21 @@ describe("the console, without the CLI", () => {
       expect(moved.status).toBe(303);
       expect(moved.headers.get("location")).toBe(`/orgs/acme/hosting${now}`);
     }
+    // The pages that moved lead to where their content is.
+    for (const [old, now] of [
+      ["updates", "/orgs/acme"],
+      ["audit", "https://acme.forgeron.test/admin/audit"],
+    ] as const) {
+      const moved = await at(`${CONSOLE}/orgs/acme/${old}`, { cookie });
+      expect({ old, status: moved.status, to: moved.headers.get("location") }).toEqual({
+        old,
+        status: 303,
+        to: now,
+      });
+    }
     // An app of the Organization that does not exist is said so, with no detail.
     const none = await at(`${CONSOLE}/orgs/acme/hosting/apps/nothing`, { cookie });
-    expect(none.status).toBe(200);
+    expect(none.status).toBe(404);
     expect(await none.text()).toContain("No such app");
 
     // A member invited by mail.
@@ -421,19 +417,16 @@ describe("the console, without the CLI", () => {
     const first = await at(`${CONSOLE}/orgs/omega/setup`, { cookie });
     expect(first.status).toBe(200);
     const icon = await first.text();
-    expect(icon).toContain("Give it a face");
-    expect(icon).toContain('class="fg-stepsbar"');
-    expect(icon).toContain(
-      '<li class="fg-on" aria-current="step"><span aria-hidden="true">1</span>Icon',
-    );
+    expect(icon).toContain("Add your icon");
+    expect(icon).toContain("1 of 3");
     expect(icon).toContain('name="icon"');
-    expect(icon).toContain("Hub · Omega Labs");
+    expect(icon).toContain("Hello, Ana");
     expect(icon).toContain("omega.forgeron.test");
     expect(icon).toContain('rel="icon" href="data:image/svg+xml');
     // Its script is let in by the page's policy; the kit's components set style attributes, which it allows.
     const policy = first.headers.get("content-security-policy") ?? "";
     const nonce = /'nonce-([^']+)'/.exec(policy)?.[1] ?? "none";
-    expect(icon).toContain(`<script nonce="${nonce}">`);
+    expect(icon).toContain(`<script nonce="${nonce}" type="module">`);
     expect(policy).toContain("style-src-attr 'unsafe-inline'");
 
     // Continue with no file: on to the apps.
@@ -468,13 +461,14 @@ describe("the console, without the CLI", () => {
     expect(set.headers.get("location")).toBe("/orgs/omega/setup?step=apps");
     const back = await page("/orgs/omega/setup?step=icon", cookie);
     expect(back).toContain('rel="icon" href="/orgs/omega/icon"');
-    expect(back).toContain("Your icon");
+    expect(back).toContain(">Remove</button>");
 
-    // The apps: Hub and Administration are no choice; none is released here, so all say Soon.
+    // The apps: only what can be installed is offered, and none is released here.
     const apps = await page("/orgs/omega/setup?step=apps", cookie);
-    expect(apps).toContain("Start with a few apps");
-    expect(apps).toContain('value="forgeron.tasks"');
-    expect(apps).toContain(">Soon</span>");
+    expect(apps).toContain("Choose the first apps");
+    expect(apps).toContain("None is ready to install right now");
+    expect(apps).not.toContain('value="forgeron.tasks"');
+    expect(apps).not.toContain(">Soon<");
     expect(apps).not.toContain('value="forgeron.hub"');
     expect(apps).not.toContain('value="forgeron.admin"');
     const picked = await form(
@@ -505,8 +499,7 @@ describe("the console, without the CLI", () => {
 
     // Ready: what is done, what is left, and the way in.
     const ready = await page("/orgs/omega/setup?step=ready", cookie);
-    expect(ready).toContain("Omega Labs is ready");
-    expect(ready).toContain('href="/orgs/omega/setup?step=apps">Do it now');
+    expect(ready).toContain("Omega Labs is online");
     expect(ready).toContain('action="/orgs/omega/join"');
 
     // The console's overview keeps what is left, until hidden.
@@ -642,8 +635,8 @@ describe("Sign in with Forgeron", () => {
 
     // Turned off by an admin: not offered, and a code still on its way is refused.
     gamma = await page("/orgs/gamma/settings", nina);
-    expect(gamma).toContain("Sign-in methods");
-    expect(gamma).toContain("Default app");
+    expect(gamma).toContain("With a Forgeron account");
+    expect(gamma).toContain("First page");
     // An app that is not live cannot be made the default.
     const notLive = await form(`${CONSOLE}/orgs/gamma/default-app`, { app: "nope" }, nina);
     expect(await notLive.text()).toContain("That app is not live.");

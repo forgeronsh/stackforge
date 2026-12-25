@@ -467,6 +467,11 @@ export async function developerRoute(
   made?: KeysView["made"],
 ): Promise<Answer> {
   const control = door.control?.();
+  // The terminals signed in are the account's own: they show with no control plane at all.
+  if (path === "/developer/keys") {
+    const keys = (await control?.serviceKeys(account)) ?? [];
+    return keysPage(here, { keys, ...(made === undefined ? {} : { made }) }, message);
+  }
   if (control === undefined) return null;
   switch (path) {
     case "/developer/apps":
@@ -480,12 +485,6 @@ export async function developerRoute(
       ]);
       return publisherPage(here, { developer, partner }, message);
     }
-    case "/developer/keys":
-      return keysPage(
-        here,
-        { keys: await control.serviceKeys(account), ...(made === undefined ? {} : { made }) },
-        message,
-      );
     default:
       break;
   }
