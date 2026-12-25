@@ -18,6 +18,9 @@ const FORMER: &str = "per_former";
 const TABLE: &str = "CREATE TABLE IF NOT EXISTS _sf_erased (\"table\" TEXT NOT NULL, row TEXT NOT NULL, at TEXT NOT NULL,
   PRIMARY KEY (\"table\", row)) WITHOUT ROWID";
 
+const HOLDS: &str = "CREATE TABLE IF NOT EXISTS _sf_hold (\"table\" TEXT NOT NULL, row TEXT NOT NULL, why TEXT NOT NULL,
+  at TEXT NOT NULL, by TEXT NOT NULL, PRIMARY KEY (\"table\", row)) WITHOUT ROWID";
+
 fn quote(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
@@ -251,8 +254,39 @@ fn keep_retention(live: &Connection, copy: &Connection) -> rusqlite::Result<()> 
     Ok(())
 }
 
+/// Puts in `copy` what an admin holds in `live` (`holds.rs` of sf-host): an older copy must not end a
+/// hold. Its triggers go, for what was erased since goes from the copy too; the host makes them again
+/// when it opens the database.
+fn keep_holds(live: &Connection, copy: &Connection) -> rusqlite::Result<()> {
+    let triggers: Vec<String> = copy
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND substr(name, 1, 9) = '_sf_hold_'")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    for name in triggers {
+        copy.execute_batch(&format!("DROP TRIGGER {}", quote(&name)))?;
+    }
+    let there = |conn: &Connection| Ok::<_, rusqlite::Error>(tables(conn)?.contains("_sf_hold"));
+    if there(copy)? {
+        copy.execute("DELETE FROM _sf_hold", [])?;
+    }
+    if !there(live)? {
+        return Ok(());
+    }
+    copy.execute_batch(HOLDS)?;
+    let mut rows = live.prepare("SELECT \"table\", row, why, at, by FROM _sf_hold")?;
+    let mut rows = rows.query([])?;
+    while let Some(row) = rows.next()? {
+        let cells: Vec<String> = (0..5).map(|i| row.get(i)).collect::<Result<_, _>>()?;
+        copy.execute(
+            "INSERT INTO _sf_hold (\"table\", row, why, at, by) VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params_from_iter(cells),
+        )?;
+    }
+    Ok(())
+}
+
 /// Erases in `copy`, an older copy of the database `live`, what was erased in `live` since, and
-/// puts there how long its tables keep their rows. Both are files no server uses. How many rows of
+/// puts there how long its tables keep their rows and what is held. Both are files no server uses. How many rows of
 /// the register were missing.
 ///
 /// # Errors
@@ -264,6 +298,7 @@ pub fn erase_since(live: &Path, copy: &Path) -> rusqlite::Result<usize> {
     let live = Connection::open(live)?;
     let mut copy = Connection::open(copy)?;
     keep_retention(&live, &copy)?;
+    keep_holds(&live, &copy)?;
     let erased = known(&live)?;
     if erased.is_empty() {
         return Ok(0);

@@ -665,6 +665,14 @@ pub enum HostCommand {
     PutBack(HostAppArgs),
     /// How long an app keeps its rows, or set it for one of its tables
     Retention(HostRetentionArgs),
+    /// How long the audit log of the apps is kept, or set it
+    AuditRetention(KeepAudit),
+    /// What nothing erases for now: people, and rows of the apps
+    Holds,
+    /// Hold a person or a row, for a dispute say: nothing erases them until you end it
+    Hold(HoldArgs),
+    /// End a hold
+    EndHold(HoldTarget),
     /// The copy of all that is held of a person, in every app, in a file
     ExportPerson(ExportPerson),
     /// Erase a person for good, from every app and from the server
@@ -890,6 +898,14 @@ pub enum OrgCommand {
     PutBack(OrgAppArgs),
     /// How long an app keeps its rows, or set it for one of its tables
     Retention(OrgRetentionArgs),
+    /// How long the audit log of the apps is kept, or set it
+    AuditRetention(OrgAuditRetentionArgs),
+    /// What nothing erases for now: people, and rows of the apps
+    Holds(OrgPlaceArgs),
+    /// Hold a person or a row, for a dispute say: nothing erases them until you end it
+    Hold(OrgHoldArgs),
+    /// End a hold
+    EndHold(OrgEndHoldArgs),
     /// The copy of all that is held of a person, in every app, in a file
     ExportPerson(OrgExportPersonArgs),
     /// Erase a person for good, from every app and from the Organization
@@ -1111,6 +1127,65 @@ pub struct OrgRetentionArgs {
     pub app: OrgAppArgs,
     #[command(flatten)]
     pub keep: KeepArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct KeepAudit {
+    /// How many days an event is kept, 30 at least
+    #[arg(long, value_parser = clap::value_parser!(u16).range(30..=36_500))]
+    pub days: Option<u16>,
+    /// Never erase an event
+    #[arg(long, conflicts_with = "days")]
+    pub forever: bool,
+    /// Go on although events would be erased the next night
+    #[arg(long)]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgAuditRetentionArgs {
+    #[command(flatten)]
+    pub keep: KeepAudit,
+    #[command(flatten)]
+    pub at: OrgPlaceArgs,
+}
+
+#[derive(Debug, Args)]
+#[command(group = clap::ArgGroup::new("what").required(true).args(["person", "row"]))]
+pub struct HoldTarget {
+    /// Who, by address or id (`per_…`): every row that names them, in every app
+    pub person: Option<String>,
+    /// Or one row: its table and its id (`employees/emp_1`), with --app
+    #[arg(long, value_name = "TABLE/ID", value_parser = crate::holds::row, requires = "app")]
+    pub row: Option<(String, String)>,
+    /// The app of the row
+    #[arg(long, requires = "row")]
+    pub app: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct HoldArgs {
+    #[command(flatten)]
+    pub of: HoldTarget,
+    /// Why, for whoever finds it later
+    #[arg(long)]
+    pub why: String,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgHoldArgs {
+    #[command(flatten)]
+    pub hold: HoldArgs,
+    #[command(flatten)]
+    pub at: OrgPlaceArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgEndHoldArgs {
+    #[command(flatten)]
+    pub of: HoldTarget,
+    #[command(flatten)]
+    pub at: OrgPlaceArgs,
 }
 
 #[derive(Debug, Args)]

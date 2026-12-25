@@ -281,6 +281,8 @@ export async function operatorApi(
       if (email === null)
         return json(409, "CONFLICT", "The owner's account has no mail address: give adminEmail.");
       const removed = await control.remove(handle, found.owner);
+      if (removed.held === true)
+        return json(409, "CONFLICT", "Something in it is held: end that hold first.");
       if (!removed.ok) return json(500, "FAILED", "The Organization was not deleted.");
       const created = await control.create({
         handle,
