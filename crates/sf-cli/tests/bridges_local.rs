@@ -311,7 +311,7 @@ fn notes_files_an_issue_in_tasks_through_the_bridge() {
         "POST",
         &in_notes,
         JSON,
-        &json!({ "text": "reorder lable" }).to_string(),
+        &json!({ "text": "reorder labxels" }).to_string(),
     );
     assert_eq!(found.status, 200, "{}", found.body);
     let lines: Vec<Value> = found
