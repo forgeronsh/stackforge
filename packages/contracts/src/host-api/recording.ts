@@ -40,6 +40,17 @@ const ProvidedStandIn = z.strictObject({
 });
 export type ProvidedStandIn = z.infer<typeof ProvidedStandIn>;
 
+/** The Enclave fields an app uses in a data domain, and what the Organization's agreement allows. */
+const EnclaveUse = z.strictObject({
+  domain: z.string(),
+  mode: z.enum(["read", "write"]),
+  fields: z.array(z.string()),
+  /** When the agreement ends; absent, it does not. */
+  until: Timestamp.optional(),
+  /** The most rows opened in a day, by everybody; absent, no limit. */
+  per_day: z.int().positive().optional(),
+});
+
 export const RecordingHeader = z.strictObject({
   recording: z.literal("host-api/1"),
   name: z.string(),
@@ -78,6 +89,8 @@ export const RecordingHeader = z.strictObject({
       write: z.boolean().optional(),
     }),
   ),
+  /** The Enclave fields of the app (`data` of the manifest): `employees.iban`, by data domain. */
+  enclave: z.array(EnclaveUse).default([]),
   /** Signed agreements of the organization, by data domain (Enclave). */
   agreements: z.array(z.string()).default([]),
   tickets: z

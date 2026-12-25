@@ -277,6 +277,10 @@ pub enum HostCallOp {
     PersonPreferencesPut,
     #[serde(rename = "audit.record")]
     AuditRecord,
+    #[serde(rename = "enclave.seal")]
+    EnclaveSeal,
+    #[serde(rename = "enclave.open")]
+    EnclaveOpen,
     #[serde(rename = "webhook.send")]
     WebhookSend,
     #[serde(rename = "rate.take")]
@@ -462,6 +466,8 @@ impl ::std::fmt::Display for HostCallOp {
             Self::PersonPreferencesGet => f.write_str("person.preferences.get"),
             Self::PersonPreferencesPut => f.write_str("person.preferences.put"),
             Self::AuditRecord => f.write_str("audit.record"),
+            Self::EnclaveSeal => f.write_str("enclave.seal"),
+            Self::EnclaveOpen => f.write_str("enclave.open"),
             Self::WebhookSend => f.write_str("webhook.send"),
             Self::RateTake => f.write_str("rate.take"),
             Self::SettingsRead => f.write_str("settings.read"),
@@ -580,6 +586,8 @@ impl ::std::str::FromStr for HostCallOp {
             "person.preferences.get" => Ok(Self::PersonPreferencesGet),
             "person.preferences.put" => Ok(Self::PersonPreferencesPut),
             "audit.record" => Ok(Self::AuditRecord),
+            "enclave.seal" => Ok(Self::EnclaveSeal),
+            "enclave.open" => Ok(Self::EnclaveOpen),
             "webhook.send" => Ok(Self::WebhookSend),
             "rate.take" => Ok(Self::RateTake),
             "settings.read" => Ok(Self::SettingsRead),

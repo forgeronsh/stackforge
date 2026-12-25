@@ -28,6 +28,7 @@ import type {
   PendingApproval,
   ReceivedMail,
   RunState,
+  TableRepo,
 } from "../context.ts";
 
 /** A person as host-api/1 writes them (people.get, people.search). */
@@ -55,6 +56,7 @@ import type { MailStatusDelivery, WebhookDelivery } from "../trigger.ts";
 import { decode, toJson } from "./codec.ts";
 import { aiOf } from "./ai.ts";
 import { WriteConflict, Writes, kyselyFor, select, type Progress } from "./database.ts";
+import { enclaveClient } from "./enclave.ts";
 import { filesOf } from "./files.ts";
 import { imagesOf } from "./images.ts";
 import { HostSession, MAIN, fromHostError, toBase64, type HostTransport } from "./host.ts";
@@ -1311,6 +1313,7 @@ export class Engine {
           },
         };
       },
+      enclave: () => enclaveClient(scope.session, (name) => resolve(name) as TableRepo<any>),
       directory: () => {
         this.#require("directory.members.read", "people.get", scope.caller);
         const person = (p: WirePerson): DirectoryPerson => ({

@@ -563,6 +563,13 @@ export function eventsOf(org: HostingOrg, facts: HostingFactsView): HostingEvent
         line: h.action === "hold" ? "Nothing erases it meanwhile" : "It goes when its time is over",
         state: "done",
       });
+    else if (h.action === "agreement" || h.action === "agreement-ended")
+      events.push({
+        at,
+        title: `${who} ${h.action === "agreement" ? "agrees to" : "ends"} the use of protected fields`,
+        line: h.action === "agreement" ? "The app opens them row by row" : "They stay closed",
+        state: "done",
+      });
     else if (h.action === "erased")
       events.push({
         at,
