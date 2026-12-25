@@ -116,7 +116,7 @@ const SYSTEM_APPS = ["forgeron.hub", "forgeron.admin"] as const;
  * an Organization installs them (offered, ticked, when it is created, or from its Marketplace)
  * and an admin can remove them. `reconcile` keeps an installed one up to date. `ESSENTIALS` are the ones offered ticked at creation.
  */
-const BASE_APPS = ["forgeron.tasks"] as const;
+const BASE_APPS = ["forgeron.tasks", "forgeron.helpdesk"] as const;
 const ESSENTIALS: readonly string[] = ["forgeron.tasks"];
 
 /** What the Marketplace shows of a base app, read from its sealed manifest at release. */

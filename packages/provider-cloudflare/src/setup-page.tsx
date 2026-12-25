@@ -68,6 +68,12 @@ export const STARTERS: readonly {
     summary: "Requests and approvals",
     stamp: "requests",
   },
+  {
+    id: "forgeron.helpdesk",
+    name: "Helpdesk",
+    summary: "Customers' questions, answered in time",
+    stamp: "support-agent",
+  },
 ];
 
 /** One Organization as its setup shows it. */
