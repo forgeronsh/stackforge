@@ -47,12 +47,14 @@ import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from 
 import type { Openness, OperationDefinition, RateLimit } from "../operations.ts";
 import type { MailStatusDelivery, WebhookDelivery } from "../trigger.ts";
 import { decode, toJson } from "./codec.ts";
+import { aiOf } from "./ai.ts";
 import { WriteConflict, Writes, kyselyFor, type Progress } from "./database.ts";
 import { filesOf } from "./files.ts";
 import { HostSession, MAIN, fromHostError, toBase64, type HostTransport } from "./host.ts";
 import { hostFetch } from "./http.ts";
 import { finished, inputOf, readRequest, routeFor } from "./routes.ts";
 import { Registry, type Source } from "./registry.ts";
+import { Rights } from "./rights.ts";
 import { sequencesOf } from "./sequences.ts";
 import { CLOSED_OUTSIDE, outsideRepo } from "./outside.ts";
 import { tableRepo } from "./table-repo.ts";
@@ -929,6 +931,11 @@ export class Engine {
         ? { kind: "none" as const, id: "anonymous", levels: [] as string[] }
         : { ...caller, kind: caller.kind };
     const at = () => this.now().toISOString();
+    // A job, like `asApp`, is the work of the app itself: no person, no rights to hold it to.
+    const rights =
+      person.kind === "job" || scope.inside === true
+        ? undefined
+        : new Rights(registry.tables, () => ctx.person);
     const builtins: Record<string, () => unknown> = {
       clock: () => ({
         now: () => this.now(),
@@ -988,7 +995,7 @@ export class Engine {
             "INTERNAL",
             "Say why this code needs the context of the app: `asApp` in the options of the action, query or route.",
           );
-        if (!outsider) return ctx;
+        if (scope.inside === true) return ctx;
         scope.records.push({
           at: at(),
           event: "app.acts-as-itself",
@@ -1012,7 +1019,7 @@ export class Engine {
           throw new StackforgeError("FORBIDDEN", `Not allowed by the policy \`${rule}\`.`);
         }
       },
-      db: () => kyselyFor(scope.writes),
+      db: () => kyselyFor(scope.writes, rights?.checkSql),
       sequences: () => sequencesOf(scope.writes),
       events: () => ({
         emit: (name: string, payload: unknown) => this.#emit(scope, name, payload),
@@ -1150,6 +1157,11 @@ export class Engine {
           },
           audit: {
             search: (filter: Record<string, unknown> = {}) => call("admin.audit.search", filter),
+          },
+          ai: {
+            get: () => call("admin.ai.get"),
+            set: (patch: Record<string, unknown>) => call("admin.ai.set", patch),
+            usage: (month?: string) => call("admin.ai.usage", month === undefined ? {} : { month }),
           },
         };
       },
@@ -1304,6 +1316,10 @@ export class Engine {
           ).keys.map((k) => k.key),
       }),
       files: () => filesOf(scope.session),
+      ai: () => {
+        this.#require("ai.tokens", "ai.generate", scope.caller);
+        return aiOf(scope.session, () => ctx.files);
+      },
       realtime: () => ({
         publish: async (
           channel: string,
@@ -1336,7 +1352,7 @@ export class Engine {
       const service = registry.services.get(name);
       // These came after the first apps: a table or a service of that name keeps it.
       const own =
-        ["telemetry", "workflows", "approvals", "caller", "asApp"].includes(name) &&
+        ["telemetry", "workflows", "approvals", "ai", "caller", "asApp"].includes(name) &&
         (table !== undefined || service !== undefined);
       if (Object.hasOwn(builtins, name) && !own) {
         if (outsider && CLOSED_OUTSIDE.has(name))
@@ -1346,10 +1362,11 @@ export class Engine {
           );
         value = builtins[name]!();
       } else if (table !== undefined) {
-        value = (outsider ? outsideRepo : tableRepo)(table, registry.tables, scope.writes, () => ({
-          now: at(),
-          by: caller.id,
-        }));
+        const stamp = () => ({ now: at(), by: caller.id });
+        // A visitor has what `outside` opens; the rights are those of a person.
+        value = outsider
+          ? outsideRepo(table, registry.tables, scope.writes, stamp)
+          : tableRepo(table, registry.tables, scope.writes, stamp, rights);
       } else if (service !== undefined) value = service.create(ctx);
       else {
         throw new StackforgeError(

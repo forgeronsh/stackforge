@@ -147,8 +147,9 @@ test("`asApp` opens the rest to code that says why, and the audit keeps it", asy
   expect(it.records).toMatchObject([
     { event: "app.acts-as-itself", details: { reason: "Count the posts." } },
   ]);
+  // A member too leaves their own rights there.
   expect(await it.run(op, {})).toBe(2);
-  expect(it.records).toHaveLength(1);
+  expect(it.records).toHaveLength(2);
 });
 
 test("`caller` says who came, `person` stays for members", async () => {
@@ -164,4 +165,20 @@ test("a table opens rows with the columns they show", () => {
   const opening = (it: object) => () => table("t", { row: Post, outside: { public: it } });
   expect(opening({ read: {} })).toThrow("`read` with `columns`");
   expect(opening({ read: {}, columns: ["nope"] })).toThrow("opens `nope`");
+});
+
+test("the rights of a person do not hide what a table opens, nor what the app does itself", async () => {
+  const notes = table(
+    "notes",
+    { row: Post, outside: { public: { read: { published: true }, columns: ["title"] } } },
+    { read: ({ person }) => person.has("admin") },
+  );
+  const seen = probe(async ({ notes, asApp }) => [await notes.count(), await asApp.notes.count()], {
+    asApp: "Count.",
+  });
+  const it = await site(notes, seen);
+  await it.seed(notes, { id: "n1", title: "Out", published: true, note: "ours" });
+  await it.seed(notes, { id: "n2", title: "Kept", published: false, note: "ours" });
+  expect(await it.anyone().run(seen, {})).toEqual([1, 2]);
+  expect(await it.as({ levels: ["read"] }).run(seen, {})).toEqual([0, 2]);
 });

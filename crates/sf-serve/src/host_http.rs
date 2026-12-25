@@ -1,9 +1,12 @@
 //! The HTTP binding of host-api/1, served on the app's Unix socket:
 //! `POST /host-api/1/{op}` with `{ resource, args, ctx }`, and the streaming blob binding
-//! `GET|PUT|HEAD|DELETE /host-api/1/blob/{resource}/{key}`. The app's token comes as
+//! `GET|PUT|HEAD|DELETE /host-api/1/blob/{resource}/{key}`. An answer that comes little by little
+//! is `POST /host-api/1/stream/{op}`: one JSON object per line, the last one the reply. The app's token comes as
 //! `authorization: Bearer <token>`; the status mirrors the error, the body is authoritative.
 
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Instant;
 
 use axum::Router;
@@ -14,9 +17,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, post};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use http_body::Frame;
 use serde_json::{Map, Value, json};
 use sf_core::host::{ErrorKind, HostError, OpResult, limits, reply_json};
 use sf_host::Host;
+use tokio::sync::mpsc;
 
 /// A call the host answered, for the developer's terminal.
 #[derive(Debug, Clone)]
@@ -37,6 +42,7 @@ pub struct HostHttp {
 pub fn router(state: Arc<HostHttp>) -> Router {
     Router::new()
         .route("/host-api/1/blob/{resource}/{*key}", any(blob))
+        .route("/host-api/1/stream/{op}", post(stream))
         .route("/host-api/1/{op}", post(call))
         .layer(DefaultBodyLimit::max(limits::BLOB_BYTES + 64 * 1024))
         .with_state(state)
@@ -71,29 +77,14 @@ fn json_reply(result: &OpResult) -> Response {
 /// Only called once the token is accepted.
 async fn run(state: &Arc<HostHttp>, raw: Value, streamed: bool) -> OpResult {
     let started = Instant::now();
-    let host = Arc::clone(&state.host);
-    let op = raw
-        .get("op")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let resource = raw
-        .get("resource")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let result = tokio::task::block_in_place(move || {
+    let result = tokio::task::block_in_place(|| {
         if streamed {
-            host.call_streamed(&raw, true)
+            state.host.call_streamed(&raw, true)
         } else {
-            host.call(&raw, true)
+            state.host.call(&raw, true)
         }
     });
-    (state.on_call)(Answered {
-        op,
-        resource,
-        code: result.as_ref().err().map(|e| e.kind.code()),
-        ms: started.elapsed().as_secs_f64() * 1000.0,
-    });
+    answered(state, &raw, &result, started);
     result
 }
 
@@ -102,6 +93,17 @@ async fn call(
     Path(op): Path<String>,
     headers: HeaderMap,
     body: Bytes,
+) -> Response {
+    respond(state, op, headers, body, false).await
+}
+
+/// Answers a call at once, or line by line.
+async fn respond(
+    state: Arc<HostHttp>,
+    op: String,
+    headers: HeaderMap,
+    body: Bytes,
+    streamed: bool,
 ) -> Response {
     // The token is checked before the body is read: an unauthenticated caller gets nothing parsed.
     if !authenticated(&state, &headers) {
@@ -125,8 +127,72 @@ async fn call(
         return json_reply(&Err(error));
     }
     raw.insert("op".into(), Value::String(op));
-    let result = run(&state, Value::Object(raw), false).await;
-    json_reply(&result)
+    let raw = Value::Object(raw);
+    if streamed {
+        lines_of(state, raw)
+    } else {
+        json_reply(&run(&state, raw, false).await)
+    }
+}
+
+/// What a stream holds before the app reads it: past that, the model waits.
+const STREAM_LINES: usize = 64;
+
+/// The lines of a stream, as the host writes them.
+struct Lines(mpsc::Receiver<Bytes>);
+
+impl http_body::Body for Lines {
+    type Data = Bytes;
+    type Error = std::convert::Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        let line = self.0.poll_recv(cx);
+        line.map(|line| line.map(|line| Ok(Frame::data(line))))
+    }
+}
+
+async fn stream(
+    State(state): State<Arc<HostHttp>>,
+    Path(op): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    respond(state, op, headers, body, true).await
+}
+
+/// `AiEvent` lines as the host hears them, then the reply. An app that goes away stops the call.
+fn lines_of(state: Arc<HostHttp>, raw: Value) -> Response {
+    let (lines, read) = mpsc::channel(STREAM_LINES);
+    tokio::task::spawn_blocking(move || {
+        let started = Instant::now();
+        let line = |value: &Value| Bytes::from(format!("{value}\n"));
+        let mut listener = |event: Value| lines.blocking_send(line(&event)).is_ok();
+        let result = state.host.call_heard(&raw, true, &mut listener);
+        answered(&state, &raw, &result, started);
+        let last = json!({ "type": "reply", "reply": reply_json(&result) });
+        // Nobody may be left to read it.
+        let _sent = lines.blocking_send(line(&last));
+    });
+    let mut response = Response::new(Body::new(Lines(read)));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/x-ndjson"),
+    );
+    response
+}
+
+/// Tells the terminal about a call.
+fn answered(state: &HostHttp, raw: &Value, result: &OpResult, started: Instant) {
+    let text = |key: &str| raw.get(key).and_then(Value::as_str).map(str::to_owned);
+    (state.on_call)(Answered {
+        op: text("op").unwrap_or_default(),
+        resource: text("resource"),
+        code: result.as_ref().err().map(|e| e.kind.code()),
+        ms: started.elapsed().as_secs_f64() * 1000.0,
+    });
 }
 
 fn ctx_from(headers: &HeaderMap) -> Option<Value> {

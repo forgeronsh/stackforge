@@ -17,6 +17,7 @@ const READS = ["get", "find", "list", "page", "each", "search", "count", "aggreg
 /** What holds the data of everyone and has no filter to go through. */
 export const CLOSED_OUTSIDE: ReadonlySet<string> = new Set([
   "admin",
+  "ai",
   "approvals",
   "bridges",
   "db",
@@ -37,7 +38,7 @@ export function outsideRepo(
   if (insert === true) allowed.insert = tableRepo(table, tables, writes, stamp).insert;
   if (read !== undefined && columns !== undefined) {
     const seen = seenFrom(table, columns);
-    const repo = tableRepo(seen, tables, writes, stamp, { filter: read, table });
+    const repo = tableRepo(seen, tables, writes, stamp, undefined, { filter: read, table });
     for (const method of READS) allowed[method] = repo[method].bind(repo) as never;
   }
   return new Proxy(allowed as TableRepo<any>, {

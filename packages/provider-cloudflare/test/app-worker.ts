@@ -557,7 +557,11 @@ export default {
     if (url.pathname === "/__test/app-host") {
       const { method, args } = (await request.json()) as { method: string; args: unknown[] };
       const target = host as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
-      return Response.json({ result: (await target[method]?.(...args)) ?? null });
+      const result = await target[method]?.(...args);
+      // A streamed answer is read whole: its lines, as text.
+      if (result instanceof ReadableStream)
+        return Response.json({ result: await new Response(result).text() });
+      return Response.json({ result: result ?? null });
     }
     if (url.pathname === "/__test/bucket") {
       // The bytes the bucket holds for a key, base64: what a reader of the bucket would see.

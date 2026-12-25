@@ -1,4 +1,11 @@
-import type { OpArgs, OpName, OpResult } from "@stackforge/contracts/host-api";
+import type {
+  AiEvent,
+  AiMessage,
+  AiSettingsPatch,
+  OpArgs,
+  OpName,
+  OpResult,
+} from "@stackforge/contracts/host-api";
 import type { Kysely } from "kysely";
 import type { z } from "zod";
 
@@ -195,6 +202,15 @@ export interface Administration {
   readonly audit: {
     search(filter?: OpArgs<"admin.audit.search">): Admin<"admin.audit.search">;
   };
+  /** The Organization's AI: who serves its models, with which key, and what may be spent. */
+  readonly ai: {
+    /** The settings; of a key, only whether it is set. */
+    get(): Admin<"admin.ai.get">;
+    /** Changes what it names. A source without `key` keeps its key, one left out loses it. */
+    set(patch: AiSettingsPatch): Admin<"admin.ai.set">;
+    /** What a month cost (`2026-12`, this one by default), by app, person and model. */
+    usage(month?: string): Admin<"admin.ai.usage">;
+  };
 }
 
 type Scalar = string | number | bigint | boolean | Date;
@@ -375,8 +391,8 @@ export type Loaded<Row, Rel, W> = Row &
           : never;
       });
 /**
- * `null` when the field that points may be empty, or when the row it points at may be in a trash:
- * the database keeps the others true.
+ * `null` when the field that points may be empty, or when the row it points at may be in a trash
+ * or closed to the person (`rights`): the database keeps the others true.
  */
 type EmptyLink<Row, Link> = Link extends { by: infer By extends keyof Row; to: infer To }
   ? undefined extends Row[By]
@@ -384,7 +400,7 @@ type EmptyLink<Row, Link> = Link extends { by: infer By extends keyof Row; to: i
     : null extends Row[By]
       ? null
       : To extends keyof AppTables
-        ? AppTables[To] extends { readonly trash: undefined }
+        ? AppTables[To] extends { readonly trash: undefined; readonly rights: undefined }
           ? never
           : null
         : null
@@ -531,6 +547,14 @@ export interface HistoryEntry<Row = any> {
   readonly changes: { readonly [F in keyof Row]?: readonly [Row[F] | null, Row[F] | null] };
 }
 
+/** What the person may do with a row that they read, in a table with rights. */
+export interface RowRights {
+  readonly write: boolean;
+  readonly delete: boolean;
+  /** The fields that have a right of their own. One that is not read is null in the row. */
+  readonly fields: Readonly<Record<string, { readonly read: boolean; readonly write: boolean }>>;
+}
+
 /**
  * A table of the app, under its name in the context. In an action, writes are kept and sent as
  * one batch when the action returns (all apply or none); a read after them already sees them,
@@ -616,6 +640,12 @@ export interface TableRepo<Row extends { id: string }, Rel = unknown> {
    * row back when it was deleted since. It is a new change, which the history keeps too.
    */
   revert(id: string, options: { to: number }): Promise<Row>;
+  /**
+   * What the person may do with these rows, by id, for a page that hides a button or says that a
+   * field is not theirs to read. A row they do not read is left out. Without `rights` in the
+   * table, everything.
+   */
+  rights(ids: readonly string[]): Promise<Record<string, RowRights>>;
   /** Deletes for good the rows in the trash, all or those that match; how many. */
   emptyTrash(where?: Where<Row, Rel>): Promise<number>;
 }
@@ -899,6 +929,80 @@ export interface Bridges {
   ): Promise<O>;
 }
 
+/** A piece of a question: words, a file of the app by its key, or the bytes of one. */
+export type AiContent =
+  | string
+  | { file: string; contentType?: string }
+  | { data: Uint8Array; contentType: string; name?: string };
+
+export interface AiCallOptions {
+  /** A name of the Organization, never a provider's: `fast`, `smart`, or one an admin gave. */
+  model: string;
+  /** The most tokens it may answer, 16,000 unless given. */
+  maxOutput?: number;
+  /** How much the model thinks first; its own habit unless given. */
+  effort?: "low" | "medium" | "high";
+  /** The same key gives the same answer for 24 hours, paid once: a retried job asks safely. */
+  key?: string;
+}
+
+export interface AiAsk extends AiCallOptions {
+  system?: string;
+  /** What was said before: `reply.message` of each answer, and the person's own messages. */
+  messages?: readonly (AiMessage | { role: "system" | "user" | "assistant"; content: string })[];
+  /** The question, after `messages`. */
+  prompt?: string | readonly AiContent[];
+}
+
+export interface AiUsage {
+  /** Tokens read, those of the provider's cache (`cached`, `written`) included. */
+  input: number;
+  output: number;
+  cached: number;
+  written: number;
+  /** In millionths of a US dollar; null when the price of the model is not known. */
+  costMicros: number | null;
+}
+
+export interface AiReply {
+  text: string;
+  /** The answer stopped at `maxOutput`. */
+  cut: boolean;
+  /** The answer, to give back in `messages` to go on. */
+  message: Extract<AiMessage, { role: "assistant" }>;
+  /** The provider's own name of the model that answered. */
+  model: string;
+  usage: AiUsage;
+}
+
+/** An answer as it comes: iterate it for its words, or wait for `reply()`. It is read once. */
+export interface AiStream extends AsyncIterable<string> {
+  /** The words, and what the model thinks when its provider tells it. */
+  events(): AsyncIterable<AiEvent>;
+  /** The whole answer, once it is read; reads it when nobody did. */
+  reply(): Promise<AiReply>;
+}
+
+/**
+ * The models of the Organization; needs `ai.tokens` in app.ts. The host keeps the keys, holds
+ * the budgets and audits each call with its cost. In dev without a key, the answers are
+ * simulated; in a test, `script()` gives them. A call throws RATE_LIMITED when a budget is spent,
+ * FORBIDDEN for a model the Organization does not offer, UNAVAILABLE while it has none or when
+ * the provider does not answer, PRECONDITION_FAILED when the model declines.
+ */
+export interface Ai {
+  text(ask: AiAsk): Promise<AiReply>;
+  /** An answer of the shape of `output`, checked; a wrong one is asked again once. */
+  object<S extends z.ZodType>(
+    ask: AiAsk & { output: S },
+  ): Promise<Omit<AiReply, "text" | "cut"> & { value: z.output<S> }>;
+  stream(ask: AiAsk): AiStream;
+  /** One call as host-api/1 has it, tools included: for a framework of your own. */
+  generate(args: OpArgs<"ai.generate">): Promise<OpResult<"ai.generate">>;
+  /** The models this app may ask for. */
+  models(): Promise<OpResult<"ai.models">["models"]>;
+}
+
 export type Notify = <P>(
   personId: string,
   message: { readonly name: string; readonly __payload?: P },
@@ -1023,6 +1127,7 @@ export interface BaseContext {
   readonly http: Http;
   readonly kv: Kv;
   readonly files: Files;
+  readonly ai: Ai;
   readonly realtime: Realtime;
   /** The public API of the modules this one `uses`, by module name. */
   readonly modules: Readonly<Record<string, any>>;

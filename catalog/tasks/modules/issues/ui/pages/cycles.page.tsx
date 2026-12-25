@@ -1,15 +1,14 @@
 // The cycles of a team: the current one with its progress, the upcoming and the past ones.
 import { Badge } from "@stackforge/ui/badge";
 import { ProgressRing } from "@stackforge/ui/trame-marks";
-import { Select } from "@stackforge/ui/select";
 import { page } from "@stackforge/sdk";
 import { useQuery } from "@stackforge/sdk/pages";
-import { useState } from "react";
+import type { ReactNode } from "react";
 
-import { IssueGroups } from "../../../../shared/ui/issues.tsx";
+import { IssueList } from "../../../../shared/ui/issues.tsx";
 import { Empty, Loading, Shell } from "../../../../shared/ui/shell.tsx";
+import { TeamPage } from "../../../../shared/ui/team-page.tsx";
 import type { listCycles } from "../../../planning/index.ts";
-import type { listTeams } from "../../../teams/index.ts";
 import type { cycleProgress } from "../../queries/cycle-progress.query.ts";
 import type { listIssues } from "../../queries/list-issues.query.ts";
 
@@ -53,32 +52,19 @@ function Current(props: { cycleId: string; title: string }) {
       </div>
       {issues.data ? (
         <div className="fg-slab" style={{ overflow: "hidden" }}>
-          <IssueGroups issues={issues.data} />
+          <IssueList issues={issues.data} />
         </div>
       ) : null}
     </>
   );
 }
 
-function Cycles() {
-  const teams = useQuery<typeof listTeams>("teams.list", {});
-  const [chosen, setChosen] = useState("");
-  const teamId = chosen || teams.data?.[0]?.id || "";
+function Cycles({ teamId, picker }: { teamId: string; picker: ReactNode }) {
   const cycles = useQuery<typeof listCycles>("planning.cycles", { teamId });
   const list = cycles.data?.cycles ?? [];
   const current = list.find((c) => c.id === cycles.data?.currentId);
   return (
-    <Shell
-      title={<b>Cycles</b>}
-      tools={
-        <Select
-          aria-label="Team"
-          value={teamId}
-          onChange={(event) => setChosen(event.target.value)}
-          options={(teams.data ?? []).map((t) => ({ value: t.id, label: `${t.key} · ${t.name}` }))}
-        />
-      }
-    >
+    <Shell teamId={teamId} title={<b>Cycles</b>} tools={picker}>
       <Loading error={cycles.error} loading={cycles.loading && !cycles.data} />
       {cycles.data && list.length === 0 ? (
         <Empty
@@ -115,5 +101,9 @@ function Cycles() {
 
 export const cyclesPage = page(
   { name: "cycles", path: "/cycles", title: "Cycles", access: "read" },
-  Cycles,
+  () => (
+    <TeamPage title={<b>Cycles</b>}>
+      {(teamId, picker) => <Cycles teamId={teamId} picker={picker} />}
+    </TeamPage>
+  ),
 );

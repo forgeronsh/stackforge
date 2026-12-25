@@ -8,6 +8,7 @@ import {
 import type { MailTrigger } from "@stackforge/contracts/manifest";
 import {
   answerFile,
+  aiLines,
   AppDatabase,
   Host,
   HostState,
@@ -18,6 +19,7 @@ import {
   WORK_DATABASE,
   WorkStore,
   localDatabases,
+  recordedAi,
   mailBlocks,
   mailRuns,
   recordedBridge,
@@ -134,6 +136,8 @@ export class HostFake {
       fileUrl?: HostDeps["fileUrl"];
       /** Answers the calls outside (`http.fetch`); absent, what the header's `outside` says. */
       outside?: HostDeps["outside"];
+      /** Serves the models (`ai.*`); absent, what the header's `ai` says. */
+      ai?: HostDeps["ai"];
       /** Who joined the app's channels; absent, nobody is connected. */
       realtime?: HostDeps["realtime"];
       /** The Vault; absent, the header's `secrets` and `person_secrets`. */
@@ -223,6 +227,8 @@ export class HostFake {
         mailStatus: "captured",
         ...(options.admin === undefined ? {} : { admin: options.admin }),
         bridge: options.bridge ?? recordedBridge(h.providers),
+        ai:
+          options.ai ?? (h.ai === undefined ? undefined : recordedAi(store, h.ai, { now, nextId })),
         outside: options.outside ?? recordedOutside(h.outside),
         realtime: (channel, key, event, data) => {
           this.published.push({ channel, key: key ?? null, event, data });
@@ -343,5 +349,10 @@ export class HostFake {
         this.mailNews(id, { status: "blocked", email, reason: MAIL_BLOCKED });
     if (to.every((box) => this.#blocked.has(box.email.toLowerCase())))
       this.mailNews(id, { status: "failed", reason: MAIL_NOBODY });
+  }
+
+  /** The streaming form of a call: its events, then its reply, one JSON object per line. */
+  stream(input: unknown): ReadableStream<Uint8Array> {
+    return aiLines((listener) => this.#host.call(input, listener));
   }
 }

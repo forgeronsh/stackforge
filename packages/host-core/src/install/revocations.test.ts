@@ -9,17 +9,25 @@ import {
   TrustRootSchema,
   revokedSet,
   stolenSince,
-  type Revocations,
+  type StopOrder,
 } from "@stackforge/contracts/trust";
 import { describe, expect, it } from "vitest";
 
 import type { Release } from "./installer.ts";
-import { acceptRevocations, revocationOf, shownLevel, staleRefusal } from "./revocations.ts";
+import { stopsOf } from "./pause.ts";
+import {
+  acceptRevocations,
+  revocationOf,
+  shownLevel,
+  staleRefusal,
+  type HeldRevocations,
+} from "./revocations.ts";
 
 interface Case {
   name: string;
   envelope: unknown;
   held: number;
+  orders: StopOrder[];
   now: string;
   release: Release;
   developerMode: boolean;
@@ -35,7 +43,7 @@ const file = JSON.parse(
 const root = TrustRootSchema.parse(file.root);
 
 /** What a server that holds `list` says of the version of a case. */
-function shownBy(list: Revocations, c: Case) {
+function shownBy(list: HeldRevocations, c: Case) {
   const revoked = revokedSet(list);
   const by = revocationOf(c.release, list.entries);
   const shown = shownLevel(c.release, revoked, c.now);
@@ -48,12 +56,13 @@ function shownBy(list: Revocations, c: Case) {
     goesLive: stale?.code ?? "ok",
     level: shown.level,
     note: shown.note,
+    stops: stopsOf(c.release.appId, c.release, list.orders ?? [], root).map((o) => o.id),
   };
 }
 
 describe("the revocation list on a server, the same as sf-install", () => {
   it.each(file.cases.map((c) => [c.name, c] as const))("%s", async (_, c) => {
-    const accepted = await acceptRevocations(c.envelope, root, c.held, c.now);
+    const accepted = await acceptRevocations(c.envelope, root, c.held, c.now, c.orders);
     expect(accepted.ok ? shownBy(accepted.list, c) : { refused: accepted.code }).toEqual(
       c.expected,
     );

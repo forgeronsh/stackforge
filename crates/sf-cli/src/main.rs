@@ -4,6 +4,7 @@
 //! the Static Analyser (sf-analyze), the build worker (sf-worker), the bundle (sf-bundle) and the
 //! Local Runtime (sf-serve).
 
+mod ai;
 mod audit;
 mod build;
 mod cli;
@@ -71,6 +72,7 @@ fn main() -> ExitCode {
         Command::Secrets(SecretsCommand::Set(args)) => secrets::set(&term, &args),
         Command::Secrets(SecretsCommand::List(args)) => secrets::list(&term, &args),
         Command::Secrets(SecretsCommand::Rm(args)) => secrets::rm(&term, &args),
+        Command::Ai(args) => ai::run(&term, &args),
         Command::Login(args) => identity::login(&term, &args),
         Command::Whoami => identity::whoami(&term),
         Command::Logout => identity::logout(&term),
@@ -79,6 +81,9 @@ fn main() -> ExitCode {
         Command::Org(OrgCommand::Developers(command)) => org::developers(&term, &command),
         Command::Org(OrgCommand::DeveloperMode(args)) => org::developer_mode(&term, &args),
         Command::Org(OrgCommand::Isolation(args)) => org::isolation(&term, &args),
+        Command::Org(OrgCommand::Pause(args)) => org::pause(&term, &args, true),
+        Command::Org(OrgCommand::Resume(args)) => org::pause(&term, &args, false),
+        Command::Org(OrgCommand::HeldMails(args)) => org::held_mails(&term, &args),
         Command::Org(OrgCommand::Backups(args)) => org::backups(&term, &args),
         Command::Org(OrgCommand::Backup(args)) => org::backup(&term, &args),
         Command::Org(OrgCommand::Restore(args)) => org::restore(&term, &args),
