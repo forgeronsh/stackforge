@@ -21,6 +21,7 @@
 pub mod certificate;
 mod data;
 mod installer;
+pub mod pause;
 mod release;
 pub mod revocations;
 pub mod seal;

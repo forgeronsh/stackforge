@@ -229,6 +229,8 @@ impl MailQueue {
                attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL,
                expires INTEGER, error TEXT, done_at INTEGER);
              CREATE INDEX IF NOT EXISTS mail_next ON mail (state, next_at);
+             CREATE TABLE IF NOT EXISTS quiet (
+               app TEXT PRIMARY KEY, digest TEXT NOT NULL, forgeron INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS news (
                seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, app TEXT NOT NULL,
                mail TEXT NOT NULL, status TEXT NOT NULL, email TEXT, reason TEXT);
@@ -320,6 +322,96 @@ impl MailQueue {
         Ok(())
     }
 
+    /// Says whether `app`, whose live version is `digest`, is paused: its mails then wait, and
+    /// leave once it runs again. Those of a version that Forgeron stopped do not leave because
+    /// another one took its place: an admin looks at them first ([`MailQueue::settle_held`]).
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub(crate) fn pause(
+        &self,
+        app: &str,
+        digest: &str,
+        paused_by_forgeron: Option<bool>,
+    ) -> Result<(), MailError> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute(
+            "UPDATE mail SET state = 'held' WHERE app = ?1 AND state = 'waiting'
+               AND EXISTS (SELECT 1 FROM quiet WHERE app = ?1 AND forgeron = 1 AND digest <> ?2)",
+            params![app, digest],
+        )?;
+        match paused_by_forgeron {
+            Some(forgeron) => tx.execute(
+                "INSERT OR REPLACE INTO quiet (app, digest, forgeron) VALUES (?1, ?2, ?3)",
+                params![app, digest, forgeron],
+            )?,
+            None => tx.execute("DELETE FROM quiet WHERE app = ?1", params![app])?,
+        };
+        tx.commit()?;
+        drop(db);
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    /// How many mails of `app` wait for an admin.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub(crate) fn held(&self, app: &str) -> Result<u64, MailError> {
+        Ok(self.db().query_row(
+            "SELECT count(*) FROM mail WHERE app = ?1 AND state = 'held'",
+            params![app],
+            |r| r.get::<_, i64>(0).map(|n| u64::try_from(n).unwrap_or(0)),
+        )?)
+    }
+
+    /// The held mails of `app` leave now (`send`), or never do: the ids the app knows them by.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub(crate) fn settle_held(&self, app: &str, send: bool) -> Result<Vec<String>, MailError> {
+        let db = self.db();
+        let sql = if send {
+            "UPDATE mail SET state = 'waiting', next_at = ?2
+             WHERE app = ?1 AND state = 'held' RETURNING app_id"
+        } else {
+            "UPDATE mail SET state = 'failed', error = 'an admin dropped it', eml = NULL,
+               done_at = ?2 WHERE app = ?1 AND state = 'held' RETURNING app_id"
+        };
+        let at = now();
+        let ids: Vec<String> = db
+            .prepare(sql)?
+            .query_map(params![app, at], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        if !send {
+            // The app reads what became of its mail (`email.get`) once it runs.
+            for id in &ids {
+                insert_news(&db, (app, id), "failed", None, Some("dropped"), at)?;
+            }
+        }
+        drop(db);
+        self.wake.notify_one();
+        Ok(ids)
+    }
+
+    /// `app` left the server: what waited because of a pause never leaves.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub(crate) fn forget_pause(&self, app: &str) -> Result<(), MailError> {
+        self.db().execute(
+            "UPDATE mail SET state = 'failed', error = 'its app left the server', eml = NULL,
+               done_at = ?2
+             WHERE app = ?1 AND (state = 'held' OR (state = 'waiting'
+               AND EXISTS (SELECT 1 FROM quiet WHERE app = ?1)))",
+            params![app, now()],
+        )?;
+        self.db()
+            .execute("DELETE FROM quiet WHERE app = ?1", params![app])?;
+        Ok(())
+    }
+
     /// The queue at this moment.
     ///
     /// # Errors
@@ -356,6 +448,7 @@ impl MailQueue {
             let mut statement = db.prepare(
                 "SELECT id, app, recipients, eml, attempts, expires, app_id FROM mail
                  WHERE state = 'waiting' AND next_at <= ?1 AND eml IS NOT NULL
+                   AND app NOT IN (SELECT app FROM quiet)
                  ORDER BY next_at LIMIT 20",
             )?;
             let rows = statement.query_map(params![now], |r| {
@@ -642,7 +735,8 @@ impl MailQueue {
                 let events = queue.send_due(at)?;
                 queue.tell(&*on_news)?;
                 let next: Option<i64> = queue.db().query_row(
-                    "SELECT min(next_at) FROM mail WHERE state = 'waiting'",
+                    "SELECT min(next_at) FROM mail
+                     WHERE state = 'waiting' AND app NOT IN (SELECT app FROM quiet)",
                     [],
                     |r| r.get(0),
                 )?;
@@ -823,6 +917,33 @@ mod tests {
             .db()
             .query_row("SELECT count(eml) FROM mail", [], |r| r.get(0))
             .unwrap()
+    }
+
+    #[test]
+    fn the_mails_of_a_paused_app_wait() {
+        let (port, received) = provider(vec!["250 ok", "250 ok"]);
+        let (dir, queue) = queue("paused", port);
+        let (bad, safe) = ("sha256:bad", "sha256:safe");
+        let is_sent =
+            |events: Vec<MailEvent>| matches!(events.as_slice(), [MailEvent::Sent { .. }]);
+        // Its owner's pause: they leave once it runs again.
+        queue.push("notes", &mail(), None).unwrap();
+        queue.pause("notes", bad, Some(false)).unwrap();
+        assert!(queue.send_due(now()).unwrap().is_empty());
+        queue.pause("notes", bad, None).unwrap();
+        assert!(is_sent(queue.send_due(now()).unwrap()));
+        // Forgeron's: another version in its place does not let them go, an admin does.
+        let mut second = mail();
+        second.message_id = "eml_0002".into();
+        queue.push("notes", &second, None).unwrap();
+        queue.pause("notes", bad, Some(true)).unwrap();
+        queue.pause("notes", safe, None).unwrap();
+        assert!(queue.send_due(now()).unwrap().is_empty());
+        assert_eq!(queue.held("notes").unwrap(), 1);
+        assert_eq!(queue.settle_held("notes", true).unwrap(), ["eml_0002"]);
+        assert!(is_sent(queue.send_due(now()).unwrap()));
+        assert_eq!(received.iter().take(2).count(), 2);
+        let _cleaned = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

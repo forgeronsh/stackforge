@@ -13,7 +13,8 @@ use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signer as _, SigningKey};
 use serde_json::{Value, json};
-use sf_install::revocations::{accept, key_of, revocation_of, shown_level, still_good};
+use sf_install::pause::stops_of;
+use sf_install::revocations::{Accepted, accept, key_of, revocation_of, shown_level, still_good};
 use sf_install::seal::{ed25519_spki, pre_auth_encoding};
 use sf_install::{Policy, Release};
 
@@ -144,6 +145,141 @@ fn with(base: Value, fields: Value) -> Value {
 }
 
 struct Case(&'static str, Value, u64, Value, bool);
+
+const STOP: &str = "stop_01JFXAAAAAAAAAAAAAAAAAAAAA";
+
+/// Forgeron's order to stop the version, not signed yet.
+fn order(reason: &str) -> Value {
+    json!({
+        "format": "stackforge.stop-order/1",
+        "id": STOP,
+        "app": "nordlys.crm",
+        "versions": [{ "version": "1.0.0", "digest": DIGEST }],
+        "reason": reason,
+        "message": "This version sends your contacts to a stranger.",
+        "safeVersion": "1.0.1",
+        "issuedAt": "2026-12-17T10:00:00Z"
+    })
+}
+
+/// A stop order or a lift, signed by each of `keys`: `(keyid, seed)`.
+fn stop(kind: &str, payload: &Value, keys: &[(&str, u8)]) -> Value {
+    let kind = format!("application/vnd.stackforge.{kind}+json");
+    let mut envelope = signed(payload, &kind, "x", 25);
+    envelope["signatures"] = keys
+        .iter()
+        .map(|(id, seed)| signed(payload, &kind, id, *seed)["signatures"][0].clone())
+        .collect();
+    envelope
+}
+
+const BOTH: [(&str, u8); 2] = [
+    ("forgeron-revocation-test", 25),
+    ("forgeron-review-test", 11),
+];
+
+fn stopping(entries: &[(&str, &str, &str)], stops: Value) -> Value {
+    let mut list = list(4, entries);
+    list["stops"] = stops;
+    signed(&list, REVOCATIONS, "forgeron-revocation-test", 25)
+}
+
+/// Lists that carry stop orders.
+fn stop_cases() -> Vec<Case> {
+    let case = |name, envelope| Case(name, envelope, 3, release(), false);
+    let lift = json!({
+        "format": "stackforge.stop-lift/1", "order": STOP, "issuedAt": "2026-12-17T10:30:00Z"
+    });
+    let malware = stop("stop-order", &order("malware"), &BOTH);
+    let another = with(
+        order("malware"),
+        json!({ "versions": [{ "version": "1.0.1", "digest": DIGEST.replace("5f3a", "6f3a") }] }),
+    );
+    let early = with(
+        order("malware"),
+        json!({ "issuedAt": "2026-11-17T10:00:00Z" }),
+    );
+    vec![
+        case("a-stop-order", stopping(&[], json!([{ "order": malware }]))),
+        case(
+            "a-stop-order-and-its-lift",
+            stopping(
+                &[],
+                json!([{ "order": malware, "lift": stop("stop-lift", &lift, &BOTH) }]),
+            ),
+        ),
+        case(
+            "a-stop-order-and-a-lift-of-one-key",
+            stopping(
+                &[],
+                json!([{ "order": malware, "lift": stop("stop-lift", &lift, &BOTH[..1]) }]),
+            ),
+        ),
+        case(
+            "a-stop-order-of-one-key",
+            stopping(
+                &[],
+                json!([{ "order": stop("stop-order", &order("malware"), &BOTH[..1]) }]),
+            ),
+        ),
+        case(
+            "a-stop-order-whose-second-key-is-a-stranger",
+            stopping(
+                &[],
+                json!([{ "order": stop("stop-order", &order("malware"), &[BOTH[0], (BOTH[1].0, 13)]) }]),
+            ),
+        ),
+        case(
+            "a-stop-order-whose-review-key-was-revoked",
+            stopping(
+                &[("authority", "forgeron-review-test", "key-compromise")],
+                json!([{ "order": malware }]),
+            ),
+        ),
+        case(
+            "a-stop-order-from-before-its-keys",
+            stopping(&[], json!([{ "order": stop("stop-order", &early, &BOTH) }])),
+        ),
+        case(
+            "a-stop-order-for-another-version",
+            stopping(
+                &[],
+                json!([{ "order": stop("stop-order", &another, &BOTH) }]),
+            ),
+        ),
+        case(
+            "a-stop-order-for-a-revoked-bundle",
+            stopping(
+                &[("bundle", DIGEST, "policy")],
+                json!([{ "order": malware }]),
+            ),
+        ),
+        Case(
+            "a-stop-order-for-administration",
+            stopping(
+                &[],
+                json!([{ "order": stop(
+                    "stop-order",
+                    &with(order("malware"), json!({ "app": "forgeron.admin" })),
+                    &BOTH,
+                ) }]),
+            ),
+            3,
+            with(release(), json!({ "appId": "forgeron.admin" })),
+            false,
+        ),
+    ]
+}
+
+/// The orders a case holds from an earlier list.
+fn held_orders(name: &str) -> Value {
+    match name {
+        "a-held-order-the-list-no-longer-carries" | "a-held-order-and-its-lift" => {
+            json!([order("vulnerability")])
+        }
+        _ => json!([]),
+    }
+}
 
 fn cases() -> Vec<Case> {
     let case = |name, envelope| Case(name, envelope, 3, release(), false);
@@ -294,6 +430,20 @@ fn cases() -> Vec<Case> {
             ),
         ),
         case("not-an-envelope", json!({ "entries": [] })),
+        case("a-held-order-the-list-no-longer-carries", good(&[])),
+        case(
+            "a-held-order-and-its-lift",
+            stopping(
+                &[],
+                json!([{
+                    "order": stop("stop-order", &order("vulnerability"), &BOTH),
+                    "lift": stop("stop-lift", &json!({
+                        "format": "stackforge.stop-lift/1", "order": STOP,
+                        "issuedAt": "2026-12-17T10:30:00Z"
+                    }), &BOTH)
+                }]),
+            ),
+        ),
     ]
 }
 
@@ -307,16 +457,22 @@ fn run(root: &Value, case: &Value) -> Value {
     let now = DateTime::parse_from_rfc3339(case["now"].as_str().unwrap())
         .unwrap()
         .with_timezone(&Utc);
-    let list = match accept(
+    let orders: Vec<_> = serde_json::from_value(case["orders"].clone()).unwrap();
+    let Accepted { list, orders } = match accept(
         &case["envelope"],
         &root,
         case["held"].as_u64().unwrap(),
+        &orders,
         now,
     ) {
-        Ok(list) => list,
+        Ok(accepted) => accepted,
         Err(refusal) => return json!({ "refused": refusal.code }),
     };
     let release: Release = serde_json::from_value(case["release"].clone()).unwrap();
+    let stops: Vec<String> = stops_of(&release, &orders, &root)
+        .iter()
+        .map(|o| o.id.to_string())
+        .collect();
     let policy = Policy {
         root,
         revoked: list.entries.iter().map(key_of).collect::<BTreeSet<_>>(),
@@ -336,7 +492,8 @@ fn run(root: &Value, case: &Value) -> Value {
         "reason": by.map(|e| e.reason.to_string()),
         "goesLive": still_good(&release, &policy, now).map_or_else(|r| r.code.to_string(), |()| "ok".to_owned()),
         "level": level.as_str(),
-        "note": note
+        "note": note,
+        "stops": stops
     })
 }
 
@@ -346,11 +503,13 @@ fn both_runtimes_read_revocations_alike() {
         let root = root();
         let written: Vec<Value> = cases()
             .into_iter()
+            .chain(stop_cases())
             .map(|Case(name, envelope, held, release, developer_mode)| {
                 let mut case = json!({
                     "name": name,
                     "envelope": envelope,
                     "held": held,
+                    "orders": held_orders(name),
                     "now": NOW,
                     "release": release,
                     "developerMode": developer_mode

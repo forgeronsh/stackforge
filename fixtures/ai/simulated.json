@@ -1,0 +1,99 @@
+[
+  {
+    "name": "a question",
+    "args": {
+      "model": "fast",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Hello"
+            }
+          ]
+        }
+      ]
+    },
+    "text": "Simulated answer to: Hello"
+  },
+  {
+    "name": "an answer that follows a schema",
+    "args": {
+      "model": "fast",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Hello"
+            }
+          ]
+        }
+      ],
+      "output": {
+        "schema": {
+          "$defs": {
+            "who": {
+              "type": "object",
+              "properties": {
+                "mail": {
+                  "type": "string",
+                  "format": "email"
+                },
+                "age": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 18
+                }
+              }
+            }
+          },
+          "type": "object",
+          "properties": {
+            "who": {
+              "$ref": "#/$defs/who"
+            },
+            "kind": {
+              "enum": [
+                "bill",
+                "other"
+              ]
+            },
+            "lines": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "ok": {
+              "type": "boolean"
+            },
+            "fixed": {
+              "const": 3
+            },
+            "either": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "note": {
+              "type": "string",
+              "default": "none"
+            },
+            "free": {}
+          }
+        }
+      }
+    },
+    "text": "{\"either\":1,\"fixed\":3,\"free\":null,\"kind\":\"bill\",\"lines\":[\"text\"],\"note\":\"none\",\"ok\":true,\"who\":{\"age\":18,\"mail\":\"person@example.com\"}}"
+  }
+]

@@ -26,6 +26,8 @@
  *   POST /v1/orgs/{org}/developer-mode {enabled}   its owner turns that on or off
  *   GET  /v1/orgs/{org}/isolation              whether isolation mode is on, and what it opens
  *   POST /v1/orgs/{org}/isolation {on, allow}  its owner turns it on or off
+ *   GET  /v1/orgs/{org}/ai?month=<YYYY-MM>     its AI: sources, models, budgets, what was spent
+ *   POST /v1/orgs/{org}/ai {sources, models, budgets, ...}   its owner changes the fields given
  *   GET  /v1/orgs/{org}/developer              its own place in the Developer Program
  *   POST /v1/orgs/{org}/developer {name}       it joins, to publish in its own name
  *   POST /v1/orgs/{org}/partner {note}         it asks to become a Partner
@@ -81,7 +83,7 @@ const JSON_BYTES = 8 * 1024 * 1024;
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 /** What only the owner of an Organization reads and sets, under `/v1/orgs/{org}/`. */
-const OWNER_ONLY = ["developers", "developer-mode", "isolation", "developer", "partner"];
+const OWNER_ONLY = ["developers", "developer-mode", "isolation", "ai", "developer", "partner"];
 /** What an owner says of an app's pause, or of the mails that waited; `null` when malformed. */
 function pauseRequest(
   given: unknown,
@@ -419,6 +421,28 @@ export async function deployApi(
         );
       await host.setIsolation({ on: given.on, allow: given.on ? (allow as string[]) : [] });
       return ok(await host.isolation());
+    }
+    if (parts[2] === "ai" && parts.length === 3) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      const month = url.searchParams.get("month") ?? undefined;
+      const asked = operations["admin.ai.usage"].args.safeParse(
+        month === undefined ? {} : { month },
+      );
+      if (!asked.success) return apiError(400, "SF7001", "A month is written 2026-12.");
+      if (request.method === "GET") return ok(await host.aiOverview(asked.data.month));
+      if (request.method !== "POST") return apiError(405, "SF7001", "GET, or POST the settings.");
+      const patch = operations["admin.ai.set"].args.safeParse(given);
+      if (!patch.success) {
+        // Where, never what: a key may be next to it.
+        const where = patch.error.issues.map((issue) => issue.path.join(".") || "the settings");
+        return apiError(400, "SF7001", `The AI settings are malformed at ${where.join(", ")}.`);
+      }
+      const refused = await host.setAi(patch.data, signed.account);
+      return refused === null
+        ? ok(await host.aiOverview())
+        : apiError(409, "SF7001", refused.message);
     }
     if (parts[2] === "developer" && parts.length === 3) {
       if (request.method === "POST") {

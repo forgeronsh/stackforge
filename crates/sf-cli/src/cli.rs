@@ -75,6 +75,9 @@ pub enum Command {
     /// The Vault of `stackforge serve`: set, list and remove secrets, never shown again
     #[command(subcommand)]
     Secrets(SecretsCommand),
+    /// The Organization's AI: who serves its models, on whose key, what they may cost and did
+    #[command(args_conflicts_with_subcommands = true)]
+    Ai(AiArgs),
     /// Sign this computer in to your Forgeron Cloud account
     Login(LoginArgs),
     /// Show the Identity of this computer, renewed when it is due
@@ -277,6 +280,12 @@ pub enum HostCommand {
     Decline(HostAppArgs),
     /// Go back to a version the server keeps
     Rollback(HostRollbackArgs),
+    /// Pause an app: nothing of it runs, its data is kept
+    Pause(HostPauseArgs),
+    /// Let a paused app run again
+    Resume(HostPauseArgs),
+    /// The mails an app wrote before Forgeron stopped it: how many wait, send them or drop them
+    HeldMails(HostHeldMailsArgs),
     /// Take an app off the server; its data is set aside, not erased
     Remove(HostAppArgs),
     /// Invite a person, and show the link
@@ -372,6 +381,39 @@ pub struct HostAppArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct HostPauseArgs {
+    #[command(flatten)]
+    pub app: HostAppArgs,
+    /// Why, for the people of the app and its history; needed to run a version Forgeron stopped
+    #[arg(long, short, value_name = "TEXT")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct HostHeldMailsArgs {
+    #[command(flatten)]
+    pub app: HostAppArgs,
+    /// What becomes of them (default: say how many wait)
+    #[arg(value_enum)]
+    pub then: Option<HeldMails>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum HeldMails {
+    Send,
+    Drop,
+}
+
+impl HeldMails {
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Send => "send",
+            Self::Drop => "drop",
+        }
+    }
+}
+
+#[derive(Debug, Args)]
 pub struct HostRollbackArgs {
     /// The app, by the first label of its address (`notes`)
     pub app: String,
@@ -441,6 +483,12 @@ pub enum OrgCommand {
     /// Isolation mode: only versions Forgeron built install, with no exceptional permission but
     /// those you allow; `on` or `off` sets it
     Isolation(OrgIsolationArgs),
+    /// Pause an app of an Organization: nothing of it runs, its data is kept
+    Pause(OrgPauseArgs),
+    /// Let a paused app run again
+    Resume(OrgPauseArgs),
+    /// The mails an app wrote before Forgeron stopped it: how many wait, send them or drop them
+    HeldMails(OrgHeldMailsArgs),
     /// The backups Forgeron Cloud keeps of an Organization: one a night, for 30 days
     Backups(OrgHandleArgs),
     /// Back up an Organization now
@@ -572,6 +620,35 @@ pub struct OrgIsolationArgs {
     pub org: OrgArgs,
     #[command(flatten)]
     pub instance: InstanceArg,
+}
+
+/// One app of an Organization.
+#[derive(Debug, Args)]
+pub struct OrgAppArgs {
+    /// The app, by its id (`acme.crm`)
+    pub app: String,
+    #[command(flatten)]
+    pub org: OrgArgs,
+    #[command(flatten)]
+    pub instance: InstanceArg,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgPauseArgs {
+    #[command(flatten)]
+    pub app: OrgAppArgs,
+    /// Why, for the people of the app and its history; needed to run a version Forgeron stopped
+    #[arg(long, short, value_name = "TEXT")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgHeldMailsArgs {
+    #[command(flatten)]
+    pub app: OrgAppArgs,
+    /// What becomes of them (default: say how many wait)
+    #[arg(value_enum)]
+    pub then: Option<HeldMails>,
 }
 
 #[derive(Debug, Args)]
@@ -831,6 +908,138 @@ pub enum SecretsCommand {
     List(SecretsListArgs),
     /// Remove a value
     Rm(SecretsRmArgs),
+}
+
+/// The server the AI is of.
+#[derive(Debug, Args)]
+pub struct AiWhere {
+    /// The state folder of a server on this computer (default: .stackforge/serve; `stackforge
+    /// host` keeps its own in /var/lib/stackforge)
+    #[arg(long, value_name = "DIR", conflicts_with_all = ["cloud", "org", "instance"])]
+    pub state: Option<PathBuf>,
+
+    /// Your Organization on Forgeron Cloud
+    #[arg(long)]
+    pub cloud: bool,
+
+    /// The Organization on Forgeron Cloud (default: your account's only one)
+    #[arg(long, value_name = "HANDLE")]
+    pub org: Option<String>,
+
+    /// The instance of that Organization (default: STACKFORGE_INSTANCE, then the one
+    /// `stackforge instance use` picked, or the only one)
+    #[arg(long, value_name = "NAME")]
+    pub instance: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct AiArgs {
+    #[command(subcommand)]
+    pub change: Option<AiCommand>,
+
+    /// What was spent in another month (`2026-12`, in UTC)
+    #[arg(long, value_name = "MONTH")]
+    pub month: Option<String>,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AiCommand {
+    /// Let the apps call the models
+    On(AiWhere),
+    /// Refuse every call to a model
+    Off(AiWhere),
+    /// Refuse the models whose source is not in Europe, or take them again
+    EuropeOnly(AiEuropeArgs),
+    /// Add or change who serves models: a provider, or a server that speaks OpenAI's API
+    Source(AiSourceArgs),
+    /// Name a model for the apps (`fast`, `smart`): who serves it, under which name
+    Model(AiModelArgs),
+    /// What a month may cost, in US dollars; `none` takes a limit away
+    Budget(AiBudgetArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct AiEuropeArgs {
+    #[arg(value_enum)]
+    pub set: OnOff,
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum AiApi {
+    Anthropic,
+    Openai,
+    Mistral,
+    /// Any server that speaks OpenAI's chat completions (Ollama, vLLM), with --url
+    Compatible,
+    /// Nobody: answers made up here, to try an app
+    Simulated,
+}
+
+#[derive(Debug, Args)]
+pub struct AiSourceArgs {
+    /// Its name here (`anthropic`)
+    pub id: String,
+    /// The API it speaks
+    #[arg(long, value_enum, required_unless_present = "rm")]
+    pub api: Option<AiApi>,
+    /// Where it answers (default: the provider's own address)
+    #[arg(long)]
+    pub url: Option<String>,
+    /// It keeps its data in the European Union: you say so, nothing checks it
+    #[arg(long)]
+    pub europe: bool,
+    /// Read its key on stdin; without it, the key it has stays
+    #[arg(long)]
+    pub key_stdin: bool,
+    /// Remove it, with its key and its models
+    #[arg(long, conflicts_with_all = ["api", "url", "europe", "key_stdin"])]
+    pub rm: bool,
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct AiModelArgs {
+    /// Its name for the apps (`fast`)
+    pub name: String,
+    /// The source that serves it
+    #[arg(required_unless_present = "rm")]
+    pub source: Option<String>,
+    /// The provider's own name of the model (`claude-haiku-5-5`)
+    #[arg(required_unless_present = "rm")]
+    pub model: Option<String>,
+    /// Its price, in US dollars per million tokens read and written: `1,5`, or `1,5,0.1` with
+    /// those read in the provider's cache (default: the price Stackforge knows)
+    #[arg(long, value_name = "INPUT,OUTPUT[,CACHED]")]
+    pub price: Option<String>,
+    /// Remove it
+    #[arg(long, conflicts_with_all = ["source", "model", "price"])]
+    pub rm: bool,
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct AiBudgetArgs {
+    /// All the apps together
+    #[arg(long, value_name = "USD")]
+    pub organization: Option<String>,
+    /// Each app
+    #[arg(long, value_name = "USD")]
+    pub app: Option<String>,
+    /// Each person
+    #[arg(long, value_name = "USD")]
+    pub person: Option<String>,
+    /// One app, in place of --app: `writer=20`; repeat it for several
+    #[arg(long, value_name = "APP=USD")]
+    pub only: Vec<String>,
+    #[command(flatten)]
+    pub at: AiWhere,
 }
 
 #[derive(Debug, Args)]
