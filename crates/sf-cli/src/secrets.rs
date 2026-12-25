@@ -17,7 +17,7 @@ use crate::codes;
 use crate::failure::Failure;
 
 /// Who the Vault's changes log names for a change made here.
-const BY: &str = "cli";
+pub(crate) const BY: &str = "cli";
 
 fn state(dir: Option<&Path>) -> PathBuf {
     dir.map_or_else(|| PathBuf::from(".stackforge/serve"), Path::to_path_buf)
@@ -28,7 +28,7 @@ fn open(dir: Option<&Path>) -> Result<Vault, Failure> {
     Vault::open(&dir).map_err(|e| vault_failure(&dir, &e))
 }
 
-fn vault_failure(dir: &Path, error: &VaultError) -> Failure {
+pub(crate) fn vault_failure(dir: &Path, error: &VaultError) -> Failure {
     Failure::new(
         Finding::error(codes::IO, format!("The Vault of {} failed: {error}", dir.display()))
             .help("the folder `stackforge serve --state` uses; its key is vault.key or STACKFORGE_VAULT_KEY"),

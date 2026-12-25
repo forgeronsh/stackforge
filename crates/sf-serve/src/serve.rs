@@ -40,6 +40,7 @@ use crate::admin::{AdminApp, OrgAdmin};
 use crate::app;
 use crate::backup::Backups;
 use crate::bridges::{BridgeApp, ServerBridges};
+use crate::chat::{ChatError, ChatQueue};
 use crate::codemode::CodeMode;
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::door::{self, Certs, Plain, Tls};
@@ -51,6 +52,7 @@ use crate::mcp::{MCP_LABEL, McpApp, McpSite};
 use crate::revoke::Revoker;
 use crate::server::{Gauges, ServerConfig, ServerEvent, StateLock, Traffic};
 use crate::sign_in::{AppGate, AppInfo, Org, SIGN_IN_LABEL, SentMail, SignInConfig, SignInSite};
+use crate::sms::{SmsError, SmsQueue};
 use crate::smtp::MailQueue;
 use crate::trust::ServerTrust;
 
@@ -225,6 +227,10 @@ pub enum ServeError {
     Stopped,
     #[error("the mail provider cannot be used: {0}")]
     Mail(#[from] crate::smtp::MailError),
+    #[error(transparent)]
+    Chat(#[from] ChatError),
+    #[error(transparent)]
+    Sms(#[from] SmsError),
     #[error("HTTPS cannot start: {0}")]
     Certificate(#[from] crate::door::CertError),
 }
@@ -568,6 +574,32 @@ struct Server {
     beside: Vec<Task<()>>,
 }
 
+/// The app's way to its chat channels.
+pub(crate) fn chat(
+    queue: &Arc<ChatQueue>,
+    org: Option<&Arc<Org>>,
+    app: &str,
+) -> Arc<dyn sf_host::Chat> {
+    Arc::new(crate::chat::AppChat {
+        app: app.to_owned(),
+        queue: Arc::clone(queue),
+        origin: org.map(|org| org.own_origin(app)),
+    })
+}
+
+/// The app's way to the provider of text messages.
+pub(crate) fn sms(
+    queue: &Arc<SmsQueue>,
+    org: Option<&Arc<Org>>,
+    app: &str,
+) -> Arc<dyn sf_host::Sms> {
+    Arc::new(crate::sms::AppSms {
+        app: app.to_owned(),
+        queue: Arc::clone(queue),
+        org: org.map(Arc::clone),
+    })
+}
+
 /// The app's way out for its mails, when the server has a provider.
 pub(crate) fn mailer(mail: Option<&Arc<MailQueue>>, app: &str) -> Option<Arc<dyn sf_host::Mailer>> {
     mail.map(|queue| {
@@ -642,6 +674,17 @@ impl Server {
             }
             None => None,
         };
+        let (chat, sms) = tokio::task::block_in_place(|| {
+            let vault =
+                crate::vault::Vault::shared(&config.state_dir).map_err(|e| ServeError::State {
+                    path: config.state_dir.clone(),
+                    source: std::io::Error::other(e.to_string()),
+                })?;
+            Ok::<_, ServeError>((
+                Arc::new(ChatQueue::open(&config.state_dir, Arc::clone(&vault))?),
+                Arc::new(SmsQueue::open(&config.state_dir, vault)?),
+            ))
+        })?;
         if let (Some(org), Some(mail)) = (&org, &mail) {
             org.send_through(Arc::clone(mail));
         }
@@ -723,6 +766,8 @@ impl Server {
                     admin: admin.clone(),
                     bridges: Arc::clone(&bridges),
                     mail: mail.clone(),
+                    chat: Arc::clone(&chat),
+                    sms: Arc::clone(&sms),
                     mail_domain: production.receive.as_ref().map(|r| r.domain.clone()),
                 },
                 known.clone(),
@@ -739,6 +784,7 @@ impl Server {
                     admin.as_ref(),
                     &bridges,
                     mail.as_ref(),
+                    (&chat, &sms),
                     &sockets,
                     &launcher,
                     &watch,
@@ -907,6 +953,8 @@ impl Server {
                 },
             )));
         }
+        beside.push(tokio::spawn(Arc::clone(&chat).run()));
+        beside.push(tokio::spawn(Arc::clone(&sms).run()));
         if let Some((listener, receive)) = mail_listener {
             let (names, hosts) = (known.mcp.clone(), known.mcp.clone());
             let mail_sink = Arc::clone(&sink);
@@ -1154,6 +1202,7 @@ fn boot_app(
     admin: Option<&Arc<OrgAdmin>>,
     bridges: &Arc<ServerBridges>,
     mail: Option<&Arc<MailQueue>>,
+    (chats, texts): (&Arc<ChatQueue>, &Arc<SmsQueue>),
     sockets: &Path,
     launcher: &Path,
     integrity: &IntegrityWatch,
@@ -1220,6 +1269,8 @@ fn boot_app(
                 Arc::clone(bridges) as Arc<dyn sf_host::Bridges>,
             )),
             mailer: mailer(mail, &spec.name),
+            chat: Some(chat(chats, org, &spec.name)),
+            sms: Some(sms(texts, org, &spec.name)),
             webhooks: bundle.webhooks.clone(),
             leaving: bundle.leaving.clone(),
             webhooks_out: org.map(|org| crate::webhooks_out::for_app(org, &spec.name)),

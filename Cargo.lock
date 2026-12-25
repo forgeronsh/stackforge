@@ -3395,6 +3395,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "ureq",
+ "url",
  "x509-parser",
 ]
 

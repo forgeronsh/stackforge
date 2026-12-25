@@ -254,6 +254,99 @@ fn sends_its_mails(cloud: &Cloud, home: &Path, dir: &Path) {
     let unblock = ["mail", "blocked", "remove", "a@b.test", "--cloud"];
     let (code, events) = stackforge(cloud, home, dir, &unblock);
     assert_eq!((code, &end(&events)["unblocked"]), (0, &json!(false)));
+
+    // The owner imposes when the mails that go with the notifications leave.
+    let notices = |args: &[&str]| {
+        let (code, events) = stackforge(
+            cloud,
+            home,
+            dir,
+            &[&["mail", "notices"], args, &["--cloud"]].concat(),
+        );
+        (code, end(&events)["choices"].clone())
+    };
+    let app = ["--app", "lea.greeter", "--message", "greeting.late"];
+    assert_eq!(notices(&[&["now"][..], &app].concat()), (0, json!(1)));
+    assert_ne!(notices(&["now", "--app", "nowhere"]).0, 0);
+    assert_eq!(notices(&[&["default"][..], &app].concat()), (0, json!(0)));
+    assert_eq!(notices(&[]), (0, json!(0)));
+}
+
+/// The account of the text messages: connected, limited, never asked to send here.
+fn has_an_account_for_text_messages(cloud: &Cloud, home: &Path, dir: &Path) {
+    let run =
+        |args: &[&str]| stackforge(cloud, home, dir, &[&["sms"], args, &["--cloud"]].concat());
+    let (code, events) = run(&["test", "+33612345678"]);
+    assert_ne!(code, 0);
+    assert!(events.iter().any(|e| e["code"] == "SF0023"), "{events:?}");
+    let mut child = Command::new(BIN)
+        .args(["sms", "connect", "ovh", "--account", "sms-ab12345-1"])
+        .args(["--key", "app", "--consumer", "c", "--sender", "Moreau"])
+        .args(["--country", "+33", "--cloud", "--json"])
+        .current_dir(dir)
+        .env("STACKFORGE_ACCOUNT_URL", &cloud.url)
+        .env("STACKFORGE_HOME", home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"not-a-secret").unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(run(&["limit", "50", "--app", "lea.greeter"]).0, 0);
+    let (code, events) = run(&["list"]);
+    let listed = end(&events);
+    assert_eq!((code, &listed["connected"]), (0, &json!(true)));
+    assert_eq!(
+        (&listed["limit"], &listed["apps"]),
+        (&json!(500), &json!(1))
+    );
+    assert_eq!(run(&["disconnect"]).0, 0);
+    assert_eq!(end(&run(&["list"]).1)["connected"], json!(false));
+}
+
+/// A chat channel of the app: connected, listed, never posted in here.
+fn has_a_chat_channel(cloud: &Cloud, home: &Path, dir: &Path) {
+    let app = ["--app", "lea.greeter", "--cloud"];
+    let run = |args: &[&str]| stackforge(cloud, home, dir, &[&["chat"], args, &app].concat());
+    let connect = |address: &str| {
+        let mut child = Command::new(BIN)
+            .args(["chat", "connect", "sales", "--json"])
+            .args(app)
+            .current_dir(dir)
+            .env("STACKFORGE_ACCOUNT_URL", &cloud.url)
+            .env("STACKFORGE_HOME", home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(address.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        (
+            output.status.success(),
+            String::from_utf8(output.stdout).unwrap(),
+        )
+    };
+    let (code, events) = run(&["test", "sales"]);
+    assert_ne!(code, 0);
+    assert!(events.iter().any(|e| e["code"] == "SF0022"), "{events:?}");
+    assert!(!connect("https://example.com/services/T0/B0/x").0);
+    let (connected, said) = connect("https://hooks.slack.com/services/T0/B0/x\n");
+    assert!(connected, "{said}");
+    assert!(!said.contains("/services/"));
+    let (code, events) = run(&["list"]);
+    assert_eq!((code, &end(&events)["channels"]), (0, &json!(1)));
+    let slack = |e: &Value| e["name"] == "sales" && e["tool"] == "slack";
+    assert!(events.iter().any(slack), "{events:?}");
+    assert_eq!(run(&["disconnect", "sales"]).0, 0);
+    assert_eq!(end(&run(&["list"]).1)["channels"], 0);
 }
 
 /// A domain of its own for the app: the line to add to the DNS, and what still lacks.
@@ -454,6 +547,8 @@ fn deploys_an_app_then_rolls_it_back() {
 
     restores_a_backup(&cloud, home.path(), dir);
     sends_its_mails(&cloud, home.path(), dir);
+    has_a_chat_channel(&cloud, home.path(), dir);
+    has_an_account_for_text_messages(&cloud, home.path(), dir);
     has_a_domain_of_its_own(&cloud, home.path(), dir, "greeter");
 
     uses_another_instance(&cloud, home.path(), dir);

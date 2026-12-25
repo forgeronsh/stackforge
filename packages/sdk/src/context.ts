@@ -1078,6 +1078,43 @@ export interface Email {
   get(id: string): Promise<SentMail | null>;
 }
 
+export interface Sms {
+  /**
+   * A number as it is dialled from any country (`+33612345678`), or `{ person }` for a member:
+   * it goes to the number they gave and proved, which the app never sees.
+   */
+  to: string | { person: string };
+  /** A message of 160 characters, or 70 with a letter or a sign outside the GSM alphabet; longer, it is billed as several. */
+  text: string;
+  /** What it is about (`site.down`), for the admins: never a person's data. */
+  tag?: string;
+}
+
+/** What became of a text message. */
+export interface SentSms {
+  id: string;
+  at: Date;
+  /** `sent`: the provider took it; some never say more. */
+  status: "queued" | "sent" | "delivered" | "failed";
+  tag?: string;
+  /** Why it failed: `not_connected`, `country_closed`, `over_limit`, or the provider's own code. */
+  reason?: string;
+}
+
+/**
+ * Text messages, through the account an admin connected at a provider (`stackforge sms connect`).
+ * For what a person needs to know now, never to sell: such a message must say how to stop it.
+ */
+export interface SmsClient {
+  /**
+   * Sends a text message; needs `sms.send` in app.ts. It leaves once the code's writes are saved.
+   * In dev it is kept, not sent: testApp has it in `outbox.sms`.
+   */
+  send(sms: Sms): Promise<{ id: string }>;
+  /** What became of one of the last 30 days; null when it has not left yet or is unknown. */
+  get(id: string): Promise<SentSms | null>;
+}
+
 /** The operations of other apps this app consumes (Bridges v1); needs `bridges.consume` in app.ts. */
 export interface Bridges {
   /**
@@ -1166,8 +1203,12 @@ export interface Ai {
   models(): Promise<OpResult<"ai.models">["models"]>;
 }
 
+/**
+ * Sends a message to a person, or posts its `chat` text in a channel: `{ channel: "sales" }` is
+ * a name of the app's own, which an admin connects to a channel of Slack or Teams.
+ */
 export type Notify = <P>(
-  personId: string,
+  to: string | { channel: string },
   message: { readonly name: string; readonly __payload?: P },
   payload: P,
 ) => Promise<void>;
@@ -1351,6 +1392,7 @@ export interface BaseContext {
   readonly email: Email;
   /** The guests of the app; needs `guests` and the permission `guests.sign-in` in app.ts. */
   readonly guests: GuestBook;
+  readonly sms: SmsClient;
   readonly bridges: Bridges;
   readonly directory: Directory;
   readonly admin: Administration;

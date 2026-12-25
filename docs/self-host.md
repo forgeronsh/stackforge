@@ -129,6 +129,59 @@ DMARC), and tells the sender's server when a mail is refused. `stackforge mail l
 /var/lib/stackforge` shows what came and what left. The apps still send from the address of your
 mail provider: an answer to it comes back to the box.
 
+## Notifications and mails
+
+When an app tells someone the same thing by a notification and by mail, the mail leaves only if the
+notification is still unread after 5 minutes. Each person can choose otherwise, and you can decide for
+everyone:
+
+```sh
+stackforge mail notices now --app billing --message payment.late --state /var/lib/stackforge
+stackforge mail notices never --app news --state /var/lib/stackforge
+stackforge mail notices default --app news --state /var/lib/stackforge
+```
+
+`now` sends these mails at once, `never` keeps them from leaving, `wait` holds everyone to the 5 minutes,
+and `default` lets each person choose again. Without a word, the command shows what you decided.
+
+## Chat channels of the apps
+
+An app can post in Slack or Teams. It names a channel in its own words (`sales`), and you connect that
+name to a real channel. In Slack, add an incoming webhook to the channel. In Teams, add the workflow
+"Send webhook alerts to a channel". Then give the address you get to the server:
+
+```sh
+printf %s "$ADDRESS" | stackforge chat connect sales --app billing --state /var/lib/stackforge
+stackforge chat test sales --app billing --state /var/lib/stackforge
+```
+
+The address is sealed in the Vault: anyone who has it can post in the channel. `stackforge chat list`
+shows the channels of an app, those it asks for that nobody connected, and what became of its
+messages. A Teams workflow belongs to the person who made it: add a second owner, so that it lives on
+when they leave.
+
+## Text messages of the apps
+
+An app can send a text message to a number, or to a person of the Organization for something urgent. They
+leave through your own account at OVHcloud or Twilio, which bills you. Give its secret on stdin, and the
+countries the apps may write to:
+
+```sh
+printf %s "$SECRET" | stackforge sms connect ovh --account sms-ab12345-1 --key "$APPLICATION_KEY" \
+  --consumer "$CONSUMER_KEY" --sender Moreau --country +33 --state /var/lib/stackforge
+printf %s "$SECRET" | stackforge sms connect twilio --account "$ACCOUNT_SID" --key "$API_KEY" \
+  --sender Moreau --country +33,+32 --state /var/lib/stackforge
+stackforge sms test +33612345678 --state /var/lib/stackforge
+```
+
+- The account is sealed in the Vault. An OVHcloud token needs `POST /sms/*/jobs` and
+  `GET /sms/*/outgoing/*`, nothing more.
+- Each app may send 500 messages a month, as the provider bills them. `stackforge sms limit 2000`
+  changes it for all, `--app billing` for one, and 0 lets it send none.
+- `stackforge sms list` shows what each app sent this month and what became of its messages. The number
+  and the text are erased once the provider took the message.
+- A person gives their own number in their account and proves it with a code. No app sees it.
+
 ## HTTPS
 
 | `[https] mode` | Who has the certificate |
