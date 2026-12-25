@@ -81,10 +81,21 @@ pub struct CapturedMail {
     pub path: Option<PathBuf>,
 }
 
+/// Someone a mail goes to: the address, and the person's id when the app gave that instead.
+pub(crate) struct Recipient {
+    pub email: String,
+    pub person: Option<String>,
+}
+
 /// What a call asks, before the host gives it an id.
 pub(crate) struct Draft {
     pub mail: CapturedMail,
     pub idempotency_key: Option<String>,
+    /// The id the SDK drew for it.
+    pub id: Option<String>,
+    pub thread: Option<String>,
+    /// The recipients in order, each with the person the app named.
+    pub recipients: Vec<Recipient>,
 }
 
 /// Reads the arguments of `email.send` (their form was checked): resolves the people, measures
@@ -165,7 +176,24 @@ pub(crate) fn draft(
             format!("A mail holds at most {} bytes.", limits::EMAIL_BYTES),
         ));
     }
+    let asked = ["to", "cc", "bcc"]
+        .into_iter()
+        .filter_map(|key| args.get(key).and_then(Value::as_array))
+        .flatten();
+    let recipients = (mail.to.iter().chain(&mail.cc).chain(&mail.bcc))
+        .zip(asked)
+        .map(|(mailbox, item)| Recipient {
+            email: mailbox.email.clone(),
+            person: item
+                .get("person")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        })
+        .collect();
     Ok(Draft {
+        recipients,
+        id: text_of("id"),
+        thread: text_of("thread"),
         mail,
         idempotency_key: text_of("idempotency_key"),
     })

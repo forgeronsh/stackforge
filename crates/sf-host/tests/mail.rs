@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 use sf_core::host::Actor;
-use sf_host::{Clock, Host, HostEvent, Integrity, People, Setup, Storage, TicketBook};
+use sf_host::{Clock, Host, HostEvent, Integrity, MailNews, People, Setup, Storage, TicketBook};
 
 fn setup(grants: &[&str]) -> Setup {
     Setup {
@@ -85,4 +85,42 @@ fn without_the_grant_nothing_is_kept_and_the_refusal_is_audited() {
     let audit = host.audit().unwrap();
     assert_eq!(audit[0].0["permission"], "email.send");
     assert_eq!(audit[0].0["decision"], "deny");
+}
+
+#[test]
+fn a_mail_is_followed_by_its_id_and_no_address_of_a_member_is_told() {
+    let (host, _) = Host::open(
+        setup(&["email.send"]),
+        &Storage::Memory,
+        Arc::new(TicketBook::with([])),
+        None,
+    )
+    .unwrap();
+    let call = json!({ "op": "email.send", "resource": null, "args": {
+        "id": "eml_q", "to": [{ "email": "Gone@exemple.fr" }, { "person": "local-developer" }],
+        "subject": "s", "text": "t", "thread": "deal_1",
+    } });
+    assert_eq!(host.call(&call, true).unwrap()["message_id"], "eml_q");
+    let news = |status, email: Option<&str>, reason: &str| MailNews {
+        status,
+        email: email.map(str::to_owned),
+        reason: Some(reason.to_owned()),
+    };
+    let refused = "550 <local-developer@people.localhost> unknown";
+    assert_eq!(host.mail_news("eml_q", &news("sent", None, "")).unwrap(), 2);
+    let one = news("bounced", Some("Local-Developer@people.localhost"), refused);
+    assert_eq!(host.mail_news("eml_q", &one).unwrap(), 1);
+    // What comes late takes nothing back.
+    assert_eq!(host.mail_news("eml_q", &news("sent", None, "")).unwrap(), 0);
+    let get = json!({ "op": "email.get", "resource": null, "args": { "id": "eml_q" } });
+    let mail = &host.call(&get, true).unwrap()["mail"];
+    assert_eq!(mail["status"], "bounced");
+    assert_eq!(mail["thread"], "deal_1");
+    assert_eq!(mail["recipients"][0]["email"], "gone@exemple.fr");
+    assert_eq!(mail["recipients"][0]["status"], "sent");
+    assert_eq!(mail["recipients"][1]["person"], "local-developer");
+    assert_eq!(
+        mail["recipients"][1]["reason"],
+        "550 <their address> unknown"
+    );
 }

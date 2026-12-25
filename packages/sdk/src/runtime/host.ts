@@ -83,7 +83,7 @@ function repeatable(op: string, args: unknown): boolean {
   if (op === "schedule.at") return (args as { key?: string }).key !== undefined;
   if (op === "http.fetch") return READING.has((args as { method?: string }).method ?? "GET");
   if (op.startsWith("admin.")) return /\.(list|get|search|versions)$/.test(op);
-  return !["queue.send", "queue.send_batch", "bridge.call"].includes(op);
+  return !["queue.send", "queue.send_batch", "bridge.call", "approval.answer"].includes(op);
 }
 
 /** Whether a call changes nothing. The writes of the database wait, and are taken back. */

@@ -4,6 +4,7 @@
 //! them over HTTP. The same code answers the recordings of `fixtures/host-api` (in memory, fixed
 //! clock) and the Local Runtime (`stackforge dev`, on disk, system clock).
 
+mod approvals;
 mod audit;
 mod check;
 mod clock;
@@ -18,6 +19,7 @@ mod http;
 mod instance;
 pub mod integrity;
 mod mail;
+mod mail_states;
 mod people;
 mod quotas;
 mod search;
@@ -50,6 +52,7 @@ pub use history::HistoryRules;
 pub use http::{Outside, OutsideReply, OutsideRequest};
 pub use instance::{InstanceKey, KeyError, verify_signature};
 pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
+pub use mail_states::MailNews;
 pub use people::{Directory, DirectoryReader, People, Person, PersonKind};
 pub use quotas::{QUOTAS, is_unlimited, quota_amount, quota_text, read_quotas, set_quota};
 pub use telemetry::{AppError, HostCallSeen, RunEnd, RunStart, TELEMETRY_FILE, Telemetry};
@@ -880,6 +883,15 @@ impl Host {
         lock(&self.store).mails()
     }
 
+    /// Notes what became of a mail of this app, for `email.get`; how many recipients it changed
+    /// something for.
+    ///
+    /// # Errors
+    /// When the store cannot be written.
+    pub fn mail_news(&self, id: &str, news: &MailNews) -> Result<usize, rusqlite::Error> {
+        lock(&self.store).mail_news(id, news, &self.setup.clock.now())
+    }
+
     /// Answers one call, given as its JSON body (`{ op, resource, args, ctx }`). Never fails:
     /// every refusal is a reply. `authenticated` says whether the HTTP layer accepted the app's
     /// token; it is checked first, before the call is read, in the order of the contract.
@@ -1043,6 +1055,9 @@ impl Host {
         } else {
             None
         };
+        if call.op == "approval.list" || call.op == "approval.answer" {
+            return self.approval(&call, &actor, resource);
+        }
         let sensitive = resource.data_domain.is_some() || call.op == "secret.get";
         if sensitive && self.integrity() == Integrity::Modified {
             let error = HostError::new(
@@ -1059,7 +1074,7 @@ impl Host {
             if resource.kind == ResourceKind::Secret {
                 self.secret(resource, person.as_deref())
             } else {
-                self.execute(&call, resource, started, streamed)
+                self.execute(&call, &actor, resource, started, streamed)
             }
         });
         match result {
@@ -1067,6 +1082,52 @@ impl Host {
                 self.deny(&call, &actor, Some(resource), error)
             }
             other => other,
+        }
+    }
+
+    /// Who answers is who the ticket stands for, with the teams they have now: never what the app
+    /// says.
+    fn approval(&self, call: &check::Call, actor: &Actor, resource: &Resource) -> OpResult {
+        let people = &self.setup.people;
+        let by = people
+            .person_of(actor)
+            .ok()
+            .map(|person| approvals::Member {
+                teams: people.person(&person).map(|p| p.teams).unwrap_or_default(),
+                person,
+            });
+        let Some(by) = by else {
+            let error = HostError::new(
+                ErrorKind::PersonUnknown,
+                "An approval needs the ticket of a person of the organization.",
+            );
+            return self.deny(call, actor, Some(resource), error);
+        };
+        let db = self
+            .databases
+            .get(&resource.name)
+            .ok_or_else(|| internal("database not opened"))?;
+        let answers = call.op == "approval.answer";
+        let result = self.simulated(call, || {
+            lock(db).runs(&self.setup.clock, |work, now| {
+                if answers {
+                    work.answer_approval(&call.args, &by, now)
+                } else {
+                    work.approvals(&by)
+                }
+            })
+        });
+        match result {
+            Err(error) if error.kind == ErrorKind::PermissionDenied => {
+                self.deny(call, actor, Some(resource), error)
+            }
+            Ok(done) => {
+                if answers {
+                    self.record(call, "allow", None, actor, Some(resource), None);
+                }
+                Ok(done)
+            }
+            Err(error) => Err(error),
         }
     }
 
@@ -1154,7 +1215,7 @@ impl Host {
         }
         if self.integrity() == Integrity::Modified {
             let message = match call.op.as_str() {
-                "email.send" | "notification.send" => {
+                "email.send" | "email.get" | "notification.send" => {
                     "This installation was modified: sending is paused."
                 }
                 "http.fetch" => "This installation was modified: calling outside is paused.",
@@ -1180,6 +1241,12 @@ impl Host {
             "people.search" => Ok(people::search(&self.setup.people, &call.args, with_teams)),
             "teams.list" => Ok(people::teams(&self.setup.people)),
             "notification.send" => self.notify(&call.args),
+            "email.get" => lock(&self.store).mail_state(
+                call.args
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            ),
             _ => self.send_mail(call, actor),
         })
     }
@@ -1373,10 +1440,21 @@ impl Host {
         } else {
             "captured"
         };
+        let known =
+            |id: String| json!({ "message_id": id, "deduplicated": true, "status": status });
+        if let Some(asked) = &draft.id
+            && let Some(id) = lock(&self.store).mail_named(asked)?
+        {
+            return Ok(known(id));
+        }
         if let Some(key) = &draft.idempotency_key {
             let since = clock::add_seconds(&now, -86_400).unwrap_or_default();
-            if let Some(id) = lock(&self.store).mail_with_key(key, &since)? {
-                return Ok(json!({ "message_id": id, "deduplicated": true, "status": status }));
+            let store = lock(&self.store);
+            if let Some(id) = store.mail_with_key(key, &since)? {
+                if let Some(asked) = &draft.id {
+                    store.alias_mail(asked, &id)?;
+                }
+                return Ok(known(id));
             }
         }
         let mut mail = draft.mail;
@@ -1386,7 +1464,7 @@ impl Host {
             i64::try_from(recipients).unwrap_or(i64::MAX),
         )?;
         let store = lock(&self.store);
-        mail.message_id = store.next_id("eml");
+        mail.message_id = draft.id.unwrap_or_else(|| store.next_id("eml"));
         // Queued before it is written down as sent: a call tried again after a failure here
         // must not be told it already went.
         if let Some(mailer) = &self.mailer {
@@ -1398,11 +1476,26 @@ impl Host {
                 )
             })?;
         }
+        let mut kept = mail.to_json();
+        // On a server the content is the queue's, which erases it once the mail left.
+        if self.mailer.is_some()
+            && let Some(fields) = kept.as_object_mut()
+        {
+            fields.insert("text".to_owned(), Value::Null);
+            fields.insert("html".to_owned(), Value::Null);
+        }
         store.save_mail(
             &mail.message_id,
             &now,
             draft.idempotency_key.as_deref(),
-            &mail.to_json(),
+            &kept,
+        )?;
+        store.trace_mail(
+            &mail,
+            draft.thread.as_deref(),
+            &draft.recipients,
+            status,
+            &now,
         )?;
         drop(store);
         if let Some(dir) = self.mail_dir.as_ref().filter(|_| self.mailer.is_none()) {
@@ -1511,7 +1604,7 @@ impl Host {
     /// # Errors
     /// When the database fails.
     pub fn start_cron(&self, name: &str, scheduled_at: &str) -> Result<(), HostError> {
-        self.work(|work, now| work.start(&cron_run(name, scheduled_at), now))
+        self.work(|work, now| work.start(&cron_run(name, scheduled_at), now, None))
     }
 
     /// What another service posted at `/_sf/hooks/<name>`. It hears "received" once the delivery
@@ -1542,7 +1635,7 @@ impl Host {
                 "key": id,
                 "input": { "id": id, "event": event, "data": data },
             });
-            if let Err(error) = self.work(|work, now| work.start(&run, now)) {
+            if let Err(error) = self.work(|work, now| work.start(&run, now, None)) {
                 let status = match error.kind {
                     ErrorKind::TooLarge => 413,
                     _ => 503,
@@ -1561,7 +1654,7 @@ impl Host {
         let run = cron_run(name, &self.setup.clock.now());
         let id = run.get("id").and_then(Value::as_str).unwrap_or_default();
         self.work(|work, now| {
-            work.start(&run, now)?;
+            work.start(&run, now, None)?;
             Ok(work.lease(now, Some(id), 1)?.pop())
         })
     }
@@ -1620,6 +1713,7 @@ impl Host {
     fn execute(
         &self,
         call: &check::Call,
+        actor: &Actor,
         resource: &Resource,
         started: clock::Started,
         streamed: bool,
@@ -1650,7 +1744,13 @@ impl Host {
                 let mut db = lock(db);
                 let clock = &self.setup.clock;
                 let result = match call.op.as_str() {
-                    "database.batch" => db.batch(args, clock, started, room),
+                    "database.batch" => {
+                        let by = match actor {
+                            Actor::User(person) => Some(person.as_str()),
+                            _ => None,
+                        };
+                        db.batch(args, clock, started, room, by)
+                    }
                     "database.run" => db.runs(clock, |work, _| work.find(args)),
                     "database.search" => db.search(args, clock, started, room),
                     _ => db.query(args, clock, started, room),

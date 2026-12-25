@@ -34,7 +34,7 @@ import type { Quotas } from "./quotas.ts";
 import type { HostState } from "./state.ts";
 import type { Telemetry } from "./telemetry.ts";
 import { Uploads, type NewUpload, type UploadState } from "./uploads.ts";
-import type { Work } from "./work.ts";
+import type { Member, Work } from "./work.ts";
 
 export type Resource = RecordingHeader["resources"][number];
 export type Actor = AuditEvent["actor"];
@@ -132,10 +132,14 @@ export interface AuditLog {
 /** A database resource: the in-memory host runs it here, a cloud host in its own object. */
 export interface DatabaseAccess {
   query(name: string, args: unknown): unknown;
-  batch(name: string, args: unknown): unknown;
+  /** `by`: the person of the ticket, who starts the runs of the batch. */
+  batch(name: string, args: unknown, by: string | null): unknown;
   search(name: string, args: unknown): unknown;
   /** The run of a name, by its id or its key (`database.run`). */
   run(name: string, args: unknown): unknown;
+  /** The approvals that wait for a person (`approval.list`), and their answer. */
+  approvals(name: string, by: Member): unknown;
+  answer(name: string, args: unknown, by: Member): unknown;
 }
 
 /** What an address from `blob.url` lets its holder do, for the host to sign. */
@@ -244,8 +248,10 @@ export function localDatabases(
   };
   return {
     query: (name, args) => get(name).query(args as never),
-    batch: (name, args) => get(name).batch(args as never, Date.parse(now())),
+    batch: (name, args, by) => get(name).batch(args as never, Date.parse(now()), by),
     run: (name, args) => get(name).run(args as never),
+    approvals: (name, by) => get(name).approvals(by),
+    answer: (name, args, by) => get(name).answer(args as never, by, Date.parse(now())),
     search: (name, args) => get(name).search(args as never),
   };
 }
@@ -430,7 +436,7 @@ export class Host {
       }
       if (this.#setup.integrity === "modified") {
         const what =
-          call.op === "email.send" || call.op === "notification.send"
+          call.op.startsWith("email.") || call.op === "notification.send"
             ? "sending"
             : call.op === "http.fetch"
               ? "calling outside"
@@ -450,6 +456,10 @@ export class Host {
       if (call.op === "teams.list") return this.#guard(call, () => this.#teams());
       if (call.op === "notification.send")
         return this.#guard(call, () => this.#notification(call.args));
+      if (call.op === "email.get")
+        return this.#guard(call, () => ({
+          mail: this.#deps.state.mail(operations["email.get"].args.parse(call.args).id),
+        }));
       return this.#guard(call, () =>
         this.#email(call, actor, operations["email.send"].args.parse(call.args)),
       );
@@ -518,6 +528,27 @@ export class Host {
       }
       person = id;
     }
+    // Who answers is who the ticket stands for, with the teams they have now: never what the app says.
+    if (call.op === "approval.list" || call.op === "approval.answer") {
+      const id = actor.kind === "user" ? actor.id : null;
+      const member = id === null ? null : this.#active(id);
+      if (id === null || member === null)
+        return deny(
+          fail("person_unknown", "An approval needs the ticket of a person of the organization."),
+          actor,
+          resource,
+        );
+      const by = { person: id, teams: member.teams };
+      const { databases } = this.#deps;
+      const args = operations[call.op].args.parse(call.args);
+      if (call.op === "approval.list")
+        return this.#guard(call, () => databases.approvals(resource.name, by));
+      const reply = await this.#guard(call, () => databases.answer(resource.name, args, by));
+      if (reply.ok) this.#record(call, "allow", null, actor, resource, null);
+      return !reply.ok && reply.error.kind === "permission_denied"
+        ? deny(reply, actor, resource)
+        : reply;
+    }
     const sensitive = resource.data_domain !== undefined || call.op === "secret.get";
     if (sensitive && this.#setup.integrity === "modified") {
       return deny(
@@ -533,7 +564,7 @@ export class Host {
     const reply = await this.#guard(call, () =>
       call.op === "secret.get"
         ? this.#secret(resource, person)
-        : this.#execute(call.op, resource, args),
+        : this.#execute(call.op, resource, args, actor),
     );
     return !reply.ok && reply.error.kind === "permission_denied"
       ? deny(reply, actor, resource)
@@ -859,7 +890,12 @@ export class Host {
     };
   }
 
-  #execute(op: OpName, resource: Resource, a: Record<string, unknown>): unknown | Promise<unknown> {
+  #execute(
+    op: OpName,
+    resource: Resource,
+    a: Record<string, unknown>,
+    actor: Actor,
+  ): unknown | Promise<unknown> {
     const { state, databases } = this.#deps;
     const name = resource.name;
     switch (op) {
@@ -867,7 +903,7 @@ export class Host {
         return databases.query(name, a);
       case "database.batch":
         this.#checkWork(name, a.work as Work | undefined);
-        return databases.batch(name, a);
+        return databases.batch(name, a, actor.kind === "user" ? actor.id : null);
       case "database.search":
         return databases.search(name, a);
       case "database.run":
@@ -1063,7 +1099,7 @@ export class Host {
   #email(call: Call, actor: Actor, a: z.output<(typeof operations)["email.send"]["args"]>) {
     const { state } = this.#deps;
     const status = this.#deps.mailStatus;
-    const known = a.idempotency_key === undefined ? null : state.mailKey(a.idempotency_key);
+    const known = state.sentMail(a.id, a.idempotency_key);
     if (known !== null) return { message_id: known, deduplicated: true, status };
     const resolve = (r: (typeof a.to)[number]): Mailbox => {
       if ("email" in r) return r;
@@ -1104,7 +1140,7 @@ export class Host {
       );
     }
     this.#deps.quotas.take("mail_recipients", to.length + cc.length + bcc.length);
-    const id = this.#deps.nextId("eml");
+    const id = a.id ?? this.#deps.nextId("eml");
     this.#deps.mail({
       message_id: id,
       at: this.#deps.now(),
@@ -1122,7 +1158,21 @@ export class Host {
       actor,
     });
     // Once taken: a mail the host refused (its daily limit) can be sent again under its key.
-    if (a.idempotency_key !== undefined) state.rememberMailKey(a.idempotency_key, id);
+    const asked = [...a.to, ...(a.cc ?? []), ...(a.bcc ?? [])];
+    state.addMail(
+      {
+        id,
+        key: a.idempotency_key ?? null,
+        subject: a.subject,
+        tag: a.tag ?? null,
+        thread: a.thread ?? null,
+      },
+      [...to, ...cc, ...bcc].map(({ email }, i) => {
+        const as = asked[i];
+        return { email, person: as !== undefined && "person" in as ? as.person : null };
+      }),
+      status,
+    );
     return { message_id: id, deduplicated: false, status };
   }
 

@@ -181,6 +181,28 @@ const Mailbox = z.strictObject({
  */
 const Recipient = z.union([Mailbox, z.strictObject({ person: z.string().min(1).max(128) })]);
 
+/** The SDK draws it before the mail leaves, so that the app can keep it with its own rows. */
+const MailId = z.string().regex(/^eml_[A-Za-z0-9_-]{1,64}$/);
+const MailThread = z.string().min(1).max(200);
+
+/**
+ * What became of a mail for one recipient. `captured`: a development host kept it. `sent`: the
+ * provider took it. `delivered`: the recipient's server did. `delayed`: it is tried again.
+ * `blocked`: it did not leave, the Organization no longer writes to that address.
+ */
+export const MailStatus = z.enum([
+  "queued",
+  "captured",
+  "sent",
+  "delivered",
+  "delayed",
+  "bounced",
+  "complained",
+  "blocked",
+  "failed",
+]);
+export type MailStatus = z.infer<typeof MailStatus>;
+
 const Attachment = z.strictObject({
   filename: z.string().min(1).max(255),
   content_type: z.string().min(1).max(255),
@@ -349,8 +371,35 @@ const RunStart = z.strictObject({
 });
 
 /**
- * What a run waits for, under the name of the step that waits: a time, an event, or an event
- * until a time. The host then saves the step: the payload of the event, `null` once it is late.
+ * A question to people, kept by the host and not by the app: who may answer is checked when they
+ * do. One "no" declines it; it is approved once `need` people said yes.
+ */
+const Approval = z.strictObject({
+  title: z.string().min(1).max(200),
+  /** What they decide on, by label: `{ amount: 5000 }`. */
+  show: z.record(z.string().min(1).max(64), z.json()).optional(),
+  /** Who may answer: people, and those who are in a team when they answer. */
+  to: z
+    .array(z.union([z.strictObject({ person: PersonId }), z.strictObject({ team: TeamId })]))
+    .min(1)
+    .max(50),
+  /** How many must say yes; default: one. */
+  need: z.int().min(1).max(50).optional(),
+  /** Whoever started the run may answer as well; they may not by default. */
+  self: z.boolean().optional(),
+});
+
+const Answer = z.strictObject({
+  person: z.string(),
+  approved: z.boolean(),
+  comment: z.string().nullable(),
+  at: Timestamp,
+});
+
+/**
+ * What a run waits for, under the name of the step that waits: a time, an event, an approval, or
+ * one of these two until a time. The host then saves the step: the payload of the event, `null`
+ * once it is late; for an approval its `status` and its `answers`.
  */
 const RunWait = z
   .strictObject({
@@ -365,11 +414,17 @@ const RunWait = z
           .optional(),
       })
       .optional(),
+    approval: Approval.optional(),
   })
-  .refine((w) => w.at !== undefined || w.event !== undefined, {
-    message: "give a time, an event, or both",
-    path: ["at"],
-  });
+  .refine(
+    (w) =>
+      (w.at ?? w.event ?? w.approval) !== undefined &&
+      (w.event === undefined || w.approval === undefined),
+    {
+      message: "give a time, an event or an approval, or one of these two and a time",
+      path: ["at"],
+    },
+  );
 
 /**
  * What is saved in the same transaction as the statements of a batch: all of it, or nothing. A
@@ -560,6 +615,46 @@ export const operations = {
           error: z.string().optional(),
         })
         .nullable(),
+    }),
+  },
+  /** The approvals this app asks for that wait for the person of the ticket. */
+  "approval.list": {
+    kind: "database",
+    args: z.strictObject({}),
+    result: z.strictObject({
+      approvals: z.array(
+        z.strictObject({
+          run: z.string(),
+          step: z.string(),
+          /** The workflow that asks. */
+          name: z.string(),
+          title: z.string(),
+          show: z.record(z.string(), z.json()),
+          asked_at: Timestamp,
+          /** After it, it is too late to answer. */
+          until: Timestamp.nullable(),
+          need: z.int(),
+          answers: z.array(Answer),
+        }),
+      ),
+    }),
+  },
+  /**
+   * The answer of the person of the ticket: one of those asked, now, and not who started the run
+   * unless the approval says so.
+   */
+  "approval.answer": {
+    kind: "database",
+    args: z.strictObject({
+      run: RunId,
+      step: StepName,
+      approved: z.boolean(),
+      comment: z.string().max(2000).optional(),
+    }),
+    result: z.strictObject({
+      status: z.enum(["open", "approved", "declined"]),
+      /** How many more must say yes. */
+      missing: z.int().nonnegative(),
     }),
   },
   "kv.get": {
@@ -816,6 +911,10 @@ export const operations = {
           .optional(),
         /** Two sends with the same key within 24 hours send one mail. */
         idempotency_key: z.string().min(1).max(256).optional(),
+        /** The id the mail takes, drawn by the SDK: a second send with it sends nothing. */
+        id: MailId.optional(),
+        /** What the mail is about, in the app's own words (the id of an invoice). */
+        thread: MailThread.optional(),
       })
       .refine((a) => a.text !== undefined || a.html !== undefined, {
         message: "give text, html or both",
@@ -828,6 +927,35 @@ export const operations = {
       message_id: z.string(),
       deduplicated: z.boolean(),
       status: z.enum(["queued", "captured"]),
+    }),
+  },
+  /** What became of a mail of this app, for 30 days: null when it knows none of this id. */
+  "email.get": {
+    kind: "email",
+    args: z.strictObject({ id: MailId }),
+    result: z.strictObject({
+      mail: z
+        .strictObject({
+          id: z.string(),
+          at: Timestamp,
+          subject: z.string(),
+          tag: z.string().nullable(),
+          thread: z.string().nullable(),
+          /** The state that asks for the most attention among the recipients'. */
+          status: MailStatus,
+          recipients: z.array(
+            z.strictObject({
+              /** One or the other: a person's address stays unknown to the app. */
+              email: z.string().optional(),
+              person: PersonId.optional(),
+              status: MailStatus,
+              at: Timestamp,
+              /** What the recipient's server or the provider said. */
+              reason: z.string().nullable(),
+            }),
+          ),
+        })
+        .nullable(),
     }),
   },
   /**
@@ -1340,6 +1468,7 @@ export const operations = {
 /** The ops guarded by a Trust permission instead of a declared resource, and that permission. */
 export const permissionOps = {
   "email.send": "email.send",
+  "email.get": "email.send",
   "notification.send": "notifications.in-app",
   "http.fetch": "network.fetch",
   "people.get": "directory.members.read",
