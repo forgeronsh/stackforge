@@ -204,6 +204,8 @@ export {
   type DueRun,
   type Start,
   type LeasedRun,
+  follows,
+  stepsAtRest,
   type Member,
   type RunOutcome,
   type Work,

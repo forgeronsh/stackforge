@@ -708,12 +708,12 @@ impl Server {
                     fence: config.fence(),
                     slot_policy: config.policy.clone(),
                     integrity: watch.clone(),
+                    trust: Arc::clone(&trust),
                     sink: Arc::clone(&sink),
                     org: org.clone(),
                     admin: admin.clone(),
                     bridges: Arc::clone(&bridges),
                     mail: mail.clone(),
-                    trust: Arc::clone(&trust),
                 },
                 known.clone(),
                 always_on.map(|a| a.name.clone()).collect(),
@@ -1269,6 +1269,7 @@ fn boot_app(
         upstream,
         tickets,
         app_sink,
+        None,
     ));
     let monitor = slot.spawn_monitor();
     let dir = spec.bundle_dir.clone();

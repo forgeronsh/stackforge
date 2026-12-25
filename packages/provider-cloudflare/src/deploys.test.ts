@@ -654,10 +654,14 @@ describe("stackforge deploy against Forgeron Cloud", () => {
         restore: "none",
       });
     expect(await back()).toMatchObject({ status: 409, body: { error: { code: "SF6005" } } });
+    // Nor does a workflow it started go on with it.
+    const gone = async () => (await org("goneVersion", "lea.notes", digest)).result;
+    expect(await gone()).toContain("revoked");
 
     // Lifted, both orders let it come back.
     for (const { order: id } of [signed, harmful])
       expect(await operator("stops/lift", { order: id })).toMatchObject({ ok: true, waiting: [] });
+    expect(await gone()).toBeNull();
     expect(await back()).toMatchObject({ status: 201, body: { state: "live" } });
     expect((await open()).status).not.toBe(503);
     await deploy(lea, "1.4.1");
