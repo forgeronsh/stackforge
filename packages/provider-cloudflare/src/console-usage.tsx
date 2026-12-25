@@ -108,7 +108,7 @@ function Plot({
 }
 
 const figure = (n: number) =>
-  n >= 10_000 ? `${count(Math.round(n / 1000))}k` : count(Math.round(n * 10) / 10);
+  n >= 1000 ? `${count(Math.round(n / 100) / 10)}k` : count(Math.round(n * 10) / 10);
 
 export function usagePage(here: OrgHere, metric: Metric, data: UsageData): Rendered {
   const { org, now } = here;

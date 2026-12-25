@@ -343,8 +343,9 @@ describe("the console, without the CLI", () => {
     }
     // The pages that moved lead to where their content is.
     for (const [old, now] of [
-      ["updates", "/orgs/acme"],
-      ["audit", "https://acme.forgeron.test/admin/audit"],
+      ["updates", "/orgs/acme/apps"],
+      // Administration keeps the audit log; this Organization has not received it yet.
+      ["audit", "/orgs/acme/settings"],
     ] as const) {
       const moved = await at(`${CONSOLE}/orgs/acme/${old}`, { cookie });
       expect({ old, status: moved.status, to: moved.headers.get("location") }).toEqual({
