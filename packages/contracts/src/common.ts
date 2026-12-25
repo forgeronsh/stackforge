@@ -34,3 +34,13 @@ export const OwnedIdSchema = z
   .max(80)
   .regex(/^[a-z][a-z0-9-]{0,38}(\.[a-z][a-z0-9-]{0,38}){1,2}$/)
   .meta({ id: "OwnedId", description: "<owner>.<name>, like moreau.crm" });
+
+/** An address of an app, before its own name: `support`. `r-` starts the addresses of replies. */
+export const MAIL_ADDRESS = /^(?!r-)[a-z][a-z0-9-]{0,29}$/;
+
+/** What a setting or a flag is called: `approval.above`, `editor`. */
+export const SettingNameSchema = z
+  .string()
+  .max(80)
+  .regex(/^[a-z][a-zA-Z0-9-]*(\.[a-z][a-zA-Z0-9-]*){0,2}$/)
+  .meta({ id: "SettingName" });

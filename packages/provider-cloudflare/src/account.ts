@@ -220,7 +220,9 @@ const sectionOf = (action: string | undefined): string =>
     ? ""
     : action === "invite" || action?.startsWith("invitations/") || action?.startsWith("members/")
       ? "/settings/members"
-      : "/settings";
+      : action?.startsWith("domains/")
+        ? "/hosting/domains"
+        : "/settings";
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 
 export async function accountService(
@@ -876,6 +878,31 @@ export async function accountService(
       const by = await org.memberByEmail(who.email);
       await org.revokeMcpConnection(text(form.get("connection")), by?.id ?? null);
       return redirect(`${base}/settings/mcp`, NO_STORE, 303);
+    }
+    case "domains/add": {
+      const added = await control.addDomain(
+        handle,
+        text(form.get("app")),
+        text(form.get("host")).trim().toLowerCase(),
+        `@${who.handle}`,
+      );
+      return added.ok
+        ? redirect(`${base}/hosting/domains`, NO_STORE, 303)
+        : fail(added.message.replaceAll("`", ""));
+    }
+    case "domains/check":
+    case "domains/primary":
+    case "domains/remove": {
+      const host = text(form.get("host"));
+      const known =
+        action === "domains/check"
+          ? (await control.checkDomain(handle, host)) !== null
+          : action === "domains/primary"
+            ? await control.setMainDomain(handle, host, `@${who.handle}`)
+            : await control.removeDomain(handle, host, `@${who.handle}`);
+      return known
+        ? redirect(`${base}/hosting/domains`, NO_STORE, 303)
+        : fail("This domain is not connected any more.");
     }
     case "invite": {
       const email = text(form.get("email")).trim().toLowerCase();

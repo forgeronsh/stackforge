@@ -21,6 +21,8 @@ export interface HostingOrg {
     version: string | null;
     live: boolean;
     pending: boolean;
+    /** Nothing of it answers, its data stays: who paused it, and what they said. */
+    paused?: { by: "forgeron" | "organization"; message: string | null };
   }[];
   members: { disabled: boolean }[];
 }
@@ -198,6 +200,13 @@ export function storedOf(facts: HostingFactsView) {
   return { databases, files, server: facts.server, all: databases + files + facts.server };
 }
 
+/** Why a paused app does not answer, for its owner. */
+export const pauseLine = (paused: { by: string; message: string | null }): string =>
+  paused.message ??
+  (paused.by === "forgeron"
+    ? "Forgeron stopped this version. It runs again from a safe version."
+    : "Paused by this Organization. Its data stays.");
+
 /** One line of what happened lately. */
 export interface HostingEvent {
   at: number;
@@ -216,12 +225,25 @@ export function eventsOf(org: HostingOrg, facts: HostingFactsView): HostingEvent
     rollback: "is live again",
     failed: "did not start",
   };
+  // What happens to an app as a whole: no version to name.
+  const whole: Record<string, [words: string, line: string]> = {
+    removed: ["was removed", "Nothing of it runs. It can be put back until its data is erased."],
+    "put-back": ["was put back", "It runs again, with its data."],
+    erased: ["was erased", "Its data is gone, and no backup brings it back."],
+  };
   const events: HostingEvent[] = [];
   for (const h of facts.history) {
     const at = Date.parse(h.at);
-    const words = said[h.action];
-    if (Number.isNaN(at) || words === undefined) continue;
+    if (Number.isNaN(at)) continue;
     const name = appName(h.app, slugOf.get(h.app));
+    const change = whole[h.action];
+    if (change !== undefined) {
+      const [words, line] = change;
+      events.push({ at, title: `${name} ${words}`, line, stamp: appStamp(h.app) });
+      continue;
+    }
+    const words = said[h.action];
+    if (words === undefined) continue;
     events.push({
       at,
       title: `${name} ${h.version} ${h.action === "live" && h.first ? "is installed" : words}`,

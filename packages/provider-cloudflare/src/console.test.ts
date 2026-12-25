@@ -38,6 +38,8 @@ beforeAll(async () => {
       SF_IDENTITY_CA_ID: "forgeron-identity-ca-test",
       SF_IDENTITY_CA_KEY: toBase64(pkcs8),
       SF_TRUST_ROOT: JSON.stringify(trustRoot("forgeron")),
+      SF_DOMAIN: "forgeron.test",
+      SF_DOMAINS_ZONE: "zone",
     },
     loaders: ["LOADER"],
   });
@@ -358,6 +360,27 @@ describe("the console, without the CLI", () => {
     const none = await at(`${CONSOLE}/orgs/acme/hosting/apps/nothing`, { cookie });
     expect(none.status).toBe(404);
     expect(await none.text()).toContain("No such app");
+
+    // A domain of its own: connected to an app, checked, then removed.
+    const domains = `${CONSOLE}/orgs/acme/domains`;
+    const own = { app: "acme.notes", host: "Help.Acme.test" };
+    const unknown = await form(`${domains}/add`, own, cookie);
+    expect(unknown.status).toBe(400);
+    expect(await unknown.text()).toContain("There is no app acme.notes in acme.");
+    await worker.fetch("/__test/install?org=acme", {
+      method: "POST",
+      body: JSON.stringify({ call: { method: "installApp", args: ["acme.notes", {}] } }),
+    });
+    const added = await form(`${domains}/add`, own, cookie);
+    expect(added.headers.get("location")).toBe("/orgs/acme/hosting/domains");
+    expect(await page("/orgs/acme/hosting/domains", cookie)).toContain(
+      "Waiting for its DNS record",
+    );
+    const host = "help.acme.test";
+    for (const action of ["check", "primary", "remove"])
+      expect((await form(`${domains}/${action}`, { host }, cookie)).status).toBe(303);
+    expect(await page("/orgs/acme/hosting/domains", cookie)).not.toContain(host);
+    expect((await form(`${domains}/remove`, { host }, cookie)).status).toBe(400);
 
     // A member invited by mail.
     const invited = await form(

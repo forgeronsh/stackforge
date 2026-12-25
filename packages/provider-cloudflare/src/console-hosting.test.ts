@@ -11,6 +11,7 @@ import {
 } from "./console-facts.ts";
 import { hostedAppPage, hostingPage, type HostingTab } from "./console-hosting.tsx";
 import type { OrganizationView } from "./console-model.ts";
+import type { DomainView } from "./own-domains.ts";
 
 const now = Date.parse("2026-12-20T12:00:00Z");
 const created = Date.parse("2026-12-18T09:00:00Z") / 1000;
@@ -277,6 +278,82 @@ describe("the Hosting pages", () => {
     expect(render({ ...org, apps: [] }, noFacts, "backups")).toContain(
       "The first backup runs tonight",
     );
+  });
+});
+
+describe("the Organization's own domains", () => {
+  const line = { type: "CNAME", name: "help.acme.com", value: "k2x9.domains.forgeron.sh" } as const;
+  const domain = (over: Partial<DomainView>): DomainView => ({
+    host: "help.acme.com",
+    app: "acme.tasks",
+    state: "waiting",
+    reason: "help.acme.com has no CNAME line in the DNS yet.",
+    main: true,
+    checkedAt: "2026-12-20T11:55:00Z",
+    dns: [line],
+    ...over,
+  });
+  const draw = (domains: DomainView[], takesDomains = true, error?: string) =>
+    hostingPage(
+      consoleHere(org, now),
+      "domains",
+      { facts, day, domains, takesDomains },
+      error === undefined ? undefined : { error },
+    );
+  it("are not offered where the platform takes none", () => {
+    expect(draw([], false).html).not.toContain("Your own domains");
+  });
+  it("connect to an app with an address of its own, not to Hub or Administration", () => {
+    const { html } = draw([]);
+    expect(html).toContain('action="/orgs/acme/domains/add"');
+    const options = /<select[^>]*name="app".*?<\/select>/s.exec(html)?.[0] ?? "";
+    expect(options).toContain("acme.tasks");
+    expect(options).not.toMatch(/forgeron\.(hub|admin)/);
+  });
+  it("show the record to add while one is missing, and why", () => {
+    const { html } = draw([domain({})]);
+    expect(html).toContain("Waiting for its DNS record");
+    for (const value of ["CNAME", line.name, line.value, "has no CNAME line"])
+      expect(html).toContain(value);
+    expect(html).toContain('action="/orgs/acme/domains/check"');
+    expect(html).toContain("5 min ago");
+  });
+  it("show no record once live, and let another one become the main address", () => {
+    const live = { state: "live", reason: null } as const;
+    const { html } = draw([domain(live), domain({ ...live, host: "ask.acme.com", main: false })]);
+    expect(html).not.toContain(line.value);
+    expect(html.match(/domains\/primary/g)).toHaveLength(1);
+    expect(html).toContain("Connected");
+  });
+  it("say why one was refused", () => {
+    const { html, status } = draw([], true, "acme.com is a whole domain.");
+    expect(status).toBe(400);
+    expect(html).toContain("acme.com is a whole domain.");
+  });
+});
+
+describe("an app that was paused, removed or put back", () => {
+  it("is said paused, in the list of the apps", () => {
+    const apps = (org.apps ?? []).map((a) =>
+      a.app === "acme.tasks" ? { ...a, paused: { by: "forgeron" as const, message: null } } : a,
+    );
+    expect(render({ ...org, apps }, facts, "apps")).toContain("Paused");
+  });
+  it("is told in the events, with no version", () => {
+    const at = "2026-12-20T11:00:00Z";
+    const history = ["removed", "put-back", "erased"].map((action) => ({
+      app: "acme.tasks",
+      at,
+      action,
+      version: "",
+      first: false,
+    }));
+    const titles = eventsOf(consoleHere(org, now).org, { ...facts, history }).map((e) => e.title);
+    expect(titles.slice(0, 3)).toEqual([
+      "Tasks was removed",
+      "Tasks was put back",
+      "Tasks was erased",
+    ]);
   });
 });
 

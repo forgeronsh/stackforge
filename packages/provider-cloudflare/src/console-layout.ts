@@ -79,6 +79,9 @@ a.fc-line:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
 .fc-row{display:flex;align-items:center;gap:8px}
 .fc-row>.fg-input{flex:1;min-width:0}
 .fc-row>.fg-select{flex:none;width:auto}
+.fc-domain-dns{display:flex;flex-direction:column;align-items:flex-start;gap:10px;max-width:620px;margin:2px 10px 14px 46px}
+.fc-domain-dns p{margin:0;color:var(--ink-3);font-size:13px;overflow-wrap:anywhere}
+.fc-domain-dns>.fc-facts{width:100%}
 
 .fc-page .fg-table-wrap{margin:0 -10px;border:0;border-radius:0;background:none;box-shadow:none}
 .fc-page .fg-table th{height:30px;padding:0 10px;border:0;background:none;color:var(--ink-3);font-weight:400}

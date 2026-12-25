@@ -21,6 +21,7 @@ import {
   storedOf,
   type AppFactsView,
   type HostingFactsView,
+  pauseLine,
 } from "./console-facts.ts";
 import { DAY, busiestOf, slicesOf, totalsOf, type AppMetrics } from "./console-metrics.ts";
 import {
@@ -44,6 +45,7 @@ import {
   Out,
   Page,
   Post,
+  Running,
   Said,
   Sect,
   State,
@@ -137,7 +139,10 @@ function Needs({ here, data }: { here: OrgHere; data: OverviewData }) {
   const admin = adminUrl(org);
   const failed = failedBuilds(data.builds);
   const waiting = org.apps.filter((a) => a.pending);
-  if (org.joined && failed.length + waiting.length === 0) return null;
+  const stopped = org.apps.flatMap((a) =>
+    a.paused?.by === "forgeron" ? [{ ...a, paused: a.paused }] : [],
+  );
+  if (org.joined && failed.length + waiting.length + stopped.length === 0) return null;
   return (
     <Sect title="Needs you">
       <List>
@@ -153,6 +158,15 @@ function Needs({ here, data }: { here: OrgHere; data: OverviewData }) {
             }
           />
         )}
+        {stopped.map((a) => (
+          <Line
+            key={a.app}
+            href={`${base}/apps/${a.slug}`}
+            mark={<Stamp name={appStamp(a.app)} size={24} />}
+            title={`${appName(a.app, a.slug)} is stopped`}
+            sub={pauseLine(a.paused)}
+          />
+        ))}
         {failed.map((b) => (
           <Line
             key={b.id}
@@ -279,13 +293,7 @@ export function overviewPage(here: OrgHere, data: OverviewData, message?: Messag
                       {...(runs === undefined
                         ? {}
                         : { meta: <span className="fc-num">{count(runs)} today</span> })}
-                      end={
-                        a.live ? (
-                          <span className="fg-mono fg-muted">{a.version}</span>
-                        ) : (
-                          <span className="fg-faint">Not live</span>
-                        )
-                      }
+                      end={<Running app={a} />}
                     />
                   );
                 })}
@@ -328,7 +336,7 @@ function AppCard({ org, app }: { org: OrganizationView; app: OrganizationView["a
         <span>{ABOUT[app.app] ?? app.app}</span>
       </span>
       <footer>
-        {app.live ? <Mono>{app.version}</Mono> : <span>Not live yet</span>}
+        <Running app={app} />
         {app.pending ? <State tone="warning">Waiting for approval</State> : null}
       </footer>
     </a>
@@ -441,7 +449,7 @@ export function appPage(here: OrgHere, slug: string, facts: AppFactsView | null)
             <h2>{ABOUT[app.app] ?? name}</h2>
             <p>{app.live ? address.text : "It opens here once a version is live."}</p>
           </div>
-          {app.live ? (
+          {app.live && app.paused === undefined ? (
             <span className="fc-end">
               <Button href={address.url} variant="primary">
                 Open
@@ -452,6 +460,15 @@ export function appPage(here: OrgHere, slug: string, facts: AppFactsView | null)
         </div>
         <div className="fc-two">
           <div className="fc-col">
+            {app.paused === undefined ? null : (
+              <List>
+                <Line
+                  mark={<Status tone="warning" label="" />}
+                  title={app.paused.by === "forgeron" ? "Stopped by Forgeron" : "Paused"}
+                  sub={pauseLine(app.paused)}
+                />
+              </List>
+            )}
             {app.pending ? (
               <List>
                 <Line

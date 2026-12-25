@@ -17,7 +17,11 @@ import {
   type IconDefinition,
 } from "@forgeron/icons";
 import type { QuotaView } from "@stackforge/contracts/host-api";
+import type { BadgeTone } from "@stackforge/ui/badge";
+import { Button } from "@stackforge/ui/button";
+import { Input } from "@stackforge/ui/form";
 import { Icon } from "@stackforge/ui/icon";
+import { Select } from "@stackforge/ui/select";
 import { Status } from "@stackforge/ui/status";
 import type { ReactNode } from "react";
 
@@ -36,7 +40,7 @@ import {
   type HostingFactsView,
 } from "./console-facts.ts";
 import { busiestOf, totalsOf, type AppMetrics } from "./console-metrics.ts";
-import type { OrgHere } from "./console-model.ts";
+import type { Message, OrgHere } from "./console-model.ts";
 import { notFoundPage, shell } from "./console-shell.tsx";
 import {
   Copy,
@@ -50,12 +54,16 @@ import {
   More,
   Page,
   Pills,
+  Post,
   Rows,
+  Running,
+  Said,
   Sect,
   State,
   When,
   type Fact,
 } from "./console-ui.tsx";
+import type { DomainView } from "./own-domains.ts";
 import { REGIONS } from "./region.ts";
 import type { Rendered } from "./sign-in-page.tsx";
 import { Stamp } from "./stamps.tsx";
@@ -72,6 +80,10 @@ export interface HostingData {
   facts: HostingFactsView;
   /** The last 24 hours, app by app. */
   day: AppMetrics[];
+  /** The Organization's own domains, read for their view. */
+  domains?: DomainView[];
+  /** Whether a domain can be connected here. */
+  takesDomains?: boolean;
 }
 
 const Arrow = () => (
@@ -108,13 +120,19 @@ const Node = ({
   </div>
 );
 
-export function hostingPage(here: OrgHere, tab: HostingTab, data: HostingData): Rendered {
+export function hostingPage(
+  here: OrgHere,
+  tab: HostingTab,
+  data: HostingData,
+  message?: Message,
+): Rendered {
   const { org } = here;
   const base = `/orgs/${org.handle}/hosting`;
   const Body = { overview: Overview, apps: Apps, domains: Domains, backups: Backups }[tab];
   return shell(here, org, {
     at: base,
     title: "Hosting",
+    ...(message?.error === undefined ? {} : { status: 400 }),
     views: (
       <Pills
         label="Hosting"
@@ -127,6 +145,7 @@ export function hostingPage(here: OrgHere, tab: HostingTab, data: HostingData): 
     ),
     children: (
       <Page>
+        <Said message={message} />
         <Body here={here} data={data} />
       </Page>
     ),
@@ -281,11 +300,7 @@ function Apps({ here, data }: TabProps) {
           mark: <Stamp name={appStamp(a.app)} size={20} />,
           name: appName(a.app, a.slug),
           cells: [
-            a.live ? (
-              <span className="fg-mono fg-muted">{a.version}</span>
-            ) : (
-              <span className="fg-faint">Not live</span>
-            ),
+            <Running key="v" app={a} />,
             bytesOf(kept?.database ?? null),
             kept?.files === 0 ? (
               <span className="fg-faint">None</span>
@@ -302,35 +317,162 @@ function Apps({ here, data }: TabProps) {
   );
 }
 
+const DOMAIN_STATES: Record<DomainView["state"], [tone: BadgeTone, label: string]> = {
+  waiting: ["warning", "Waiting for its DNS record"],
+  checking: ["warning", "Making its certificate"],
+  live: ["success", "Connected"],
+  broken: ["danger", "Not answering"],
+};
+
+/** One domain of the Organization's own: where it stands, and what it still needs. */
+function OwnDomain({
+  here,
+  domain,
+  alone,
+}: {
+  here: OrgHere;
+  domain: DomainView;
+  /** Whether it is the only one of its app. */
+  alone: boolean;
+}) {
+  const { org, now } = here;
+  const { host, state, reason, checkedAt } = domain;
+  const [tone, label] = DOMAIN_STATES[state];
+  const action = `/orgs/${org.handle}/domains`;
+  const slug = org.apps.find((a) => a.app === domain.app)?.slug;
+  return (
+    <div className="fc-domain">
+      <Line
+        mark={<Stamp name={appStamp(domain.app)} size={20} />}
+        title={<Mono>{host}</Mono>}
+        sub={`Opens ${appName(domain.app, slug)}${domain.main && !alone ? ", at its main address" : ""}`}
+        meta={<State tone={tone}>{label}</State>}
+        end={
+          <>
+            {domain.main || state !== "live" ? null : (
+              <Post action={`${action}/primary`} fields={{ host }} variant="ghost">
+                Make main
+              </Post>
+            )}
+            <Post action={`${action}/remove`} fields={{ host }} variant="ghost">
+              Remove
+            </Post>
+          </>
+        }
+      />
+      {state === "live" ? null : (
+        <div className="fc-domain-dns">
+          <p>
+            {state === "checking"
+              ? "The record is there. The certificate takes a few minutes."
+              : "Add this record where the domain is managed. We look for it on our own, often at first."}
+          </p>
+          {state === "checking" ? null : (
+            <Facts
+              items={domain.dns.flatMap((d): Fact[] => [
+                ["Type", <Mono key="t">{d.type}</Mono>],
+                ["Name", <Copy key="n" value={d.name} />],
+                ["Value", <Copy key="v" value={d.value} />],
+              ])}
+            />
+          )}
+          {reason === null ? null : <p className="fg-muted">{reason.replaceAll("`", "")}</p>}
+          <span className="fc-row">
+            <Post action={`${action}/check`} fields={{ host }}>
+              Check now
+            </Post>
+            {checkedAt === null ? null : (
+              <span className="fg-faint">
+                Last looked at <When at={checkedAt} now={now} />
+              </span>
+            )}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The domains the Organization brings; nothing while the platform takes none. */
+function OwnDomains({ here, data }: TabProps) {
+  const { org } = here;
+  const { domains = [], takesDomains = false } = data;
+  // Hub and Administration open at the Organization's own address only.
+  const open = org.apps.filter(
+    (a) => a.live && (data.facts.apps.find((f) => f.app === a.app)?.paths ?? []).length === 0,
+  );
+  if (domains.length === 0 && !takesDomains) return null;
+  return (
+    <Sect title="Your own domains" line="An app can also answer at an address of your company.">
+      {domains.length === 0 ? null : (
+        <List>
+          {domains.map((d) => (
+            <OwnDomain
+              key={d.host}
+              here={here}
+              domain={d}
+              alone={domains.filter((o) => o.app === d.app).length === 1}
+            />
+          ))}
+        </List>
+      )}
+      {!takesDomains || open.length === 0 ? null : (
+        <form method="post" action={`/orgs/${org.handle}/domains/add`} className="fc-row">
+          <Input
+            name="host"
+            maxLength={253}
+            placeholder="support.example.com"
+            aria-label="Domain to connect"
+            autoCapitalize="none"
+            spellCheck={false}
+            required
+          />
+          <Select
+            name="app"
+            aria-label="App it opens"
+            options={open.map((a) => ({ value: a.app, label: appName(a.app, a.slug) }))}
+          />
+          <Button type="submit" variant="primary">
+            Connect
+          </Button>
+        </form>
+      )}
+    </Sect>
+  );
+}
+
 function Domains({ here, data }: TabProps) {
   const { org } = here;
   return (
-    <Sect title="Included addresses" line="Each app has its own, with its certificate.">
-      <List>
-        <Line
-          mark={<Ic icon={Globe02Icon} />}
-          title={org.name}
-          end={<Copy value={`${org.signIn}/`} text={hostOf(org.signIn)} />}
-        />
-        {org.apps
-          .filter((a) => a.app !== HUB_APP)
-          .map((a) => {
-            const { text, url } = appAddress(
-              org,
-              a,
-              data.facts.apps.find((f) => f.app === a.app)?.paths,
-            );
-            return (
-              <Line
-                key={a.app}
-                mark={<Stamp name={appStamp(a.app)} size={20} />}
-                title={appName(a.app, a.slug)}
-                end={<Copy value={url} text={text} />}
-              />
-            );
-          })}
-      </List>
-    </Sect>
+    <>
+      <OwnDomains here={here} data={data} />
+      <Sect title="Included addresses" line="Each app has its own, with its certificate.">
+        <List>
+          <Line
+            mark={<Ic icon={Globe02Icon} />}
+            title={org.name}
+            end={<Copy value={`${org.signIn}/`} text={hostOf(org.signIn)} />}
+          />
+          {org.apps
+            .filter((a) => a.app !== HUB_APP)
+            .map((a) => {
+              const { text, url } = appAddress(
+                org,
+                a,
+                data.facts.apps.find((f) => f.app === a.app)?.paths,
+              );
+              return (
+                <Line
+                  key={a.app}
+                  mark={<Stamp name={appStamp(a.app)} size={20} />}
+                  title={appName(a.app, a.slug)}
+                  end={<Copy value={url} text={text} />}
+                />
+              );
+            })}
+        </List>
+      </Sect>
+    </>
   );
 }
 
@@ -562,6 +704,7 @@ const QUOTAS: Record<QuotaView["name"], string> = {
   requests: "Requests a minute",
   http_calls: "Calls outside, 24 h",
   mail_recipients: "Mail recipients, 24 h",
+  visits: "Visits without an account, 24 h",
   jobs: "Jobs, 24 h",
   database_bytes: "Database",
   file_bytes: "Files",

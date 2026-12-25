@@ -1,0 +1,298 @@
+{
+  "suite": "host-api/1",
+  "group": "sms",
+  "title": "Text messages: the sms.send permission, whole numbers, audit without content",
+  "header": {
+    "now": "2026-12-17T09:00:00Z",
+    "app": {
+      "id": "moreau.crm",
+      "version": "1.4.0"
+    },
+    "resources": [],
+    "grants": ["sms.send"],
+    "people": {},
+    "tickets": {
+      "tkt_marie": {
+        "kind": "user",
+        "id": "usr_marie"
+      }
+    }
+  },
+  "guarantees": [
+    {
+      "id": "HA-SMS-01",
+      "title": "A granted message keeps the id the app gave, says its parts and is audited without its content",
+      "steps": [
+        {
+          "call": {
+            "op": "sms.send",
+            "resource": null,
+            "args": {
+              "to": "+33612345678",
+              "text": "Roof of the Moreau house",
+              "tag": "visit.late",
+              "id": "sms_1"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "id": "sms_1",
+              "parts": 1,
+              "status": "<string>"
+            }
+          },
+          "audit": [
+            {
+              "op": "sms.send",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ],
+          "audit_excludes": "Moreau house"
+        },
+        {
+          "call": {
+            "op": "sms.send",
+            "resource": null,
+            "args": {
+              "to": "+33612345678",
+              "text": "êêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêê",
+              "tag": "visit.late"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "id": "<string>",
+              "parts": 2,
+              "status": "<string>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-SMS-02",
+      "title": "A number without its country, nothing to say, or the text of a message for a number is malformed_call",
+      "steps": [
+        {
+          "call": {
+            "op": "sms.send",
+            "resource": null,
+            "args": {
+              "to": "0612345678",
+              "text": "Roof of the Moreau house",
+              "tag": "visit.late",
+              "id": "sms_1"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "sms.send",
+            "resource": null,
+            "args": {
+              "to": "+33612345678",
+              "tag": "visit.late",
+              "id": "sms_1"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "sms.send",
+            "resource": null,
+            "args": {
+              "to": "+33612345678",
+              "text": "",
+              "tag": "visit.late",
+              "id": "sms_1"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "sms.send",
+            "resource": null,
+            "args": {
+              "to": "+33612345678",
+              "text": "Roof of the Moreau house",
+              "tag": "visit.late",
+              "id": "sms_1",
+              "message": {
+                "id": "msg_1",
+                "at": "2026-12-17T09:00:00Z",
+                "wait": true
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-SMS-03",
+      "title": "A person who is not in the Organization is precondition_failed",
+      "steps": [
+        {
+          "call": {
+            "op": "sms.send",
+            "resource": null,
+            "args": {
+              "to": {
+                "person": "usr_nobody"
+              },
+              "text": "Roof of the Moreau house",
+              "tag": "visit.late",
+              "id": "sms_1"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed",
+              "code": "SF4012"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-SMS-04",
+      "title": "Nothing is known of a message never sent",
+      "steps": [
+        {
+          "call": {
+            "op": "sms.get",
+            "resource": null,
+            "args": {
+              "id": "sms_9"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "sms": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-SMS-05",
+      "title": "Without sms.send, permission_denied",
+      "header": {
+        "grants": []
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "sms.send",
+            "resource": null,
+            "args": {
+              "to": "+33612345678",
+              "text": "Roof of the Moreau house",
+              "tag": "visit.late",
+              "id": "sms_1"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "sms.send"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "sms.get",
+            "resource": null,
+            "args": {
+              "id": "sms_9"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "sms.send"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

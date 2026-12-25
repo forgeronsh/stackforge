@@ -317,6 +317,20 @@ const DEPLOY_STATES: Record<Deploy["state"], [BadgeTone | null, string]> = {
   "waiting-approval": ["warning", "Waiting for approval"],
 };
 
+/** Where an app is: paused, live in a version, or not live yet. */
+export const Running = ({
+  app,
+}: {
+  app: { live: boolean; version: string | null; paused?: object };
+}) =>
+  app.paused !== undefined ? (
+    <State tone="warning">Paused</State>
+  ) : app.live ? (
+    <span className="fg-mono fg-muted">{app.version}</span>
+  ) : (
+    <span className="fg-faint">Not live</span>
+  );
+
 /** Where a build is. */
 export function BuildState({ state }: { state: Deploy["state"] }) {
   const [tone, label] = DEPLOY_STATES[state];

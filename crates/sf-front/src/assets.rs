@@ -12,7 +12,8 @@
 //!
 //! Files under `/_sf/pages/` have a hash in their name: cached for a year. Every other file is
 //! revalidated, with an `ETag` (the file's SHA-256), and a matching `If-None-Match` gets a 304.
-//! No page of another address may show an app's page in a frame.
+//! No page of another address may show an app's page in a frame, but for the `embed` pages at its
+//! public address, for the sites an admin listed (`public.rs`).
 
 use std::path::{Component, Path, PathBuf};
 
@@ -24,6 +25,10 @@ use sha2::{Digest, Sha256};
 pub const APP_PATHS: [&str; 4] = ["/api", "/mcp", "/cli", "/__stackforge"];
 /// Where the build puts the pages' module and stylesheet, hashed.
 pub const IMMUTABLE_PREFIX: &str = "/_sf/pages/";
+/// Where the build puts what the public address serves of the pages open to anyone.
+pub const PUBLIC_PREFIX: &str = "/_sf/public/";
+/// Of it, their module and stylesheet, hashed.
+const PUBLIC_IMMUTABLE_PREFIX: &str = "/_sf/public/pages/";
 
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 const REVALIDATE: &str = "no-cache";
@@ -65,7 +70,8 @@ pub fn answer(assets: Option<&Path>, method: &Method, path: &str, headers: &Head
     Answer::App
 }
 
-pub(crate) fn is_app_path(path: &str) -> bool {
+#[must_use]
+pub fn is_app_path(path: &str) -> bool {
     APP_PATHS.iter().any(|p| {
         path == *p
             || path
@@ -91,7 +97,7 @@ pub fn is_navigation(method: &Method, headers: &HeaderMap) -> bool {
     }
 }
 
-fn file_for(root: &Path, path: &str) -> Option<PathBuf> {
+pub(crate) fn file_for(root: &Path, path: &str) -> Option<PathBuf> {
     let mut relative = path.trim_start_matches('/').to_owned();
     if relative.is_empty() || relative.ends_with('/') {
         relative.push_str("index.html");
@@ -126,7 +132,9 @@ pub async fn serve(
         bytes = inject_before_body_end(&bytes, script);
     }
     let etag = etag(&bytes);
-    let immutable = request_path.starts_with(IMMUTABLE_PREFIX);
+    let immutable = [IMMUTABLE_PREFIX, PUBLIC_IMMUTABLE_PREFIX]
+        .iter()
+        .any(|prefix| request_path.starts_with(prefix));
     let fresh = headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())

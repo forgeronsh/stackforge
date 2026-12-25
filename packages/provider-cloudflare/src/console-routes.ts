@@ -189,11 +189,14 @@ export async function organizationRoute(
 
   const hosting = HOSTING[section];
   if (hosting !== undefined) {
-    const [facts, last] = await Promise.all([
+    const control = hosting === "domains" ? door.control?.() : undefined;
+    const [facts, last, domains, takesDomains] = await Promise.all([
       host.hosting(),
       hosting === "overview" || hosting === "apps" ? day() : [],
+      control?.domains(handle) ?? [],
+      control?.takesDomains() ?? false,
     ]);
-    return hostingPage(here, hosting, { facts, day: last });
+    return hostingPage(here, hosting, { facts, day: last, domains, takesDomains }, message);
   }
   switch (section) {
     case "": {
@@ -431,6 +434,7 @@ async function organizationView(
       version: a.version,
       live: a.digest !== null,
       pending: a.pending,
+      ...(a.paused === undefined ? {} : { paused: { by: a.paused.by, message: a.paused.message } }),
     })),
     members: people
       .filter((p) => p.kind === "member")

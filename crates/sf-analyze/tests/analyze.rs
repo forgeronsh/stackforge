@@ -38,7 +38,7 @@ fn the_crm_reads_clean() {
     let diagnostics = serde_json::to_value(&analysis.diagnostics).unwrap();
     assert_eq!(diagnostics, json!([]), "{diagnostics:#}");
     assert!(!analysis.has_errors());
-    assert_eq!(analysis.files_checked, 24);
+    assert_eq!(analysis.files_checked, 26);
     let names: Vec<&str> = analysis
         .migrations
         .iter()
@@ -102,6 +102,8 @@ fn the_skeleton_lists_definitions_as_the_worker_compares_them() {
         ("value_object", "app", "CompanyId"),
         ("value_object", "app", "PersonId"),
         ("event", "deals", "deal.moved"),
+        ("setting", "deals", "deals.stale-after"),
+        ("flag", "deals", "deals.new-board"),
         ("job", "deals", "remind-stale"),
         ("schedule", "deals", "deal-follow-up"),
         ("page", "deals", "deals.board"),
@@ -196,8 +198,12 @@ fn the_manifest_reads_the_literals_and_resolves_the_defaults() {
     );
     assert_eq!(m["jobs"]["remind-stale"]["timezone"], "Europe/Paris");
     assert_eq!(
-        m["events"]["emits"]["deal.moved"]["payload"],
-        "deal.moved.payload"
+        m["events"]["emits"]["deal.moved"],
+        json!({
+            "payload": "deal.moved.payload",
+            "description": "A deal changed stage.",
+            "webhook": true
+        })
     );
     assert_eq!(
         m["events"]["handlers"]["create-invoice-draft"],
@@ -206,6 +212,25 @@ fn the_manifest_reads_the_literals_and_resolves_the_defaults() {
     assert_eq!(
         m["messages"]["deal-stale"]["channels"],
         json!(["in-app", "email"])
+    );
+    assert_eq!(
+        m["settings"],
+        json!({ "deals.stale-after": {
+            "module": "deals",
+            "label": "Days before a deal is stale",
+            "scope": "team",
+            "required": false,
+            "schema": "deals.stale-after.schema",
+        } })
+    );
+    assert_eq!(
+        m["flags"],
+        json!({ "deals.new-board": {
+            "module": "deals",
+            "description": "The new board of the pipeline.",
+            "default": false,
+            "until": "2027-03-31",
+        } })
     );
     assert_eq!(
         m["access"]["levels"],
@@ -382,7 +407,8 @@ fn what_no_host_serves_yet_is_refused_and_never_asked_for() {
             r#"import { app } from "@stackforge/sdk";
 export default app({
   id: "a.b", name: "A", modules: ["deals"],
-  connectors: { crm: { provider: "x" } },
+  permissions: { "connectors.use": { level: "sensitive", why: "Reads the CRM." } },
+  connectors: { crm: { type: "salesforce" } },
   data: [{ domain: "a.customers", mode: "read", fields: ["name"], why: "Names." }],
 });
 "#,
@@ -399,29 +425,16 @@ export default bridge({ major: 1, provides: { moved: { event: "deal.moved" }, mo
 export const paid = trigger({ name: "paid", on: on.event("invoice.paid", { mode: "queue", from: "acme.billing" }) }, async () => {});
 "#,
         ),
-        (
-            "modules/deals/messages/late.message.ts",
-            r#"import { message, z } from "@stackforge/sdk";
-export const late = message({ name: "late", payload: z.object({}) }, { sms: () => ({ text: "x" }), chat: () => ({ text: "x" }) });
-"#,
-        ),
     ];
     let found = messages(&files, "SF1039");
-    for what in [
-        "connectors",
-        "`data`",
-        "(`moved`)",
-        "(`from`)",
-        "the sms channel",
-        "the chat channel",
-    ] {
+    for what in ["(`crm`)", "`data`", "(`moved`)", "(`from`)"] {
         assert_eq!(
             found.iter().filter(|m| m.contains(what)).count(),
             1,
             "{what}: {found:#?}"
         );
     }
-    assert_eq!(found.len(), 6, "{found:#?}");
+    assert_eq!(found.len(), 4, "{found:#?}");
     // Asking for the permission would not help.
     assert_eq!(messages(&files, "SF1020"), Vec::<String>::new());
 }
@@ -621,6 +634,144 @@ export default app({ id: "a.b", name: "A", modules: ["deals"] });
 }
 
 #[test]
+fn what_is_open_to_anyone_is_in_the_manifest() {
+    let files = [
+        (
+            "app.ts",
+            r#"import { app } from "@stackforge/sdk";
+export default app({ id: "a.b", name: "A", modules: ["site"], permissions: { "public.expose": { level: "sensitive", why: "Visitors write." } } });
+"#,
+        ),
+        (
+            "modules/site/actions/send.action.ts",
+            r#"import { action, z } from "@stackforge/sdk";
+export const send = action({ name: "site.send", description: "Sends.", access: "read", audience: "public", asApp: "Count.", input: z.object({}), rateLimit: { per: "caller", max: 5, window: "1h" } }, () => {});
+"#,
+        ),
+        (
+            "modules/site/data/tables/posts.table.ts",
+            r#"import { table, z } from "@stackforge/sdk";
+export const posts = table("posts", { row: z.object({ id: z.string(), title: z.string() }), outside: { public: { insert: true, read: { title: "x", id: "y" }, columns: ["title"] } } });
+"#,
+        ),
+    ];
+    let analysis = analyze_sources(&files.map(|(path, text)| SourceFile {
+        path: path.to_owned(),
+        text: text.to_owned(),
+    }))
+    .unwrap();
+    // Only that it has no test.
+    assert_eq!(codes(&analysis), ["SF1001"]);
+    let send = &analysis.manifest["actions"]["site.send"];
+    assert_eq!(send["audience"], "public");
+    assert_eq!(send["asApp"], "Count.");
+    assert_eq!(
+        analysis.manifest["tables"]["posts"]["outside"],
+        json!({ "public": { "insert": true, "read": { "id": "y", "title": "x" }, "columns": ["title"] } })
+    );
+    assert_eq!(
+        analysis.manifest["permissions"]["public.expose"]["targets"],
+        json!([
+            "posts.title",
+            "posts:add",
+            r#"posts?{"id":"y","title":"x"}"#,
+            "site.send"
+        ])
+    );
+}
+
+#[test]
+fn what_is_open_to_guests_is_in_the_manifest() {
+    let files = [
+        (
+            "app.ts",
+            r#"import { app } from "@stackforge/sdk";
+export default app({ id: "a.b", name: "A", modules: ["site"], guests: { signUp: "invited", keep: "12 months" }, permissions: { "guests.sign-in": { level: "sensitive", why: "Customers follow their orders." } } });
+"#,
+        ),
+        (
+            "modules/site/queries/mine.query.ts",
+            r#"import { query, z } from "@stackforge/sdk";
+export const mine = query({ name: "site.mine", description: "Mine.", access: "read", audience: "guests", input: z.object({}) }, () => []);
+"#,
+        ),
+        (
+            "modules/site/data/tables/orders.table.ts",
+            r#"import { table, z } from "@stackforge/sdk";
+export const orders = table("orders", { row: z.object({ id: z.string(), who: z.string() }), outside: { guests: { own: "who" } } });
+"#,
+        ),
+    ];
+    let analysis = analyze_sources(&files.map(|(path, text)| SourceFile {
+        path: path.to_owned(),
+        text: text.to_owned(),
+    }))
+    .unwrap();
+    assert_eq!(codes(&analysis), [""; 0]);
+    assert_eq!(analysis.manifest["guests"]["keep"], "12 months");
+    assert_eq!(
+        analysis.manifest["permissions"]["guests.sign-in"]["targets"],
+        json!(["orders:own", "site.mine"])
+    );
+}
+
+#[test]
+fn a_page_open_to_anyone_has_its_own_file() {
+    let found = |more: &str| {
+        let page = format!(
+            "import {{ page }} from \"@stackforge/sdk\";\nexport const home = page({{ name: \"home\", title: \"Home\", path: \"/\", access: \"read\", audience: \"public\" }}, () => null);\n{more}"
+        );
+        let files = [
+            (
+                "app.ts",
+                r#"import { app } from "@stackforge/sdk";
+export default app({ id: "a.b", name: "A", modules: ["site"], permissions: { "public.expose": { level: "sensitive", why: "Anyone reads it." } } });
+"#,
+            ),
+            ("modules/site/ui/pages/home.page.tsx", page.as_str()),
+        ];
+        let analysis = analyze_sources(&files.map(|(path, text)| SourceFile {
+            path: path.to_owned(),
+            text: text.to_owned(),
+        }))
+        .unwrap();
+        codes(&analysis)
+    };
+    assert_eq!(found(""), Vec::<String>::new());
+    let shut = r#"export const team = page({ name: "team", title: "Team", path: "/team", access: "read" }, () => null);"#;
+    assert_eq!(found(shut), ["SF1039"]);
+}
+
+#[test]
+fn a_page_other_sites_show_is_listed_to_the_admin() {
+    let files = [
+        (
+            "app.ts",
+            r#"import { app } from "@stackforge/sdk";
+export default app({ id: "a.b", name: "A", modules: ["site"], permissions: { "public.expose": { level: "sensitive", why: "Anyone reads it." } } });
+"#,
+        ),
+        (
+            "modules/site/ui/pages/chat.page.tsx",
+            r#"import { page } from "@stackforge/sdk";
+export const chat = page({ name: "chat", title: "Chat", path: "/chat", access: "read", audience: "public", embed: true }, () => null);
+"#,
+        ),
+    ];
+    let analysis = analyze_sources(&files.map(|(path, text)| SourceFile {
+        path: path.to_owned(),
+        text: text.to_owned(),
+    }))
+    .unwrap();
+    assert_eq!(codes(&analysis), Vec::<String>::new());
+    assert_eq!(analysis.manifest["pages"]["chat"]["embed"], true);
+    assert_eq!(
+        analysis.manifest["permissions"]["public.expose"]["targets"],
+        json!(["/chat", "embed:/chat"])
+    );
+}
+
+#[test]
 fn a_trigger_is_read_by_what_starts_it() {
     let on = |on: &str| {
         let text = format!(
@@ -692,7 +843,12 @@ export default app({
         read(r#"on.mailStatus({ tag: "invoice", status: "bounced" })"#)["mail"]["paid"],
         json!({ "module": "deals", "description": "Runs.", "on": "status", "tag": "invoice", "status": ["bounced"] })
     );
-    for computed in ["SOURCE", "on.mail({})", "on.cron(...ALL)"] {
+    assert_eq!(
+        read(r#"on.mail({ address: "support", from: ["client.fr"], autoReplies: "deliver" })"#)["mail"]
+            ["paid"],
+        json!({ "module": "deals", "description": "Runs.", "on": "received", "address": "support", "from": "domains", "domains": ["client.fr"], "auto_replies": "deliver" })
+    );
+    for computed in ["SOURCE", "on.fax({})", "on.cron(...ALL)"] {
         assert!(
             codes(&on(computed)).contains(&"SF1013".to_owned()),
             "{computed}"

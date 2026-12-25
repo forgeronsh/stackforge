@@ -13,13 +13,16 @@ base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
 flate2.workspace = true
+futures-util.workspace = true
 getrandom.workspace = true
 serde.workspace = true
 http-body.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["http2", "server"] }
 hyper-util = { workspace = true, features = ["http2", "server-auto", "server-graceful", "service"] }
+hickory-resolver.workspace = true
 lettre.workspace = true
+mail-auth.workspace = true
 rcgen.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
@@ -35,12 +38,15 @@ sf-host.workspace = true
 sf-install.workspace = true
 sf-jobs.workspace = true
 sf-members.workspace = true
+sf-sql.workspace = true
 sf-supervisor.workspace = true
 thiserror.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
 ureq.workspace = true
+url.workspace = true
 x509-parser.workspace = true
 
 [dev-dependencies]

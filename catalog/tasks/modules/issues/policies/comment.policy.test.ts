@@ -1,13 +1,13 @@
-import type { Person } from "@stackforge/sdk";
 import { testPerson } from "@stackforge/sdk/testing";
 import { expect, test } from "vitest";
 
-import { Comment, type CommentRow } from "../domain/entities/comment.entity.ts";
+import { Comment } from "../domain/entities/comment.entity.ts";
 import { commentPolicy } from "./comment.policy.ts";
 
-const who = (id: string, levels: string[] = ["read", "write"]): { person: Person } => ({
-  person: testPerson(id, { levels }),
-});
+const who = (id: string, levels: string[] = ["read", "write"]) => {
+  const somebody = testPerson(id, { levels });
+  return { person: somebody, caller: somebody };
+};
 const comment = Comment.create({
   id: "cm_1",
   issueId: "is_1",
@@ -17,10 +17,7 @@ const comment = Comment.create({
   editedAt: null,
   deletedAt: null,
 });
-const rules = commentPolicy.rules as Record<
-  string,
-  (w: { person: Person }, c: CommentRow) => boolean
->;
+const { rules } = commentPolicy;
 
 test("the author edits and deletes; an admin deletes too", () => {
   expect(rules.edit!(who("p_ada"), comment)).toBe(true);

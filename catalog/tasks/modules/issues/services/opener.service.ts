@@ -12,11 +12,11 @@ export interface Opening extends IssueChanges {
 }
 
 export const opener = service("opener", (ctx: Context) => {
-  const { issues, ids, person, clock, events } = ctx;
+  const { issues, ids, caller, clock, events } = ctx;
   const tracker = ctx.tracker as any;
   return {
-    /** Files the issue in the team, as `creatorId` (the person asking by default). */
-    async open(team: TeamRow, opening: Opening, creatorId: string = person.id): Promise<IssueRow> {
+    /** Files the issue in the team, as `creatorId` (whoever asks by default). */
+    async open(team: TeamRow, opening: Opening, creatorId: string = caller.id): Promise<IssueRow> {
       const { statusId, triage = false, source, ...fields } = opening;
       const status =
         statusId !== undefined
@@ -52,7 +52,13 @@ export const opener = service("opener", (ctx: Context) => {
         statusId: "",
         family: "backlog",
         creatorId,
-        subscriberIds: [...new Set([creatorId, ...(assigneeId ? [assigneeId] : [])])],
+        // A program has no inbox: it follows nothing.
+        subscriberIds: [
+          ...new Set([
+            ...(caller.kind === "machine" ? [] : [creatorId]),
+            ...(assigneeId ? [assigneeId] : []),
+          ]),
+        ],
         sortOrder: await tracker.lastSortOrder(team.id),
         source: source ?? null,
         sla: null,

@@ -12,7 +12,9 @@
 //!   `package` part (the `install-package` JSON: seq, signature, Clearances, approval,
 //!   confirmed migrations). Without a package, the bundle stands alone (the operator's own
 //!   install), with an optional `options` part (`{ "confirmed", "clearances" }`). A new address becomes an app of the server at once, without a restart.
-//! - `DELETE /v1/apps/{app}`: the app leaves, its data is set aside in `removed/`.
+//! - `DELETE /v1/apps/{app}?days=30`: the app leaves, its data is set aside in `removed/` for that
+//!   many days, then erased; `0` erases it now, and without `days` it waits until asked.
+//! - `GET /v1/removed`: the apps that wait there. `POST /v1/removed/{app}` puts one back.
 //! - `POST /v1/invitations` with `{ "email", "teams" }`: the link of the invitation.
 //! - `POST /v1/apps/{app}/approve` and `/decline` with `{ "by": "<account>" }`.
 //! - `POST /v1/apps/{app}/rollbacks` with a `rollback-request` (`{ to, restore }`).
@@ -33,7 +35,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{DefaultBodyLimit, Multipart, Path as UrlPath, State};
+use axum::extract::{DefaultBodyLimit, Multipart, Path as UrlPath, RawQuery, State};
 use axum::http::header::{CACHE_CONTROL, RETRY_AFTER};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -55,8 +57,9 @@ use crate::admin::OrgAdmin;
 use crate::app::{self, Fence};
 use crate::bridges::{BridgeApp, ServerBridges};
 use crate::dev::{DevError, DevEvent, Sink};
-use crate::floor::Floor;
+use crate::floor::{Floor, PutBackError};
 use crate::manifest::AppBundle;
+use crate::older::{Older, StillGood};
 use crate::revoke::Revoker;
 use crate::serve::{AppConfig, IntegrityWatch, ServeEvent};
 use crate::server::Gauges;
@@ -107,6 +110,9 @@ pub(crate) struct LiveApp {
     admin: Option<Arc<dyn sf_host::Admin>>,
     bridges: Arc<crate::bridges::ServerBridges>,
     mail: Option<Arc<crate::smtp::MailQueue>>,
+    chat: Arc<crate::chat::ChatQueue>,
+    sms: Arc<crate::sms::SmsQueue>,
+    mail_domain: Option<String>,
     /// The channels of the version that serves; the sockets stay open across a switch.
     realtime: Arc<sf_front::realtime::Hub>,
     front: OnceLock<Weak<Front>>,
@@ -115,6 +121,8 @@ pub(crate) struct LiveApp {
     sink: Sink,
     stopped: Arc<dyn Fn(ServeEvent) + Send + Sync>,
     slot: RwLock<Option<Arc<Slot>>>,
+    /// The versions before it, for the workflows they started.
+    older: Mutex<Option<Arc<Older>>>,
     /// The host of the version that serves.
     host: RwLock<Option<Arc<sf_host::Host>>>,
     tasks: Mutex<Vec<Task<()>>>,
@@ -123,8 +131,8 @@ pub(crate) struct LiveApp {
     trust: Arc<ServerTrust>,
     /// Why nothing of the app runs, when it is paused, and what its people read.
     paused: RwLock<Option<(AppPause, String)>>,
-    /// The version and the pause the mail queue was last told.
-    mail_told: Mutex<Option<(String, Option<bool>)>>,
+    /// The version and the pause the queues were last told.
+    queues_told: Mutex<Option<(String, Option<bool>)>>,
 }
 
 impl sf_front::Pause for LiveApp {
@@ -167,11 +175,23 @@ impl LiveApp {
         self.current_slot().map(|s| s.metrics()).unwrap_or_default()
     }
 
+    /// What the app holds of a person, or their erasure; why it could not, for the operator.
+    pub(crate) async fn ask_person(&self, person: &str, ask: &str) -> Result<Value, String> {
+        if self.pause_now().is_some() {
+            return Err("it is paused".to_owned());
+        }
+        crate::app::ask_person(self, &self.tickets, person, ask).await
+    }
+
     /// Stops the app, what is in progress ending first (`within`), and closes its data.
     pub(crate) async fn stop(&self, within: Duration) {
         let slot = self.slot.write().ok().and_then(|mut s| s.take());
         if let Some(slot) = slot {
             slot.retire(within).await;
+        }
+        let older = self.older.lock().ok().and_then(|mut o| o.take());
+        if let Some(older) = older {
+            older.stop(within).await;
         }
         let tasks: Vec<Task<()>> = self
             .tasks
@@ -273,25 +293,33 @@ impl LiveApp {
             _ if was != next => self.set_paused(next.clone()),
             _ => {}
         }
-        self.tell_mail(&live);
+        self.tell_queues(&live);
     }
 
-    /// Tells the mail queue whether the app is paused, when that changed.
-    fn tell_mail(&self, live: &Release) {
-        let Some(queue) = &self.mail else { return };
+    /// Tells the queues of mails and messages whether the app is paused, when that changed.
+    fn tell_queues(&self, live: &Release) {
         let by_forgeron = self.pause_now().map(|(pause, _)| pause.by == "forgeron");
         let now = Some((live.digest.clone(), by_forgeron));
         let mut told = self
-            .mail_told
+            .queues_told
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if *told == now {
             return;
         }
-        match queue.pause(&self.name, &live.digest, by_forgeron) {
+        let of = (self.name.as_str(), live.digest.as_str());
+        let mails = self
+            .mail
+            .as_ref()
+            .map_or(Ok(()), |queue| queue.pause(of.0, of.1, by_forgeron));
+        let done = mails
+            .map_err(|e| e.to_string())
+            .and_then(|()| self.chat.pause(of, by_forgeron).map_err(|e| e.to_string()))
+            .and_then(|()| self.sms.pause(of, by_forgeron).map_err(|e| e.to_string()));
+        match done {
             Ok(()) => *told = now,
             Err(error) => (self.sink)(DevEvent::Warning {
-                message: format!("The mail queue does not know of the app's pause: {error}"),
+                message: format!("What waits to be sent does not know of the app's pause: {error}"),
             }),
         }
     }
@@ -397,9 +425,26 @@ impl LiveApp {
         let done = work(&mut installer, &mut switch);
         self.switching.send_replace(false);
         if let Some(live) = &installer.state().current {
-            self.tell_mail(live);
+            self.tell_queues(live);
         }
         done
+    }
+
+    /// What keeps a workflow from going on with a version taken down since. It reads the versions
+    /// from the disk: the installer is held while a version is switched.
+    fn still_good(&self) -> StillGood {
+        let state = self.home.join("install").join("state.json");
+        let trust = Arc::clone(&self.trust);
+        Box::new(move |digest| {
+            let bytes = std::fs::read(&state).map_err(|e| e.to_string())?;
+            let known: sf_install::State =
+                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let release = known.kept.iter().find(|r| r.digest == digest);
+            release.map_or(Ok(()), |release| {
+                sf_install::revocations::still_good(release, &trust.policy(), now())
+                    .map_err(|refusal| refusal.to_string())
+            })
+        })
     }
 
     /// Whether a version serves or waits for an admin: an app without either was never installed.
@@ -411,7 +456,8 @@ impl LiveApp {
     /// Runs the version whose data `opened` holds, for its requests and its jobs.
     fn run_version(
         &self,
-        live: &Path,
+        folder: &Path,
+        digest: &str,
         bundle: &AppBundle,
         opened: app::OpenHost,
     ) -> Result<(), String> {
@@ -423,11 +469,32 @@ impl LiveApp {
             &self.fence,
             &self.js_runtime,
             &self.launcher,
-            (live, &bundle.entry),
+            (&self.live_dir(), &bundle.entry),
             (&self.host_socket, &self.app_socket),
-            opened.token,
+            opened.token.clone(),
+            self.org.as_ref().map(|org| org.own_origin(&self.name)),
         )
         .map_err(|e| e.to_string())?;
+        // The other versions are unpacked beside this one, each in the folder of its digest.
+        let older = folder.parent().map(|releases| {
+            Arc::new(Older {
+                live: digest.to_owned(),
+                releases: releases.to_path_buf(),
+                fence: self.fence.clone(),
+                js_runtime: self.js_runtime.clone(),
+                launcher: self.launcher.clone(),
+                host_socket: self.host_socket.clone(),
+                token: opened.token,
+                origin: self.org.as_ref().map(|org| org.own_origin(&self.name)),
+                policy: self.slot_policy.clone(),
+                on_event: Arc::new(slot_events(&self.name, &self.sink, &self.stopped)),
+                still_good: self.still_good(),
+                slots: Mutex::new(Some(BTreeMap::new())),
+            })
+        });
+        if let Ok(mut kept) = self.older.lock() {
+            kept.clone_from(&older);
+        }
         let mut policy = self.slot_policy.clone();
         if self.always_on {
             policy.idle_stop = None;
@@ -449,6 +516,7 @@ impl LiveApp {
             upstream,
             Arc::clone(&self.tickets),
             Arc::clone(&self.sink),
+            older,
         ));
         let monitor = slot.spawn_monitor();
         if let Ok(mut tasks) = self.tasks.lock() {
@@ -514,15 +582,43 @@ impl LiveApp {
                     .org
                     .as_ref()
                     .map(|org| crate::hub::inbox_for(org, &self.name)),
+                settings: self
+                    .org
+                    .as_ref()
+                    .map(|org| crate::settings::for_app(org, &self.name)),
+                connections: self
+                    .org
+                    .as_ref()
+                    .map(|org| crate::accounts::for_app(org, &self.name)),
                 realtime: Some(Arc::clone(&self.realtime)),
-                file_origin: self.org.as_ref().map(|org| org.origin(&self.name)),
+                file_origin: self
+                    .org
+                    .as_ref()
+                    .map(|org| Org::origin_now(org, &self.name)),
                 bridges: Some((
                     bundle.consumes.clone(),
                     Arc::clone(&self.bridges) as Arc<dyn sf_host::Bridges>,
                 )),
                 mailer: crate::serve::mailer(self.mail.as_ref(), &self.name),
+                chat: Some(crate::serve::chat(
+                    &self.chat,
+                    self.org.as_ref(),
+                    &self.name,
+                )),
+                sms: Some(crate::serve::sms(&self.sms, self.org.as_ref(), &self.name)),
                 webhooks: bundle.webhooks.clone(),
+                leaving: bundle.leaving.clone(),
+                webhooks_out: self
+                    .org
+                    .as_ref()
+                    .map(|org| crate::webhooks_out::for_app(org, &self.name)),
+                open: bundle.open.clone(),
+                guests: self
+                    .org
+                    .as_ref()
+                    .and_then(|org| crate::guests::entry(org, &self.name, &bundle)),
                 mail_triggers: bundle.mail_triggers.clone(),
+                mailboxes: crate::mail_server::mailboxes(self.mail_domain.as_ref(), &self.name),
                 faults: None,
             },
         )
@@ -536,7 +632,7 @@ impl LiveApp {
             opened.server.abort();
             *self.host.write().unwrap_or_else(PoisonError::into_inner) = None;
         } else {
-            self.run_version(&live, &bundle, opened)?;
+            self.run_version(folder, &version.digest, &bundle, opened)?;
         }
         self.set_paused(pause);
         // The other apps reach its published operations under its id, known from here on.
@@ -639,6 +735,12 @@ impl Runtime for Switch<'_> {
         let _guard = self.handle.enter();
         self.app.start_version(release, version)
     }
+
+    fn in_use(&self) -> Vec<String> {
+        let host = self.app.current_host();
+        host.and_then(|host| host.versions_in_use().ok())
+            .unwrap_or_default()
+    }
 }
 
 /// What the server gives every installed app.
@@ -661,6 +763,10 @@ pub(crate) struct Ground {
     pub bridges: Arc<ServerBridges>,
     pub mail: Option<Arc<crate::smtp::MailQueue>>,
     pub trust: Arc<ServerTrust>,
+    pub chat: Arc<crate::chat::ChatQueue>,
+    pub sms: Arc<crate::sms::SmsQueue>,
+    /// Where the apps receive mails (`<box>.<app>@<domain>`).
+    pub mail_domain: Option<String>,
 }
 
 /// Opens the app's installer and starts its live version, if any; the app's front door either
@@ -710,19 +816,23 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
         admin: b.admin.as_ref().map(|a| a.for_app(&spec.name)),
         bridges: Arc::clone(&b.bridges),
         mail: b.mail.clone(),
+        chat: Arc::clone(&b.chat),
+        sms: Arc::clone(&b.sms),
+        mail_domain: b.mail_domain.clone(),
         realtime: Arc::new(sf_front::realtime::Hub::new(BTreeMap::new())),
         front: OnceLock::new(),
         switching: watch::Sender::new(false),
         sink: Arc::clone(&sink),
         stopped: Arc::clone(&b.sink),
         slot: RwLock::new(None),
+        older: Mutex::new(None),
         host: RwLock::new(None),
         tasks: Mutex::new(Vec::new()),
         installer: Mutex::new(installer),
         self_ref: OnceLock::new(),
         trust: Arc::clone(&b.trust),
         paused: RwLock::new(None),
-        mail_told: Mutex::new(None),
+        queues_told: Mutex::new(None),
     });
     let _set = live.self_ref.set(Arc::downgrade(&live));
     let served_sink = Arc::clone(&sink);
@@ -757,6 +867,10 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
             let live = Arc::clone(&live);
             move || live.current_host()
         }))),
+        guests: Some(Arc::new(crate::guests::HostGuests::new({
+            let live = Arc::clone(&live);
+            move || live.current_host()
+        }))),
         runs: Some(Arc::new(crate::runs::HostRuns::new({
             let live = Arc::clone(&live);
             move || live.current_host()
@@ -770,7 +884,7 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
                 message: format!("The installed version cannot start: {why}"),
             });
         }
-        live.tell_mail(&version);
+        live.tell_queues(&version);
     }
     Ok((live, front))
 }
@@ -829,6 +943,9 @@ pub(crate) fn serve_admin(
         .route("/v1/invitations", post(invite))
         .route("/v1/backups", post(back_up))
         .route("/v1/apps/{app}", get(status).delete(remove))
+        .route("/v1/removed", get(removed))
+        .route("/v1/removed/{app}", post(put_back))
+        .route("/v1/people/{person}", get(person).post(erase_person))
         .route("/v1/apps/{app}/installs", post(install))
         .route("/v1/apps/{app}/approve", post(approve))
         .route("/v1/apps/{app}/decline", post(decline))
@@ -899,14 +1016,16 @@ fn outcome_json(outcome: &Outcome) -> Value {
 }
 
 fn find(admin: &Admin, name: &str) -> Result<Arc<LiveApp>, Response> {
-    admin.floor.installed.get(name).ok_or_else(|| {
-        api_error(
-            StatusCode::NOT_FOUND,
-            "SF7002",
-            &format!("No app `{name}` on this server."),
-            &[],
-        )
-    })
+    admin.floor.installed.get(name).ok_or_else(|| unknown(name))
+}
+
+fn unknown(name: &str) -> Response {
+    api_error(
+        StatusCode::NOT_FOUND,
+        "SF7002",
+        &format!("No app `{name}` on this server."),
+        &[],
+    )
 }
 
 /// Runs `work` with the app's installer, off the async threads (it stops and starts the app).
@@ -1045,12 +1164,10 @@ async fn install(
         result.map(|o| outcome_json(&o))
     })
     .await;
-    if made {
-        if app.has_version() {
-            admin.floor.settled();
-        } else {
-            admin.floor.discard(&name).await;
-        }
+    if app.has_version() {
+        admin.floor.settled();
+    } else if made {
+        admin.floor.discard(&name).await;
     }
     received
 }
@@ -1109,13 +1226,108 @@ async fn list(State(admin): State<Arc<Admin>>) -> Response {
     }
 }
 
-/// Takes an app off the server; its data is set aside in the state folder, never erased.
-async fn remove(State(admin): State<Arc<Admin>>, UrlPath(name): UrlPath<String>) -> Response {
-    if let Err(response) = find(&admin, &name) {
-        return response;
+/// Takes an app off the server; its data is set aside in the state folder, for a time.
+async fn remove(
+    State(admin): State<Arc<Admin>>,
+    UrlPath(name): UrlPath<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let days = match query.as_deref().map(|q| q.strip_prefix("days=")) {
+        None => None,
+        Some(given) => match given.and_then(|days| days.parse().ok()) {
+            Some(days) => Some(days),
+            None => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "SF7001",
+                    "`days` is a number of days.",
+                    &[],
+                );
+            }
+        },
+    };
+    match admin.floor.remove(&name, days).await {
+        Ok(Some(_)) if days == Some(0) => {
+            axum::Json(json!({ "outcome": "erased" })).into_response()
+        }
+        Ok(Some(one)) => axum::Json(
+            json!({ "outcome": "removed", "kept": one.folder, "at": one.at, "until": one.until }),
+        )
+        .into_response(),
+        Ok(None) => unknown(&name),
+        Err(e) => failed(&e.to_string()),
     }
-    match admin.floor.remove(&name).await {
-        Ok(kept) => axum::Json(json!({ "outcome": "removed", "kept": kept })).into_response(),
+}
+
+/// The apps removed that can still be put back.
+async fn removed(State(admin): State<Arc<Admin>>) -> Response {
+    match admin.floor.removed() {
+        Ok(apps) => axum::Json(json!({ "apps": apps })).into_response(),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+/// What erasing a person does; `?copy=1`: the copy of what is held of them.
+async fn person(
+    State(admin): State<Arc<Admin>>,
+    UrlPath(who): UrlPath<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    if query.as_deref() == Some("copy=1") {
+        return match admin.floor.export_person(&who).await {
+            Ok(Some(copy)) => axum::Json(copy).into_response(),
+            Ok(None) => nobody(&who),
+            Err(e) => failed(&e.to_string()),
+        };
+    }
+    erasure(&who, admin.floor.erase_person(&who, true, false).await)
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Erase {
+    /// Goes on without the apps that cannot.
+    force: bool,
+}
+
+async fn erase_person(
+    State(admin): State<Arc<Admin>>,
+    UrlPath(who): UrlPath<String>,
+    axum::Json(how): axum::Json<Erase>,
+) -> Response {
+    erasure(&who, admin.floor.erase_person(&who, false, how.force).await)
+}
+
+fn erasure(who: &str, done: std::io::Result<Option<Result<Value, String>>>) -> Response {
+    match done {
+        Ok(Some(Ok(report))) => axum::Json(report).into_response(),
+        Ok(Some(Err(refused))) => api_error(StatusCode::CONFLICT, "SF7001", &refused, &[]),
+        Ok(None) => nobody(who),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+fn nobody(who: &str) -> Response {
+    api_error(
+        StatusCode::NOT_FOUND,
+        "SF7001",
+        &format!("There is no {who} on this server."),
+        &[],
+    )
+}
+
+async fn put_back(State(admin): State<Arc<Admin>>, UrlPath(name): UrlPath<String>) -> Response {
+    match admin.floor.put_back(&name).await {
+        Ok(Some(_)) => axum::Json(json!({ "outcome": "back" })).into_response(),
+        Ok(None) => api_error(
+            StatusCode::NOT_FOUND,
+            "SF7002",
+            &format!("No app removed from `{name}` waits on this server."),
+            &[],
+        ),
+        Err(e @ PutBackError::Taken) => {
+            api_error(StatusCode::CONFLICT, "SF7009", &e.to_string(), &[])
+        }
         Err(e) => failed(&e.to_string()),
     }
 }
