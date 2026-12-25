@@ -24,7 +24,9 @@ export const pageBody = document(
 ```
 
 It lives in `modules/<module>/documents/`. A document has the id of its row, needs no column of yours,
-and is deleted with the row. `access` is the level that reads it, `write` the one that writes in it.
+and is deleted with the row. `access` is the level that reads it, `write` the one that writes in it. The
+[rights](rights.md) of the table hold too: who does not read the row does not open its document, and who
+may not change it only reads.
 
 What you may add:
 
@@ -35,7 +37,7 @@ What you may add:
   older version of the app kept in a column.
 - **`saved({ id, people }, ctx)`** runs some seconds after a change, every ten seconds at most while people
   write. Keep the plain text for your search there, or a version in a table of yours. `people` are those
-  who wrote since the last time.
+  who wrote since the last time: it runs for all of them, so without a person, as a job does.
 
 ## In a page
 
@@ -47,6 +49,7 @@ import Collaboration from "@tiptap/extension-collaboration";
 import CollaborationCaret from "@tiptap/extension-collaboration-caret";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
+import { useEffect } from "react";
 
 function PageBody({ id }: { id: string }) {
   const body = useDocument("pages.body", id);

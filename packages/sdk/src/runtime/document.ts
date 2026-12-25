@@ -212,7 +212,10 @@ export function documentOperation(options: Options, code: DocumentCode): Documen
     if ((await ctx[table].find(id)) === null)
       throw new StackforgeError("NOT_FOUND", `No row \`${id}\` in \`${table}\`.`);
     const right = code.open === undefined ? "write" : await code.open({ id }, ctx);
-    return right === "write" && !ctx.person.has(options.write) ? "read" : right;
+    if (right !== "write") return right;
+    // The rights of the table too: who may not change the row does not change its text.
+    const row = (await ctx[table].rights([id]))[id];
+    return row?.write === true && ctx.person.has(options.write) ? "write" : "read";
   };
 
   /** The first to open it writes what it starts with; two at once would write it twice. */
@@ -236,15 +239,14 @@ export function documentOperation(options: Options, code: DocumentCode): Documen
   const later = (ctx: Context, id: string) => {
     if (code.saved === undefined) return;
     const slice = Math.floor(ctx.clock.now().getTime() / SAVED_MS) + 1;
-    const { kind, id: person, levels, name: called, teams } = ctx.person;
     insideOf(ctx).writes.start({
       id: `doc_${crypto.randomUUID()}`,
       kind: "event",
       name,
       key: `${id}/${slice}`,
       at: new Date(slice * SAVED_MS).toISOString(),
+      // For everyone who wrote, so for nobody in particular: the rights of one do not hold it.
       input: { id },
-      person: { kind, id: person, levels: [...levels], name: called, teams: [...teams] },
     });
   };
 

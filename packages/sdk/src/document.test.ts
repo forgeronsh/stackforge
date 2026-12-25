@@ -194,6 +194,38 @@ describe("a document", () => {
       });
   });
 
+  it("follows the rights of its table", async () => {
+    const mine = table(
+      "pages",
+      { row: z.object({ id: z.string(), owner: z.string(), open: z.boolean() }) },
+      {
+        read: ({ person }) => ({ OR: [{ owner: person.id }, { open: true }] }),
+        write: ({ person }) => ({ owner: person.id }),
+      },
+    );
+    const seen: unknown[] = [];
+    const text = document(
+      { name: "pages.body", description: "It.", access: "read", write: "write", table: "pages" },
+      { saved: async ({ id }, ctx) => void seen.push(await ctx["pages"].get(id)) },
+    );
+    const t = testApp({ app: wiki, definitions: [{ mine, text }] });
+    await t.seed(mine as never, { id: "p1", owner: "ada", open: true } as never);
+    await t.seed(mine as never, { id: "p2", owner: "ada", open: false } as never);
+    const [ada, bob] = [person(t, "ada"), person(t, "bob")];
+    expect(await ada.run(text, { do: "open", id: "p2" })).toMatchObject({ write: true });
+    expect(await bob.run(text, { do: "open", id: "p1" })).toMatchObject({ write: false });
+    await expect(bob.run(text, { do: "open", id: "p2" })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    const update = typed(new Y.Doc(), "x");
+    await expect(bob.run(text, { do: "edit", id: "p1", update })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await ada.run(text, { do: "edit", id: "p2", update });
+    await t.clock.advance("10 seconds");
+    expect(seen).toMatchObject([{ id: "p2" }]);
+  });
+
   it("stops telling the changes to someone it is no longer shared with", async () => {
     const t = mount();
     await page(t);
