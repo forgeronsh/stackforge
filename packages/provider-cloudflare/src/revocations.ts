@@ -9,13 +9,20 @@ import { DurableObject } from "cloudflare:workers";
 import {
   REVOCATIONS_FORMAT,
   RevocationSchema,
+  STOP_LIFT_FORMAT,
+  STOP_ORDER_FORMAT,
+  StopLiftSchema,
+  StopOrderSchema,
   RevocationsSchema,
   TRUST_PAYLOAD_TYPES,
   preAuthEncoding,
   type Revocation,
+  type StopLift,
+  type StopOrder,
   type TrustEnvelope,
 } from "@stackforge/contracts/trust";
-import { toBase64 } from "@stackforge/host-core";
+import { toBase64 } from "@stackforge/host-core/bytes";
+import { ulid } from "@stackforge/host-core/ids";
 
 import { localSigner, type Signer } from "./signer.ts";
 
@@ -25,12 +32,18 @@ export interface RevocationBindings {
   SF_REVOCATION_ID?: string;
   /** Its private key, Ed25519 PKCS #8 in base64: a secret of the Seal Worker alone. */
   SF_REVOCATION_KEY?: string;
+  /** The review authority and its key: the second signature of a stop order. */
+  SF_REVIEW_ID?: string;
+  SF_REVIEW_KEY?: string;
 }
+
+/** The dangerous versions the operator pauses; the id and time are the Seal Worker's own. */
+export type NewStop = Omit<StopOrder, "format" | "id" | "issuedAt">;
 
 /** What the operator revokes; the time is the Seal Worker's own. */
 export type NewRevocation = Omit<Revocation, "revokedAt">;
 
-export type RevocationRefusal = "not_configured" | "malformed" | "own_key";
+export type RevocationRefusal = "not_configured" | "malformed" | "own_key" | "unknown_order";
 
 /** The list as it goes out. */
 export interface SignedRevocations {
@@ -51,6 +64,8 @@ export class RevocationsObject extends DurableObject<RevocationBindings> {
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS revocation (kind TEXT NOT NULL,
       subject TEXT NOT NULL, reason TEXT NOT NULL, revoked_at TEXT NOT NULL,
       compromised_at TEXT, PRIMARY KEY (kind, subject))`);
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS stop (id TEXT PRIMARY KEY,
+      stop_order TEXT NOT NULL, lift TEXT)`);
     ctx.storage.sql
       .exec(`CREATE TABLE IF NOT EXISTS signed (one INTEGER PRIMARY KEY CHECK (one = 1),
       sequence INTEGER NOT NULL, issued INTEGER NOT NULL, envelope TEXT NOT NULL)`);
@@ -104,6 +119,91 @@ export class RevocationsObject extends DurableObject<RevocationBindings> {
     });
   }
 
+  /** Signs `document` with both keys a stop order needs, or `null` while one is missing. */
+  async #signTwice(
+    type: "stop-order" | "stop-lift",
+    document: StopOrder | StopLift,
+  ): Promise<TrustEnvelope | null> {
+    const { SF_REVIEW_ID: id, SF_REVIEW_KEY: key } = this.env;
+    const revocation = await this.#signer();
+    const review = id === undefined || key === undefined ? null : await localSigner(id, key);
+    if (revocation === null || review === null) return null;
+    const payload = new TextEncoder().encode(JSON.stringify(document));
+    const payloadType = TRUST_PAYLOAD_TYPES[type];
+    const signatures = [];
+    for (const signer of [revocation, review])
+      signatures.push({
+        keyid: signer.authority,
+        sig: toBase64(await signer.sign(preAuthEncoding(payloadType, payload))),
+      });
+    return { payloadType, payload: toBase64(payload), signatures };
+  }
+
+  /** Pauses versions of an app wherever they are in service (C9, stop order). */
+  async stop(
+    input: NewStop,
+  ): Promise<
+    ({ ok: true; order: StopOrder } & SignedRevocations) | { ok: false; reason: RevocationRefusal }
+  > {
+    const now = Date.now();
+    const parsed = StopOrderSchema.safeParse({
+      ...input,
+      format: STOP_ORDER_FORMAT,
+      id: `stop_${ulid(now, crypto.getRandomValues(new Uint8Array(10)))}`,
+      issuedAt: rfc3339(now),
+    });
+    if (!parsed.success) return { ok: false, reason: "malformed" };
+    const signer = await this.#signer();
+    const envelope = await this.#signTwice("stop-order", parsed.data);
+    if (signer === null || envelope === null) return { ok: false, reason: "not_configured" };
+    return this.ctx.blockConcurrencyWhile(async () => {
+      this.ctx.storage.sql.exec(
+        "INSERT INTO stop (id, stop_order) VALUES (?, ?)",
+        parsed.data.id,
+        JSON.stringify(envelope),
+      );
+      return { ok: true as const, order: parsed.data, ...(await this.#list(signer, true)) };
+    });
+  }
+
+  /** Ends a stop order: its versions may run again. */
+  async lift(
+    order: string,
+    message?: string,
+  ): Promise<({ ok: true } & SignedRevocations) | { ok: false; reason: RevocationRefusal }> {
+    const parsed = StopLiftSchema.safeParse({
+      format: STOP_LIFT_FORMAT,
+      order,
+      ...(message === undefined ? {} : { message }),
+      issuedAt: rfc3339(Date.now()),
+    });
+    if (!parsed.success) return { ok: false, reason: "malformed" };
+    const signer = await this.#signer();
+    const envelope = await this.#signTwice("stop-lift", parsed.data);
+    if (signer === null || envelope === null) return { ok: false, reason: "not_configured" };
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const { sql } = this.ctx.storage;
+      if (sql.exec("SELECT id FROM stop WHERE id = ?", order).toArray().length === 0)
+        return { ok: false as const, reason: "unknown_order" as const };
+      const lifted = sql.exec(
+        "UPDATE stop SET lift = ? WHERE id = ? AND lift IS NULL",
+        JSON.stringify(envelope),
+        order,
+      ).rowsWritten;
+      return { ok: true as const, ...(await this.#list(signer, lifted > 0)) };
+    });
+  }
+
+  #stops(): { order: TrustEnvelope; lift?: TrustEnvelope }[] {
+    return this.ctx.storage.sql
+      .exec("SELECT stop_order, lift FROM stop ORDER BY id")
+      .toArray()
+      .map((r) => ({
+        order: JSON.parse(String(r.stop_order)) as TrustEnvelope,
+        ...(r.lift === null ? {} : { lift: JSON.parse(String(r.lift)) as TrustEnvelope }),
+      }));
+  }
+
   /** The list now, signed again when it is a day old; `null` without a key. */
   async current(): Promise<SignedRevocations | null> {
     const signer = await this.#signer();
@@ -119,6 +219,7 @@ export class RevocationsObject extends DurableObject<RevocationBindings> {
     const sequence = Number(held?.sequence ?? 0);
     if (held !== undefined && !changed && now - Number(held.issued) < SIGN_AGAIN_MS)
       return { sequence, envelope: JSON.parse(String(held.envelope)) as TrustEnvelope };
+    const stops = this.#stops();
     const list = RevocationsSchema.parse({
       format: REVOCATIONS_FORMAT,
       sequence: sequence + 1,
@@ -136,6 +237,7 @@ export class RevocationsObject extends DurableObject<RevocationBindings> {
           revokedAt: r.revoked_at,
           ...(r.compromised_at === null ? {} : { compromisedAt: r.compromised_at }),
         })),
+      ...(stops.length === 0 ? {} : { stops }),
     });
     const payload = new TextEncoder().encode(JSON.stringify(list));
     const payloadType = TRUST_PAYLOAD_TYPES.revocations;

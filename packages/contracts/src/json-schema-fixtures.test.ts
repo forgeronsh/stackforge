@@ -49,6 +49,8 @@ const cases: [string, unknown[], unknown[]][] = [
     "countersign",
     "clearance",
     "revocations",
+    "stop-order",
+    "stop-lift",
     "ticket-claims",
     "runtime-release",
     "integrity-report",

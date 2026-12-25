@@ -9,6 +9,7 @@
 import { RESERVED_PAGE_PATHS } from "@stackforge/contracts/manifest";
 import { REALTIME_PATH } from "@stackforge/contracts/realtime";
 import { WEBHOOK_BYTES, WEBHOOKS_PATH } from "@stackforge/host-core";
+import { pauseText } from "@stackforge/host-core/install";
 
 import { addressOf, consoleOrigin, mainPlace, orgOrigin, type Place } from "./address.ts";
 import { REALTIME_PERSON_HEADER } from "./realtime.ts";
@@ -16,13 +17,14 @@ import { serveAsset, type AssetReader } from "./assets.ts";
 import { ORG_ICON_PATH, iconResponse } from "./icon.ts";
 import { hubAnswer, isHubPath } from "./hub.ts";
 import { isMcpPath, mcpService } from "./mcp.ts";
-import { dispatch } from "./dispatch.ts";
+import { PAUSED_RETRY_SECONDS, dispatch, pausedAnswer } from "./dispatch.ts";
 import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
 import {
   appCookie,
   cookie,
   NO_STORE,
   fromOwnPages,
+  html,
   json,
   ownCookies,
   redirect,
@@ -32,6 +34,7 @@ import {
 import { accountService, type AccountDoor } from "./account.ts";
 import type { ControlObject } from "./control.ts";
 import type { InstalledApp, Resolution } from "./org.ts";
+import { pausedPage } from "./sign-in-page.tsx";
 import { signIn, type SignInDoor } from "./sign-in.ts";
 import { FILE_URL_PATH, openFileUrl, serveFileUrl } from "./file-url.ts";
 
@@ -264,7 +267,8 @@ async function openedApp(door: Door, place: Place, slug: string): Promise<Instal
   const known = opened.get(key);
   if (known !== undefined && known.until > now) return known.installed;
   const found = await door.orgHost(place.storage).appAt(slug);
-  const installed = found !== null && found.digest !== null && found.open.length > 0 ? found : null;
+  const live = found !== null && (found.digest !== null || found.paused !== undefined);
+  const installed = live && found.open.length > 0 ? found : null;
   if (opened.size > 1000) opened.clear();
   opened.set(key, { installed, until: now + LISTED_FOR_MS });
   return installed;
@@ -288,6 +292,7 @@ async function publicApp(
   const { pathname } = url;
   const reserved = RESERVED_PAGE_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
   if (reserved && !installed.open.some((name) => pathname === `/api/${name}`)) return nothing();
+  if (installed.paused !== undefined) return pausedAnswer("This app is paused: try again later.");
   let body: Uint8Array | null = null;
   if (request.body !== null) {
     body = await bodyUpTo(request, VISITOR_BYTES);
@@ -362,6 +367,11 @@ async function app(
     });
   }
 
+  // Paused, it answers nothing: without a session, only that.
+  const { paused } = installed;
+  const open = url.pathname.startsWith(FILE_URL_PATH) || url.pathname.startsWith(WEBHOOKS_PATH);
+  if (paused !== undefined && open) return pausedAnswer("This app is paused: try again later.");
+
   // An address `blob.url` signed carries its own right: no session, just the token.
   if (url.pathname.startsWith(FILE_URL_PATH) && door.files !== undefined) {
     const claims = await openFileUrl(
@@ -425,6 +435,15 @@ async function app(
   // Before anything acts for the person.
   if (!fromOwnPages(request, full))
     return json(403, "FORBIDDEN", "Send this from the app's own pages.");
+
+  if (paused !== undefined && !isHubPath(url.pathname)) {
+    const text = pauseText(paused, installed.app);
+    if (!(request.headers.get("accept") ?? "").includes("text/html")) return pausedAnswer(text);
+    const nonce = crypto.randomUUID().replaceAll("-", "");
+    return html(pausedPage(text, paused.since, place.address, nonce), nonce, {
+      "retry-after": String(PAUSED_RETRY_SECONDS),
+    });
+  }
 
   // The app's realtime: the socket goes to its App Host, with who it is for (M03).
   if (url.pathname === REALTIME_PATH) {

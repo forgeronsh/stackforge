@@ -1,0 +1,74 @@
+{
+  "format": "stackforge.revocations/1",
+  "sequence": 42,
+  "issuedAt": "2026-12-17T09:00:00Z",
+  "nextUpdate": "2026-12-18T09:00:00Z",
+  "entries": [
+    {
+      "kind": "device",
+      "subject": "dev_01JFXAAAAAAAAAAAAAMKDPHMNE",
+      "reason": "key-compromise",
+      "revokedAt": "2026-12-16T18:00:00Z"
+    },
+    {
+      "kind": "countersign",
+      "subject": "cs_01JFXAAAAAAAAAAAAAAAFMRMER",
+      "reason": "left-organization",
+      "revokedAt": "2026-12-15T10:00:00Z"
+    },
+    {
+      "kind": "bundle",
+      "subject": "sha256:cc95e2bf92f12c72f7e68970a1d94da205ffb60589b6157936cd9f32874b4aa8",
+      "reason": "malware",
+      "revokedAt": "2026-12-14T08:00:00Z"
+    }
+  ],
+  "stops": [
+    {
+      "order": {
+        "payloadType": "application/vnd.stackforge.stop-order+json",
+        "payload": "e30=",
+        "signatures": [
+          {
+            "keyid": "forgeron-revocation-1",
+            "sig": "AAAA"
+          },
+          {
+            "keyid": "forgeron-review-3",
+            "sig": "AAAA"
+          }
+        ]
+      },
+      "lift": {
+        "payloadType": "application/vnd.stackforge.stop-lift+json",
+        "payload": "e30=",
+        "signatures": [
+          {
+            "keyid": "forgeron-revocation-1",
+            "sig": "AAAA"
+          },
+          {
+            "keyid": "forgeron-review-3",
+            "sig": "AAAA"
+          }
+        ]
+      }
+    },
+    {
+      "order": {
+        "payloadType": "application/vnd.stackforge.stop-order+json",
+        "payload": "e30=",
+        "signatures": [
+          {
+            "keyid": "forgeron-revocation-1",
+            "sig": "AAAA"
+          },
+          {
+            "keyid": "forgeron-review-3",
+            "sig": "AAAA"
+          }
+        ]
+      }
+    }
+  ]
+}

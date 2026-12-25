@@ -148,6 +148,22 @@ describe("the public address of an app", () => {
     expect(await forged.text()).toBe("theme=dark");
     expect((await send("x".repeat((1 << 20) + 1), "203.0.113.9")).status).toBe(413);
   });
+
+  it("answers nothing while the app is paused", async () => {
+    const pause = (stop: unknown) =>
+      worker.fetch("/__test/app-host?host=acme/local.site", {
+        method: "POST",
+        body: JSON.stringify({ method: "pause", args: [stop, "send"] }),
+      });
+    await pause({ since: "2026-12-20T00:00:00Z", message: "Site is paused." });
+    const refused = await at(`${SITE}/feed`);
+    expect([refused.status, await refused.json()]).toMatchObject([
+      503,
+      { error: { code: "UNAVAILABLE" } },
+    ]);
+    await pause(null);
+    expect((await at(`${SITE}/feed`)).status).toBe(200);
+  });
 });
 
 it("takes a /64 of IPv6 for one network", () => {

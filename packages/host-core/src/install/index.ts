@@ -14,7 +14,22 @@ export {
   type SealPolicy,
   type Sealed,
 } from "./seal.ts";
-export { acceptRevocations, reliesOf, revocationOf, shownLevel } from "./revocations.ts";
+export {
+  acceptRevocations,
+  reliesOf,
+  revocationOf,
+  shownLevel,
+  type HeldRevocations,
+} from "./revocations.ts";
+export {
+  RESUME_HOURS,
+  neverPaused,
+  pauseOf,
+  pauseText,
+  stopsOf,
+  type AppPause,
+  type OwnPause,
+} from "./pause.ts";
 export {
   DESTRUCTIVE_MARK,
   addedAccess,

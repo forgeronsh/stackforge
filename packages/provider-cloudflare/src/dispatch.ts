@@ -39,13 +39,16 @@ export interface Dispatch {
   run?: Pick<RunStart, "kind" | "name">;
 }
 
+/** When a caller of a paused app may try again: a pause lasts until somebody acts. */
+export const PAUSED_RETRY_SECONDS = 3600;
+
 /** The ticket of a request lives five minutes: the session is read again a minute before. */
 const AGAIN_EVERY_MS = 240_000;
 
 /**
  * An answer that may outlive its ticket (a stream of a route): while it is being sent, the
  * person's session and levels are read again and the ticket extended. It stops when they signed
- * out or lost a level they had when they asked.
+ * out or lost a level they had when they asked, or when the app is paused.
  */
 function lasting(response: Response, d: Dispatch, requestId: string): Response {
   const { again, person: asked } = d;
@@ -64,9 +67,10 @@ function lasting(response: Response, d: Dispatch, requestId: string): Response {
       again()
         .then(async (person) => {
           const same = person?.id === asked.id && person.session === asked.session;
-          if (same && asked.levels.every((level) => person.levels.includes(level)))
-            await d.host.extendTicket(requestId);
-          else stop.abort(new Error("The session of this request ended."));
+          const kept = same && asked.levels.every((level) => person.levels.includes(level));
+          if (!kept) stop.abort(new Error("The session of this request ended."));
+          else if (!(await d.host.extendTicket(requestId)))
+            stop.abort(new Error("The app was paused."));
         })
         // The hosts did not answer: the ticket ends by itself, unless the next read succeeds.
         .catch(() => undefined),
@@ -111,6 +115,16 @@ const PLATFORM_HEADERS = [
   "x-stackforge-ticket",
 ];
 
+/** What a call to a paused app hears: to come back later, and why. */
+export const pausedAnswer = (message: string): Response =>
+  Response.json(
+    { ok: false, error: { code: "UNAVAILABLE", message } },
+    {
+      status: 503,
+      headers: { "retry-after": String(PAUSED_RETRY_SECONDS), "cache-control": "no-store" },
+    },
+  );
+
 export async function dispatch(d: Dispatch): Promise<Response> {
   const requestId = crypto.randomUUID();
   const p = d.person;
@@ -142,7 +156,8 @@ export async function dispatch(d: Dispatch): Promise<Response> {
     );
   }
   if ("refused" in issued) {
-    const { message, retry_after: wait = 1 } = issued.refused;
+    const { kind, message, retry_after: wait = 1 } = issued.refused;
+    if (kind === "unavailable") return pausedAnswer(message);
     console.warn(
       JSON.stringify({ source: "platform", event: "app.limited", host: d.hostName, requestId }),
     );
