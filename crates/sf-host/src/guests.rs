@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS guest (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQU
 CREATE TABLE IF NOT EXISTS guest_code (email TEXT PRIMARY KEY, code TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS guest_session (token TEXT PRIMARY KEY, guest TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS guest_link (token TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, page TEXT NOT NULL, params TEXT NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS guest_erased (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
 ";
 
 /// How long the code sent by mail works.
@@ -241,8 +242,9 @@ impl Store {
     }
 
     /// `guests.remove`: signed out everywhere, and unknown. Their rows are the app's to erase.
-    pub(crate) fn remove_guest(&self, args: &Value) -> OpResult {
+    pub(crate) fn remove_guest(&self, args: &Value, now: &str) -> OpResult {
         let id = text(args, "id");
+        let at = millis(now)? / 1000;
         let remove = || {
             let all = self.conn().unchecked_transaction()?;
             all.execute("DELETE FROM guest_session WHERE guest = ?1", params![id])?;
@@ -250,7 +252,19 @@ impl Store {
                 "DELETE FROM guest_code WHERE email IN (SELECT email FROM guest WHERE id = ?1)",
                 params![id],
             )?;
+            // The counts of the hour hold the address too.
+            all.execute(
+                "DELETE FROM rate WHERE key IN (SELECT 'guest:' || w.value || ':' || email
+                   FROM guest, json_each('[\"invite\",\"code\"]') AS w WHERE guest.id = ?1)",
+                params![id],
+            )?;
             let removed = all.execute("DELETE FROM guest WHERE id = ?1", params![id])?;
+            if removed > 0 {
+                all.execute(
+                    "INSERT OR REPLACE INTO guest_erased (id, at) VALUES (?1, ?2)",
+                    params![id, at],
+                )?;
+            }
             all.commit()?;
             Ok(removed > 0)
         };
@@ -428,4 +442,36 @@ pub fn sign_guests_out(path: &std::path::Path) -> Result<(), rusqlite::Error> {
     // A store of before the guests has no such tables.
     conn.execute_batch(SCHEMA)?;
     conn.execute_batch("DELETE FROM guest_session; DELETE FROM guest_code; DELETE FROM guest_link;")
+}
+
+/// Removes from `copy`, an older copy of the store `live`, the guests removed from `live` since.
+/// Both are files no server uses.
+///
+/// # Errors
+/// When one of the two cannot be read or written.
+pub fn erase_guests_since(
+    live: &std::path::Path,
+    copy: &std::path::Path,
+) -> Result<(), rusqlite::Error> {
+    let live = Connection::open(live)?;
+    live.execute_batch(SCHEMA)?;
+    let erased = live
+        .prepare("SELECT id, at FROM guest_erased")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<Vec<(String, i64)>, _>>()?;
+    if erased.is_empty() {
+        return Ok(());
+    }
+    let mut conn = Connection::open(copy)?;
+    conn.execute_batch("PRAGMA secure_delete = ON")?;
+    conn.execute_batch(SCHEMA)?;
+    let all = conn.transaction()?;
+    for (id, at) in erased {
+        all.execute("DELETE FROM guest WHERE id = ?1", params![id])?;
+        all.execute(
+            "INSERT OR REPLACE INTO guest_erased (id, at) VALUES (?1, ?2)",
+            params![id, at],
+        )?;
+    }
+    all.commit()
 }

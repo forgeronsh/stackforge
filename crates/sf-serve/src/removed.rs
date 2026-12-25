@@ -172,7 +172,37 @@ pub(crate) fn replay(state: &Path, fresh: &Path, created: i64) -> std::io::Resul
             forget(fresh, app).map_err(std::io::Error::other)?;
         }
     }
+    erase_rows(state, fresh)?;
     Ok(left_out.into_iter().collect())
+}
+
+/// Erases in the apps of `fresh` the rows and the guests erased in those of `state` since.
+fn erase_rows(state: &Path, fresh: &Path) -> std::io::Result<()> {
+    let folder = |path: &Path| match std::fs::read_dir(path) {
+        Ok(entries) => entries.map(|e| e.map(|e| e.path())).collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    };
+    for home in folder(&fresh.join("apps"))? {
+        let copy = home.join("data");
+        let live = state
+            .join("apps")
+            .join(home.file_name().unwrap_or_default())
+            .join("data");
+        for database in folder(&copy.join("db"))? {
+            if database.extension() == Some("sqlite".as_ref()) {
+                let name = database.file_name().unwrap_or_default();
+                sf_install::erased::erase_since(&live.join("db").join(name), &database)
+                    .map_err(std::io::Error::other)?;
+            }
+        }
+        let guests = [live.join("host.sqlite"), copy.join("host.sqlite")];
+        if guests.iter().all(|store| store.exists()) {
+            let [live, copy] = &guests;
+            sf_host::erase_guests_since(live, copy).map_err(std::io::Error::other)?;
+        }
+    }
+    Ok(())
 }
 
 /// Forgets, in a state folder that no server uses, who had access to an app and its secrets.
@@ -240,5 +270,31 @@ mod tests {
         unpacked();
         assert!(replay(&state, &fresh, now + 60).unwrap().is_empty());
         assert!(erased.exists());
+    }
+
+    #[test]
+    fn a_restore_leaves_out_the_rows_erased_since() {
+        let dir = tempfile::tempdir().unwrap();
+        let [state, fresh] = ["state", "fresh"].map(|name| dir.path().join(name));
+        let database = |state: &Path, sql: &str| {
+            let folder = app(state, "my-notes", "x").join("data/db");
+            std::fs::create_dir_all(&folder).unwrap();
+            let conn = Connection::open(folder.join("main.sqlite")).unwrap();
+            conn.execute_batch(sql).unwrap();
+            conn
+        };
+        let old =
+            "CREATE TABLE notes (id TEXT PRIMARY KEY); INSERT INTO notes VALUES ('a'), ('b');";
+        database(
+            &state,
+            "CREATE TABLE _sf_erased (\"table\" TEXT, row TEXT, at TEXT);
+             INSERT INTO _sf_erased VALUES ('notes', 'a', '2026-12-25');",
+        );
+        let copy = database(&fresh, old);
+        assert!(replay(&state, &fresh, 0).unwrap().is_empty());
+        let left: String = copy
+            .query_row("SELECT group_concat(id) FROM notes", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(left, "b");
     }
 }

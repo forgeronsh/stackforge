@@ -634,6 +634,12 @@ export interface TableRepo<Row extends { id: string }, Rel = unknown> {
   /** Deletes every row that matches; how many did. An empty `where` is refused. */
   deleteMany(options: { where: Where<Row, Rel>; forever?: boolean | undefined }): Promise<number>;
   /**
+   * Erases the row for real, with those that point at it with `onDelete: "cascade"`: it leaves the
+   * table or its trash, and the history, and a backup put back later does not bring it back. A row
+   * deleted before is erased from what is left of it. CONFLICT when another row still points at it.
+   */
+  erase(id: string): Promise<void>;
+  /**
    * Takes a row out of the trash, with what was deleted along with it. NOT_FOUND when it is not
    * there, CONFLICT when what it points at is still there or its unique fields were taken since.
    */

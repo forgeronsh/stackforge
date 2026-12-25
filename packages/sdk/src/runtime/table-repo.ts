@@ -28,6 +28,7 @@ import { sqlParam } from "./host.ts";
 import { customsOf, fieldsOf } from "./fields.ts";
 import { entries, revert } from "./history.ts";
 import { Keeper, type Hold, type Rights } from "./rights.ts";
+import { eraseFamily } from "./erase.ts";
 import { bury, deletion, empty, unbury } from "./trash.ts";
 import { loads, type Loads } from "./load.ts";
 import { excerptOf } from "./excerpt.ts";
@@ -568,6 +569,14 @@ export function tableRepo(
         writes.add({ sql: `DELETE FROM ${t}${w.sql}`, params: w.params });
       else await bury(definition, tables, writes, stamp(), w);
       return matched;
+    },
+    async erase(id) {
+      if (keeper !== undefined) {
+        const hold = await keeper.hold(id);
+        if (hold?.read !== true) return;
+        if (!hold.delete) throw keeper.refused("erase this row");
+      }
+      await eraseFamily(tables, writes, [{ table: name, ids: [id] }], stamp().now);
     },
     async restore(id) {
       needsTrash("restore");

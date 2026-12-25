@@ -59,7 +59,8 @@ Each night, the host erases in the same way the guests who did not come for as l
 guest stays while another row, such as an invoice, still points at one of theirs: the log says so.
 
 What the app keeps elsewhere, such as files, is its own to export and delete. A backup made before still
-holds what was erased, and restoring it brings that back.
+holds the guest and their rows until it is too old to be kept, but restoring it does not bring them back:
+see [Erase a row for real](erase-a-row.md).
 
 ## A link instead of an account
 

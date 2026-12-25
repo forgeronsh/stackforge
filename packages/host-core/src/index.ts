@@ -283,5 +283,6 @@ export {
   type RunOutcome,
   type Work,
 } from "./work.ts";
+export { eraseAgain, type Erased, erasedRows } from "./erased.ts";
 export { keepFields } from "./fields.ts";
 export { dropHistory, historyTriggers, keepHistory, type HistoryRules } from "./history.ts";

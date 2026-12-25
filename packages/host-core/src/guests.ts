@@ -20,6 +20,8 @@ const SCHEMA = [
     REFERENCES sf_guest(id) ON DELETE CASCADE, expires INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_guest_link (token TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE,
     page TEXT NOT NULL, params TEXT NOT NULL, expires INTEGER NOT NULL)`,
+  // Those who were removed: a backup made before does not bring them back.
+  "CREATE TABLE IF NOT EXISTS sf_guest_erased (id TEXT PRIMARY KEY, at INTEGER NOT NULL)",
 ];
 
 /** The tables a backup leaves out: a restore signs everyone out, and brings back no ended link. */
@@ -205,7 +207,13 @@ export class Guests {
       if (email === null) return false;
       this.#sql.exec("DELETE FROM sf_guest_session WHERE guest = ?", [id]);
       this.#sql.exec("DELETE FROM sf_guest_code WHERE email = ?", [email]);
+      // The counts of the hour hold the address too.
+      this.#sql.exec("DELETE FROM sf_guest_rate WHERE who IN (?, 'invite:' || ?)", [email, email]);
       this.#sql.exec("DELETE FROM sf_guest WHERE id = ?", [id]);
+      this.#sql.exec("INSERT OR REPLACE INTO sf_guest_erased (id, at) VALUES (?, ?)", [
+        id,
+        this.#now(),
+      ]);
       return true;
     });
   }
@@ -243,6 +251,21 @@ export class Guests {
       this.#sql.exec("DELETE FROM sf_guest_link WHERE id = ?", [id]);
       return known !== null;
     });
+  }
+
+  /** Who was removed so far, by id, and when. */
+  erased(): [id: string, at: number][] {
+    return this.#sql
+      .exec("SELECT id, at FROM sf_guest_erased")
+      .rows.map(([id, at]) => [String(id), Number(at)]);
+  }
+
+  /** Removes again, in an older copy just put back, the guests removed since. */
+  eraseAgain(erased: readonly [id: string, at: number][]): void {
+    for (const [id, at] of erased) {
+      this.#sql.exec("INSERT OR REPLACE INTO sf_guest_erased (id, at) VALUES (?, ?)", [id, at]);
+      this.#sql.exec("DELETE FROM sf_guest WHERE id = ?", [id]);
+    }
   }
 
   get(id: string): KnownGuest | null {

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::json;
 use sf_host::{
     Clock, GuestEntry, GuestMail, Host, Integrity, People, Setup, Storage, TicketBook,
-    sign_guests_out,
+    erase_guests_since, sign_guests_out,
 };
 
 #[derive(Default)]
@@ -154,4 +154,40 @@ fn a_session_ends_after_thirty_days_with_the_guest_or_with_a_restore() {
     let token = sign_in();
     sign_guests_out(&folder.path().join("host.sqlite")).unwrap();
     assert_eq!(shop.known_guest(&token).unwrap(), None);
+}
+
+#[test]
+fn a_guest_removed_does_not_come_back_with_an_older_copy() {
+    let folder = tempfile::tempdir().unwrap();
+    let sent = Arc::new(Sent::default());
+    let shop = host(folder.path(), NINE, false, &sent);
+    invite(&shop, "bob@example.com");
+    invite(&shop, "eve@example.com");
+    let [live, copy] = ["host.sqlite", "older.sqlite"].map(|name| folder.path().join(name));
+    let guests = |path: &std::path::Path| -> Vec<(String, String)> {
+        let conn = rusqlite::Connection::open(path).unwrap();
+        let mut all = conn
+            .prepare("SELECT id, email FROM guest ORDER BY email")
+            .unwrap();
+        let rows = all.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
+        rows.unwrap().map(Result::unwrap).collect()
+    };
+    rusqlite::Connection::open(&live)
+        .unwrap()
+        .execute("VACUUM INTO ?1", [copy.to_str().unwrap()])
+        .unwrap();
+    let bob = guests(&live)[0].0.clone();
+    let call = json!({ "op": "guests.remove", "resource": null, "args": { "id": bob }, "ctx": { "request_id": "req_1" } });
+    shop.call(&call, true).unwrap();
+    assert_eq!(guests(&copy).len(), 2);
+    erase_guests_since(&live, &copy).unwrap();
+    assert_eq!(guests(&copy).len(), 1);
+    assert_eq!(guests(&copy)[0].1, "eve@example.com");
+    // Nothing of the address is left, in the counts of the hour nor in the free pages.
+    drop(shop);
+    let kept = rusqlite::Connection::open(&live).unwrap();
+    kept.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+        .unwrap();
+    let bytes = std::fs::read(&live).unwrap();
+    assert!(!bytes.windows(7).any(|w| w == b"bob@exa"));
 }
