@@ -12,8 +12,11 @@ export const settleNotices = action(
     }),
   },
   async ({ notices: ids, on }, { notices, clock }) => {
+    const named = await notices.list({ where: { id: { in: ids } }, limit: ids.length });
+    const threads = named.flatMap((n) => (n.commentId === null ? [] : [n.commentId]));
     await notices.updateMany({
-      where: { id: { in: ids } },
+      // A line stands for everything said in its thread.
+      where: { OR: [{ id: { in: ids } }, { commentId: { in: threads } }] },
       set: { doneAt: on ? clock.now() : null },
     });
   },

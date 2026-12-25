@@ -71,7 +71,8 @@ export const desk = service("desk", (ctx: Context) => {
       const known = PageContent.people(text.content);
       const named = PageContent.people(content).filter((id) => !known.includes(id));
       self.tell("mention", page.id, named);
-      await self.changed(page.id);
+      // The menus do not show the text: only the page itself reads again.
+      await realtime.publish("page", "changed", { by: person.id }, { key: page.id });
       return { revision: text.revision + 1, editedAt: now };
     },
     async remember(

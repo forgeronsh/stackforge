@@ -8,7 +8,7 @@ import { addComment } from "./add-comment.action.ts";
 import { settleComment } from "./settle-comment.action.ts";
 
 test("comments and their answers, and each hears of what concerns them", async () => {
-  const { ada, bob, cy, space, page } = await withSpace();
+  const { app, ada, bob, cy, space, page } = await withSpace();
   const { id } = await page("Returns");
   await ada.run(setAccess, { space: space.id, subject: "everyone", role: "comment" });
   const first = await bob.run(addComment, {
@@ -17,22 +17,19 @@ test("comments and their answers, and each hears of what concerns them", async (
     quote: "the grey rack",
     anchor: { from: 4, to: 17, revision: 1 },
   });
+  app.clock.jump("1 minute");
   const answer = await cy.run(addComment, { page: id, body: "Rack 4.", thread: first.id });
+  app.clock.jump("1 minute");
   await ada.run(addComment, { page: id, body: "Thanks", thread: answer.id });
   expect(await ada.run(listComments, { page: id })).toMatchObject([
     { quote: "the grey rack", answers: [{ body: "Rack 4." }, { body: "Thanks" }] },
   ]);
   const heard = async (who: typeof ada) =>
-    (await who.run(listInbox, {})).map((l) => `${l.kind}, ${l.actorId}: ${l.text}`).sort();
-  expect(await heard(cy)).toEqual([
-    "mention, p_bob: Where on Saturdays, @Cy?",
-    "reply, p_ada: Thanks",
-  ]);
-  expect(await heard(bob)).toEqual(["reply, p_ada: Thanks", "reply, p_cy: Rack 4."]);
-  expect(await heard(ada)).toEqual([
-    "comment, p_bob: Where on Saturdays, @Cy?",
-    "comment, p_cy: Rack 4.",
-  ]);
+    (await who.run(listInbox, {})).map((l) => `${l.kind}, ${l.actorId}: ${l.text}`);
+  // One line for the thread: the last thing said to each.
+  expect(await heard(cy)).toEqual(["reply, p_ada: Thanks"]);
+  expect(await heard(bob)).toEqual(["reply, p_ada: Thanks"]);
+  expect(await heard(ada)).toEqual(["comment, p_cy: Rack 4."]);
 });
 
 test("a reader does not comment, and an answer opens a settled thread again", async () => {

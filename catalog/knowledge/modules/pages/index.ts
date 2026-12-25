@@ -50,3 +50,27 @@ export const pagesApi = publicApi("pages", ({ pages, realtime, person, clock }) 
 /** The operations the screens of other modules call, as types. */
 export type { getPage } from "./queries/get-page.query.ts";
 export type { pageTree } from "./queries/page-tree.query.ts";
+export type { addFile } from "./actions/add-file.action.ts";
+export type { createPage } from "./actions/create-page.action.ts";
+export type { erasePage } from "./actions/erase-page.action.ts";
+export type { favoritePage } from "./actions/favorite-page.action.ts";
+export type { joinPage } from "./actions/join-page.action.ts";
+export type { movePage } from "./actions/move-page.action.ts";
+export type { nameVersion } from "./actions/name-version.action.ts";
+export type { publishPage } from "./actions/publish-page.action.ts";
+export type { restorePage } from "./actions/restore-page.action.ts";
+export type { restoreVersion } from "./actions/restore-version.action.ts";
+export type { sharePage } from "./actions/share-page.action.ts";
+export type { trashPage } from "./actions/trash-page.action.ts";
+export type { unpublishPage } from "./actions/unpublish-page.action.ts";
+export type { updatePage } from "./actions/update-page.action.ts";
+export type { verifyPage } from "./actions/verify-page.action.ts";
+export type { visitPage } from "./actions/visit-page.action.ts";
+export type { writePage } from "./actions/write-page.action.ts";
+export type { getFile } from "./queries/get-file.query.ts";
+export type { getVersion } from "./queries/get-version.query.ts";
+export type { listVersions } from "./queries/list-versions.query.ts";
+export type { readPage } from "./queries/read-page.query.ts";
+export type { recentPages } from "./queries/recent-pages.query.ts";
+export type { searchPages } from "./queries/search-pages.query.ts";
+export type { trashedPages } from "./queries/trashed-pages.query.ts";

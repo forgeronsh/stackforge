@@ -13,8 +13,6 @@ export interface DocNode {
   text?: string | undefined;
 }
 
-export const EMPTY: DocNode = { type: "doc", content: [{ type: "paragraph" }] };
-
 const NODES = new Set(
   `doc paragraph text heading bulletList orderedList listItem taskList taskItem blockquote codeBlock
   horizontalRule hardBreak table tableRow tableHeader tableCell details detailsSummary
@@ -27,7 +25,7 @@ const MAX_DEPTH = 60;
 const MAX_NODES = 60_000;
 
 /** Calls `see` on every node, in the order they are read. */
-export function walk(doc: DocNode, see: (node: DocNode) => void): void {
+function walk(doc: DocNode, see: (node: DocNode) => void): void {
   see(doc);
   for (const child of doc.content ?? []) walk(child, see);
 }

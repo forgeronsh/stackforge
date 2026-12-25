@@ -15,7 +15,8 @@ test("a team is asked to read a page: each one finds it in their Inbox", async (
   expect(await bob.run(listInbox, {})).toEqual([]);
   expect(await bob.run(listReadings, { page: id })).toEqual([]);
   expect(await ada.run(listReadings, { page: id })).toMatchObject([
-    { mine: true, done: 0, of: 2, left: ["p_ada", "p_cy"] },
+    // Who asks their own team is not asked.
+    { mine: false, done: 1, of: 2, left: ["p_cy"] },
   ]);
   expect(ada.outbox["in-app"]).toMatchObject([{ content: { title: "To read: Safety" } }]);
 });

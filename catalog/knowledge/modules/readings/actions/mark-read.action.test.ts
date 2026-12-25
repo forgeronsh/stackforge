@@ -13,7 +13,5 @@ test("what is read leaves the Inbox, and the writers see who is left", async () 
   await cy.run(markRead, { page: id });
   await cy.run(markRead, { page: id });
   expect(await cy.run(listInbox, {})).toEqual([]);
-  expect(await ada.run(listReadings, { page: id })).toMatchObject([
-    { done: 1, of: 2, left: ["p_ada"] },
-  ]);
+  expect(await ada.run(listReadings, { page: id })).toMatchObject([{ done: 2, of: 2, left: [] }]);
 });

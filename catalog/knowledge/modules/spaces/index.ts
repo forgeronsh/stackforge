@@ -24,3 +24,10 @@ export const spacesApi = publicApi("spaces", ({ spaces, grants }) => ({
     return lines[0] ? Access.best(lines[0], lines, subjectsOf(person)) : null;
   },
 }));
+
+/** The operations the screens call, as types. */
+export type { createSpace } from "./actions/create-space.action.ts";
+export type { deleteSpace } from "./actions/delete-space.action.ts";
+export type { setAccess } from "./actions/set-access.action.ts";
+export type { updateSpace } from "./actions/update-space.action.ts";
+export type { getAccess } from "./queries/get-access.query.ts";

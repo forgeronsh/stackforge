@@ -12,7 +12,12 @@ export const listSpaces = query(
     access: "read",
     input: z.object({}),
     output: z.array(
-      z.object({ space: Space, role: z.union([RoleValue, z.literal("owner")]).nullable() }),
+      z.object({
+        space: Space,
+        role: z.union([RoleValue, z.literal("owner")]).nullable(),
+        /** Sets it up: its name, its rules and who opens it. */
+        manages: z.boolean(),
+      }),
     ),
   },
   async (_input, { spaces, person }) => {
@@ -20,6 +25,7 @@ export const listSpaces = query(
     const mine = subjectsOf(person);
     return rows.map(({ access, ...space }) => ({
       space,
+      manages: space.ownerId === person.id || person.has("admin"),
       role:
         space.ownerId === person.id
           ? ("owner" as const)

@@ -186,19 +186,32 @@ export function summary(from: DocNode, to: DocNode): string {
       for (const child of node.content ?? []) visit(child);
       return;
     }
-    const text = (change: Change) =>
-      (node.content ?? [])
-        .filter((n) => n.attrs?.["change"] === change || n.marks?.some((m) => m.type === change))
-        .map((n) => words(n))
-        .join("")
-        .trim();
-    if (text("added") !== "") added.push(text("added"));
-    if (text("removed") !== "") removed.push(text("removed"));
+    added.push(changedText(node, "added", "removed"));
+    removed.push(changedText(node, "removed", "added"));
   };
   visit(compare(from, to));
   const longest = (texts: string[]) => texts.reduce((a, b) => (b.length > a.length ? b : a), "");
-  if (added.length > 0)
-    return `${removed.length > 0 ? "Changed to" : "Added"} ${quote(longest(added))}`;
-  if (removed.length > 0) return `Removed ${quote(longest(removed))}`;
+  if (longest(added) !== "")
+    return `${longest(removed) === "" ? "Added" : "Changed to"} ${quote(longest(added))}`;
+  if (longest(removed) !== "") return `Removed ${quote(longest(removed))}`;
   return "Changed the layout";
+}
+
+/** What one change did to a block, from its first word to its last: `8:00 and 16:00`. */
+function changedText(block: DocNode, change: Change, other: Change): string {
+  const is = (n: DocNode, kind: Change) =>
+    n.attrs?.["change"] === kind || n.marks?.some((m) => m.type === kind) === true;
+  let text = "";
+  let from = -1;
+  let to = -1;
+  for (const node of (block.content ?? []).filter((n) => !is(n, other))) {
+    if (is(node, change) && from < 0) from = text.length;
+    text += words(node);
+    if (is(node, change)) to = text.length;
+  }
+  if (from < 0 || text.slice(from, to).trim() === "") return "";
+  while (from > 0 && /\S{2}/.test(text.slice(from - 1, from + 1))) from -= 1;
+  // Up to the end of the word, without the point after it.
+  to += /^(?:[^\s\p{P}]|\p{P}(?=[^\s\p{P}]))*/u.exec(text.slice(to))![0].length;
+  return text.slice(from, to).trim();
 }

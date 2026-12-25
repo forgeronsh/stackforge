@@ -20,3 +20,9 @@ export const readingsApi = publicApi("readings", ({ readings, person }) => ({
       limit: 100,
     }),
 }));
+
+/** The operations the screens call, as types. */
+export type { askReading } from "./actions/ask-reading.action.ts";
+export type { markRead } from "./actions/mark-read.action.ts";
+export type { remindReaders } from "./actions/remind-readers.action.ts";
+export type { stopReading } from "./actions/stop-reading.action.ts";

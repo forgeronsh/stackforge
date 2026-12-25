@@ -41,7 +41,11 @@ export const listInbox = query(
         limit: 200,
       }),
     ];
-    const ids = [...asked, ...told].map((x) => x.pageId);
+    // What is said in one thread is one line, its latest words: the reader shows the whole of it.
+    const latest = told.filter(
+      (n, i) => n.commentId === null || told.findIndex((x) => x.commentId === n.commentId) === i,
+    );
+    const ids = [...asked, ...latest].map((x) => x.pageId);
     const known = new Map((await pages.some([...new Set(ids)])).map((p) => [p.id, p]));
     const line = (page: { id: string; title: string; spaceId: string | null } | undefined) =>
       page && {
@@ -63,7 +67,7 @@ export const listInbox = query(
         ...line(p)!,
         ...{ id: `verify:${p.id}`, kind: "verify" as const, actorId: null, at: p.verifiedUntil! },
       })),
-      ...told.map(({ id, kind, actorId, commentId, text, at, doneAt, pageId }) => {
+      ...latest.map(({ id, kind, actorId, commentId, text, at, doneAt, pageId }) => {
         const base = line(known.get(pageId));
         return base && { ...base, id, kind, actorId, commentId, text, at, done: doneAt !== null };
       }),
