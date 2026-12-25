@@ -256,6 +256,32 @@ fn sends_its_mails(cloud: &Cloud, home: &Path, dir: &Path) {
     assert_eq!((code, &end(&events)["unblocked"]), (0, &json!(false)));
 }
 
+/// A domain of its own for the app: the line to add to the DNS, and what still lacks.
+fn has_a_domain_of_its_own(cloud: &Cloud, home: &Path, dir: &Path, app: &str) {
+    let run = |args: &[&str]| {
+        let args = [&["domain"], args].concat();
+        let (code, events) = stackforge(cloud, home, dir, &args);
+        assert_eq!(code, 0, "{events:?}");
+        end(&events).clone()
+    };
+    let host = "support.moreau.test";
+    let added = &run(&["add", host, "--app", app])["domain"];
+    assert_eq!(
+        (&added["state"], &added["main"]),
+        (&json!("waiting"), &json!(true))
+    );
+    let line = &added["dns"][0];
+    assert_eq!(
+        (&line["type"], &line["name"]),
+        (&json!("CNAME"), &json!(host))
+    );
+    assert_eq!(run(&["list"])["domains"], 1);
+    assert_eq!(run(&["check", host])["domain"]["state"], "waiting");
+    assert_eq!(run(&["primary", host])["domain"]["main"], true);
+    run(&["remove", host]);
+    assert_eq!(run(&["list"])["domains"], 0);
+}
+
 /// A second instance: with two, a command asks which one; 0.2.0 goes from one to the other as it
 /// is sealed, and deleting the instance leaves the main one alone. 0.1.0 is live again after.
 fn uses_another_instance(cloud: &Cloud, home: &Path, dir: &Path) {
@@ -428,6 +454,7 @@ fn deploys_an_app_then_rolls_it_back() {
 
     restores_a_backup(&cloud, home.path(), dir);
     sends_its_mails(&cloud, home.path(), dir);
+    has_a_domain_of_its_own(&cloud, home.path(), dir, "greeter");
 
     uses_another_instance(&cloud, home.path(), dir);
 

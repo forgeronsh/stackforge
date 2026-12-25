@@ -63,6 +63,7 @@ import { settingsOf, type Known } from "./settings.ts";
 import { sequencesOf } from "./sequences.ts";
 import { CLOSED_OUTSIDE, outsideRepo } from "./outside.ts";
 import { tableRepo } from "./table-repo.ts";
+import { ownAddress } from "./address.ts";
 import { dropFields } from "./fields.ts";
 import { forget, opening } from "./history.ts";
 import { giveInside } from "./inside.ts";
@@ -92,6 +93,8 @@ export interface Caller {
   requestId: string;
   /** The Organization's instance, by name; absent, the main one. */
   instance?: string;
+  /** Where people reach the app, `https://crm-moreau.forgeron.run`. */
+  origin?: string;
   ticket?: string;
   /**
    * The host of this request only. On Forgeron Cloud the platform hands the app a capability per
@@ -1133,6 +1136,7 @@ export class Engine {
         const name = scope.caller.instance ?? "main";
         return Object.freeze({ name, main: name === "main" });
       },
+      app: () => Object.freeze({ url: (path = "/") => ownAddress(scope.caller.origin, path) }),
       requestId: () => scope.caller.requestId,
       authorize: () => (rule: string, subject?: unknown) => {
         const dot = rule.lastIndexOf(".");
@@ -1566,6 +1570,7 @@ export class Engine {
           "asApp",
           "settings",
           "flags",
+          "app",
         ].includes(name) &&
         (table !== undefined || service !== undefined);
       if (Object.hasOwn(builtins, name) && !own) {

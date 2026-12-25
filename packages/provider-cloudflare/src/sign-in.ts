@@ -144,7 +144,7 @@ export async function signIn(
   const host = door.orgHost(storage);
   const nonce = crypto.randomUUID().replaceAll("-", "");
   // Its forms go on to the app a person signs in for, or to the console: other addresses.
-  const page = (rendered: Parameters<typeof html>[0], n: string, headers: HeadersInit = {}) =>
+  const page = async (rendered: Parameters<typeof html>[0], n: string, headers: HeadersInit = {}) =>
     html(
       // The tab shows the Organization's icon (the anvil answers there when it set none).
       {
@@ -153,9 +153,12 @@ export async function signIn(
       },
       n,
       headers,
-      door.consoleDomain === undefined
-        ? `https://*.${door.domain}`
-        : `https://*.${door.domain} ${consoleOrigin(door)}`,
+      [
+        `https://*.${door.domain}`,
+        ...(door.consoleDomain === undefined ? [] : [consoleOrigin(door)]),
+        // An Org Host of the version before, while a deploy spreads, has no such question.
+        ...(await host.mainDomains().catch(() => [])).map((domain) => `https://${domain}`),
+      ].join(" "),
     );
   const party = { origin: url.origin, rpId: url.hostname };
   const token = cookie(request, ORG_COOKIE);
@@ -265,7 +268,9 @@ export async function signIn(
     if (!handed.ok) return page(signInPage(org, go, nonce, undefined, await forgeron()), nonce);
     // An app on the Organization's address trades its code here, under its path.
     const under = installed.paths.includes("/") ? "" : installed.paths[0];
-    const at = under === undefined ? appOrigin(go.app, org, door.domain) : `${url.origin}${under}`;
+    const { domain = null } = installed;
+    const own = domain === null ? appOrigin(go.app, org, door.domain) : `https://${domain}`;
+    const at = under === undefined ? own : `${url.origin}${under}`;
     const back = new URL(`${at}/_sf/session`);
     back.searchParams.set("code", handed.code);
     back.searchParams.set("return", go.return);

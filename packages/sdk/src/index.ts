@@ -52,6 +52,7 @@ export type {
   FileUpload,
   Http,
   Ids,
+  AppAddress,
   Instance,
   JobRun,
   Kv,

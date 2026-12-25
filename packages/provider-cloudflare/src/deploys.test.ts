@@ -367,6 +367,21 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect((await lea.call("POST", `${way.replace("sender", "tests")}`, { to: "x" })).status).toBe(
       400,
     );
+    // A domain of its own is taken only where the platform has a zone for them.
+    const domains = "/v1/orgs/moreau/domains";
+    expect((await lea.call("GET", domains)).body).toEqual({ domains: [] });
+    const own = { app: "notes", host: "support.moreau.test" };
+    expect(await lea.call("POST", domains, own)).toMatchObject({
+      status: 400,
+      body: { error: { message: expect.stringContaining("does not take domains") } },
+    });
+    expect((await lea.call("POST", domains, { app: "notes" })).status).toBe(400);
+    for (const [method, path] of [
+      ["DELETE", ""],
+      ["POST", "/check"],
+      ["POST", "/primary"],
+    ] as const)
+      expect((await lea.call(method, `${domains}/${own.host}${path}`)).status).toBe(404);
     const dead = { email: "gone@example.com", why: "bounced", reason: "550", app: "lea.notes" };
     await org("blockMail", dead);
     const blocked = "/v1/orgs/moreau/blocked-mail";
@@ -526,6 +541,7 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect(await sam.call("GET", `${theirs}/mail-sender`)).toMatchObject({ status: 403 });
     expect(await sam.call("GET", "/v1/orgs/moreau/apps/notes/mails")).toMatchObject(refused);
     expect(await sam.call("GET", "/v1/orgs/moreau/blocked-mail")).toMatchObject({ status: 403 });
+    expect(await sam.call("GET", "/v1/orgs/moreau/domains")).toMatchObject({ status: 403 });
     const more = { name: "http_calls", limit: null };
     expect(await sam.call("POST", `${theirs}/quotas`, more)).toMatchObject({ status: 403 });
     for (const app of ["lea.notes", "notes", "moreau.board"])

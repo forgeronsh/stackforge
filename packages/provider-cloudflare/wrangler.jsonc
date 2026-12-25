@@ -33,6 +33,15 @@
 //        message.delivered,message.deferred,message.bounced,message.failed,message.rejected,message.complained
 //    and, in both environments, only once the queue exists (a deploy fails without it):
 //      "queues": { "consumers": [{ "queue": "forgeron-app-mail-events", "max_retries": 10 }] }
+// SF_DOMAINS_ZONE and SF_DOMAINS_TOKEN (a secret), absent: no Organization's own domain is taken.
+// Before they are set, on the zone of SF_DOMAIN (each step changes DNS or what the zone serves):
+// 1. Turn Cloudflare for SaaS on (SSL/TLS, Custom Hostnames), and "Always Use HTTPS".
+// 2. A proxied record `*.domains` (AAAA 100::), which the CNAME lines of the Organizations name,
+//    and another, `fallback.domains`, set as the fallback origin.
+// 3. The route `*/*` of the zone to this Worker, in both environments: a request for a domain of
+//    an Organization's matches no other. Nothing else may answer on the zone without its own route.
+// 4. A token for that zone alone, with "SSL and Certificates: Edit" and nothing else.
+// The zone's id goes to both `vars`, the token to `wrangler secret put SF_DOMAINS_TOKEN`.
 // SF_AUTHORITIES: Forgeron's public keys made after SF_TRUST_ROOT (the build seal's release-ca,
 // the review key of system Clearances): new Organizations start with them, and
 // `/v1/operator/reconcile` adds them to the older ones. SF_OPERATOR_TOKEN (a secret) opens

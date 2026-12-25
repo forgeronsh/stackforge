@@ -29,6 +29,10 @@ const INSTANCE_NAME = /^[a-z0-9]{1,20}$/;
 /** Stands between the app and the Organization in a public address. */
 const PUBLIC = "public-";
 
+/** The name of a server elsewhere, such as `smtp.example.com`: never an IP address. */
+export const HOST_NAME =
+  /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+
 /** A label of an address holds this many characters (DNS). */
 export const LABEL_MAX = 63;
 
@@ -78,6 +82,12 @@ export interface Domains {
 }
 
 export const consoleDomainOf = (domains: Domains) => domains.consoleDomain ?? domains.domain;
+
+/** Whether a name is one of the platform's domains, or under one: never an Organization's own. */
+export const ofPlatform = (host: string, domains: Domains) =>
+  [domains.domain, consoleDomainOf(domains), ...(domains.formerDomains ?? [])].some(
+    (d) => host === d || host.endsWith(`.${d}`),
+  );
 
 /** The address of the console, `https://console.forgeron.sh`. */
 export const consoleOrigin = (domains: Domains) => `https://${CONSOLE}.${consoleDomainOf(domains)}`;

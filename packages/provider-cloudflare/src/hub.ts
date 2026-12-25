@@ -54,7 +54,9 @@ function addressOfApp(app: InstalledApp, org: string, domain: string): string {
   if (app.paths.includes("/")) return `${orgOrigin(org, domain)}/`;
   const path = app.paths[0];
   if (path !== undefined) return `${orgOrigin(org, domain)}${path}/`;
-  return `${appOrigin(app.slug, org, domain)}/`;
+  return app.domain === undefined
+    ? `${appOrigin(app.slug, org, domain)}/`
+    : `https://${app.domain}/`;
 }
 
 const reply = (status: number, body: unknown) =>
