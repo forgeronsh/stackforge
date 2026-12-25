@@ -1649,26 +1649,66 @@ impl Host {
         };
         let now = work::millis(&self.setup.clock.now()).unwrap_or_default();
         let mut answer = webhooks::receive(webhook, secret, delivery, now);
-        if let Some(Received { id, event, data }) = answer.received.take() {
-            let Ok(run_id) = disk::random_name() else {
-                return WebhookAnswer::new(503, "This delivery cannot be kept now.");
+        if let Some(received) = answer.received.take()
+            && let Err(error) = self.keep_delivery(name, received)
+        {
+            let status = match error.kind {
+                ErrorKind::TooLarge => 413,
+                _ => 503,
             };
-            let run = json!({
-                "id": run_id,
-                "kind": "webhook",
-                "name": name,
-                "key": id,
-                "input": { "id": id, "event": event, "data": data },
-            });
-            if let Err(error) = self.work(|work, now| work.start(&run, now, None)) {
-                let status = match error.kind {
-                    ErrorKind::TooLarge => 413,
-                    _ => 503,
-                };
-                return WebhookAnswer::new(status, error.message);
-            }
+            return WebhookAnswer::new(status, error.message);
         }
         answer
+    }
+
+    fn keep_delivery(
+        &self,
+        name: &str,
+        Received { id, event, data }: Received,
+    ) -> Result<(), HostError> {
+        let run_id = disk::random_name().map_err(|_| {
+            HostError::new(ErrorKind::Unavailable, "This delivery cannot be kept now.")
+        })?;
+        let run = json!({
+            "id": run_id,
+            "kind": "webhook",
+            "name": name,
+            "key": id,
+            "input": { "id": id, "event": event, "data": data },
+        });
+        self.work(|work, now| work.start(&run, now, None))
+    }
+
+    /// The webhooks of the app, by name.
+    #[must_use]
+    pub fn webhooks(&self) -> &BTreeMap<String, Webhook> {
+        &self.webhooks
+    }
+
+    /// Hands the app a delivery no service sent, for a developer who tries a webhook: nothing is
+    /// signed. Without an event, it is the first one the webhook listens to. Gives the event.
+    ///
+    /// # Errors
+    /// When the app has no such webhook, or does not listen to this event.
+    pub fn simulate_webhook(
+        &self,
+        name: &str,
+        mut received: Received,
+    ) -> Result<Option<String>, String> {
+        let Some(webhook) = self.webhooks.get(name) else {
+            return Err(format!("the app declares no webhook named `{name}`"));
+        };
+        let events = webhook.events.as_deref();
+        if received.event.is_none() {
+            received.event = events.and_then(|e| e.first().cloned());
+        }
+        if !webhooks::is_wanted(events, received.event.as_deref()) {
+            let events = events.unwrap_or_default().join(", ");
+            return Err(format!("`{name}` listens to {events} only"));
+        }
+        let event = received.event.clone();
+        self.keep_delivery(name, received).map_err(|e| e.message)?;
+        Ok(event)
     }
 
     /// Starts a cron now and takes its run at once.

@@ -173,7 +173,7 @@ pub fn receive(webhook: &Webhook, secret: &str, delivery: &Delivery, now: i64) -
 }
 
 /// `issues` names every `issues.<action>` as well.
-fn is_wanted(events: Option<&[String]>, event: Option<&str>) -> bool {
+pub(crate) fn is_wanted(events: Option<&[String]>, event: Option<&str>) -> bool {
     let Some(events) = events else {
         return true;
     };

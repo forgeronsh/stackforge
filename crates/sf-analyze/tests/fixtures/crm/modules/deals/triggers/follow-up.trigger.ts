@@ -1,10 +1,10 @@
-import { schedule, z } from "@stackforge/sdk";
+import { on, trigger, z } from "@stackforge/sdk";
 
-export const followUp = schedule(
+export const followUp = trigger(
   {
     name: "deal-follow-up",
+    on: on.timer({ input: z.object({ dealId: z.string() }) }),
     description: "Follow up three days after a proposal.",
-    input: z.object({ dealId: z.string() }),
   },
   async ({ dealId }, { deals, notify }) => {
     /* ... */

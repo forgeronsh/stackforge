@@ -9,7 +9,7 @@ import { startWorkerd, type Workerd } from "./testing.ts";
 
 /** An app that logs in every way there is, in requests that overlap, in a cron and in a queue. */
 const APP = `
-import { action, app, event, handler, job, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
+import { action, app, event, on, trigger, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
 
 export const shop = app({
   id: "local.shop",
@@ -36,11 +36,11 @@ export const tidy = action(
   { name: "orders.tidy", description: "Tidies.", access: "write", emits: ["order.tidied"], input: z.object({}) },
   (_input, { events }) => events.emit("order.tidied", { n: 1 }),
 );
-export const onTidied = handler({ name: "count", event: "order.tidied", mode: "queue" }, async ({ n }, { logger }) => {
+export const onTidied = trigger({ name: "count", on: on.event("order.tidied", { mode: "queue" }) }, async ({ n }, { logger }) => {
   logger.debug("Counting", { n });
   throw new Error("cannot count");
 });
-export const nightly = job({ name: "nightly", cron: "0 8 * * *", timezone: "Europe/Paris" }, async (_run, { logger }) => {
+export const nightly = trigger({ name: "nightly", on: on.cron("0 8 * * *", { timezone: "Europe/Paris" }) }, async (_run, { logger }) => {
   logger.info("Good night");
 });
 `;

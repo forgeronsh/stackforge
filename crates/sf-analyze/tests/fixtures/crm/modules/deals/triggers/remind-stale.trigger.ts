@@ -1,11 +1,10 @@
-import { job } from "@stackforge/sdk";
+import { on, trigger } from "@stackforge/sdk";
 import { dealStale } from "../messages/deal-stale.message";
 
-export const remindStale = job(
+export const remindStale = trigger(
   {
     name: "remind-stale",
-    cron: "0 8 * * 1-5",
-    timezone: "Europe/Paris",
+    on: on.cron("0 8 * * 1-5", { timezone: "Europe/Paris" }),
     description: "Remind owners of deals untouched for 14 days.",
   },
   async ({ step }, { deals, notify, clock }) => {

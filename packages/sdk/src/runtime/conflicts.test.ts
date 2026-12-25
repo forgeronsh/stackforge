@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { action, app, event, job, table, tableSql } from "../index.ts";
+import { action, app, event, on, table, tableSql, trigger } from "../index.ts";
 import { testApp, type TestApp } from "../testing.ts";
 
 const Counter = z.object({
@@ -76,8 +76,8 @@ const pay = action(
   },
 );
 
-const night = job(
-  { name: "night", cron: "0 0 * * *", timezone: "UTC" },
+const night = trigger(
+  { name: "night", on: on.cron("0 0 * * *", { timezone: "UTC" }) },
   async ({ step }, { counters: rows, events }) => {
     const all: { id: string }[] = await step("all", () => rows.list({ orderBy: { id: "asc" } }));
     for (const { id } of all) {
@@ -96,37 +96,40 @@ const mount = (fetch?: (url: string, init: RequestInit) => Promise<Response>): T
     definitions: [counters, added, add, open, pay, night],
     ...(fetch === undefined ? {} : { fetch }),
   });
-const totals = async (on: ReturnType<typeof mount>) =>
-  (await on.rows(counters)).map((r) => r["total"]);
+const totals = async (mounted: ReturnType<typeof mount>) =>
+  (await mounted.rows(counters)).map((r) => r["total"]);
 
 describe("two actions on the same row", () => {
   it("both count: the second runs again on what the first wrote", async () => {
-    const on = mount();
-    await on.seed(counters, { id: "a", total: 0 });
-    const results = await Promise.all([on.run(add, { id: "a" }), on.run(add, { id: "a" })]);
-    expect(await totals(on)).toEqual([2]);
+    const mounted = mount();
+    await mounted.seed(counters, { id: "a", total: 0 });
+    const results = await Promise.all([
+      mounted.run(add, { id: "a" }),
+      mounted.run(add, { id: "a" }),
+    ]);
+    expect(await totals(mounted)).toEqual([2]);
     expect(results.map((r) => r.total).sort()).toEqual([1, 2]);
   });
 
   it("tell their events and records once each, not once per run", async () => {
-    const on = mount();
-    await on.seed(counters, { id: "a", total: 0 });
-    await Promise.all([on.run(add, { id: "a" }), on.run(add, { id: "a" })]);
-    expect(on.events.emitted("counter.added")).toHaveLength(2);
-    expect(on.records.map((r) => r.details["from"])).toEqual([0, 1]);
+    const mounted = mount();
+    await mounted.seed(counters, { id: "a", total: 0 });
+    await Promise.all([mounted.run(add, { id: "a" }), mounted.run(add, { id: "a" })]);
+    expect(mounted.events.emitted("counter.added")).toHaveLength(2);
+    expect(mounted.records.map((r) => r.details["from"])).toEqual([0, 1]);
   });
 
   it("holds with a hundred at once", async () => {
-    const on = mount();
-    await on.seed(counters, { id: "a", total: 0 });
-    await Promise.all(Array.from({ length: 100 }, () => on.run(add, { id: "a" })));
-    expect(await totals(on)).toEqual([100]);
+    const mounted = mount();
+    await mounted.seed(counters, { id: "a", total: 0 });
+    await Promise.all(Array.from({ length: 100 }, () => mounted.run(add, { id: "a" })));
+    expect(await totals(mounted)).toEqual([100]);
   });
 
   it("sees a row that appeared in what was counted", async () => {
-    const on = mount();
-    await Promise.all(Array.from({ length: 5 }, () => on.run(open, { team: "ops" })));
-    expect((await on.rows(counters)).map((r) => r["name"]).sort()).toEqual([
+    const mounted = mount();
+    await Promise.all(Array.from({ length: 5 }, () => mounted.run(open, { team: "ops" })));
+    expect((await mounted.rows(counters)).map((r) => r["name"]).sort()).toEqual([
       "n1",
       "n2",
       "n3",
@@ -136,12 +139,12 @@ describe("two actions on the same row", () => {
   });
 
   it("leaves actions on other rows alone", async () => {
-    const on = mount();
-    await on.seed(counters, { id: "a", name: "a", total: 0 });
-    await on.seed(counters, { id: "b", name: "b", total: 0 });
-    await Promise.all([on.run(add, { id: "a" }), on.run(add, { id: "b" })]);
-    expect(await totals(on)).toEqual([1, 1]);
-    expect(on.logs.filter((l) => l.message.includes("runs again"))).toEqual([]);
+    const mounted = mount();
+    await mounted.seed(counters, { id: "a", name: "a", total: 0 });
+    await mounted.seed(counters, { id: "b", name: "b", total: 0 });
+    await Promise.all([mounted.run(add, { id: "a" }), mounted.run(add, { id: "b" })]);
+    expect(await totals(mounted)).toEqual([1, 1]);
+    expect(mounted.logs.filter((l) => l.message.includes("runs again"))).toEqual([]);
   });
 });
 
@@ -163,34 +166,34 @@ it("a write does not hide that what was read before it changed", async () => {
     },
   );
   let calls = 0;
-  const on: TestApp = testApp({
+  const mounted: TestApp = testApp({
     app: shop,
     definitions: [counters, added, add, free],
     fetch: async () => {
       calls += 1;
-      if (calls === 1) await on.run(add, { id: "a" });
+      if (calls === 1) await mounted.run(add, { id: "a" });
       return new Response("ok");
     },
   });
-  await on.seed(counters, { id: "a", team: "ops", name: "a", total: 0 });
-  expect(await on.run(free, {})).toEqual([0, 1]);
+  await mounted.seed(counters, { id: "a", team: "ops", name: "a", total: 0 });
+  expect(await mounted.run(free, {})).toEqual([0, 1]);
 });
 
 describe("an action that already acted outside the database", () => {
   /** Another caller writes while the action waits for the payment. */
   const paying = async (method: string) => {
     let calls = 0;
-    const on = mount(async () => {
+    const mounted = mount(async () => {
       calls += 1;
-      if (calls === 1) await on.run(add, { id: "a" });
+      if (calls === 1) await mounted.run(add, { id: "a" });
       return new Response("ok");
     });
-    await on.seed(counters, { id: "a", total: 0 });
-    const outcome = await on.run(pay, { id: "a", method }).then(
+    await mounted.seed(counters, { id: "a", total: 0 });
+    const outcome = await mounted.run(pay, { id: "a", method }).then(
       () => "saved",
       (error: { code: string }) => error.code,
     );
-    return { outcome, calls, totals: await totals(on) };
+    return { outcome, calls, totals: await totals(mounted) };
   };
 
   it("is refused with CONFLICT rather than pay twice, and the other write stays", async () => {
@@ -203,29 +206,33 @@ describe("an action that already acted outside the database", () => {
 });
 
 it("a job runs again from the step in conflict, and keeps the events of the others", async () => {
-  const on = mount();
-  await on.seed(counters, { id: "a", name: "a", total: 0 });
-  await on.seed(counters, { id: "b", name: "b", total: 0 });
-  await Promise.all([on.runJob(night), on.run(add, { id: "a" }), on.run(add, { id: "b" })]);
-  expect(await totals(on)).toEqual([2, 2]);
-  expect(on.events.emitted("counter.added")).toHaveLength(4);
+  const mounted = mount();
+  await mounted.seed(counters, { id: "a", name: "a", total: 0 });
+  await mounted.seed(counters, { id: "b", name: "b", total: 0 });
+  await Promise.all([
+    mounted.runJob(night),
+    mounted.run(add, { id: "a" }),
+    mounted.run(add, { id: "b" }),
+  ]);
+  expect(await totals(mounted)).toEqual([2, 2]);
+  expect(mounted.events.emitted("counter.added")).toHaveLength(4);
 });
 
 it("a job that saved something outside its steps does not save it twice", async () => {
-  const late = job(
-    { name: "late", cron: "0 0 * * *", timezone: "UTC" },
+  const late = trigger(
+    { name: "late", on: on.cron("0 0 * * *", { timezone: "UTC" }) },
     async ({ step }, { counters: rows, ids }) => {
       await rows.insert({ id: ids.next("c"), team: "x", name: "", total: 9, closedAt: null });
       await step("nothing", () => null);
       const row = await rows.get("a");
-      await on.run(add, { id: "a" });
+      await mounted.run(add, { id: "a" });
       await rows.update({ ...row, total: 5 });
     },
   );
-  const on: TestApp = testApp({ app: shop, definitions: [counters, added, add, late] });
-  await on.seed(counters, { id: "a", team: "ops", total: 0 });
-  await expect(on.runJob(late)).rejects.toMatchObject({ code: "CONFLICT" });
-  expect((await totals(on)).sort()).toEqual([1, 9]);
+  const mounted: TestApp = testApp({ app: shop, definitions: [counters, added, add, late] });
+  await mounted.seed(counters, { id: "a", team: "ops", total: 0 });
+  await expect(mounted.runJob(late)).rejects.toMatchObject({ code: "CONFLICT" });
+  expect((await totals(mounted)).sort()).toEqual([1, 9]);
 });
 
 describe("unique", () => {
@@ -237,15 +244,15 @@ describe("unique", () => {
   });
 
   it("refuses the second row and names the fields", async () => {
-    const on = mount();
-    await on.seed(counters, { team: "ops", name: "x" });
-    await expect(on.seed(counters, { team: "ops", name: "x" })).rejects.toMatchObject({
+    const mounted = mount();
+    await mounted.seed(counters, { team: "ops", name: "x" });
+    await expect(mounted.seed(counters, { team: "ops", name: "x" })).rejects.toMatchObject({
       code: "CONFLICT",
       message: "Another row of `counters` already has this `team` and `name`.",
       details: { data: { table: "counters", fields: ["team", "name"] } },
     });
-    await on.seed(counters, { team: "sales", name: "x" });
-    expect(await on.rows(counters)).toHaveLength(2);
+    await mounted.seed(counters, { team: "sales", name: "x" });
+    expect(await mounted.rows(counters)).toHaveLength(2);
   });
 });
 
@@ -263,8 +270,8 @@ it("a null in a filter finds the rows without a value", async () => {
       return (await rows.list({ where: { closedAt: null } })).map((r: { id: string }) => r.id);
     },
   );
-  const on = testApp({ app: shop, definitions: [counters, listed] });
-  await on.seed(counters, { id: "a", team: "ops", name: "a", closedAt: null });
-  await on.seed(counters, { id: "b", team: "ops", name: "b", closedAt: new Date() });
-  expect(await on.run(listed, {})).toEqual(["a"]);
+  const mounted = testApp({ app: shop, definitions: [counters, listed] });
+  await mounted.seed(counters, { id: "a", team: "ops", name: "a", closedAt: null });
+  await mounted.seed(counters, { id: "b", team: "ops", name: "b", closedAt: new Date() });
+  expect(await mounted.run(listed, {})).toEqual(["a"]);
 });
