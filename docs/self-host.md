@@ -160,6 +160,9 @@ Each app runs in a process of its own that reads its own code, writes in a scrat
 speaks to the server, nothing else: not the other apps, not the server's files or keys, not the
 network. It reaches the hosts its manifest declares through the server, never a private address.
 
+A [connector](connectors.md) can reach an internal service when you name its host, and only then:
+`STACKFORGE_PRIVATE_HOSTS=erp.lan,10.0.0.12` in the environment of the server.
+
 On a system that cannot do it the server refuses to start, unless `isolate_apps = false` is
 written under `[server]`: run then only apps you trust as much as the server itself.
 

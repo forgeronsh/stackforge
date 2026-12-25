@@ -1,5 +1,6 @@
 import {
   declaredSecrets,
+  declaredConnectors,
   declaredPersonSecrets,
   requestedPermissions,
   type AppOptions,
@@ -142,6 +143,10 @@ export class Registry {
 
   get permissions(): string[] {
     return requestedPermissions(this.app);
+  }
+
+  get connectors(): string[] {
+    return declaredConnectors(this.app);
   }
 
   get secrets(): string[] {

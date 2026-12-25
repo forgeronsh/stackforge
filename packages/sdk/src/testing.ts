@@ -5,7 +5,7 @@
 // in the audit.
 import type { Screen } from "@stackforge/blocks";
 import type { Json } from "@stackforge/contracts/realtime";
-import type { AppSpan, AuditEvent } from "@stackforge/contracts/host-api";
+import type { AppSpan, AuditEvent, Connection } from "@stackforge/contracts/host-api";
 import {
   HostFake,
   World,
@@ -66,6 +66,11 @@ export interface TestAppOptions {
   grants?: { except?: string[]; only?: string[] };
   /** Values of the secrets app.ts declares. */
   secrets?: Record<string, string>;
+  /**
+   * Where the connectors of app.ts lead, by name; one that is absent is not connected. `http`
+   * and `fetch` below answer their addresses, as those of `ctx.http.fetch`.
+   */
+  connections?: Record<string, { url: string; auth?: Connection["auth"] }>;
   /** Values each person gave the person secrets app.ts declares, by person id then name. */
   personSecrets?: Record<string, Record<string, string>>;
   /** Data domains whose owner approved the app; default: every domain app.ts asks for. */
@@ -366,6 +371,12 @@ export function testApp(options: TestAppOptions): TestApp {
   const fileAccess = fileLimits({ resources: registry.app.resources });
   const addresses = new Map<string, FileUrlGrant>();
   const vault = { ...options.secrets };
+  const connections: Record<string, Connection> = {};
+  for (const [name, given] of Object.entries(options.connections ?? {})) {
+    if (!registry.connectors.includes(name))
+      throw new TypeError(`app.ts declares no connector \`${name}\`.`);
+    connections[name] = { url: given.url, auth: given.auth ?? { kind: "none" } };
+  }
   const personVaults = new Map(
     Object.entries(options.personSecrets ?? {}).map(([id, given]) => [id, { ...given }]),
   );
@@ -435,6 +446,7 @@ export function testApp(options: TestAppOptions): TestApp {
           name,
           scope: "person" as const,
         })),
+        ...registry.connectors.map((name) => ({ kind: "connector" as const, name })),
         ...registry.channels.map((name) => ({ kind: "realtime" as const, name })),
       ],
       agreements: options.agreements ?? (registry.app.data ?? []).map((d) => d.domain),
@@ -463,6 +475,7 @@ export function testApp(options: TestAppOptions): TestApp {
       realtime: pages.publish,
       secret: (name, person) =>
         person === undefined ? vault[name] : personVaults.get(person)?.[name],
+      connection: (name) => connections[name],
       own: [SEED, ROWS],
       bridges: Object.fromEntries(
         [...registry.consumes.values()].map((c) => {

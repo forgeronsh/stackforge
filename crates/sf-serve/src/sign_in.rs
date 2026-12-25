@@ -90,6 +90,8 @@ pub struct AppInfo {
     pub icon: Option<std::path::PathBuf>,
     /// The secrets it declares (the Vault's screens).
     pub secrets: Vec<crate::manifest::SecretDecl>,
+    /// The connectors it declares.
+    pub connectors: Vec<crate::manifest::ConnectorDecl>,
 }
 
 impl AppInfo {
@@ -102,6 +104,7 @@ impl AppInfo {
             summary: bundle.summary.clone(),
             icon: bundle.icon.clone(),
             secrets: bundle.secrets.clone(),
+            connectors: bundle.connectors.clone(),
         }
     }
 }

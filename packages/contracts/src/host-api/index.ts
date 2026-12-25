@@ -29,6 +29,7 @@ export {
   ScheduleFireReply,
   callbackPaths,
 } from "./callbacks.ts";
+export { Connection, ConnectionAuth, connectionAuthKinds } from "./connection.ts";
 export { CallContext, HostCall, HostReply, parseResult } from "./envelope.ts";
 export { HostError, HostErrorKind, hostError, hostErrors } from "./errors.ts";
 export { hostApiBasePath, hostEnv } from "./http.ts";

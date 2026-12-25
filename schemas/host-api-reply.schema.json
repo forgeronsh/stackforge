@@ -52,6 +52,7 @@
                     "budget_exhausted",
                     "model_refused",
                     "ai_not_configured",
+                    "not_connected",
                     "internal"
                   ]
                 },

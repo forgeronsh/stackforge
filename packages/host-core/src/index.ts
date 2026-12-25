@@ -5,6 +5,13 @@
 export { fromBase64, fromUtf8, toBase64, toBase64Url, utf8 } from "./bytes.ts";
 export { canonicalJson } from "./canonical.ts";
 export {
+  connectionAddress,
+  connectionBase,
+  connectionKey,
+  readConnection,
+  refusedConnection,
+} from "./connectors.ts";
+export {
   answerFile,
   attachment,
   parseRange,
