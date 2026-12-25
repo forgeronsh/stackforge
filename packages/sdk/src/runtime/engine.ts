@@ -47,6 +47,7 @@ import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from 
 import type { OperationDefinition, RateLimit } from "../operations.ts";
 import type { MailStatusDelivery, WebhookDelivery } from "../trigger.ts";
 import { decode, toJson } from "./codec.ts";
+import { aiOf } from "./ai.ts";
 import { WriteConflict, Writes, kyselyFor, type Progress } from "./database.ts";
 import { filesOf } from "./files.ts";
 import { HostSession, MAIN, fromHostError, toBase64, type HostTransport } from "./host.ts";
@@ -1101,6 +1102,11 @@ export class Engine {
           audit: {
             search: (filter: Record<string, unknown> = {}) => call("admin.audit.search", filter),
           },
+          ai: {
+            get: () => call("admin.ai.get"),
+            set: (patch: Record<string, unknown>) => call("admin.ai.set", patch),
+            usage: (month?: string) => call("admin.ai.usage", month === undefined ? {} : { month }),
+          },
         };
       },
       bridges: () => {
@@ -1254,6 +1260,10 @@ export class Engine {
           ).keys.map((k) => k.key),
       }),
       files: () => filesOf(scope.session),
+      ai: () => {
+        this.#require("ai.tokens", "ai.generate", scope.caller);
+        return aiOf(scope.session, () => ctx.files);
+      },
       realtime: () => ({
         publish: async (
           channel: string,
@@ -1286,7 +1296,7 @@ export class Engine {
       const service = registry.services.get(name);
       // These came after the first apps: a table or a service of that name keeps it.
       const own =
-        ["telemetry", "workflows", "approvals"].includes(name) &&
+        ["telemetry", "workflows", "approvals", "ai"].includes(name) &&
         (table !== undefined || service !== undefined);
       if (Object.hasOwn(builtins, name) && !own) value = builtins[name]!();
       else if (table !== undefined) {

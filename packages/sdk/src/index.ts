@@ -18,6 +18,13 @@ export {
 } from "./app.ts";
 export type {
   AggregateOptions,
+  Ai,
+  AiAsk,
+  AiCallOptions,
+  AiContent,
+  AiReply,
+  AiStream,
+  AiUsage,
   AppTables,
   Audit,
   BaseContext,
