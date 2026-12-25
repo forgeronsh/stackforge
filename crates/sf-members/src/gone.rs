@@ -64,6 +64,15 @@ impl Members {
             "SELECT label, created FROM device WHERE person = ?1 ORDER BY created",
             |r| Ok(json!({ "label": r.get::<_, String>(0)?, "created": r.get::<_, i64>(1)? })),
         )?;
+        let settings = list(
+            "SELECT app, name, value, updated FROM app_setting WHERE subject = 'person:' || ?1 ORDER BY app, name",
+            |r| {
+                Ok(json!({
+                    "app": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?,
+                    "value": r.get::<_, String>(2)?, "updated": r.get::<_, i64>(3)?,
+                }))
+            },
+        )?;
         let company = list(
             "SELECT issuer, subject, created FROM company_link WHERE person = ?1",
             |r| {
@@ -87,12 +96,13 @@ impl Members {
             "locale": person.locale, "time_zone": person.time_zone, "disabled": person.disabled,
             "teams": person.teams, "sessions": sessions, "notifications": notifications,
             "mails": mails, "pushes": pushes, "devices": devices,
-            "company": company, "directory": directory,
+            "settings": settings, "company": company, "directory": directory,
         }))
     }
 
     /// Erases a person from the directory: who they are, their phone, teams, sessions, devices,
-    /// notifications, mail and push choices. What they made for the others (an invitation, a machine) stays, made by a
+    /// settings, notifications, mail and push choices. What they made for the others (an
+    /// invitation, a machine) stays, made by a
     /// former member.
     ///
     /// # Errors
@@ -118,11 +128,16 @@ impl Members {
                 params![id],
             )?;
         }
+        all.execute(
+            "DELETE FROM app_setting WHERE subject = ?1",
+            params![format!("person:{id}")],
+        )?;
         for (table, column) in [
             ("invitation", "invited_by"),
             ("machine", "created_by"),
             ("machine_key", "created_by"),
             ("webhook_out", "created_by"),
+            ("app_setting", "updated_by"),
         ] {
             all.execute(
                 &format!("UPDATE {table} SET {column} = ?1 WHERE {column} = ?2"),
@@ -171,7 +186,12 @@ mod tests {
             auth: "a",
         };
         members.add_device(&ann, &session, phone, 1).unwrap();
+        for (subject, by) in [(format!("person:{ann}"), &bob), ("everyone".into(), &ann)] {
+            let sql = "INSERT INTO app_setting VALUES ('tasks', 'theme', ?1, '\"dark\"', 0, NULL, 0, 1, ?2)";
+            members.conn.execute(sql, params![subject, by]).unwrap();
+        }
         let copy = members.person_copy(&ann).unwrap();
+        assert_eq!(copy["settings"].as_array().unwrap().len(), 1);
         assert_eq!(copy["email"], "ann@x.test");
         assert_eq!(copy["phone"], "+33612345678");
         assert_eq!(copy["mails"][0]["mail"], "never");
@@ -188,6 +208,12 @@ mod tests {
         assert_eq!(count("SELECT count(*) FROM message_push"), 0);
         assert_eq!(count("SELECT count(*) FROM device"), 0);
         assert_eq!(count("SELECT count(*) FROM sign_in_rate"), 0);
+        let settings = "SELECT count(*) FROM app_setting";
+        assert_eq!(count(settings), 1);
+        assert_eq!(
+            count(&format!("{settings} WHERE updated_by = 'per_former'")),
+            1
+        );
         assert_eq!(
             count("SELECT count(*) FROM invitation WHERE invited_by = 'per_former'"),
             1

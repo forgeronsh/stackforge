@@ -12223,6 +12223,12 @@ pub struct HostOpsAdminSettingsListResultFlagsItemValuesItem {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub percent: ::std::option::Option<i64>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub problem: ::std::option::Option<::std::string::String>,
     pub to: HostOpsAdminSettingsListResultFlagsItemValuesItemTo,
     pub updated_at: ::chrono::DateTime<::chrono::offset::Utc>,
     pub updated_by: ::std::string::String,
@@ -12379,6 +12385,12 @@ pub struct HostOpsAdminSettingsListResultSettingsItemValuesItem {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub percent: ::std::option::Option<i64>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub problem: ::std::option::Option<::std::string::String>,
     pub to: HostOpsAdminSettingsListResultSettingsItemValuesItemTo,
     pub updated_at: ::chrono::DateTime<::chrono::offset::Utc>,
     pub updated_by: ::std::string::String,
