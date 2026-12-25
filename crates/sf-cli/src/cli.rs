@@ -78,6 +78,9 @@ pub enum Command {
     /// The Organization's AI: who serves its models, on whose key, what they may cost and did
     #[command(args_conflicts_with_subcommands = true)]
     Ai(AiArgs),
+    /// The Organization's machines: programs that call its apps with a key of their own
+    #[command(args_conflicts_with_subcommands = true)]
+    Machines(MachinesArgs),
     /// Sign this computer in to your Forgeron Cloud account
     Login(LoginArgs),
     /// Show the Identity of this computer, renewed when it is due
@@ -962,6 +965,98 @@ pub enum AiCommand {
 }
 
 #[derive(Debug, Args)]
+pub struct MachinesArgs {
+    #[command(subcommand)]
+    pub change: Option<MachinesCommand>,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MachinesCommand {
+    /// Make a machine and its first key, shown once
+    Create(MachineCreateArgs),
+    /// Change what it may do in the apps named; the others stay as they are
+    Access(MachineAccessArgs),
+    /// Refuse it everywhere at once, its keys kept
+    Stop(MachineArgs),
+    /// Let a stopped one in again
+    Start(MachineArgs),
+    /// Remove it and its keys, for good
+    Remove(MachineArgs),
+    /// Make it another key, shown once, beside those it has
+    AddKey(MachineKeyArgs),
+    /// End one of its keys at once
+    EndKey(MachineEndKeyArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct MachineArgs {
+    /// Its name
+    pub name: String,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct MachineCreateArgs {
+    /// Its name (`nightly-export`)
+    pub name: String,
+
+    /// An app, by the first label of its address, and the levels it gets there: `notes=read,write`
+    #[arg(value_name = "APP=LEVELS")]
+    pub access: Vec<String>,
+
+    /// How long its key works (1095 at most)
+    #[arg(long, default_value_t = sf_core::access::machine::KEY_DAYS)]
+    pub days: u32,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct MachineAccessArgs {
+    /// Its name
+    pub name: String,
+
+    /// An app and the levels it gets there, in place of those it had: `notes=read,write`; `notes=`
+    /// takes the app back
+    #[arg(value_name = "APP=LEVELS", required = true)]
+    pub access: Vec<String>,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct MachineKeyArgs {
+    /// Its name
+    pub name: String,
+
+    /// How long the key works (1095 at most)
+    #[arg(long, default_value_t = sf_core::access::machine::KEY_DAYS)]
+    pub days: u32,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct MachineEndKeyArgs {
+    /// Its name
+    pub name: String,
+
+    /// The key's id, as the list shows it (`key_…`)
+    pub key: String,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
 pub struct AiEuropeArgs {
     #[arg(value_enum)]
     pub set: OnOff,
@@ -1134,7 +1229,8 @@ pub struct DevArgs {
     #[arg(long, short = 'C')]
     pub dir: Option<PathBuf>,
 
-    /// Act as a person of .stackforge/people.json, with the levels of their teams
+    /// Act as a person of .stackforge/people.json, with the levels of their teams, or as a
+    /// machine with these levels: `machine:read,write`
     #[arg(long = "as", value_name = "PERSON")]
     pub as_person: Option<String>,
 

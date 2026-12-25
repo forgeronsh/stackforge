@@ -304,6 +304,19 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect(wrong.status).toBe(400);
     expect(JSON.stringify(wrong.body)).not.toContain("k-fake");
     expect((await lea.call("GET", `${ai}?month=x`)).status).toBe(400);
+    // A program of theirs gets a key, told once, for what the app lets it do.
+    const machines = "/v1/orgs/moreau/machines";
+    const create = { do: "create", name: "nightly", access: { notes: ["read"] } };
+    const made = await lea.call("POST", machines, create);
+    expect(made).toMatchObject({
+      status: 200,
+      body: { key: { key: expect.stringMatching(/^sfk_/) }, machines: [{ access: create.access }] },
+    });
+    expect(await lea.call("POST", machines, create)).toMatchObject({ status: 409 });
+    expect(await lea.call("POST", machines, { do: "fly" })).toMatchObject({ status: 400 });
+    const listed = await lea.call("GET", machines);
+    expect(listed.body).toMatchObject({ machines: [{ name: "nightly", keys: [{ used: null }] }] });
+    expect(JSON.stringify(listed.body)).not.toContain((made.body.key as { key: string }).key);
     // What it may use: the owner sets less than the platform gives, never more.
     const quotas = "/v1/orgs/moreau/apps/notes/quotas";
     const limitOf = async (reply: Promise<{ body: unknown }>) =>
@@ -393,6 +406,7 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/logs")).status).toBe(403);
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/quotas")).status).toBe(403);
     expect((await eve.call("GET", "/v1/orgs/moreau/ai")).status).toBe(403);
+    expect((await eve.call("GET", "/v1/orgs/moreau/machines")).status).toBe(403);
 
     const bytes = new TextEncoder().encode("hello");
     const lie = await eve.call("PUT", `/v1/blobs/${sha256("other")}`, bytes);

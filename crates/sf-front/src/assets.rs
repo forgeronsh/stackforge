@@ -69,7 +69,8 @@ pub fn answer(assets: Option<&Path>, method: &Method, path: &str, headers: &Head
     Answer::App
 }
 
-pub(crate) fn is_app_path(path: &str) -> bool {
+#[must_use]
+pub fn is_app_path(path: &str) -> bool {
     APP_PATHS.iter().any(|p| {
         path == *p
             || path
