@@ -331,6 +331,14 @@ pub enum HostCallOp {
     AdminSecretsSet,
     #[serde(rename = "admin.secrets.delete")]
     AdminSecretsDelete,
+    #[serde(rename = "admin.settings.list")]
+    AdminSettingsList,
+    #[serde(rename = "admin.settings.set")]
+    AdminSettingsSet,
+    #[serde(rename = "admin.settings.delete")]
+    AdminSettingsDelete,
+    #[serde(rename = "admin.settings.order")]
+    AdminSettingsOrder,
     #[serde(rename = "admin.connectors.list")]
     AdminConnectorsList,
     #[serde(rename = "admin.connectors.set")]
@@ -479,6 +487,10 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AdminSecretsList => f.write_str("admin.secrets.list"),
             Self::AdminSecretsSet => f.write_str("admin.secrets.set"),
             Self::AdminSecretsDelete => f.write_str("admin.secrets.delete"),
+            Self::AdminSettingsList => f.write_str("admin.settings.list"),
+            Self::AdminSettingsSet => f.write_str("admin.settings.set"),
+            Self::AdminSettingsDelete => f.write_str("admin.settings.delete"),
+            Self::AdminSettingsOrder => f.write_str("admin.settings.order"),
             Self::AdminConnectorsList => f.write_str("admin.connectors.list"),
             Self::AdminConnectorsSet => f.write_str("admin.connectors.set"),
             Self::AdminConnectorsConnect => f.write_str("admin.connectors.connect"),
@@ -592,6 +604,10 @@ impl ::std::str::FromStr for HostCallOp {
             "admin.secrets.list" => Ok(Self::AdminSecretsList),
             "admin.secrets.set" => Ok(Self::AdminSecretsSet),
             "admin.secrets.delete" => Ok(Self::AdminSecretsDelete),
+            "admin.settings.list" => Ok(Self::AdminSettingsList),
+            "admin.settings.set" => Ok(Self::AdminSettingsSet),
+            "admin.settings.delete" => Ok(Self::AdminSettingsDelete),
+            "admin.settings.order" => Ok(Self::AdminSettingsOrder),
             "admin.connectors.list" => Ok(Self::AdminConnectorsList),
             "admin.connectors.set" => Ok(Self::AdminConnectorsSet),
             "admin.connectors.connect" => Ok(Self::AdminConnectorsConnect),

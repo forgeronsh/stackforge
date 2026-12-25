@@ -206,7 +206,7 @@ impl Provider for RecordedProvider {
 struct RecordedSettings(Vec<Value>);
 
 impl sf_host::SettingSource for RecordedSettings {
-    fn given(&self, _app: &str) -> Result<Vec<Value>, sf_core::host::HostError> {
+    fn given(&self) -> Result<Vec<Value>, sf_core::host::HostError> {
         Ok(self.0.clone())
     }
 }

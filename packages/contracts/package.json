@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./bundle": "./src/bundle/index.ts",
     "./machines": "./src/machines.ts",
+    "./settings": "./src/settings.ts",
     "./webhooks-out": "./src/webhooks-out.ts",
     "./company": "./src/company.ts",
     "./manifest": "./src/manifest/index.ts",

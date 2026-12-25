@@ -107,6 +107,8 @@ export type DeployOrgHost = Remote<
     | "changeWebhook"
     | "companySignIn"
     | "changeCompany"
+    | "settings"
+    | "changeSetting"
   >
 >;
 

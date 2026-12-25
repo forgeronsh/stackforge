@@ -202,6 +202,7 @@ impl Members {
         conn.execute_batch(crate::machines::SCHEMA)?;
         conn.execute_batch(crate::webhooks::SCHEMA)?;
         conn.execute_batch(crate::company::SCHEMA)?;
+        conn.execute_batch(crate::settings::SCHEMA)?;
         // A store of before the mails waited for the notifications has no such column.
         if !conn.column_exists(None, "notification", "message")? {
             conn.execute_batch("ALTER TABLE notification ADD COLUMN message TEXT")?;
@@ -531,13 +532,15 @@ impl Members {
         Ok(())
     }
 
-    /// Forgets who had access to an app that is erased, what it told them, and its machines.
+    /// Forgets who had access to an app that is erased, its settings, what it told them, and its
+    /// machines.
     ///
     /// # Errors
     /// When the store fails.
     pub fn forget_app(&self, app: &str) -> Result<(), MemberError> {
         for table in [
             "app_access",
+            "app_setting",
             "app_session",
             "handshake_code",
             "notification",

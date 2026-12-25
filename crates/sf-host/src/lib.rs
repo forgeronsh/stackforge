@@ -1290,7 +1290,7 @@ impl Host {
             if call.op == "settings.read" {
                 return self.simulated(&call, || {
                     let given = self.settings.as_ref();
-                    let all = given.map_or(Ok(Vec::new()), |s| s.given(&self.setup.app_id))?;
+                    let all = given.map_or(Ok(Vec::new()), |s| s.given())?;
                     settings::read(all, &actor, &self.setup.people)
                 });
             }

@@ -34,6 +34,7 @@ mod sandbox;
 mod seal;
 mod secrets;
 mod serve;
+mod settings;
 mod sign_in;
 mod simulate;
 mod sms;
@@ -109,6 +110,8 @@ fn main() -> ExitCode {
         Command::Machines(args) => machines::run(&term, &args),
         Command::SignIn(args) => sign_in::run(&term, &args),
         Command::Webhooks(args) => webhooks::run(&term, &args),
+        Command::Settings(args) => settings::settings(&term, &args),
+        Command::Flags(args) => settings::flags(&term, &args),
         Command::Login(args) => identity::login(&term, &args),
         Command::Whoami => identity::whoami(&term),
         Command::Logout => identity::logout(&term),

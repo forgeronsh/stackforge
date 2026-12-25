@@ -314,6 +314,11 @@ export class OrgHostObject extends BaseOrgHost {
     this.#live(app, {}, { leaving });
   }
 
+  /** Makes `app` live as a version that declares these settings and flags. */
+  settingsForTest(app: string, settings: object): void {
+    this.#live(app, {}, { settings });
+  }
+
   #live(app: string, permissions: Record<string, unknown>, more: object = {}): void {
     const current = { permissions, ...more };
     this.ctx.storage.sql.exec(

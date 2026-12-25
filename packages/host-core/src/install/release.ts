@@ -4,6 +4,7 @@
  * `AppBundle::read`.
  */
 import type { ConnectorDeclaration } from "../connectors.ts";
+import { declaredSettings, type DeclaredSettings } from "../settings.ts";
 import {
   BUNDLE_INDEX,
   BundleSchema,
@@ -86,6 +87,8 @@ export interface Parsed {
   guests?: GuestRules;
   secrets: SecretDeclaration[];
   connectors: ConnectorDeclaration[];
+  /** Its settings and flags; absent, it has none. */
+  settings?: DeclaredSettings;
   /** The realtime channels the manifest declares, by name (`resources.realtime`). */
   realtime: Record<string, RealtimeChannelRule>;
 }
@@ -148,6 +151,9 @@ export async function parseRelease(
       leaving: leavingOf(manifest),
       mail: mailOf(manifest),
       ...guestsOf(manifest),
+      ...((manifest.settings ?? manifest.flags) === undefined
+        ? {}
+        : { settings: declaredSettings(manifest) }),
     },
   };
 }

@@ -12,6 +12,7 @@ mod inbox;
 mod machines;
 mod oauth;
 mod phone;
+mod settings;
 mod store;
 mod token;
 mod webhooks;
@@ -26,6 +27,7 @@ pub use oauth::{
     pkce_matches, redirect_matches, redirect_uri_allowed,
 };
 
+pub use settings::{SettingChange, declared_settings};
 pub use store::{
     AppSession, CODE_WINDOW, CODES_PER_WINDOW, CodeRefusal, MemberError, Members,
     PendingInvitation, PersonRow, SIGN_IN_CODE_TTL, SessionInfo, SessionRow,
