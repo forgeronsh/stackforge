@@ -427,7 +427,8 @@ fn revocations(root: &TrustRoot) -> Option<Revocations> {
     let (_settings, client) = settings().ok()?;
     let now = sf_identity::now();
     let envelope = client.public("/v1/revocations").ok()?;
-    let list = sf_install::revocations::accept(&envelope, root, 0, now).ok()?;
+    let sf_install::revocations::Accepted { list, .. } =
+        sf_install::revocations::accept(&envelope, root, 0, &[], now).ok()?;
     (!sf_install::revocations::stale(&list, now)).then_some(list)
 }
 
