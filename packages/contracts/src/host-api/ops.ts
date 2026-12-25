@@ -1390,6 +1390,39 @@ export const operations = {
     }),
     result: QuotaView,
   },
+  /**
+   * The addresses the apps no longer write to, latest first: the ones that do not exist
+   * (`bounced`) and the people who reported a mail as spam (`complained`). Writing to them again
+   * costs every app of the Organization its reputation. Under `system.logs.read`.
+   */
+  "admin.mail.blocked": {
+    kind: "admin",
+    args: z.strictObject({
+      /** Only the addresses that hold this text. */
+      search: z.string().min(1).max(254).optional(),
+      limit: z.int().min(1).max(500).optional(),
+    }),
+    result: z.strictObject({
+      addresses: z.array(
+        z.strictObject({
+          email: z.string(),
+          why: z.enum(["bounced", "complained"]),
+          /** What the recipient's server or the provider said. */
+          reason: z.string().nullable(),
+          /** The app whose mail came back. */
+          app: z.string(),
+          at: Timestamp,
+        }),
+      ),
+      more: z.boolean(),
+    }),
+  },
+  /** Lets the apps write to an address again. Under `system.apps.manage`. */
+  "admin.mail.unblock": {
+    kind: "admin",
+    args: z.strictObject({ email: z.string().min(3).max(254) }),
+    result: z.strictObject({ unblocked: z.boolean() }),
+  },
 } as const;
 
 /** The ops guarded by a Trust permission instead of a declared resource, and that permission. */
@@ -1429,6 +1462,8 @@ export const permissionOps = {
   "admin.errors.list": "system.logs.read",
   "admin.quotas.get": "system.logs.read",
   "admin.quotas.set": "system.apps.manage",
+  "admin.mail.blocked": "system.logs.read",
+  "admin.mail.unblock": "system.apps.manage",
 } as const satisfies Partial<Record<keyof typeof operations, string>>;
 
 /** The ops of the person of the ticket: no resource, no permission, a person's ticket. */

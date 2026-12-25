@@ -30,6 +30,10 @@ pub struct HostOps {
     pub admin_logs_run: HostOpsAdminLogsRun,
     #[serde(rename = "admin.logs.search")]
     pub admin_logs_search: HostOpsAdminLogsSearch,
+    #[serde(rename = "admin.mail.blocked")]
+    pub admin_mail_blocked: HostOpsAdminMailBlocked,
+    #[serde(rename = "admin.mail.unblock")]
+    pub admin_mail_unblock: HostOpsAdminMailUnblock,
     #[serde(rename = "admin.marketplace.dismiss")]
     pub admin_marketplace_dismiss: HostOpsAdminMarketplaceDismiss,
     #[serde(rename = "admin.marketplace.install")]
@@ -2198,6 +2202,8 @@ pub enum HostOpsAdminErrorsListResultErrorsItemKind {
     Queue,
     #[serde(rename = "webhook")]
     Webhook,
+    #[serde(rename = "mail")]
+    Mail,
     #[serde(rename = "workflow")]
     Workflow,
 }
@@ -2226,6 +2232,7 @@ impl ::std::fmt::Display for HostOpsAdminErrorsListResultErrorsItemKind {
             Self::Timer => f.write_str("timer"),
             Self::Queue => f.write_str("queue"),
             Self::Webhook => f.write_str("webhook"),
+            Self::Mail => f.write_str("mail"),
             Self::Workflow => f.write_str("workflow"),
         }
     }
@@ -2242,6 +2249,7 @@ impl ::std::str::FromStr for HostOpsAdminErrorsListResultErrorsItemKind {
             "timer" => Ok(Self::Timer),
             "queue" => Ok(Self::Queue),
             "webhook" => Ok(Self::Webhook),
+            "mail" => Ok(Self::Mail),
             "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }
@@ -2489,6 +2497,8 @@ pub enum HostOpsAdminLogsRunResultDetailRunKind {
     Queue,
     #[serde(rename = "webhook")]
     Webhook,
+    #[serde(rename = "mail")]
+    Mail,
     #[serde(rename = "workflow")]
     Workflow,
 }
@@ -2517,6 +2527,7 @@ impl ::std::fmt::Display for HostOpsAdminLogsRunResultDetailRunKind {
             Self::Timer => f.write_str("timer"),
             Self::Queue => f.write_str("queue"),
             Self::Webhook => f.write_str("webhook"),
+            Self::Mail => f.write_str("mail"),
             Self::Workflow => f.write_str("workflow"),
         }
     }
@@ -2533,6 +2544,7 @@ impl ::std::str::FromStr for HostOpsAdminLogsRunResultDetailRunKind {
             "timer" => Ok(Self::Timer),
             "queue" => Ok(Self::Queue),
             "webhook" => Ok(Self::Webhook),
+            "mail" => Ok(Self::Mail),
             "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }
@@ -2848,6 +2860,8 @@ pub enum HostOpsAdminLogsSearchArgsKind {
     Queue,
     #[serde(rename = "webhook")]
     Webhook,
+    #[serde(rename = "mail")]
+    Mail,
     #[serde(rename = "workflow")]
     Workflow,
 }
@@ -2876,6 +2890,7 @@ impl ::std::fmt::Display for HostOpsAdminLogsSearchArgsKind {
             Self::Timer => f.write_str("timer"),
             Self::Queue => f.write_str("queue"),
             Self::Webhook => f.write_str("webhook"),
+            Self::Mail => f.write_str("mail"),
             Self::Workflow => f.write_str("workflow"),
         }
     }
@@ -2892,6 +2907,7 @@ impl ::std::str::FromStr for HostOpsAdminLogsSearchArgsKind {
             "timer" => Ok(Self::Timer),
             "queue" => Ok(Self::Queue),
             "webhook" => Ok(Self::Webhook),
+            "mail" => Ok(Self::Mail),
             "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }
@@ -3201,6 +3217,8 @@ pub enum HostOpsAdminLogsSearchResultRunsItemKind {
     Queue,
     #[serde(rename = "webhook")]
     Webhook,
+    #[serde(rename = "mail")]
+    Mail,
     #[serde(rename = "workflow")]
     Workflow,
 }
@@ -3229,6 +3247,7 @@ impl ::std::fmt::Display for HostOpsAdminLogsSearchResultRunsItemKind {
             Self::Timer => f.write_str("timer"),
             Self::Queue => f.write_str("queue"),
             Self::Webhook => f.write_str("webhook"),
+            Self::Mail => f.write_str("mail"),
             Self::Workflow => f.write_str("workflow"),
         }
     }
@@ -3245,6 +3264,7 @@ impl ::std::str::FromStr for HostOpsAdminLogsSearchResultRunsItemKind {
             "timer" => Ok(Self::Timer),
             "queue" => Ok(Self::Queue),
             "webhook" => Ok(Self::Webhook),
+            "mail" => Ok(Self::Mail),
             "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }
@@ -3378,6 +3398,306 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsAdminLogsSearchResultRunsItemLine
                 <D::Error as ::serde::de::Error>::custom(e.to_string())
             })
     }
+}
+#[doc = "`HostOpsAdminMailBlocked`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMailBlocked {
+    pub args: HostOpsAdminMailBlockedArgs,
+    pub result: HostOpsAdminMailBlockedResult,
+}
+#[doc = "`HostOpsAdminMailBlockedArgs`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMailBlockedArgs {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub limit: ::std::option::Option<::std::num::NonZeroU64>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub search: ::std::option::Option<HostOpsAdminMailBlockedArgsSearch>,
+}
+#[doc = "`HostOpsAdminMailBlockedArgsSearch`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminMailBlockedArgsSearch(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminMailBlockedArgsSearch {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminMailBlockedArgsSearch> for ::std::string::String {
+    fn from(value: HostOpsAdminMailBlockedArgsSearch) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminMailBlockedArgsSearch {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 254usize {
+            return Err("longer than 254 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminMailBlockedArgsSearch {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminMailBlockedArgsSearch {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminMailBlockedArgsSearch {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminMailBlockedArgsSearch {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminMailBlockedResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMailBlockedResult {
+    pub addresses: ::std::vec::Vec<HostOpsAdminMailBlockedResultAddressesItem>,
+    pub more: bool,
+}
+#[doc = "`HostOpsAdminMailBlockedResultAddressesItem`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMailBlockedResultAddressesItem {
+    pub app: ::std::string::String,
+    pub at: ::chrono::DateTime<::chrono::offset::Utc>,
+    pub email: ::std::string::String,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub reason: ::std::option::Option<::std::string::String>,
+    pub why: HostOpsAdminMailBlockedResultAddressesItemWhy,
+}
+#[doc = "`HostOpsAdminMailBlockedResultAddressesItemWhy`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsAdminMailBlockedResultAddressesItemWhy {
+    #[serde(rename = "bounced")]
+    Bounced,
+    #[serde(rename = "complained")]
+    Complained,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminMailBlockedResultAddressesItemWhy {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsAdminMailBlockedResultAddressesItemWhy
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminMailBlockedResultAddressesItemWhy {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Bounced => f.write_str("bounced"),
+            Self::Complained => f.write_str("complained"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminMailBlockedResultAddressesItemWhy {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "bounced" => Ok(Self::Bounced),
+            "complained" => Ok(Self::Complained),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`HostOpsAdminMailUnblock`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMailUnblock {
+    pub args: HostOpsAdminMailUnblockArgs,
+    pub result: HostOpsAdminMailUnblockResult,
+}
+#[doc = "`HostOpsAdminMailUnblockArgs`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMailUnblockArgs {
+    pub email: HostOpsAdminMailUnblockArgsEmail,
+}
+#[doc = "`HostOpsAdminMailUnblockArgsEmail`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminMailUnblockArgsEmail(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminMailUnblockArgsEmail {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminMailUnblockArgsEmail> for ::std::string::String {
+    fn from(value: HostOpsAdminMailUnblockArgsEmail) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminMailUnblockArgsEmail {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 3usize {
+            return Err("shorter than 3 characters".into());
+        }
+        if value.chars().count() > 254usize {
+            return Err("longer than 254 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminMailUnblockArgsEmail {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminMailUnblockArgsEmail {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminMailUnblockArgsEmail {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminMailUnblockArgsEmail {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminMailUnblockResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminMailUnblockResult {
+    pub unblocked: bool,
 }
 #[doc = "`HostOpsAdminMarketplaceDismiss`"]
 #[derive(
@@ -4938,6 +5258,8 @@ pub enum HostOpsAdminMetricsGetResultNamesItemKind {
     Queue,
     #[serde(rename = "webhook")]
     Webhook,
+    #[serde(rename = "mail")]
+    Mail,
     #[serde(rename = "workflow")]
     Workflow,
 }
@@ -4966,6 +5288,7 @@ impl ::std::fmt::Display for HostOpsAdminMetricsGetResultNamesItemKind {
             Self::Timer => f.write_str("timer"),
             Self::Queue => f.write_str("queue"),
             Self::Webhook => f.write_str("webhook"),
+            Self::Mail => f.write_str("mail"),
             Self::Workflow => f.write_str("workflow"),
         }
     }
@@ -4982,6 +5305,7 @@ impl ::std::str::FromStr for HostOpsAdminMetricsGetResultNamesItemKind {
             "timer" => Ok(Self::Timer),
             "queue" => Ok(Self::Queue),
             "webhook" => Ok(Self::Webhook),
+            "mail" => Ok(Self::Mail),
             "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }

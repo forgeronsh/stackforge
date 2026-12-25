@@ -135,6 +135,10 @@ export {
 export {
   on,
   trigger,
+  type MailDefinition,
+  type MailEnd,
+  type MailStatusDelivery,
+  type MailStatusSource,
   type WebhookDefinition,
   type WebhookDelivery,
   type WebhookSource,

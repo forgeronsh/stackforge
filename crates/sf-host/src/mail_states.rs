@@ -1,6 +1,67 @@
 //! What becomes of a mail, recipient by recipient: the same as `mail-states.ts` of
 //! `@stackforge/host-core`, so that both hosts answer the recordings alike.
 
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+/// A trigger of `on.mailStatus`, as the manifest has it (`mail`).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct MailTrigger {
+    /// The ends it wants: `delivered`, `bounced`, `complained`, `blocked`, `failed`.
+    #[serde(default)]
+    pub status: Vec<String>,
+    /// The mails sent with this tag alone; all of them when absent.
+    pub tag: Option<String>,
+}
+
+impl MailTrigger {
+    pub(crate) fn wants(&self, change: &MailChange) -> bool {
+        self.status.iter().any(|s| s == change.status)
+            && self
+                .tag
+                .as_ref()
+                .is_none_or(|tag| change.tag.as_ref() == Some(tag))
+    }
+}
+
+/// What news change for one recipient of a mail, not noted yet.
+#[derive(Debug)]
+pub(crate) struct MailChange {
+    /// The recipient in the table of the store.
+    pub row: i64,
+    pub mail: String,
+    pub tag: Option<String>,
+    pub thread: Option<String>,
+    pub email: String,
+    pub person: Option<String>,
+    pub status: &'static str,
+    pub reason: Option<String>,
+    pub at: String,
+}
+
+impl MailChange {
+    /// What the trigger gets. The address of a person stays unknown to the app.
+    pub(crate) fn input(&self) -> Value {
+        json!({
+            "id": self.mail,
+            "tag": self.tag,
+            "thread": self.thread,
+            "recipient": match &self.person {
+                Some(person) => json!({ "person": person }),
+                None => json!({ "email": self.email }),
+            },
+            "status": self.status,
+            "reason": self.reason,
+            "at": self.at,
+        })
+    }
+
+    /// The same news again start nothing.
+    pub(crate) fn key(&self) -> String {
+        format!("{}:{}:{}", self.mail, self.row, self.status)
+    }
+}
+
 /// What the provider says of a mail that left.
 #[derive(Debug, Clone, Default)]
 pub struct MailNews {

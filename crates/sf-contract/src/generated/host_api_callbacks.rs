@@ -137,6 +137,8 @@ pub enum HostCallbackRunKind {
     Cron,
     #[serde(rename = "webhook")]
     Webhook,
+    #[serde(rename = "mail")]
+    Mail,
     #[serde(rename = "workflow")]
     Workflow,
 }
@@ -161,6 +163,7 @@ impl ::std::fmt::Display for HostCallbackRunKind {
             Self::Timer => f.write_str("timer"),
             Self::Cron => f.write_str("cron"),
             Self::Webhook => f.write_str("webhook"),
+            Self::Mail => f.write_str("mail"),
             Self::Workflow => f.write_str("workflow"),
         }
     }
@@ -173,6 +176,7 @@ impl ::std::str::FromStr for HostCallbackRunKind {
             "timer" => Ok(Self::Timer),
             "cron" => Ok(Self::Cron),
             "webhook" => Ok(Self::Webhook),
+            "mail" => Ok(Self::Mail),
             "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }

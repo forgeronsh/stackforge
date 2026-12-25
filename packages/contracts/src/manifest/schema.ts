@@ -199,6 +199,24 @@ export const WebhookSchema = z
   })
   .meta({ id: "Webhook" });
 
+/** What an app may be told of a mail it sent: the ends, not the steps on the way. */
+export const MAIL_ENDS = ["delivered", "bounced", "complained", "blocked", "failed"] as const;
+
+/** Code that runs on what became of a mail the app sent (`email.send`). */
+export const MailTriggerSchema = z
+  .strictObject({
+    module: NameSchema,
+    description: TextSchema.optional(),
+    on: z.literal("status"),
+    status: z.array(z.enum(MAIL_ENDS)).min(1).max(MAIL_ENDS.length),
+    /** The mails sent with this `tag` alone. Absent: all. */
+    tag: z
+      .string()
+      .regex(/^[a-z][a-z0-9_.-]{0,63}$/)
+      .optional(),
+  })
+  .meta({ id: "MailTrigger" });
+
 export const EventsSchema = z
   .strictObject({
     /** Events the app publishes, with the schema of their payload. */
@@ -395,6 +413,8 @@ export const ManifestShapeSchema = z
     jobs: z.record(NameSchema, JobSchema),
     /** Absent in a manifest written before webhooks: none. */
     webhooks: z.record(NameSchema, WebhookSchema).default({}),
+    /** Absent in a manifest written before the triggers of mails: none. */
+    mail: z.record(NameSchema, MailTriggerSchema).default({}),
     events: EventsSchema,
     messages: z.record(NameSchema, MessageSchema),
     resources: ResourcesSchema,
@@ -409,6 +429,7 @@ export const ManifestShapeSchema = z
 
 export type Manifest = z.infer<typeof ManifestShapeSchema>;
 export type Webhook = z.infer<typeof WebhookSchema>;
+export type MailTrigger = z.infer<typeof MailTriggerSchema>;
 export type Action = z.infer<typeof ActionSchema>;
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 export type DataAccess = z.infer<typeof DataAccessSchema>;

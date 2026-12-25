@@ -6022,6 +6022,7 @@
                     "timer",
                     "queue",
                     "webhook",
+                    "mail",
                     "workflow"
                   ]
                 },
@@ -6102,6 +6103,7 @@
                           "timer",
                           "queue",
                           "webhook",
+                          "mail",
                           "workflow"
                         ]
                       },
@@ -6312,6 +6314,7 @@
                                 "timer",
                                 "queue",
                                 "webhook",
+                                "mail",
                                 "workflow"
                               ]
                             },
@@ -6698,6 +6701,7 @@
                           "timer",
                           "queue",
                           "webhook",
+                          "mail",
                           "workflow"
                         ]
                       },
@@ -6841,6 +6845,7 @@
                           "timer",
                           "queue",
                           "webhook",
+                          "mail",
                           "workflow"
                         ]
                       },
@@ -7132,6 +7137,121 @@
             "result"
           ],
           "additionalProperties": false
+        },
+        "admin.mail.blocked": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "search": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 254
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 500
+                }
+              },
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "addresses": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "email": {
+                        "type": "string"
+                      },
+                      "why": {
+                        "type": "string",
+                        "enum": [
+                          "bounced",
+                          "complained"
+                        ]
+                      },
+                      "reason": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "app": {
+                        "type": "string"
+                      },
+                      "at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      }
+                    },
+                    "required": [
+                      "email",
+                      "why",
+                      "reason",
+                      "app",
+                      "at"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "more": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "addresses",
+                "more"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "admin.mail.unblock": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "email": {
+                  "type": "string",
+                  "minLength": 3,
+                  "maxLength": 254
+                }
+              },
+              "required": [
+                "email"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "unblocked": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "unblocked"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -7204,7 +7324,9 @@
         "admin.metrics.get",
         "admin.errors.list",
         "admin.quotas.get",
-        "admin.quotas.set"
+        "admin.quotas.set",
+        "admin.mail.blocked",
+        "admin.mail.unblock"
       ],
       "additionalProperties": false
     },

@@ -592,6 +592,7 @@ export default app({
   permissions: {
     "webhooks.receive": { level: "sensitive", why: "Know what is paid." },
     "jobs.background": { level: "sensitive", why: "Tidy up." },
+    "email.send": { level: "sensitive", why: "Send the invoices." },
   },
 });
 "#;
@@ -647,6 +648,10 @@ export default app({
     ] {
         assert_eq!(read(source)["webhooks"]["paid"]["provider"], provider);
     }
+    assert_eq!(
+        read(r#"on.mailStatus({ tag: "invoice", status: "bounced" })"#)["mail"]["paid"],
+        json!({ "module": "deals", "description": "Runs.", "on": "status", "tag": "invoice", "status": ["bounced"] })
+    );
     for computed in ["SOURCE", "on.mail({})", "on.cron(...ALL)"] {
         assert!(
             codes(&on(computed)).contains(&"SF1013".to_owned()),

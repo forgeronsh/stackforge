@@ -96,10 +96,21 @@ recipient. A test plays what comes back:
 ```ts
 await t.run(orders.remind, { order: "o1" });
 const [mail] = t.outbox.email;
-mail.bounce({ reason: "550 5.1.1 User unknown" }); // or mail.deliver(), mail.complain()
+await mail.bounce({ reason: "550 5.1.1 User unknown" }); // or mail.deliver(), mail.complain()
 ```
 
-`{ to: "ada@example.com" }` is for one recipient, all of them without it.
+`{ to: "ada@example.com" }` is for one recipient, all of them without it. The triggers of
+`on.mailStatus` have run once it is awaited:
+
+```ts
+export const returned = trigger(
+  { name: "reminder-returned", on: on.mailStatus({ tag: "reminder", status: ["bounced", "blocked"] }) },
+  async ({ data }, { orders }) => orders.update(data.thread, { unreachable: true }),
+);
+```
+
+After a `bounce` or a `complain`, no mail leaves for that address any more: the next ones are
+`blocked`, for every app of the Organization, until an admin unblocks it.
 
 ## Realtime
 

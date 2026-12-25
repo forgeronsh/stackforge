@@ -17,6 +17,7 @@ export type DefinitionKind =
   | "workflow"
   | "handler"
   | "webhook"
+  | "mail"
   | "event"
   | "message"
   | "page"

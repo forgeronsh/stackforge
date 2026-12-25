@@ -93,7 +93,7 @@ pub struct Attempt {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LeasedRun {
     pub id: String,
-    /// `event`, `timer`, `cron`, `webhook` or `workflow`.
+    /// `event`, `timer`, `cron`, `webhook`, `mail` or `workflow`.
     pub kind: String,
     pub name: String,
     pub input: Value,

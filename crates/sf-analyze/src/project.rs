@@ -134,6 +134,7 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
             "events",
             "signature",
         ],
+        "mail" => &["name", "description", "status", "tag"],
         "trigger" => &["name", "description"],
         "message" => &["name", "description"],
         "page" => &["name", "path", "title", "access"],
@@ -164,6 +165,7 @@ fn required_fields(function: &str) -> &'static [&'static str] {
         "schedule" | "workflow" => &["name", "input"],
         "handler" => &["name", "event"],
         "webhook" => &["name", "secret"],
+        "mail" => &["name", "status"],
         "trigger" => &["name", "on"],
         "message" => &["name", "payload"],
         "page" => &["name", "path", "title", "access"],
@@ -184,7 +186,7 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
         "query" => &["queries/"],
         "job" | "schedule" => &["triggers/", "jobs/"],
         "handler" => &["triggers/", "handlers/"],
-        "webhook" | "trigger" => &["triggers/"],
+        "webhook" | "mail" | "trigger" => &["triggers/"],
         "importer" => &["imports/"],
         "exporter" => &["exports/"],
         "workflow" => &["workflows/"],
@@ -215,6 +217,7 @@ fn skeleton_kind(function: &str) -> Option<&'static str> {
         "event" => "event",
         "schedule" => "schedule",
         "webhook" => "webhook",
+        "mail" => "mail",
         "workflow" => "workflow",
         "bridge" => "bridge",
         _ => return None,
@@ -482,7 +485,7 @@ fn check_fields(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
                             on.range,
                             "trigger() must say in place what starts it".to_owned(),
                         )
-                        .help("write `on: on.cron(...)`, `on.event(...)`, `on.timer(...)` or `on.webhook(...)`, with plain values"),
+                        .help("write `on: on.cron(...)`, `on.event(...)`, `on.timer(...)`, `on.webhook(...)` or `on.mailStatus(...)`, with plain values"),
                     );
                 }
                 for key in required_fields(d.function) {
@@ -1160,6 +1163,14 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
                     "on.webhook()".to_owned(),
                 ));
             }
+            "mail" => {
+                uses.push((
+                    "email.send",
+                    d.path,
+                    d.name_range,
+                    "on.mailStatus()".to_owned(),
+                ));
+            }
             _ => {}
         }
         for u in &d.call.context {
@@ -1633,6 +1644,7 @@ fn build_manifest(
     let mut tables = Map::new();
     let mut jobs = Map::new();
     let mut webhooks = Map::new();
+    let mut mail = Map::new();
     let mut emits = Map::new();
     let mut handlers = Map::new();
     let mut messages = Map::new();
@@ -1777,6 +1789,20 @@ fn build_manifest(
                     insert_opt(&mut w, k, d.field(k));
                 }
                 webhooks.insert(name, Json::Object(w));
+            }
+            "mail" => {
+                let mut m = Map::new();
+                m.insert("module".to_owned(), json!(d.folder));
+                m.insert("on".to_owned(), json!("status"));
+                let status = match d.field("status").and_then(Node::to_json) {
+                    Some(one @ Json::String(_)) => json!([one]),
+                    other => other.unwrap_or(Json::Null),
+                };
+                m.insert("status".to_owned(), status);
+                for k in ["description", "tag"] {
+                    insert_opt(&mut m, k, d.field(k));
+                }
+                mail.insert(name, Json::Object(m));
             }
             "schedule" => {
                 let mut s = Map::new();
@@ -1924,6 +1950,7 @@ fn build_manifest(
         "tables": tables,
         "jobs": jobs,
         "webhooks": webhooks,
+        "mail": mail,
         "events": { "emits": emits, "handlers": handlers },
         "messages": messages,
         "resources": resources,

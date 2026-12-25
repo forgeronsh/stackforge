@@ -208,6 +208,8 @@ const ADMIN_OPS: Record<string, string> = {
   "admin.errors.list": "apps.read",
   "admin.quotas.get": "apps.read",
   "admin.quotas.set": "apps.write",
+  "admin.mail.blocked": "apps.read",
+  "admin.mail.unblock": "apps.write",
   "admin.secrets.list": "apps.read",
   "admin.secrets.set": "apps.secrets",
   "admin.secrets.delete": "apps.secrets",
