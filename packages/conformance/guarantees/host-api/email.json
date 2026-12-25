@@ -631,6 +631,316 @@
           ]
         }
       ]
+    },
+    {
+      "id": "HA-EMAIL-11",
+      "title": "A mail keeps the id the app gave it, leaves once under it, and email.get says what became of it without a member's address",
+      "steps": [
+        {
+          "call": {
+            "op": "email.get",
+            "resource": null,
+            "args": {
+              "id": "eml_a"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "mail": null
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "Client@exemple.fr"
+                },
+                {
+                  "person": "usr_jeanne"
+                }
+              ],
+              "subject": "Your quote",
+              "text": "Hello",
+              "id": "eml_a",
+              "tag": "quote",
+              "thread": "inv_1"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message_id": "eml_a",
+              "deduplicated": false,
+              "status": "<string>"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "Client@exemple.fr"
+                },
+                {
+                  "person": "usr_jeanne"
+                }
+              ],
+              "subject": "Your quote",
+              "text": "Hello",
+              "id": "eml_a"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message_id": "eml_a",
+              "deduplicated": true,
+              "status": "<string>"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "email.get",
+            "resource": null,
+            "args": {
+              "id": "eml_a"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "mail": {
+                "id": "eml_a",
+                "at": "2026-12-17T09:00:00Z",
+                "subject": "Your quote",
+                "tag": "quote",
+                "thread": "inv_1",
+                "status": "<string>",
+                "recipients": [
+                  {
+                    "email": "client@exemple.fr",
+                    "status": "<string>",
+                    "at": "2026-12-17T09:00:00Z",
+                    "reason": null
+                  },
+                  {
+                    "person": "usr_jeanne",
+                    "status": "<string>",
+                    "at": "2026-12-17T09:00:00Z",
+                    "reason": null
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-EMAIL-12",
+      "title": "A mail its idempotency key had already sent is found under the id of either send",
+      "steps": [
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "Client@exemple.fr"
+                },
+                {
+                  "person": "usr_jeanne"
+                }
+              ],
+              "subject": "Your quote",
+              "text": "Hello",
+              "id": "eml_a",
+              "tag": "quote",
+              "thread": "inv_1",
+              "idempotency_key": "k"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message_id": "eml_a",
+              "deduplicated": false,
+              "status": "<string>"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "Client@exemple.fr"
+                },
+                {
+                  "person": "usr_jeanne"
+                }
+              ],
+              "subject": "Your quote",
+              "text": "Hello",
+              "id": "eml_b",
+              "idempotency_key": "k"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message_id": "eml_a",
+              "deduplicated": true,
+              "status": "<string>"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "Client@exemple.fr"
+                },
+                {
+                  "person": "usr_jeanne"
+                }
+              ],
+              "subject": "Your quote",
+              "text": "Hello",
+              "id": "eml_b"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "message_id": "eml_a",
+              "deduplicated": true,
+              "status": "<string>"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "email.get",
+            "resource": null,
+            "args": {
+              "id": "eml_b"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "mail": {
+                "id": "eml_a",
+                "at": "2026-12-17T09:00:00Z",
+                "subject": "Your quote",
+                "tag": "quote",
+                "thread": "inv_1",
+                "status": "<string>",
+                "recipients": [
+                  {
+                    "email": "client@exemple.fr",
+                    "status": "<string>",
+                    "at": "2026-12-17T09:00:00Z",
+                    "reason": null
+                  },
+                  {
+                    "person": "usr_jeanne",
+                    "status": "<string>",
+                    "at": "2026-12-17T09:00:00Z",
+                    "reason": null
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-EMAIL-13",
+      "title": "email.get needs the permission email.send",
+      "header": {
+        "grants": []
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "email.get",
+            "resource": null,
+            "args": {
+              "id": "eml_a"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005"
+            }
+          },
+          "audit": [
+            {
+              "op": "email.get",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

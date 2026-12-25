@@ -37,6 +37,8 @@ function serve(definitions: Branded[]) {
     /** What left for the outside, and how many times the outside refuses first. */
     sent: [] as unknown[],
     down: 0,
+    /** Who the ticket of the calls stands for. */
+    who: { person: "ada", teams: [] as string[] },
   };
   const call = async (op: string, args: never): Promise<HostReply> => {
     state.calls += 1;
@@ -51,10 +53,14 @@ function serve(definitions: Branded[]) {
       }
       const result =
         op === "database.batch"
-          ? db.batch(args, now)
+          ? db.batch(args, now, state.who.person)
           : op === "database.query"
             ? db.query(args)
-            : db.run(args);
+            : op === "approval.list"
+              ? db.approvals(state.who)
+              : op === "approval.answer"
+                ? db.answer(args, state.who, now)
+                : db.run(args);
       reply = { ok: true, result } as never;
     } catch (error) {
       if (!(error instanceof Failure)) throw error;
@@ -73,7 +79,10 @@ function serve(definitions: Branded[]) {
     newId: (prefix) => `${prefix}_${(ids += 1)}`,
     queued: "host",
   });
-  const ada = { person: { kind: "user" as const, id: "ada", levels: ["write"] }, requestId: "r" };
+  const ada = {
+    person: { kind: "user" as const, id: "ada", levels: ["read", "write"] },
+    requestId: "r",
+  };
   return {
     state,
     run: (name: string, input: unknown = {}) => engine.run(name, input, ada),
@@ -327,6 +336,108 @@ describe("a workflow", () => {
   });
 });
 
+describe("an approval", () => {
+  const spend = workflow(
+    { name: "spend", input: z.object({ need: z.number(), self: z.boolean().optional() }) },
+    async ({ need, self }, { step }) => {
+      const { status, answers } = await step.approval("chief", {
+        to: [{ person: "ada" }, { person: "bob" }, { team: "finance" }],
+        title: "Buy a press",
+        show: { amount: 5000 },
+        within: "3d",
+        need,
+        ...(self === undefined ? {} : { self }),
+      });
+      await step.run("note", ({ orders: rows }) => rows.insert(add(status)));
+      return { status, by: answers.map((a) => a.person) };
+    },
+  );
+  const ask = action(
+    {
+      name: "deals.ask",
+      description: "Asks.",
+      access: "write",
+      input: z.object({ need: z.number(), self: z.boolean().optional() }),
+    },
+    async (input, { workflows }) => workflows.start(spend, input, { key: "k" }),
+  );
+  const mine = action(
+    { name: "deals.mine", description: "Lists.", access: "read", input: z.object({}) },
+    async (_, { approvals }) => approvals.list(),
+  );
+  const say = action(
+    {
+      name: "deals.say",
+      description: "Answers.",
+      access: "write",
+      input: z.object({ approved: z.boolean() }),
+    },
+    async (input, { approvals }) => approvals.answer({ run: "spend/k", step: "chief" }, input),
+  );
+  const open = async (input: { need: number; self?: boolean }) => {
+    const it = serve([spend, ask, mine, say]);
+    await it.run("deals.ask", input);
+    await it.drain();
+    return {
+      ...it,
+      as: (person: string, teams: string[] = []) => {
+        it.state.who = { person, teams };
+        return {
+          list: () => it.run("deals.mine") as Promise<unknown[]>,
+          say: (approved: boolean) => it.run("deals.say", { approved }),
+        };
+      },
+      end: () => it.find("spend", "spend/k"),
+    };
+  };
+
+  it("waits for as many yes as it needs, from those asked, never from who started it", async () => {
+    const it = await open({ need: 2 });
+    expect(await it.as("ada").list()).toEqual([]);
+    await expect(it.as("ada").say(true)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(it.as("eve", ["sales"]).say(true)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await it.as("bob").list()).toMatchObject([
+      {
+        run: "spend/k",
+        step: "chief",
+        workflow: "spend",
+        title: "Buy a press",
+        show: { amount: 5000 },
+        until: new Date(T + 3 * DAY),
+        answers: [],
+      },
+    ]);
+    expect(await it.as("bob").say(true)).toEqual({ status: "open", missing: 1 });
+    await expect(it.as("bob").say(true)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(await it.as("bob").list()).toEqual([]);
+    await it.drain();
+    expect(it.end()?.state).toBe("waiting");
+    expect(await it.as("cy", ["finance"]).say(true)).toEqual({ status: "approved", missing: 0 });
+    await it.drain();
+    expect(it.end()?.output).toEqual({ status: "approved", by: ["bob", "cy"] });
+    expect(it.rows()).toEqual(["approved"]);
+  });
+
+  it("is declined by one no, and over after that", async () => {
+    const it = await open({ need: 2 });
+    expect(await it.as("bob").say(false)).toMatchObject({ status: "declined" });
+    await expect(it.as("cy", ["finance"]).say(true)).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+    await it.drain();
+    expect(it.end()?.output).toEqual({ status: "declined", by: ["bob"] });
+  });
+
+  it("expires with the answers it got, and lets who started it answer when it says so", async () => {
+    const it = await open({ need: 2, self: true });
+    expect(await it.as("ada").say(true)).toMatchObject({ status: "open" });
+    it.at(T + 3 * DAY);
+    await expect(it.as("bob").say(true)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await it.drain();
+    expect(it.end()?.output).toEqual({ status: "expired", by: ["ada"] });
+  });
+});
+
 describe("what an action or a step sends", () => {
   const told = action(
     { name: "deals.tell", description: "Tells.", access: "write", input: z.object({}) },
@@ -346,7 +457,7 @@ describe("what an action or a step sends", () => {
     await it.drain();
     expect(it.state.sent).toEqual([]);
     await it.until(T + DAY);
-    expect(it.state.sent).toEqual([{ ...mail, idempotency_key: "evt_1" }]);
+    expect(it.state.sent).toEqual([{ ...mail, id: "eml_1" }]);
   });
 
   it("does not leave when the writes are not saved", async () => {

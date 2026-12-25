@@ -7,7 +7,7 @@
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
-use std::io::{Read as _, Write as _};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -206,6 +206,69 @@ fn a_stop_lets_the_request_in_progress_end() {
     assert!(answer.ends_with("\"slow\""), "{answer}");
     assert!(started.elapsed() < Duration::from_secs(8));
     assert!(TcpStream::connect(front).is_err(), "the door is closed");
+    let _cleaned = std::fs::remove_dir_all(&root);
+}
+
+/// A mail provider that refuses every recipient.
+fn refusing_provider() -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            stream.write_all(b"220 test\r\n").unwrap();
+            for line in lines.map_while(Result::ok) {
+                let answer: &[u8] = if line.starts_with("RCPT") {
+                    b"550 5.1.1 no such person\r\n"
+                } else {
+                    b"250 ok\r\n"
+                };
+                if stream.write_all(answer).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    port
+}
+
+#[test]
+fn an_app_reads_what_became_of_its_mail() {
+    let root = root("mail");
+    let manifest = root.join("bundle/manifest.json");
+    let mut asked: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    asked["permissions"]["email.send"] =
+        serde_json::json!({ "level": "sensitive", "why": "Tests." });
+    std::fs::write(&manifest, asked.to_string()).unwrap();
+    let server = ServerConfig {
+        mail: Some(SmtpConfig {
+            host: "127.0.0.1".into(),
+            port: refusing_provider(),
+            security: Security::None,
+            user: None,
+            password: None,
+            from: "apps@acme.test".into(),
+            ca: None,
+        }),
+        ..ServerConfig::default()
+    };
+    let handle = serve(config(&root, server), |_| {}).expect("the server starts");
+    let front = address(handle.url());
+    let sent = plain(front, "notes.acme.test", "/mail/send");
+    assert!(sent.contains(r#""status":"queued""#), "{sent}");
+    let started = Instant::now();
+    loop {
+        let state = plain(front, "notes.acme.test", "/mail/state");
+        if state.contains(r#""status":"failed""#) {
+            assert!(state.contains("no such person"), "{state}");
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10), "{state}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    handle.shutdown();
     let _cleaned = std::fs::remove_dir_all(&root);
 }
 

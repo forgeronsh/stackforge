@@ -37,13 +37,23 @@ CREATE TABLE IF NOT EXISTS _sf_wait (run TEXT NOT NULL, step TEXT NOT NULL, even
 CREATE INDEX IF NOT EXISTS _sf_wait_event ON _sf_wait (event) WHERE due IS NULL;
 CREATE TABLE IF NOT EXISTS _sf_signal (seq INTEGER PRIMARY KEY, name TEXT NOT NULL,
   payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS _sf_approval (run TEXT NOT NULL, step TEXT NOT NULL,
+  title TEXT NOT NULL, show TEXT NOT NULL, who TEXT NOT NULL, need INTEGER NOT NULL,
+  self INTEGER NOT NULL, asked_at INTEGER NOT NULL, until INTEGER, state TEXT NOT NULL,
+  PRIMARY KEY (run, step));
+CREATE INDEX IF NOT EXISTS _sf_approval_open ON _sf_approval (asked_at) WHERE state = 'open';
+CREATE TABLE IF NOT EXISTS _sf_answer (run TEXT NOT NULL, step TEXT NOT NULL,
+  person TEXT NOT NULL, approved INTEGER NOT NULL, comment TEXT, at INTEGER NOT NULL,
+  PRIMARY KEY (run, step, person));
 ";
 
 /// Columns that came after the tables: an app installed before gets them here.
-const ADDED: [(&str, &str, &str); 5] = [
+const ADDED: [(&str, &str, &str); 6] = [
     ("_sf_run", "since", "INTEGER NOT NULL DEFAULT 0"),
     ("_sf_run", "output", "TEXT"),
     ("_sf_run", "sequence", "TEXT"),
+    // Who started it, as their ticket says: what they started, a run it starts is theirs too.
+    ("_sf_run", "starter", "TEXT"),
     ("_sf_step", "kind", "TEXT NOT NULL DEFAULT 'run'"),
     ("_sf_step", "failed", "INTEGER NOT NULL DEFAULT 0"),
 ];
@@ -127,7 +137,7 @@ pub struct WaitingTimer {
     pub attempts: i64,
 }
 
-fn failed(error: &rusqlite::Error) -> HostError {
+pub(crate) fn failed(error: &rusqlite::Error) -> HostError {
     HostError::new(
         ErrorKind::Internal,
         format!("The runs of the app failed: {error}"),
@@ -141,13 +151,13 @@ pub(crate) fn millis(at: &str) -> Option<i64> {
         .map(jiff::Timestamp::as_millisecond)
 }
 
-fn iso(ms: i64) -> String {
+pub(crate) fn iso(ms: i64) -> String {
     jiff::Timestamp::from_millisecond(ms)
         .map(crate::clock::format_timestamp)
         .unwrap_or_default()
 }
 
-fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+pub(crate) fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
@@ -159,7 +169,7 @@ fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
         .unwrap_or_default()
 }
 
-fn parsed(cell: &str) -> Value {
+pub(crate) fn parsed(cell: &str) -> Value {
     serde_json::from_str(cell).unwrap_or(Value::Null)
 }
 
@@ -200,11 +210,15 @@ fn matches(fields: Option<&str>, payload: &Value) -> bool {
 pub(crate) struct Work<'a>(pub &'a Connection);
 
 impl Work<'_> {
-    fn exec(&self, sql: &str, params: impl rusqlite::Params) -> Result<usize, HostError> {
+    pub(crate) fn exec(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+    ) -> Result<usize, HostError> {
         self.0.execute(sql, params).map_err(|e| failed(&e))
     }
 
-    fn rows<T>(
+    pub(crate) fn rows<T>(
         &self,
         sql: &str,
         params: impl rusqlite::Params,
@@ -217,7 +231,7 @@ impl Work<'_> {
     }
 
     /// Saves the work of a batch, in the batch's own transaction.
-    pub(crate) fn apply(&self, work: &Value, now: i64) -> Result<(), HostError> {
+    pub(crate) fn apply(&self, work: &Value, now: i64, by: Option<&str>) -> Result<(), HostError> {
         let run = work.get("run").map(|run| Attempt {
             id: text(run, "id").unwrap_or_default().to_owned(),
             attempt: run.get("attempt").and_then(Value::as_i64).unwrap_or(0),
@@ -274,8 +288,18 @@ impl Work<'_> {
                 params![text(timer, "name"), value],
             )?;
         }
-        for run in list(work, "start") {
-            self.start(run, now)?;
+        let starts = list(work, "start");
+        if !starts.is_empty() {
+            let from: Option<String> = match (by, &run) {
+                (Some(by), _) => Some(by.to_owned()),
+                (None, Some(run)) => {
+                    self.one("SELECT starter FROM _sf_run WHERE id = ?1", [&run.id])?
+                }
+                (None, None) => None,
+            };
+            for run in starts {
+                self.start(run, now, from.as_deref())?;
+            }
         }
         for event in list(work, "signal") {
             self.signal(event, now)?;
@@ -375,6 +399,7 @@ impl Work<'_> {
             "INSERT INTO _sf_wait (run, step, event, match, at) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![run, step, name, fields, text(wait, "at").and_then(millis)],
         )?;
+        self.ask(run, wait, now)?;
         let Some(name) = name else { return Ok(()) };
         let after: i64 = self.one(
             "SELECT max((SELECT since FROM _sf_run WHERE id = ?1), coalesce((SELECT max(signal)
@@ -482,14 +507,17 @@ impl Work<'_> {
 
     /// The waits that are over become steps, in the order they ended.
     fn give(&self, run: &str, now: i64) -> Result<(), HostError> {
+        self.expire(run, now)?;
         self.exec(
             "UPDATE _sf_wait SET due = at, value = 'null' WHERE run = ?1 AND due IS NULL AND at <= ?2",
             params![run, now],
         )?;
         self.exec(
             "INSERT INTO _sf_step (run, name, value, kind)
-             SELECT run, step, value, CASE WHEN event IS NULL THEN 'sleep' ELSE 'event' END
-             FROM _sf_wait WHERE run = ?1 AND given = 0 AND due IS NOT NULL ORDER BY due, rowid",
+             SELECT run, step, value, CASE WHEN event IS NOT NULL THEN 'event' WHEN EXISTS (SELECT 1
+                 FROM _sf_approval a WHERE a.run = w.run AND a.step = w.step) THEN 'approval'
+               ELSE 'sleep' END
+             FROM _sf_wait w WHERE run = ?1 AND given = 0 AND due IS NOT NULL ORDER BY due, rowid",
             [run],
         )?;
         self.exec(
@@ -501,7 +529,7 @@ impl Work<'_> {
 
     /// Keeps a new run. A key names one run: a second start with it is ignored (`replace`: takes
     /// the place of the one that waits; one already handed over goes on, without its key).
-    pub(crate) fn start(&self, run: &Value, now: i64) -> Result<(), HostError> {
+    pub(crate) fn start(&self, run: &Value, now: i64, by: Option<&str>) -> Result<(), HostError> {
         let input = run.get("input").unwrap_or(&Value::Null).to_string();
         let most = match text(run, "kind") {
             Some("webhook") => WEBHOOK_INPUT_BYTES,
@@ -534,8 +562,8 @@ impl Work<'_> {
             )?;
         self.exec(
             "INSERT OR IGNORE INTO _sf_run (id, kind, name, key, input, person, state, wake, due_at,
-               sequence, since)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'ready', ?8, ?7, ?9,
+               sequence, starter, since)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'ready', ?8, ?7, ?9, ?10,
                coalesce((SELECT max(seq) FROM _sf_signal), 0))",
             params![
                 text(run, "id"),
@@ -546,7 +574,8 @@ impl Work<'_> {
                 run.get("person").map(Value::to_string),
                 at,
                 (!behind).then_some(at),
-                order
+                order,
+                by
             ],
         )?;
         Ok(())
@@ -784,6 +813,10 @@ impl Work<'_> {
             params![id, state, now, error],
         )?;
         self.exec("DELETE FROM _sf_wait WHERE run = ?1", [id])?;
+        self.exec(
+            "UPDATE _sf_approval SET state = 'cancelled' WHERE run = ?1 AND state = 'open'",
+            [id],
+        )?;
         // The next of its sequence takes its turn.
         self.exec(
             "UPDATE _sf_run SET wake = max(due_at, ?2) WHERE seq = (
@@ -806,7 +839,9 @@ impl Work<'_> {
             |row| row.get(0),
         )?;
         for gone in old {
-            self.exec("DELETE FROM _sf_step WHERE run = ?1", [&gone])?;
+            for table in ["_sf_step", "_sf_approval", "_sf_answer"] {
+                self.exec(&format!("DELETE FROM {table} WHERE run = ?1"), [&gone])?;
+            }
             self.exec("DELETE FROM _sf_run WHERE id = ?1", [&gone])?;
         }
         Ok(())

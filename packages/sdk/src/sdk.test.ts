@@ -231,6 +231,55 @@ describe("mail through the host (email.send)", () => {
     expect(JSON.stringify(app.audit)).not.toContain("client@exemple.fr");
   });
 
+  it("a mail is followed by its id: bounced for one, delivered to the other", async () => {
+    const { action, query, z } = await import("./index.ts");
+    const send = action(
+      { name: "deals.mail", description: "Mails.", access: "write", input: z.object({}) },
+      async (_i, { email }) =>
+        email.send({
+          to: ["Gone@exemple.fr", { person: "p_boss" }],
+          subject: "Your quote",
+          text: "Here.",
+          thread: "deal_1",
+        }),
+    );
+    const read = query(
+      {
+        name: "deals.mailState",
+        description: "Follows a mail.",
+        access: "read",
+        input: z.object({ id: z.string() }),
+      },
+      async ({ id }, { email }) => email.get(id),
+    );
+    const app = testApp({
+      app: crm,
+      definitions: [crmModule, { send, read }],
+      people: { p_boss: { email: "boss@moreau.fr", name: "Boss" } },
+    });
+    const { id } = (await app.run(send, {})) as { id: string };
+    expect(await app.run(read, { id })).toMatchObject({ status: "captured", thread: "deal_1" });
+    const mail = app.outbox.email[0]!;
+    expect(mail.id).toBe(id);
+    mail.deliver({ to: "boss@moreau.fr" });
+    mail.bounce({ to: "gone@exemple.fr", reason: "550 5.1.1 User unknown" });
+    // News that come late take nothing back.
+    mail.deliver({ to: "gone@exemple.fr" });
+    expect(await app.run(read, { id })).toMatchObject({
+      status: "bounced",
+      recipients: [
+        { email: "gone@exemple.fr", status: "bounced", reason: "550 5.1.1 User unknown" },
+        { person: "p_boss", status: "delivered" },
+      ],
+    });
+    mail.complain({ to: "boss@moreau.fr" });
+    const after = await app.run(read, { id });
+    expect(after).toMatchObject({ status: "complained" });
+    expect(JSON.stringify(after)).not.toContain("boss@moreau.fr");
+    expect(() => mail.bounce({ to: "nobody@exemple.fr" })).toThrow("was not sent to");
+    expect(await app.run(read, { id: "eml_unknown" })).toBeNull();
+  });
+
   it("a failed action sends nothing", async () => {
     const { quote, peek } = await mailing();
     const app = testApp({ app: crm, definitions: [crmModule, { quote, peek }] });

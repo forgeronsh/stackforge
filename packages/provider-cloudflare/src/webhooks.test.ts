@@ -113,6 +113,8 @@ const send = async (event: object, { name = "invoice-paid", secret = SECRET } = 
   });
   return [answer.status, await answer.text()];
 };
+/** Long for a busy machine, and shorter than the 10 s after which a run left behind is found. */
+const SOON = { timeout: 8000 };
 const invoice = (id: string, amount: number) => ({ id, type: "invoice.paid", data: { amount } });
 const seen = async () =>
   (
@@ -141,16 +143,16 @@ describe("webhooks, from the front door to the app, in workerd", () => {
     ]);
 
     expect(await send(invoice("evt_3", 3))).toEqual([200, "Received."]);
-    await expect.poll(seen).toEqual([["evt_3", "invoice.paid", 3]]);
+    await expect.poll(seen, SOON).toEqual([["evt_3", "invoice.paid", 3]]);
     // The service sends the same one again.
     expect(await send(invoice("evt_3", 3))).toEqual([200, "Received."]);
     expect(await send(invoice("evt_4", 4))).toEqual([200, "Received."]);
-    await expect.poll(seen).toHaveLength(2);
+    await expect.poll(seen, SOON).toHaveLength(2);
     expect(await seen()).toEqual([
       ["evt_3", "invoice.paid", 3],
       ["evt_4", "invoice.paid", 4],
     ]);
-  });
+  }, 30_000);
 
   it("are refused past 1 MiB", async () => {
     const [status] = await send({ ...invoice("evt_5", 5), text: "x".repeat(1_100_000) });

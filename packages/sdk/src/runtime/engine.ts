@@ -18,7 +18,9 @@ import type {
   DirectoryPerson,
   JobRun,
   Mail,
+  SentMail,
   MailAddress,
+  PendingApproval,
   Person,
   RunState,
 } from "../context.ts";
@@ -57,7 +59,7 @@ import { forget, opening } from "./history.ts";
 import { giveInside } from "./inside.ts";
 import { NIGHTLY_JOB, purge } from "./trash.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
-import { Course, isFinal } from "./workflow.ts";
+import { Course, answerOf, isFinal } from "./workflow.ts";
 
 /*
  * The one place where definitions run: the app's server (createWorker) and testApp both go
@@ -897,7 +899,15 @@ export class Engine {
         this.#notify(scope, to, message, payload),
       email: () => {
         this.#require("email.send", "email.send", scope.caller);
-        return { send: async (mail: Mail) => this.#mail(scope, mailArgs(mail)) };
+        return {
+          send: async (mail: Mail) => ({ id: this.#mail(scope, mailArgs(mail)) }),
+          get: async (id: string) => {
+            const { mail } = await scope.session.call<OpResult<"email.get">>("email.get", null, {
+              id,
+            });
+            return mail === null ? null : sentMail(mail);
+          },
+        };
       },
       directory: () => {
         this.#require("directory.members.read", "people.get", scope.caller);
@@ -1055,6 +1065,35 @@ export class Engine {
           return scope.writes.cancel(schedule.name, by) || waited;
         },
       }),
+      approvals: () => ({
+        list: async () => {
+          const { approvals } = await scope.session.call<OpResult<"approval.list">>(
+            "approval.list",
+            MAIN,
+            {},
+          );
+          return approvals.map(({ name, asked_at, until, answers, ...asked }): PendingApproval => ({
+            ...asked,
+            workflow: name,
+            askedAt: new Date(asked_at),
+            until: until === null ? null : new Date(until),
+            answers: answers.map(answerOf),
+          }));
+        },
+        answer: async (
+          { run, step }: { run: string; step: string },
+          { approved, comment }: { approved: boolean; comment?: string },
+        ) => {
+          if (scope.writes.mode === "forbid")
+            throw new StackforgeError("FORBIDDEN", "A query reads only: answer from an action.");
+          return scope.session.call("approval.answer", MAIN, {
+            run,
+            step,
+            approved,
+            ...(comment === undefined ? {} : { comment }),
+          });
+        },
+      }),
       workflows: () => ({
         start: async (
           { name }: { name: string },
@@ -1170,7 +1209,7 @@ export class Engine {
       const service = registry.services.get(name);
       // These came after the first apps: a table or a service of that name keeps it.
       const own =
-        (name === "telemetry" || name === "workflows") &&
+        ["telemetry", "workflows", "approvals"].includes(name) &&
         (table !== undefined || service !== undefined);
       if (Object.hasOwn(builtins, name) && !own) value = builtins[name]!();
       else if (table !== undefined) {
@@ -1437,13 +1476,14 @@ export class Engine {
 
   /**
    * Checks a mail now, so that a wrong one fails in the code that wrote it, and sends it once
-   * the scope's writes are saved: a failed action or job sends nothing.
+   * the scope's writes are saved: a failed action or job sends nothing. Its id is known at once.
    */
-  #mail(scope: Scope, args: MailArgs): void {
+  #mail(scope: Scope, given: MailArgs): string {
     if (scope.writes.mode === "forbid") {
       throw new StackforgeError("INTERNAL", "A query cannot send mail: send it from an action.");
     }
-    const parsed = operations["email.send"].args.safeParse(args);
+    const id = this.#runId("eml");
+    const parsed = operations["email.send"].args.safeParse({ ...given, id });
     if (!parsed.success) {
       throw new StackforgeError("INVALID_INPUT", "Invalid mail.", {
         issues: parsed.error.issues.map((i) => ({
@@ -1453,6 +1493,7 @@ export class Engine {
       });
     }
     this.#send(scope, "email.send", parsed.data);
+    return id;
   }
 
   /**
@@ -1488,10 +1529,9 @@ export class Engine {
   async #sendKept(input: unknown, caller: Caller, own: OwnRun): Promise<void> {
     const { op, args } = KEPT.parse(input);
     const scope = this.#scope(SEND_RUN, caller, "batch", undefined, own);
-    // A mail whose answer was lost does not leave twice.
-    const once = op === "email.send" ? { idempotency_key: own.id, ...args } : args;
     try {
-      await scope.session.call(op, null, once);
+      // The mail carries its id: one whose answer was lost does not leave twice.
+      await scope.session.call(op, null, args);
     } catch (error) {
       if (!isFinal(error)) throw error;
       this.#log(scope, "error", NOT_SENT[op], { error: describe(error) });
@@ -1561,9 +1601,30 @@ function mailArgs(mail: Mail): MailArgs {
       ...(a.inlineId === undefined ? {} : { inline_id: a.inlineId }),
     })),
     tag: mail.tag,
+    thread: mail.thread,
     idempotency_key: mail.idempotencyKey,
   };
   return Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
+}
+
+/** The answer of `email.get` as the context gives it. */
+function sentMail(mail: NonNullable<OpResult<"email.get">["mail"]>): SentMail {
+  const { tag, thread } = mail;
+  return {
+    id: mail.id,
+    at: new Date(mail.at),
+    subject: mail.subject,
+    status: mail.status,
+    ...(tag === null ? {} : { tag }),
+    ...(thread === null ? {} : { thread }),
+    recipients: mail.recipients.map(({ email, person, status, at, reason }) => ({
+      ...(email === undefined ? {} : { email }),
+      ...(person === undefined ? {} : { person }),
+      status,
+      at: new Date(at),
+      ...(reason === null ? {} : { reason }),
+    })),
+  };
 }
 
 /** The body a message renders for email: text, `{ text, html }`, or anything else as JSON text. */

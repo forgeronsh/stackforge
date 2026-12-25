@@ -813,8 +813,46 @@ export interface Mail {
   attachments?: readonly MailAttachment[];
   /** A short label for the reports (`invitation`): never a person's data. */
   tag?: string;
+  /** What the mail is about, in the app's own words: the id of an invoice, of a ticket. */
+  thread?: string;
   /** Two sends with the same key within 24 hours send one mail (a retried job). */
   idempotencyKey?: string;
+}
+
+/**
+ * What became of a mail. `sent`: the provider took it. `delivered`: the recipient's server did.
+ * `delayed`: it is tried again. `bounced`: refused for good. `complained`: reported as spam.
+ * `blocked`: not sent, the Organization no longer writes to that address. `captured`: kept by a
+ * development host, which sends nothing.
+ */
+export type SentMailStatus =
+  | "queued"
+  | "captured"
+  | "sent"
+  | "delivered"
+  | "delayed"
+  | "bounced"
+  | "complained"
+  | "blocked"
+  | "failed";
+
+export interface SentMail {
+  id: string;
+  at: Date;
+  subject: string;
+  tag?: string;
+  thread?: string;
+  /** Of all the recipients, the status that asks for the most attention. */
+  status: SentMailStatus;
+  /** Each with an address, or the id of the person the mail named: never a member's address. */
+  recipients: {
+    email?: string;
+    person?: string;
+    status: SentMailStatus;
+    at: Date;
+    /** What the recipient's server or the provider said. */
+    reason?: string;
+  }[];
 }
 
 export interface Email {
@@ -822,9 +860,11 @@ export interface Email {
    * Sends a mail from the Organization's address; needs `email.send` in app.ts. It leaves once
    * the code's writes are saved: when the action or the job fails, nothing is sent. A query
    * cannot send. In dev the mail is kept, not sent: `stackforge dev` shows it, testApp has it
-   * in `outbox.email`.
+   * in `outbox.email`. The id can be saved in the same action: `get` follows the mail with it.
    */
-  send(mail: Mail): Promise<void>;
+  send(mail: Mail): Promise<{ id: string }>;
+  /** What became of a mail of the last 30 days; null when it has not left yet or is unknown. */
+  get(id: string): Promise<SentMail | null>;
 }
 
 /** The operations of other apps this app consumes (Bridges v1); needs `bridges.consume` in app.ts. */
@@ -897,6 +937,42 @@ export interface Workflows {
   ): Promise<boolean>;
 }
 
+export interface ApprovalAnswer {
+  person: string;
+  approved: boolean;
+  comment: string | null;
+  at: Date;
+}
+
+/** What a workflow asks with `step.approval`, as those who may answer see it. */
+export interface PendingApproval {
+  run: string;
+  step: string;
+  /** The workflow that asks. */
+  workflow: string;
+  title: string;
+  show: Record<string, unknown>;
+  askedAt: Date;
+  /** After it, it is too late to answer. */
+  until: Date | null;
+  need: number;
+  answers: ApprovalAnswer[];
+}
+
+/** The approvals of the app, for the person who acts: a job has none. */
+export interface Approvals {
+  /** Those that wait for this person, the oldest first. */
+  list(): Promise<PendingApproval[]>;
+  /**
+   * This person's answer, given at once and once. Throws FORBIDDEN when they are not asked or
+   * started it themselves, PRECONDITION_FAILED when it is over or they already answered.
+   */
+  answer(
+    approval: { readonly run: string; readonly step: string },
+    answer: { approved: boolean; comment?: string },
+  ): Promise<{ status: "open" | "approved" | "declined"; missing: number }>;
+}
+
 /** The built-ins of the context. */
 export interface BaseContext {
   readonly clock: Clock;
@@ -921,6 +997,7 @@ export interface BaseContext {
   readonly admin: Administration;
   readonly timers: Timers;
   readonly workflows: Workflows;
+  readonly approvals: Approvals;
   readonly secrets: Secrets;
   readonly http: Http;
   readonly kv: Kv;
