@@ -4,8 +4,17 @@
 // in play: a permission taken away in a test is refused as on a real host, and the refusal is
 // in the audit.
 import type { Screen } from "@stackforge/blocks";
+import type { Json } from "@stackforge/contracts/realtime";
 import type { AppSpan, AuditEvent } from "@stackforge/contracts/host-api";
-import { HostFake } from "@stackforge/testing";
+import {
+  HostFake,
+  World,
+  type Answer,
+  type FailingOp,
+  type Fault,
+  type FaultOptions,
+  type OutsideCall,
+} from "@stackforge/testing";
 import type { z } from "zod";
 
 import type { AppOptions } from "./app.ts";
@@ -29,8 +38,8 @@ import type { LogEntry } from "./runtime/telemetry.ts";
 import {
   AppAccess,
   Failure,
+  NIGHTLY_CRON,
   fileLimits,
-  outsideFetch,
   subjectsOf,
   type FileUrlGrant,
   type Grants,
@@ -38,8 +47,11 @@ import {
 import { hostError } from "@stackforge/contracts/host-api";
 import type { AiScript } from "@stackforge/testing";
 import { HostSession, MAIN, type HostTransport } from "./runtime/host.ts";
+import { opening } from "./runtime/history.ts";
 import { tableSql } from "./runtime/migrations.ts";
 import { Registry, type Source } from "./runtime/registry.ts";
+import { TestClock, type Span } from "./testing/clock.ts";
+import { TestPages, type TestPage } from "./testing/pages.ts";
 
 export { script, type AiScript, type Scripted } from "@stackforge/testing";
 
@@ -87,9 +99,13 @@ export interface TestAppOptions {
     Record<string, (input: any, person: string) => unknown | Promise<unknown>>
   >;
   /**
-   * The world outside: what answers `ctx.http.fetch`, once the host let the address through.
-   * Absent, every address is UNAVAILABLE: a test never reaches the network by itself.
+   * What each address answers to `ctx.http.fetch`, once the host let it through:
+   * `{ "POST api.pay.example/charges": [status(503), json({ id: "ch_1" })] }`. `*` stands for
+   * anything, a list answers one after the other, and the first address that fits decides. One
+   * that is not listed is UNAVAILABLE: a test never reaches the network by itself.
    */
+  http?: Record<string, Answer | readonly Answer[]>;
+  /** What answers the addresses `http` does not list. */
   fetch?: (url: string, init: RequestInit) => Response | Promise<Response>;
   /** What the models answer (`script`); without it the Organization has no AI set up. */
   ai?: AiScript;
@@ -130,8 +146,22 @@ type Output<D> = D extends { readonly __result?: infer R } ? R : never;
 
 export interface TestApp {
   readonly host: HostFake;
-  readonly clock: { now(): Date; set(at: string | Date): void; advance(ms: number): void };
-  /** Runs an action or a query as the current person. */
+  /**
+   * The time of the host and of the app. `advance("3 days")` lets it pass: the timers, the crons
+   * and the new tries that come due run in order, each at its own time. `set` and `jump`
+   * go there at once: the crons in between do not fire, and a timer that is due runs after the
+   * next call.
+   */
+  readonly clock: {
+    now(): Date;
+    set(at: string | Date): void;
+    jump(span: Span): void;
+    advance(span: Span): Promise<void>;
+  };
+  /**
+   * Runs an action or a query as the current person, then the handlers of the events it emitted.
+   * A handler that fails is in `logs`, and is tried again as the clock advances.
+   */
   run<D extends OperationDefinition<any, any>>(definition: D, input: Input<D>): Promise<Output<D>>;
   /** Renders a screen as the current person: checked against blocks/1, as the phone gets it. */
   screen<P extends z.ZodType | undefined>(
@@ -149,7 +179,10 @@ export interface TestApp {
     values?: Partial<Row>,
   ): Promise<Row>;
   rows(table: string | TableDefinition): Promise<Record<string, unknown>[]>;
-  /** What the host does each night: it empties the trash. `clock` says which day it is. */
+  /**
+   * What the host does each night, now: it empties the trash and forgets the old history.
+   * `clock.advance` does it too.
+   */
   nightly(): Promise<void>;
   runJob(job: JobDefinition, run?: { runId?: string }): Promise<void>;
   runSchedule<I extends z.ZodType>(
@@ -162,6 +195,38 @@ export interface TestApp {
    * to `uploadFile` as `fetch` to send a file as the page does. An address expires with `clock`.
    */
   fetch(url: string, init?: RequestInit): Promise<Response>;
+  /**
+   * Makes a call of the host fail as it would in production, whatever part of the app makes it:
+   * `app.fail("email.send", { times: 2 })`, `app.fail("kv.*", { error: "timeout" })`. It lasts
+   * until its `times` are spent, `clear()` on what it returns, or `app.recover()`.
+   */
+  fail(op: FailingOp, options?: FaultOptions): Fault;
+  /** Ends every failure `fail` started. */
+  recover(): void;
+  /**
+   * The app stops in the middle of the next run of a job, a schedule, a handler or a workflow, as when its
+   * server does: after the step `afterStep`, or as soon as it starts. The host then runs it
+   * again, from its saved steps.
+   */
+  crash(target: { name: string }, options?: { afterStep?: string }): void;
+  /** The world outside: what the app asked it, oldest first, and what an address answers next. */
+  readonly http: {
+    readonly calls: readonly OutsideCall[];
+    reply(address: string, answer: Answer | readonly Answer[]): void;
+  };
+  /**
+   * Opens a page of the current person on a realtime channel: `messages` is what it receives,
+   * `members` who it sees. Refused as a real page is (the channel's `access`, `authorize`).
+   */
+  join(channel: string, options?: { key?: string; presence?: Json }): Promise<TestPage>;
+  /**
+   * The Vault: changes a secret while the app runs (a rotated key), or removes it. `person` for
+   * the secret of scope `person` that this person gave.
+   */
+  readonly secrets: {
+    set(name: string, value: string, of?: { person: string }): void;
+    unset(name: string, of?: { person: string }): void;
+  };
   /** Replaces names of the context (a service, a table) for the next calls. */
   override(values: Record<string, unknown>): void;
   readonly events: {
@@ -230,10 +295,15 @@ export function testPerson(
   });
 }
 
+/** The request ids of what the test itself reads and writes. */
+const SEED = "seed";
+const ROWS = "rows";
+
 export function testApp(options: TestAppOptions): TestApp {
-  let now = new Date(options.now ?? "2027-01-01T09:00:00Z");
   let counter = 0;
   let idCounter = 0;
+  const now = (): Date => clock.now();
+  const where = options.instance === undefined ? {} : { instance: options.instance };
   let overrides: Record<string, unknown> = {};
   const outbox = { email: [], sms: [], chat: [], "in-app": [] } as Record<string, Delivery[]>;
   const trust: TrustRecord[] = [];
@@ -252,18 +322,54 @@ export function testApp(options: TestAppOptions): TestApp {
 
   const fileAccess = fileLimits({ resources: registry.app.resources });
   const addresses = new Map<string, FileUrlGrant>();
+  const vault = { ...options.secrets };
+  const personVaults = new Map(
+    Object.entries(options.personSecrets ?? {}).map(([id, given]) => [id, { ...given }]),
+  );
+  const vaultOf = (name: string, of?: { person: string }): Record<string, string> => {
+    if (!(of === undefined ? registry.secrets : registry.personSecrets).includes(name))
+      throw new TypeError(
+        `app.ts declares no ${of === undefined ? "" : "person "}secret \`${name}\`.`,
+      );
+    if (of === undefined) return vault;
+    const given = personVaults.get(of.person) ?? {};
+    personVaults.set(of.person, given);
+    return given;
+  };
+  const pages = new TestPages(registry.app.realtime ?? {}, async (person, action, where) => {
+    const caller: Caller = {
+      person: { kind: "user", ...person },
+      requestId: requestOf("req"),
+      ticket: host.ticket({ kind: "user", id: person.id }),
+      ...where,
+    };
+    try {
+      const reply = await engine.run(action, { channel: where.ch, key: where.key ?? null }, caller);
+      return reply === true || (reply as { allow?: unknown } | null)?.allow === true;
+    } catch (error) {
+      // As on a real host: an action that refuses says no, one that breaks could not decide.
+      if (isStackforgeError(error) && error.status < 500) return false;
+      throw error;
+    }
+  });
+  const world = new World(options.http, options.fetch);
   const host = new HostFake(
     {
       recording: "host-api/1",
       name: "testApp",
       description: `Tests of ${registry.app.id}`,
-      now: now.toISOString(),
+      now: options.now ?? "2027-01-01T09:00:00Z",
       app: { id: registry.app.id, version: "0.0.0-test" },
       resources: [
         {
           kind: "database",
           name: MAIN,
           migrations: [...registry.tables.values()].flatMap((t) => tableSql(t)),
+          history: Object.fromEntries(
+            [...registry.tables.values()]
+              .filter((t) => t.history !== undefined)
+              .map((t) => [t.name, { except: [...t.history!.except] }]),
+          ),
         },
         { kind: "kv", name: MAIN },
         { kind: "blob", name: MAIN },
@@ -272,11 +378,12 @@ export function testApp(options: TestAppOptions): TestApp {
           kind: "schedule" as const,
           name,
         })),
-        // Jobs and schedules keep their durable steps under a resource of kind "job".
-        ...[...registry.schedules.keys(), ...registry.jobs.keys()].map((name) => ({
-          kind: "job" as const,
-          name,
-        })),
+        // Jobs, schedules and workflows keep their durable steps under a resource of kind "job".
+        ...[
+          ...registry.schedules.keys(),
+          ...registry.jobs.keys(),
+          ...registry.workflows.keys(),
+        ].map((name) => ({ kind: "job" as const, name })),
         ...registry.secrets.map((name) => ({ kind: "secret" as const, name })),
         ...registry.personSecrets.map((name) => ({
           kind: "secret" as const,
@@ -286,8 +393,6 @@ export function testApp(options: TestAppOptions): TestApp {
         ...registry.channels.map((name) => ({ kind: "realtime" as const, name })),
       ],
       agreements: options.agreements ?? (registry.app.data ?? []).map((d) => d.domain),
-      secrets: options.secrets ?? {},
-      person_secrets: options.personSecrets ?? {},
       grants,
       people: options.people ?? {},
       teams: options.teams ?? {},
@@ -295,7 +400,7 @@ export function testApp(options: TestAppOptions): TestApp {
       quotas: options.quotas ?? {},
     },
     {
-      now: () => now.toISOString(),
+      now: () => now().toISOString(),
       person: (id) => ({
         email: `${id.toLowerCase().replace(/[^a-z0-9._-]/g, "-")}@people.test`,
         name: id,
@@ -308,9 +413,11 @@ export function testApp(options: TestAppOptions): TestApp {
         return url;
       },
       ...(options.ai === undefined ? {} : { ai: options.ai.service }),
-      ...(options.fetch === undefined
-        ? {}
-        : { outside: outsideFetch(async (url, init) => options.fetch!(url, init)) }),
+      outside: world.outside,
+      realtime: pages.publish,
+      secret: (name, person) =>
+        person === undefined ? vault[name] : personVaults.get(person)?.[name],
+      own: [SEED, ROWS],
       bridges: Object.fromEntries(
         [...registry.consumes.values()].map((c) => {
           const o = definitionOf(c)!.options;
@@ -375,12 +482,52 @@ export function testApp(options: TestAppOptions): TestApp {
       })),
   });
   const transport = fakeTransport(host);
+  const requestOf = (kind: "req" | "job") => `${kind}_${String((counter += 1)).padStart(4, "0")}`;
+
+  const clock: TestClock = new TestClock({
+    now: new Date(options.now ?? "2027-01-01T09:00:00Z"),
+    crons: [
+      ...[...registry.jobs.values()].map(({ name, options: { cron, timezone } }) => ({
+        name,
+        cron,
+        timezone,
+      })),
+      // As at install: the host empties the trash and forgets the old history.
+      ...([...registry.tables.values()].some((t) => (t.trash ?? t.history) !== undefined)
+        ? [NIGHTLY_CRON]
+        : []),
+    ],
+    runs: () => host.runs,
+    advance: (leased) =>
+      clock.stoppable(leased.run.name, transport, (reached) =>
+        engine.advance(leased, {
+          person: { kind: "job", id: leased.run.name, levels: [] },
+          requestId: requestOf("job"),
+          ticket: host.ticket({ kind: "job", id: leased.run.name }),
+          transport: reached,
+          ...where,
+        }),
+      ),
+    failed: (run, error, again) =>
+      logs.push({
+        level: "error",
+        message: `The run of \`${run.name}\` failed.`,
+        at: now().toISOString(),
+        requestId: run.id,
+        fields: {
+          error: isStackforgeError(error) ? error.toJSON() : { message: String(error) },
+          tries: run.tries,
+          again: again?.toISOString() ?? null,
+        },
+      }),
+  });
 
   const engine = new Engine({
     sources,
     transport,
     grants,
-    now: () => now,
+    queued: "host",
+    now,
     newId: (prefix) => `${prefix}_${String((idCounter += 1)).padStart(4, "0")}`,
     overrides: () => overrides,
     sinks: {
@@ -405,8 +552,6 @@ export function testApp(options: TestAppOptions): TestApp {
   );
   const accessGrants = options.access ?? appAccess.defaultGrants();
 
-  const where = options.instance === undefined ? {} : { instance: options.instance };
-
   const tableOf = (table: string | TableDefinition) => {
     const name = typeof table === "string" ? table : table.name;
     const found = registry.tables.get(name);
@@ -415,28 +560,50 @@ export function testApp(options: TestAppOptions): TestApp {
     return found;
   };
 
+  /** What a call left due, its events mostly, is done when the test goes on. */
+  const settled = async <T>(work: Promise<T>): Promise<T> => {
+    try {
+      return await work;
+    } finally {
+      await clock.settle();
+    }
+  };
+  /** A job or a schedule the test runs itself: its failure is the test's to see. */
+  const direct = (
+    name: string,
+    { runId = `${name}@${now().toISOString()}` }: { runId?: string } = {},
+    run: (at: { runId: string; scheduledAt: Date }, by: Caller) => Promise<void>,
+  ): Promise<void> =>
+    settled(
+      clock.restarted(() =>
+        clock.stoppable(name, transport, (reached) =>
+          run(
+            { runId, scheduledAt: now() },
+            {
+              person: { kind: "job", id: name, levels: [] },
+              requestId: requestOf("job"),
+              transport: reached,
+              ...where,
+            },
+          ),
+        ),
+      ),
+    );
+
   const make = (person: Caller["person"]): TestApp => {
     // Each call carries a ticket for its person, as the front door gives one per request.
     const ticket =
       person.kind === "none" ? undefined : host.ticket({ kind: person.kind, id: person.id });
     const caller = (): Caller => ({
       person,
-      requestId: `req_${String((counter += 1)).padStart(4, "0")}`,
+      requestId: requestOf("req"),
       ...where,
       ...(ticket === undefined ? {} : { ticket }),
     });
     const self: TestApp = {
       host,
-      clock: {
-        now: () => now,
-        set: (at) => {
-          now = new Date(at);
-        },
-        advance: (ms) => {
-          now = new Date(now.getTime() + ms);
-        },
-      },
-      run: (definition, input) => engine.run(definition, input, caller()) as never,
+      clock,
+      run: (definition, input) => settled(engine.run(definition, input, caller())) as never,
       screen: (definition, params) =>
         engine.renderScreen(definition.name, params, caller()) as Promise<never>,
       as: (who) => {
@@ -461,12 +628,10 @@ export function testApp(options: TestAppOptions): TestApp {
       },
       seed: async (table, values = {}) => {
         const definition = tableOf(table as string | TableDefinition);
-        const session = new HostSession(transport, "seed");
-        const writes = new Writes(session, "batch");
-        const repo = tableRepo(definition, registry.tables, writes, () => ({
-          now: now.toISOString(),
-          by: person.id,
-        }));
+        const session = new HostSession(transport, SEED);
+        const stamp = () => ({ now: now().toISOString(), by: person.id, action: "seed" });
+        const writes = new Writes(session, "batch", opening(registry.tables, stamp));
+        const repo = tableRepo(definition, registry.tables, writes, stamp);
         const links: Record<string, unknown> = {};
         for (const link of Object.values(definition.relations)) {
           if (link.kind !== "one" || link.by in values) continue;
@@ -475,7 +640,7 @@ export function testApp(options: TestAppOptions): TestApp {
           links[link.by] = nullable ? null : (await self.seed(link.to)).id;
         }
         const row = await repo.insert({
-          ...sample(definition.row, (idCounter += 1), now, person.id),
+          ...sample(definition.row, (idCounter += 1), now(), person.id),
           ...links,
           ...values,
         });
@@ -484,44 +649,29 @@ export function testApp(options: TestAppOptions): TestApp {
       },
       rows: async (table) => {
         const definition = tableOf(table);
-        const session = new HostSession(transport, "rows");
+        const session = new HostSession(transport, ROWS);
         return tableRepo(definition, registry.tables, new Writes(session, "forbid"), () => ({
           now: "",
           by: "",
         })).list();
       },
       nightly: () =>
-        engine.nightly(
-          { scheduledAt: now },
-          {
-            person: { kind: "job", id: "_sf.nightly", levels: [] },
-            requestId: `job_${String((counter += 1)).padStart(4, "0")}`,
-          },
+        settled(
+          engine.nightly(
+            { scheduledAt: now() },
+            {
+              person: { kind: "job", id: NIGHTLY_CRON.name, levels: [] },
+              requestId: requestOf("job"),
+            },
+          ),
         ),
-      runJob: (job, run = {}) =>
-        engine.runJob(
-          job.name,
-          { runId: run.runId ?? `${job.name}@${now.toISOString()}`, scheduledAt: now },
-          {
-            person: { kind: "job", id: job.name, levels: [] },
-            requestId: `job_${String((counter += 1)).padStart(4, "0")}`,
-            ...where,
-          },
-        ),
-      runSchedule: (schedule, input, run = {}) =>
-        engine.runSchedule(
-          schedule.name,
-          input,
-          { runId: run.runId ?? `${schedule.name}@${now.toISOString()}`, scheduledAt: now },
-          {
-            person: { kind: "job", id: schedule.name, levels: [] },
-            requestId: `job_${String((counter += 1)).padStart(4, "0")}`,
-            ...where,
-          },
-        ),
+      runJob: (job, run) => direct(job.name, run, (at, by) => engine.runJob(job.name, at, by)),
+      runSchedule: (schedule, input, run) =>
+        direct(schedule.name, run, (at, by) => engine.runSchedule(schedule.name, input, at, by)),
+      crash: (target, how = {}) => clock.stop(target.name, how.afterStep),
       fetch: async (url, init) => {
         const grant = addresses.get(url.split("?")[0]!);
-        if (grant === undefined || Date.parse(grant.expiresAt) <= now.getTime())
+        if (grant === undefined || Date.parse(grant.expiresAt) <= now().getTime())
           return Response.json(
             {
               error: { code: "FORBIDDEN", message: "This file address is wrong or has expired." },
@@ -536,6 +686,25 @@ export function testApp(options: TestAppOptions): TestApp {
         if (type !== null && !headers.has("content-type")) headers.set("content-type", type);
         if (body !== null) headers.set("content-length", String(body.length));
         return host.file(new Request(url, { ...init, headers, body }), grant);
+      },
+      fail: (op, how) => host.faults.add(op, how),
+      recover: () => host.faults.clear(),
+      http: { calls: world.calls, reply: (address, answer) => world.reply(address, answer) },
+      join: (channel, how) => {
+        if (person.kind !== "user") throw new TypeError("Only a person opens a page.");
+        return pages.open(
+          { id: person.id, name: person.name ?? null, levels: [...person.levels] },
+          channel,
+          how,
+        );
+      },
+      secrets: {
+        set: (name, value, of) => {
+          vaultOf(name, of)[name] = value;
+        },
+        unset: (name, of) => {
+          delete vaultOf(name, of)[name];
+        },
       },
       override: (values) => {
         overrides = { ...overrides, ...values };
@@ -604,4 +773,16 @@ function value(field: string, schema: z.ZodType, n: number, now: Date, personId:
   }
 }
 export type { Grant, Grants } from "@stackforge/host-core";
+export {
+  down,
+  json,
+  status,
+  type Answer,
+  type FailingOp,
+  type Fault,
+  type FaultOptions,
+  type OutsideCall,
+} from "@stackforge/testing";
 export { OrgFake, type OrgApp, type OrgFakeOptions } from "@stackforge/testing";
+export type { PageMessage, TestPage } from "./testing/pages.ts";
+export type { Span } from "./testing/clock.ts";

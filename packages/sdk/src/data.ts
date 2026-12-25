@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import type { RowPage, Where } from "./context.ts";
+import type { CustomValues, RowPage, Where } from "./context.ts";
 import { brand, type Branded } from "./definition.ts";
 import { elementOf, shapeOf, storageOf, typeOf, unwrap } from "./runtime/codec.ts";
 
@@ -21,6 +21,16 @@ export const addedColumns = (table: Pick<TableDefinition, "trash">): readonly st
   table.trash === undefined ? FRAMEWORK_COLUMNS : [...FRAMEWORK_COLUMNS, ...TRASH_COLUMNS];
 
 type RowSchema = z.ZodType<{ id: string }>;
+
+/** What `customFields: true` adds to a row. The definition of each field checks its value. */
+const CustomSchema: z.ZodType<CustomValues> = z.record(
+  z.string(),
+  z.union([z.string(), z.number(), z.boolean(), z.array(z.string())]),
+);
+type WithCustom<S> =
+  S extends z.ZodObject<infer Shape, infer Config>
+    ? z.ZodObject<Shape & { custom: z.ZodDefault<typeof CustomSchema> }, Config>
+    : never;
 
 /**
  * What happens to the rows that point at a deleted one: `restrict` refuses the deletion,
@@ -94,6 +104,7 @@ export interface TableOptions<
   S extends RowSchema,
   Rel extends Relations = Relations,
   T extends Trash = Trash,
+  C extends true | undefined = true | undefined,
 > {
   description?: string;
   row: S;
@@ -114,6 +125,25 @@ export interface TableOptions<
    * trash each night. Raw SQL (`db`) still sees the rows in the trash: filter on `deletedAt`.
    */
   trash?: T;
+  /**
+   * The fields `search` looks in, and what a word found in each weighs: `{ title: 5, body: 1 }`.
+   * The host keeps their index: no migration, and changing them needs none.
+   */
+  search?: { [K in keyof z.output<S> & string]?: number };
+  /**
+   * Lets the admins of an Organization add fields to the rows: `fields.define` gives them, and
+   * each row holds their values in `custom`, by the id of the field. Filters and sorts take them:
+   * `where: { custom: { cf_k3v9x2ab: "North" } }`. The `row` of the table is then yours with
+   * `custom`: give it as the output of a query.
+   */
+  customFields?: C;
+  /**
+   * Keeps what each write changes, before and after, with who made it and in which action:
+   * `true`, or `{ except: ["draft"], days: 730 }`. It is kept a year without `days`. The database
+   * writes it down itself, so raw SQL (`db`) and cascades are in it too. Read it with `history`,
+   * and put a row back with `revert`.
+   */
+  history?: true | { except?: (keyof z.output<S> & string)[]; days?: number };
 }
 
 export type TableDefinition<
@@ -127,6 +157,9 @@ export type TableDefinition<
   readonly unique: readonly (readonly string[])[];
   readonly relations: Readonly<Rel>;
   readonly trash: T;
+  readonly search: Readonly<Record<string, number>>;
+  readonly customFields: boolean;
+  readonly history: { readonly except: readonly string[]; readonly days: number } | undefined;
   /**
    * The schema of a filter on these fields, for the input of a query: a page, Claude or a saved
    * view then sends what `where` takes. `input: z.object({ filter: deals.filter(["stage"]) })`.
@@ -149,16 +182,36 @@ export type TableDefinition<
  * `export const deals = table("deals", { description, row: Deal, indexes: [["stage"]] })`, and
  * `unique: [["reference"]]` for what no two rows may share.
  */
-export function table<S extends RowSchema, Rel extends Relations = {}, T extends Trash = undefined>(
+export function table<
+  S extends RowSchema,
+  Rel extends Relations = {},
+  T extends Trash = undefined,
+  C extends true | undefined = undefined,
+>(
   name: string,
-  options: TableOptions<S, Rel, T>,
-): TableDefinition<S, Rel, T> {
-  const { row, ...literal } = options;
-  const { indexes = [], unique = [], relations = {} as Rel, trash } = options;
+  options: TableOptions<S, Rel, T, C>,
+): TableDefinition<C extends true ? Extract<WithCustom<S>, RowSchema> : S, Rel, T>;
+export function table(name: string, options: TableOptions<RowSchema>): TableDefinition {
+  const { row: given, ...literal } = options;
+  const customFields = options.customFields === true;
+  const row = customFields ? withCustom(name, given) : given;
+  const { indexes = [], unique = [], relations = {}, trash } = options;
+  const kept = options.history === true ? {} : options.history;
+  const history =
+    kept === undefined ? undefined : { except: kept.except ?? [], days: kept.days ?? 365 };
   if (trash !== undefined && !(Number.isInteger(trash.days) && trash.days >= 1))
     throw new TypeError(`The trash of \`${name}\` keeps rows a whole number of days, 1 or more.`);
+  const search = (options.search ?? {}) as Record<string, number>;
+  for (const [field, weight] of Object.entries(search)) {
+    if (!Object.hasOwn(shapeOf(row) ?? {}, field))
+      throw new TypeError(`The search of \`${name}\` names \`${field}\`, which it does not have.`);
+    if (!(weight > 0 && weight <= 1000))
+      throw new TypeError(`The search of \`${name}\` weighs \`${field}\` from 0 to 1,000.`);
+  }
+  if (history !== undefined && !(Number.isInteger(history.days) && history.days >= 1))
+    throw new TypeError(`The history of \`${name}\` is kept a whole number of days, 1 or more.`);
   const schemas = {
-    filter: (fields: readonly string[]) => filterSchema(name, row, fields) as never,
+    filter: (fields: readonly string[]) => filterSchema(name, row, fields, customFields) as never,
     pageOf: (loaded?: Record<string, z.ZodType>) =>
       z.object({
         rows: z.array(loaded === undefined ? row : z.object({ ...shapeOf(row), ...loaded })),
@@ -172,8 +225,10 @@ export function table<S extends RowSchema, Rel extends Relations = {}, T extends
       indexes,
       unique,
       relations,
-      trash: trash as T,
-
+      trash,
+      search,
+      customFields,
+      history,
       ...schemas,
     }),
     {
@@ -185,14 +240,59 @@ export function table<S extends RowSchema, Rel extends Relations = {}, T extends
   );
 }
 
+function withCustom(name: string, row: RowSchema): RowSchema {
+  if (!(row instanceof z.ZodObject))
+    throw new TypeError(`The row of \`${name}\`, which has custom fields, is a \`z.object\`.`);
+  if ("custom" in row.shape)
+    throw new TypeError(`The row of \`${name}\` names \`custom\`, where its custom fields go.`);
+  return row.safeExtend({ custom: CustomSchema.default(() => ({})) }) as never;
+}
+
+/** A filter on custom fields, by id. The definition of each says what it is compared with. */
+const CustomFilter = z.record(
+  z.string().regex(/^cf_[a-z0-9]{8}$/),
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.null(),
+    z.strictObject({
+      ...Object.fromEntries(
+        ["ne", "gt", "gte", "lt", "lte"].map((o) => [
+          o,
+          z.union([z.string(), z.number(), z.boolean(), z.null()]).optional(),
+        ]),
+      ),
+      ...Object.fromEntries(
+        ["in", "notIn", "hasAny", "hasAll"].map((o) => [
+          o,
+          z
+            .array(z.union([z.string(), z.number(), z.null()]))
+            .max(1000)
+            .optional(),
+        ]),
+      ),
+      ...Object.fromEntries(
+        ["contains", "startsWith", "has"].map((o) => [o, z.string().max(200).optional()]),
+      ),
+    }),
+  ]),
+);
+
 /** A moment, or a day, as JSON carries it. */
 const When = z.union([z.iso.datetime({ offset: true }), z.iso.date()]);
 
-function filterSchema(table: string, row: z.ZodType, fields: readonly string[]): z.ZodType {
+function filterSchema(
+  table: string,
+  row: z.ZodType,
+  fields: readonly string[],
+  custom: boolean,
+): z.ZodType {
   const shape = shapeOf(row) ?? {};
   const base = z.strictObject(
     Object.fromEntries(
       fields.map((name) => {
+        if (custom && name === "custom") return [name, CustomFilter.optional()];
         const schema = shape[name] ?? FRAMEWORK_SCHEMAS[name];
         if (schema === undefined) {
           throw new TypeError(

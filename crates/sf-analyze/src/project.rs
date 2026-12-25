@@ -120,12 +120,20 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
         ],
         "job" => &["name", "cron", "timezone", "description"],
         "schedule" => &["name", "description"],
+        "workflow" => &["name", "description", "waitsFor"],
         "handler" => &["name", "event", "mode", "from"],
         "message" => &["name", "description"],
         "page" => &["name", "path", "title", "access"],
         "view" => &["name", "kind", "title", "description", "access"],
         "event" => &["name", "description"],
-        "table" => &["description", "indexes", "unique", "trash"],
+        "table" => &[
+            "description",
+            "indexes",
+            "unique",
+            "trash",
+            "history",
+            "customFields",
+        ],
         "module" => &["name", "uses", "description"],
         "bridge" => &["major", "provides"],
         "consume" => &["name", "app", "operation", "major", "description"],
@@ -138,7 +146,7 @@ fn required_fields(function: &str) -> &'static [&'static str] {
     match function {
         "action" | "query" => &["name", "access", "input"],
         "job" => &["name", "cron"],
-        "schedule" => &["name", "input"],
+        "schedule" | "workflow" => &["name", "input"],
         "handler" => &["name", "event"],
         "message" => &["name", "payload"],
         "page" => &["name", "path", "title", "access"],
@@ -158,6 +166,7 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
         "action" => &["actions/"],
         "query" => &["queries/"],
         "job" | "schedule" => &["jobs/"],
+        "workflow" => &["workflows/"],
         "handler" => &["handlers/"],
         "message" => &["messages/"],
         "page" => &["ui/pages/"],
@@ -185,6 +194,7 @@ fn skeleton_kind(function: &str) -> Option<&'static str> {
         "vo" => "value_object",
         "event" => "event",
         "schedule" => "schedule",
+        "workflow" => "workflow",
         "bridge" => "bridge",
         _ => return None,
     })
@@ -392,6 +402,7 @@ fn is_declaration_file(path: &str) -> bool {
         ".query.ts",
         ".job.ts",
         ".schedule.ts",
+        ".workflow.ts",
         ".handler.ts",
         ".table.ts",
         ".page.tsx",
@@ -655,7 +666,12 @@ fn check_names(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
                 }
             }
         } else if !matches!(d.function, "app" | "module" | "publicApi" | "bridge") {
-            let key = (d.function, name.clone());
+            // A timer and a workflow are both runs of the host, known by their name and key.
+            let family = match d.function {
+                "workflow" => "schedule",
+                function => function,
+            };
+            let key = (family, name.clone());
             match others.get(&key) {
                 Some(first) => findings.push(
                     Finding::new(
@@ -1086,7 +1102,7 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
                     }
                 }
             }
-            "job" | "schedule" => {
+            "job" | "schedule" | "workflow" => {
                 uses.push((
                     "jobs.background",
                     d.path,
@@ -1555,6 +1571,7 @@ fn build_manifest(
     let mut handlers = Map::new();
     let mut messages = Map::new();
     let mut schedules = Map::new();
+    let mut workflows = Map::new();
     let mut provides = Map::new();
     let mut database = false;
     for d in decls {
@@ -1646,6 +1663,17 @@ fn build_manifest(
                     t.insert("row".to_owned(), json!(sref(row, &name, "row", d)));
                 }
                 insert_opt(&mut t, "trash", d.field("trash"));
+                insert_opt(&mut t, "customFields", d.field("customFields"));
+                match d.field("history").and_then(Node::to_json) {
+                    // `history: true` is the history with nothing to say about it.
+                    Some(Json::Bool(true)) => {
+                        t.insert("history".to_owned(), json!({}));
+                    }
+                    Some(rules @ Json::Object(_)) => {
+                        t.insert("history".to_owned(), rules);
+                    }
+                    _ => {}
+                }
                 tables.insert(name, Json::Object(t));
             }
             "job" => {
@@ -1665,6 +1693,11 @@ fn build_manifest(
                 let mut s = Map::new();
                 insert_opt(&mut s, "why", d.field("description"));
                 schedules.insert(name, Json::Object(s));
+            }
+            "workflow" => {
+                let mut w = Map::new();
+                insert_opt(&mut w, "why", d.field("description"));
+                workflows.insert(name, Json::Object(w));
             }
             "event" => {
                 let mut e = Map::new();
@@ -1750,6 +1783,9 @@ fn build_manifest(
         }
     }
     resources.insert("schedules".to_owned(), Json::Object(schedules));
+    if !workflows.is_empty() {
+        resources.insert("workflows".to_owned(), Json::Object(workflows));
+    }
     let secrets = match field("secrets") {
         Some(node) => match &node.value {
             Value::Array(list) => Json::Object(

@@ -11,6 +11,7 @@
             "host.hello",
             "database.query",
             "database.batch",
+            "database.search",
             "database.run",
             "kv.get",
             "kv.put",

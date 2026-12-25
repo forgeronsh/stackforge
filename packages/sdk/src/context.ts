@@ -228,6 +228,45 @@ export type FieldFilter<V> =
                 : unknown))
       : V;
 
+export type CustomValue = string | number | boolean | string[];
+/** The values of the custom fields of a row, by the id of the field: `{ cf_k3v9x2ab: "North" }`. */
+export type CustomValues = Record<string, CustomValue>;
+/** Whether a type is that of `custom` in a table with `customFields`. */
+type IsCustom<V> = [V] extends [CustomValues] ? ([CustomValues] extends [V] ? true : false) : false;
+
+/** `{ cf_k3v9x2ab: "North" }`, `{ cf_k3v9x2ab: { in: ["North", "South"] } }`; null: no value. */
+export type CustomWhere = Record<
+  string,
+  | CustomValue
+  | null
+  | {
+      eq?: CustomValue | null;
+      ne?: CustomValue | null;
+      in?: readonly (string | number | null)[];
+      notIn?: readonly (string | number | null)[];
+      gt?: string | number;
+      gte?: string | number;
+      lt?: string | number;
+      lte?: string | number;
+      contains?: string;
+      startsWith?: string;
+      has?: string;
+      hasAny?: readonly string[];
+      hasAll?: readonly string[];
+    }
+>;
+
+/** A row to insert: what `custom` holds may be left out. */
+export type NewRow<Row> = 0 extends 1 & Row
+  ? Row
+  : Row extends { custom: infer V }
+    ? IsCustom<V> extends true
+      ? Omit<Row, "custom"> & { custom?: Record<string, CustomValue | null> | undefined }
+      : Row
+    : Row;
+/** The fields to change. In `custom`, those named only, and null empties one. */
+export type RowChange<Row> = Partial<Omit<NewRow<Row>, "id">>;
+
 /** The fields the framework adds to every row. */
 interface FrameworkFields {
   createdAt: Date;
@@ -242,7 +281,13 @@ type FieldOf<Row> = keyof Stored<Row> & string;
  * A relation filters on the rows it gives: `company: { country: "FR" }`, `notes: { none: {} }`.
  * Every condition holds. A field set to undefined is refused, as it would match every row.
  */
-export type Where<Row, Rel = unknown> = { [F in FieldOf<Row>]?: FieldFilter<Stored<Row>[F]> } & {
+export type Where<Row, Rel = unknown> = {
+  [F in FieldOf<Row>]?: F extends "custom"
+    ? IsCustom<Stored<Row>[F]> extends true
+      ? CustomWhere
+      : FieldFilter<Stored<Row>[F]>
+    : FieldFilter<Stored<Row>[F]>;
+} & {
   [R in Exclude<keyof Rel, keyof Row>]?: Rel[R] extends { kind: "one"; to: infer To }
     ? WhereIn<To> | null
     : Rel[R] extends { to: infer To }
@@ -257,8 +302,16 @@ export type Where<Row, Rel = unknown> = { [F in FieldOf<Row>]?: FieldFilter<Stor
 /**
  * The order of the rows, first key first: `{ closeAt: "asc", name: "a-z" }`. `a-z` and `z-a` sort
  * a text as a dictionary does, without accents or capitals. Rows without a value come last.
+ * A custom field is named in `custom`: `{ custom: { cf_k3v9x2ab: "desc" } }`.
  */
-export type OrderBy<Row> = { [F in FieldOf<Row>]?: "asc" | "desc" | "a-z" | "z-a" };
+export type OrderBy<Row> = {
+  [F in FieldOf<Row>]?: F extends "custom"
+    ? IsCustom<Stored<Row>[F]> extends true
+      ? Record<string, Direction>
+      : Direction
+    : Direction;
+};
+type Direction = "asc" | "desc" | "a-z" | "z-a";
 
 /**
  * The relations to load with each row, in the same query: `{ company: true, notes: { limit: 3,
@@ -372,6 +425,23 @@ export interface RowPage<Row> {
   next: string | null;
 }
 
+export interface SearchOptions<Row, Rel = unknown, W = With<Rel>> {
+  with?: Only<W, Rel> | undefined;
+  where?: Where<Row, Rel> | undefined;
+  /** Rows given, 1 to 100; default 20. */
+  limit?: number | undefined;
+  /** False: only the words as written, for a reference or a code. */
+  typos?: boolean | undefined;
+}
+
+export interface SearchResult<Row> {
+  row: Row;
+  /** Where the row answers: a few words around the first one found. */
+  excerpt: string;
+  /** Found only by allowing typing mistakes. */
+  approximate: boolean;
+}
+
 export interface AggregateOptions<Row, Rel = unknown> {
   /** One result per value of these fields. */
   by?: FieldOf<Row>[];
@@ -389,12 +459,84 @@ export interface FindOptions<Rel = unknown, W = With<Rel>, X = InTrash> {
   trash?: X | undefined;
 }
 
+/** A field that an admin added to a table with `customFields: true`. */
+export interface CustomField {
+  /** Never changes, whatever the label becomes: `cf_k3v9x2ab`. */
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string;
+  /**
+   * What it holds: `date` a day (`2026-12-24`), `choices` several of the `options`, `person` the
+   * id of a person, `link` the id of a row of the table `to`, `url` a web address.
+   */
+  readonly type:
+    | "text"
+    | "number"
+    | "boolean"
+    | "date"
+    | "choice"
+    | "choices"
+    | "person"
+    | "link"
+    | "url";
+  readonly options?: string[];
+  readonly to?: string;
+  /** Filters on it use an index. */
+  readonly fast: boolean;
+}
+export interface CustomFieldInput {
+  label: string;
+  type: CustomField["type"];
+  description?: string | null | undefined;
+  /** What a `choice` or `choices` picks from. */
+  options?: readonly string[] | undefined;
+  /** The table a `link` points at. */
+  to?: string | undefined;
+  /** Keeps an index, for a field that lists are often filtered on; 20 per table at most. */
+  fast?: boolean | undefined;
+}
+/** A type never changes: define another field, and copy. */
+export type CustomFieldChange = Partial<Omit<CustomFieldInput, "type" | "to">>;
+
+/**
+ * The custom fields of a table: `await companies.fields.define({ label: "Region", type: "choice",
+ * options: ["North", "South"] })`. Their values are in the `custom` of each row. The action that
+ * calls this says who may: give it an access level of its own.
+ */
+export interface CustomFields {
+  /** In the order they were added; with `removed`, those that can still come back. */
+  list(options?: { removed?: boolean | undefined }): Promise<CustomField[]>;
+  /** Adds a field; 100 per table at most. CONFLICT when its label is taken. */
+  define(field: CustomFieldInput): Promise<CustomField>;
+  /** An option taken off stays on the rows that have it. */
+  update(id: string, change: CustomFieldChange): Promise<CustomField>;
+  /** Nothing can read or write it any more by a filter; its values go for good 30 days later. */
+  remove(id: string): Promise<void>;
+  /** Takes back a field removed less than 30 days ago, with its values. */
+  restore(id: string): Promise<CustomField>;
+}
+
+/** One write that changed a row, as the history of its table keeps it. */
+export interface HistoryEntry<Row = any> {
+  readonly id: number;
+  readonly at: Date;
+  /** The person who made it, or the job; null for a write that no action made. */
+  readonly by: string | null;
+  /** The action, query or job: `deals.move`. */
+  readonly action: string | null;
+  readonly kind: "insert" | "update" | "delete" | "trash" | "restore";
+  /** Each field that changed: `{ stage: ["new", "won"] }`. */
+  readonly changes: { readonly [F in keyof Row]?: readonly [Row[F] | null, Row[F] | null] };
+}
+
 /**
  * A table of the app, under its name in the context. In an action, writes are kept and sent as
  * one batch when the action returns (all apply or none); a read after them already sees them,
  * and nobody else does before the end.
  */
 export interface TableRepo<Row extends { id: string }, Rel = unknown> {
+  /** The fields that admins add, in a table with `customFields: true`. */
+  readonly fields: CustomFields;
   /** The row, or NOT_FOUND. */
   get<const W extends With<Rel> = {}, X extends InTrash | undefined = undefined>(
     id: string,
@@ -416,23 +558,37 @@ export interface TableRepo<Row extends { id: string }, Rel = unknown> {
   each<const W extends With<Rel> = {}, X extends InTrash | undefined = undefined>(
     options?: Omit<RowPageOptions<Row, Rel, W, X>, "limit" | "after">,
   ): AsyncIterable<Loaded<Row, Rel, W> & Dates<X>>;
+  /**
+   * The rows that answer what a person typed, the best first, in the fields the table names in
+   * `search`. Accents, capitals and plurals do not count, the last word may be unfinished, words
+   * between quotes are searched as they are, and what is typed with a mistake is found after what
+   * matches exactly. What an action finds is not checked again when it writes: `get` the row it
+   * decides on.
+   */
+  search<const W extends With<Rel> = {}>(
+    text: string,
+    options?: SearchOptions<Row, Rel, W>,
+  ): Promise<SearchResult<Loaded<Row, Rel, W>>[]>;
   count(where?: Where<Row, Rel>, options?: { trash?: InTrash | undefined }): Promise<number>;
   /**
    * Counts and sums: `aggregate({ by: ["stage"], count: true, sum: ["amount"] })` gives
    * `[{ stage: "new", count: 12, sum: { amount: 48000 } }]`; without `by`, a single result.
    */
   aggregate(options: AggregateOptions<Row, Rel>): Promise<any[]>;
-  insert(row: Row): Promise<Row>;
+  insert(row: NewRow<Row>): Promise<Row>;
   /** Any number of rows, in a few statements. */
-  insertMany(rows: readonly Row[]): Promise<Row[]>;
-  /** Replaces the row with the same id; changes nothing when no row has it. */
-  update(row: Row): Promise<Row>;
+  insertMany(rows: readonly NewRow<Row>[]): Promise<Row[]>;
+  /**
+   * Replaces the row with the same id; changes nothing when no row has it. Without `custom`, the
+   * custom fields stay as they are, here and with `save`.
+   */
+  update(row: NewRow<Row>): Promise<Row>;
   /** Changes the fields given, and those only; NOT_FOUND when no row has this id. */
-  patch(id: string, set: Partial<Omit<Row, "id">>): Promise<Row>;
+  patch(id: string, set: RowChange<Row>): Promise<Row>;
   /** Changes the same fields of every row that matches; how many did. */
-  updateMany(options: { where: Where<Row, Rel>; set: Partial<Omit<Row, "id">> }): Promise<number>;
+  updateMany(options: { where: Where<Row, Rel>; set: RowChange<Row> }): Promise<number>;
   /** Insert or replace; a row in the trash is replaced there, and stays there. */
-  save(row: Row): Promise<Row>;
+  save(row: NewRow<Row>): Promise<Row>;
   /**
    * Deletes the row, and those that point at it with `onDelete: "cascade"`; CONFLICT when another
    * row still points at one of them. With a `trash` they go there together, unless `forever`.
@@ -445,8 +601,36 @@ export interface TableRepo<Row extends { id: string }, Rel = unknown> {
    * there, CONFLICT when what it points at is still there or its unique fields were taken since.
    */
   restore(id: string): Promise<Row>;
+  /**
+   * What happened to a row, the last write first, in a table with a `history`; 50 entries, or
+   * `limit`. `before` an entry's id gives the older ones. A deleted row keeps its history.
+   */
+  history(
+    id: string,
+    options?: { limit?: number | undefined; before?: number | undefined },
+  ): Promise<HistoryEntry<Row>[]>;
+  /**
+   * Puts the fields of a row back as they were right after an entry of its history, and brings the
+   * row back when it was deleted since. It is a new change, which the history keeps too.
+   */
+  revert(id: string, options: { to: number }): Promise<Row>;
   /** Deletes for good the rows in the trash, all or those that match; how many. */
   emptyTrash(where?: Where<Row, Rel>): Promise<number>;
+}
+
+/**
+ * Numbers in a row, without a hole: the number is taken with the writes of the action, so an
+ * action that fails gives it back. Take the number when the thing becomes final (an invoice that
+ * is issued), never for a draft that may be deleted. Actions that take a number of the same
+ * series at the same time go one after the other.
+ */
+export interface Sequences {
+  /** The next number, from 1: `await sequences.next("invoice", { per: "2026" })`. */
+  next(name: string, options?: { per?: string | number }): Promise<number>;
+  /** The last number given, 0 before the first. */
+  last(name: string, options?: { per?: string | number }): Promise<number>;
+  /** Says that numbers up to `n` are taken, by another tool for instance. Never goes back. */
+  skipTo(name: string, n: number, options?: { per?: string | number }): Promise<void>;
 }
 
 export interface Events {
@@ -761,6 +945,48 @@ export interface Instance {
   readonly main: boolean;
 }
 
+/** What `workflows` needs of a `workflow()`. */
+interface WorkflowOf<I extends z.ZodType, O extends z.ZodType | undefined> {
+  readonly name: string;
+  readonly options: { readonly input: I; readonly output?: O };
+}
+
+export interface RunState<T = unknown> {
+  id: string;
+  /**
+   * `ready`: about to go on, or to be tried again. `waiting`: stopped in a sleep or a wait.
+   */
+  state: "ready" | "running" | "waiting" | "done" | "failed" | "cancelled";
+  /** What it gave back, once it is done. */
+  output: T | null;
+  /** Why it failed, the last time. */
+  error: string | null;
+}
+
+/** The workflows of the app, from an action, a job, a handler or a step. */
+export interface Workflows {
+  /**
+   * Starts one with the writes of this code: when they are not saved, nothing starts. With a
+   * `key`, one run per key: a second start gives the first one back (`started: false`), while it
+   * goes on and for a week after. With an `order`, the runs of the same order go one by one.
+   */
+  start<I extends z.ZodType>(
+    workflow: WorkflowOf<I, any>,
+    input: z.input<I>,
+    options?: { key?: string; order?: string; at?: Date },
+  ): Promise<{ id: string; started: boolean }>;
+  /** Where one is; `null` when there is none, or it ended long ago (a week, a month if it failed). */
+  get<O extends z.ZodType | undefined>(
+    workflow: WorkflowOf<any, O>,
+    by: { id: string } | { key: string },
+  ): Promise<RunState<O extends z.ZodType ? z.output<O> : unknown> | null>;
+  /** Stops one for good, with the writes of this code; says whether it was still going on. */
+  cancel(
+    workflow: { readonly name: string },
+    by: { id: string } | { key: string },
+  ): Promise<boolean>;
+}
+
 /** The built-ins of the context. */
 export interface BaseContext {
   readonly clock: Clock;
@@ -776,6 +1002,7 @@ export interface BaseContext {
   authorize(rule: string, subject?: unknown): void;
   /** Kysely on the app's database; in an action its writes join the batch. */
   readonly db: Kysely<any>;
+  readonly sequences: Sequences;
   readonly events: Events;
   readonly notify: Notify;
   readonly email: Email;
@@ -783,6 +1010,7 @@ export interface BaseContext {
   readonly directory: Directory;
   readonly admin: Administration;
   readonly timers: Timers;
+  readonly workflows: Workflows;
   readonly secrets: Secrets;
   readonly http: Http;
   readonly kv: Kv;

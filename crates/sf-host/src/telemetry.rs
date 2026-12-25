@@ -1191,7 +1191,9 @@ fn view(cursor: i64, run: &Run) -> Value {
 mod tests {
     use super::*;
 
-    const KINDS: [&str; 7] = ["request", "api", "mcp", "bridge", "cron", "timer", "queue"];
+    const KINDS: [&str; 8] = [
+        "request", "api", "mcp", "bridge", "cron", "timer", "queue", "workflow",
+    ];
 
     fn start_of(value: &Value) -> RunStart {
         let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);

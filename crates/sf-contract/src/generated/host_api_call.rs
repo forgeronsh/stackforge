@@ -173,6 +173,8 @@ pub enum HostCallOp {
     DatabaseQuery,
     #[serde(rename = "database.batch")]
     DatabaseBatch,
+    #[serde(rename = "database.search")]
+    DatabaseSearch,
     #[serde(rename = "database.run")]
     DatabaseRun,
     #[serde(rename = "kv.get")]
@@ -334,6 +336,7 @@ impl ::std::fmt::Display for HostCallOp {
             Self::HostHello => f.write_str("host.hello"),
             Self::DatabaseQuery => f.write_str("database.query"),
             Self::DatabaseBatch => f.write_str("database.batch"),
+            Self::DatabaseSearch => f.write_str("database.search"),
             Self::DatabaseRun => f.write_str("database.run"),
             Self::KvGet => f.write_str("kv.get"),
             Self::KvPut => f.write_str("kv.put"),
@@ -414,6 +417,7 @@ impl ::std::str::FromStr for HostCallOp {
             "host.hello" => Ok(Self::HostHello),
             "database.query" => Ok(Self::DatabaseQuery),
             "database.batch" => Ok(Self::DatabaseBatch),
+            "database.search" => Ok(Self::DatabaseSearch),
             "database.run" => Ok(Self::DatabaseRun),
             "kv.get" => Ok(Self::KvGet),
             "kv.put" => Ok(Self::KvPut),

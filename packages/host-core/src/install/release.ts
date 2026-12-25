@@ -12,7 +12,8 @@ import {
 
 import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
 
-import type { CronJob } from "../state.ts";
+import type { HistoryRules } from "../history.ts";
+import { NIGHTLY_CRON, type CronJob } from "../state.ts";
 import type { InstallRefusal } from "./seal.ts";
 
 /** The comment that marks a migration as destructive on purpose (sf-migrate). */
@@ -122,7 +123,8 @@ export async function parseRelease(
 
 /**
  * The resources a manifest declares (C2): one database, which every app has, kv, blob store and
- * queue at most, each named `main`; schedules and secrets by their names; every cron, schedule and queue is a job.
+ * queue at most, each named `main`; schedules and
+ * secrets by their names; every cron, schedule, workflow and queue is a job.
  */
 function resourcesOf(manifest: Record<string, unknown>): {
   resources: DeclaredResource[];
@@ -143,6 +145,8 @@ function resourcesOf(manifest: Record<string, unknown>): {
     resources.push({ kind: "queue", name: SINGLE }, { kind: "job", name: SINGLE });
   for (const name of Object.keys(objectOr(declared.schedules)))
     resources.push({ kind: "schedule", name }, { kind: "job", name });
+  for (const name of Object.keys(objectOr(declared.workflows)))
+    resources.push({ kind: "job", name });
   const secrets: SecretDeclaration[] = [];
   const text = (o: Record<string, unknown>, key: string) =>
     typeof o[key] === "string" ? { [key]: o[key] as string } : {};
@@ -175,15 +179,25 @@ function resourcesOf(manifest: Record<string, unknown>): {
       timezone: typeof j.timezone === "string" ? j.timezone : "UTC",
     });
   }
-  if (Object.values(objectOr(manifest.tables)).some((t) => objectOr(t).trash !== undefined)) {
+  const tables = Object.values(objectOr(manifest.tables)).map(objectOr);
+  if (tables.some((t) => (t.trash ?? t.history ?? t.customFields) !== undefined)) {
     resources.push({ kind: "job", name: NIGHTLY_CRON.name });
     crons.push(NIGHTLY_CRON);
   }
   return { resources, crons, secrets, realtime: realtimeOf(declared.realtime) };
 }
 
-/** Each night, the SDK deletes for good what stayed long enough in a table's trash. */
-const NIGHTLY_CRON: CronJob = { name: "_sf.nightly", cron: "17 3 * * *", timezone: "UTC" };
+/** The tables that keep a history, as the host makes their triggers. */
+export function historyRules(manifest: Record<string, unknown>): HistoryRules {
+  return Object.fromEntries(
+    Object.entries(objectOr(manifest.tables)).flatMap(([name, table]) => {
+      const { history } = objectOr(table);
+      if (history === undefined) return [];
+      const { except } = objectOr(history);
+      return [[name, { except: Array.isArray(except) ? except.map(String) : [] }]];
+    }),
+  );
+}
 
 /** The channels of `resources.realtime`, as the host checks a join against them. */
 function realtimeOf(value: unknown): Record<string, RealtimeChannelRule> {

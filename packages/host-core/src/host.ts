@@ -134,6 +134,7 @@ export interface AuditLog {
 export interface DatabaseAccess {
   query(name: string, args: unknown): unknown;
   batch(name: string, args: unknown): unknown;
+  search(name: string, args: unknown): unknown;
   /** The run of a name, by its id or its key (`database.run`). */
   run(name: string, args: unknown): unknown;
 }
@@ -219,6 +220,19 @@ export interface HostDeps {
   outside?: Outside;
   /** The platform's own domains, which no app reaches through `http.fetch`. */
   ownDomains?: readonly string[];
+  /**
+   * Runs the work of a call that passed every check, or something in its place: how a test makes
+   * a call fail as it would in production. A host that serves people never sets it.
+   */
+  around?(call: CheckedCall, run: () => unknown): unknown;
+}
+
+/** A call that passed the checks of the host. */
+export interface CheckedCall {
+  op: OpName;
+  /** The resource it is about; for `http.fetch`, the host name it calls. */
+  target: string | null;
+  request_id: string | null;
 }
 
 /** A database executor on one database of this host, sync on SQLite in memory. */
@@ -235,6 +249,7 @@ export function localDatabases(
     query: (name, args) => get(name).query(args as never),
     batch: (name, args) => get(name).batch(args as never, Date.parse(now())),
     run: (name, args) => get(name).run(args as never),
+    search: (name, args) => get(name).search(args as never),
   };
 }
 
@@ -268,6 +283,9 @@ function seenOf(op: OpName, resource: unknown, input: unknown) {
   const statements = Array.isArray(args.statements) ? args.statements : [];
   const sql = op === "database.batch" ? (statements[0] as { sql?: unknown })?.sql : args.sql;
   const more = statements.length > 1 ? `(${statements.length} statements) ` : "";
+  // What was looked for is a value: a trace shows only where.
+  if (op === "database.search")
+    return { target, detail: typeof args.table === "string" ? args.table.slice(0, 128) : null };
   return { target, detail: typeof sql === "string" ? `${more}${sql}` : null };
 }
 
@@ -387,7 +405,7 @@ export class Host {
     // A limit the app declares on itself: nothing to allow, only to count.
     if (call.op === "rate.take") {
       const args = operations["rate.take"].args.parse(call.args);
-      return this.#guard(() =>
+      return this.#guard(call, () =>
         // Under a name of its own: the app never counts on the host's counters.
         this.#deps.state.takeRate({ ...args, key: `app:${args.key}` }),
       );
@@ -402,7 +420,7 @@ export class Host {
           "This call needs the ticket of a person of the organization.",
         );
       }
-      return this.#guard(() => this.#preferences(call.op, id, call.args));
+      return this.#guard(call, () => this.#preferences(call.op, id, call.args));
     }
 
     // An op without resource is guarded by its Trust permission, and is a sensitive access.
@@ -437,13 +455,15 @@ export class Host {
       if (call.op === "ai.generate") return this.#generate(call, actor, permission, listener);
       this.#record(call, "allow", null, actor, undefined, permission);
       const withTeams = this.#setup.grants.includes("directory.teams.read");
-      if (call.op === "people.get") return this.#guard(() => this.#get(call.args, withTeams));
-      if (call.op === "people.search") return this.#guard(() => this.#search(call.args, withTeams));
+      if (call.op === "people.get") return this.#guard(call, () => this.#get(call.args, withTeams));
+      if (call.op === "people.search")
+        return this.#guard(call, () => this.#search(call.args, withTeams));
       if (call.op === "ai.models")
-        return this.#guard(async () => ({ models: (await this.#deps.ai?.models()) ?? [] }));
-      if (call.op === "teams.list") return this.#guard(() => this.#teams());
-      if (call.op === "notification.send") return this.#guard(() => this.#notification(call.args));
-      return this.#guard(() =>
+        return this.#guard(call, async () => ({ models: (await this.#deps.ai?.models()) ?? [] }));
+      if (call.op === "teams.list") return this.#guard(call, () => this.#teams());
+      if (call.op === "notification.send")
+        return this.#guard(call, () => this.#notification(call.args));
+      return this.#guard(call, () =>
         this.#email(call, actor, operations["email.send"].args.parse(call.args)),
       );
     }
@@ -523,7 +543,7 @@ export class Host {
     // A sensitive access is audited once it passes the Trust checks, whatever the op then returns.
     if (sensitive) this.#record(call, "allow", null, actor, resource, null);
     const args = operations[call.op].args.parse(call.args) as Record<string, unknown>;
-    const reply = await this.#guard(() =>
+    const reply = await this.#guard(call, () =>
       call.op === "secret.get"
         ? this.#secret(resource, person)
         : this.#execute(call.op, resource, args),
@@ -542,7 +562,8 @@ export class Host {
       );
     for (const { kind, name } of work.start ?? []) {
       // The events of an app wait in its queue, which is one for all its handlers.
-      const [needs, called] = kind === "timer" ? ["schedule", name] : ["queue", WORK_DATABASE];
+      const needs = { timer: "schedule", workflow: "job", event: "queue" }[kind];
+      const called = kind === "event" ? WORK_DATABASE : name;
       if (this.#setup.resources.some((r) => r.kind === needs && r.name === called)) continue;
       throw new Failure(
         hostError(
@@ -659,7 +680,16 @@ export class Host {
     return { ...state, url };
   }
 
-  async #guard(run: () => unknown): Promise<HostReply> {
+  #guard(call: Call, run: () => unknown): Promise<HostReply> {
+    const { around } = this.#deps;
+    if (around === undefined) return this.#attempt(run);
+    const { target } = seenOf(call.op, call.resource, call.args);
+    const checked = { op: call.op, target, request_id: call.ctx?.request_id ?? null };
+    return this.#attempt(() => around(checked, run));
+  }
+
+  /** What `run` returns, or the refusal it throws. */
+  async #attempt(run: () => unknown): Promise<HostReply> {
     try {
       return ok(await run());
     } catch (error) {
@@ -705,7 +735,7 @@ export class Host {
         ),
       );
     }
-    const reply = await this.#guard(() =>
+    const reply = await this.#guard(call, () =>
       admin(call.op, operations[call.op].args.parse(call.args), id),
     );
     if (!reply.ok && reply.error.kind === "permission_denied") return deny(reply);
@@ -764,7 +794,7 @@ export class Host {
     const bridge = this.#deps.bridge;
     if (bridge === undefined)
       return deny(fail("unavailable", "No other app is reachable from this server."));
-    const reply = await this.#guard(() =>
+    const reply = await this.#guard(call, () =>
       bridge({
         from: this.#setup.app.id,
         name,
@@ -802,12 +832,12 @@ export class Host {
         "too_large",
         `A call outside sends at most ${limits.http_body_bytes} bytes of body.`,
       );
-    const room = await this.#guard(() => this.#deps.quotas.take("http_calls"));
+    const room = await this.#attempt(() => this.#deps.quotas.take("http_calls"));
     if (!room.ok) return room;
     this.#record(audited, "allow", null, actor, undefined, permission);
-    if (outside === undefined)
-      return fail("unavailable", "This host does not call outside addresses.");
-    return this.#guard(async () => {
+    return this.#guard(call, async () => {
+      if (outside === undefined)
+        throw new Failure(hostError("unavailable", "This host does not call outside addresses."));
       url.hash = "";
       const reply = await outside({
         url: url.href,
@@ -844,24 +874,26 @@ export class Host {
       }
       return ok({ ...result, repeated: true });
     }
-    let outcome;
-    try {
-      if (ai === undefined)
-        throw new Failure(
-          hostError("ai_not_configured", "The Organization has not set up AI yet."),
-        );
-      const person = actor.kind === "user" ? actor.id : null;
-      outcome = await ai.generate({ app: this.#setup.app.id, person, args }, listener);
-    } catch (error) {
-      if (!Failure.is(error)) throw error;
-      this.#record(audited, "deny", error.error.kind, actor, undefined, permission);
-      return { ok: false, error: error.error };
-    }
-    const { answer, details } = outcome;
-    this.#record(audited, "allow", null, actor, undefined, permission, canonicalJson(details));
-    if (!answer.ok) return answer;
-    if (key !== undefined) state.rememberAiAnswer(key, digest, JSON.stringify(answer.result));
-    return ok(answer.result);
+    return this.#guard(audited, async () => {
+      let outcome;
+      try {
+        if (ai === undefined)
+          throw new Failure(
+            hostError("ai_not_configured", "The Organization has not set up AI yet."),
+          );
+        const person = actor.kind === "user" ? actor.id : null;
+        outcome = await ai.generate({ app: this.#setup.app.id, person, args }, listener);
+      } catch (error) {
+        if (Failure.is(error))
+          this.#record(audited, "deny", error.error.kind, actor, undefined, permission);
+        throw error;
+      }
+      const { answer, details } = outcome;
+      this.#record(audited, "allow", null, actor, undefined, permission, canonicalJson(details));
+      if (!answer.ok) throw new Failure(answer.error);
+      if (key !== undefined) state.rememberAiAnswer(key, digest, JSON.stringify(answer.result));
+      return answer.result;
+    });
   }
 
   #hello() {
@@ -895,6 +927,8 @@ export class Host {
       case "database.batch":
         this.#checkWork(name, a.work as Work | undefined);
         return databases.batch(name, a);
+      case "database.search":
+        return databases.search(name, a);
       case "database.run":
         return databases.run(name, a);
       case "kv.get":

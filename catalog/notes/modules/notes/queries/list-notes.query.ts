@@ -7,7 +7,7 @@ export const listNotes = query(
   {
     name: "notes.list",
     description:
-      "List the notes the person can read, pinned first then the last changed. Filter by tag or by words of the title or text; trash: true lists the trash.",
+      "List the notes the person can read, pinned first then the last changed. Filter by tag, or search the title and text (the best first, typing mistakes allowed); trash: true lists the trash.",
     access: "read",
     input: z.object({
       tag: Tag.optional(),
@@ -17,25 +17,18 @@ export const listNotes = query(
     }),
     output: z.array(Note),
   },
-  ({ tag, search, trash, limit }, { db, person }) =>
-    db
-      .selectFrom("notes")
-      .selectAll()
-      .where("trashedAt", trash ? "is not" : "is", null)
-      .where((eb) => eb.or([eb("visibility", "=", "team"), eb("authorId", "=", person.id)]))
-      // Tags are a JSON array of checked words ([a-z0-9-]), so the quoted tag is enough.
-      .$if(tag !== undefined, (q) => q.where("tags", "like", `%"${tag}"%`))
-      .$if(search !== undefined, (q) =>
-        q.where((eb) => {
-          const words = search!.toLowerCase();
-          const has = (column: string) =>
-            eb(eb.fn("instr", [eb.fn("lower", [eb.ref(column)]), eb.val(words)]), ">", 0);
-          return eb.or([has("title"), has("body")]);
-        }),
-      )
-      .orderBy("pinned", "desc")
-      .orderBy("updatedAt", "desc")
-      .orderBy("id", "desc")
-      .limit(limit)
-      .execute(),
+  async ({ tag, search, trash, limit }, { notes, person }) => {
+    const where = {
+      trashedAt: trash ? { ne: null } : null,
+      OR: [{ visibility: "team" as const }, { authorId: person.id }],
+      ...(tag === undefined ? {} : { tags: { has: tag } }),
+    };
+    if (search !== undefined)
+      return (await notes.search(search, { where, limit: Math.min(limit, 100) })).map((r) => r.row);
+    return notes.list({
+      where,
+      orderBy: { pinned: "desc", updatedAt: "desc", id: "desc" },
+      limit,
+    });
+  },
 );

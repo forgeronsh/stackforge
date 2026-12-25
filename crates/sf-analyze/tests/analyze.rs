@@ -456,6 +456,38 @@ fn a_rate_limit_the_host_would_refuse_is_told_at_build() {
 }
 
 #[test]
+fn a_workflow_is_a_job_of_the_app_that_reads_its_steps() {
+    let files = |permission: &str| {
+        let app = format!(
+            "import {{ app }} from \"@stackforge/sdk\";\nexport default app({{ id: \"a.b\", name: \"A\", modules: [\"deals\"], permissions: {{ {permission} }} }});\n"
+        );
+        vec![
+            SourceFile {
+                path: "app.ts".to_owned(),
+                text: app,
+            },
+            SourceFile {
+                path: "modules/deals/module.ts".to_owned(),
+                text: "import { module } from \"@stackforge/sdk\";\nexport default module({ name: \"deals\" });\n".to_owned(),
+            },
+            SourceFile {
+                path: "modules/deals/workflows/purchase.workflow.ts".to_owned(),
+                text: "import { workflow, z } from \"@stackforge/sdk\";\nexport const purchase = workflow({ name: \"purchase\", description: \"Buys.\", input: z.object({}) }, async (_, { step }) => {\n  await step.run(\"tell\", ({ email }) => email.send({}));\n});\n".to_owned(),
+            },
+        ]
+    };
+    let analysis = analyze_sources(&files("")).unwrap();
+    assert_eq!(
+        analysis.manifest["resources"]["workflows"],
+        json!({ "purchase": { "why": "Buys." } })
+    );
+    // What the step uses counts as well as the workflow itself.
+    let missing = serde_json::to_string(&analysis.diagnostics).unwrap();
+    assert!(missing.contains("jobs.background"), "{missing}");
+    assert!(missing.contains("email.send"), "{missing}");
+}
+
+#[test]
 fn a_local_literal_constant_is_read_and_aliases_are_followed() {
     let files = vec![
         SourceFile {

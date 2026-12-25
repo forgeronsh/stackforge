@@ -17,17 +17,27 @@ use sf_core::host::{ErrorKind, HostError, OpResult, limits};
 use sha2::{Digest, Sha256};
 
 use crate::clock::{Clock, Started};
+use crate::fields::{self, FIELD_TABLES};
+use crate::history::{self, HISTORY_TABLES, HistoryRules};
 use crate::quotas;
+use crate::search::{self, Search, Words};
 use crate::work::{self, Work};
 
 /// The table where the host notes the migrations it applied. The app cannot read or write it.
 const MIGRATIONS_TABLE: &str = "_stackforge_migrations";
 
 /// The host's other tables (the runs). The app cannot reach them either.
-const HOST_TABLES: [&str; 2] = ["_sf_run", "_sf_step"];
+const HOST_TABLES: [&str; 4] = ["_sf_run", "_sf_step", "_sf_wait", "_sf_signal"];
 
 /// The largest integer JSON carries exactly: beyond it a value is tagged `$bigint`.
 const SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+
+/// What every database holds besides the app's own tables, made before its migrations: the last
+/// number of each sequence (`sequences.next`), before the custom
+/// fields and the history. The same as host-core's.
+const SHARED_TABLES: &str =
+    "CREATE TABLE IF NOT EXISTS _sf_sequence (name TEXT NOT NULL, per TEXT NOT NULL,
+  n INTEGER NOT NULL, PRIMARY KEY (name, per)) WITHOUT ROWID";
 
 /// A migration of the bundle (`migrations/<timestamp>_<name>.sql`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +78,7 @@ pub struct Room {
 
 pub struct Database {
     conn: Connection,
+    read_only: bool,
     /// Set while the host itself runs `BEGIN`, `COMMIT` or `ROLLBACK` for a batch.
     internal: Arc<AtomicBool>,
     /// The time this database has been open. `SQLite` counts the changes of one connection only,
@@ -78,6 +89,8 @@ pub struct Database {
     /// How many of the changes `SQLite` counted were writes of a read (`pending`), undone at
     /// once: `SQLite` does not take them off its count.
     undone: i64,
+    /// The words of its search indexes.
+    words: Words,
 }
 
 impl Database {
@@ -86,6 +99,7 @@ impl Database {
         path: Option<&Path>,
         name: &str,
         migrations: &[Migration],
+        history: &HistoryRules,
         read_only: bool,
     ) -> Result<(Self, Vec<String>), MigrationError> {
         let open_error = |source| MigrationError::Open {
@@ -99,8 +113,10 @@ impl Database {
         .map_err(open_error)?;
         conn.execute_batch(&format!(
             "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;
-             CREATE TABLE IF NOT EXISTS {MIGRATIONS_TABLE} (name TEXT PRIMARY KEY, digest TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')))"
+             CREATE TABLE IF NOT EXISTS {MIGRATIONS_TABLE} (name TEXT PRIMARY KEY, digest TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')));
+             {SHARED_TABLES}; {FIELD_TABLES}; {HISTORY_TABLES}"
         ))
+        .and_then(|()| history::forget(&conn))
         .map_err(open_error)?;
         let mut applied = Vec::new();
         for migration in migrations {
@@ -130,6 +146,8 @@ impl Database {
                 name: migration.name.clone(),
                 source,
             };
+            // They may be on what the migration changes; the next search builds them again.
+            search::drop_all(&conn).map_err(failed)?;
             // One migration, one transaction: it applies whole or not at all.
             conn.execute_batch(&format!(
                 "BEGIN; {}; INSERT INTO {MIGRATIONS_TABLE} (name, digest) VALUES ('{}', '{digest}'); COMMIT;",
@@ -142,6 +160,9 @@ impl Database {
             })?;
             applied.push(migration.name.clone());
         }
+        history::keep(&conn, history)
+            .and_then(|()| fields::keep(&conn))
+            .map_err(open_error)?;
         if read_only {
             conn.execute_batch("PRAGMA query_only = ON")
                 .map_err(open_error)?;
@@ -156,10 +177,12 @@ impl Database {
         Ok((
             Self {
                 conn,
+                read_only,
                 internal,
                 epoch,
                 has_runs: false,
                 undone: 0,
+                words: Words::default(),
             },
             applied,
         ))
@@ -239,7 +262,17 @@ impl Database {
         let revision = self.revision()?;
         let before = self.changes()?;
         self.internal_sql("BEGIN")?;
-        let result = self.read_after(args, pending, clock, started);
+        let result = self.read_after(pending, clock, started, |db| {
+            let written = db.changes()?;
+            let rows = db.run(args, pending.len(), clock, started)?;
+            if db.changes()? > written {
+                return Err(HostError::new(
+                    ErrorKind::ForbiddenStatement,
+                    "A query with pending writes only reads.",
+                ));
+            }
+            Ok(rows)
+        });
         self.internal_sql("ROLLBACK")?;
         self.undone += self.changes()? - before;
         let mut result = result?;
@@ -249,25 +282,93 @@ impl Database {
         Ok(result)
     }
 
+    /// What `read` gives once `pending` is written, inside a transaction to undo.
     fn read_after(
-        &self,
-        args: &Value,
+        &mut self,
         pending: &[Value],
         clock: &Clock,
         started: Started,
+        read: impl FnOnce(&mut Self) -> OpResult,
     ) -> OpResult {
         for (index, write) in pending.iter().enumerate() {
             self.run(write, index, clock, started)?;
         }
-        let written = self.changes()?;
-        let result = self.run(args, pending.len(), clock, started)?;
-        if self.changes()? > written {
+        read(self)
+    }
+
+    /// Full-text search of a table. Its index is built at the first search, and by the first one
+    /// after a migration, a restore or a change of its fields.
+    pub fn search(
+        &mut self,
+        args: &Value,
+        clock: &Clock,
+        started: Started,
+        room: Option<Room>,
+    ) -> OpResult {
+        if self.read_only {
             return Err(HostError::new(
-                ErrorKind::ForbiddenStatement,
-                "A query with pending writes only reads.",
+                ErrorKind::PermissionDenied,
+                "Data granted for reading only has no search index.",
             ));
         }
-        Ok(result)
+        let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+        let fields: Vec<(&str, f64)> = args
+            .get("fields")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .map(|(name, weight)| (name.as_str(), weight.as_f64().unwrap_or(1.0)))
+            .collect();
+        let limit = args.get("limit").and_then(Value::as_u64);
+        let wanted = Search {
+            table: text("table"),
+            fields,
+            text: text("text"),
+            typos: args.get("typos").and_then(Value::as_bool).unwrap_or(true),
+            filter: args.get("where").map(|filter| {
+                let sql = filter.get("sql").and_then(Value::as_str);
+                (sql.unwrap_or_default(), params_of(filter))
+            }),
+            limit: limit
+                .and_then(|limit| usize::try_from(limit).ok())
+                .unwrap_or(20),
+        };
+        let names: Vec<&str> = wanted.fields.iter().map(|(name, _)| *name).collect();
+        let built_for = json!(names).to_string();
+        if !search::is_built(&self.conn, wanted.table, &built_for)
+            .map_err(|e| sql_failure(&e, 0))?
+        {
+            self.within(room, |db| {
+                db.internal.store(true, Ordering::SeqCst);
+                let built = search::build(&db.conn, wanted.table, &wanted.fields, &built_for);
+                db.internal.store(false, Ordering::SeqCst);
+                built.map(|()| Value::Null).map_err(|e| sql_failure(&e, 0))
+            })?;
+        }
+        let pending = args.get("pending").and_then(Value::as_array);
+        let Some(pending) = pending.filter(|writes| !writes.is_empty()) else {
+            let changes = self.changes()?;
+            return self.find(&wanted, Some(changes));
+        };
+        let before = self.changes()?;
+        self.internal_sql("BEGIN")?;
+        let result = self.read_after(pending, clock, started, |db| db.find(&wanted, None));
+        self.internal_sql("ROLLBACK")?;
+        self.undone += self.changes()? - before;
+        result
+    }
+
+    fn find(&mut self, wanted: &Search<'_>, changes: Option<i64>) -> OpResult {
+        let found = search::search(&self.conn, wanted, &mut self.words, changes)
+            .map_err(|e| sql_failure(&e, 0))?;
+        let hits: Vec<Value> = found
+            .hits
+            .iter()
+            .map(|hit| {
+                json!({ "id": from_sql(ValueRef::from(&hit.id)), "approximate": hit.approximate })
+            })
+            .collect();
+        Ok(json!({ "hits": hits, "words": found.words }))
     }
 
     /// The state of the database: the same revision means nothing was written in between.
@@ -349,6 +450,12 @@ impl Database {
                 results.push(self.run(statement, index, clock, started)?);
             }
         }
+        if fields::touched_by(statements) {
+            self.internal.store(true, Ordering::SeqCst);
+            let kept = fields::keep(&self.conn);
+            self.internal.store(false, Ordering::SeqCst);
+            kept.map_err(|e| sql_failure(&e, statements.len()))?;
+        }
         Ok(results)
     }
 
@@ -367,7 +474,12 @@ impl Database {
     /// Creates the tables of the runs the first time they are needed.
     fn keep_runs(&mut self) -> Result<(), HostError> {
         if !self.has_runs {
-            self.internal_sql(work::SCHEMA)?;
+            self.internally(|| work::prepare(&self.conn)).map_err(|e| {
+                HostError::new(
+                    ErrorKind::Internal,
+                    format!("The tables of the runs failed: {e}"),
+                )
+            })?;
             self.has_runs = true;
         }
         Ok(())
@@ -406,11 +518,7 @@ impl Database {
                 ),
             ));
         }
-        let params: Vec<Sql> = statement
-            .get("params")
-            .and_then(Value::as_array)
-            .map(|p| p.iter().map(to_sql).collect())
-            .unwrap_or_default();
+        let params = params_of(statement);
         let mut prepared = self.conn.prepare(sql).map_err(|e| sql_failure(&e, index))?;
         let columns: Vec<String> = prepared.column_names().map(str::to_owned).collect();
         if !columns.is_empty() {
@@ -447,6 +555,11 @@ impl Database {
             "meta": { "changes": changes, "last_row_id": last_row_id, "rows_read": 0, "rows_written": changes, "duration_ms": clock.elapsed_ms(started) },
         }))
     }
+}
+
+fn params_of(statement: &Value) -> Vec<Sql> {
+    let params = statement.get("params").and_then(Value::as_array);
+    params.into_iter().flatten().map(to_sql).collect()
 }
 
 fn now_of(clock: &Clock) -> i64 {
@@ -509,6 +622,11 @@ fn authorize(ctx: &AuthContext<'_>, internal: &AtomicBool) -> Authorization {
         AuthAction::Select | AuthAction::Function { .. } | AuthAction::Recursive => {
             Authorization::Allow
         }
+        // FTS5 reads it before it writes to a search index; it says nothing and changes nothing.
+        AuthAction::Pragma {
+            pragma_name: "data_version",
+            pragma_value: None,
+        } => Authorization::Allow,
         _ => Authorization::Deny,
     }
 }
@@ -631,7 +749,7 @@ mod tests {
             name: "0001_init".into(),
             sql: "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT UNIQUE)".into(),
         }];
-        Database::open(None, "main", &migrations, read_only)
+        Database::open(None, "main", &migrations, &HistoryRules::new(), read_only)
             .unwrap()
             .0
     }
@@ -717,7 +835,7 @@ mod tests {
             .unwrap()
             .remove(0);
         assert!(again.attempt > run.attempt);
-        assert_eq!(again.steps, [("one".to_owned(), json!("a"))]);
+        assert_eq!(again.steps, [json!({ "name": "one", "value": "a" })]);
         let late = batch(&mut db, &step("c")).unwrap_err();
         assert_eq!(late.kind, ErrorKind::Unavailable);
         let rows = query(&mut db, "SELECT v FROM t").unwrap();
@@ -802,6 +920,73 @@ mod tests {
         assert_eq!(back[0].tries, 1);
     }
 
+    #[test]
+    fn a_workflow_waits_for_a_time_and_an_event_in_its_order() {
+        let mut db = db(false);
+        let flow = |id: &str| json!({ "id": id, "kind": "workflow", "name": "buy", "input": null, "order": "one" });
+        let work = |work: Value| json!({ "statements": [], "work": work });
+        let lease = |db: &mut Database, second: u32| {
+            db.runs(&at(second), |w, now| w.lease(now, None, PARALLEL_RUNS))
+                .unwrap()
+        };
+        let state = |db: &mut Database, id: &str| {
+            db.runs(&at(0), |w, _| w.find(&json!({ "name": "buy", "id": id })))
+                .unwrap()["run"]["state"]
+                .clone()
+        };
+        batch(&mut db, &work(json!({ "start": [flow("a"), flow("b")] }))).unwrap();
+        // One at a time for one order.
+        let first = lease(&mut db, 0);
+        assert_eq!(
+            first.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["a"]
+        );
+        let run = json!({ "id": first[0].id, "attempt": first[0].attempt });
+        let nothing = batch(&mut db, &work(json!({ "run": run, "park": true })));
+        assert_eq!(nothing.unwrap_err().kind, ErrorKind::MalformedCall);
+        let waits = json!([
+            { "step": "pause", "at": "2026-12-17T09:00:20Z" },
+            { "step": "paid", "event": { "name": "paid", "match": { "id": "i1" } } },
+        ]);
+        batch(
+            &mut db,
+            &work(json!({ "run": run, "waits": waits, "park": true })),
+        )
+        .unwrap();
+        assert_eq!(state(&mut db, "a"), "waiting");
+        assert!(lease(&mut db, 0).is_empty());
+
+        // Another invoice wakes nothing; this one does, with what it carries.
+        let signal =
+            |id: &str| work(json!({ "signal": [{ "name": "paid", "payload": { "id": id } }] }));
+        batch(&mut db, &signal("i2")).unwrap();
+        assert!(lease(&mut db, 0).is_empty());
+        batch(&mut db, &signal("i1")).unwrap();
+        let paid = lease(&mut db, 0);
+        assert_eq!(
+            paid[0].steps,
+            [json!({ "name": "paid", "value": { "id": "i1" }, "kind": "event" })]
+        );
+        let run = json!({ "id": "a", "attempt": paid[0].attempt });
+        batch(&mut db, &work(json!({ "run": run, "park": true }))).unwrap();
+        assert!(lease(&mut db, 19).is_empty());
+        let rested = lease(&mut db, 20);
+        assert_eq!(rested[0].steps[1]["name"], "pause");
+
+        // Its end gives the turn to the next of the order.
+        let run = json!({ "id": "a", "attempt": rested[0].attempt });
+        batch(
+            &mut db,
+            &work(json!({ "run": run, "end": true, "output": 1 })),
+        )
+        .unwrap();
+        assert_eq!(state(&mut db, "a"), "done");
+        assert_eq!(lease(&mut db, 20)[0].id, "b");
+        let stop = json!({ "cancel": [{ "kind": "workflow", "name": "buy", "id": "b" }] });
+        batch(&mut db, &work(stop)).unwrap();
+        assert_eq!(state(&mut db, "b"), "cancelled");
+    }
+
     /// What relations, the trash and the history need of the engine, under the authorizer.
     #[test]
     fn keys_partial_indexes_and_host_triggers_work_for_the_app() {
@@ -810,14 +995,13 @@ mod tests {
             sql: "CREATE TABLE parent (id TEXT PRIMARY KEY, email TEXT, deletedAt TEXT);
                   CREATE UNIQUE INDEX live ON parent (email) WHERE deletedAt IS NULL;
                   CREATE TABLE child (id TEXT PRIMARY KEY, parentId TEXT REFERENCES parent (id) ON DELETE CASCADE);
-                  CREATE TABLE late (id TEXT, parentId TEXT REFERENCES parent (id) DEFERRABLE INITIALLY DEFERRED);
-                  CREATE TABLE _sf_history (row TEXT, changes TEXT);
-                  CREATE TRIGGER _sf_child AFTER DELETE ON child BEGIN
-                    INSERT INTO _sf_history VALUES (OLD.id, (SELECT json_group_object(value ->> 0, value -> 1) FROM json_each(json_array(json_array('parentId', OLD.parentId)))));
-                  END"
+                  CREATE TABLE late (id TEXT, parentId TEXT REFERENCES parent (id) DEFERRABLE INITIALLY DEFERRED)"
                 .into(),
         }];
-        let mut db = Database::open(None, "main", &migrations, false).unwrap().0;
+        let history = HistoryRules::from([("child".to_owned(), Vec::new())]);
+        let mut db = Database::open(None, "main", &migrations, &history, false)
+            .unwrap()
+            .0;
         let run = |db: &mut Database, sql: &str| query(db, sql).map(|r| r["rows"].clone());
         let kind = |r: Result<Value, HostError>| r.unwrap_err().kind;
         run(&mut db, "INSERT INTO parent VALUES ('p1', 'a', NULL)").unwrap();
@@ -830,8 +1014,11 @@ mod tests {
         run(&mut db, "INSERT INTO parent VALUES ('p2', 'a', NULL)").unwrap();
         run(&mut db, "DELETE FROM parent WHERE id = 'p1'").unwrap();
         assert_eq!(
-            run(&mut db, "SELECT row, changes FROM _sf_history").unwrap(),
-            json!([["c1", "{\"parentId\":\"p1\"}"]])
+            run(&mut db, "SELECT kind, row, changes FROM _sf_history").unwrap(),
+            json!([
+                ["insert", "c1", "{}"],
+                ["delete", "c1", "{\"parentId\":[\"p1\",null]}"]
+            ])
         );
         // A key checked at the end refuses the batch and leaves no transaction open.
         let late = json!({ "statements": [{ "sql": "INSERT INTO late VALUES ('l', 'nobody')" }] });
@@ -840,6 +1027,85 @@ mod tests {
             let error = db.batch(&late, &clock, clock.started(), None).unwrap_err();
             assert_eq!(error.kind, ErrorKind::ConstraintFailed);
         }
+    }
+
+    /// A search index is on the tables a migration may change: it goes first, and comes back.
+    #[test]
+    fn a_migration_changes_a_searched_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("main.sqlite");
+        let migration = |name: &str, sql: &str| Migration {
+            name: name.into(),
+            sql: sql.into(),
+        };
+        let mut migrations = vec![migration(
+            "0001",
+            "CREATE TABLE t (id TEXT PRIMARY KEY, title TEXT, old TEXT)",
+        )];
+        let clock = Clock::Fixed("2026-12-17T09:00:00Z".into());
+        let find = |db: &mut Database, field: &str| {
+            let args = json!({ "table": "t", "fields": { field: 1 }, "text": "bonjuor" });
+            db.search(&args, &clock, clock.started(), None).unwrap()["hits"].clone()
+        };
+        let one = json!([{ "id": "a", "approximate": true }]);
+        let mut db = Database::open(
+            Some(&path),
+            "main",
+            &migrations,
+            &std::collections::BTreeMap::new(),
+            false,
+        )
+        .unwrap()
+        .0;
+        query(&mut db, "INSERT INTO t VALUES ('a', 'x', 'Bonjour')").unwrap();
+        assert_eq!(find(&mut db, "old"), one);
+        drop(db);
+        migrations.push(migration(
+            "0002",
+            "UPDATE t SET title = old; ALTER TABLE t DROP COLUMN old",
+        ));
+        let mut db = Database::open(
+            Some(&path),
+            "main",
+            &migrations,
+            &std::collections::BTreeMap::new(),
+            false,
+        )
+        .unwrap()
+        .0;
+        query(&mut db, "UPDATE t SET title = title || ' à tous'").unwrap();
+        assert_eq!(find(&mut db, "title"), one);
+    }
+
+    #[test]
+    fn a_custom_field_to_filter_fast_has_its_index() {
+        let migrations = vec![Migration {
+            name: "0001".into(),
+            sql: "CREATE TABLE co (id TEXT PRIMARY KEY, custom TEXT NOT NULL DEFAULT '{}', createdAt TEXT)"
+                .into(),
+        }];
+        let mut db = Database::open(None, "main", &migrations, &HistoryRules::new(), false)
+            .unwrap()
+            .0;
+        let define = |id: &str| {
+            format!(
+                "INSERT INTO _sf_field (id, \"table\", label, type, fast, position, createdAt) \
+                 VALUES ('{id}', 'co', 'Staff', 'number', 1, 1, '')"
+            )
+        };
+        let clock = Clock::Fixed("2026-12-24T09:00:00Z".into());
+        let write = |db: &mut Database, sql: &str| {
+            let args = json!({ "statements": [{ "sql": sql }] });
+            db.batch(&args, &clock, clock.started(), None).unwrap();
+        };
+        write(&mut db, &define("cf_abcd0123"));
+        write(&mut db, &define("cf_''); --"));
+        let plan =
+            "EXPLAIN QUERY PLAN SELECT * FROM co WHERE \"co\".\"custom\" ->> '$.cf_abcd0123' = 3";
+        let used = |db: &mut Database| query(db, plan).unwrap()["rows"].to_string();
+        assert!(used(&mut db).contains("USING INDEX _sf_field_cf_abcd0123"));
+        write(&mut db, "UPDATE _sf_field SET removedAt = '2026-12-24'");
+        assert!(!used(&mut db).contains("_sf_field"));
     }
 
     #[test]
@@ -851,16 +1117,18 @@ mod tests {
             name: "0001".into(),
             sql: "CREATE TABLE a (x)".into(),
         }];
-        let (_, applied) = Database::open(Some(&path), "main", &first, false).unwrap();
+        let (_, applied) =
+            Database::open(Some(&path), "main", &first, &HistoryRules::new(), false).unwrap();
         assert_eq!(applied, vec!["0001".to_owned()]);
-        let (_, again) = Database::open(Some(&path), "main", &first, false).unwrap();
+        let (_, again) =
+            Database::open(Some(&path), "main", &first, &HistoryRules::new(), false).unwrap();
         assert!(again.is_empty());
         let changed = vec![Migration {
             name: "0001".into(),
             sql: "CREATE TABLE b (x)".into(),
         }];
         assert!(matches!(
-            Database::open(Some(&path), "main", &changed, false),
+            Database::open(Some(&path), "main", &changed, &HistoryRules::new(), false),
             Err(MigrationError::Changed { .. })
         ));
         std::fs::remove_dir_all(&dir).unwrap();

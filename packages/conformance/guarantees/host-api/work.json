@@ -25,6 +25,10 @@
       {
         "kind": "schedule",
         "name": "reminders"
+      },
+      {
+        "kind": "job",
+        "name": "purchase"
       }
     ]
   },
@@ -862,6 +866,234 @@
             "ok": true,
             "result": {
               "rows": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-13",
+      "title": "A workflow needs its name in the manifest",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "start": [
+                  {
+                    "id": "wf_1",
+                    "kind": "workflow",
+                    "name": "unknown",
+                    "input": null,
+                    "key": "wf_1"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "resource_not_declared"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-14",
+      "title": "A workflow is started once for its key, takes the events of the app, and is cancelled by its name",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "start": [
+                  {
+                    "id": "wf_1",
+                    "kind": "workflow",
+                    "name": "purchase",
+                    "input": null,
+                    "key": "wf_1"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "start": [
+                  {
+                    "id": "wf_1",
+                    "kind": "workflow",
+                    "name": "purchase",
+                    "input": null,
+                    "key": "wf_1"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "signal": [
+                  {
+                    "name": "invoice.paid",
+                    "payload": {
+                      "id": "i1"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.run",
+            "resource": "main",
+            "args": {
+              "name": "purchase",
+              "id": "wf_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "run": {
+                "id": "wf_1",
+                "state": "ready",
+                "attempts": 0,
+                "at": "2026-12-17T09:00:00Z"
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "cancel": [
+                  {
+                    "kind": "workflow",
+                    "name": "purchase",
+                    "id": "wf_1"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.run",
+            "resource": "main",
+            "args": {
+              "name": "purchase",
+              "id": "wf_1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "run": {
+                "id": "wf_1",
+                "state": "cancelled",
+                "attempts": 0,
+                "at": null
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-15",
+      "title": "Only a run waits: without one, waits and park are malformed_call",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "park": true
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "waits": [
+                  {
+                    "step": "s",
+                    "at": "2026-12-18T09:00:00Z"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
             }
           }
         }

@@ -13,7 +13,7 @@ test("an update sets the project's health; the newest comes first", async () => 
     health: "onTrack",
     body: "Procedure written.",
   });
-  app.clock.advance(86_400_000);
+  await app.clock.advance(86_400_000);
   await app.run(postUpdate, {
     projectId: project.id,
     health: "atRisk",

@@ -26,12 +26,14 @@ export {
 export { Failure } from "./failure.ts";
 export {
   AppDatabase,
+  HOST_TABLES,
   newRevisions,
   type DatabaseRoom,
   type QueryResult,
   type Revisions,
   type Statement,
 } from "./database.ts";
+export { dropSearch, isSearchTable } from "./search.ts";
 export { stateFiles, withLegacyFiles } from "./state-files.ts";
 export { isUploadTable, partBytesFor, PartsLost, Uploads, type UploadState } from "./uploads.ts";
 export { md5Hex, sha256 } from "./digest.ts";
@@ -52,6 +54,7 @@ export {
   type AuditLog,
   type BridgeAnswer,
   type BridgeCall,
+  type CheckedCall,
   type DatabaseAccess,
   type FileUrlGrant,
   type HostDeps,
@@ -86,6 +89,7 @@ export {
   HostState,
   LEASE_SECONDS,
   MAX_TIMER_ATTEMPTS,
+  NIGHTLY_CRON,
   type CronFire,
   type CronJob,
   type DueMessage,
@@ -186,3 +190,5 @@ export {
   type RunOutcome,
   type Work,
 } from "./work.ts";
+export { keepFields } from "./fields.ts";
+export { dropHistory, historyTriggers, keepHistory, type HistoryRules } from "./history.ts";

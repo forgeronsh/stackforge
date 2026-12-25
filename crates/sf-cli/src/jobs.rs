@@ -22,22 +22,25 @@ pub fn run(term: &Term, args: &JobsArgs) -> Result<Exit, Failure> {
     }
 }
 
-fn ask_dev(dir: Option<&Path>, path: &str, body: &Value) -> Result<Value, Failure> {
+pub(crate) fn ask_dev(dir: Option<&Path>, path: &str, body: &Value) -> Result<Value, Failure> {
     let project = Project::find(dir.unwrap_or_else(|| Path::new(".")))?;
     ask(&default_state_dir(&project.root), path, body).map_err(|error| {
         let help = match error {
             AskError::NotRunning => "start it in another terminal: stackforge dev",
-            AskError::Refused(_) | AskError::Failed(_) => "the app's jobs: stackforge jobs",
+            AskError::Refused(_) | AskError::Failed(_) => match path {
+                "/jobs/run" => "the app's jobs: stackforge jobs",
+                _ => "what runs is in the terminal of `stackforge dev`",
+            },
         };
         Failure::new(Finding::error(codes::NO_DEV, error.to_string()).help(help))
     })
 }
 
-fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+pub(crate) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn items<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+pub(crate) fn items<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value
         .get(key)
         .and_then(Value::as_array)

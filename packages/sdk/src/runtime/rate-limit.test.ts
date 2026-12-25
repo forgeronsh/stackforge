@@ -38,9 +38,9 @@ describe("the rate limit of an action", () => {
     const wait = (refused as { details: { retryAfter: number } }).details.retryAfter;
     expect(wait).toBeGreaterThanOrEqual(3600);
     expect(wait).toBeLessThanOrEqual(3660);
-    t.clock.advance((wait - 1) * 1000);
+    await t.clock.advance((wait - 1) * 1000);
     await expect(marie.run(run, { month: 3 })).rejects.toMatchObject({ code: "RATE_LIMITED" });
-    t.clock.advance(1000);
+    await t.clock.advance(1000);
     await expect(marie.run(run, { month: 3 })).resolves.toEqual({ month: 3 });
   });
 
@@ -56,7 +56,7 @@ describe("the rate limit of an action", () => {
           () => false,
         );
       if (ok) allowed.push(t.clock.now().getTime());
-      t.clock.advance(7 * 60_000);
+      await t.clock.advance(7 * 60_000);
     }
     for (const at of allowed)
       expect(allowed.filter((x) => x >= at && x < at + HOUR).length).toBeLessThanOrEqual(5);

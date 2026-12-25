@@ -64,6 +64,8 @@ pub(crate) struct Extras {
     pub ai: Option<Arc<dyn sf_core::host::Ai>>,
     /// Who sends the app's mails; `None`: they are kept as files.
     pub mailer: Option<Arc<dyn sf_host::Mailer>>,
+    /// The failures a developer asks for; `None` but in `stackforge dev`.
+    pub faults: Option<Arc<sf_host::Faults>>,
 }
 
 /// An app's host, open and served.
@@ -132,6 +134,9 @@ pub(crate) fn open_host(
     }
     if let Some((consumes, bridges)) = extras.bridges {
         host.serve_bridges(consumes, bridges);
+    }
+    if let Some(faults) = extras.faults {
+        host.serve_faults(faults);
     }
     if let Some(inbox) = extras.inbox {
         host.serve_inbox(inbox);
@@ -431,6 +436,7 @@ pub(crate) async fn advance(app: &App, socket: &Path, run: &LeasedRun) -> Result
     let (kind, source) = match run.kind.as_str() {
         "cron" => ("cron", "cron"),
         "timer" => ("timer", "timer"),
+        "workflow" => ("workflow", "workflow"),
         _ => ("queue", "queue"),
     };
     let mut body = json!({
@@ -445,9 +451,7 @@ pub(crate) async fn advance(app: &App, socket: &Path, run: &LeasedRun) -> Result
             "tries": run.tries,
             "scheduled_at": run.scheduled_at,
         },
-        "steps": run.steps.iter()
-            .map(|(name, value)| json!({ "name": name, "value": value }))
-            .collect::<Vec<_>>(),
+        "steps": run.steps,
     });
     let ticket = TicketIssuer::issue(&*app.tickets, Actor::Job(run.name.clone()));
     let (Some(ticket), Some(map)) = (ticket, body.as_object_mut()) else {

@@ -134,6 +134,18 @@ export const TableSchema = z
      * night for an app where a table says so.
      */
     trash: z.strictObject({ days: z.int().min(1).max(36_500) }).optional(),
+    /** Admins add fields of their own to its rows; the host keeps the indexes of those that ask. */
+    customFields: z.literal(true).optional(),
+    /**
+     * The host writes down what each write changes, but for the fields of `except`, and forgets
+     * it after this many days (365 without a number).
+     */
+    history: z
+      .strictObject({
+        except: z.array(z.string().min(1)).optional(),
+        days: z.int().min(1).max(36_500).optional(),
+      })
+      .optional(),
   })
   .meta({ id: "Table" });
 
@@ -233,6 +245,8 @@ export const ResourcesSchema = z
      * The host refuses a timer whose name is not declared.
      */
     schedules: z.record(NameSchema, z.strictObject(Why)),
+    /** Work in steps that can wait for days (`workflow()`). The host starts no other. */
+    workflows: z.record(NameSchema, z.strictObject(Why)).optional(),
     /** Secrets the organization admin sets for the app, by name. */
     secrets: z.record(SecretNameSchema, z.strictObject(Why)),
     /** Secrets each person gives the app (their own API key). */

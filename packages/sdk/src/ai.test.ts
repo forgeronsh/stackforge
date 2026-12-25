@@ -91,6 +91,15 @@ describe("ctx.ai", () => {
     expect(t.ai.calls).toHaveLength(1);
   });
 
+  it("fails as a test asks, and a lost answer is not paid twice", async () => {
+    const t = mount([{ text: "One." }]);
+    t.app.fail("ai.generate", { on: "smart" });
+    t.app.fail("ai.generate", { times: 1, answerLost: true });
+    await expect(t.app.run(sum, { key: "k" })).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(await t.app.run(sum, { key: "k" })).toMatchObject({ text: "One." });
+    expect(t.ai.calls).toHaveLength(1);
+  });
+
   it("reads an object, and asks once more for a wrong one", async () => {
     const t = mount([
       { object: { priority: "soon" } },

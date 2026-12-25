@@ -200,6 +200,7 @@ impl AppBundle {
         // Every app has one, declared or not: its runs live there.
         let mut database = Resource::new(ResourceKind::Database, SINGLE);
         database.migrations = migrations;
+        database.history = history_rules(&manifest);
         resources.push(database);
         if declared("kv") {
             resources.push(Resource::new(ResourceKind::Kv, SINGLE));
@@ -234,6 +235,9 @@ impl AppBundle {
             resources.push(Resource::new(ResourceKind::Schedule, name.clone()));
             resources.push(Resource::new(ResourceKind::Job, name));
         }
+        for name in names(resources_of.and_then(|r| r.get("workflows"))) {
+            resources.push(Resource::new(ResourceKind::Job, name));
+        }
         for name in names(resources_of.and_then(|r| r.get("secrets"))) {
             resources.push(Resource::new(ResourceKind::Secret, name));
         }
@@ -265,12 +269,19 @@ impl AppBundle {
                 });
             }
         }
-        // Each night, the SDK deletes for good what stayed long enough in a table's trash.
-        let trash = manifest
+        // Each night, the SDK deletes what stayed long enough in a trash, a history or a removed
+        // custom field.
+        let nightly = manifest
             .get("tables")
             .and_then(Value::as_object)
-            .is_some_and(|tables| tables.values().any(|t| t.get("trash").is_some()));
-        if trash {
+            .is_some_and(|tables| {
+                tables.values().any(|t| {
+                    ["trash", "history", "customFields"]
+                        .iter()
+                        .any(|k| t.get(k).is_some())
+                })
+            });
+        if nightly {
             resources.push(Resource::new(ResourceKind::Job, NIGHTLY_CRON));
             crons.push(CronJob {
                 name: NIGHTLY_CRON.to_owned(),
@@ -340,6 +351,29 @@ impl AppBundle {
             network: self.network.clone(),
         }
     }
+}
+
+/// The tables that keep a history, as the host makes their triggers.
+fn history_rules(manifest: &Value) -> sf_host::HistoryRules {
+    let tables = manifest.get("tables").and_then(Value::as_object);
+    tables
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, table)| {
+            let except = table
+                .get("history")?
+                .get("except")
+                .and_then(Value::as_array);
+            let fields = except.into_iter().flatten();
+            Some((
+                name.clone(),
+                fields
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect(),
+            ))
+        })
+        .collect()
 }
 
 #[cfg(test)]

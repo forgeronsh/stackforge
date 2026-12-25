@@ -54,6 +54,10 @@ export const RecordingHeader = z.strictObject({
       data_mode: z.enum(["read", "write"]).optional(),
       /** For a database: the SQL of the bundle's migrations, applied before the first call. */
       migrations: z.array(z.string()).optional(),
+      /** For a database: its tables that keep a history (`tables.*.history` of the manifest). */
+      history: z
+        .record(z.string(), z.strictObject({ except: z.array(z.string()).optional() }))
+        .optional(),
       /**
        * For a secret: `person` when each person gives their own value (`resources.personSecrets`),
        * read with that person's ticket. Absent: the app's, set by an admin.

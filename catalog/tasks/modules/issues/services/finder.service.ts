@@ -1,10 +1,10 @@
 // Turns a filter of issues (the conditions of issues.list and of saved views) into what `issues.list` takes.
-import { service, type Context } from "@stackforge/sdk";
+import { service, type Context, type SearchResult } from "@stackforge/sdk";
 
 import type { IssueConditionsValue } from "../../views/index.ts";
 
 export const finder = service("finder", (ctx: Context) => {
-  const { clock } = ctx;
+  const { clock, issues } = ctx;
   const tracker = ctx.tracker as {
     readableTeamIds(): Promise<string[]>;
     planning(): { current(teamId: string): Promise<{ id: string } | null> };
@@ -51,21 +51,25 @@ export const finder = service("finder", (ctx: Context) => {
           ...(c.staleDays
             ? [{ updatedAt: { lte: new Date(now - c.staleDays * 86_400_000) } }]
             : []),
-          ...(c.search
-            ? [
-                {
-                  OR: [
-                    { title: { contains: c.search } },
-                    { description: { contains: c.search } },
-                    { key: c.search.toUpperCase() },
-                  ],
-                },
-              ]
-            : []),
         ],
       });
+      const group = async (c: IssueConditionsValue) => {
+        const where = conditions(c);
+        if (!c.search) return where;
+        // Among the issues the person reads and the group keeps: the search gives 100 at most.
+        const readable = { teamId: { in: await tracker.readableTeamIds() } };
+        const found: SearchResult<{ id: string }>[] = await issues.search(c.search, {
+          where: { AND: [readable, where] },
+          limit: 100,
+        });
+        // A list has its own order: what takes a mistake to find would sit among exact answers.
+        const exact = found.filter((hit) => !hit.approximate);
+        const ids = (exact.length > 0 ? exact : found).map((hit) => hit.row.id);
+        return { AND: [where, { OR: [{ id: { in: ids } }, { key: c.search.toUpperCase() }] }] };
+      };
       const { any, ...top } = filter;
-      return { AND: [conditions(top), ...(any ? [{ OR: any.map(conditions) }] : [])] };
+      const [all, ...some] = await Promise.all([top, ...(any ?? [])].map(group));
+      return { AND: [all, ...(any ? [{ OR: some }] : [])] };
     },
   };
 });

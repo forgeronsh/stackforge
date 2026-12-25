@@ -35,6 +35,34 @@ pub enum ErrorKind {
 }
 
 impl ErrorKind {
+    /// Every kind, in the order of the contract.
+    pub const ALL: &[Self] = &[
+        Self::MalformedCall,
+        Self::UnknownOp,
+        Self::Unauthenticated,
+        Self::ResourceNotDeclared,
+        Self::PermissionDenied,
+        Self::DataAgreementMissing,
+        Self::TicketInvalid,
+        Self::TooLarge,
+        Self::ForbiddenStatement,
+        Self::ConstraintFailed,
+        Self::SqlError,
+        Self::PreconditionFailed,
+        Self::RateLimited,
+        Self::Timeout,
+        Self::Unavailable,
+        Self::IntegrityDegraded,
+        Self::PersonUnknown,
+        Self::Internal,
+    ];
+
+    /// The kind the contract gives that name.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|kind| kind.as_str() == name)
+    }
+
     /// The name the contract gives the kind.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -216,7 +244,12 @@ pub mod limits {
     pub const SQL_BYTES: usize = 100_000;
     pub const BATCH_STATEMENTS: usize = 1000;
     pub const BATCH_READS: usize = 1000;
+    pub const SEARCH_TEXT: usize = 500;
+    pub const SEARCH_FIELDS: usize = 16;
+    pub const SEARCH_LIMIT: i64 = 100;
     pub const BATCH_RUNS: usize = 1000;
+    pub const RUN_STEPS: usize = 1000;
+    pub const RUN_TRIES: usize = 9;
     pub const KV_KEY_BYTES: usize = 512;
     pub const KV_VALUE_BYTES: usize = 1_048_576;
     pub const KV_LIST_LIMIT: u64 = 1000;
@@ -254,7 +287,12 @@ pub mod limits {
             "sql_bytes": SQL_BYTES,
             "batch_statements": BATCH_STATEMENTS,
             "batch_reads": BATCH_READS,
+            "search_text": SEARCH_TEXT,
+            "search_fields": SEARCH_FIELDS,
+            "search_limit": SEARCH_LIMIT,
             "batch_runs": BATCH_RUNS,
+            "run_steps": RUN_STEPS,
+            "run_tries": RUN_TRIES,
             "kv_key_bytes": KV_KEY_BYTES,
             "kv_value_bytes": KV_VALUE_BYTES,
             "kv_list_limit": KV_LIST_LIMIT,
@@ -342,6 +380,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("host.hello", None),
     ("database.query", Some(ResourceKind::Database)),
     ("database.batch", Some(ResourceKind::Database)),
+    ("database.search", Some(ResourceKind::Database)),
     ("database.run", Some(ResourceKind::Database)),
     ("kv.get", Some(ResourceKind::Kv)),
     ("kv.put", Some(ResourceKind::Kv)),

@@ -36,8 +36,8 @@ import { MAIN, fromHostError, sqlParam, sqlValue, type HostSession } from "./hos
 type Statement = { sql: string; params: SqlValue[] };
 type Read = Statement & { digest: string; after?: number };
 type Work = NonNullable<OpArgs<"database.batch">["work"]>;
-/** What a batch says of the run it is part of: a step it saves, or that these are its last writes. */
-export type Progress = Pick<Work, "run" | "step" | "end">;
+/** What a batch says of the run it is part of: a step it saves, a stop, or that it is the end. */
+export type Progress = Pick<Work, "run" | "step" | "waits" | "park" | "end" | "output" | "error">;
 
 /** The batch was decided on rows that changed meanwhile. The engine runs the code again. */
 export class WriteConflict extends StackforgeError {
@@ -57,15 +57,22 @@ export class Writes {
   /** The runs to start with the writes, and the timers that no longer have to run. */
   #start: NonNullable<Work["start"]> = [];
   #cancel: NonNullable<Work["cancel"]> = [];
+  /** The events that workflows of the app wait for. */
+  #signal: NonNullable<Work["signal"]> = [];
   readonly #session: HostSession;
   /** The reads since the last batch, one per statement and rows; `revision` is the first one's. */
   readonly #reads = new Map<string, Read>();
   #revision: string | undefined;
   #unchecked = false;
+  /** Goes up when what was read before no longer decides what comes next. */
+  round = 0;
+  /** The first write of each batch, when the app has something to say with it: who writes. */
+  readonly #opening: (() => Statement) | undefined;
 
-  constructor(session: HostSession, mode: "batch" | "forbid") {
+  constructor(session: HostSession, mode: "batch" | "forbid", opening?: () => Statement) {
     this.#session = session;
     this.mode = mode;
+    this.#opening = opening;
   }
 
   add(statement: Statement): void {
@@ -78,12 +85,15 @@ export class Writes {
         `An action makes ${limits.batch_statements} writes at most: use insertMany, updateMany or deleteMany, or a job with steps.`,
       );
     }
+    if (this.pending.length === 0 && this.#opening !== undefined)
+      this.pending.push(this.#opening());
     this.pending.push(statement);
   }
 
   /** Whether something waits for the next batch. */
   get waits(): boolean {
-    return this.pending.length + this.#start.length + this.#cancel.length > 0;
+    const kept = [this.pending, this.#start, this.#cancel, this.#signal];
+    return kept.some((list) => list.length > 0);
   }
 
   #starts(): void {
@@ -100,10 +110,20 @@ export class Writes {
     return moved;
   }
 
-  /** Cancels a timer with the writes; says whether it was one that waits here. */
-  cancel(name: string, by: { id: string } | { key: string }): boolean {
+  /** Tells an event, with the writes, to the workflows that wait for it. */
+  signal(event: NonNullable<Work["signal"]>[number]): void {
+    this.#signal.push(event);
+  }
+
+  /** Whether the writes start the run of this id. */
+  starts(id: string): boolean {
+    return this.#start.some((run) => run.id === id);
+  }
+
+  /** Cancels a timer or a workflow with the writes; says whether it was one that waits here. */
+  cancel(name: string, by: { id: string } | { key: string }, kind?: "workflow"): boolean {
     this.#starts();
-    this.#cancel.push({ name, ...by });
+    this.#cancel.push({ name, ...by, ...(kind === undefined ? {} : { kind }) });
     return this.#forget(name, by);
   }
 
@@ -119,6 +139,7 @@ export class Writes {
   undoTo(length: number): void {
     if (length === this.pending.length) return;
     this.pending.length = length;
+    this.round += 1;
     // What was read after them can no longer be checked: any write of another is then a conflict.
     this.#unchecked = true;
   }
@@ -151,20 +172,28 @@ export class Writes {
     return result;
   }
 
+  /** A search, which sees the writes kept so far. Not tracked: the rows read after it are. */
+  search(args: Omit<OpArgs<"database.search">, "pending">): Promise<OpResult<"database.search">> {
+    const pending = this.pending.length > 0 ? { pending: [...this.pending] } : {};
+    return this.#session.call("database.search", MAIN, { ...args, ...pending });
+  }
+
   /**
    * Sends what is pending as one batch, unless what was read since the last one changed. In a
    * run, `progress` goes with it: the host saves the writes and how far the run is together.
    */
   async flush(progress: Progress = {}): Promise<void> {
-    const moves = progress.step !== undefined || progress.end === true;
-    if (!this.waits && !moves) return;
+    const { run: _, ...moves } = progress;
+    if (!this.waits && Object.keys(moves).length === 0) return;
     const statements = this.pending.splice(0, this.pending.length);
     const start = this.#start.splice(0);
     const cancel = this.#cancel.splice(0);
+    const signal = this.#signal.splice(0);
     const work: Work = {
       ...progress,
       ...(start.length === 0 ? {} : { start }),
       ...(cancel.length === 0 ? {} : { cancel }),
+      ...(signal.length === 0 ? {} : { signal }),
     };
     const revision = this.#revision;
     const queries = [...this.#reads.values()];
@@ -193,6 +222,7 @@ export class Writes {
   /** What was read so far decides nothing that comes next. */
   forgetReads(): void {
     this.#reads.clear();
+    this.round += 1;
     this.#unchecked = false;
     this.#revision = undefined;
   }

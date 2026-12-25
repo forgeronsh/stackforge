@@ -13,11 +13,13 @@ import {
   HostState,
   Quotas,
   Telemetry,
-  scalar,
+  WORK_DATABASE,
+  WorkStore,
   localDatabases,
   recordedAi,
   recordedBridge,
   recordedOutside,
+  scalar,
   type Actor,
   type FileLimits,
   type FileUrlGrant,
@@ -29,6 +31,7 @@ import {
 } from "@stackforge/host-core";
 import type { z } from "zod";
 
+import { Faults } from "./faults.ts";
 import { memorySqlite } from "./sqlite.ts";
 
 export type { Mailbox } from "@stackforge/host-core";
@@ -82,16 +85,23 @@ export class HostFake {
   readonly outbox: CapturedMail[] = [];
   /** Every notification sent, oldest first. */
   readonly notifications: (OutgoingNotification & { id: string; at: string })[] = [];
-  /** Every realtime message the app published, oldest first: nobody is connected to a fake. */
+  /** Every realtime message the app published, oldest first, whoever was connected. */
   readonly published: { channel: string; key: string | null; event: string; data: unknown }[] = [];
   /** What the host keeps of the runs: `telemetry.search(...)` reads what the app logged. */
   readonly telemetry: Telemetry;
   /** What the app may use (the header's `quotas`), and what it used. */
   readonly quotas: AppQuotas;
+  /** The failures a test asks for: `host.faults.add("email.send", { times: 2 })`. */
+  readonly faults = new Faults();
   readonly #host: Host;
+  /** The database that keeps the app's runs, beside its tables. */
+  #work: SqlDriver | undefined;
+  #runs: WorkStore | undefined;
   readonly #files: FileLimits | undefined;
   /** Tickets issued by `ticket`, beside the header's. */
   readonly #tickets = new Map<string, Actor>();
+  /** The request ids the test itself calls the host with. */
+  readonly #own: ReadonlySet<string>;
 
   /**
    * `person` answers for the people the header does not list: testApp gives every person an
@@ -116,8 +126,15 @@ export class HostFake {
       outside?: HostDeps["outside"];
       /** Serves the models (`ai.*`); absent, what the header's `ai` says. */
       ai?: HostDeps["ai"];
+      /** Who joined the app's channels; absent, nobody is connected. */
+      realtime?: HostDeps["realtime"];
+      /** The Vault; absent, the header's `secrets` and `person_secrets`. */
+      secret?: HostDeps["secret"];
+      /** The request ids of the test itself, whose calls no simulated failure touches. */
+      own?: readonly string[];
     } = {},
   ) {
+    this.#own = new Set(options.own);
     const h = RecordingHeader.parse(header);
     this.#files = options.files;
     const now = options.now ?? (() => h.now);
@@ -135,7 +152,8 @@ export class HostFake {
     for (const resource of h.resources) {
       if (resource.kind !== "database") continue;
       const driver = memorySqlite();
-      AppDatabase.migrate(driver, resource.migrations ?? []);
+      if (resource.name === WORK_DATABASE) this.#work = driver;
+      AppDatabase.migrate(driver, resource.migrations ?? [], resource.history);
       drivers.push(driver);
       databases.set(
         resource.name,
@@ -173,7 +191,7 @@ export class HostFake {
         quotas,
         telemetry: this.telemetry,
         ...(options.fileUrl === undefined ? {} : { fileUrl: options.fileUrl }),
-        databases: localDatabases(databases, () => h.now),
+        databases: localDatabases(databases, now),
         audit: {
           lastHash: () => audit.at(-1)?.hash ?? null,
           nextSeq: () => audit.length,
@@ -181,9 +199,16 @@ export class HostFake {
         },
         now,
         nextId,
+        // The test's own reads and writes are not the app's: nothing makes them fail.
+        around: (call, run) =>
+          call.request_id !== null && this.#own.has(call.request_id)
+            ? run()
+            : this.faults.around(call, run),
         actor: (ticket) => h.tickets[ticket] ?? this.#tickets.get(ticket),
-        secret: (name, person) =>
-          person === undefined ? h.secrets[name] : h.person_secrets[person]?.[name],
+        secret:
+          options.secret ??
+          ((name, person) =>
+            person === undefined ? h.secrets[name] : h.person_secrets[person]?.[name]),
         person,
         directory: () => ({ people: h.people, teams: h.teams }),
         sender: (appId, fromName) => ({ email: devSender(appId), name: fromName ?? appId }),
@@ -195,7 +220,7 @@ export class HostFake {
         outside: options.outside ?? recordedOutside(h.outside),
         realtime: (channel, key, event, data) => {
           this.published.push({ channel, key: key ?? null, event, data });
-          return 0;
+          return options.realtime?.(channel, key, event, data) ?? 0;
         },
         notify: (n) => {
           const id = nextId("ntf");
@@ -277,6 +302,15 @@ export class HostFake {
             }),
       },
     );
+  }
+
+  /**
+   * The runs of the app: its events, timers and crons. The fake keeps them and hands over none by
+   * itself: the clock of `testApp` does.
+   */
+  get runs(): WorkStore {
+    if (this.#work === undefined) throw new TypeError("This host has no database to keep runs.");
+    return (this.#runs ??= new WorkStore(this.#work));
   }
 
   /** Answers one call. Never rejects for a refusal: every failure is a HostReply. */

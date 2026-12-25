@@ -9,14 +9,18 @@ mod check;
 mod clock;
 mod database;
 mod disk;
+mod faults;
+mod fields;
 mod file_access;
 mod files;
+mod history;
 mod http;
 mod instance;
 pub mod integrity;
 mod mail;
 mod people;
 mod quotas;
+mod search;
 mod store;
 mod telemetry;
 mod tickets;
@@ -41,7 +45,9 @@ pub use audit::{
 pub use clock::Clock;
 pub use database::{Migration, MigrationError};
 pub use disk::{Incoming, IncomingPart, StoredFile};
+pub use faults::{Fault, Faults, UnknownCall};
 pub use files::{FILE_URL_PATH, FileGrant, FileLimits, FileUrls};
+pub use history::HistoryRules;
 pub use http::{Outside, OutsideReply, OutsideRequest};
 pub use instance::{InstanceKey, KeyError, verify_signature};
 pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
@@ -110,6 +116,8 @@ pub struct Resource {
     pub read_only: bool,
     /// For a database: the bundle's migrations, applied in order before the first call.
     pub migrations: Vec<Migration>,
+    /// For a database: its tables that keep a history (`tables.*.history`).
+    pub history: HistoryRules,
     /// For a blob store: the size and the types the manifest declared (none: no limit).
     pub files: Option<FileLimits>,
     /// For a secret: each person gives their own value (`resources.personSecrets`), read with
@@ -126,6 +134,7 @@ impl Resource {
             data_domain: None,
             read_only: false,
             migrations: Vec::new(),
+            history: HistoryRules::new(),
             files: None,
             per_person: false,
         }
@@ -308,6 +317,8 @@ pub struct Host {
     /// Who makes the app's calls outside (`http.fetch`); `None`: nothing is reachable.
     outside: Option<Arc<dyn Outside>>,
     ai: Option<Arc<dyn Ai>>,
+    /// The failures a developer asked for (`stackforge simulate fail`); `None` but in dev.
+    faults: Option<Arc<Faults>>,
 }
 
 /// An operation of another app the manifest consumes (`bridges.consumes`).
@@ -521,6 +532,7 @@ impl Host {
                 path.as_deref(),
                 &resource.name,
                 &resource.migrations,
+                &resource.history,
                 resource.read_only,
             )?;
             events.extend(applied.into_iter().map(|name| HostEvent::Migrated {
@@ -551,6 +563,7 @@ impl Host {
             inbox: None,
             outside: None,
             ai: None,
+            faults: None,
         };
         Ok((host, events))
     }
@@ -772,6 +785,19 @@ impl Host {
         self.ai = Some(ai);
     }
 
+    /// Makes the app's calls fail as `faults` asks: for the runtime of `stackforge dev` only.
+    pub fn serve_faults(&mut self, faults: Arc<Faults>) {
+        self.faults = Some(faults);
+    }
+
+    /// The work of a call that passed every check, unless a developer asked it to fail.
+    fn simulated(&self, call: &check::Call, work: impl FnOnce() -> OpResult) -> OpResult {
+        match &self.faults {
+            Some(faults) => faults.around(&call.op, call.resource.as_deref(), work),
+            None => work(),
+        }
+    }
+
     /// Calls `listener` for each later event (audit entries).
     pub fn on_event(&mut self, listener: impl Fn(HostEvent) + Send + Sync + 'static) {
         self.listener = Some(Box::new(listener));
@@ -959,7 +985,9 @@ impl Host {
                 return self.business_event(&call, &actor);
             }
             if call.op == "rate.take" {
-                return lock(&self.store).take_rate(&call.args, &self.setup.clock.now());
+                return self.simulated(&call, || {
+                    lock(&self.store).take_rate(&call.args, &self.setup.clock.now())
+                });
             }
             if host::is_person_op(&call.op) {
                 return self.person_op(&call, &actor);
@@ -1045,11 +1073,13 @@ impl Host {
         if sensitive {
             self.record(&call, "allow", None, &actor, Some(resource), None);
         }
-        let result = if resource.kind == ResourceKind::Secret {
-            self.secret(resource, person.as_deref())
-        } else {
-            self.execute(&call, resource, started, streamed)
-        };
+        let result = self.simulated(&call, || {
+            if resource.kind == ResourceKind::Secret {
+                self.secret(resource, person.as_deref())
+            } else {
+                self.execute(&call, resource, started, streamed)
+            }
+        });
         match result {
             Err(error) if error.kind == ErrorKind::PermissionDenied => {
                 self.deny(&call, &actor, Some(resource), error)
@@ -1118,13 +1148,15 @@ impl Host {
     /// but a person's ticket.
     fn person_op(&self, call: &check::Call, actor: &Actor) -> OpResult {
         let person = self.setup.people.person_of(actor)?;
-        let store = lock(&self.store);
-        if call.op == "person.preferences.put" {
-            let value = people::preferences_value(&call.args)?;
-            store.set_preferences(&person, value.as_deref())?;
-            return Ok(json!({}));
-        }
-        people::preferences_reply(store.preferences(&person)?.as_deref())
+        self.simulated(call, || {
+            let store = lock(&self.store);
+            if call.op == "person.preferences.put" {
+                let value = people::preferences_value(&call.args)?;
+                store.set_preferences(&person, value.as_deref())?;
+                return Ok(json!({}));
+            }
+            people::preferences_reply(store.preferences(&person)?.as_deref())
+        })
     }
 
     /// An op guarded by a Trust permission instead of a resource (`email.send`, the directory):
@@ -1171,7 +1203,7 @@ impl Host {
             .grants
             .iter()
             .any(|g| g == "directory.teams.read");
-        match call.op.as_str() {
+        self.simulated(call, || match call.op.as_str() {
             "people.get" => Ok(people::get(&self.setup.people, &call.args, with_teams)),
             "people.search" => Ok(people::search(&self.setup.people, &call.args, with_teams)),
             "ai.models" => match &self.ai {
@@ -1181,7 +1213,7 @@ impl Host {
             "teams.list" => Ok(people::teams(&self.setup.people)),
             "notification.send" => self.notify(&call.args),
             _ => self.send_mail(call, actor),
-        }
+        })
     }
 
     /// A bridge call: a consumed operation, the permission `bridges.consume`, an unmodified
@@ -1257,7 +1289,7 @@ impl Host {
             person: &person,
             request_id: call.request_id.as_deref(),
         };
-        match bridges.call(&request) {
+        match self.simulated(call, || bridges.call(&request)) {
             Ok(answer) => {
                 self.record(call, "allow", None, actor, None, Some(PERMISSION));
                 Ok(answer)
@@ -1288,7 +1320,7 @@ impl Host {
             );
             return self.deny(&audited, actor, None, error);
         };
-        match admin.call(&call.op, &call.args, &person) {
+        match self.simulated(call, || admin.call(&call.op, &call.args, &person)) {
             Err(error) if error.kind == ErrorKind::PermissionDenied => {
                 self.deny(&audited, actor, None, error)
             }
@@ -1347,13 +1379,15 @@ impl Host {
         let request = http::request(url, &call.args)?;
         self.take("http_calls", 1)?;
         self.record(&audited, "allow", None, actor, None, Some(permission));
-        let outside = self.outside.as_ref().ok_or_else(|| {
-            HostError::new(
-                ErrorKind::Unavailable,
-                "This host does not call outside addresses.",
-            )
-        })?;
-        outside.call(&request).map(http::reply)
+        self.simulated(&audited, || {
+            let outside = self.outside.as_ref().ok_or_else(|| {
+                HostError::new(
+                    ErrorKind::Unavailable,
+                    "This host does not call outside addresses.",
+                )
+            })?;
+            outside.call(&request).map(http::reply)
+        })
     }
 
     /// A call to a model. Audited once it is over, with the model, the tokens and the cost: a
@@ -1408,38 +1442,45 @@ impl Host {
             Actor::User(id) => Some(id.as_str()),
             Actor::Job(_) | Actor::None => None,
         };
-        let asked = match &self.ai {
-            Some(ai) => ai.generate(
-                AiCall {
-                    app: &self.setup.app_id,
-                    person,
-                    args: &args,
-                },
-                listener,
-            ),
-            None => Err(HostError::new(
-                ErrorKind::AiNotConfigured,
-                "The Organization has not set up AI yet.",
-            )),
-        };
-        let outcome = match asked {
-            Ok(outcome) => outcome,
-            Err(error) => return self.deny(&audited, actor, None, error),
-        };
-        let details = outcome.details.to_string();
-        self.record_with(
-            &audited,
-            ("allow", None),
-            actor,
-            None,
-            Some(permission),
-            Some(&details),
-        );
-        let result = outcome.answer?;
-        if let Some(key) = key {
-            lock(&self.store).remember_ai_answer(key, &digest, &result, &self.setup.clock.now())?;
-        }
-        Ok(result)
+        self.simulated(&audited, || {
+            let asked = match &self.ai {
+                Some(ai) => ai.generate(
+                    AiCall {
+                        app: &self.setup.app_id,
+                        person,
+                        args: &args,
+                    },
+                    listener,
+                ),
+                None => Err(HostError::new(
+                    ErrorKind::AiNotConfigured,
+                    "The Organization has not set up AI yet.",
+                )),
+            };
+            let outcome = match asked {
+                Ok(outcome) => outcome,
+                Err(error) => return self.deny(&audited, actor, None, error),
+            };
+            let details = outcome.details.to_string();
+            self.record_with(
+                &audited,
+                ("allow", None),
+                actor,
+                None,
+                Some(permission),
+                Some(&details),
+            );
+            let result = outcome.answer?;
+            if let Some(key) = key {
+                lock(&self.store).remember_ai_answer(
+                    key,
+                    &digest,
+                    &result,
+                    &self.setup.clock.now(),
+                )?;
+            }
+            Ok(result)
+        })
     }
 
     fn send_mail(&self, call: &check::Call, actor: &Actor) -> OpResult {
@@ -1540,10 +1581,10 @@ impl Host {
         for run in starts.into_iter().flatten() {
             let text = |key: &str| run.get(key).and_then(Value::as_str).unwrap_or_default();
             // The events of an app wait in its queue, which is one for all its handlers.
-            let (needs, called) = if text("kind") == "timer" {
-                (ResourceKind::Schedule, text("name"))
-            } else {
-                (ResourceKind::Queue, WORK_DATABASE)
+            let (needs, called) = match text("kind") {
+                "timer" => (ResourceKind::Schedule, text("name")),
+                "workflow" => (ResourceKind::Job, text("name")),
+                _ => (ResourceKind::Queue, WORK_DATABASE),
             };
             let resources = &self.setup.resources;
             if !resources
@@ -1694,6 +1735,7 @@ impl Host {
                 let result = match call.op.as_str() {
                     "database.batch" => db.batch(args, clock, started, room),
                     "database.run" => db.runs(clock, |work, _| work.find(args)),
+                    "database.search" => db.search(args, clock, started, room),
                     _ => db.query(args, clock, started, room),
                 };
                 if room.is_some() {
@@ -1858,6 +1900,8 @@ fn seen_of(op: &str, raw: &Value) -> (Option<String>, Option<String>) {
                 0 | 1 => sql.to_owned(),
                 more => format!("({more} statements) {sql}"),
             }),
+        // What was looked for is a value: a trace shows only where.
+        None if op == "database.search" => text("table").map(|t| t.chars().take(128).collect()),
         None => text("sql").map(str::to_owned),
     };
     (target, detail)
