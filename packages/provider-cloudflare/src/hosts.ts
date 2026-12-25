@@ -1436,6 +1436,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return this.#open() ? (this.#config?.digest ?? null) : null;
   }
 
+  /** The name of this host (`<org>/<app>`), as the front door names it. */
+  protected hostName(): string {
+    return (this.#open() ? this.#config?.name : undefined) ?? this.ctx.id.toString();
+  }
+
   override async alarm(): Promise<void> {
     await this.wake();
   }

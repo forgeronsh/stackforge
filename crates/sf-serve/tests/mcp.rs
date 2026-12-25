@@ -305,6 +305,11 @@ fn connect(org: &Org, person: &str, client: &str, replay: bool) -> Value {
         "{}",
         consent.body
     );
+    assert!(
+        consent.body.contains("you go back to <strong>"),
+        "{}",
+        consent.body
+    );
     let csrf = consent
         .body
         .split("name=\"csrf\" value=\"")

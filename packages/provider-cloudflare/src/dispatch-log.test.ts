@@ -99,7 +99,7 @@ describe("appCode tails", () => {
     },
   };
   const run = async (SF_APP_TAIL?: string) => {
-    await appCode({ SF_APP_CODE: "loader", SF_LOADER, SF_APP_TAIL }, store, "d1")
+    await appCode({ SF_APP_CODE: "loader", SF_LOADER, SF_APP_TAIL }, store, "d1", "acme/app")
       .entrypoint({ host: null })
       .fetch(new Request("https://x/"));
     await new Promise((r) => setTimeout(r, 0));

@@ -36,6 +36,19 @@ export type Batch = {
 const forbidden =
   /^\s*(create|alter|drop|attach|detach|pragma|vacuum|reindex|begin|commit|rollback|savepoint|release)\b/i;
 
+/** What SQLite reads as no word of a statement: quoted text and names, comments. */
+const quoted =
+  /'[^']*(?:'|$)|"[^"]*(?:"|$)|`[^`]*(?:`|$)|\[[^\]]*(?:\]|$)|--[^\n]*|\/\*[^]*?(?:\*\/|$)/g;
+
+/** Whether `sql` is, or holds after a comment or another statement, one an app may not run. */
+const isForbidden = (sql: string): boolean =>
+  forbidden.test(sql) ||
+  (/;|--|\/\*/.test(sql) &&
+    sql
+      .replace(quoted, (text) => (/^(?:--|\/\*)/.test(text) ? " " : "x"))
+      .split(";")
+      .some((statement) => forbidden.test(statement)));
+
 /** The host's own tables beside the app's: its migrations, its runs. */
 const hidden = /\b_sf_(run|step|wait|signal|approval|answer|host)\b/i;
 
@@ -285,7 +298,7 @@ export class AppDatabase {
   }
 
   #run(statement: Statement, index: number): QueryResult {
-    if (forbidden.test(statement.sql)) {
+    if (isForbidden(statement.sql)) {
       throw new Failure(
         hostError(
           "forbidden_statement",

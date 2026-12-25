@@ -174,10 +174,12 @@ describe("the front door of an Organization", () => {
   it("goes back only to a path of the same address, and serves nothing elsewhere", async () => {
     const eve = (await org("addPerson", { name: "Eve2", email: "eve2@acme.test" })) as string;
     const { token } = (await org("startSession", eve, "passkey")) as { token: string };
-    const coded = await at(`${SIGN_IN}/?app=hello&return=//evil.test/x`, {
-      cookie: `__Host-sf_org=${token}`,
-    });
-    expect(new URL(coded.headers.get("location") ?? "").searchParams.get("return")).toBe("/");
+    for (const elsewhere of ["//evil.test/x", "/%09/evil.test/x", "/%0A/evil.test/x"]) {
+      const coded = await at(`${SIGN_IN}/?app=hello&return=${elsewhere}`, {
+        cookie: `__Host-sf_org=${token}`,
+      });
+      expect(new URL(coded.headers.get("location") ?? "").searchParams.get("return")).toBe("/");
+    }
     expect((await at("https://nope-acme.forgeron.test/")).status).toBe(404);
     expect((await at("https://hello.acme.other.test/")).status).toBe(404);
     expect((await at(`${SIGN_IN}/?app=nope`, { cookie: `__Host-sf_org=${token}` })).status).toBe(
@@ -741,6 +743,25 @@ describe("the Administration ops of an Organization", () => {
       value: {},
     });
     expect(await org("person", plain)).toMatchObject({ disabled: true });
+  });
+
+  it("keeps an active admin, whoever holds the teams and the members", async () => {
+    const people = (await org("people")) as { id: string; teams: string[]; disabled: boolean }[];
+    const admins = people.filter((p) => p.teams.includes("admin") && !p.disabled);
+    const [last, ...others] = admins as [(typeof admins)[0], ...typeof admins];
+    await admin("admin.teams.put", { id: "hr", name: "HR" }, last.id);
+    await org("setTeamPermissions", last.id, "hr", ["members.write", "teams.write"]);
+    const hr = (await org("addPerson", { name: "Hugo", email: "hugo@admin.test" })) as string;
+    await org("addToTeam", hr, "hr");
+    for (const { id } of others) await org("removeFromTeam", id, "admin");
+    const refused = { ok: false, kind: "precondition_failed" };
+    const out = { team: "admin", person: last.id, member: false };
+    expect(await admin("admin.teams.set_member", out, hr)).toMatchObject(refused);
+    const off = { person: last.id, disabled: true };
+    expect(await admin("admin.members.set_disabled", off, hr)).toMatchObject(refused);
+    for (const { id } of others) await org("addToTeam", id, "admin");
+    expect(await admin("admin.teams.set_member", out, last.id)).toMatchObject({ ok: true });
+    await org("addToTeam", last.id, "admin");
   });
 
   it("lists the Marketplace for anyone, takes requests, and lets only an admin install", async () => {

@@ -165,6 +165,7 @@ impl sf_host::Admin for AdminFor {
                 let (team, person) = (text("team"), text("person"));
                 let members = admin.org.members();
                 if args.get("member").and_then(Value::as_bool) == Some(true) {
+                    members.may_give_teams(by, &[team]).map_err(member)?;
                     members.add_to_team(team, person).map_err(member)?;
                 } else {
                     drop(members);
@@ -489,6 +490,11 @@ fn invite(admin: &OrgAdmin, args: &Value, by: &str) -> OpResult {
         .and_then(Value::as_array)
         .map(|t| t.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
+    admin
+        .org
+        .members()
+        .may_give_teams(by, &teams)
+        .map_err(member)?;
     // The link goes to the address only: the admin never sees the token.
     let _link = admin.org.invite(email, &teams, Some(by)).map_err(member)?;
     let normalized = sf_core::access::invitation::normalize_email(email);
@@ -1126,6 +1132,40 @@ mod tests {
                 &f.camille,
             )
             .unwrap();
+    }
+
+    #[test]
+    fn a_person_puts_others_only_in_teams_whose_permissions_they_hold() {
+        let f = fixture("escalation");
+        {
+            let members = f.org.members();
+            members.put_team("hr", "HR").unwrap();
+            members
+                .set_team_permissions(&f.camille, "hr", &["members.write", "teams.write"])
+                .unwrap();
+            members.add_to_team("hr", &f.jules).unwrap();
+        }
+        let join = |team: &str| {
+            f.admin.call(
+                "admin.teams.set_member",
+                &json!({ "team": team, "person": f.jules, "member": true }),
+                &f.jules,
+            )
+        };
+        assert_eq!(join("admin").unwrap_err().kind, ErrorKind::PermissionDenied);
+        join("hr").unwrap();
+        let invite = |team: &str| {
+            f.admin.call(
+                "admin.members.invite",
+                &json!({ "email": "zoe@moreau.fr", "teams": [team] }),
+                &f.jules,
+            )
+        };
+        assert_eq!(
+            invite("admin").unwrap_err().kind,
+            ErrorKind::PermissionDenied
+        );
+        invite("hr").unwrap();
     }
 
     #[test]

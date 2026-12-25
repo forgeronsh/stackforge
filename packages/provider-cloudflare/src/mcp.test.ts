@@ -193,6 +193,16 @@ describe("the MCP address of an Organization", () => {
       body: JSON.stringify({ client_name: "C", redirect_uris: [REDIRECT] }),
     });
     const { client_id: client } = (await registered.json()) as { client_id: string };
+    // The consent says where the browser goes back: a client gives itself its name.
+    const asked = form({
+      client_id: client,
+      redirect_uri: REDIRECT,
+      response_type: "code",
+      code_challenge: CHALLENGE,
+      code_challenge_method: "S256",
+    });
+    const consent = await at(`${SIGN_IN}/authorize?${asked}`, { cookie: eve.cookie });
+    expect(await consent.text()).toContain(`<strong>${new URL(REDIRECT).host}</strong>`);
     const query = form({
       client_id: client,
       redirect_uri: "https://evil.test/cb",

@@ -151,6 +151,8 @@ export function addressOf(uri: string): Address | null {
     }
   }
   if (port !== null && !/^[0-9]+$/.test(port)) return null;
+  // The characters of a name or of an address, and no other: the host goes into a page's policy.
+  if (!/^(?:[A-Za-z0-9._-]*|\[[0-9A-Fa-f:.]+\])$/.test(host)) return null;
   return { scheme: scheme.toLowerCase(), host: host.toLowerCase(), port, rest };
 }
 
@@ -210,7 +212,7 @@ function redirectUrisOf(document: Record<string, unknown>): string[] | Refused {
   return uris;
 }
 
-const isControl = (c: string): boolean => {
+export const isControl = (c: string): boolean => {
   const code = c.codePointAt(0) ?? 0;
   return code < 0x20 || (code >= 0x7f && code <= 0x9f);
 };

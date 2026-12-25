@@ -101,7 +101,9 @@ export class AppHostObject extends BaseAppHost {
 
   protected override appCode(): AppCode | null {
     const digest = this.codeDigest();
-    return digest === null ? null : appCode(this.env as PlatformBindings, this.codeStore(), digest);
+    return digest === null
+      ? null
+      : appCode(this.env as PlatformBindings, this.codeStore(), digest, this.hostName());
   }
 
   protected override mailer({ org, app }: { org: string; app: string }): AppMailer | null {
@@ -119,7 +121,7 @@ export class AppHostObject extends BaseAppHost {
       request,
       env,
       exports,
-      appCode(env, this.codeStore(), target.digest),
+      appCode(env, this.codeStore(), target.digest, target.host),
       (work) => this.ctx.waitUntil(work),
     );
   }
@@ -299,8 +301,8 @@ export function platformDoor(
     accounts: () => env.SF_ACCOUNTS.get(env.SF_ACCOUNTS.idFromName("accounts")),
     control: () => env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control")),
     appHost: (name) => euStub(env.SF_APP_HOST, name),
-    code: (_org, _app, digest) =>
-      digest === null ? NOTHING_LIVE : appCode(env, codeStore, digest),
+    code: (org, app, digest) =>
+      digest === null ? NOTHING_LIVE : appCode(env, codeStore, digest, `${org}/${app}`),
     capability: (props) => ctx.exports.HostCapability({ props }),
     later: (work) => ctx.waitUntil(work),
     ...(codeStore === null ? {} : { assets: storeAssets(codeStore) }),

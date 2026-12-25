@@ -256,6 +256,15 @@ pub(crate) fn connector_name(org_name: &str) -> String {
 // Authorization.
 
 /// A refusal of the authorization endpoint that cannot go back to the client: shown.
+/// Where a client's address leads, as the consent screen says it: a name anyone may take.
+fn destination(uri: &str) -> String {
+    match sf_members::address(uri) {
+        Some(a) if a.scheme == "https" => a.host,
+        Some(a) if a.scheme != "http" => format!("an app ({}://)", a.scheme),
+        _ => "an app on this computer".to_owned(),
+    }
+}
+
 fn refused_page(text: &str) -> Response<Body> {
     page(
         StatusCode::BAD_REQUEST,
@@ -474,13 +483,15 @@ impl McpSite {
         } else {
             format!(" ({})", escape(&from))
         };
+        let to = destination(params.get("redirect_uri").map_or("", String::as_str));
         page(
             StatusCode::OK,
             &format!("Connect {}", client.name),
             &format!(
-                "<p><strong>{}</strong>{from} asks to use your apps of {}, as you: it will see and do what you can, nothing more.</p>{list}<p>You can end this connection at any time.</p><form method=\"post\" action=\"/authorize\">{hidden}<input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><button class=\"fg-btn fg-btn-primary fg-btn-lg\" name=\"decision\" value=\"allow\">Allow</button><button class=\"fg-btn fg-btn-ghost fg-btn-lg\" name=\"decision\" value=\"deny\">Cancel</button></form>",
+                "<p><strong>{}</strong>{from} asks to use your apps of {}, as you: it will see and do what you can, nothing more.</p><p>If you allow it, you go back to <strong>{}</strong>. Cancel if you did not start this yourself.</p>{list}<p>You can end this connection at any time.</p><form method=\"post\" action=\"/authorize\">{hidden}<input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><button class=\"fg-btn fg-btn-primary fg-btn-lg\" name=\"decision\" value=\"allow\">Allow</button><button class=\"fg-btn fg-btn-ghost fg-btn-lg\" name=\"decision\" value=\"deny\">Cancel</button></form>",
                 escape(&client.name),
                 escape(self.org.org_name()),
+                escape(&to),
             ),
         )
     }

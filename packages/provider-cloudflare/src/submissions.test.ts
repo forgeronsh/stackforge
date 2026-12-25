@@ -703,6 +703,34 @@ describe("an Organization in the Developer Program", () => {
     expect(await control("grantsFor", place)).toEqual([]);
   }, 90_000);
 
+  it("has a bundle sealed for the account whose profile holds the app, and no other", async () => {
+    const ivo = await developer("ivo");
+    await ivo.call("POST", "/v1/developer", { name: "Ivo" });
+    expect((await publish(ivo, "1.0.0", "ivo.notes")).state).toMatchObject({
+      state: "published",
+    });
+    // An Organization of someone else takes the same handle.
+    const maud = await developer("maud");
+    await maud.call("POST", "/v1/developer", { name: "Maud" });
+    await makeOrganization(maud, "ivo");
+    const archive = await notesBundle("2.0.0", "ivo.notes");
+    const read = await readZip(archive as Uint8Array<ArrayBuffer>);
+    if (!read.ok) throw new Error("the fixture does not unzip");
+    const bundle = await bundleDigest(
+      BundleSchema.parse(JSON.parse(new TextDecoder().decode(read.files.get("bundle.json")))),
+    );
+    await maud.call("PUT", `/v1/blobs/${sha256(archive)}`, archive);
+    const ask = {
+      app: "ivo.notes",
+      bundle: sha256(archive),
+      analysis: { analyzer: "0.0.0", errors: 0, warnings: 0, bundle },
+    };
+    expect((await maud.call("POST", "/v1/seal", ask)).body).toMatchObject({
+      error: { code: "SF6022" },
+    });
+    expect((await ivo.call("POST", "/v1/seal", ask)).status).toBe(200);
+  }, 90_000);
+
   it("gets exceptional permissions in advance, for one app, until they are withdrawn", async () => {
     const vic = await developer("vic");
     await vic.call("POST", "/v1/developer", { name: "Vic" });

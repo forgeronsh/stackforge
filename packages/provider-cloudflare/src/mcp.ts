@@ -355,7 +355,7 @@ class McpSite {
     const nonce = crypto.randomUUID().replaceAll("-", "");
     return html(
       consentPage(
-        { name: client.name, from },
+        { name: client.name, from, to: destination(params.get("redirect_uri") ?? "") },
         await this.#name(),
         apps.map((a) => a.name),
         hidden,
@@ -874,6 +874,13 @@ interface Caller {
   /** The grant's id: the session the app sees for this person. */
   session: string;
   assurance: Assurance;
+}
+
+/** Where a client's address leads, as the consent screen says it: a name anyone may take. */
+function destination(uri: string): string {
+  const a = addressOf(uri);
+  if (a?.scheme === "https") return a.host;
+  return a === null || a.scheme === "http" ? "an app on this computer" : `an app (${a.scheme}://)`;
 }
 
 /** The CSP `form-action` sources a consent form needs: where the client's addresses are. */

@@ -418,6 +418,26 @@ impl Members {
             .collect())
     }
 
+    /// Whether `by` may put someone in `teams`: they must hold every platform permission those
+    /// give (no escalation).
+    ///
+    /// # Errors
+    /// `Escalation` with what `by` lacks.
+    pub fn may_give_teams(&self, by: &str, teams: &[&str]) -> Result<(), MemberError> {
+        let mut given = Vec::new();
+        for team in teams {
+            given.extend(self.team_permissions(team)?);
+        }
+        let held = self.platform_permissions(by)?;
+        let missing = platform::catalog()
+            .missing_to_grant(held.iter().copied(), given.iter().map(String::as_str));
+        if missing.is_empty() {
+            Ok(())
+        } else {
+            Err(MemberError::Escalation(missing))
+        }
+    }
+
     /// Gives a team platform permissions, as `by` (who must hold them all: no escalation).
     /// What is stored is the fewest grants that give the same.
     ///

@@ -775,7 +775,14 @@ pub(crate) fn session_cookie(name: &str, value: &str, max_age: i64) -> String {
 /// A path of the same site to go back to: anything else goes to `/`.
 pub(crate) fn safe_return(back: Option<&str>) -> String {
     match back {
-        Some(b) if b.starts_with('/') && !b.starts_with("//") && !b.contains('\\') => b.to_owned(),
+        // A browser drops a tab or a new line from an address before it reads it.
+        Some(b)
+            if b.starts_with('/')
+                && !b.starts_with("//")
+                && !b.contains(|c: char| c == '\\' || c.is_control()) =>
+        {
+            b.to_owned()
+        }
         _ => "/".to_owned(),
     }
 }
@@ -1037,6 +1044,7 @@ mod tests {
         assert_eq!(safe_return(Some("//evil.example")), "/");
         assert_eq!(safe_return(Some("https://evil.example")), "/");
         assert_eq!(safe_return(Some("/\\evil.example")), "/");
+        assert_eq!(safe_return(Some("/\t/evil.example")), "/");
         assert_eq!(safe_return(None), "/");
     }
 
