@@ -165,6 +165,8 @@ pub struct Org {
     /// The accounts being connected or renewed.
     accounts: Running,
     on_mail: Box<dyn Fn(SentMail) + Send + Sync>,
+    /// Woken when a push is to leave ([`crate::push::run`]).
+    pub(crate) pushes: tokio::sync::Notify,
 }
 
 /// The members' database, in the state folder.
@@ -220,6 +222,7 @@ impl Org {
             state_dir: state_dir.to_path_buf(),
             accounts: Running::default(),
             on_mail: Box::new(on_mail),
+            pushes: tokio::sync::Notify::new(),
         })
     }
 
@@ -905,6 +908,10 @@ impl SignInSite {
         if !from_own_pages(&request) {
             return page(StatusCode::FORBIDDEN, "Not from this address", "");
         }
+        if crate::push_page::is_own_path(request.uri().path()) {
+            return crate::push_page::answer(org, request).await;
+        }
+        let device = crate::push_page::device_of(&request);
         let method = request.method().clone();
         let path = request.uri().path().to_owned();
         let query = parse_form(request.uri().query().unwrap_or(""));
@@ -932,6 +939,9 @@ impl SignInSite {
         match (method, path.as_str()) {
             (Method::GET, "/") => {
                 if let Some(token) = signed_in {
+                    if app.is_empty() && crate::push_page::comes_back(&back) {
+                        return redirect(&back, None);
+                    }
                     return org.handshake(token, &app, &back).unwrap_or_else(|| {
                         page(StatusCode::OK, "Signed in", "<p>You are signed in.</p>")
                     });
@@ -960,7 +970,7 @@ impl SignInSite {
                     .members()
                     .check_sign_in_code(&email, &field("code"), now());
                 match checked {
-                    Ok(person) => self.signed_in(&person, &app, &back),
+                    Ok(person) => self.signed_in(&person, &app, &back, device.as_deref()),
                     Err(MemberError::Code(_)) => code_form(
                         &email,
                         &app,
@@ -982,7 +992,7 @@ impl SignInSite {
                     now(),
                 );
                 match accepted {
-                    Ok(person) => self.signed_in(&person, &app, &back),
+                    Ok(person) => self.signed_in(&person, &app, &back, device.as_deref()),
                     Err(MemberError::Invitation(_) | MemberError::InvitationUnknown) => {
                         invite_form(
                             org,
@@ -1036,7 +1046,7 @@ impl SignInSite {
                     crate::company::finish(&ours, &query, flow.as_ref())
                 });
                 let response = match done.await {
-                    Ok(Ok(token)) => self.opened(&token, &app, &back),
+                    Ok(Ok(token)) => self.opened(&token, &app, &back, device.as_deref()),
                     Ok(Err(why)) => email_form(org, &app, &back, Some(why)),
                     Err(_) => error_page(),
                 };
@@ -1058,7 +1068,13 @@ impl SignInSite {
     }
 
     /// Starts the Organization session, sets its cookie, and goes on to the app.
-    fn signed_in(&self, person: &str, app: &str, back: &str) -> Response<Body> {
+    fn signed_in(
+        &self,
+        person: &str,
+        app: &str,
+        back: &str,
+        device: Option<&str>,
+    ) -> Response<Body> {
         let org = &self.0;
         let Ok((_id, token)) = org
             .members()
@@ -1066,7 +1082,7 @@ impl SignInSite {
         else {
             return error_page();
         };
-        self.opened(&token, app, back)
+        self.opened(&token, app, back, device)
     }
 
     /// Answers the company's directory (SCIM 2.0), which gives its token and no cookie.
@@ -1116,13 +1132,18 @@ impl SignInSite {
         })
     }
 
-    /// Sets the cookie of the Organization session just started, and goes on to the app.
-    fn opened(&self, token: &str, app: &str, back: &str) -> Response<Body> {
+    /// Sets the cookie of the Organization session just started, and goes on to the app. `device`:
+    /// the browser, when it shows pushes.
+    fn opened(&self, token: &str, app: &str, back: &str, device: Option<&str>) -> Response<Body> {
         let org = &self.0;
+        crate::push_page::signed_in(org, device, token);
         let cookie = session_cookie(ORG_COOKIE, token, org.config.policy.idle);
-        let response = org
-            .handshake(token, app, back)
-            .unwrap_or_else(|| page(StatusCode::OK, "Signed in", "<p>You are signed in.</p>"));
+        let response = if app.is_empty() && crate::push_page::comes_back(back) {
+            redirect(back, None)
+        } else {
+            org.handshake(token, app, back)
+                .unwrap_or_else(|| page(StatusCode::OK, "Signed in", "<p>You are signed in.</p>"))
+        };
         with_cookie(response, &cookie)
     }
 }
@@ -1296,7 +1317,7 @@ pub(crate) fn not_connected_page(why: &str) -> Response<Body> {
     )
 }
 
-fn error_page() -> Response<Body> {
+pub(crate) fn error_page() -> Response<Body> {
     page(
         StatusCode::INTERNAL_SERVER_ERROR,
         "Something went wrong",
@@ -1360,7 +1381,12 @@ fn or(text: &str) -> String {
     format!("<div class=\"fg-or\">{text}</div>")
 }
 
-fn email_form(org: &Org, app: &str, back: &str, message: Option<&str>) -> Response<Body> {
+pub(crate) fn email_form(
+    org: &Org,
+    app: &str,
+    back: &str,
+    message: Option<&str>,
+) -> Response<Body> {
     let query = format!("app={}&return={}", encode(app), encode(back));
     let (company, only) = company_link(org, &query);
     let company = match (company.as_str(), only) {

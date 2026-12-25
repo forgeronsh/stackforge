@@ -30,10 +30,11 @@ const Hidden = ({ go }: { go: Continue }) => (
 );
 
 /**
- * Whether a page of this address waits for the sign-in: the consent screen of the MCP address, or
- * an approval to sign.
+ * Whether a page of this address waits for the sign-in: the consent screen of the MCP address, an
+ * approval to sign, or the notifications of this device and what they open.
  */
-export const comesBack = (go: Continue): boolean => /^\/(?:authorize|approve)\?/.test(go.return);
+export const comesBack = (go: Continue): boolean =>
+  /^\/(?:(?:authorize|approve)\?|_sf\/push(?:\?|$|\/open\/\d+$))/.test(go.return);
 
 /** The address to go on to once signed in. */
 export const continueUrl = (go: Continue): string => {
@@ -189,6 +190,8 @@ export function page(options: {
   approval?: Pick<AskedApproval, "app" | "run" | "step">;
   heading?: string;
   css?: string;
+  /** Where the manifest of a page that a phone keeps on its home screen is. */
+  manifest?: string;
 }): string {
   const { title, children, go, nonce } = options;
   const data =
@@ -206,6 +209,7 @@ export function page(options: {
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="referrer" content="same-origin" />
         <link rel="icon" href={FORGERON_ICON} />
+        {options.manifest === undefined ? null : <link rel="manifest" href={options.manifest} />}
         <title>{title}</title>
         <style nonce={nonce} dangerouslySetInnerHTML={{ __html: options.css ?? KIT_CSS }} />
       </head>

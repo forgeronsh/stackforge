@@ -127,6 +127,15 @@ export interface OutgoingNotification {
   tag: string | null;
   /** The message it tells (`msg_…`): its mail leaves only if this stays unread. */
   message: string | null;
+  /** What the devices of the person show, when the app asked for it. */
+  push?: OutgoingPush;
+}
+
+export interface OutgoingPush {
+  title: string;
+  body: string | null;
+  tag: string | null;
+  urgent: boolean;
 }
 
 /** When the mail of a message leaves: once the notification stayed unread, at once, or never. */
@@ -581,13 +590,16 @@ export class Host {
     // An op without resource is guarded by its Trust permission, and is a sensitive access.
     const permission = (permissionOps as Record<string, string | undefined>)[call.op];
     if (permission !== undefined) {
-      if (!this.#setup.grants.includes(permission)) {
+      const pushes =
+        call.op === "notification.send" && (call.args as { push?: unknown }).push !== undefined;
+      const missing = [permission, ...(pushes ? ["notifications.push"] : [])].find(
+        (needed) => !this.#setup.grants.includes(needed),
+      );
+      if (missing !== undefined) {
         return deny(
-          fail(
-            "permission_denied",
-            `The permission \`${permission}\` is not granted to this app.`,
-            { permission },
-          ),
+          fail("permission_denied", `The permission \`${missing}\` is not granted to this app.`, {
+            permission: missing,
+          }),
           actor,
         );
       }
@@ -1693,7 +1705,21 @@ export class Host {
       );
     }
     const { person, title, body = null, link = null, tag = null, message = null } = a;
-    const id = await this.#deps.notify?.({ person, title, body, link, tag, message });
+    const push = a.push && {
+      title: a.push.title,
+      body: a.push.body ?? null,
+      tag: a.push.tag ?? null,
+      urgent: a.push.urgent ?? false,
+    };
+    const id = await this.#deps.notify?.({
+      person,
+      title,
+      body,
+      link,
+      tag,
+      message,
+      ...(push && { push }),
+    });
     return id === undefined
       ? { id: this.#deps.nextId("ntf"), status: "captured" }
       : { id, status: "delivered" };

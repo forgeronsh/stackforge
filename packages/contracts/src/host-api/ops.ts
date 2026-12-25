@@ -1245,6 +1245,21 @@ export const operations = {
         .optional(),
       /** The mail with the same id leaves only if this one stays unread. */
       message: MessageId.optional(),
+      /**
+       * Shows it on the phones and computers its person added too, guarded by the Trust permission
+       * `notifications.push`. It opens the same `link`, and waits a minute for the person to see
+       * the notification in the app first.
+       */
+      push: z
+        .strictObject({
+          title: z.string().min(1).max(100),
+          body: z.string().max(300).optional(),
+          /** Takes the place of the one shown with the same tag (`deal-42`). */
+          tag: z.string().min(1).max(64).optional(),
+          /** Leaves at once, and may wake a sleeping phone. */
+          urgent: z.boolean().optional(),
+        })
+        .optional(),
     }),
     result: z.strictObject({
       id: z.string(),
