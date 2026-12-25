@@ -27,7 +27,11 @@ import { usePages, type Pages } from "./use-pages.ts";
 export type Creating =
   | { kind: "deal"; stageId?: string; company?: { id: string; name: string } }
   | { kind: "company" }
-  | { kind: "person"; company?: { id: string; name: string }; dealId?: string }
+  | {
+      kind: "person";
+      company?: { id: string; name: string };
+      deal?: { id: string; personIds: readonly string[] };
+    }
   | { kind: "list" };
 
 export interface Colleague {
@@ -112,7 +116,11 @@ function useChanges() {
       ...(undo ? { actionProps: { children: "Undo", onClick } } : {}),
     });
   };
-  return { act, say, live: <T extends { id: string }>(rows: readonly T[]) => patched(rows, patches) };
+  return {
+    act,
+    say,
+    live: <T extends { id: string }>(rows: readonly T[]) => patched(rows, patches),
+  };
 }
 
 /** The colleagues, with those that a record names and the first list leaves out. */
@@ -177,8 +185,7 @@ export function Store({ children, wait }: { children: ReactNode; wait: (e?: Erro
       write: writes,
       manage: writes && mayManage({ id, manager }, settings.manage),
       settings: manager,
-      deal: (deal) =>
-        writes && mayChangeDeal({ id, manager }, settings.changeDeals, deal.ownerId),
+      deal: (deal) => writes && mayChangeDeal({ id, manager }, settings.changeDeals, deal.ownerId),
     },
     creating,
     setCreating,
