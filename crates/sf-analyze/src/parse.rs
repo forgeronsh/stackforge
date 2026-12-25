@@ -31,6 +31,7 @@ pub const SDK_FUNCTIONS: &[&str] = &[
     "query",
     "importer",
     "exporter",
+    "document",
     "job",
     "schedule",
     "workflow",

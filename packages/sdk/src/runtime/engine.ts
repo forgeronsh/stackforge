@@ -48,6 +48,7 @@ import type { OperationDefinition, RateLimit } from "../operations.ts";
 import type { MailStatusDelivery, WebhookDelivery } from "../trigger.ts";
 import { decode, toJson } from "./codec.ts";
 import { WriteConflict, Writes, kyselyFor, type Progress } from "./database.ts";
+import { afterDeletes } from "./documents.ts";
 import { filesOf } from "./files.ts";
 import { HostSession, MAIN, fromHostError, toBase64, type HostTransport } from "./host.ts";
 import { hostFetch } from "./http.ts";
@@ -220,11 +221,16 @@ export class Engine {
   /** Ends when the last run that waits for its turn is done (`#turn`). */
   #lastTurn: Promise<void> = Promise.resolve();
   readonly #grants: Set<string>;
+  /** What a batch that deletes rows deletes as well. */
+  readonly #closing: ReturnType<typeof afterDeletes>;
   /** Steps of jobs, only for a host that does not answer step.get / step.put (P1-17). */
   readonly #steps = new Map<string, unknown>();
 
   constructor(options: EngineOptions) {
     this.registry = new Registry(options.sources);
+    this.#closing = afterDeletes(
+      [...this.registry.documents].map(([name, { table }]) => ({ name, table })),
+    );
     this.#options = options;
     this.#grants = new Set(options.grants ?? this.registry.permissions);
   }
@@ -620,6 +626,7 @@ export class Engine {
           by: caller.person.id,
           action: scope.action,
         })),
+        this.#closing,
       ),
       ...(emits === undefined ? {} : { emits }),
       syncWork: [],

@@ -165,6 +165,14 @@ export {
   type RouteOptions,
 } from "./route.ts";
 export {
+  document,
+  type DocumentCode,
+  type DocumentDefinition,
+  type DocumentOptions,
+  type DocumentRight,
+  type RichText,
+} from "./document.ts";
+export {
   exporter,
   importer,
   type ExporterDefinition,

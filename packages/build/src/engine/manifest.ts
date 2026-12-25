@@ -167,6 +167,15 @@ async function fromDefinitions(
   );
   for (const { options } of transfers)
     workflows[String(options["work"])] = optional({ why: text(options["description"]) });
+  // A document is an action, and the channel its changes are told on.
+  const channels = Object.fromEntries(
+    defs
+      .filter((d) => d.kind === "action" && text(d.options["document"]) !== undefined)
+      .map(({ name, options: { access, document } }) => [
+        String(document),
+        { access, send: access, presence: true, authorize: name },
+      ]),
+  );
   const ownResources = isRecord(o["resources"]) ? o["resources"] : {};
 
   return {
@@ -293,7 +302,7 @@ async function fromDefinitions(
       ...(transfers.length > 0 ? { blob: withTransfers(ownResources["blob"]) } : {}),
       secrets: recordOf(o["secrets"]),
       personSecrets: isRecord(o["personSecrets"]) ? o["personSecrets"] : {},
-      realtime: isRecord(o["realtime"]) ? o["realtime"] : {},
+      realtime: { ...(isRecord(o["realtime"]) ? o["realtime"] : {}), ...channels },
     },
     permissions: isRecord(o["permissions"]) ? o["permissions"] : {},
     connectors: isRecord(o["connectors"]) ? o["connectors"] : {},

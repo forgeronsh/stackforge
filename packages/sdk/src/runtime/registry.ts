@@ -1,3 +1,5 @@
+import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
+
 import {
   declaredSecrets,
   declaredPersonSecrets,
@@ -21,6 +23,7 @@ import type { OperationDefinition } from "../operations.ts";
 import type { RouteDefinition } from "../route.ts";
 import type { WorkflowDefinition } from "../workflow.ts";
 import { checkRelations } from "./columns.ts";
+import { documentOf, type Carried } from "./documents.ts";
 import { workOf } from "./transfer.ts";
 
 const BUILT_IN_LEVELS = ["read", "write", "delete", "admin"] as const;
@@ -50,6 +53,8 @@ export class Registry {
   readonly publicApis = new Map<string, ServiceDefinition>();
   /** The operations of other apps this one consumes (Bridges v1), by name. */
   readonly consumes = new Map<string, Branded>();
+  /** The texts edited by several people, by name: each is an action and a channel. */
+  readonly documents = new Map<string, Carried>();
   readonly all: Branded[] = [];
 
   constructor(sources: readonly Source[]) {
@@ -75,6 +80,8 @@ export class Registry {
           throw new TypeError(`Two ${info.kind} definitions are named \`${info.name}\`.`);
         }
         target.set(info.name, definition as never);
+        const document = documentOf(definition);
+        if (document !== undefined) this.#document(info.name, document);
         const work = workOf(definition);
         if (work === undefined) continue;
         if (this.workflows.has(work.name))
@@ -86,8 +93,23 @@ export class Registry {
       throw new TypeError("No app() definition: give the default export of app.ts.");
     this.app = app;
     checkRelations(this.tables);
+    for (const [name, { channel, table }] of this.documents) {
+      if (channel in (app.realtime ?? {}))
+        throw new TypeError(`The channel \`${channel}\` is the one of the document \`${name}\`.`);
+      if (!this.tables.has(table))
+        throw new TypeError(`The document \`${name}\` needs the table \`${table}\`.`);
+    }
     for (const { options } of this.workflows.values())
       for (const event of options.waitsFor ?? []) this.awaited.add(event);
+  }
+
+  #document(name: string, document: Carried): void {
+    this.documents.set(name, document);
+    const { saved } = document;
+    if (saved === undefined) return;
+    // No event of the app has this name: the host alone runs it, when it is due.
+    const options = { name, event: `document:${name}` };
+    this.handlers.set(name, { name, options, run: saved } as unknown as HandlerDefinition);
   }
 
   #mapFor(kind: DefinitionKind): Map<string, unknown> | undefined {
@@ -130,9 +152,17 @@ export class Registry {
     }
   }
 
-  /** The realtime channels app.ts declares. */
+  /** The realtime channels: those app.ts declares, and one per document. */
+  get realtime(): Record<string, RealtimeChannelRule> {
+    const ofDocuments = [...this.documents.values()].map((d) => [d.channel, d.rule] as const);
+    return {
+      ...(this.app.realtime as Record<string, RealtimeChannelRule> | undefined),
+      ...Object.fromEntries(ofDocuments),
+    };
+  }
+
   get channels(): string[] {
-    return Object.keys(this.app.realtime ?? {});
+    return Object.keys(this.realtime);
   }
 
   /** Every access level of the app: built-in and its own. */

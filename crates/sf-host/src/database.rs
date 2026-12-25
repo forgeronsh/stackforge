@@ -51,6 +51,15 @@ const TRANSFER_TABLES: &str =
     "CREATE TABLE IF NOT EXISTS _sf_transfer (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL,
   by TEXT, at TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL)";
 
+/// The texts several people edit at once, as the SDK writes them (`DOCUMENT_TABLES` of host-core).
+const DOCUMENT_TABLES: &str =
+    "CREATE TABLE IF NOT EXISTS _sf_doc (document TEXT NOT NULL, key TEXT NOT NULL,
+  epoch INTEGER NOT NULL DEFAULT 0, edited_at TEXT, people TEXT NOT NULL DEFAULT '{}',
+  PRIMARY KEY (document, key)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS _sf_doc_update (id INTEGER PRIMARY KEY AUTOINCREMENT,
+  document TEXT NOT NULL, key TEXT NOT NULL, part INTEGER, data BLOB NOT NULL);
+CREATE INDEX IF NOT EXISTS _sf_doc_update_of ON _sf_doc_update (document, key, id)";
+
 /// A migration of the bundle (`migrations/<timestamp>_<name>.sql`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Migration {
@@ -126,7 +135,7 @@ impl Database {
         conn.execute_batch(&format!(
             "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;
              CREATE TABLE IF NOT EXISTS {MIGRATIONS_TABLE} (name TEXT PRIMARY KEY, digest TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')));
-             {SHARED_TABLES}; {FIELD_TABLES}; {HISTORY_TABLES}; {TRANSFER_TABLES}"
+             {SHARED_TABLES}; {FIELD_TABLES}; {HISTORY_TABLES}; {TRANSFER_TABLES}; {DOCUMENT_TABLES}"
         ))
         .and_then(|()| history::forget(&conn))
         .map_err(open_error)?;

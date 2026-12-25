@@ -176,6 +176,35 @@ describe("the real engine", () => {
     ]);
   });
 
+  it("gives a document the channel its changes are told on", async () => {
+    const root = project();
+    writeFileSync(
+      join(root, "modules/tasks/actions/body.action.ts"),
+      `import { action } from "@stackforge/sdk";
+import { z } from "zod";
+const options = { name: "tasks.body", description: "The text.", access: "read", write: "write", document: "tasks-body", interfaces: [], input: z.object({}), output: z.object({}) };
+export const body = action(options, async () => ({}));
+`,
+    );
+    const { hello, request } = start(root);
+    await hello();
+    const body = { kind: "action", module: "tasks", name: "tasks.body", location: at("x") };
+    const load = await request("load", {
+      entry: "app.ts",
+      skeleton: skeleton([...defs(), body as never]),
+    });
+    expect(load.reply).toMatchObject({ type: "result" });
+    const built = await request("bundle", { out_dir: "out", mode: "development" });
+    expect(built.reply).toMatchObject({ type: "result" });
+    const manifest = ManifestSchema.parse(
+      JSON.parse(readFileSync(join(root, "out/manifest.json"), "utf8")),
+    );
+    expect(manifest.actions["tasks.body"]?.interfaces).toEqual([]);
+    expect(manifest.resources.realtime).toEqual({
+      "tasks-body": { access: "read", send: "read", presence: true, authorize: "tasks.body" },
+    });
+  });
+
   it("gives the same digest for the same source", async () => {
     const root = project();
     const { hello, request } = start(root);

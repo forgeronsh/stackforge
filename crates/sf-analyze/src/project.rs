@@ -96,7 +96,7 @@ impl Decl<'_> {
     /// query name, the folder for the rest.
     fn module(&self) -> String {
         match (self.function, &self.name) {
-            ("action" | "query" | "importer" | "exporter" | "route", Some(name)) => {
+            ("action" | "query" | "importer" | "exporter" | "document" | "route", Some(name)) => {
                 name.split('.').next().unwrap_or(name).to_owned()
             }
             _ => self.folder.clone(),
@@ -122,6 +122,7 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
         ],
         "importer" => &["name", "description", "access", "into", "match"],
         "exporter" => &["name", "description", "access", "from", "filter", "columns"],
+        "document" => &["name", "description", "access", "write", "table"],
         "job" => &["name", "cron", "timezone", "description"],
         "schedule" => &["name", "description"],
         "workflow" => &["name", "description", "waitsFor"],
@@ -169,6 +170,7 @@ fn required_fields(function: &str) -> &'static [&'static str] {
         "action" | "query" => &["name", "access", "input"],
         "importer" => &["name", "access", "into", "row"],
         "exporter" => &["name", "access", "from", "columns"],
+        "document" => &["name", "access", "write", "table"],
         "job" => &["name", "cron"],
         "schedule" | "workflow" => &["name", "input"],
         "handler" => &["name", "event"],
@@ -198,6 +200,7 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
         "webhook" | "mail" | "trigger" => &["triggers/"],
         "importer" => &["imports/"],
         "exporter" => &["exports/"],
+        "document" => &["documents/"],
         "workflow" => &["workflows/"],
         "message" => &["messages/"],
         "route" => &["routes/"],
@@ -216,7 +219,7 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
 /// The skeleton kind of a declaration (worker/1 `DefinitionKind`), when it has one.
 fn skeleton_kind(function: &str) -> Option<&'static str> {
     Some(match function {
-        "action" | "importer" | "exporter" => "action",
+        "action" | "importer" | "exporter" | "document" => "action",
         "query" => "query",
         "job" => "job",
         "page" => "page",
@@ -507,7 +510,7 @@ fn check_fields(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
                 }
                 if matches!(
                     d.function,
-                    "action" | "query" | "importer" | "exporter" | "route"
+                    "action" | "query" | "importer" | "exporter" | "document" | "route"
                 ) && o.get("description").is_none()
                 {
                     findings.push(
@@ -690,7 +693,7 @@ fn check_names(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
         let Some(name) = &d.name else { continue };
         if matches!(
             d.function,
-            "action" | "query" | "importer" | "exporter" | "route"
+            "action" | "query" | "importer" | "exporter" | "document" | "route"
         ) {
             let folder = &d.folder;
             if folder != "app" && !name.starts_with(&format!("{folder}.")) {
@@ -1053,15 +1056,17 @@ fn check_access(decls: &[Decl<'_>], levels: &HashSet<String>, findings: &mut Vec
     for d in decls {
         if !matches!(
             d.function,
-            "action" | "query" | "importer" | "exporter" | "route" | "page" | "view"
+            "action" | "query" | "importer" | "exporter" | "document" | "route" | "page" | "view"
         ) {
             continue;
         }
-        if let Some(node) = d.field("access")
-            && let Some(s) = node.as_str()
-            && !levels.contains(s)
-        {
-            findings.push(unknown_level(d.path, node.range, s));
+        for key in ["access", "write"] {
+            if let Some(node) = d.field(key)
+                && let Some(s) = node.as_str()
+                && !levels.contains(s)
+            {
+                findings.push(unknown_level(d.path, node.range, s));
+            }
         }
     }
 }
@@ -1669,11 +1674,12 @@ fn build_manifest(
     let mut schedules = Map::new();
     let mut workflows = Map::new();
     let mut provides = Map::new();
+    let mut channels = Map::new();
     let mut database = false;
     for d in decls {
         let Some(name) = d.name.clone() else { continue };
         match d.function {
-            "action" | "query" | "importer" | "exporter" => {
+            "action" | "query" | "importer" | "exporter" | "document" => {
                 let mut a = Map::new();
                 a.insert("module".to_owned(), json!(d.module()));
                 insert_opt(&mut a, "description", d.field("description"));
@@ -1686,6 +1692,20 @@ fn build_manifest(
                     }),
                 );
                 insert_opt(&mut a, "access", d.field("access"));
+                if d.function == "document" {
+                    // The SDK gives both schemas, and its changes are told on a channel. Only the
+                    // pages speak its format.
+                    for field in ["input", "output"] {
+                        a.insert(field.to_owned(), json!(format!("{name}.{field}")));
+                    }
+                    a.insert("interfaces".to_owned(), json!([]));
+                    let mut c = Map::new();
+                    insert_opt(&mut c, "access", d.field("access"));
+                    insert_opt(&mut c, "send", d.field("access"));
+                    c.insert("presence".to_owned(), json!(true));
+                    c.insert("authorize".to_owned(), json!(name));
+                    channels.insert(name.replace('.', "-"), Json::Object(c));
+                }
                 if matches!(d.function, "importer" | "exporter") {
                     // The SDK gives both schemas, and the work behind the action is a workflow.
                     for field in ["input", "output"] {
@@ -1707,12 +1727,11 @@ fn build_manifest(
                         .and_then(Node::to_json)
                         .unwrap_or(json!(false)),
                 );
-                a.insert(
-                    "interfaces".to_owned(),
+                a.entry("interfaces").or_insert_with(|| {
                     d.field("interfaces")
                         .and_then(Node::to_json)
-                        .unwrap_or_else(|| Json::Array(enabled_list.clone())),
-                );
+                        .unwrap_or_else(|| Json::Array(enabled_list.clone()))
+                });
                 a.insert(
                     "cliArgs".to_owned(),
                     d.field("cliArgs")
@@ -1955,13 +1974,14 @@ fn build_manifest(
             .and_then(Node::to_json)
             .unwrap_or(json!({})),
     );
-    resources.insert(
-        "realtime".to_owned(),
-        app_resources
-            .and_then(|r| r.get("realtime"))
-            .and_then(Node::to_json)
-            .unwrap_or(json!({})),
-    );
+    let mut realtime = app_resources
+        .and_then(|r| r.get("realtime"))
+        .and_then(Node::to_json)
+        .unwrap_or(json!({}));
+    if let Some(own) = realtime.as_object_mut() {
+        own.append(&mut channels);
+    }
+    resources.insert("realtime".to_owned(), realtime);
 
     // Bridges consumed stay out of the static manifest in phase 1: manifest/4 requires the
     // provider's hash, which only the deployment knows (agreed with the build worker).
