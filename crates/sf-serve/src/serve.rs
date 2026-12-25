@@ -871,18 +871,25 @@ impl Server {
         if let Some(queue) = &mail {
             let mail_sink = Arc::clone(&sink);
             let hosts = known.mcp.clone();
-            beside.push(tokio::spawn(Arc::clone(queue).run(move |event| {
-                // The app reads what became of its mail (`email.get`); an app that left does not.
-                let (app, mail, news) = event.news();
-                let host = hosts.get(app).and_then(|app| (app.host)());
-                if let Some(host) = host
-                    && let Err(error) = host.mail_news(mail, &news)
-                {
-                    let text = format!("{app}: what became of a mail is not noted ({error})");
-                    mail_sink(ServeEvent::Server(ServerEvent::Warning(text)));
-                }
-                mail_sink(ServeEvent::Server(ServerEvent::Mail(event)));
-            })));
+            let news_sink = Arc::clone(&sink);
+            beside.push(tokio::spawn(Arc::clone(queue).run(
+                move |event| mail_sink(ServeEvent::Server(ServerEvent::Mail(event))),
+                move |app, mail, news| {
+                    // An app that left the server is told nothing.
+                    let Some(app_known) = hosts.get(app) else {
+                        return true;
+                    };
+                    let Some(host) = (app_known.host)() else {
+                        return false;
+                    };
+                    let told = host.mail_news(mail, news);
+                    if let Err(error) = &told {
+                        let text = format!("{app}: what became of a mail is not noted ({error})");
+                        news_sink(ServeEvent::Server(ServerEvent::Warning(text)));
+                    }
+                    told.is_ok()
+                },
+            )));
         }
         if let Some(backups) = backups {
             let backup_sink = Arc::clone(&sink);
@@ -1173,6 +1180,7 @@ fn boot_app(
             )),
             mailer: mailer(mail, &spec.name),
             webhooks: bundle.webhooks.clone(),
+            mail_triggers: bundle.mail_triggers.clone(),
             faults: None,
         },
     )?;

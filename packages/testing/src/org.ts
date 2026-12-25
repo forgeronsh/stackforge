@@ -9,6 +9,7 @@ import {
   RunFilter,
   hostError,
   type AuditEvent,
+  type OpResult,
 } from "@stackforge/contracts/host-api";
 import {
   BUILT_IN_TEAMS,
@@ -69,6 +70,8 @@ export interface OrgFakeOptions {
   telemetry?: Record<string, Telemetry>;
   /** What each app may use (`HostFake.quotas`), by address label. */
   quotas?: Record<string, AppQuotas>;
+  /** The addresses the apps no longer write to, latest first. */
+  blockedMail?: OpResult<"admin.mail.blocked">["addresses"];
   now?: () => string;
   /** The Forgeron apps the Marketplace offers; installing one puts it in `apps`. */
   marketplace?: MarketplaceApp[];
@@ -128,6 +131,8 @@ export class OrgFake {
     expires_at: string;
   }[] = [];
   readonly marketplaceApps: MarketplaceApp[];
+  /** The addresses the apps no longer write to, latest first. */
+  readonly blockedMail: OpResult<"admin.mail.blocked">["addresses"];
   readonly marketplaceRequests: MarketplaceRequest[] = [];
   readonly #audit: () => AuditEvent[];
   readonly #telemetry: Record<string, Telemetry>;
@@ -154,6 +159,7 @@ export class OrgFake {
       this.teams.set(id, { name: t.name, permissions: [...(t.permissions ?? [])] });
     this.apps = new Map(Object.entries(options.apps ?? {}));
     this.marketplaceApps = options.marketplace ?? [];
+    this.blockedMail = [...(options.blockedMail ?? [])];
     this.#audit = options.audit ?? (() => []);
     this.#telemetry = options.telemetry ?? {};
     this.#quotas = options.quotas ?? {};
@@ -383,6 +389,16 @@ export class OrgFake {
         const quotas = this.#quotasOf(args.app);
         quotas.set(args.name, args.limit);
         return quotas.read().then((all) => all.find((q) => q.name === args.name));
+      }
+      case "admin.mail.blocked": {
+        const found = this.blockedMail.filter((a) => a.email.includes(args.search ?? ""));
+        const limit = args.limit ?? 100;
+        return { addresses: found.slice(0, limit), more: found.length > limit };
+      }
+      case "admin.mail.unblock": {
+        const at = this.blockedMail.findIndex((a) => a.email === args.email.toLowerCase());
+        if (at >= 0) this.blockedMail.splice(at, 1);
+        return { unblocked: at >= 0 };
       }
       default:
         return refuse("unknown_op", `No Administration op \`${op}\`.`);

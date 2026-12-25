@@ -311,6 +311,10 @@ pub enum HostCallOp {
     AdminQuotasGet,
     #[serde(rename = "admin.quotas.set")]
     AdminQuotasSet,
+    #[serde(rename = "admin.mail.blocked")]
+    AdminMailBlocked,
+    #[serde(rename = "admin.mail.unblock")]
+    AdminMailUnblock,
 }
 impl ::std::convert::TryFrom<&str> for HostCallOp {
     type Error = self::error::ConversionError;
@@ -401,6 +405,8 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AdminErrorsList => f.write_str("admin.errors.list"),
             Self::AdminQuotasGet => f.write_str("admin.quotas.get"),
             Self::AdminQuotasSet => f.write_str("admin.quotas.set"),
+            Self::AdminMailBlocked => f.write_str("admin.mail.blocked"),
+            Self::AdminMailUnblock => f.write_str("admin.mail.unblock"),
         }
     }
 }
@@ -480,6 +486,8 @@ impl ::std::str::FromStr for HostCallOp {
             "admin.errors.list" => Ok(Self::AdminErrorsList),
             "admin.quotas.get" => Ok(Self::AdminQuotasGet),
             "admin.quotas.set" => Ok(Self::AdminQuotasSet),
+            "admin.mail.blocked" => Ok(Self::AdminMailBlocked),
+            "admin.mail.unblock" => Ok(Self::AdminMailUnblock),
             _ => Err("invalid value".into()),
         }
     }

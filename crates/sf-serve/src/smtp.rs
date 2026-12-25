@@ -23,6 +23,8 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use sf_host::{CapturedMail, MailNews};
 use tokio::sync::Notify;
 
+use crate::sign_in::SIGN_IN_LABEL;
+
 const DB_FILE: &str = "mail.sqlite";
 /// The waits before each new try: a mail is given up after the last one, two days in all.
 const RETRIES: [i64; 9] = [30, 120, 600, 1_800, 3_600, 10_800, 21_600, 43_200, 86_400];
@@ -92,14 +94,11 @@ pub enum MailEvent {
     Sent {
         id: String,
         app: String,
-        /// The id the app knows the mail by.
-        mail: String,
     },
     /// It will be tried again.
     Delayed {
         id: String,
         app: String,
-        mail: String,
         error: String,
         attempts: u32,
     },
@@ -107,31 +106,43 @@ pub enum MailEvent {
     Failed {
         id: String,
         app: String,
-        mail: String,
         error: String,
     },
 }
 
-impl MailEvent {
-    /// Whose mail it is, its id in that app, and what the app reads of it (`email.get`).
-    #[must_use]
-    pub fn news(&self) -> (&str, &str, MailNews) {
-        let (app, mail, status, reason) = match self {
-            Self::Sent { app, mail, .. } => (app, mail, "sent", None),
-            Self::Delayed {
-                app, mail, error, ..
-            } => (app, mail, "delayed", Some(error.clone())),
-            Self::Failed {
-                app, mail, error, ..
-            } => (app, mail, "failed", Some(error.clone())),
-        };
-        let news = MailNews {
-            status,
-            email: None,
-            reason,
-        };
-        (app, mail, news)
-    }
+/// An address the apps no longer write to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Blocked {
+    pub email: String,
+    /// `bounced`: it does not exist; `complained`: its owner reported a mail as spam.
+    pub why: String,
+    pub reason: Option<String>,
+    /// The app whose mail came back.
+    pub app: String,
+    /// Seconds since the epoch.
+    pub at: i64,
+}
+
+/// Why a mail does not leave for a blocked address.
+const BLOCKED: &str = "This address refused a mail before, or its owner reported one as spam.";
+
+/// The statuses an app reads (`email.get`), as the queue writes them down.
+const STATUSES: [&str; 6] = [
+    "sent",
+    "delayed",
+    "failed",
+    "blocked",
+    "bounced",
+    "complained",
+];
+
+/// Whether a refusal says that the address itself does not exist: 5.1.0 to 5.1.6 and 5.1.10 of
+/// RFC 3463 and RFC 7505 speak of the recipient, 5.1.7 and 5.1.8 of the sender.
+fn no_such_address(error: &str) -> bool {
+    error
+        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .filter_map(|word| word.trim_end_matches('.').strip_prefix("5.1."))
+        .any(|detail| matches!(detail, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "10"))
 }
 
 /// The queue at one moment, for the metrics and `host status`.
@@ -217,7 +228,13 @@ impl MailQueue {
                state TEXT NOT NULL DEFAULT 'waiting',
                attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL,
                expires INTEGER, error TEXT, done_at INTEGER);
-             CREATE INDEX IF NOT EXISTS mail_next ON mail (state, next_at);",
+             CREATE INDEX IF NOT EXISTS mail_next ON mail (state, next_at);
+             CREATE TABLE IF NOT EXISTS news (
+               seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, app TEXT NOT NULL,
+               mail TEXT NOT NULL, status TEXT NOT NULL, email TEXT, reason TEXT);
+             CREATE TABLE IF NOT EXISTS blocked (
+               email TEXT PRIMARY KEY, why TEXT NOT NULL, reason TEXT, app TEXT NOT NULL,
+               at INTEGER NOT NULL);",
         )?;
         // A queue of before the apps could follow their mails has no such column.
         if db
@@ -356,17 +373,27 @@ impl MailQueue {
         };
         let mut events = Vec::new();
         for (id, app, recipients, eml, attempts, expires, mail) in due {
+            let of = (app.as_str(), mail.as_str());
             if expires.is_some_and(|e| e <= now) {
                 let error = "it could not be sent before it expired".to_owned();
-                self.finish(&id, "failed", Some(&error), now)?;
-                events.push(MailEvent::Failed {
-                    id,
-                    app,
-                    mail,
-                    error,
-                });
+                self.finish(&id, of, "failed", Some(&error), now)?;
+                events.push(MailEvent::Failed { id, app, error });
                 continue;
             }
+            // A sign-in code goes to whoever asks for it: the list is the apps' alone.
+            let recipients = if app == SIGN_IN_LABEL {
+                recipients
+            } else {
+                match self.allowed(of, &recipients, now)? {
+                    Some(left) => left,
+                    None => {
+                        self.finish(&id, of, "failed", Some(BLOCKED), now)?;
+                        let error = BLOCKED.to_owned();
+                        events.push(MailEvent::Failed { id, app, error });
+                        continue;
+                    }
+                }
+            };
             // Told before it leaves: a disk that can no longer be written stops the mail, where
             // it would else leave again at every turn.
             let wait = RETRIES.get(attempts as usize).copied();
@@ -377,8 +404,8 @@ impl MailQueue {
             // The lock is not held while the provider answers: apps keep queueing.
             match self.send(&recipients, &eml) {
                 Ok(()) => {
-                    self.finish(&id, "sent", None, now)?;
-                    events.push(MailEvent::Sent { id, app, mail });
+                    self.finish(&id, of, "sent", None, now)?;
+                    events.push(MailEvent::Sent { id, app });
                 }
                 Err((error, for_good)) => {
                     match wait.filter(|_| !for_good) {
@@ -390,22 +417,23 @@ impl MailQueue {
                                 "UPDATE mail SET next_at = ?2, error = ?3 WHERE id = ?1",
                                 params![id, next, error],
                             )?;
+                            self.keep_news(of, "delayed", None, Some(&error), now)?;
                             events.push(MailEvent::Delayed {
                                 id,
                                 app,
-                                mail,
                                 error,
                                 attempts: attempts.saturating_add(1),
                             });
                         }
                         None => {
-                            self.finish(&id, "failed", Some(&error), now)?;
-                            events.push(MailEvent::Failed {
-                                id,
-                                app,
-                                mail,
-                                error,
-                            });
+                            let to: Vec<String> =
+                                serde_json::from_str(&recipients).unwrap_or_default();
+                            // Of several recipients, the answer does not say which one it is.
+                            if let ([email], true) = (to.as_slice(), no_such_address(&error)) {
+                                self.returned(of, email, "bounced", Some(&error), now)?;
+                            }
+                            self.finish(&id, of, "failed", Some(&error), now)?;
+                            events.push(MailEvent::Failed { id, app, error });
                         }
                     }
                 }
@@ -437,34 +465,182 @@ impl MailQueue {
             })
     }
 
-    /// Ends a mail: its content is erased.
+    /// The recipients of a mail the apps may still write to, `None` when there is none left; the
+    /// app is told of the others.
+    fn allowed(
+        &self,
+        of: (&str, &str),
+        recipients: &str,
+        now: i64,
+    ) -> Result<Option<String>, MailError> {
+        let to: Vec<String> = serde_json::from_str(recipients).unwrap_or_default();
+        let mut left = Vec::new();
+        for email in to {
+            let blocked = self
+                .db()
+                .prepare("SELECT 1 FROM blocked WHERE email = ?1")?
+                .exists(params![email.to_lowercase()])?;
+            if blocked {
+                self.keep_news(of, "blocked", Some(&email), Some(BLOCKED), now)?;
+            } else {
+                left.push(email);
+            }
+        }
+        // An address no longer readable is for `send` to refuse.
+        Ok((!left.is_empty()).then(|| serde_json::to_string(&left).unwrap_or_default()))
+    }
+
+    /// Ends a mail: its content is erased, and its app is to be told.
     fn finish(
         &self,
         id: &str,
+        of: (&str, &str),
         state: &str,
         error: Option<&str>,
         now: i64,
     ) -> Result<(), rusqlite::Error> {
-        self.db()
-            .execute(
-                "UPDATE mail SET state = ?2, error = ?3, eml = NULL, done_at = ?4 WHERE id = ?1",
-                params![id, state, error, now],
-            )
-            .map(|_| ())
+        let mut db = self.db();
+        let both = db.transaction()?;
+        both.execute(
+            "UPDATE mail SET state = ?2, error = ?3, eml = NULL, done_at = ?4 WHERE id = ?1",
+            params![id, state, error, now],
+        )?;
+        insert_news(&both, of, state, None, error, now)?;
+        both.commit()
+    }
+
+    /// Keeps what became of the mail `of` (its app, its id there) until the app knows it.
+    fn keep_news(
+        &self,
+        of: (&str, &str),
+        status: &str,
+        email: Option<&str>,
+        reason: Option<&str>,
+        now: i64,
+    ) -> Result<(), rusqlite::Error> {
+        insert_news(&self.db(), of, status, email, reason, now)
+    }
+
+    /// A mail came back from `email` for good (`bounced`, `complained`): no app writes there
+    /// again.
+    fn returned(
+        &self,
+        of: (&str, &str),
+        email: &str,
+        why: &str,
+        reason: Option<&str>,
+        now: i64,
+    ) -> Result<(), rusqlite::Error> {
+        let mut db = self.db();
+        let both = db.transaction()?;
+        both.execute(
+            "INSERT OR REPLACE INTO blocked (email, why, reason, app, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![email.to_lowercase(), why, reason, of.0, now],
+        )?;
+        insert_news(&both, of, why, Some(email), reason, now)?;
+        both.commit()
+    }
+
+    /// Hands over the news kept, in their order. `tell` gives back false when the app cannot
+    /// take one now: it is handed over again at the next turn.
+    fn tell(&self, tell: &impl Fn(&str, &str, &MailNews) -> bool) -> Result<(), MailError> {
+        type News = (i64, String, String, String, Option<String>, Option<String>);
+        let all: Vec<News> = self
+            .db()
+            .prepare(
+                "SELECT seq, app, mail, status, email, reason FROM news ORDER BY seq LIMIT 200",
+            )?
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })?
+            .collect::<Result<_, _>>()?;
+        for (seq, app, mail, status, email, reason) in all {
+            let status = STATUSES.into_iter().find(|s| *s == status);
+            let told = status.is_none_or(|status| {
+                let news = MailNews {
+                    status,
+                    email,
+                    reason,
+                };
+                tell(&app, &mail, &news)
+            });
+            if told {
+                self.db()
+                    .execute("DELETE FROM news WHERE seq = ?1", params![seq])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The addresses no app writes to any more, latest first; `search`: that hold this text.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub(crate) fn blocked(&self, search: &str, limit: usize) -> Result<Vec<Blocked>, MailError> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let found = self
+            .db()
+            .prepare(
+                "SELECT email, why, reason, app, at FROM blocked WHERE instr(email, ?1) > 0
+                 ORDER BY at DESC, email LIMIT ?2",
+            )?
+            .query_map(params![search.to_lowercase(), limit], |r| {
+                Ok(Blocked {
+                    email: r.get(0)?,
+                    why: r.get(1)?,
+                    reason: r.get(2)?,
+                    app: r.get(3)?,
+                    at: r.get(4)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(found)
+    }
+
+    /// Lets the apps write to an address again; false when it was not blocked.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub(crate) fn unblock(&self, email: &str) -> Result<bool, MailError> {
+        let removed = self.db().execute(
+            "DELETE FROM blocked WHERE email = ?1",
+            params![email.to_lowercase()],
+        )?;
+        Ok(removed > 0)
     }
 
     /// Sends the queue until the task is aborted: at once when a mail arrives, else when the
     /// next one is due.
-    pub(crate) async fn run(self: Arc<Self>, on_event: impl Fn(MailEvent) + Send + 'static) {
+    ///
+    /// `on_news` tells an app what became of one of its mails (its label, the mail's id there);
+    /// false: not now, tell it again.
+    pub(crate) async fn run(
+        self: Arc<Self>,
+        on_event: impl Fn(MailEvent) + Send + 'static,
+        on_news: impl Fn(&str, &str, &MailNews) -> bool + Send + Sync + 'static,
+    ) {
+        let on_news = Arc::new(on_news);
         loop {
-            let queue = Arc::clone(&self);
+            let (queue, on_news) = (Arc::clone(&self), Arc::clone(&on_news));
             let done = tokio::task::spawn_blocking(move || {
                 let at = now();
                 queue.db().execute(
                     "DELETE FROM mail WHERE done_at IS NOT NULL AND done_at < ?1",
                     params![at.saturating_sub(TRACE_SECONDS)],
                 )?;
+                queue.db().execute(
+                    "DELETE FROM news WHERE at < ?1",
+                    params![at.saturating_sub(TRACE_SECONDS)],
+                )?;
                 let events = queue.send_due(at)?;
+                queue.tell(&*on_news)?;
                 let next: Option<i64> = queue.db().query_row(
                     "SELECT min(next_at) FROM mail WHERE state = 'waiting'",
                     [],
@@ -488,6 +664,25 @@ impl MailQueue {
             let _woken = tokio::time::timeout(wait, self.wake.notified()).await;
         }
     }
+}
+
+fn insert_news(
+    db: &Connection,
+    (app, mail): (&str, &str),
+    status: &str,
+    email: Option<&str>,
+    reason: Option<&str>,
+    now: i64,
+) -> Result<(), rusqlite::Error> {
+    // The mails of the sign-in have nobody to tell.
+    if app == SIGN_IN_LABEL {
+        return Ok(());
+    }
+    db.execute(
+        "INSERT INTO news (at, app, mail, status, email, reason) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![now, app, mail, status, email, reason],
+    )
+    .map(drop)
 }
 
 /// An SMTP error with its cause: lettre's own text leaves the cause out.
@@ -706,6 +901,73 @@ mod tests {
         assert_eq!(contents(&queue), 0);
         assert_eq!(queue.stats().unwrap().failed, 2);
         let _cleaned = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_address_that_does_not_exist_is_written_to_once() {
+        let (port, received) = provider(vec!["550 5.1.1 no such person", "250 ok", "250 ok"]);
+        let (dir, queue) = queue("bounced", port);
+        let mut first = mail();
+        first.to[0].email = "Gone@acme.test".into();
+        first.bcc.clear();
+        queue.push("notes", &first, None).unwrap();
+        queue.send_due(now()).unwrap();
+        // Another mail, of another app: it leaves for the others alone.
+        let mut second = mail();
+        second.to[0].email = "gone@acme.test".into();
+        queue.push("crm", &second, None).unwrap();
+        queue.send_due(now()).unwrap();
+        assert_eq!(received.recv().unwrap().0, ["<hidden@acme.test>"]);
+        // A sign-in code leaves all the same.
+        queue.push(SIGN_IN_LABEL, &first, Some(600)).unwrap();
+        queue.send_due(now()).unwrap();
+        assert_eq!(received.recv().unwrap().0, ["<Gone@acme.test>"]);
+
+        let told = Mutex::new(Vec::new());
+        let news = |ready: bool| {
+            queue
+                .tell(&|app: &str, mail: &str, news: &MailNews| {
+                    let email = news.email.clone().unwrap_or_default();
+                    told.lock()
+                        .unwrap()
+                        .push(format!("{app} {mail} {} {email}", news.status));
+                    ready
+                })
+                .unwrap();
+            std::mem::take(&mut *told.lock().unwrap())
+        };
+        let all = [
+            "notes eml_0001 bounced Gone@acme.test",
+            "notes eml_0001 failed ",
+            "crm eml_0001 blocked gone@acme.test",
+            "crm eml_0001 sent ",
+        ];
+        assert_eq!(news(false), all, "kept while the app cannot take them");
+        assert_eq!(news(true), all);
+        assert!(news(true).is_empty());
+
+        let blocked = queue.blocked("GONE", 10).unwrap();
+        assert_eq!(blocked.len(), 1);
+        assert_eq!(
+            (blocked[0].why.as_str(), blocked[0].app.as_str()),
+            ("bounced", "notes")
+        );
+        assert!(queue.unblock("Gone@acme.test").unwrap());
+        assert!(!queue.unblock("Gone@acme.test").unwrap());
+        let _cleaned = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_a_missing_recipient_is_a_bounce() {
+        assert!(no_such_address(
+            "permanent error (550): 5.1.1 <a@b.fr> unknown"
+        ));
+        assert!(no_such_address("550-5.1.10 null MX"));
+        assert!(!no_such_address(
+            "permanent error (554): 5.7.1 looks like spam"
+        ));
+        assert!(!no_such_address("553 5.1.8 sender address rejected"));
+        assert!(!no_such_address("550 blocked by 15.1.1.1"));
     }
 
     #[test]

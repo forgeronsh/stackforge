@@ -117,6 +117,7 @@
                           "event",
                           "schedule",
                           "webhook",
+                          "mail",
                           "workflow",
                           "bridge"
                         ]
