@@ -13,6 +13,8 @@ export const FormField = z.object({
   hint: z.string().max(200).default(""),
   placeholder: z.string().max(120).default(""),
   optional: z.boolean().default(false),
+  /** Said before the answer when it names the request: "Access to" Tasks. */
+  lead: z.string().max(40).default(""),
 });
 export type FormFieldValue = z.output<typeof FormField>;
 export type FieldKind = FormFieldValue["kind"];
@@ -59,7 +61,7 @@ export function titleFrom(
   values: ValuesOf,
 ): string {
   const text = fields.find((f) => f.kind === "text" && values[f.id]?.trim());
-  if (text) return values[text.id]!.trim().slice(0, 200);
+  if (text) return `${text.lead} ${values[text.id]!}`.trim().slice(0, 200);
   const choices = fields.filter((f) => f.kind === "choice" && values[f.id]);
   const parts = choices.length > 0 ? choices.map((f) => values[f.id]!) : [typeName];
   if (fields.some((f) => f.kind === "period") && isDate(values.from) && isDate(values.to))

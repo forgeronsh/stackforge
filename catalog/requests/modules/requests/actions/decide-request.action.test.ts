@@ -81,7 +81,7 @@ test("a time off request shows who else of the team is away", async () => {
   await app.as(people.nina).run(sendRequest, off("2027-02-01", "2027-02-02"));
   const { id } = await app.as(people.paul).run(sendRequest, off("2027-02-02", "2027-02-03"));
   const seen = await app.run(getRequest, { id });
-  expect(seen.warn).toEqual(["Nina Caron is also away on Feb 2 to Feb 3."]);
+  expect(seen.warn).toEqual(["Nina Caron also asked for Feb 2."]);
   expect(seen.team?.rows).toEqual([
     { id: "paul", away: ["2027-02-02", "2027-02-03"], asks: true },
     { id: "nina", away: ["2027-02-02"], asks: false },

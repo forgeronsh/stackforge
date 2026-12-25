@@ -2,6 +2,7 @@
 import { Add01Icon } from "@forgeron/icons";
 import { page } from "@stackforge/sdk";
 import { navigate, useAction } from "@stackforge/sdk/pages";
+import { ListGroup } from "@stackforge/ui/blocks/app-view";
 import { Button } from "@stackforge/ui/button";
 import { Switch } from "@stackforge/ui/controls";
 import { Icon } from "@stackforge/ui/icon";
@@ -14,7 +15,7 @@ import { TypeMark } from "../../../../shared/ui/flow-view.tsx";
 import { Frame } from "../../../../shared/ui/frame.tsx";
 import { useKept } from "../../../../shared/ui/kept.ts";
 import { say, sayError } from "../../../../shared/ui/notices.ts";
-import { Group, Waiting } from "../../../../shared/ui/patterns.tsx";
+import { Waiting } from "../../../../shared/ui/waiting.tsx";
 import { lasts } from "../../../../shared/ui/time.ts";
 import type { answerTimes } from "../../../requests/index.ts";
 import type { openType } from "../../actions/open-type.action.ts";
@@ -49,7 +50,7 @@ function TypeRow({ type, usual }: { type: TypeView; usual: number | undefined })
       );
   return (
     <div
-      className="ap-row rq-typerow"
+      className="fg-ap-row rq-typerow"
       role="button"
       tabIndex={0}
       onClick={show}
@@ -58,9 +59,9 @@ function TypeRow({ type, usual }: { type: TypeView; usual: number | undefined })
       }}
     >
       <TypeMark icon={type.icon} />
-      <span className="ap-t">{type.name}</span>
+      <span className="fg-ap-t">{type.name}</span>
       <span className="rq-flowline">{sentence(type.rules)}</span>
-      <span className="ap-meta">
+      <span className="fg-ap-meta">
         <span className="rq-num rq-med">{usual ? lasts(usual) : ""}</span>
         {type.ownerId ? <Face id={type.ownerId} title /> : null}
         <span onClick={(e) => e.stopPropagation()}>
@@ -83,15 +84,15 @@ function List() {
   if (!me) return <Waiting error={undefined} />;
   return (
     <People of={setup?.people ?? []}>
-      <div className="ap-scroll">
+      <div className="fg-ap-scroll">
         {[...new Set([...GROUPS, ...types.map((t) => t.group)])].map((group) => {
           const list = types.filter((t) => t.group === group);
           return list.length === 0 ? null : (
-            <Group key={group} label={group} count={list.length}>
+            <ListGroup key={group} label={group} count={list.length}>
               {list.map((t) => (
                 <TypeRow key={t.id} type={t} usual={times?.[t.id]} />
               ))}
-            </Group>
+            </ListGroup>
           );
         })}
       </div>

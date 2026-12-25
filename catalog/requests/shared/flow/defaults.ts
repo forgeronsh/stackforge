@@ -183,7 +183,7 @@ export const DEFAULT_TYPES: readonly TypeValue[] = [
     code: "ACC",
     words: "role permission login right access accès droit",
     fields: form(
-      { id: "title", label: "App", kind: "text" },
+      { id: "title", label: "App", kind: "text", lead: "Access to" },
       { id: "role", label: "Role", kind: "text", optional: true },
       {
         id: "until",

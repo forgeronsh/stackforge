@@ -97,6 +97,7 @@ export function FormEditor({ fields, change }: FormEditorProps) {
                 hint: "",
                 placeholder: "",
                 optional: kind === "files",
+                lead: "",
               };
               change([...fields, next]);
             }}

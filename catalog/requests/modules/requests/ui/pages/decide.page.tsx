@@ -2,6 +2,7 @@
 import { ArrowLeft01Icon } from "@forgeron/icons";
 import { page } from "@stackforge/sdk";
 import { navigate, useLocation } from "@stackforge/sdk/pages";
+import { EmptyView } from "@stackforge/ui/blocks/app-view";
 import { Button } from "@stackforge/ui/button";
 import { Checkbox } from "@stackforge/ui/form";
 import { IconButton } from "@stackforge/ui/identity";
@@ -13,7 +14,7 @@ import { TimeLeft } from "../../../../shared/ui/flow-view.tsx";
 import { Frame } from "../../../../shared/ui/frame.tsx";
 import { heldStore, settled } from "../../../../shared/ui/held.ts";
 import { useKept } from "../../../../shared/ui/kept.ts";
-import { Empty, Waiting } from "../../../../shared/ui/patterns.tsx";
+import { Waiting } from "../../../../shared/ui/waiting.tsx";
 import type { listRequests } from "../../queries/list-requests.query.ts";
 import { NewRequest } from "../new-request.tsx";
 import { RequestView } from "../request-view.tsx";
@@ -36,7 +37,7 @@ function Item(props: {
     <div className="rq-item" data-sel={picked ? "" : undefined}>
       <button
         type="button"
-        className="ap-note"
+        className="fg-ap-note"
         data-on={on ? "" : undefined}
         aria-current={on ? "true" : undefined}
         onClick={() => navigate(`/?open=${r.id}`)}
@@ -66,7 +67,7 @@ function Nothing() {
   const { admin, ready } = useApp();
   if (admin && !ready)
     return (
-      <Empty
+      <EmptyView
         scene="parts"
         title="Say who approves"
         text="Requests need to know who answers for Direction, Finance and the others."
@@ -78,7 +79,7 @@ function Nothing() {
       />
     );
   return (
-    <Empty
+    <EmptyView
       scene="done"
       title="Nothing waits for you"
       text="You are told here and by mail when someone needs your answer."
@@ -105,8 +106,8 @@ function Lists({ list }: { list: readonly Listed[] }) {
     navigate(then && !matchMedia(NARROW).matches ? `/?open=${then.id}` : "/", { replace: true });
   };
   return (
-    <div className="ap-read" data-reading={open === request.id ? "" : undefined}>
-      <div className={picked.length > 0 ? "ap-read-l rq-anysel" : "ap-read-l"}>
+    <div className="fg-ap-read" data-reading={open === request.id ? "" : undefined}>
+      <div className={picked.length > 0 ? "fg-ap-read-l rq-anysel" : "fg-ap-read-l"}>
         {list.map((r) => (
           <Item
             key={r.id}
@@ -134,14 +135,14 @@ function Lists({ list }: { list: readonly Listed[] }) {
           </div>
         ) : null}
       </div>
-      <div className="ap-read-r">
+      <div className="fg-ap-read-r">
         <Walk
           request={request}
           prev={prev}
           next={next}
           to={to}
           start={
-            <span className="ap-only-phone">
+            <span className="fg-ap-only-phone">
               <IconButton
                 icon={ArrowLeft01Icon}
                 label="Back to the list"

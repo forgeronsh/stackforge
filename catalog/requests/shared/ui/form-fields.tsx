@@ -2,7 +2,7 @@
 import { DatePicker, SelectMenu } from "@stackforge/ui/overlays";
 import { FileInput } from "@stackforge/ui/file-input";
 import { Field, Input, Textarea } from "@stackforge/ui/form";
-import { MoneyInput } from "@stackforge/ui/pickers";
+import { MoneyInput, parseAmount } from "@stackforge/ui/pickers";
 import type { ReactNode } from "react";
 
 import type { FormFieldValue, ValuesOf } from "../flow/form.ts";
@@ -56,6 +56,7 @@ function Period({ values, change }: Omit<Common, "field">) {
 function One({ field: f, values, change }: Common) {
   const value = values[f.id] ?? "";
   const set = (next: string | null) => change({ [f.id]: next ?? "" });
+  const setAmount = (amount: number | null) => set(amount === null ? "" : String(amount));
   return (
     <Field
       label={
@@ -85,7 +86,9 @@ function One({ field: f, values, change }: Common) {
               locale="en-US"
               currencies={["EUR"]}
               value={{ amount: value ? Number(value) : null, currency: "EUR" }}
-              onChange={(m) => set(m.amount === null ? "" : String(m.amount))}
+              onChange={(m) => setAmount(m.amount)}
+              // The steps beside the form follow the amount while it is typed.
+              onInput={(e) => setAmount(parseAmount(e.currentTarget.value))}
             />
           );
         if (f.kind === "choice")

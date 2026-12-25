@@ -1,13 +1,14 @@
 // My requests: what needs the person first, then what is under way, then what is over.
 import { page } from "@stackforge/sdk";
 import { navigate, useLocation } from "@stackforge/sdk/pages";
+import { EmptyView, ListGroup } from "@stackforge/ui/blocks/app-view";
 import { Button } from "@stackforge/ui/button";
 import { useState } from "react";
 
 import { People } from "../../../../shared/ui/app.tsx";
 import { Frame } from "../../../../shared/ui/frame.tsx";
 import { useKept } from "../../../../shared/ui/kept.ts";
-import { Empty, Group, Waiting } from "../../../../shared/ui/patterns.tsx";
+import { Waiting } from "../../../../shared/ui/waiting.tsx";
 import type { listRequests } from "../../queries/list-requests.query.ts";
 import { NewRequest } from "../new-request.tsx";
 import { OVER, Row } from "../row.tsx";
@@ -28,7 +29,7 @@ function Groups({ requests }: { requests: readonly Listed[] }) {
   ).filter(([, list]) => list.length > 0);
   if (parts.length === 0)
     return (
-      <Empty
+      <EmptyView
         scene="tray"
         title="You have not asked for anything"
         text="Time off, a purchase, an access: say what you need and see who approves it."
@@ -40,10 +41,10 @@ function Groups({ requests }: { requests: readonly Listed[] }) {
   const toggle = (title: string) =>
     setShut(shut.includes(title) ? shut.filter((t) => t !== title) : [...shut, title]);
   return (
-    <div className="ap-fill ap-main">
-      <div className="ap-scroll">
+    <div className="fg-ap-fill fg-ap-main">
+      <div className="fg-ap-scroll">
         {parts.map(([title, list]) => (
-          <Group
+          <ListGroup
             key={title}
             label={title}
             count={list.length}
@@ -53,7 +54,7 @@ function Groups({ requests }: { requests: readonly Listed[] }) {
             {list.map((r) => (
               <Row key={r.id} request={r} open={r.id === open} onOpen={() => show(r)} />
             ))}
-          </Group>
+          </ListGroup>
         ))}
       </div>
       {open ? (

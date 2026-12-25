@@ -10,6 +10,7 @@ import {
   type PageProps,
   type ResultOf,
 } from "@stackforge/sdk/pages";
+import { EmptyView } from "@stackforge/ui/blocks/app-view";
 import { Button } from "@stackforge/ui/button";
 import { Icon } from "@stackforge/ui/icon";
 import { IconButton } from "@stackforge/ui/identity";
@@ -23,7 +24,7 @@ import { FormFields } from "../../../../shared/ui/form-fields.tsx";
 import { Crumbs, Frame } from "../../../../shared/ui/frame.tsx";
 import { useKept } from "../../../../shared/ui/kept.ts";
 import { say, sayError } from "../../../../shared/ui/notices.ts";
-import { Empty, Waiting } from "../../../../shared/ui/patterns.tsx";
+import { Waiting } from "../../../../shared/ui/waiting.tsx";
 import { lasts } from "../../../../shared/ui/time.ts";
 import type { findApprovers } from "../../../types/index.ts";
 import type { joinFile } from "../../actions/join-file.action.ts";
@@ -230,7 +231,7 @@ function Body({ id }: { id: string }) {
   if (!me) return <Waiting error={undefined} />;
   if (!type)
     return (
-      <Empty
+      <EmptyView
         scene="lost"
         title="This request type is closed"
         text="It may have another name now."

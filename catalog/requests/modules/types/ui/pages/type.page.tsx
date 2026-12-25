@@ -2,6 +2,7 @@
 // a given request would go to; nothing changes for the others until it is published.
 import { page, z } from "@stackforge/sdk";
 import { navigate, useAction, useLocation, type PageProps } from "@stackforge/sdk/pages";
+import { EmptyView } from "@stackforge/ui/blocks/app-view";
 import { Button } from "@stackforge/ui/button";
 import { Field, Input } from "@stackforge/ui/form";
 import { SelectMenu } from "@stackforge/ui/overlays";
@@ -16,7 +17,7 @@ import { FormFields } from "../../../../shared/ui/form-fields.tsx";
 import { Crumbs, Frame } from "../../../../shared/ui/frame.tsx";
 import { useKept } from "../../../../shared/ui/kept.ts";
 import { say, sayError } from "../../../../shared/ui/notices.ts";
-import { Empty, Waiting } from "../../../../shared/ui/patterns.tsx";
+import { Waiting } from "../../../../shared/ui/waiting.tsx";
 import type { saveType } from "../../actions/save-type.action.ts";
 import type { findApprovers } from "../../queries/find-approvers.query.ts";
 import type { getSetup } from "../../queries/get-setup.query.ts";
@@ -232,7 +233,7 @@ function Body({ id }: { id: string }) {
   if (!me) return <Waiting error={undefined} />;
   if (!type)
     return (
-      <Empty
+      <EmptyView
         scene="lost"
         title="This request type does not exist"
         text="The link may be wrong."

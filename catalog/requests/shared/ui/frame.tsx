@@ -1,22 +1,15 @@
-// The frame every page of Requests sits in: the workspace shell with its places, the search, the
+// The frame every page of Requests sits in: the frame of every app, with its places, the search, the
 // toasts, and the answers held for the time to undo them.
 import {
-  Home01Icon,
   InboxCheckIcon,
   LeftToRightListBulletIcon,
   Search01Icon,
   SentIcon,
   Settings01Icon,
-  UserCircleIcon,
   WorkflowSquare01Icon,
 } from "@forgeron/icons";
-import { Link, navigate, useLauncher, useLocation } from "@stackforge/sdk/pages";
-import {
-  AccountMenu,
-  AppSwitcher,
-  WorkspaceShell,
-  type WorkspaceLink,
-} from "@stackforge/ui/blocks/workspace";
+import { Link, navigate, useLocation } from "@stackforge/sdk/pages";
+import { AppFrame } from "@stackforge/ui/frame";
 import { IconButton } from "@stackforge/ui/identity";
 import { Toaster, useToast } from "@stackforge/ui/overlays";
 import "@stackforge/ui/styles.css";
@@ -29,15 +22,7 @@ import { Finder } from "./finder.tsx";
 import { flush, heldStore } from "./held.ts";
 import { useKept } from "./kept.ts";
 import { onNotice } from "./notices.ts";
-import "./patterns.css";
 import "./requests.css";
-
-/** The places' links go through the router of the pages. */
-const RouterLink: WorkspaceLink = (props) => (
-  <Link to={props.href} className={props.className} aria-current={props["aria-current"]}>
-    {props.children}
-  </Link>
-);
 
 export type Place = "decide" | "mine" | "all" | "types" | "settings";
 
@@ -102,7 +87,6 @@ function Shell({ place, title, actions, children }: FrameProps) {
   const { admin, me } = useApp();
   const here = typeof place === "function" ? place(me) : place;
   const { pathname } = useLocation();
-  const launcher = useLauncher();
   const [finding, setFinding] = useState(false);
   const held = useSyncExternalStore(heldStore.subscribe, heldStore.hidden);
   const counts = useKept<typeof listRequests>(
@@ -133,21 +117,11 @@ function Shell({ place, title, actions, children }: FrameProps) {
     current: here === of,
     ...(count > 0 ? { count } : {}),
   });
-  const person = launcher?.person;
   return (
     <>
-      <WorkspaceShell
+      <AppFrame
         label="Requests"
-        link={RouterLink}
         bodyClassName="rq-body"
-        switcher={
-          <AppSwitcher
-            organization={launcher?.organization.name ?? "Requests"}
-            apps={launcher?.apps ?? []}
-            current={launcher?.current ?? "requests"}
-            hub={launcher?.hub}
-          />
-        }
         tools={<IconButton icon={Search01Icon} label="Search" onClick={() => setFinding(true)} />}
         nav={[
           {
@@ -175,30 +149,11 @@ function Shell({ place, title, actions, children }: FrameProps) {
               ]
             : []),
         ]}
-        account={
-          launcher && person ? (
-            <AccountMenu
-              wide
-              person={{
-                name: person.name ?? person.email ?? "You",
-                email: person.email,
-                detail: person.teams.map((t) => t.name).join(", ") || null,
-              }}
-              links={[
-                ...(launcher.account
-                  ? [{ label: "Your account", href: launcher.account, icon: UserCircleIcon }]
-                  : []),
-                ...(launcher.hub ? [{ label: "Hub", href: launcher.hub, icon: Home01Icon }] : []),
-              ]}
-              signOut={{ label: "Sign out of every app", href: launcher.signOut }}
-            />
-          ) : null
-        }
         title={title}
         actions={actions}
       >
         {children}
-      </WorkspaceShell>
+      </AppFrame>
       {finding ? <Finder key={pathname} close={() => setFinding(false)} /> : null}
     </>
   );

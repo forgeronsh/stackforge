@@ -12,13 +12,13 @@ import {
   DropdownMenuTrigger,
 } from "@stackforge/ui/dropdown-menu";
 import { SelectMenu } from "@stackforge/ui/overlays";
-import { PersonPicker } from "@stackforge/ui/pickers";
+import { personOptions } from "@stackforge/ui/pickers";
 
 import { ROLES, WHO, type Role } from "../../../../shared/flow/flow.ts";
 import { Frame } from "../../../../shared/ui/frame.tsx";
 import { useKept } from "../../../../shared/ui/kept.ts";
 import { sayError } from "../../../../shared/ui/notices.ts";
-import { Setting, Waiting } from "../../../../shared/ui/patterns.tsx";
+import { Setting, Waiting } from "../../../../shared/ui/waiting.tsx";
 import type { saveSetup } from "../../actions/save-setup.action.ts";
 import type { getSetup } from "../../queries/get-setup.query.ts";
 import { peopleOptions } from "../people-options.ts";
@@ -76,7 +76,7 @@ function RolePicker(props: { role: Role; held: Holders; data: Data; save: (h: Ho
           {data.people.map((p) => (
             <DropdownMenuCheckboxItem
               key={p.id}
-              className="ap-mi"
+              className="fg-ap-mi"
               checked={held.people.includes(p.id)}
               closeOnClick={false}
               onCheckedChange={() => save({ ...held, people: flip(p.id) })}
@@ -91,6 +91,9 @@ function RolePicker(props: { role: Role; held: Holders; data: Data; save: (h: Ho
   );
 }
 
+/** A team without a manager: Direction answers. */
+const NOBODY = "_";
+
 const ANSWER_IN = [
   { value: "4h", label: "4 hours" },
   { value: "1d", label: "1 working day" },
@@ -101,10 +104,11 @@ const ANSWER_IN = [
 function Sections({ data }: { data: Data }) {
   const { run } = useAction<typeof saveSetup>("types.saveSetup");
   const { setup, teams, people } = data;
+  const managers = personOptions(peopleOptions(people));
   const save = (changes: Parameters<typeof run>[0]) => void run(changes).catch(sayError);
   return (
-    <div className="ap-scroll">
-      <div className="ap-col">
+    <div className="fg-ap-scroll">
+      <div className="fg-ap-col">
         <section>
           <h2 className="rq-h2">Who approves</h2>
           {ROLES.map((role) => (
@@ -131,18 +135,16 @@ function Sections({ data }: { data: Data }) {
               title={t.name}
               text={t.members === 1 ? "1 person" : `${t.members} people`}
             >
-              <span className="rq-pickname">
-                <PersonPicker
-                  label={`Manager of ${t.name}`}
-                  noneLabel="Direction"
-                  people={peopleOptions(people)}
-                  value={setup.managers[t.id] ?? null}
-                  onChange={(id) => {
-                    const { [t.id]: _, ...others } = setup.managers;
-                    save({ managers: id ? { ...others, [t.id]: id } : others });
-                  }}
-                />
-              </span>
+              <SelectMenu
+                label={`Manager of ${t.name}`}
+                size="sm"
+                value={setup.managers[t.id] ?? NOBODY}
+                options={[{ value: NOBODY, label: "Direction" }, ...managers]}
+                onChange={(id) => {
+                  const { [t.id]: _, ...others } = setup.managers;
+                  save({ managers: id && id !== NOBODY ? { ...others, [t.id]: id } : others });
+                }}
+              />
             </Setting>
           ))}
         </section>

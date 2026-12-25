@@ -85,9 +85,10 @@ export const checks = service("checks", ({ clock, directory, modules, requests }
       if (strip && from && to) {
         const same = strip.rows.filter((r) => !r.asks && r.away.some((d) => within(d, from, to)));
         const names = await (modules.types as TypesApi).people(same.map((r) => r.id));
+        const alone = same.length === 1 ? same[0]!.away.filter((d) => within(d, from, to)) : [];
         if (same.length > 0)
           warn.push(
-            `${names.map((p) => p.name).join(", ")} ${same.length > 1 ? "are" : "is"} also away on ${period(from, to)}.`,
+            `${names.map((p) => p.name).join(", ")} also asked for ${alone.length > 0 ? period(alone[0]!, alone.at(-1)!) : "some of these days"}.`,
           );
         else if (strip.rows.length > 1)
           ok.push(`Nobody else in ${strip.name} asked for these days`);

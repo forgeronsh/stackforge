@@ -1,5 +1,5 @@
 // Yes from a page: the request leaves at once, "Undo" stays a few seconds, then the answer goes.
-import { useAction } from "@stackforge/sdk/pages";
+import { navigate, useAction, withBase } from "@stackforge/sdk/pages";
 import { useToast } from "@stackforge/ui/overlays";
 import { useCallback } from "react";
 
@@ -27,6 +27,10 @@ export function useAnswer() {
           onClick: () => {
             held.undo();
             close(id);
+            // Back on what was undone, where the reader had gone on to the next one.
+            const [first] = answers;
+            if (first && location.pathname === withBase("/"))
+              navigate(`/?open=${first.id}`, { replace: true });
           },
         },
       });

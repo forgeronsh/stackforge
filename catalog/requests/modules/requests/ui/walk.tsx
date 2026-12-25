@@ -43,10 +43,10 @@ interface WalkProps {
 }
 export function Walk({ request, prev, next, to, start, end }: WalkProps) {
   return (
-    <div className="ap-bar">
+    <div className="fg-ap-bar">
       {start}
-      <span className="ap-bar-id">{request.num}</span>
-      <span className="ap-end">
+      <span className="fg-ap-bar-id">{request.num}</span>
+      <span className="fg-ap-end">
         <IconButton
           icon={ArrowDown01Icon}
           className="rq-up"
@@ -82,7 +82,7 @@ export function Panel({ base, list, id }: { base: string; list: readonly Listed[
   const request = list.find((r) => r.id === id);
   if (!request) return null;
   return (
-    <aside className="ap-side" aria-label={request.title}>
+    <aside className="fg-ap-side" aria-label={request.title}>
       <Walk
         request={request}
         prev={prev}

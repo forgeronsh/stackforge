@@ -1,11 +1,11 @@
 // One request on its own page: where a mail and the bell lead.
 import { page, z } from "@stackforge/sdk";
 import { navigate, type PageProps } from "@stackforge/sdk/pages";
+import { EmptyView } from "@stackforge/ui/blocks/app-view";
 import { Button } from "@stackforge/ui/button";
 
 import { useApp } from "../../../../shared/ui/app.tsx";
 import { Crumbs, Frame } from "../../../../shared/ui/frame.tsx";
-import { Empty } from "../../../../shared/ui/patterns.tsx";
 import { RequestView, useRequest } from "../request-view.tsx";
 import type { Listed } from "../walk.tsx";
 
@@ -35,7 +35,7 @@ function RequestPage({ params: { id } }: PageProps<{ id: string }>) {
   return (
     <Frame place={(me) => placeOf(data?.request, me)} title={<Title request={data?.request} />}>
       {error && !data ? (
-        <Empty
+        <EmptyView
           scene="lost"
           title="This request does not exist"
           text="It may have been removed, or it is not yours to see."

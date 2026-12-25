@@ -2,6 +2,13 @@
 import { LeftToRightListBulletIcon, UserIcon } from "@forgeron/icons";
 import { page } from "@stackforge/sdk";
 import { navigate, useLocation } from "@stackforge/sdk/pages";
+import {
+  EmptyView,
+  FilterButton,
+  type FilterField,
+  FilterLine,
+  type FilterValues,
+} from "@stackforge/ui/blocks/app-view";
 import { Avatar } from "@stackforge/ui/avatar";
 import { Button } from "@stackforge/ui/button";
 import { Pills } from "@stackforge/ui/trame-marks";
@@ -11,14 +18,7 @@ import { People } from "../../../../shared/ui/app.tsx";
 import { TypeMark } from "../../../../shared/ui/flow-view.tsx";
 import { Frame } from "../../../../shared/ui/frame.tsx";
 import { useKept } from "../../../../shared/ui/kept.ts";
-import {
-  Empty,
-  FilterButton,
-  FilterLine,
-  Waiting,
-  type FilterField,
-  type Filters,
-} from "../../../../shared/ui/patterns.tsx";
+import { Waiting } from "../../../../shared/ui/waiting.tsx";
 import type { listRequests } from "../../queries/list-requests.query.ts";
 import { save, toCsv } from "../export.ts";
 import { Row } from "../row.tsx";
@@ -35,7 +35,7 @@ const unique = <T, K>(list: readonly T[], key: (item: T) => K): T[] => [
 function All() {
   const { search } = useLocation();
   const [view, setView] = useState<View>("open");
-  const [filters, setFilters] = useState<Filters>({});
+  const [filters, setFilters] = useState<FilterValues>({});
   const { data, error } = useKept<typeof listRequests>(
     "requests.list",
     { scope: "all", closed: view === "closed", limit: 500 },
@@ -92,10 +92,11 @@ function All() {
       }
       actions={
         <>
-          <FilterButton fields={fields} filters={filters} setFilters={setFilters} />
+          <FilterButton fields={fields} value={filters} onChange={setFilters} />
           <Button
             size="sm"
             variant="ghost"
+            className="rq-export"
             disabled={rows.length === 0}
             onClick={() =>
               save(
@@ -111,9 +112,9 @@ function All() {
     >
       {data ? (
         <People of={data.people}>
-          <div className="ap-fill ap-main">
-            <FilterLine fields={fields} filters={filters} setFilters={setFilters} />
-            <div className="ap-scroll">
+          <div className="fg-ap-fill fg-ap-main">
+            <FilterLine fields={fields} value={filters} onChange={setFilters} />
+            <div className="fg-ap-scroll">
               {rows.map((r) => (
                 <Row
                   key={r.id}
@@ -124,7 +125,7 @@ function All() {
                 />
               ))}
               {rows.length > 0 ? null : (
-                <Empty
+                <EmptyView
                   scene={view === "late" ? "done" : "search"}
                   title={view === "late" ? "Nothing is late" : "No request here"}
                   text={

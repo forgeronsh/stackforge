@@ -13,7 +13,7 @@ import { Flow, StatusBadge, TypeMark } from "../../../shared/ui/flow-view.tsx";
 import { heldStore } from "../../../shared/ui/held.ts";
 import { useKept } from "../../../shared/ui/kept.ts";
 import { sayError } from "../../../shared/ui/notices.ts";
-import { Waiting } from "../../../shared/ui/patterns.tsx";
+import { Waiting } from "../../../shared/ui/waiting.tsx";
 import { when } from "../../../shared/ui/time.ts";
 import type { openFile } from "../actions/open-file.action.ts";
 import type { getRequest } from "../queries/get-request.query.ts";
