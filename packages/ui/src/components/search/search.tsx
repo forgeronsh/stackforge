@@ -78,6 +78,8 @@ export interface AppSearchProps {
 /** Results asked of each app, and those shown while every app is. */
 const ASKED = 20;
 const SHOWN = 3;
+/** The app's commands shown before anything is typed; the others are found by their name. */
+const OFFERED = 4;
 /** How long after the last key the search leaves. */
 const PAUSE_MS = 120;
 
@@ -188,6 +190,7 @@ export function SearchWindow(
     () => [...apps].sort((a, b) => Number(b.id === current) - Number(a.id === current)),
     [apps, current],
   );
+  const others = ordered.filter((app) => app.id !== current);
   const answers = ordered.flatMap((app) => {
     const answer = found.answers[app.id];
     return answer === undefined ? [] : [{ ...answer, app }];
@@ -202,7 +205,10 @@ export function SearchWindow(
   const scopes = ordered.filter((app) => found.asked?.includes(app.id));
   const scoped = apps.find((app) => app.id === scope);
   const low = text.toLowerCase();
-  const doing = commands.filter((c) => scope === null && c.label.toLowerCase().includes(low));
+  const doing =
+    text === ""
+      ? commands.slice(0, OFFERED)
+      : commands.filter((c) => scope === null && c.label.toLowerCase().includes(low));
   const settled = text !== "" && found.text === text && found.state !== "looking";
   const none = settled && shown.length === 0 && doing.length === 0;
 
@@ -245,7 +251,7 @@ export function SearchWindow(
         <CommandItem
           key={command.id}
           value={command.id}
-          className="sf-find-row sf-find-short"
+          className="sf-find-row"
           onSelect={() => {
             close();
             command.run();
@@ -337,14 +343,13 @@ export function SearchWindow(
         {text === "" ? (
           <>
             {actions}
-            <CommandGroup heading="Your apps">
-              {ordered
-                .filter((app) => app.id !== current)
-                .map((app) => (
+            {others.length > 0 ? (
+              <CommandGroup heading="Your apps">
+                {others.map((app) => (
                   <CommandItem
                     key={app.id}
                     value={app.id}
-                    className="sf-find-row sf-find-short"
+                    className="sf-find-row"
                     onSelect={() => {
                       close();
                       window.location.assign(app.url);
@@ -358,7 +363,8 @@ export function SearchWindow(
                     </span>
                   </CommandItem>
                 ))}
-            </CommandGroup>
+              </CommandGroup>
+            ) : null}
           </>
         ) : (
           <>

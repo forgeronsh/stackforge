@@ -104,6 +104,8 @@ import { teamCreated } from "./modules/teams/events/team-created.event.ts";
 import { teamKeyChanged } from "./modules/teams/events/team-key-changed.event.ts";
 import { teamPolicy } from "./modules/teams/policies/team.policy.ts";
 import { getTeam } from "./modules/teams/queries/get-team.query.ts";
+import { listPeople } from "./modules/teams/queries/list-people.query.ts";
+import { lookup } from "./modules/teams/queries/lookup.query.ts";
 import { listTeams } from "./modules/teams/queries/list-teams.query.ts";
 import { pinFavorite } from "./modules/views/actions/pin-favorite.action.ts";
 import { saveView } from "./modules/views/actions/save-view.action.ts";
@@ -217,6 +219,8 @@ const definitions = [
   teamPolicy,
   getTeam,
   listTeams,
+  listPeople,
+  lookup,
   pinFavorite,
   saveView,
   favorites,
@@ -228,7 +232,14 @@ const definitions = [
 
 /** Ada is an admin (she sets teams up); `.as({ profile, id })` switches person. */
 export const mount = () =>
-  testApp({ app: tasksApp, definitions }).as({ profile: "admin", id: "p_ada" });
+  testApp({
+    app: tasksApp,
+    definitions,
+    people: {
+      p_ada: { email: "ada@people.test", name: "Ada Martin" },
+      p_bob: { email: "bob@people.test", name: "Bob Petit" },
+    },
+  }).as({ profile: "admin", id: "p_ada" });
 
 /** A mounted app with the team OPS (Ada leads it) and its default workflow. */
 export async function withTeam() {
