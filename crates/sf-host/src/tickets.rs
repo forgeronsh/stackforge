@@ -533,6 +533,9 @@ mod tests {
         let visitor = Actor::Anyone(id);
         let ticket = tickets.issue(visitor.clone()).unwrap();
         assert_eq!(tickets.resolve(&ticket), Some(visitor));
+        let guest = Actor::Guest("gst_01JFGZ4V8N3Q5R7T9WBXCYDZ0A".into());
+        let ticket = tickets.issue(guest.clone()).unwrap();
+        assert_eq!(tickets.resolve(&ticket), Some(guest));
         let job = tickets.issue(Actor::Job("queue:main".into())).unwrap();
         let claims = tickets.verify(&job).unwrap();
         assert_eq!(claims.exp - claims.iat, JOB_TICKET_SECONDS);

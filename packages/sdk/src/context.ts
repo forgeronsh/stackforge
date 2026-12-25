@@ -1139,6 +1139,46 @@ export type Notify = <P>(
   payload: P,
 ) => Promise<void>;
 
+/** Somebody who is no member, and signs in to this app alone. */
+export interface Guest {
+  id: string;
+  email: string;
+  createdAt: Date;
+  /** The day of their last visit, or when they were invited. */
+  seenAt: Date;
+}
+
+export interface GuestExport {
+  guest: Guest;
+  /** By table. */
+  rows: Record<string, Record<string, unknown>[]>;
+}
+
+export interface GuestBook {
+  /**
+   * Makes a guest out of an address and mails it the way to `path` of the public address, `/`
+   * without it, at once. The same address gives the same guest, and the mail again: 5 an hour at
+   * most. Keep the id in your rows (`outside: { guests: { own } }`) to show them to this guest.
+   */
+  invite(to: { email: string; path?: string }): Promise<{ id: string }>;
+  /** Null when there is no such guest, or they were removed. */
+  get(id: string): Promise<Guest | null>;
+  /** The guests by id, 50 without `limit` (100 at most); `after`: the id of the last one read. */
+  list(options?: { after?: string; limit?: number }): Promise<Guest[]>;
+  /**
+   * What the app holds about them, for whoever asks for a copy: who they are, and their rows of
+   * each table that says whose they are (`outside: { guests: { own } }`), the trash included.
+   */
+  export(id: string): Promise<GuestExport | null>;
+  /**
+   * Erases them: signed out and unknown once the action is saved, with their rows, what goes with
+   * these, and their history. Says whether there was one. What the app keeps elsewhere, as files,
+   * is its own to delete. The host does the same for those who did not come for as long as `keep`
+   * of `guests` says, each night.
+   */
+  remove(id: string): Promise<boolean>;
+}
+
 /** Where the app runs: one of its Organization's instances. */
 export interface Instance {
   /** Its name, as `stackforge instance list` shows it: `main`, or `lyon`. */
@@ -1252,6 +1292,8 @@ export interface BaseContext {
   readonly events: Events;
   readonly notify: Notify;
   readonly email: Email;
+  /** The guests of the app; needs `guests` and the permission `guests.sign-in` in app.ts. */
+  readonly guests: GuestBook;
   readonly bridges: Bridges;
   readonly directory: Directory;
   readonly admin: Administration;

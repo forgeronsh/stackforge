@@ -1,0 +1,674 @@
+{
+  "suite": "host-api/1",
+  "group": "guests",
+  "title": "The guests of an app: guests.invite, guests.get, guests.list, guests.remove under guests.sign-in",
+  "header": {
+    "now": "2026-12-17T09:00:00Z",
+    "app": {
+      "id": "moreau.shop",
+      "version": "1.4.0"
+    },
+    "resources": [],
+    "grants": ["guests.sign-in"],
+    "guests": {
+      "signUp": "invited",
+      "keep": "12 months"
+    },
+    "tickets": {
+      "tkt_ada": {
+        "kind": "user",
+        "id": "per_ada"
+      }
+    }
+  },
+  "guarantees": [
+    {
+      "id": "HA-GUESTS-01",
+      "title": "an address becomes one guest, whatever its case; the read is audited without the address",
+      "steps": [
+        {
+          "call": {
+            "op": "guests.invite",
+            "resource": null,
+            "args": {
+              "email": "Bob@Example.com"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "id": "<string>"
+            }
+          },
+          "save": {
+            "bob": "/result/id"
+          },
+          "audit": [
+            {
+              "op": "guests.invite",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "per_ada"
+            }
+          ],
+          "audit_excludes": "xample.com"
+        },
+        {
+          "call": {
+            "op": "guests.invite",
+            "resource": null,
+            "args": {
+              "email": "bob@example.com"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "id": "$bob"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.get",
+            "resource": null,
+            "args": {
+              "id": "$bob"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "guest": {
+                "id": "$bob",
+                "email": "bob@example.com",
+                "created_at": "2026-12-17T09:00:00Z",
+                "seen_at": "2026-12-17T09:00:00Z"
+              }
+            }
+          },
+          "audit": [
+            {
+              "op": "guests.get",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "per_ada"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-GUESTS-02",
+      "title": "a removed guest is unknown, and the address starts again with another id",
+      "steps": [
+        {
+          "call": {
+            "op": "guests.invite",
+            "resource": null,
+            "args": {
+              "email": "bob@example.com"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "id": "<string>"
+            }
+          },
+          "save": {
+            "bob": "/result/id"
+          }
+        },
+        {
+          "call": {
+            "op": "guests.remove",
+            "resource": null,
+            "args": {
+              "id": "$bob"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "removed": true
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.get",
+            "resource": null,
+            "args": {
+              "id": "$bob"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "guest": null
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.remove",
+            "resource": null,
+            "args": {
+              "id": "$bob"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "removed": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-GUESTS-03",
+      "title": "an address is invited five times an hour at most",
+      "steps": [
+        {
+          "call": {
+            "op": "guests.invite",
+            "resource": null,
+            "args": {
+              "email": "bob@example.com"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "id": "<string>"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.invite",
+            "resource": null,
+            "args": {
+              "email": "bob@example.com"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "id": "<string>"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.invite",
+            "resource": null,
+            "args": {
+              "email": "bob@example.com"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "id": "<string>"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.invite",
+            "resource": null,
+            "args": {
+              "email": "bob@example.com"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "id": "<string>"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.invite",
+            "resource": null,
+            "args": {
+              "email": "bob@example.com"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "id": "<string>"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.invite",
+            "resource": null,
+            "args": {
+              "email": "bob@example.com"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "rate_limited",
+              "retry_after": 3600
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.invite",
+            "resource": null,
+            "args": {
+              "email": "eve@example.com"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "id": "<string>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-GUESTS-04",
+      "title": "a path that leaves the address of the app is refused",
+      "steps": [
+        {
+          "call": {
+            "op": "guests.invite",
+            "resource": null,
+            "args": {
+              "email": "bob@example.com",
+              "path": "//evil.example"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.invite",
+            "resource": null,
+            "args": {
+              "email": "bob@example.com",
+              "path": "https://evil.example"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.invite",
+            "resource": null,
+            "args": {
+              "email": "bob@example.com",
+              "path": "/a\\b"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.invite",
+            "resource": null,
+            "args": {
+              "email": "bob@example.com",
+              "path": "/a b"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.invite",
+            "resource": null,
+            "args": {
+              "email": "bob@example.com",
+              "path": "/orders?id=1#top"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "id": "<string>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-GUESTS-05",
+      "title": "without the permission nobody is invited nor read",
+      "header": {
+        "grants": []
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "guests.invite",
+            "resource": null,
+            "args": {
+              "email": "bob@example.com"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied"
+            }
+          },
+          "audit": [
+            {
+              "op": "guests.invite",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": "per_ada"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "guests.get",
+            "resource": null,
+            "args": {
+              "id": "gst_00000000000000000000000000"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-GUESTS-06",
+      "title": "the guests are listed by id, and by when they were last seen",
+      "steps": [
+        {
+          "call": {
+            "op": "guests.list",
+            "resource": null,
+            "args": {},
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "guests": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.invite",
+            "resource": null,
+            "args": {
+              "email": "bob@example.com"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "id": "<string>"
+            }
+          },
+          "save": {
+            "bob": "/result/id"
+          }
+        },
+        {
+          "call": {
+            "op": "guests.list",
+            "resource": null,
+            "args": {},
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "guests": [
+                {
+                  "id": "$bob",
+                  "email": "bob@example.com",
+                  "created_at": "2026-12-17T09:00:00Z",
+                  "seen_at": "2026-12-17T09:00:00Z"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.list",
+            "resource": null,
+            "args": {
+              "after": "$bob"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "guests": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.list",
+            "resource": null,
+            "args": {
+              "seen_before": "2026-12-17T09:00:00Z"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "guests": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.list",
+            "resource": null,
+            "args": {
+              "seen_before": "2026-12-17T09:00:00.001Z"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "guests": [
+                {
+                  "id": "$bob",
+                  "email": "bob@example.com",
+                  "created_at": "2026-12-17T09:00:00Z",
+                  "seen_at": "2026-12-17T09:00:00Z"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.list",
+            "resource": null,
+            "args": {
+              "limit": 0
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.list",
+            "resource": null,
+            "args": {
+              "limit": 101
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -32,6 +32,7 @@ import { sha256 } from "./digest.ts";
 import { checkFile, fileOp } from "./file-ops.ts";
 import { Failure } from "./failure.ts";
 import type { FileLimits, FileStore } from "./files.ts";
+import type { Guests } from "./guests.ts";
 import {
   AUTO_ANSWERS_A_DAY,
   MAILS_RECEIVED_A_DAY,
@@ -277,6 +278,12 @@ export interface HostDeps {
    * connections it reached. Absent: nobody is connected to this host.
    */
   realtime?(channel: string, key: string | undefined, event: string, data: Json): number;
+  /** The guests of the app, and the mail that invites one. Absent: it takes none. */
+  guests?: {
+    known: Guests;
+    /** Mails `to` the way to the page `path` of the public address. */
+    mail(to: string, path: string): void | Promise<void>;
+  };
   /** Serves the models of the Organization (`ai.*`). Absent: it has not set up AI. */
   ai?: AiService | undefined;
   /** Makes an app's call outside (`http.fetch`), once checked. Absent: nothing is reachable. */
@@ -528,6 +535,8 @@ export class Host {
       if (call.op === "ai.models")
         return this.#guard(call, async () => ({ models: (await this.#deps.ai?.models()) ?? [] }));
       if (call.op === "teams.list") return this.#guard(call, () => this.#teams());
+      if (call.op.startsWith("guests."))
+        return this.#guard(call, () => this.#guests(call.op, call.args));
       if (call.op === "notification.send")
         return this.#guard(call, () => this.#notification(call.args));
       if (call.op === "email.get")
@@ -719,6 +728,44 @@ export class Host {
     const call = { op, resource: WORK_DATABASE, args: signed?.args ?? {} } as Call;
     const actor: Actor = { kind: "user", id: person };
     return this.#approval(call, actor, resource, signed?.signature ?? false);
+  }
+
+  /** The guests of the app, told by their id: no address goes to the audit. */
+  async #guests(op: string, args: unknown): Promise<unknown> {
+    const { guests } = this.#deps;
+    if (guests === undefined)
+      throw new Failure(hostError("unavailable", "This app takes no guests."));
+    if (op === "guests.invite") {
+      const { email, path } = operations["guests.invite"].args.parse(args);
+      const guest = guests.known.inviteByMail(email);
+      if (guest === null)
+        throw new Failure(
+          hostError("rate_limited", "This address was invited too often: try again in an hour.", {
+            retry_after: 3600,
+          }),
+        );
+      await guests.mail(guest.email, path);
+      return { id: guest.id };
+    }
+    if (op === "guests.remove") {
+      const { id } = operations["guests.remove"].args.parse(args);
+      return { removed: guests.known.remove(id) };
+    }
+    const at = (seconds: number) =>
+      new Date(seconds * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const view = (guest: NonNullable<ReturnType<Guests["get"]>>) => ({
+      id: guest.id,
+      email: guest.email,
+      created_at: at(guest.created),
+      seen_at: at(guest.seen),
+    });
+    if (op === "guests.list") {
+      const { after, seen_before, limit } = operations["guests.list"].args.parse(args);
+      const before = seen_before === undefined ? undefined : Date.parse(seen_before) / 1000;
+      return { guests: guests.known.list({ after, before, limit }).map(view) };
+    }
+    const found = guests.known.get(operations["guests.get"].args.parse(args).id);
+    return { guest: found === null ? null : view(found) };
   }
 
   /** Work goes with the app's own database, and starts only what the manifest declares. */

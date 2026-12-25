@@ -95,6 +95,7 @@ import {
   type Outside,
   GUEST_SIGN_IN_TABLES,
   Guests,
+  invitationMail,
   QUOTA_TABLE,
   Quotas,
   type SentPart,
@@ -142,11 +143,13 @@ import {
   consoleDomainOf,
   defaultAddress,
   networkOf,
+  publicOrigin,
   orgOrigin,
   type Domains,
 } from "./address.ts";
 import { FILE_URL_PATH, signFileUrl, type UploadAnswer } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
+import type { PlatformMail } from "./http.ts";
 import { PROOF_MAX, Proofs, type ProofGiven } from "./proof.ts";
 import { CLOUD_QUOTAS, UNLIMITED_APPS } from "./quotas.ts";
 import { needsMailCode } from "./mail-address.ts";
@@ -328,6 +331,7 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
     teams: header.teams,
     ...(header.ai === undefined ? {} : { ai: header.ai }),
     quotas: header.quotas,
+    ...(header.guests === undefined ? {} : { guests: header.guests }),
   };
 }
 
@@ -2043,7 +2047,28 @@ export class AppHostObject extends DurableObject<HostBindings> {
   #guests(): Guests | null {
     if (this.#open() === null || this.#config?.guests === undefined) return null;
     if (this.#paused() !== null) return null;
-    return new Guests(durableSql(this.ctx.storage), () => Math.floor(Date.now() / 1000));
+    return this.#guestBook();
+  }
+
+  #guestBook(): Guests {
+    const now = () => Math.floor(Date.parse(this.#config?.now ?? new Date().toISOString()) / 1000);
+    return new Guests(durableSql(this.ctx.storage), now);
+  }
+
+  /** Mails a guest the way to a page of the app's public address. */
+  async #mailInvitation(config: AppHostConfig, to: string, path: string): Promise<void> {
+    // A fixed clock: a test, and nothing leaves.
+    if (config.now !== undefined) return;
+    const domain = domainsOf(this.env)?.domain;
+    if (domain === undefined || config.address === undefined || config.slug === undefined)
+      throw new Failure(hostError("unavailable", "This app has no public address."));
+    const url = `${publicOrigin(config.slug, config.address, domain)}${path}`;
+    await this.platformMail(config.address, { to, ...invitationMail(config.slug, url) });
+  }
+
+  /** Sends a mail of the platform, not of the app; the platform says how. */
+  protected async platformMail(_org: string, _message: PlatformMail): Promise<void> {
+    throw new Failure(hostError("unavailable", "This platform sends no mail."));
   }
 
   /** The code that signs a guest in, for the front door to send; null when none leaves. */
@@ -2615,6 +2640,14 @@ export class AppHostObject extends DurableObject<HostBindings> {
               this.#signAt({ run, step, sign: true }).sign_at ?? null,
           }),
       ...(bridge === undefined ? {} : { bridge }),
+      ...(config.guests === undefined
+        ? {}
+        : {
+            guests: {
+              known: this.#guestBook(),
+              mail: (to: string, path: string) => this.#mailInvitation(config, to, path),
+            },
+          }),
       outside: this.outside(),
       database: this.database(),
       ownDomains: ownDomainsOf(this.env),

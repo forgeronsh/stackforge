@@ -335,6 +335,13 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             ))
         }
         "teams.list" => typed::<ops::HostOpsTeamsListArgs>(args),
+        "guests.invite" => typed::<ops::HostOpsGuestsInviteArgs>(args),
+        "guests.get" => typed::<ops::HostOpsGuestsGetArgs>(args),
+        "guests.list" => {
+            typed::<ops::HostOpsGuestsListArgs>(args)?;
+            ok(within(int(args, "limit"), 1, 100))
+        }
+        "guests.remove" => typed::<ops::HostOpsGuestsRemoveArgs>(args),
         "bridge.call" => {
             typed::<ops::HostOpsBridgeCallArgs>(args)?;
             ok(args.get("input").is_some())

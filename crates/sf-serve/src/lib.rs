@@ -21,6 +21,7 @@ mod dev_mail;
 pub mod door;
 mod files;
 mod floor;
+mod guests;
 mod hooks;
 pub mod host_http;
 pub mod hub;

@@ -121,11 +121,29 @@ pub fn host_for(header: &Value) -> Host {
     if !header["ai"].is_null() {
         host.serve_ai(recorded_ai(&header["ai"], header["now"].as_str().unwrap()));
     }
+    if let Some(sign_up) = header["guests"]["signUp"].as_str() {
+        host.serve_guests(sf_host::GuestEntry {
+            app: "shop".to_owned(),
+            open: sign_up == "open",
+            targets: Vec::new(),
+            mail: Arc::new(NoMail),
+        });
+    }
     host.serve_bridges(
         Consumed::from_manifest(&json!({ "bridges": { "consumes": header["bridges"] } })),
         Arc::new(RecordedApps(header["providers"].clone())),
     );
     host
+}
+
+/// A recording mails nobody.
+struct NoMail;
+
+impl sf_host::GuestMail for NoMail {
+    fn origin(&self) -> String {
+        "https://shop-public.moreau.test".to_owned()
+    }
+    fn send(&self, _to: &str, _subject: &str, _text: &str, _ttl: i64) {}
 }
 
 /// The AI of a recording: its settings, and providers that answer each call in turn

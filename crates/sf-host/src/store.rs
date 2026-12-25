@@ -89,7 +89,7 @@ pub enum Rate {
 }
 
 /// The host's time in milliseconds.
-fn millis(now: &str) -> Result<i64, HostError> {
+pub(crate) fn millis(now: &str) -> Result<i64, HostError> {
     now.parse::<jiff::Timestamp>()
         .map(jiff::Timestamp::as_millisecond)
         .map_err(|_| HostError::new(ErrorKind::Internal, "The host clock is not readable."))
@@ -144,6 +144,7 @@ impl Store {
     fn open(conn: Connection, disk: Disk) -> Result<Self, rusqlite::Error> {
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(crate::uploads::SCHEMA)?;
+        conn.execute_batch(crate::guests::SCHEMA)?;
         // Files were first kept in the rows themselves (`body`); those stay readable there.
         for column in ["file TEXT", "size INTEGER"] {
             match conn.execute(&format!("ALTER TABLE blob ADD COLUMN {column}"), []) {
