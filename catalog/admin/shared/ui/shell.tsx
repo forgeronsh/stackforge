@@ -93,10 +93,9 @@ export function Crumbs(props: { parts: ReadonlyArray<[string, string?]> }) {
     <>
       {props.parts.map(([label, to], i) =>
         to && i < props.parts.length - 1 ? (
-          <span key={label} className="fg-ws-crumbs">
-            <Link to={to}>{label}</Link>
-            <span className="fg-faint">/</span>
-          </span>
+          <Link key={label} to={to}>
+            {label}
+          </Link>
         ) : (
           <b key={label}>{label}</b>
         ),
@@ -141,7 +140,6 @@ export function Shell(props: { title: ReactNode; tools?: ReactNode; children: Re
             person={{
               name: person,
               email: launcher.person.email,
-              detail: launcher.person.teams.map((t) => t.name).join(", ") || null,
             }}
             links={[
               ...(launcher.account
