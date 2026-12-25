@@ -95,6 +95,10 @@ it("answers a directory as the server in Rust does", async () => {
       said === ""
         ? null
         : JSON.parse(named(said).replaceAll("https://acme.forgeron.test", "https://acme.example"));
+    // Ids made in the same millisecond come in any order.
+    read?.members?.sort((a: { value: string }, b: { value: string }) =>
+      a.value < b.value ? -1 : 1,
+    );
     expect({ name, status: answer.status, reply: read }).toEqual({ name, status, reply });
   }
   // The invitation that waited is taken up, with its teams.

@@ -1188,7 +1188,11 @@ mod tests {
             let said = ids
                 .iter()
                 .fold(said.to_string(), |all, (name, id)| all.replace(id, name));
-            let said: Value = serde_json::from_str(&said).unwrap();
+            let mut said: Value = serde_json::from_str(&said).unwrap();
+            // Ids made in the same millisecond come in any order.
+            if let Some(people) = said.get_mut("members").and_then(Value::as_array_mut) {
+                people.sort_by_key(|person| person["value"].to_string());
+            }
             assert_eq!(json!(reply.status), step["status"], "{name}: {said}");
             assert_eq!(&said, wanted, "{name}");
         }
