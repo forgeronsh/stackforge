@@ -10,7 +10,7 @@ import { nothingOpen } from "./dispatch.ts";
 import type { AppHostObject } from "./hosts.ts";
 import { cookie, html, json, NO_STORE, redirect, safeReturn, sameOrigin } from "./http.ts";
 import type { PlatformMail } from "./http.ts";
-import { guestCodePage, guestSignInPage } from "./sign-in-page.tsx";
+import { guestCodePage, guestSignInPage, type Rendered } from "./sign-in-page.tsx";
 
 const GUEST_COOKIE = "__Host-sf_guest";
 /** Where the guests sign in, at the public address of the app. */
@@ -18,8 +18,12 @@ const GUEST_PATH = "/_sf/guest";
 /** What a form of the sign-in may weigh. */
 const FORM_BYTES = 8192;
 
-const setCookie = (token: string, seconds: number) =>
-  `${GUEST_COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${Math.max(0, seconds)}`;
+/**
+ * In a frame of another site, the browser keeps the session apart (`Partitioned`): it opens
+ * inside that site alone, and is not the one of the app's own address.
+ */
+const setCookie = (token: string, seconds: number, framed: boolean) =>
+  `${GUEST_COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=${framed ? "None; Partitioned" : "Lax"}; Max-Age=${Math.max(0, seconds)}`;
 
 /** The session of a guest the browser gave, whether it still holds or not. */
 export const guestToken = (request: Request): string | undefined => cookie(request, GUEST_COOKIE);
@@ -30,6 +34,8 @@ export interface GuestDoor {
   host: DurableObjectStub<AppHostObject>;
   /** What the live version opens to its guests; empty, nobody signs in. */
   targets: readonly string[];
+  /** The sites that may show the app, and so its sign-in, in a frame. */
+  sites: readonly string[];
   mail(message: PlatformMail): Promise<void>;
   later(work: Promise<unknown>): void;
 }
@@ -56,10 +62,12 @@ export async function guestDoor(
   }
   if (targets.length === 0) return nothingOpen();
   const nonce = crypto.randomUUID().replaceAll("-", "");
+  const show = (page: Rendered) => html(page, nonce, {}, "", door.sites);
+  const framed = door.sites.length > 0 && request.headers.get("sec-fetch-dest") === "iframe";
   if (read) {
     if (pathname !== GUEST_PATH) return nothingOpen();
     const back = safeReturn(url.searchParams.get("return"));
-    return html(guestSignInPage(door.app, back, nonce), nonce);
+    return show(guestSignInPage(door.app, back, nonce));
   }
   if (request.method !== "POST") return json(405, "METHOD_NOT_ALLOWED", "GET or POST only.");
   // No other site signs somebody in or out.
@@ -74,19 +82,23 @@ export async function guestDoor(
       const code = await host.guestCode(email, request.headers.get("cf-connecting-ip") ?? "");
       // Sent once the answer left: how long it takes would tell who is a guest.
       if (code !== null) door.later(door.mail(codeMail(door.app, code)));
-      return html(guestCodePage(email, back, nonce), nonce);
+      return show(guestCodePage(email, back, nonce));
     }
     case `${GUEST_PATH}/verify`: {
       const opened = await host.signInGuest(email, form.get("code") ?? "");
       if (opened === null)
-        return html(guestCodePage(email, back, nonce, "This code is wrong or too old."), nonce);
+        return show(guestCodePage(email, back, nonce, "This code is wrong or too old."));
       const seconds = opened.expires - Math.floor(Date.now() / 1000);
-      return redirect(back, { ...NO_STORE, "set-cookie": setCookie(opened.token, seconds) }, 303);
+      return redirect(
+        back,
+        { ...NO_STORE, "set-cookie": setCookie(opened.token, seconds, framed) },
+        303,
+      );
     }
     case `${GUEST_PATH}/sign-out`: {
       const token = guestToken(request);
       if (token !== undefined) await host.signOutGuest(token);
-      return redirect(GUEST_PATH, { ...NO_STORE, "set-cookie": setCookie("", 0) }, 303);
+      return redirect(GUEST_PATH, { ...NO_STORE, "set-cookie": setCookie("", 0, framed) }, 303);
     }
     default:
       return nothingOpen();

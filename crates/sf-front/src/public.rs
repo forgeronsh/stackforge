@@ -133,6 +133,26 @@ fn is_page(targets: &[String], path: &str) -> bool {
     pages.any(|page| routes::takes(page, path))
 }
 
+/// Whether the page at `path` may be shown by other sites (`embed` of its declaration).
+fn is_embeddable(targets: &[String], path: &str) -> bool {
+    let pages = targets.iter().map(String::as_str);
+    routes::most_precise(pages.filter(|target| target.starts_with('/')), path).is_some_and(|page| {
+        let framed = targets.iter().filter_map(|t| t.strip_prefix("embed:"));
+        framed.into_iter().any(|framed| framed == page)
+    })
+}
+
+/// The policy of a page that its own address and `sites` may show in a frame.
+#[must_use]
+pub fn frame_ancestors(sites: &[String]) -> String {
+    let mut policy = "frame-ancestors 'self'".to_owned();
+    for site in sites {
+        policy.push(' ');
+        policy.push_str(site);
+    }
+    policy
+}
+
 /// Sends a browser without a guest's session to sign in, and back to `from` then.
 fn to_sign_in(from: &Uri) -> Response<Body> {
     let back = from.path_and_query().map_or("/", |p| p.as_str());
@@ -209,7 +229,15 @@ async fn answer(front: &Front, request: Request) -> Response<Body> {
     let opens = [open.as_slice(), &to_guests].concat();
     if read && let Some(file) = page_file(front, &opens, &path) {
         let inject = front.live_reload.as_ref().map(|_| live::RELOAD_SCRIPT);
-        return assets::serve(&file, &path, method, request.headers(), inject).await;
+        let mut page = assets::serve(&file, &path, method, request.headers(), inject).await;
+        if is_embeddable(&opens, &path)
+            && let Some(runs) = &front.runs
+            && let Ok(policy) = HeaderValue::from_str(&frame_ancestors(&runs.embeds()))
+        {
+            let headers = page.headers_mut();
+            headers.insert(header::CONTENT_SECURITY_POLICY, policy);
+        }
+        return page;
     }
     let reserved = assets::is_app_path(&path) || path == "/_sf" || path.starts_with("/_sf/");
     let called = path.strip_prefix("/api/");

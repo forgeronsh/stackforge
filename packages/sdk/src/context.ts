@@ -201,6 +201,12 @@ export interface Administration {
       limit: number | null,
     ): Admin<"admin.quotas.set">;
   };
+  /** The sites that may show the `embed` pages of an app in a frame. */
+  readonly embeds: {
+    get(app: string): Admin<"admin.embeds.get">;
+    /** Replaces the list of origins (`https://www.example.com`). */
+    set(app: string, sites: string[]): Admin<"admin.embeds.set">;
+  };
   /** The addresses the apps no longer write to: they do not exist, or their owner complained. */
   readonly mail: {
     blocked(filter?: OpArgs<"admin.mail.blocked">): Admin<"admin.mail.blocked">;

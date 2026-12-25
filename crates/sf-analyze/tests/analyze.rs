@@ -756,6 +756,35 @@ export default app({ id: "a.b", name: "A", modules: ["site"], permissions: { "pu
 }
 
 #[test]
+fn a_page_other_sites_show_is_listed_to_the_admin() {
+    let files = [
+        (
+            "app.ts",
+            r#"import { app } from "@stackforge/sdk";
+export default app({ id: "a.b", name: "A", modules: ["site"], permissions: { "public.expose": { level: "sensitive", why: "Anyone reads it." } } });
+"#,
+        ),
+        (
+            "modules/site/ui/pages/chat.page.tsx",
+            r#"import { page } from "@stackforge/sdk";
+export const chat = page({ name: "chat", title: "Chat", path: "/chat", access: "read", audience: "public", embed: true }, () => null);
+"#,
+        ),
+    ];
+    let analysis = analyze_sources(&files.map(|(path, text)| SourceFile {
+        path: path.to_owned(),
+        text: text.to_owned(),
+    }))
+    .unwrap();
+    assert_eq!(codes(&analysis), Vec::<String>::new());
+    assert_eq!(analysis.manifest["pages"]["chat"]["embed"], true);
+    assert_eq!(
+        analysis.manifest["permissions"]["public.expose"]["targets"],
+        json!(["/chat", "embed:/chat"])
+    );
+}
+
+#[test]
 fn a_trigger_is_read_by_what_starts_it() {
     let on = |on: &str| {
         let text = format!(

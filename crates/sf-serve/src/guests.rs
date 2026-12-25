@@ -15,8 +15,8 @@ use sf_host::{GuestEntry, GuestMail, Host};
 use crate::dev::{DevEvent, Sink};
 use crate::manifest::AppBundle;
 use crate::sign_in::{
-    Org, code_field, encode, escape, field, notice, page, parse_form, read_form, redirect,
-    safe_return, server_mail, session_cookie, submit,
+    Org, code_field, encode, escape, field, framed_by, notice, page, parse_form, read_form,
+    redirect, safe_return, server_mail, session_cookie, submit,
 };
 
 /// Lets in the guests of the host that serves now.
@@ -31,7 +31,25 @@ impl HostGuests {
         }
     }
 
-    async fn sign_in(&self, host: Arc<Host>, visitor: String, request: Request) -> Response<Body> {
+    /// The sign-in, which the sites that show the app in a frame show too.
+    async fn framed(&self, host: Arc<Host>, visitor: String, request: Request) -> Response<Body> {
+        let sites = tokio::task::block_in_place(|| host.embeds());
+        let to = request.headers().get("sec-fetch-dest");
+        let framed = !sites.is_empty() && to.is_some_and(|to| to == "iframe");
+        let answer = self.sign_in(host, visitor, request, framed).await;
+        if sites.is_empty() || answer.status().is_redirection() {
+            return answer;
+        }
+        framed_by(answer, &sites)
+    }
+
+    async fn sign_in(
+        &self,
+        host: Arc<Host>,
+        visitor: String,
+        request: Request,
+        framed: bool,
+    ) -> Response<Body> {
         let app = host.guests_app().unwrap_or_default().to_owned();
         let at = |path: &str| path.strip_prefix(GUEST_PATH).unwrap_or(path).to_owned();
         let step = at(request.uri().path());
@@ -63,7 +81,7 @@ impl HostGuests {
                 let code = form.get("code").map_or("", String::as_str);
                 match tokio::task::block_in_place(|| host.sign_in_guest(&email, code)) {
                     Ok(Some(session)) => {
-                        let cookie = session_cookie(GUEST_COOKIE, &session.token, session.seconds);
+                        let cookie = guest_cookie(&session.token, session.seconds, framed);
                         redirect(&back, Some(&cookie))
                     }
                     Ok(None) => {
@@ -79,7 +97,7 @@ impl HostGuests {
                 {
                     return unavailable();
                 }
-                redirect(GUEST_PATH, Some(&session_cookie(GUEST_COOKIE, "", 0)))
+                redirect(GUEST_PATH, Some(&guest_cookie("", 0, framed)))
             }
             _ => page(StatusCode::NOT_FOUND, "Not found", ""),
         }
@@ -110,10 +128,21 @@ impl GuestDoor for HostGuests {
     fn answer(&self, visitor: String, request: Request) -> BoxFuture<'_, Response<Body>> {
         Box::pin(async move {
             match (self.host)() {
-                Some(host) => self.sign_in(host, visitor, request).await,
+                Some(host) => self.framed(host, visitor, request).await,
                 None => unavailable(),
             }
         })
+    }
+}
+
+/// In a frame of another site, the browser keeps the session apart (`Partitioned`): it opens
+/// inside that site alone, and is not the one of the app's own address.
+fn guest_cookie(token: &str, seconds: i64, framed: bool) -> String {
+    let cookie = session_cookie(GUEST_COOKIE, token, seconds);
+    if framed {
+        cookie.replace("SameSite=Lax", "SameSite=None; Partitioned")
+    } else {
+        cookie
     }
 }
 

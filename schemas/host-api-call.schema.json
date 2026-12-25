@@ -107,6 +107,8 @@
             "admin.ai.usage",
             "admin.quotas.get",
             "admin.quotas.set",
+            "admin.embeds.get",
+            "admin.embeds.set",
             "admin.mail.blocked",
             "admin.mail.unblock"
           ]

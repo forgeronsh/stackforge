@@ -228,8 +228,9 @@ pub fn admin_op_permission(op: &str) -> Option<&'static str> {
         | "admin.metrics.get"
         | "admin.errors.list"
         | "admin.quotas.get"
+        | "admin.embeds.get"
         | "admin.mail.blocked" => "apps.read",
-        "admin.quotas.set" | "admin.mail.unblock" => "apps.write",
+        "admin.quotas.set" | "admin.embeds.set" | "admin.mail.unblock" => "apps.write",
         "admin.secrets.set"
         | "admin.secrets.delete"
         | "admin.connectors.set"

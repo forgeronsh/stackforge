@@ -71,6 +71,21 @@ describe("an Organization in memory", () => {
     expect(JSON.stringify(read)).toContain('"name":"http_calls","limit":3');
   });
 
+  it("keeps the sites that may show an app in a frame", async () => {
+    const { call } = setup();
+    const set = { app: "notes", sites: ["https://www.example.com"] };
+    expect(await call("admin.embeds.set", set, "jules")).toMatchObject({ ok: false });
+    for (const wrong of ["*", "https://a.test; script-src *", "http://example.com"])
+      expect(await call("admin.embeds.set", { ...set, sites: [wrong] })).toMatchObject({
+        ok: false,
+        error: { kind: "malformed_call" },
+      });
+    expect(await call("admin.embeds.set", set)).toMatchObject({ ok: true });
+    expect(await call("admin.embeds.get", { app: "notes" })).toMatchObject({
+      result: { sites: set.sites },
+    });
+  });
+
   it("lets an admin invite, make a team and give it a role in Notes", async () => {
     const { org, call } = setup();
     expect(await call("admin.members.invite", { email: "Lea@Moreau.fr", teams: [] })).toMatchObject(

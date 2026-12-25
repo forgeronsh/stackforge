@@ -43,6 +43,20 @@ members. So a page open to anyone lives in its own file, and what it imports is 
 components of the members out of it. The files of `public/` stay at the members' address, except the
 icon.
 
+### Inside another site
+
+`embed: true`, on a page with an `audience`, lets another site show it in an `<iframe>`: a chat, a
+booking form. No site does until an admin lists it, by its address:
+
+```sh
+stackforge embeds notes --add https://www.example.com
+```
+
+Add `--cloud` for an app on Forgeron Cloud; `--remove` takes a site off the list. Browsers refuse to
+show the page anywhere else, and never show the other pages of the app. A guest who signs in inside
+the frame is signed in within that site alone. A browser that blocks the cookies of frames does not
+keep them signed in: offer a link to the page too.
+
 ## Data
 
 Every table is closed to a visitor's request, even inside an open action. A table says what it

@@ -224,6 +224,11 @@ export interface PageOptions<P extends z.ZodType | undefined> {
   access: string;
   /** `public` opens the page to anyone, at the public address of the app. */
   audience?: Audience;
+  /**
+   * Another site may show the page in a frame, once an admin listed that site. With an `audience`
+   * other than the members: their session never opens inside another site.
+   */
+  embed?: true;
   params?: P;
 }
 

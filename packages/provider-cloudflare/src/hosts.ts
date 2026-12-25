@@ -104,7 +104,10 @@ import {
   GUEST_SIGN_IN_TABLES,
   Guests,
   invitationMail,
+  EMBED_TABLE,
+  embedSites,
   QUOTA_TABLE,
+  setEmbedSites,
   Quotas,
   type SentPart,
   type UploadState,
@@ -388,7 +391,7 @@ export interface AppData {
 /**
  * The host's tables a backup keeps: the audit is never rewound, tickets and the counts of rate
  * limits are short-lived, a mail that waits to leave would leave again after a restore, and a file
- * half sent is not a file. Logs, counters, quotas and a pause say what happens here: a restore
+ * half sent is not a file. Logs, counters, quotas, embedding sites and a pause say what happens here: a restore
  * changes none.
  */
 const backedUp = (table: string) =>
@@ -396,6 +399,7 @@ const backedUp = (table: string) =>
   table !== "sf_ticket" &&
   table !== "sf_rate" &&
   table !== QUOTA_TABLE &&
+  table !== EMBED_TABLE &&
   !GUEST_SIGN_IN_TABLES.includes(table) &&
   table !== "sf_rt_joined" &&
   !(TELEMETRY_TABLES as readonly string[]).includes(table) &&
@@ -2270,6 +2274,23 @@ export class AppHostObject extends DurableObject<HostBindings> {
   /** Whether an admin closed the public address of the app (`visits` at 0). */
   visitsClosed(): boolean {
     return this.#open() !== null && this.#quotas?.limit("visits") === 0;
+  }
+
+  /** What an admin decided of the public address of the app, for the front door. */
+  publicAddress(): { closed: boolean; sites: string[] } {
+    return { closed: this.visitsClosed(), sites: this.embeds() };
+  }
+
+  /** The sites that may show its `embed` pages in a frame (`admin.embeds.get`). */
+  embeds(): string[] {
+    return this.#open() === null ? [] : embedSites(durableSql(this.ctx.storage));
+  }
+
+  /** Replaces them (`admin.embeds.set`); null before any install. */
+  setEmbeds(sites: string[]): string[] | null {
+    if (this.#open() === null) return null;
+    setEmbedSites(durableSql(this.ctx.storage), sites);
+    return this.embeds();
   }
 
   /** The tests make it easy. */

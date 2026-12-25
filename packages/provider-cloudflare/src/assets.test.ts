@@ -38,6 +38,25 @@ describe("the pages open to anyone, at the public address", () => {
     expect(module?.headers.get("cache-control")).toContain("immutable");
   });
 
+  it("show in a frame of the sites listed, when declared so", async () => {
+    const open = ["/book/:day", "/book/form", "embed:/book/form"];
+    const policy = async (path: string, sites: string[], headers = {}) => {
+      const request = new Request(`https://site-public-acme.test${path}`, { headers });
+      const page = await servePublicPage(request, path, "sha256:d", open, reader, sites);
+      return [page?.status, page?.headers.get("content-security-policy")];
+    };
+    const shop = ["https://shop.example"];
+    const own = "frame-ancestors 'self'";
+    expect(await policy("/book/form", shop)).toEqual([200, `${own} https://shop.example`]);
+    expect(await policy("/book/form", [])).toEqual([200, own]);
+    expect(await policy("/book/monday", shop)).toEqual([200, own]);
+    // A list that changed reaches the browsers that keep the page.
+    expect(await policy("/book/form", shop, { "if-none-match": '"00"' })).toEqual([
+      304,
+      `${own} https://shop.example`,
+    ]);
+  });
+
   it("are the only ones there", async () => {
     for (const path of [
       "/",

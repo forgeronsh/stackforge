@@ -12,6 +12,7 @@ mod clock;
 mod connectors;
 mod database;
 mod disk;
+mod embeds;
 mod faults;
 mod fields;
 mod file_access;
@@ -63,6 +64,7 @@ pub use connectors::{
 };
 pub use database::{Migration, MigrationError};
 pub use disk::{Incoming, IncomingPart, StoredFile};
+pub use embeds::{read_embeds, set_embeds};
 pub use faults::{Fault, Faults, UnknownCall};
 pub use files::{FILE_URL_PATH, FileGrant, FileLimits, FileUrls};
 pub use guests::{
@@ -866,6 +868,18 @@ impl Host {
     pub fn open_to_guests(&self) -> Vec<String> {
         let entry = self.guests.as_ref();
         entry.map_or_else(Vec::new, |entry| self.unless_closed(&entry.targets))
+    }
+
+    /// The sites that may show its `embed` pages in a frame; empty when it has no such page.
+    #[must_use]
+    pub fn embeds(&self) -> Vec<String> {
+        let guests = self.guests.iter().flat_map(|entry| &entry.targets);
+        let mut open = self.open.iter().chain(guests);
+        if !open.any(|target| target.starts_with("embed:/")) {
+            return Vec::new();
+        }
+        // A list that cannot be read lets no site in.
+        lock(&self.store).embeds().unwrap_or_default()
     }
 
     fn unless_closed(&self, targets: &[String]) -> Vec<String> {
