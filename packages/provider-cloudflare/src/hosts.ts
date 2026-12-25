@@ -7,6 +7,7 @@ import { instanceHeader, actorHeader, type PersonAbout } from "./actor.ts";
 import { euStub, euStubOf } from "./jurisdiction.ts";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import {
+  type Connection,
   hostError,
   type AuditEvent,
   type ErrorGroup,
@@ -93,7 +94,6 @@ import {
   type QuotaLimits,
   follows,
   runOfPath,
-  connectionKey,
   stepsAtRest,
   type RunEnd,
   type RunStart,
@@ -183,6 +183,12 @@ interface DirectoryHost extends DurableObject {
   /** An Administration op for a person, asked by the host of the app `caller`. */
   admin(op: string, args: unknown, by: string, caller: string): Promise<AdminReply>;
   /** A value of the Organization's Vault for the app: its own, or a person's. */
+  connectionOf(
+    app: string,
+    name: string,
+    person: string | null,
+    stale?: string,
+  ): Promise<Outcome<Connection | null>>;
   secretValue(app: string, name: string, person: string | null): Promise<string | undefined>;
   /** The models of the Organization's AI, and what a call may spend there (its book). */
   aiModels(): Promise<AiModelInfo[]>;
@@ -248,6 +254,8 @@ export interface AppHostConfig {
   /** Fixed values (the conformance suite): an Organization's host reads its Vault instead. */
   secrets?: Record<string, string>;
   personSecrets?: Record<string, Record<string, string>>;
+  connections?: RecordingHeader["connections"];
+  personConnections?: RecordingHeader["person_connections"];
   people?: Record<string, ListedPerson>;
   teams?: Record<string, { name: string }>;
   /** The realtime channels of the manifest (`resources.realtime`), by name. */
@@ -277,15 +285,9 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
     history: Object.fromEntries(databases.map((r) => [r.name, r.history ?? {}])),
     now: header.now,
     tickets: header.tickets,
-    secrets: {
-      ...header.secrets,
-      ...Object.fromEntries(
-        Object.entries(header.connections ?? {}).map(([name, connection]) => [
-          connectionKey(name),
-          JSON.stringify(connection),
-        ]),
-      ),
-    },
+    secrets: header.secrets,
+    connections: header.connections,
+    personConnections: header.person_connections,
     personSecrets: header.person_secrets,
     people: header.people,
     teams: header.teams,
@@ -2373,7 +2375,18 @@ export class AppHostObject extends DurableObject<HostBindings> {
         return found ? { kind: found[0] as "user" | "job", id: String(found[1]) } : undefined;
       },
       secret: (name, person) => this.#secret(config, name, person),
-      connection: (name) => this.#secret(config, connectionKey(name)),
+      connection: async (name, person, stale) => {
+        const org = this.#orgOf(config);
+        const ns = this.env.SF_ORG_HOST;
+        if (org === null || ns === undefined)
+          return person === null
+            ? config.connections?.[name]
+            : config.personConnections?.[person]?.[name];
+        const app = config.name?.split("/")[1] ?? config.setup.app.id;
+        const outcome = await euStub(ns, org).connectionOf(app, name, person, stale);
+        if (!outcome.ok) throw new Failure(outcome.error);
+        return outcome.result ?? undefined;
+      },
       person: () => undefined,
       directory: () =>
         this.#directory ?? { people: config.people ?? {}, teams: config.teams ?? {} },

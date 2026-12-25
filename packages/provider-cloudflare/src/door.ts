@@ -8,7 +8,7 @@
  */
 import { RESERVED_PAGE_PATHS } from "@stackforge/contracts/manifest";
 import { REALTIME_PATH } from "@stackforge/contracts/realtime";
-import { WEBHOOK_BYTES, WEBHOOKS_PATH } from "@stackforge/host-core";
+import { CONNECT_PATH, CONNECTED_PATH, WEBHOOK_BYTES, WEBHOOKS_PATH } from "@stackforge/host-core";
 import { pauseText } from "@stackforge/host-core/install";
 
 import { addressOf, consoleOrigin, mainPlace, orgOrigin, type Place } from "./address.ts";
@@ -225,6 +225,7 @@ const SIGN_IN_PATHS = new Set([
   "/sign-out",
   "/forgeron/start",
   "/forgeron/callback",
+  CONNECTED_PATH,
 ]);
 
 /** The body of a request, read no further than just past `most` bytes. */
@@ -443,6 +444,21 @@ async function app(
     return html(pausedPage(text, paused.since, place.address, nonce), nonce, {
       "retry-after": String(PAUSED_RETRY_SECONDS),
     });
+  }
+
+  // A person connects an account of their own to the app: off to the service, which sends them
+  // back to the Organization's address, then here.
+  if (url.pathname.startsWith(CONNECT_PATH)) {
+    if (request.method !== "GET") return json(405, "METHOD_NOT_ALLOWED", "Open this with a GET.");
+    const started = await org.startConnecting(
+      installed.app,
+      url.pathname.slice(CONNECT_PATH.length),
+      resolved.person.id,
+      `${full.origin}${base}${safeReturn(url.searchParams.get("return"))}`,
+    );
+    return started.ok
+      ? redirect(started.url, { "cache-control": "no-store", "referrer-policy": "no-referrer" })
+      : json(409, "NOT_CONNECTED", started.why);
   }
 
   // The app's realtime: the socket goes to its App Host, with who it is for (M03).

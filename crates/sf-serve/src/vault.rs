@@ -161,6 +161,31 @@ impl Vault {
         value: &str,
         by: &str,
     ) -> Result<String, VaultError> {
+        self.write((app, person, name), value, by, true)
+    }
+
+    /// Replaces a value the server itself renews, which is no change of anyone's.
+    ///
+    /// # Errors
+    /// When the store or the random source fails.
+    pub(crate) fn renew(
+        &self,
+        app: &str,
+        person: Option<&str>,
+        name: &str,
+        value: &str,
+        by: &str,
+    ) -> Result<String, VaultError> {
+        self.write((app, person, name), value, by, false)
+    }
+
+    fn write(
+        &self,
+        (app, person, name): (&str, Option<&str>, &str),
+        value: &str,
+        by: &str,
+        noted: bool,
+    ) -> Result<String, VaultError> {
         let scope = person.unwrap_or(APP_SCOPE);
         let mut nonce = [0_u8; NONCE_LEN];
         getrandom::fill(&mut nonce)?;
@@ -183,10 +208,12 @@ impl Vault {
                updated_at = excluded.updated_at, updated_by = excluded.updated_by",
             params![app, scope, name, nonce.as_slice(), sealed, at, by],
         )?;
-        tx.execute(
-            "INSERT INTO changes (at, by, action, app, person, name) VALUES (?1, ?2, 'set', ?3, ?4, ?5)",
-            params![at, by, app, scope, name],
-        )?;
+        if noted {
+            tx.execute(
+                "INSERT INTO changes (at, by, action, app, person, name) VALUES (?1, ?2, 'set', ?3, ?4, ?5)",
+                params![at, by, app, scope, name],
+            )?;
+        }
         tx.commit()?;
         Ok(at)
     }

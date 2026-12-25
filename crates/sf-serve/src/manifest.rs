@@ -82,39 +82,16 @@ pub struct ConnectorDecl {
     pub kind: String,
     /// Why the app needs it.
     pub why: String,
+    /// Each person connects an account of their own (`mode: "delegated"`).
+    pub per_person: bool,
+    /// What the app asks to do with an account.
+    pub scopes: Vec<String>,
 }
 
 impl ConnectorDecl {
-    /// How the variables that connect it in development start: `CONNECTOR_ERP`.
-    #[must_use]
-    pub fn variable(&self) -> String {
-        format!("CONNECTOR_{}", self.name.to_uppercase().replace('-', "_"))
-    }
-
-    /// Where it leads in development, from `.env.local`: `CONNECTOR_ERP_URL`, and how to prove
-    /// who calls, `_TOKEN`, `_USERNAME` with `_PASSWORD`, or `_HEADER` (`X-Api-Key: ...`).
-    fn connection_of(&self, given: &BTreeMap<String, String>) -> Option<sf_host::Connection> {
-        let variable = self.variable();
-        let get = |end: &str| given.get(&format!("{variable}_{end}")).cloned();
-        let header = get("HEADER").and_then(|header| {
-            let (name, value) = header.split_once(':')?;
-            Some(sf_host::ConnectionAuth::Header {
-                name: name.trim().to_owned(),
-                value: value.trim().to_owned(),
-            })
-        });
-        Some(sf_host::Connection {
-            url: get("URL")?,
-            auth: match (get("TOKEN"), get("USERNAME"), header) {
-                (Some(token), ..) => sf_host::ConnectionAuth::Bearer { token },
-                (_, Some(username), _) => sf_host::ConnectionAuth::Basic {
-                    username,
-                    password: get("PASSWORD").unwrap_or_default(),
-                },
-                (.., Some(header)) => header,
-                _ => sf_host::ConnectionAuth::None,
-            },
-        })
+    /// Whether the host knows its service: an admin gives a client for the Organization only.
+    pub(crate) fn is_provider(&self) -> bool {
+        sf_host::oauth::OAUTH_PROVIDERS.contains(&self.kind.as_str())
     }
 }
 
@@ -132,6 +109,15 @@ fn connector_decls(manifest: &Value) -> Vec<ConnectorDecl> {
                 name: name.clone(),
                 kind: text("type"),
                 why: text("why"),
+                per_person: text("mode") == "delegated",
+                scopes: decl
+                    .get("scopes")
+                    .and_then(Value::as_array)
+                    .map(|scopes| {
+                        let scopes = scopes.iter().filter_map(Value::as_str);
+                        scopes.map(str::to_owned).collect()
+                    })
+                    .unwrap_or_default(),
             }
         })
         .collect()
@@ -321,10 +307,9 @@ impl AppBundle {
         }
         let connectors = connector_decls(&manifest);
         for connector in &connectors {
-            resources.push(Resource::new(
-                ResourceKind::Connector,
-                connector.name.clone(),
-            ));
+            let mut resource = Resource::new(ResourceKind::Connector, connector.name.clone());
+            resource.per_person = connector.per_person;
+            resources.push(resource);
         }
         let mut crons = Vec::new();
         if let Some(jobs) = manifest.get("jobs").and_then(Value::as_object) {
@@ -429,20 +414,13 @@ impl AppBundle {
     /// `.stackforge/people.json`, or anyone.
     #[must_use]
     pub fn setup(&self, secrets: &BTreeMap<String, String>, people: People) -> Setup {
-        let mut secrets = secrets.clone();
-        for connector in &self.connectors {
-            let given = connector.connection_of(&secrets);
-            if let Some(json) = given.and_then(|c| serde_json::to_string(&c).ok()) {
-                secrets.insert(sf_host::connection_key(&connector.name), json);
-            }
-        }
         Setup {
             app_id: self.id.clone(),
             app_version: self.version.clone(),
             host_version: format!("{} (Local Runtime)", sf_core::version()),
             resources: self.resources.clone(),
             agreements: Vec::new(),
-            secrets,
+            secrets: secrets.clone(),
             vault: None,
             grants: self.permissions.clone(),
             people,

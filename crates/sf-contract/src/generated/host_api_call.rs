@@ -309,8 +309,16 @@ pub enum HostCallOp {
     AdminConnectorsList,
     #[serde(rename = "admin.connectors.set")]
     AdminConnectorsSet,
+    #[serde(rename = "admin.connectors.connect")]
+    AdminConnectorsConnect,
     #[serde(rename = "admin.connectors.delete")]
     AdminConnectorsDelete,
+    #[serde(rename = "admin.oauth.list")]
+    AdminOauthList,
+    #[serde(rename = "admin.oauth.set")]
+    AdminOauthSet,
+    #[serde(rename = "admin.oauth.delete")]
+    AdminOauthDelete,
     #[serde(rename = "admin.audit.search")]
     AdminAuditSearch,
     #[serde(rename = "admin.logs.search")]
@@ -424,7 +432,11 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AdminSecretsDelete => f.write_str("admin.secrets.delete"),
             Self::AdminConnectorsList => f.write_str("admin.connectors.list"),
             Self::AdminConnectorsSet => f.write_str("admin.connectors.set"),
+            Self::AdminConnectorsConnect => f.write_str("admin.connectors.connect"),
             Self::AdminConnectorsDelete => f.write_str("admin.connectors.delete"),
+            Self::AdminOauthList => f.write_str("admin.oauth.list"),
+            Self::AdminOauthSet => f.write_str("admin.oauth.set"),
+            Self::AdminOauthDelete => f.write_str("admin.oauth.delete"),
             Self::AdminAuditSearch => f.write_str("admin.audit.search"),
             Self::AdminLogsSearch => f.write_str("admin.logs.search"),
             Self::AdminLogsRun => f.write_str("admin.logs.run"),
@@ -515,7 +527,11 @@ impl ::std::str::FromStr for HostCallOp {
             "admin.secrets.delete" => Ok(Self::AdminSecretsDelete),
             "admin.connectors.list" => Ok(Self::AdminConnectorsList),
             "admin.connectors.set" => Ok(Self::AdminConnectorsSet),
+            "admin.connectors.connect" => Ok(Self::AdminConnectorsConnect),
             "admin.connectors.delete" => Ok(Self::AdminConnectorsDelete),
+            "admin.oauth.list" => Ok(Self::AdminOauthList),
+            "admin.oauth.set" => Ok(Self::AdminOauthSet),
+            "admin.oauth.delete" => Ok(Self::AdminOauthDelete),
             "admin.audit.search" => Ok(Self::AdminAuditSearch),
             "admin.logs.search" => Ok(Self::AdminLogsSearch),
             "admin.logs.run" => Ok(Self::AdminLogsRun),

@@ -5,11 +5,25 @@
 export { fromBase64, fromUtf8, toBase64, toBase64Url, utf8 } from "./bytes.ts";
 export { canonicalJson } from "./canonical.ts";
 export {
+  accountKey,
+  Accounts,
+  CONNECT_PATH,
+  CONNECTED_PATH,
+  isAccountsOp,
+  isOAuthProvider,
+  OAUTH_LABEL,
+  type AccountsDeps,
+  type Finished,
+  type Started,
+} from "./accounts.ts";
+export { providerService } from "./oauth.ts";
+export {
   connectionAddress,
   connectionBase,
   connectionKey,
   readConnection,
   refusedConnection,
+  type ConnectorDeclaration,
 } from "./connectors.ts";
 export {
   answerFile,

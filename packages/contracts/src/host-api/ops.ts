@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { Connection, connectionAuthKinds } from "./connection.ts";
+import { Connection, connectionAuthKinds, OAuthClient, oauthProviders } from "./connection.ts";
 import { QuotaName, QuotaView } from "./quotas.ts";
 import {
   AiGenerateArgs,
@@ -912,11 +912,20 @@ export const operations = {
       }),
     result: CallAnswer,
   },
-  /** Whether a connector is set, without calling anything. */
+  /**
+   * Whether a call through the connector has an account to use: the app's, or for a connector
+   * each person connects (`delegated`) the account of the ticket's person.
+   */
   "connector.status": {
     kind: "connector",
     args: z.strictObject({}),
-    result: z.strictObject({ connected: z.boolean() }),
+    result: z.strictObject({
+      connected: z.boolean(),
+      /** The address of the account, when its service tells it. */
+      account: z.string().nullable(),
+      /** The path of the app where the person connects their account, for `delegated`. */
+      connect: z.string().nullable(),
+    }),
   },
   /**
    * Durable steps of a job run (P1-17): the SDK's `step("name", fn)` reads the step, and runs fn
@@ -1485,6 +1494,9 @@ export const operations = {
           connected: z.boolean(),
           url: z.string().nullable(),
           auth: z.enum(connectionAuthKinds).nullable(),
+          mode: z.enum(["application", "delegated"]),
+          /** The account an admin connected for the whole app, when its service tells it. */
+          account: z.string().nullable(),
           updated_at: Timestamp.nullable(),
           updated_by: PersonId.nullable(),
         }),
@@ -1494,13 +1506,58 @@ export const operations = {
   /** Says where a connector of the app leads, and how to prove who calls. Kept sealed, audited. */
   "admin.connectors.set": {
     kind: "admin",
-    args: z.strictObject({ app: AppId, name: ResourceName, ...Connection.shape }),
+    args: z.strictObject({
+      app: AppId,
+      name: ResourceName,
+      url: Connection.shape.url,
+      auth: Connection.shape.auth,
+    }),
     result: z.strictObject({ updated_at: Timestamp }),
   },
-  /** Forgets both: `connector.fetch` answers `not_connected` again. */
+  /**
+   * Starts connecting an account for the whole app (`application`): the admin opens `url`, says
+   * yes at the service, and comes back to the Organization's own address.
+   */
+  "admin.connectors.connect": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId, name: ResourceName }),
+    result: z.strictObject({ url: z.string() }),
+  },
+  /** Forgets all of it, the account too: `connector.fetch` answers `not_connected` again. */
   "admin.connectors.delete": {
     kind: "admin",
     args: z.strictObject({ app: AppId, name: ResourceName }),
+    result: z.strictObject({ deleted: z.boolean() }),
+  },
+  /**
+   * The clients registered at Google and Microsoft, for every app of the Organization.
+   * `callback_url` is the address to register there.
+   */
+  "admin.oauth.list": {
+    kind: "admin",
+    args: z.strictObject({}),
+    result: z.strictObject({
+      callback_url: z.string(),
+      clients: z.array(
+        z.strictObject({
+          provider: z.enum(oauthProviders),
+          client_id: z.string(),
+          tenant: z.string().nullable(),
+          updated_at: Timestamp,
+          updated_by: PersonId,
+        }),
+      ),
+    }),
+  },
+  /** Gives a client. The accounts connected with another one are to connect again. */
+  "admin.oauth.set": {
+    kind: "admin",
+    args: z.strictObject({ provider: z.enum(oauthProviders), ...OAuthClient.shape }),
+    result: z.strictObject({ updated_at: Timestamp }),
+  },
+  "admin.oauth.delete": {
+    kind: "admin",
+    args: z.strictObject({ provider: z.enum(oauthProviders) }),
     result: z.strictObject({ deleted: z.boolean() }),
   },
   /**
@@ -1640,7 +1697,11 @@ export const permissionOps = {
   "admin.secrets.delete": "system.apps.manage",
   "admin.connectors.list": "system.apps.manage",
   "admin.connectors.set": "system.apps.manage",
+  "admin.connectors.connect": "system.apps.manage",
   "admin.connectors.delete": "system.apps.manage",
+  "admin.oauth.list": "system.apps.manage",
+  "admin.oauth.set": "system.apps.manage",
+  "admin.oauth.delete": "system.apps.manage",
   "admin.audit.search": "system.audit.read",
   "admin.logs.search": "system.logs.read",
   "admin.logs.run": "system.logs.read",

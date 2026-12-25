@@ -309,7 +309,8 @@ export function manifestIssues(manifest: Manifest): Issue[] {
 
   for (const [name, connector] of Object.entries(manifest.connectors)) {
     if (connector.type !== "http") {
-      if (connector.scopes.length === 0)
+      // Some OAuth 2.0 services give the same rights to every client, and have no scopes.
+      if (connector.type !== "oauth2" && connector.scopes.length === 0)
         add(["connectors", name, "scopes"], `"${connector.type}" needs scopes.`);
       continue;
     }

@@ -33,6 +33,7 @@ export type {
   Clock,
   Connector,
   ConnectorInit,
+  ConnectorStatus,
   Context,
   Administration,
   Directory,

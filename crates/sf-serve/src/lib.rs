@@ -3,6 +3,7 @@
 //! JavaScript runtime, sf-front in front. [`serve`] is the same host on a server, with several
 //! apps that start on demand.
 
+mod accounts;
 pub mod acme;
 mod admin;
 pub mod ai;

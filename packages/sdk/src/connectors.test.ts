@@ -49,6 +49,34 @@ test("an app reaches an API through its connector, and never writes the key", as
   expect(write!.headers.get("content-type")).toBe("application/json");
 });
 
+const mine = query(
+  { name: "agenda.mine", description: "My visits.", access: "read", input: z.object({}) },
+  async (_, { connectors }) => {
+    const { connected, account, connectUrl } = await connectors.agenda!.status();
+    if (!connected) return connectUrl;
+    await connectors.agenda!.fetch("/calendar/v3/events");
+    return account;
+  },
+);
+
+test("each person calls with their own account", async () => {
+  const t = testApp({
+    app: app({
+      id: "moreau.crm",
+      name: "CRM",
+      modules: [],
+      permissions: { "connectors.use": { level: "sensitive", why: "Books visits." } },
+      connectors: { agenda: { type: "google", mode: "delegated", why: "Books visits." } },
+    }),
+    definitions: [mine],
+    personConnections: { marie: { agenda: { account: "marie@moreau.fr" } } },
+    http: { "www.googleapis.com/calendar/v3/events": json([]) },
+  });
+  expect(await t.as({ id: "marie" }).run(mine, {})).toBe("marie@moreau.fr");
+  expect(await t.as({ id: "paul" }).run(mine, {})).toBe("/_sf/connect/agenda");
+  expect(t.http.calls).toHaveLength(1);
+});
+
 test("a connector nobody connected yet says so", async () => {
   const t = testApp({ app: crm, definitions: [orders, order] });
   expect(await t.run(orders, {})).toBe("not connected");

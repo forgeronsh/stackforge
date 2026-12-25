@@ -7,6 +7,8 @@
  * A passkey belongs to this address alone (its relying party id is the sign-in host), so an
  * app's page, which runs code the Organization did not write, can never use one.
  */
+import { CONNECTED_PATH } from "@stackforge/host-core";
+
 import { FORGERON_ICON, ORG_ICON_PATH } from "./icon.ts";
 import { NAME, appOrigin, consoleOrigin, type Domains, type Place } from "./address.ts";
 import type { AccountsObject } from "./accounts.ts";
@@ -200,6 +202,21 @@ export async function signIn(
       headers.append("set-cookie", orgCookie(opened.token, opened.expires));
       headers.set("location", continueUrl(go));
       return new Response(null, { status: 302, headers });
+    }
+    if (path === CONNECTED_PATH) {
+      const done = await host.finishConnecting(url.search, token);
+      if (done.ok && done.back !== null) return redirect(done.back, NO_STORE);
+      return new Response(
+        done.ok ? "The account is connected. You can close this page.\n" : `${done.why}\n`,
+        {
+          status: done.ok ? 200 : 400,
+          headers: {
+            ...NO_STORE,
+            "content-type": "text/plain; charset=utf-8",
+            "x-content-type-options": "nosniff",
+          },
+        },
+      );
     }
     if (path === "/invite") {
       const invited = url.searchParams.get("token") ?? "";

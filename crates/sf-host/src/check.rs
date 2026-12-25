@@ -358,7 +358,11 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         "admin.secrets.delete" => typed::<ops::HostOpsAdminSecretsDeleteArgs>(args),
         "admin.connectors.list" => typed::<ops::HostOpsAdminConnectorsListArgs>(args),
         "admin.connectors.set" => typed::<ops::HostOpsAdminConnectorsSetArgs>(args),
+        "admin.connectors.connect" => typed::<ops::HostOpsAdminConnectorsConnectArgs>(args),
         "admin.connectors.delete" => typed::<ops::HostOpsAdminConnectorsDeleteArgs>(args),
+        "admin.oauth.list" => typed::<ops::HostOpsAdminOauthListArgs>(args),
+        "admin.oauth.set" => typed::<ops::HostOpsAdminOauthSetArgs>(args),
+        "admin.oauth.delete" => typed::<ops::HostOpsAdminOauthDeleteArgs>(args),
         "admin.audit.search" => typed::<ops::HostOpsAdminAuditSearchArgs>(args),
         "admin.logs.search" => {
             typed::<ops::HostOpsAdminLogsSearchArgs>(args)?;
