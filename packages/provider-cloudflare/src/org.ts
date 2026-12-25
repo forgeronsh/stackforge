@@ -171,6 +171,7 @@ import type {
   MailLogLine,
   Retention,
 } from "@stackforge/host-core";
+import type { AgreementProof } from "./accounts.ts";
 import {
   ALGORITHMS,
   fromBase64Url,
@@ -2395,21 +2396,28 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     });
   }
 
+  /** What an app, by its name or its address, asks for in a data domain. */
+  agreementAsked(name: string, domain: string): AgreementView | null {
+    const of = (one: AgreementView) => one.app === name || this.#addressOf(one.app) === name;
+    return this.agreements().find((one) => of(one) && one.domain === domain) ?? null;
+  }
+
   /**
    * Agrees to what the live version of an app asks for in a data domain, or no more when `terms` is
-   * null. A field that a later version adds waits for another agreement. `null`: it asks nothing there.
+   * null. A field that a later version adds waits for another agreement, one added since the owner
+   * read them (`signed`) too. `null`: it asks nothing there. The history keeps what was signed.
    */
   async setAgreement(
     name: string,
     domain: string,
     terms: { days: number | null; perDay: number | null } | null,
     by: string,
+    signed?: { mode: "read" | "write"; fields: string[]; proof: AgreementProof },
   ): Promise<AgreementView[] | null> {
-    const asked = this.agreements().find(
-      (one) => (one.app === name || this.#addressOf(one.app) === name) && one.domain === domain,
-    );
-    if (asked === undefined) return null;
-    const { app, mode, fields } = asked;
+    const asked = this.agreementAsked(name, domain);
+    if (asked === null) return null;
+    const { app } = asked;
+    const { mode, fields } = signed ?? asked;
     const now = Date.now();
     const at = rfc3339(now);
     const { sql } = this.ctx.storage;
@@ -2428,7 +2436,16 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       );
     }
     this.#history(app, [
-      { at, action: terms === null ? "agreement-ended" : "agreement", version: "", domain, by },
+      {
+        ...{
+          at,
+          action: terms === null ? "agreement-ended" : "agreement",
+          version: "",
+          domain,
+          by,
+        },
+        ...(signed === undefined ? {} : { proof: signed.proof }),
+      },
     ]);
     // An end counts at once: it is not said before the app's host knows it.
     await this.#appHost(this.#place().storage, app).directoryChanged();

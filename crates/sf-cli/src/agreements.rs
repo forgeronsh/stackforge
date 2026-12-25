@@ -2,6 +2,8 @@
 //! `end-agreement`, of an Organization on Forgeron Cloud (`stackforge org`) or of a server
 //! (`stackforge host`).
 
+use std::time::{Duration, Instant};
+
 use serde_json::{Value, json};
 use sf_core::exit::Exit;
 use sf_term::Term;
@@ -10,16 +12,52 @@ use crate::cli::{AgreeArgs, AgreementOf, OrgAgreeArgs, OrgEndAgreementArgs, OrgP
 use crate::failure::Failure;
 use crate::holds::cloud_path;
 
+/// How often the CLI asks whether the passkey signed.
+const POLL: Duration = Duration::from_secs(3);
+
 /// `stackforge org agreements`.
 pub fn org_list(term: &Term, at: &OrgPlaceArgs) -> Result<Exit, Failure> {
     let (cloud, path) = cloud_path(at, "agreements")?;
     Ok(show(term, &cloud.get(&path)?))
 }
 
-/// `stackforge org agree`.
+/// `stackforge org agree`: the owner signs the terms with their passkey, in the browser.
 pub fn org_agree(term: &Term, args: &OrgAgreeArgs) -> Result<Exit, Failure> {
     let (cloud, path) = cloud_path(&args.at, "agreements")?;
-    Ok(show(term, &cloud.post_ok(&path, &args.agree.request())?))
+    let asked = cloud.post_ok(&path, &args.agree.request())?;
+    let (Some(sign), Some(seconds)) = (
+        asked.get("sign").and_then(Value::as_str),
+        asked.get("expiresIn").and_then(Value::as_u64),
+    ) else {
+        return Ok(show(term, &asked));
+    };
+    term.link("Open", sign);
+    term.line(&format!(
+        "  Read the terms and sign them with your passkey within {} minutes.\n",
+        seconds / 60
+    ));
+    term.event(&json!({ "event": "sign", "url": sign, "expiresIn": seconds }));
+    let step = term.step("Wait", "for your passkey in the browser");
+    let until = Instant::now() + Duration::from_secs(seconds);
+    while Instant::now() < until {
+        std::thread::sleep(POLL);
+        let found = cloud.get(&path)?;
+        if agreed_since(&asked, &found) {
+            term.ok(step, "agreed");
+            return Ok(show(term, &found));
+        }
+    }
+    term.fail(step, "nobody signed: the fields stay as they were");
+    Ok(term.end(Exit::Waiting, json!({ "sign": sign })))
+}
+
+/// Whether the agreement asked for is there, and is not the one that `asked` says was there before.
+fn agreed_since(asked: &Value, found: &Value) -> bool {
+    let all = found.get("agreements").and_then(Value::as_array);
+    let same = |one: &&Value| ["app", "domain"].iter().all(|k| one.get(k) == asked.get(k));
+    let now = all.into_iter().flatten().find(same);
+    let given = now.and_then(|one| one.get("agreement"));
+    given.is_some_and(|given| !given.is_null() && Some(given) != asked.get("agreement"))
 }
 
 /// `stackforge org end-agreement`.
@@ -115,6 +153,18 @@ fn lines(one: &Value) -> [String; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waits_for_an_agreement_that_was_not_there() {
+        let old = json!({ "at": "2026-12-01T00:00:00Z" });
+        let asked = json!({ "app": "acme.hr", "domain": "acme.pay", "agreement": old });
+        let found = |domain: &str, agreement: Value| json!({ "agreements": [{ "app": "acme.hr", "domain": domain, "agreement": agreement }] });
+        let new = json!({ "at": "2026-12-25T00:00:00Z" });
+        assert!(agreed_since(&asked, &found("acme.pay", new.clone())));
+        assert!(!agreed_since(&asked, &found("acme.pay", old.clone())));
+        assert!(!agreed_since(&asked, &found("acme.pay", Value::Null)));
+        assert!(!agreed_since(&asked, &found("acme.other", new)));
+    }
 
     #[test]
     fn says_what_is_asked_what_is_agreed_and_what_waits() {

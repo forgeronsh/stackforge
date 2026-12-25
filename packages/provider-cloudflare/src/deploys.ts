@@ -85,6 +85,7 @@ export type DeployOrgHost = Remote<
     | "setHold"
     | "auditDays"
     | "agreements"
+    | "agreementAsked"
     | "setAgreement"
     | "setAuditDays"
     | "appMails"
