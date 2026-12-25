@@ -61,11 +61,35 @@ percent of 10 people may well be nobody.
 
 A job, a machine and a visitor belong to no team: they read the value of everyone.
 
+## Give a value
+
+```bash
+stackforge settings purchases                                          # what each has, and for whom
+stackforge settings purchases --set approval.above=1000                # for everyone
+stackforge settings purchases --set approval.above=200 --team finance
+stackforge settings purchases --unset approval.above --team finance
+stackforge settings purchases --order approval.above=finance,sales     # which team counts first
+stackforge settings purchases --set approval.above=1000 --lock         # nobody may have another
+
+stackforge flags purchases --on new.editor --team pilot
+stackforge flags purchases --on new.editor --percent 20
+stackforge flags purchases --off new.editor                            # for all, whatever was given
+stackforge flags purchases --unset new.editor                          # back to the default
+```
+
+Run on your server, they change it while it runs. With `--cloud --org acme`, they change an
+Organization on Forgeron Cloud. The app reads the new value at its next request. A team and a person
+are given by id. A value takes 2 KiB at most.
+
+An app with the permission `system.apps.manage` does the same for the person who uses it:
+`admin.settings.list`, `admin.settings.set`, `admin.settings.delete` and `admin.settings.order`.
+
 ## When the code changes
 
 - A value the new schema refuses is passed over, with a line in the logs, and the next one in the list
   counts. It is not erased: going back to the version before finds it again.
-- To rename a setting or a flag, give its old name: `was: "approval.above"`.
+- To rename a setting or a flag, give its old name: `was: "approval.above"`. What was given under the
+  old name still counts.
 
 ## In `stackforge dev`
 
