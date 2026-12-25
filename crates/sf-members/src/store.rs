@@ -202,6 +202,7 @@ impl Members {
         conn.execute_batch(crate::machines::SCHEMA)?;
         conn.execute_batch(crate::webhooks::SCHEMA)?;
         conn.execute_batch(crate::company::SCHEMA)?;
+        conn.execute_batch(crate::directory::SCHEMA)?;
         conn.execute_batch(crate::settings::SCHEMA)?;
         // A store of before the mails waited for the notifications has no such column.
         if !conn.column_exists(None, "notification", "message")? {
@@ -1044,8 +1045,8 @@ impl Members {
     }
 
     /// Ends every session, every code, every connection of an MCP client, every key of a
-    /// machine and every webhook: after a restore, those ended since the backup would live again,
-    /// and a copy would write to the services of the first.
+    /// machine, the token of the directory and every webhook: after a restore, those ended since
+    /// the backup would live again, and a copy would write to the services of the first.
     ///
     /// # Errors
     /// When the store fails.
@@ -1058,6 +1059,7 @@ impl Members {
              DELETE FROM oauth_token;
              DELETE FROM oauth_code;
              DELETE FROM machine_key;
+             DELETE FROM directory_token;
              DELETE FROM webhook_out;
              UPDATE org_session SET revoked = 1;
              COMMIT;",

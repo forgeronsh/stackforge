@@ -109,6 +109,7 @@ import {
   type NewKey,
 } from "./machines.ts";
 import { openSecret, sealSecret, vaultKey } from "./vault.ts";
+import { DIRECTORY_SCHEMA, DirectoryStore, type DirectoryView } from "./directory.ts";
 import { COMPANY_SCHEMA, CompanyError, CompanyStore, type CompanyView } from "./company.ts";
 import { WEBHOOK_SCHEMA, WebhookError, WebhookStore, type WebhookView } from "./webhooks-out.ts";
 import { dumpRows, dumpTables, insertRows, loadTables, type TableDump } from "./dump.ts";
@@ -193,6 +194,11 @@ import {
   Failure,
   outsideFetch,
   COMPANY_PATH,
+  SCIM_PATH,
+  ScimRefusal,
+  readScimBody,
+  scim,
+  type ScimReply,
   companyAddress,
   companyPerson,
   SETTING_SCHEMA,
@@ -306,6 +312,7 @@ const SCHEMA = [
   ...MACHINE_SCHEMA,
   ...WEBHOOK_SCHEMA,
   ...COMPANY_SCHEMA,
+  ...DIRECTORY_SCHEMA,
   // What was given to the settings and flags of the apps (`SettingStore`).
   SETTING_SCHEMA,
   // The Vault: each value sealed under the Organization's key (vault.ts); `person` is empty for
@@ -757,6 +764,8 @@ const DIRECTORY = new Set([
   "sf_app_code",
   "sf_account_link",
   "sf_company_link",
+  "sf_directory_person",
+  "sf_directory_team",
   "sf_app_request",
   "sf_vault",
   // What was spent is not here: like the audit, a restore never rewinds it.
@@ -1379,14 +1388,37 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   }
 
   /** The company's sign-in, for its owner, and the address to give its service. */
-  companySignIn(): { company: CompanyView | null; redirect: string } {
+  companySignIn(): {
+    company: CompanyView | null;
+    redirect: string;
+    directory: DirectoryView | null;
+    directory_address: string;
+  } {
     const domains = domainsOf(this.env);
     const origin = domains === null ? "" : orgOrigin(this.#place().address, domains.domain);
-    return { company: this.#company().view(), redirect: `${origin}${COMPANY_PATH}` };
+    return {
+      company: this.#company().view(),
+      redirect: `${origin}${COMPANY_PATH}`,
+      directory: this.#directory().view(),
+      directory_address: `${origin}${SCIM_PATH}`,
+    };
   }
 
-  /** Makes a change to it; the secret is kept sealed. */
-  async changeCompany(change: CompanyChange, by: string): Promise<{ refused: string } | null> {
+  /** Makes a change to it; the secret is kept sealed. A token is given back once. */
+  async changeCompany(
+    change: CompanyChange,
+    by: string,
+  ): Promise<{ refused: string } | { directory_token: string } | null> {
+    if (change.do === "directory") {
+      const directory = this.#directory();
+      if (!change.on) {
+        directory.endTokens();
+        return null;
+      }
+      const token = `sfd_${randomToken()}`;
+      directory.addToken(token, by, nowSeconds());
+      return { directory_token: token };
+    }
     const secret = async (value: string | null) =>
       value === null
         ? this.deleteSecret(COMPANY_LABEL, "", "secret")
@@ -1396,6 +1428,44 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       return null;
     } catch (error) {
       if (error instanceof CompanyError) return { refused: error.message };
+      throw error;
+    }
+  }
+
+  // --- the company's directory (directory.ts) ---
+
+  #directory(): DirectoryStore {
+    return new DirectoryStore(this.ctx.storage.sql, {
+      join: (email, name) => {
+        const now = nowSeconds();
+        const invited = this.#invited(email, now);
+        return invited === null
+          ? this.addPerson({ email, name })
+          : this.#accept(invited, name, now);
+      },
+      setActive: (person, active) => this.setActive(person, active),
+      putTeam: (id, name) => this.putTeam(id, name),
+    });
+  }
+
+  /** Answers the company's directory; `null` when the token is not its own. */
+  directoryAsks(
+    token: string,
+    asked: { method: string; path: string; search: string; body: string; base: string },
+  ): { status: number; body: string | null } | null {
+    const directory = this.#directory();
+    if (!directory.opens(token, nowSeconds())) return null;
+    const { method, path, search, base } = asked;
+    const answer = ({ status, body }: ScimReply) => ({
+      status,
+      body: body === null ? null : JSON.stringify(body),
+    });
+    try {
+      const body = asked.body === "" ? undefined : readScimBody(asked.body);
+      const request = { method, path, query: new URLSearchParams(search), body, base };
+      return answer(this.ctx.storage.transactionSync(() => scim(directory, request)));
+    } catch (error) {
+      if (error instanceof ScimRefusal) return answer(error.reply());
       throw error;
     }
   }
@@ -1429,6 +1499,12 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     const { subject, email, name, at } = answer.person;
     const { issuer } = declared.client.service;
     let person = company.personOf(issuer, subject);
+    // The company's directory may have said who this account is, whatever its address.
+    const listed = person === null ? this.#directory().personOf(subject) : null;
+    if (listed !== null) {
+      person = listed;
+      company.link(issuer, subject, person, now);
+    }
     if (person === null) {
       // The link of an invitation was only ever sent to the address it is for.
       const held = invitation === null ? null : this.#invitation(invitation);

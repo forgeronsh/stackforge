@@ -334,6 +334,20 @@ export {
 } from "./retention.ts";
 export { dropHistory, historyTriggers, keepHistory, type HistoryRules } from "./history.ts";
 export {
+  SCIM_BODY_MAX,
+  SCIM_PATH,
+  ScimRefusal,
+  readScimBody,
+  scim,
+  type DirectoryPerson,
+  type PersonWrite,
+  type ScimPerson,
+  type ScimReply,
+  type ScimRequest,
+  type ScimStore,
+  type ScimTeam,
+} from "./scim.ts";
+export {
   declaredSettings,
   SETTING_SCHEMA,
   SettingRefused,

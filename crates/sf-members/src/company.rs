@@ -36,6 +36,10 @@ pub enum CompanyChange {
         on: bool,
     },
     Remove {},
+    /// The company's directory (SCIM): on makes a new token, off ends it.
+    Directory {
+        on: bool,
+    },
 }
 
 /// What the admin declared.
@@ -137,6 +141,11 @@ impl Members {
         if let Some(person) = linked {
             return Ok(person);
         }
+        // The company's directory may have said who this account is, whatever its address.
+        if let Some(person) = self.listed_as(account.subject)? {
+            self.link_company(account, &person, now)?;
+            return Ok(person);
+        }
         // The link of an invitation was only ever sent to the address it is for.
         let held = invitation.map_or(Ok(None), |token| self.invited_with(token))?;
         let asked = held.filter(|held| {
@@ -171,11 +180,26 @@ impl Members {
             };
             self.accept(&invited, account.name, now)?
         };
+        self.link_company(account, &person, now)?;
+        Ok(person)
+    }
+
+    /// From now on this account is this member, and no other of the service is.
+    fn link_company(
+        &self,
+        account: CompanyAccount<'_>,
+        person: &str,
+        now: i64,
+    ) -> Result<(), MemberError> {
+        self.conn.execute(
+            "DELETE FROM company_link WHERE issuer = ?1 AND person = ?2",
+            params![account.issuer, person],
+        )?;
         self.conn.execute(
             "INSERT INTO company_link (issuer, subject, person, created) VALUES (?1, ?2, ?3, ?4)",
             params![account.issuer, account.subject, person, now],
         )?;
-        Ok(person)
+        Ok(())
     }
 
     /// Whether the company's account is the only way in, but for admins.
