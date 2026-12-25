@@ -61,7 +61,7 @@ export const RunAdvance = z.strictObject({
   ticket: z.string().optional(),
   run: z.strictObject({
     id: z.string().min(1).max(256),
-    kind: z.enum(["event", "timer", "cron", "webhook", "workflow"]),
+    kind: z.enum(["event", "timer", "cron", "webhook", "mail", "workflow"]),
     name: z.string(),
     input: z.json(),
     person: RunPerson.nullable(),

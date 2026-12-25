@@ -46,7 +46,7 @@ import type { WorkflowDefinition } from "../workflow.ts";
 import { definitionOf, type Branded } from "../definition.ts";
 import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from "../errors.ts";
 import type { OperationDefinition, RateLimit } from "../operations.ts";
-import type { WebhookDelivery } from "../trigger.ts";
+import type { MailStatusDelivery, WebhookDelivery } from "../trigger.ts";
 import { decode, toJson } from "./codec.ts";
 import { WriteConflict, Writes, kyselyFor, type Progress } from "./database.ts";
 import { filesOf } from "./files.ts";
@@ -426,6 +426,7 @@ export class Engine {
     if (run.kind === "timer") return this.runSchedule(run.name, run.input, at, caller, own);
     if (run.kind === "webhook")
       return this.runWebhook(run.name, run.input as never, at, caller, own);
+    if (run.kind === "mail") return this.runMail(run.name, run.input as never, at, caller, own);
     const theirs = { ...caller, person: run.person ?? caller.person };
     if (run.name === SEND_RUN) return this.#sendKept(run.input, theirs, own);
     if (run.kind === "workflow") return this.#workflow(run, steps, theirs, own);
@@ -590,6 +591,27 @@ export class Engine {
       () => this.#scope(name, caller, "batch", undefined, own),
       async (scoped) =>
         definition.run({ ...delivery, run: this.#jobRun(scoped, name, run) }, this.context(scoped)),
+    );
+    await this.#after(scope);
+  }
+
+  /** Runs the trigger of a mail on what the host learned of it. */
+  async runMail(
+    name: string,
+    data: MailStatusDelivery["data"],
+    run: { runId: string; scheduledAt: Date },
+    caller: Caller,
+    own?: OwnRun,
+  ): Promise<void> {
+    const definition = this.registry.mails.get(name);
+    if (definition === undefined)
+      throw new StackforgeError("NOT_FOUND", `No trigger of mails named \`${name}\`.`);
+    this.#require("email.send", `mail.${name}`, caller);
+    const { scope } = await this.#transact(
+      name,
+      () => this.#scope(name, caller, "batch", undefined, own),
+      async (scoped) =>
+        definition.run({ data, run: this.#jobRun(scoped, name, run) }, this.context(scoped)),
     );
     await this.#after(scope);
   }
@@ -1087,6 +1109,11 @@ export class Engine {
             get: (app: string) => call("admin.quotas.get", { app }),
             set: (app: string, name: string, limit: number | null) =>
               call("admin.quotas.set", { app, name, limit }),
+          },
+          mail: {
+            blocked: (filter: Record<string, unknown> = {}) => call("admin.mail.blocked", filter),
+            unblock: async (email: string) =>
+              ((await call("admin.mail.unblock", { email })) as { unblocked: boolean }).unblocked,
           },
           audit: {
             search: (filter: Record<string, unknown> = {}) => call("admin.audit.search", filter),

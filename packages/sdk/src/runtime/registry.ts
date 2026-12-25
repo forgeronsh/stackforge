@@ -15,7 +15,7 @@ import type {
   ScreenDefinition,
   ServiceDefinition,
 } from "../declarations.ts";
-import type { WebhookDefinition } from "../trigger.ts";
+import type { MailDefinition, WebhookDefinition } from "../trigger.ts";
 import { definitionOf, definitionsIn, type Branded, type DefinitionKind } from "../definition.ts";
 import type { OperationDefinition } from "../operations.ts";
 import type { RouteDefinition } from "../route.ts";
@@ -44,6 +44,7 @@ export class Registry {
   readonly events = new Map<string, EventDefinition>();
   readonly handlers = new Map<string, HandlerDefinition>();
   readonly webhooks = new Map<string, WebhookDefinition>();
+  readonly mails = new Map<string, MailDefinition>();
   readonly messages = new Map<string, MessageDefinition>();
   readonly services = new Map<string, ServiceDefinition>();
   readonly publicApis = new Map<string, ServiceDefinition>();
@@ -114,6 +115,8 @@ export class Registry {
         return this.handlers;
       case "webhook":
         return this.webhooks;
+      case "mail":
+        return this.mails;
       case "message":
         return this.messages;
       case "service":

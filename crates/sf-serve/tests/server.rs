@@ -261,7 +261,7 @@ fn an_app_reads_what_became_of_its_mail() {
     let started = Instant::now();
     loop {
         let state = plain(front, "notes.acme.test", "/mail/state");
-        if state.contains(r#""status":"failed""#) {
+        if state.contains(r#""status":"bounced""#) {
             assert!(state.contains("no such person"), "{state}");
             break;
         }

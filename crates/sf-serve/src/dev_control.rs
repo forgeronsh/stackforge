@@ -1,5 +1,6 @@
 //! What the developer asks a running `stackforge dev` for, from another terminal: its jobs, to
-//! run one now instead of waiting for its time, and to make calls of the app fail. It listens on a Unix socket of the state folder,
+//! run one now instead of waiting for its time, to make calls of the app fail, and to hand it a
+//! webhook. It listens on a Unix socket of the state folder,
 //! so that only this user reaches it and no page of the browser does; [`ask`] is the client.
 
 use std::io;
@@ -13,7 +14,7 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 use sf_core::host::ErrorKind;
 use sf_front::Upstream;
-use sf_host::{Clock, Fault, Faults, Host, SignedTickets, WaitingTimer};
+use sf_host::{Clock, Fault, Faults, Host, Received, SignedTickets, WaitingTimer};
 use sf_jobs::{CronJob, Jobs};
 use tokio::net::UnixListener;
 use tokio::task::JoinHandle;
@@ -121,6 +122,8 @@ pub(crate) fn serve(path: &Path, control: Arc<Control>) -> io::Result<JoinHandle
         .route("/faults", post(faults))
         .route("/faults/add", post(add_fault))
         .route("/faults/clear", post(clear_faults))
+        .route("/webhooks", post(webhooks))
+        .route("/webhooks/send", post(send_webhook))
         .with_state(control);
     Ok(tokio::spawn(async move {
         let _ended = axum::serve(listener, router).await;
@@ -257,6 +260,32 @@ async fn clear_faults(State(control): State<Arc<Control>>) -> Json<Value> {
     Json(json!({ "cleared": control.faults.clear() }))
 }
 
+async fn webhooks(State(control): State<Arc<Control>>) -> Result<Json<Value>, Refusal> {
+    let host = control.current()?.host;
+    let list: Vec<Value> = host
+        .webhooks()
+        .iter()
+        .map(|(name, w)| json!({ "name": name, "provider": w.provider, "events": w.events }))
+        .collect();
+    Ok(Json(json!({ "webhooks": list })))
+}
+
+/// Hands the app a webhook, as `stackforge simulate webhook` describes it.
+async fn send_webhook(
+    State(control): State<Arc<Control>>,
+    Json(mut body): Json<Value>,
+) -> Result<Json<Value>, Refusal> {
+    let host = control.current()?.host;
+    let text = |key: &str| body.get(key).and_then(Value::as_str).map(str::to_owned);
+    let name = text("name").unwrap_or_default();
+    let (id, event) = (text("id"), text("event"));
+    let data = body.get_mut("data").map_or(Value::Null, Value::take);
+    let event = host
+        .simulate_webhook(&name, Received { id, event, data })
+        .map_err(|e| refuse(StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(json!({ "name": name, "event": event })))
+}
+
 /// Why the running `stackforge dev` did not answer.
 #[derive(Debug, thiserror::Error)]
 pub enum AskError {
@@ -269,7 +298,8 @@ pub enum AskError {
 }
 
 /// Asks the Local Runtime that runs on `state_dir`: `/jobs`, `/jobs/run` with a `name`, or the
-/// failures (`/faults`, `/faults/add`, `/faults/clear`).
+/// failures (`/faults`, `/faults/add`, `/faults/clear`), or the webhooks (`/webhooks`,
+/// `/webhooks/send`).
 ///
 /// # Errors
 /// When none runs, or it refuses.

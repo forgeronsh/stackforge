@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { action, app, event, handler, job, schedule, table, workflow } from "../index.ts";
+import { action, app, event, on, table, trigger, workflow } from "../index.ts";
 import { testApp } from "../testing.ts";
 
 const desk = app({
@@ -17,15 +17,15 @@ const desk = app({
 const lines = table("lines", { row: z.object({ id: z.string(), text: z.string() }) });
 const saved = event({ name: "notes.saved", payload: z.object({ text: z.string() }) });
 
-const remind = schedule(
-  { name: "remind", input: z.object({ to: z.string() }) },
+const remind = trigger(
+  { name: "remind", on: on.timer({ input: z.object({ to: z.string() }) }) },
   async ({ to }, { email }) => {
     await email.send({ to, subject: "Reminder", text: "Now." });
   },
 );
 
-const digest = job(
-  { name: "digest", cron: "0 8 * * *", timezone: "Europe/Paris" },
+const digest = trigger(
+  { name: "digest", on: on.cron("0 8 * * *", { timezone: "Europe/Paris" }) },
   async (run, ctx) => {
     await run.step("write", () => ctx.lines.insert({ id: run.runId, text: "digest" }));
     await run.step("send", () =>
@@ -34,8 +34,8 @@ const digest = job(
   },
 );
 
-const copy = handler(
-  { name: "copy", event: "notes.saved", mode: "queue" },
+const copy = trigger(
+  { name: "copy", on: on.event("notes.saved", { mode: "queue" }) },
   async ({ text }, ctx) => {
     await ctx.kv.get("any");
     await ctx.lines.insert({ id: `copy_${text}`, text });
@@ -140,8 +140,9 @@ describe("app.clock", () => {
   });
 });
 
-it("refuses a schedule whose name the manifest cannot hold", () => {
-  const dotted = () => schedule({ name: "notes.remind", input: z.object({}) }, () => undefined);
+it("refuses a trigger whose name the manifest cannot hold", () => {
+  const dotted = () =>
+    trigger({ name: "notes.remind", on: on.timer({ input: z.object({}) }) }, () => undefined);
   expect(dotted).toThrow("The schedule `notes.remind` needs another name");
 });
 

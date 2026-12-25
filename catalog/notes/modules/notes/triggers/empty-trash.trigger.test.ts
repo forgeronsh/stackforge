@@ -4,7 +4,7 @@ import { mount } from "../../../test-app.ts";
 import { createNote } from "../actions/create-note.action.ts";
 import { trashNote } from "../actions/trash-note.action.ts";
 import { notes } from "../data/tables/notes.table.ts";
-import { emptyTrash } from "./empty-trash.job.ts";
+import { emptyTrash } from "./empty-trash.trigger.ts";
 
 test("deletes the notes trashed 30 days ago, keeps the others", async () => {
   const app = mount();

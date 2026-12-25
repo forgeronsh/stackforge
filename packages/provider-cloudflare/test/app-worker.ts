@@ -7,6 +7,7 @@ import type { InstallPlace } from "../src/grants.ts";
 import type { TrustEnvelope } from "@stackforge/contracts/trust";
 import { DurableObject } from "cloudflare:workers";
 import type { RecordingHeader } from "@stackforge/contracts/host-api";
+import type { MailNews } from "@stackforge/host-core";
 
 import { loadedCode, withPlatformModules, type WorkerModules } from "../src/code.ts";
 import { bridgeDispatch, dispatch } from "../src/dispatch.ts";
@@ -464,15 +465,22 @@ export default {
     const hostName = url.searchParams.get("host") ?? "acme/hello";
     const host = env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(hostName));
     if (url.pathname === "/__test/open") {
-      const { digest, crons, webhooks, ...body } = (await request.json()) as RecordingHeader &
-        Pick<AppHostConfig, "crons" | "webhooks" | "digest">;
+      const body = (await request.json()) as RecordingHeader &
+        Pick<AppHostConfig, "crons" | "webhooks" | "mail" | "digest">;
+      const { crons, webhooks, mail, digest } = body;
       await host.configure({
         ...configFromHeader(body),
         name: hostName,
         crons,
         webhooks,
+        mail,
         ...(digest === undefined ? {} : { digest }),
       });
+      return Response.json({ ok: true });
+    }
+    if (url.pathname === "/__test/mail-news") {
+      const { id, ...news } = (await request.json()) as { id: string } & MailNews;
+      await host.mailNews(id, news);
       return Response.json({ ok: true });
     }
     if (url.pathname === "/__test/install") {

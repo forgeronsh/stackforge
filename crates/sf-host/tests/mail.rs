@@ -5,8 +5,11 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use serde_json::json;
-use sf_core::host::Actor;
-use sf_host::{Clock, Host, HostEvent, Integrity, MailNews, People, Setup, Storage, TicketBook};
+use sf_core::host::{Actor, ResourceKind};
+use sf_host::{
+    Clock, Host, HostEvent, Integrity, MailNews, MailTrigger, People, Resource, Setup, Storage,
+    TicketBook,
+};
 
 fn setup(grants: &[&str]) -> Setup {
     Setup {
@@ -123,4 +126,49 @@ fn a_mail_is_followed_by_its_id_and_no_address_of_a_member_is_told() {
         mail["recipients"][1]["reason"],
         "550 <their address> unknown"
     );
+}
+
+#[test]
+fn a_mail_that_comes_back_starts_the_triggers_of_its_tag_once() {
+    let mut setup = setup(&["email.send"]);
+    setup.resources = vec![Resource::new(ResourceKind::Database, "main")];
+    let (mut host, _) = Host::open(
+        setup,
+        &Storage::Memory,
+        Arc::new(TicketBook::with([])),
+        None,
+    )
+    .unwrap();
+    let trigger = |tag: &str| MailTrigger {
+        status: vec!["bounced".into()],
+        tag: Some(tag.into()),
+    };
+    host.follow_mails(
+        [
+            ("mine".into(), trigger("invoice")),
+            ("not".into(), trigger("other")),
+        ]
+        .into(),
+    );
+    let call = json!({ "op": "email.send", "resource": null, "args": {
+        "id": "eml_q", "to": [{ "email": "gone@exemple.fr" }], "subject": "s", "text": "t",
+        "tag": "invoice", "thread": "inv_1",
+    } });
+    host.call(&call, true).unwrap();
+    let back = MailNews {
+        status: "bounced",
+        email: None,
+        reason: Some("550 5.1.1 unknown".into()),
+    };
+    host.mail_news("eml_q", &back).unwrap();
+    host.mail_news("eml_q", &back).unwrap();
+    let runs = host.lease_runs().unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(
+        (runs[0].kind.as_str(), runs[0].name.as_str()),
+        ("mail", "mine")
+    );
+    assert_eq!(runs[0].input["thread"], "inv_1");
+    assert_eq!(runs[0].input["recipient"]["email"], "gone@exemple.fr");
+    assert_eq!(runs[0].input["status"], "bounced");
 }

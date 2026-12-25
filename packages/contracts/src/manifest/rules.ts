@@ -173,6 +173,11 @@ export function manifestIssues(manifest: Manifest): Issue[] {
   if (Object.keys(manifest.webhooks).length > 0 && !("webhooks.receive" in manifest.permissions))
     add(["webhooks"], `Webhooks need the permission "webhooks.receive".`);
 
+  for (const [name, mail] of Object.entries(manifest.mail))
+    module(["mail", name, "module"], mail.module);
+  if (Object.keys(manifest.mail).length > 0 && !("email.send" in manifest.permissions))
+    add(["mail"], `To follow its mails, an app needs the permission "email.send".`);
+
   for (const [name, event] of Object.entries(manifest.events.emits)) {
     ref(["events", "emits", name, "payload"], event.payload);
   }

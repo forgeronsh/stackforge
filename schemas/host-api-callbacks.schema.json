@@ -135,6 +135,7 @@
                     "timer",
                     "cron",
                     "webhook",
+                    "mail",
                     "workflow"
                   ]
                 },
@@ -281,6 +282,7 @@
                     "timer",
                     "cron",
                     "webhook",
+                    "mail",
                     "workflow"
                   ]
                 },
