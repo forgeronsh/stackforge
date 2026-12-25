@@ -15,7 +15,7 @@ import {
   FileSearchIcon,
   Home01Icon,
   Key01Icon,
-  Moon02Icon,
+  Logout01Icon,
   PackageProcess01Icon,
   PlusSignIcon,
   Search01Icon,
@@ -30,9 +30,10 @@ import {
   type IconDefinition,
 } from "@forgeron/icons";
 import { Avatar } from "@stackforge/ui/avatar";
+import { Segmented, SegmentedItem } from "@stackforge/ui/controls";
 import { Icon } from "@stackforge/ui/icon";
 import { IconButton } from "@stackforge/ui/identity";
-import { WorkspaceShell } from "@stackforge/ui/blocks/workspace";
+import { WorkspaceFoot, WorkspaceShell } from "@stackforge/ui/blocks/workspace";
 import type { ReactNode } from "react";
 
 import { CONSOLE_CSS } from "./console-css.ts";
@@ -120,23 +121,76 @@ function Switcher({ here, org }: { here: Here; org: OrganizationView | undefined
         <b>{org === undefined ? "Your account" : org.name}</b>
         <Ic icon={ArrowDown01Icon} />
       </button>
-      <nav id="fc-switch" popover="auto" className="fg-ws-pop fc-switch" aria-label="Go to">
+      <nav id="fc-switch" popover="auto" className="fg-pop fg-ws-panel fc-panel" aria-label="Go to">
         {here.organizations.map((o) => (
-          <a key={o.handle} href={`/orgs/${o.handle}`} {...on(o.handle === org?.handle)}>
+          <a
+            key={o.handle}
+            className="fg-ws-item"
+            href={`/orgs/${o.handle}`}
+            {...on(o.handle === org?.handle)}
+          >
             <OrgAvatar org={o} />
             {o.name}
           </a>
         ))}
-        <a href="/orgs/new">
+        <a className="fg-ws-item" href="/orgs/new">
           <Ic icon={PlusSignIcon} />
           New organization
         </a>
-        <a href="/" className="fc-gap" {...on(org === undefined)}>
+        <a className="fg-ws-item fc-gap" href="/" {...on(org === undefined)}>
           <Ic icon={UserCircleIcon} />
           Your account
         </a>
       </nav>
     </>
+  );
+}
+
+/** The person, at the foot of the menu as in every app: their account, the theme, sign out. */
+function Person({ account }: { account: Here["account"] }) {
+  return (
+    <WorkspaceFoot>
+      <button
+        type="button"
+        className="fg-ws-acct fg-ws-acct-wide"
+        popoverTarget="fc-person"
+        aria-label={`${account.name}, your account`}
+      >
+        <Avatar name={account.name} size={20} />
+        <span className="fg-ws-acct-n">{account.name}</span>
+      </button>
+      <div
+        id="fc-person"
+        popover="auto"
+        className="fg-pop fg-ws-panel fc-panel fc-person"
+        aria-label="Your account"
+      >
+        <div className="fg-ws-acct-h">
+          <Avatar name={account.name} size={32} />
+          <span>
+            <b>{account.name}</b>
+            <span>{account.email ?? `@${account.handle}`}</span>
+          </span>
+        </div>
+        <a className="fg-ws-item" href="/account">
+          <Ic icon={UserCircleIcon} />
+          Your profile
+        </a>
+        <div className="fg-ws-item fg-ws-item-set" data-themes="" hidden>
+          Theme
+          <Segmented size="sm" label="Theme">
+            <SegmentedItem value="light">Light</SegmentedItem>
+            <SegmentedItem value="dark">Dark</SegmentedItem>
+          </Segmented>
+        </div>
+        <form method="post" action="/sign-out">
+          <button type="submit" className="fg-ws-item">
+            <Ic icon={Logout01Icon} />
+            Sign out
+          </button>
+        </form>
+      </div>
+    </WorkspaceFoot>
   );
 }
 
@@ -220,13 +274,22 @@ for (const time of all("time[data-local]")) {
   time.textContent = at.toLocaleString("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23",
     ...(time.dataset.local === "time" ? { second: "2-digit" } : { month: "short", day: "numeric" }) });
 }
-for (const key of all("[data-theme-key]")) {
-  key.hidden = false;
-  key.addEventListener("click", () => {
-    const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-    root.dataset.theme = dark ? "light" : "dark";
-    try { localStorage.setItem("theme", root.dataset.theme); } catch {}
-  });
+for (const row of all("[data-themes]")) {
+  row.hidden = false;
+  const themes = ["light", "dark"], keys = all("button", row);
+  const show = () => {
+    const now = root.dataset.theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    keys.forEach((key, i) => {
+      key.setAttribute("aria-pressed", String(themes[i] === now));
+      key.toggleAttribute("data-pressed", themes[i] === now);
+    });
+  };
+  keys.forEach((key, i) => key.addEventListener("click", () => {
+    root.dataset.theme = themes[i];
+    try { localStorage.setItem("theme", themes[i]); } catch {}
+    show();
+  }));
+  show();
 }
 for (const form of all("form[data-send-on-change]")) form.addEventListener("change", () => form.requestSubmit());
 const find = document.querySelector(".fc-find");
@@ -362,28 +425,7 @@ export function shell(here: Here, org: OrganizationView | undefined, frame: Fram
                 ...(n.href === frame.at ? { current: true } : {}),
               })),
             }))}
-            account={
-              <div className="fc-foot">
-                <a
-                  className="fg-ws-acct fg-ws-acct-wide"
-                  href="/account"
-                  aria-label={`${account.name}: your profile`}
-                >
-                  <Avatar name={account.name} size={20} />
-                  <span className="fg-ws-acct-n">
-                    {account.name}
-                    <span className="fg-faint">@{account.handle}</span>
-                  </span>
-                </a>
-                <IconButton
-                  type="button"
-                  icon={Moon02Icon}
-                  label="Light or dark"
-                  data-theme-key=""
-                  hidden
-                />
-              </div>
-            }
+            account={<Person account={account} />}
             title={
               <>
                 {back === undefined ? null : (
@@ -392,12 +434,9 @@ export function shell(here: Here, org: OrganizationView | undefined, frame: Fram
                   </a>
                 )}
                 {crumbs.map((c) => (
-                  <span key={c.href} className="fc-crumbs-in">
-                    <a className="fc-crumb" href={c.href}>
-                      {c.label}
-                    </a>
-                    <span className="fg-faint">/</span>
-                  </span>
+                  <a key={c.href} className="fc-crumb" href={c.href}>
+                    {c.label}
+                  </a>
                 ))}
                 <h1 className="fc-title">{frame.title}</h1>
                 {frame.views}

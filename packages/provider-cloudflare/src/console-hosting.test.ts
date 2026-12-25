@@ -243,7 +243,7 @@ describe("the Hosting pages", () => {
     for (const path of ["", "/apps", "/domains", "/backups"])
       expect(html).toContain(`href="/orgs/acme/hosting${path}"`);
     expect(html).toContain(
-      '<a href="/orgs/acme/hosting/domains" class="fc-pill" aria-current="page">Domains</a>',
+      '<a href="/orgs/acme/hosting/domains" class="fg-pill fg-on" aria-current="page">Domains</a>',
     );
   });
   it("lists the apps, and says it when a host did not answer", () => {

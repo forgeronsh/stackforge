@@ -24,22 +24,22 @@ export const CONSOLE_LAYOUT = `
 .fg-ws-crumbs{gap:0}
 .fg-ws-crumbs .fc-title,.fg-ws-crumbs .fc-crumb{font:700 16px/24px var(--px)}
 .fc-title{margin:0;overflow:hidden;color:var(--ink);text-overflow:ellipsis}
-.fc-crumb+.fg-faint{margin:0 7px;font:700 16px/24px var(--px)}
 .fc-back{display:none}
-.fc-pills{display:flex;gap:2px;margin-left:14px}
-.fc-pills>a.fc-pill{display:inline-flex;align-items:center;height:28px;padding:0 10px;border-radius:8px;color:var(--ink-2);font:14px/1 var(--ui);text-decoration:none}
-.fc-pills>a.fc-pill:hover{background:var(--fill-1)}
-.fc-pills>a.fc-pill[aria-current]{background:var(--fill-2);color:var(--ink)}
-.fc-foot{display:flex;align-items:center;gap:4px}
-.fc-foot>:first-child{flex:1;min-width:0}
+.fg-ws-crumbs a:is(.fc-back,.fg-pill)::after{content:none}
+.fg-ws-crumbs a.fg-pill{font:14px/1 var(--ui)}
+.fg-pop.fc-panel[popover]{position:fixed;inset:46px auto auto 8px;margin:0;width:260px;max-height:calc(100dvh - 60px);overflow:auto}
+.fg-pop.fc-panel:not(:popover-open){display:none}
+.fg-pop.fc-person[popover]{inset:auto auto 46px 8px;width:248px}
+.fc-panel form{margin:0}
+.fc-panel .fg-ws-item{font:inherit}
+.fc-panel .fg-ws-item>:is(.fg-icon,.fg-avatar,img){flex:none}
+.fc-panel button.fg-ws-item{border:0;background:none;text-align:left;cursor:pointer}
+.fc-panel button.fg-ws-item:hover{background:var(--fill-1)}
+.fc-panel .fg-ws-item[hidden]{display:none}
+.fc-panel .fg-ws-item[aria-current]{background:var(--fill-2)}
+.fc-panel .fc-gap{margin-top:7px}
 .fg-ws-switch,.fg-ws-acct{color:inherit;text-decoration:none}
 .fg-ws-switch b{font-size:14px}
-.fg-ws-pop.fc-switch[popover]{position:fixed;inset:46px auto auto 8px;margin:0;width:260px;max-height:calc(100dvh - 60px);overflow:auto}
-.fg-ws-pop.fc-switch:not(:popover-open){display:none}
-.fc-switch a{display:flex;align-items:center;gap:8px;min-height:32px;padding:0 8px;border-radius:var(--r2);color:inherit;text-decoration:none}
-.fc-switch a:hover,.fc-switch a[aria-current]{background:var(--fill-2)}
-.fc-switch a>:first-child{display:grid;flex:none;place-items:center;width:20px}
-.fc-switch .fc-gap{margin-top:7px}
 .fc-find{position:fixed;top:12vh;margin:0 auto;padding:0;overflow:hidden}
 .fc-find::backdrop{background:var(--elev-scrim)}
 .fc-find:not([open]){display:none}
@@ -227,13 +227,8 @@ a.fc-node[aria-current]{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
 @media (max-width:760px){
 .fg-ws-app .fg-main>.fg-tb{padding:0 10px}
 .fc-page{gap:26px;padding:14px 16px 56px}
-.fc-crumbs-in{display:none}
+.fc-crumb{display:none}
 .fc-back{display:grid;place-items:center;width:28px;height:28px;margin-right:4px;border-radius:8px;color:var(--ink-2)}
-.fc-pills{margin-left:8px}
-.fg-ws-app .fg-main>.fg-tb:has(.fc-pills>:nth-child(3)){align-items:flex-start;height:auto;padding-top:8px}
-.fg-ws-crumbs:has(.fc-pills>:nth-child(3)){flex-wrap:wrap;row-gap:8px;padding-top:2px}
-.fg-ws-crumbs>.fc-pills:has(>:nth-child(3)){flex-basis:100%;margin-left:0}
-.fc-pills>a.fc-pill{flex:none;padding:0 8px}
 .fc-line-t>*{overflow-wrap:anywhere;white-space:normal}
 .fc-line:has(.fc-line-t>span) .fc-line-m{display:none}
 .fc-line:has(.fc-copy){gap:8px}

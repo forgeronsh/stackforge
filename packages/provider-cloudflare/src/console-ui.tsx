@@ -266,12 +266,12 @@ export const Pills = ({
   label: string;
   items: { href: string; label: string; on: boolean }[];
 }) => (
-  <nav className="fc-pills" aria-label={label}>
+  <nav className="fg-pills" aria-label={label}>
     {items.map((i) => (
       <a
         key={i.href}
         href={i.href}
-        className="fc-pill"
+        className={i.on ? "fg-pill fg-on" : "fg-pill"}
         {...(i.on ? { "aria-current": "page" as const } : {})}
       >
         {i.label}
