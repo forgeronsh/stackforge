@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./bundle": "./src/bundle/index.ts",
+    "./machines": "./src/machines.ts",
     "./manifest": "./src/manifest/index.ts",
     "./host-api": "./src/host-api/index.ts",
     "./worker": "./src/worker/index.ts",

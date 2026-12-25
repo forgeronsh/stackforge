@@ -12,6 +12,8 @@ nodejs_als = "nodejs_als"
 [default.extend-words]
 # COSE: CBOR Object Signing and Encryption (RFC 9052), the key format of WebAuthn.
 cose = "cose"
+# The prefix of the id of a machine.
+mch = "mch"
 
 [files]
 extend-exclude = ["LICENSE", "bun.lock", "Cargo.lock", "packages/provider-cloudflare/src/kit-css.ts", "packages/ui/src/components/forgeron", "crates/sf-serve/src/codemode-runner.mjs", "fixtures/install/*.json", "fixtures/sql/conversations.json"]

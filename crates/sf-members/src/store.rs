@@ -89,6 +89,9 @@ pub enum MemberError {
     LockedTeam,
     #[error("OAuth: {}", .0.as_str())]
     OAuth(crate::oauth::OAuthRefusal),
+    /// What a change to the machines did wrong, in a sentence.
+    #[error("{0}")]
+    Machine(String),
 }
 
 /// A person, as the store keeps them, with their teams.
@@ -150,11 +153,11 @@ pub struct Members {
     policy: SessionPolicy,
 }
 
-fn strings(text: &str) -> Vec<String> {
+pub(crate) fn strings(text: &str) -> Vec<String> {
     serde_json::from_str::<Vec<String>>(text).unwrap_or_default()
 }
 
-fn json_list(items: &[impl AsRef<str>]) -> String {
+pub(crate) fn json_list(items: &[impl AsRef<str>]) -> String {
     Value::from(
         items
             .iter()
@@ -183,6 +186,7 @@ impl Members {
 
     fn init(conn: Connection, policy: SessionPolicy) -> Result<Self, MemberError> {
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(crate::machines::SCHEMA)?;
         for team in BUILT_IN_TEAMS {
             conn.execute(
                 "INSERT OR IGNORE INTO team (id, name, built_in) VALUES (?1, ?2, 1)",
@@ -462,6 +466,7 @@ impl Members {
     /// # Errors
     /// When the store fails.
     pub fn install_app(&self, app: &str, access: &AppAccess) -> Result<(), MemberError> {
+        self.keep_levels(app, &access.all_levels())?;
         if self.app_grants(app)?.is_some() {
             return Ok(());
         }
@@ -923,8 +928,8 @@ impl Members {
         Ok(())
     }
 
-    /// Ends every session, every code and every connection of an MCP client: after a restore,
-    /// those ended since the backup would live again.
+    /// Ends every session, every code, every connection of an MCP client and every key of a
+    /// machine: after a restore, those ended since the backup would live again.
     ///
     /// # Errors
     /// When the store fails.
@@ -936,6 +941,7 @@ impl Members {
              DELETE FROM sign_in_code;
              DELETE FROM oauth_token;
              DELETE FROM oauth_code;
+             DELETE FROM machine_key;
              UPDATE org_session SET revoked = 1;
              COMMIT;",
         )?;

@@ -152,7 +152,16 @@ export {
   type Profile,
   type Via,
 } from "./access/app.ts";
-export { isId, ulid } from "./access/ids.ts";
+export { isId, ulid, type IdPrefix } from "./access/ids.ts";
+export {
+  KEYS_PER_MACHINE,
+  MACHINES_MAX,
+  bearerKey,
+  isMachineKey,
+  isMachineName,
+  keyHint,
+  machineKey,
+} from "./access/machine.ts";
 export {
   ALL,
   BUILT_IN_TEAMS,

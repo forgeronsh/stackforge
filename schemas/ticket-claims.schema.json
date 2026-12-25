@@ -127,6 +127,39 @@
                 "id"
               ],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "machine"
+                },
+                "machine": {
+                  "type": "string",
+                  "pattern": "^mch_[0-9A-HJKMNP-TV-Z]{26}$"
+                },
+                "key": {
+                  "type": "string",
+                  "pattern": "^key_[0-9A-HJKMNP-TV-Z]{26}$"
+                },
+                "access": {
+                  "maxItems": 64,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                }
+              },
+              "required": [
+                "kind",
+                "machine",
+                "key",
+                "access"
+              ],
+              "additionalProperties": false
             }
           ]
         },

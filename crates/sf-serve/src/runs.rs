@@ -63,8 +63,7 @@ impl Runs for HostRuns {
         };
         match tokio::task::block_in_place(|| match actor {
             Actor::Anyone(visitor) => host.take_visit(visitor),
-            Actor::User(person) => host.take_request(Some(person)),
-            _ => host.take_request(None),
+            _ => host.take_request(actor.member()),
         }) {
             Err(error) if error.kind == ErrorKind::RateLimited => Err(Limited {
                 retry_after: error.retry_after.unwrap_or(1),
@@ -84,10 +83,7 @@ impl Runs for HostRuns {
 
     fn begin(&self, handed: &Handed<'_>) -> Option<OnEnding> {
         let host = (self.host)()?;
-        let person = match handed.actor {
-            Actor::User(id) => Some(id.clone()),
-            _ => None,
-        };
+        let person = handed.actor.member().map(str::to_owned);
         let mut start = RunStart::request(handed.id, handed.path, person);
         if handed.by_bridge {
             start.kind = "bridge";

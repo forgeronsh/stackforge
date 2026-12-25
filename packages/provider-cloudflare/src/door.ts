@@ -8,7 +8,14 @@
  */
 import { RESERVED_PAGE_PATHS } from "@stackforge/contracts/manifest";
 import { REALTIME_PATH } from "@stackforge/contracts/realtime";
-import { CONNECT_PATH, CONNECTED_PATH, WEBHOOK_BYTES, WEBHOOKS_PATH } from "@stackforge/host-core";
+import {
+  CONNECT_PATH,
+  CONNECTED_PATH,
+  WEBHOOK_BYTES,
+  WEBHOOKS_PATH,
+  bearerKey,
+  isMachineKey,
+} from "@stackforge/host-core";
 import { pauseText } from "@stackforge/host-core/install";
 
 import {
@@ -188,6 +195,8 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
     return signIn(request, url, door, place);
   }
   if (address.kind === "public") return publicApp(request, url, door, place, address.app);
+  const key = bearerKey(request.headers.get("authorization"));
+  if (key !== null) return machineCall(request, url, door, place, address.app, key);
   const routed = await org.routeApp(address.app, request.headers.get("cookie"));
   const installed = routed.installed;
   if (!installed) return json(404, "NOT_FOUND", "No such app in this Organization.");
@@ -339,6 +348,60 @@ async function publicApp(
       // Cloudflare writes it, whatever the client sent; without it, all are one visitor.
       person: { visitor: request.headers.get("cf-connecting-ip") ?? "", ...(proof && { proof }) },
       later: door.later,
+    }),
+  );
+}
+
+/** What a machine calls of an app: its actions and its own routes, not what is made for people. */
+const forMachines = (pathname: string) =>
+  pathname.startsWith("/api/") ||
+  !RESERVED_PAGE_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+
+/**
+ * A request that carries the key of a machine, at an app's own address: no cookie counts, and the
+ * app gets the machine's name and levels, never its key.
+ */
+async function machineCall(
+  request: Request,
+  url: URL,
+  door: Door,
+  place: Place,
+  slug: string,
+  key: string,
+): Promise<Response> {
+  const wrong = () =>
+    json(401, "UNAUTHENTICATED", "This key opens nothing here: it is wrong, ended or expired.", {
+      ...NO_STORE,
+      "www-authenticate": "Bearer",
+    });
+  // A mistyped key is known without asking the Organization.
+  if (!isMachineKey(key)) return wrong();
+  const org = door.orgHost(place.storage);
+  const { installed, machine } = await org.routeMachine(slug, key);
+  if (installed === null)
+    return json(404, "NOT_FOUND", "No such app in this Organization.", NO_STORE);
+  if (machine === null) return wrong();
+  if (machine.levels.length === 0)
+    return json(403, "FORBIDDEN", `The machine ${machine.name} was not given this app.`, NO_STORE);
+  if (!forMachines(url.pathname))
+    return json(404, "NOT_FOUND", "A machine calls /api and the app's own routes.", NO_STORE);
+  if (installed.paused !== undefined)
+    return pausedAnswer(pauseText(installed.paused, installed.app));
+  const headers = withoutPlatformCookies(request);
+  headers.delete("authorization");
+  const hostName = `${place.storage}/${installed.app}`;
+  return ownCookies(
+    await dispatch({
+      request: new Request(request, { headers }),
+      host: door.appHost(hostName),
+      hostName,
+      address: place.address,
+      capability: door.capability,
+      code: door.code(place.storage, installed.app, installed.digest),
+      person: machine,
+      later: door.later,
+      again: async () => door.orgHost(place.storage).machineIn(key, installed.app),
+      ...(door.againEvery === undefined ? {} : { againEvery: door.againEvery }),
     }),
   );
 }

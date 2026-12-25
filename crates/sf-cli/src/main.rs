@@ -18,6 +18,7 @@ mod hostfile;
 mod identity;
 mod instance;
 mod jobs;
+mod machines;
 mod observe;
 mod org;
 mod pipeline;
@@ -73,6 +74,7 @@ fn main() -> ExitCode {
         Command::Secrets(SecretsCommand::List(args)) => secrets::list(&term, &args),
         Command::Secrets(SecretsCommand::Rm(args)) => secrets::rm(&term, &args),
         Command::Ai(args) => ai::run(&term, &args),
+        Command::Machines(args) => machines::run(&term, &args),
         Command::Login(args) => identity::login(&term, &args),
         Command::Whoami => identity::whoami(&term),
         Command::Logout => identity::logout(&term),

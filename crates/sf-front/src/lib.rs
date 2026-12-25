@@ -503,7 +503,14 @@ async fn handle(State(front): State<Arc<Front>>, request: Request) -> Response<B
         }
         admission => admission,
     };
-    let answer = assets::answer(front.assets.as_deref(), &method, &path, request.headers());
+    let answer = match &admission {
+        // A machine calls the API: what is made for browsers is not for it.
+        Some(Admission::Pass {
+            actor: Actor::Machine { .. },
+            ..
+        }) => assets::Answer::App,
+        _ => assets::answer(front.assets.as_deref(), &method, &path, request.headers()),
+    };
     let (response, asset) = if path.starts_with(CALLBACK_PREFIX) {
         (status_page(StatusCode::NOT_FOUND, "Not found."), false)
     } else if let Some(Admission::Answer(response)) = admission {
@@ -680,6 +687,10 @@ async fn forward_while(
         .collect();
     for name in names {
         parts.headers.remove(name);
+    }
+    if matches!(actor, Actor::Machine { .. }) {
+        // The app gets the machine's name and levels, never its key.
+        parts.headers.remove(header::AUTHORIZATION);
     }
     if let Some(runs) = &front.runs
         && let Err(limited) = runs.admit(&actor)

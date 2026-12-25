@@ -8,7 +8,12 @@ import { TICKET_PATTERN, TicketClaimsSchema, type TicketClaims } from "./schema.
 
 const PREFIX = "sft1";
 /** A request ticket lives 15 minutes; a job's lives as long as its run, at most a day. */
-export const TICKET_MAX_SECONDS = { user: 15 * 60, job: 24 * 60 * 60, anyone: 15 * 60 } as const;
+export const TICKET_MAX_SECONDS = {
+  user: 15 * 60,
+  job: 24 * 60 * 60,
+  anyone: 15 * 60,
+  machine: 15 * 60,
+} as const;
 
 export type TicketProblem = "malformed" | "bad_mac" | "expired" | "not_yet_valid" | "wrong_app";
 
