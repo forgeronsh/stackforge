@@ -7,6 +7,7 @@ export const posts = table(
   {
     description: "What the company tells everyone.",
     row: Post,
+    people: { authorId: "mention" },
     indexes: [["at"]],
     relations: { likes: many("likes", { by: "postId" }) },
   },

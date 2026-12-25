@@ -7,6 +7,7 @@ export const people = table(
   {
     description: "Everyone who works here, will, or did.",
     row: Person,
+    people: { memberId: "about", above: "mention" },
     unique: [["memberId"]],
     relations: {
       team: one("teams", { by: "teamId", onDelete: "setNull" }),

@@ -7,6 +7,7 @@ export const likes = table(
   {
     description: "Who liked which post.",
     row: Like,
+    people: { memberId: "about" },
     indexes: [["postId"]],
     relations: { post: one("posts", { by: "postId", onDelete: "cascade" }) },
   },

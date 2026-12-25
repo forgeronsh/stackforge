@@ -7,6 +7,7 @@ export const leaves = table(
   {
     description: "Every time off: asked, booked, declined or cancelled.",
     row: Leave,
+    people: { decidedBy: "mention" },
     indexes: [["personId", "from"], ["from"], ["state"]],
     relations: { person: one("people", { by: "personId", onDelete: "cascade" }) },
   },

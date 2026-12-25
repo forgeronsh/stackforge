@@ -24,7 +24,8 @@ const asker = (memberId: string, above: string[]) =>
   });
 const may = (id: string, of: ReturnType<typeof asker>, rules = DEFAULT_RULES) => {
   const levels = id === "julie" ? ["read", "write", "hr"] : ["read", "write"];
-  return leavePolicy.rules.decide!({ person: testPerson(id, { levels }) }, { asker: of, rules });
+  const person = testPerson(id, { levels });
+  return leavePolicy.rules.decide!({ person, caller: person }, { asker: of, rules });
 };
 
 test("a manager above or HR decides, never the person", () => {
