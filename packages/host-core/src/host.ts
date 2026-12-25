@@ -106,7 +106,7 @@ export interface OutgoingNotification {
   person: string;
   title: string;
   body: string | null;
-  /** A path of the app. */
+  /** A path of the app, or an address of the Organization for what the host itself sends. */
   link: string | null;
   tag: string | null;
 }
@@ -164,6 +164,11 @@ export interface DatabaseAccess {
   run(name: string, args: unknown): unknown;
   /** The approvals that wait for a person (`approval.list`), and their answer. */
   approvals(name: string, by: Member): unknown;
+  /** Those of `among` who may answer an approval, by id. */
+  asked(
+    name: string,
+    approval: { run: string; step: string; among: Member[] },
+  ): string[] | Promise<string[]>;
   /** `signature`: what the person signed, or whether a yes needs none here. */
   answer(name: string, args: unknown, by: Member, signature: string | boolean): unknown;
 }
@@ -240,6 +245,8 @@ export interface HostDeps {
    * its id. Absent: the host has no Organization, and keeps nothing.
    */
   notify?(notification: OutgoingNotification): string | Promise<string>;
+  /** The page where a person signs their yes to an approval, outside of the app. */
+  signAt?(run: string, step: string): string | null;
   /**
    * The server side of the Administration ops (`admin.*`, P2-14), as the person `by`: it checks
    * that person's own rights and acts. Throws a `Failure` to refuse. Absent: unavailable.
@@ -293,6 +300,7 @@ export function localDatabases(
     batch: (name, args, by) => get(name).batch(args as never, Date.parse(now()), by),
     run: (name, args) => get(name).run(args as never),
     approvals: (name, by) => get(name).approvals(by),
+    asked: (name, approval) => get(name).asked(approval),
     answer: (name, args, by, signature) =>
       get(name).answer(args as never, by, Date.parse(now()), signature),
     search: (name, args) => get(name).search(args as never),
@@ -617,6 +625,41 @@ export class Host {
     return !reply.ok && reply.error.kind === "permission_denied"
       ? deny(reply, actor, resource)
       : reply;
+  }
+
+  async #batch(name: string, args: Record<string, unknown>, by: string | null): Promise<unknown> {
+    const done = await this.#deps.databases.batch(name, args, by);
+    const { run, waits = [] } = (args.work ?? {}) as Work;
+    if (run !== undefined)
+      for (const { step, approval } of waits)
+        if (approval !== undefined) await this.#tellAsked(name, run.id, step, approval);
+    return done;
+  }
+
+  /** Tells those asked, in their inbox. The approval is kept: a failure here undoes nothing. */
+  async #tellAsked(
+    name: string,
+    run: string,
+    step: string,
+    { title, to, sign }: NonNullable<NonNullable<Work["waits"]>[number]["approval"]>,
+  ): Promise<void> {
+    const { databases, notify, signAt } = this.#deps;
+    if (notify === undefined) return;
+    const among = Object.entries(this.#directory().people)
+      .filter(([id, { disabled, teams }]) =>
+        to.some(
+          (one) =>
+            ("person" in one ? one.person === id : teams.includes(one.team)) && disabled !== true,
+        ),
+      )
+      .map(([person, { teams }]) => ({ person, teams }));
+    try {
+      const link = sign === true ? (signAt?.(run, step) ?? null) : null;
+      for (const person of await databases.asked(name, { run, step, among }))
+        await notify({ person, title, body: null, link, tag: "approval" });
+    } catch (error) {
+      console.error(JSON.stringify({ event: "approval.notify", error: String(error) }));
+    }
   }
 
   async #approval(
@@ -1132,7 +1175,7 @@ export class Host {
         return databases.query(name, a);
       case "database.batch":
         this.#checkWork(name, a.work as Work | undefined);
-        return databases.batch(name, a, actor.kind === "user" ? actor.id : null);
+        return this.#batch(name, a, actor.kind === "user" ? actor.id : null);
       case "database.search":
         return databases.search(name, a);
       case "database.run":

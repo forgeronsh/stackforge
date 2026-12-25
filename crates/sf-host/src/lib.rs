@@ -1215,6 +1215,55 @@ impl Host {
         }
     }
 
+    /// Tells those an approval asks, in their inbox. The approval is kept: a failure here undoes
+    /// nothing.
+    fn tell_asked(&self, args: &Value) {
+        let run = args.pointer("/work/run/id").and_then(Value::as_str);
+        let waits = args.pointer("/work/waits").and_then(Value::as_array);
+        let (Some(run), Some(inbox)) = (run, &self.inbox) else {
+            return;
+        };
+        for wait in waits.into_iter().flatten() {
+            let step = wait.get("step").and_then(Value::as_str);
+            let title = wait.pointer("/approval/title").and_then(Value::as_str);
+            let (Some(step), Some(title)) = (step, title) else {
+                continue;
+            };
+            let among = self.named(wait.pointer("/approval/to"));
+            let asked = self.work(|work, _| work.asked(run, step, among));
+            for person in asked.unwrap_or_default() {
+                let _told = inbox.deliver(&Notification {
+                    person,
+                    title: title.to_owned(),
+                    body: None,
+                    link: None,
+                    tag: Some("approval".to_owned()),
+                });
+            }
+        }
+    }
+
+    /// The active people an approval names, by themselves or by a team.
+    fn named(&self, to: Option<&Value>) -> Vec<approvals::Member> {
+        let people = &self.setup.people;
+        let mut ids = std::collections::BTreeSet::new();
+        for one in to.and_then(Value::as_array).into_iter().flatten() {
+            let text = |key: &str| one.get(key).and_then(Value::as_str);
+            ids.extend(text("person").map(str::to_owned));
+            ids.extend(
+                text("team")
+                    .into_iter()
+                    .flat_map(|team| people.in_team(team)),
+            );
+        }
+        ids.into_iter()
+            .filter_map(|person| {
+                let teams = people.person(&person)?.teams;
+                Some(approvals::Member { person, teams })
+            })
+            .collect()
+    }
+
     /// Who answers is who the ticket stands for, with the teams they have now: never what the app
     /// says.
     fn approval(&self, call: &check::Call, actor: &Actor, resource: &Resource) -> OpResult {
@@ -2165,10 +2214,13 @@ impl Host {
                     "database.search" => db.search(args, clock, started, room),
                     _ => db.query(args, clock, started, room),
                 };
-                if room.is_some() {
-                    let size = db.size()?;
-                    drop(db);
+                let size = room.map(|_| db.size()).transpose()?;
+                drop(db);
+                if let Some(size) = size {
                     self.near("database_bytes", others + size);
+                }
+                if call.op == "database.batch" && result.is_ok() {
+                    self.tell_asked(args);
                 }
                 result
             }

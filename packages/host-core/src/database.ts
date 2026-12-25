@@ -226,6 +226,10 @@ export class AppDatabase {
     return this.#work().approvals(by);
   }
 
+  asked(approval: Parameters<WorkStore["asked"]>[0]): string[] {
+    return this.#work().asked(approval);
+  }
+
   answer(
     args: Parameters<WorkStore["answer"]>[0],
     by: Member,
