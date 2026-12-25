@@ -606,7 +606,9 @@ export async function deployApi(
       if (!change.success)
         return apiError(400, "SF7001", `The change is malformed: ${change.error.message}`);
       const done = await host.changeCompany(change.data, signed.account);
-      return done === null ? ok(await host.companySignIn()) : apiError(409, "SF7001", done.refused);
+      return done !== null && "refused" in done
+        ? apiError(409, "SF7001", done.refused)
+        : ok({ ...(await host.companySignIn()), ...done });
     }
     if (parts[2] === "settings" && parts.length === 3) {
       const place = await placed();

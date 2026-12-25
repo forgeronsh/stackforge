@@ -3324,12 +3324,14 @@ version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",
  "sf-core",
  "sha2",
  "thiserror",
+ "unicode-normalization",
 ]
 
 [[package]]

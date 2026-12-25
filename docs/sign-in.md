@@ -62,12 +62,45 @@ invitation is accepted with the company's account. Sessions already open go on u
 `require off` brings the other ways back. The command does not need you to be signed in to the
 Organization, so nobody can lock themselves out.
 
+## Let your directory add and remove members
+
+Microsoft Entra, Okta and others can keep the members for you (SCIM 2.0): someone hired is a member
+before they come, someone who leaves is signed out and turned off, and your groups are teams here.
+
+```bash
+stackforge sign-in directory --cloud
+```
+
+It gives an address and a token, shown once. Give both to your directory: "Tenant URL" and "Secret
+token" at Microsoft (a non-gallery enterprise application, under Provisioning), "SCIM connector base
+URL" and the "HTTP Header" authorization at Okta.
+
+| In your directory | Here |
+| ----------------- | ---- |
+| A person is assigned | A member. Someone who has the same address already is that member, and an invitation that waits is taken up with its teams |
+| Their name or address changes | The same member changes |
+| They are disabled, unassigned or deleted | They are turned off and their sessions end. What they made stays |
+| A group is assigned | A team of that name, with its members. A team that has the name already is that team |
+| The group is deleted | The team goes, with its access to the apps |
+
+- **Admins and Developers** stay yours: a directory never changes these two teams, and never turns off
+  the last active Admin.
+- **With the company sign-in**, the id your directory gives a person (`externalId`) also tells who they
+  are when they first sign in, whatever their address. At Microsoft, map `externalId` to `objectId`:
+  the mapping you find there sends the mail nickname. Until then, the address is what matches them.
+- **A new token**: run the command again. The one before works until the new one is used.
+- `stackforge sign-in directory off` ends it. The members and the teams stay as they are.
+
+Only names, addresses and ids are kept: a password, a department or a manager that a directory sends
+is passed over.
+
 ## Change, check, stop
 
 | Command | What it does |
 | ------- | ------------ |
 | `stackforge sign-in` | Shows what is set, how many members used it, and why the last sign-in failed |
 | `stackforge sign-in company …` | Run again with a new secret before the old one ends |
+| `stackforge sign-in directory` | Gives your directory a new token; `off` ends it |
 | `stackforge sign-in remove` | Stops it; the members stay, and are known again if you set it back |
 
 The commands change the server of this folder (`.stackforge/serve`), another one with
