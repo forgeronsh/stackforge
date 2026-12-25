@@ -951,6 +951,8 @@ pub(crate) fn serve_admin(
         .route("/v1/apps/{app}", get(status).delete(remove))
         .route("/v1/removed", get(removed))
         .route("/v1/removed/{app}", post(put_back))
+        .route("/v1/audit", get(audit_days).post(set_audit_days))
+        .route("/v1/holds", get(holds).post(set_hold))
         .route("/v1/people/{person}", get(person).post(erase_person))
         .route(
             "/v1/apps/{app}/retention",
@@ -1256,6 +1258,13 @@ async fn remove(
             }
         },
     };
+    if days == Some(0) {
+        match admin.floor.held(&name) {
+            Ok(None) => {}
+            Ok(Some(why)) => return api_error(StatusCode::CONFLICT, "SF7001", &why, &[]),
+            Err(e) => return failed(&e.to_string()),
+        }
+    }
     match admin.floor.remove(&name, days).await {
         Ok(Some(_)) if days == Some(0) => {
             axum::Json(json!({ "outcome": "erased" })).into_response()
@@ -1273,6 +1282,87 @@ async fn remove(
 async fn removed(State(admin): State<Arc<Admin>>) -> Response {
     match admin.floor.removed() {
         Ok(apps) => axum::Json(json!({ "apps": apps })).into_response(),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+/// How many days the audit logs of this server are kept.
+async fn audit_days(State(admin): State<Arc<Admin>>) -> Response {
+    match admin.floor.audit_days() {
+        Ok(days) => axum::Json(json!({ "days": days })).into_response(),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+/// How many days to keep them; none without end.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetAuditDays {
+    days: Option<u32>,
+    #[serde(default)]
+    sure: bool,
+}
+
+async fn set_audit_days(
+    State(admin): State<Arc<Admin>>,
+    axum::Json(asked): axum::Json<SetAuditDays>,
+) -> Response {
+    if asked
+        .days
+        .is_some_and(|days| !(30..=36_500).contains(&days))
+    {
+        let why = "The audit log is kept from 30 to 36500 days, or without end.";
+        return api_error(StatusCode::BAD_REQUEST, "SF7001", why, &[]);
+    }
+    let floor = &admin.floor;
+    let set = tokio::task::block_in_place(|| floor.set_audit_days(asked.days, asked.sure));
+    match set.and_then(|gone| Ok((gone, floor.audit_days()?))) {
+        Ok((gone, days)) => axum::Json(json!({ "days": days, "gone": gone })).into_response(),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+/// What is held: nothing erases it meanwhile.
+async fn holds(State(admin): State<Arc<Admin>>) -> Response {
+    match admin.floor.holds() {
+        Ok(held) => axum::Json(held).into_response(),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+/// What to hold, or no more: a person, or a row of an app.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SetHold {
+    #[serde(default)]
+    pub person: Option<String>,
+    #[serde(default)]
+    pub app: Option<String>,
+    #[serde(default)]
+    pub table: Option<String>,
+    #[serde(default)]
+    pub row: Option<String>,
+    /// Why; none ends the hold.
+    pub why: Option<String>,
+}
+
+async fn set_hold(
+    State(admin): State<Arc<Admin>>,
+    axum::Json(asked): axum::Json<SetHold>,
+) -> Response {
+    let done = admin.floor.set_hold(&asked).await;
+    match done.and_then(|there| {
+        if there {
+            admin.floor.holds().map(Some)
+        } else {
+            Ok(None)
+        }
+    }) {
+        Ok(Some(held)) => axum::Json(held).into_response(),
+        Ok(None) => {
+            let why = "There is nothing such to hold on this server.";
+            api_error(StatusCode::NOT_FOUND, "SF7001", why, &[])
+        }
         Err(e) => failed(&e.to_string()),
     }
 }

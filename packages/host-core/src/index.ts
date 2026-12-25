@@ -347,6 +347,7 @@ export {
   type RunOutcome,
   type Work,
 } from "./work.ts";
+export { AUDIT_DAYS, cutAudit } from "./audit-cut.ts";
 export { eraseAgain, type Erased, erasedRows } from "./erased.ts";
 export { keepFields } from "./fields.ts";
 export {
@@ -359,6 +360,20 @@ export {
   savedRetention,
   setRetention,
 } from "./retention.ts";
+export {
+  dropHolds,
+  heldRows,
+  type HoldReason,
+  holdPeople,
+  holdRow,
+  keepHolds,
+  type PersonHold,
+  putHolds,
+  releaseRow,
+  type RowHold,
+  type SavedHolds,
+  savedHolds,
+} from "./holds.ts";
 export { dropHistory, historyTriggers, keepHistory, type HistoryRules } from "./history.ts";
 export {
   SCIM_BODY_MAX,

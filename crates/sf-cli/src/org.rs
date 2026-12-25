@@ -54,6 +54,10 @@ fn refused(error: IdentityError) -> Failure {
             "Your account owns no Organization with this handle.",
             "`stackforge org list` lists yours",
         ),
+        "held" => (
+            "Something in this Organization is held, so it was not deleted.",
+            "`stackforge org holds` lists what is: end these holds first",
+        ),
         "unknown_backup" => (
             "There is no such backup of this Organization, or it no longer opens.",
             "`stackforge org backups <handle>` lists them",

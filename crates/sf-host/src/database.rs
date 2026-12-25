@@ -19,6 +19,7 @@ use sha2::{Digest, Sha256};
 use crate::clock::{Clock, Started};
 use crate::fields::{self, FIELD_TABLES};
 use crate::history::{self, HISTORY_TABLES, HistoryRules};
+use crate::holds::{self, HOLD_TABLES};
 use crate::quotas;
 use crate::retention::{self, RETAIN_TABLE, RetainRules};
 use crate::search::{self, Search, Words};
@@ -135,10 +136,11 @@ impl Database {
             "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;
              PRAGMA secure_delete = ON;
              CREATE TABLE IF NOT EXISTS {MIGRATIONS_TABLE} (name TEXT PRIMARY KEY, digest TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')));
-             {SHARED_TABLES}; {FIELD_TABLES}; {HISTORY_TABLES}; {ERASED_TABLE}; {RETAIN_TABLE};
+             {SHARED_TABLES}; {FIELD_TABLES}; {HISTORY_TABLES}; {ERASED_TABLE}; {RETAIN_TABLE}; {HOLD_TABLES};
              {TRANSFER_TABLES}"
         ))
         .and_then(|()| history::forget(&conn))
+        .and_then(|()| holds::drop_holds(&conn))
         .map_err(open_error)?;
         let mut applied = Vec::new();
         for migration in migrations {
@@ -185,6 +187,7 @@ impl Database {
         history::keep(&conn, history)
             .and_then(|()| fields::keep(&conn))
             .and_then(|()| retention::keep(&conn, retain))
+            .and_then(|()| holds::keep(&conn))
             .map_err(open_error)?;
         if read_only {
             conn.execute_batch("PRAGMA query_only = ON")

@@ -16,6 +16,7 @@ mod deploy;
 mod dev;
 mod domain;
 mod failure;
+mod holds;
 mod host;
 mod hostfile;
 mod identity;
@@ -128,6 +129,10 @@ fn main() -> ExitCode {
         Command::Org(OrgCommand::Removed(args)) => org::removed(&term, &args),
         Command::Org(OrgCommand::PutBack(args)) => org::put_back(&term, &args),
         Command::Org(OrgCommand::Retention(args)) => retention::org(&term, &args),
+        Command::Org(OrgCommand::AuditRetention(args)) => retention::org_audit(&term, &args),
+        Command::Org(OrgCommand::Holds(at)) => holds::org_list(&term, &at),
+        Command::Org(OrgCommand::Hold(args)) => holds::org_hold(&term, &args),
+        Command::Org(OrgCommand::EndHold(args)) => holds::org_end(&term, &args),
         Command::Org(OrgCommand::ExportPerson(args)) => person::org_export(&term, &args),
         Command::Org(OrgCommand::ErasePerson(args)) => person::org_erase(&term, &args),
         Command::Org(OrgCommand::Backups(args)) => org::backups(&term, &args),

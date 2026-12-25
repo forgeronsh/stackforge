@@ -51,6 +51,25 @@ pub fn run(term: &Term, args: &HostArgs) -> Result<Exit, Failure> {
         HostCommand::HeldMails(args) => held_mails(term, &Socket::of(path)?, args),
         HostCommand::Remove(args) => remove(term, &Socket::of(path)?, args),
         HostCommand::Removed => removed(term, &Socket::of(path)?),
+        HostCommand::AuditRetention(keep) => {
+            let socket = Socket::of(path)?;
+            crate::retention::audit(term, keep, |set| match set {
+                Some(set) => socket.json("POST", "/v1/audit", set),
+                None => socket.json("GET", "/v1/audit", &Value::Null),
+            })
+        }
+        HostCommand::Holds => {
+            let held = Socket::of(path)?.json("GET", "/v1/holds", &Value::Null)?;
+            Ok(crate::holds::show(term, &held))
+        }
+        HostCommand::Hold(hold) => {
+            let held = Socket::of(path)?.json("POST", "/v1/holds", &hold.request())?;
+            Ok(crate::holds::show(term, &held))
+        }
+        HostCommand::EndHold(of) => {
+            let held = Socket::of(path)?.json("POST", "/v1/holds", &of.request(None))?;
+            Ok(crate::holds::show(term, &held))
+        }
         HostCommand::ExportPerson(of) => {
             let copy = format!("{}?copy=1", person_path(&of.person));
             let found = Socket::of(path)?.json("GET", &copy, &Value::Null)?;
