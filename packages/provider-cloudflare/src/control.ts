@@ -41,6 +41,8 @@ import type SealService from "./seal-worker.ts";
 import { addSeal } from "./seal.ts";
 import { blobKey, r2BlobStore, type BlobStore } from "./deploys.ts";
 import { tryCompute } from "./compute-smoke.ts";
+import { tryDocument } from "./documents.ts";
+import type { Loader } from "./loader.ts";
 import { tryFiles } from "./files.ts";
 import {
   DECISIONS,
@@ -114,6 +116,7 @@ export interface ControlBindings extends OrgBindings, Partial<AccountBindings> {
   SF_SEAL?: Service<SealService>;
   /** Where the system apps' sealed files are kept, and the files deploys send. */
   SF_BLOB_BUCKET?: R2Bucket;
+  SF_LOADER?: Loader;
   /** The platform's domains, as the hosts have them (`domainsOf`). */
   SF_DOMAIN?: string;
   SF_CONSOLE_DOMAIN?: string;
@@ -2071,10 +2074,12 @@ export class ControlObject extends DurableObject<ControlBindings> {
       .map((r) => String(r.address));
   }
 
-  /** Tries the bucket of the apps' files, for the smoke test after a deploy. */
+  /** Tries the bucket of the apps' files and the engine of their PDFs, for the smoke test after a deploy. */
   async smokeFiles(): Promise<{ ok: boolean; message?: string }> {
     const bucket = this.env.SF_BLOB_BUCKET;
-    const message = bucket === undefined ? "No bucket keeps the files." : await tryFiles(bucket);
+    const message =
+      (bucket === undefined ? "No bucket keeps the files." : await tryFiles(bucket)) ??
+      (await tryDocument(this.env.SF_LOADER));
     return message === null ? { ok: true } : { ok: false, message };
   }
 
