@@ -272,6 +272,7 @@ impl LiveApp {
                 )),
                 mailer: crate::serve::mailer(self.mail.as_ref(), &self.name),
                 webhooks: bundle.webhooks.clone(),
+                faults: None,
             },
         )
         .map_err(|e| e.to_string())?;

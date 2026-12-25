@@ -624,6 +624,7 @@ impl Runtime {
             app::Extras {
                 mailer: None,
                 webhooks: bundle.webhooks.clone(),
+                faults: Some(self.controlled.faults()),
                 admin: None,
                 inbox: None,
                 realtime: Some(Arc::clone(&self.realtime)),

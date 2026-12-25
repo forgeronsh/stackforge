@@ -15,7 +15,10 @@ export const notes = app({
   id: "local.notes",
   name: "Notes",
   modules: ["notes"],
-  permissions: { "jobs.background": { level: "sensitive", why: "Remind and tidy up." } },
+  permissions: {
+    "jobs.background": { level: "sensitive", why: "Remind and tidy up." },
+    "email.send": { level: "sensitive", why: "Say who left." },
+  },
 });
 
 export const ping = schedule(
@@ -70,7 +73,10 @@ export const echo = handler(
 export const trip = workflow(
   { name: "trip", input: z.object({ note: z.string() }), waitsFor: ["note.shouted"] },
   async ({ note }, { step }) => {
-    await step.run("leave", ({ kv }) => kv.put("trip", "left"));
+    await step.run("leave", async ({ kv, email }) => {
+      await kv.put("trip", "left");
+      await email.send({ to: "a@example.com", subject: "Left", text: note });
+    });
     await step.sleep("rest", "1s");
     const heard = await step.waitFor("heard", { event: shouted, match: { note }, within: "1d" });
     await step.run("arrive", ({ kv }) => kv.put("trip", "heard " + (heard?.note ?? "nothing")));
@@ -97,6 +103,7 @@ const header = (now?: string) => ({
     { kind: "job", name: "trip" },
   ],
   agreements: ["notes"],
+  grants: ["jobs.background", "email.send"],
   crons: [{ name: "morning", cron: "0 8 * * *", timezone: "Europe/Paris" }],
 });
 
@@ -209,6 +216,12 @@ describe("workflows, in workerd", () => {
     const steps = async () =>
       (await writes("acme/trip")).filter((e) => e.actor.id === "trip").length;
     await expect.poll(steps).toBe(1);
+    // The mail of a step is work of its own, kept with the step.
+    const mails = async () =>
+      ((await (await worker.fetch("/__test/audit?host=acme/trip")).json()) as AuditEvent[])
+        .filter((e) => e.op === "email.send")
+        .map((e) => [e.actor.id, e.decision]);
+    await expect.poll(mails).toEqual([["_sf.send", "allow"]]);
     await worker.fetch("/__test/stop?host=acme/trip");
     // Longer than its rest: it waits for the event now, and another one is not for it.
     await new Promise((done) => setTimeout(done, 1500));

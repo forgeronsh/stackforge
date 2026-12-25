@@ -10,8 +10,9 @@
 // What runs in the isolate (workerd, Cloudflare): no Node or Bun module there.
 const ISOLATE =
   "^packages/(contracts|host-core|sdk|blocks|kernel|socle|bridges|codemode|provider-[^/]+)/src/";
-// A test file, or a package's test helpers (`src/testing.ts`), which only its tests import.
-const TEST = "\\.test\\.ts$|/src/testing\\.ts$";
+// A test file, or a package's test helpers (`src/testing.ts` and the folder beside it),
+// which only its tests import.
+const TEST = "\\.test\\.ts$|/src/testing(\\.ts$|/)";
 
 /** A rule that lets the files of `pkg` import, among the packages, only `allowed`. */
 function importsOnly(name, pkg, allowed, why) {

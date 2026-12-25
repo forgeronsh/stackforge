@@ -212,6 +212,45 @@ export type FieldFilter<V> =
                 : unknown))
       : V;
 
+export type CustomValue = string | number | boolean | string[];
+/** The values of the custom fields of a row, by the id of the field: `{ cf_k3v9x2ab: "North" }`. */
+export type CustomValues = Record<string, CustomValue>;
+/** Whether a type is that of `custom` in a table with `customFields`. */
+type IsCustom<V> = [V] extends [CustomValues] ? ([CustomValues] extends [V] ? true : false) : false;
+
+/** `{ cf_k3v9x2ab: "North" }`, `{ cf_k3v9x2ab: { in: ["North", "South"] } }`; null: no value. */
+export type CustomWhere = Record<
+  string,
+  | CustomValue
+  | null
+  | {
+      eq?: CustomValue | null;
+      ne?: CustomValue | null;
+      in?: readonly (string | number | null)[];
+      notIn?: readonly (string | number | null)[];
+      gt?: string | number;
+      gte?: string | number;
+      lt?: string | number;
+      lte?: string | number;
+      contains?: string;
+      startsWith?: string;
+      has?: string;
+      hasAny?: readonly string[];
+      hasAll?: readonly string[];
+    }
+>;
+
+/** A row to insert: what `custom` holds may be left out. */
+export type NewRow<Row> = 0 extends 1 & Row
+  ? Row
+  : Row extends { custom: infer V }
+    ? IsCustom<V> extends true
+      ? Omit<Row, "custom"> & { custom?: Record<string, CustomValue | null> | undefined }
+      : Row
+    : Row;
+/** The fields to change. In `custom`, those named only, and null empties one. */
+export type RowChange<Row> = Partial<Omit<NewRow<Row>, "id">>;
+
 /** The fields the framework adds to every row. */
 interface FrameworkFields {
   createdAt: Date;
@@ -226,7 +265,13 @@ type FieldOf<Row> = keyof Stored<Row> & string;
  * A relation filters on the rows it gives: `company: { country: "FR" }`, `notes: { none: {} }`.
  * Every condition holds. A field set to undefined is refused, as it would match every row.
  */
-export type Where<Row, Rel = unknown> = { [F in FieldOf<Row>]?: FieldFilter<Stored<Row>[F]> } & {
+export type Where<Row, Rel = unknown> = {
+  [F in FieldOf<Row>]?: F extends "custom"
+    ? IsCustom<Stored<Row>[F]> extends true
+      ? CustomWhere
+      : FieldFilter<Stored<Row>[F]>
+    : FieldFilter<Stored<Row>[F]>;
+} & {
   [R in Exclude<keyof Rel, keyof Row>]?: Rel[R] extends { kind: "one"; to: infer To }
     ? WhereIn<To> | null
     : Rel[R] extends { to: infer To }
@@ -241,8 +286,16 @@ export type Where<Row, Rel = unknown> = { [F in FieldOf<Row>]?: FieldFilter<Stor
 /**
  * The order of the rows, first key first: `{ closeAt: "asc", name: "a-z" }`. `a-z` and `z-a` sort
  * a text as a dictionary does, without accents or capitals. Rows without a value come last.
+ * A custom field is named in `custom`: `{ custom: { cf_k3v9x2ab: "desc" } }`.
  */
-export type OrderBy<Row> = { [F in FieldOf<Row>]?: "asc" | "desc" | "a-z" | "z-a" };
+export type OrderBy<Row> = {
+  [F in FieldOf<Row>]?: F extends "custom"
+    ? IsCustom<Stored<Row>[F]> extends true
+      ? Record<string, Direction>
+      : Direction
+    : Direction;
+};
+type Direction = "asc" | "desc" | "a-z" | "z-a";
 
 /**
  * The relations to load with each row, in the same query: `{ company: true, notes: { limit: 3,
@@ -390,6 +443,63 @@ export interface FindOptions<Rel = unknown, W = With<Rel>, X = InTrash> {
   trash?: X | undefined;
 }
 
+/** A field that an admin added to a table with `customFields: true`. */
+export interface CustomField {
+  /** Never changes, whatever the label becomes: `cf_k3v9x2ab`. */
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string;
+  /**
+   * What it holds: `date` a day (`2026-12-24`), `choices` several of the `options`, `person` the
+   * id of a person, `link` the id of a row of the table `to`, `url` a web address.
+   */
+  readonly type:
+    | "text"
+    | "number"
+    | "boolean"
+    | "date"
+    | "choice"
+    | "choices"
+    | "person"
+    | "link"
+    | "url";
+  readonly options?: string[];
+  readonly to?: string;
+  /** Filters on it use an index. */
+  readonly fast: boolean;
+}
+export interface CustomFieldInput {
+  label: string;
+  type: CustomField["type"];
+  description?: string | null | undefined;
+  /** What a `choice` or `choices` picks from. */
+  options?: readonly string[] | undefined;
+  /** The table a `link` points at. */
+  to?: string | undefined;
+  /** Keeps an index, for a field that lists are often filtered on; 20 per table at most. */
+  fast?: boolean | undefined;
+}
+/** A type never changes: define another field, and copy. */
+export type CustomFieldChange = Partial<Omit<CustomFieldInput, "type" | "to">>;
+
+/**
+ * The custom fields of a table: `await companies.fields.define({ label: "Region", type: "choice",
+ * options: ["North", "South"] })`. Their values are in the `custom` of each row. The action that
+ * calls this says who may: give it an access level of its own.
+ */
+export interface CustomFields {
+  /** In the order they were added; with `removed`, those that can still come back. */
+  list(options?: { removed?: boolean | undefined }): Promise<CustomField[]>;
+  /** Adds a field; 100 per table at most. CONFLICT when its label is taken. */
+  define(field: CustomFieldInput): Promise<CustomField>;
+  /** An option taken off stays on the rows that have it. */
+  update(id: string, change: CustomFieldChange): Promise<CustomField>;
+  /** Nothing can read or write it any more by a filter; its values go for good 30 days later. */
+  remove(id: string): Promise<void>;
+  /** Takes back a field removed less than 30 days ago, with its values. */
+  restore(id: string): Promise<CustomField>;
+}
+
 /** One write that changed a row, as the history of its table keeps it. */
 export interface HistoryEntry<Row = any> {
   readonly id: number;
@@ -409,6 +519,8 @@ export interface HistoryEntry<Row = any> {
  * and nobody else does before the end.
  */
 export interface TableRepo<Row extends { id: string }, Rel = unknown> {
+  /** The fields that admins add, in a table with `customFields: true`. */
+  readonly fields: CustomFields;
   /** The row, or NOT_FOUND. */
   get<const W extends With<Rel> = {}, X extends InTrash | undefined = undefined>(
     id: string,
@@ -447,17 +559,20 @@ export interface TableRepo<Row extends { id: string }, Rel = unknown> {
    * `[{ stage: "new", count: 12, sum: { amount: 48000 } }]`; without `by`, a single result.
    */
   aggregate(options: AggregateOptions<Row, Rel>): Promise<any[]>;
-  insert(row: Row): Promise<Row>;
+  insert(row: NewRow<Row>): Promise<Row>;
   /** Any number of rows, in a few statements. */
-  insertMany(rows: readonly Row[]): Promise<Row[]>;
-  /** Replaces the row with the same id; changes nothing when no row has it. */
-  update(row: Row): Promise<Row>;
+  insertMany(rows: readonly NewRow<Row>[]): Promise<Row[]>;
+  /**
+   * Replaces the row with the same id; changes nothing when no row has it. Without `custom`, the
+   * custom fields stay as they are, here and with `save`.
+   */
+  update(row: NewRow<Row>): Promise<Row>;
   /** Changes the fields given, and those only; NOT_FOUND when no row has this id. */
-  patch(id: string, set: Partial<Omit<Row, "id">>): Promise<Row>;
+  patch(id: string, set: RowChange<Row>): Promise<Row>;
   /** Changes the same fields of every row that matches; how many did. */
-  updateMany(options: { where: Where<Row, Rel>; set: Partial<Omit<Row, "id">> }): Promise<number>;
+  updateMany(options: { where: Where<Row, Rel>; set: RowChange<Row> }): Promise<number>;
   /** Insert or replace; a row in the trash is replaced there, and stays there. */
-  save(row: Row): Promise<Row>;
+  save(row: NewRow<Row>): Promise<Row>;
   /**
    * Deletes the row, and those that point at it with `onDelete: "cascade"`; CONFLICT when another
    * row still points at one of them. With a `trash` they go there together, unless `forever`.

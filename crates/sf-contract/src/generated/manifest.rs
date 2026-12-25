@@ -5152,6 +5152,13 @@ impl<'de> ::serde::Deserialize<'de> for Semver {
 #[serde(deny_unknown_fields)]
 pub struct Table {
     #[serde(
+        rename = "customFields",
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub custom_fields: ::std::option::Option<bool>,
+    #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"

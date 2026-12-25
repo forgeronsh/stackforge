@@ -50,11 +50,19 @@ export type JobDefinition = Branded & {
   readonly run: (run: JobRun, ctx: Context) => Promise<void> | void;
 };
 
+/** The manifest names a job and a schedule by one word: a dot would be refused much later. */
+function wordOf(kind: string, name: string): string {
+  if (/^[a-z][a-z0-9-]{0,39}$/.test(name)) return name;
+  throw new TypeError(
+    `The ${kind} \`${name}\` needs another name: lower-case letters, digits and \`-\`, 40 at most.`,
+  );
+}
+
 /** A fixed cron (`jobs` of the manifest). Needs `jobs.background` in app.ts. */
 export function job(options: JobOptions, run: JobDefinition["run"]): JobDefinition {
   return brand(Object.freeze({ name: options.name, options: Object.freeze({ ...options }), run }), {
     kind: "job",
-    name: options.name,
+    name: wordOf("job", options.name),
     options,
     schemas: {},
   });
@@ -83,7 +91,7 @@ export function schedule<I extends z.ZodType>(
   const { literal, schemas } = splitOptions({ ...options }, ["input"]);
   return brand(Object.freeze({ name: options.name, options: Object.freeze({ ...options }), run }), {
     kind: "schedule",
-    name: options.name,
+    name: wordOf("schedule", options.name),
     options: literal,
     schemas,
   });
@@ -120,7 +128,7 @@ export interface HandlerOptions {
   event: string;
   /**
    * sync: inside the action that emits, in its batch. queue: after it succeeded, from the app's
-   * queue on the host. One that fails runs again, 5 times in all, with a growing delay: write it
+   * queue on the host. One that fails runs again, for about a day, with a growing delay: write it
    * so that running twice for one event does no harm.
    */
   mode: "sync" | "queue";

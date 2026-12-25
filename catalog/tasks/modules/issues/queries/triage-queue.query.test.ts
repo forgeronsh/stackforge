@@ -7,7 +7,7 @@ import { triageQueue } from "./triage-queue.query.ts";
 
 test("only issues in triage, oldest first, for those who see the team", async () => {
   const { app, team } = await withTeam();
-  app.clock.advance(1000);
+  await app.clock.advance(1000);
   await app.run(createIssue, { teamId: team.id, title: "Later", triage: true });
   await app.run(createIssue, { teamId: team.id, title: "Planned" });
   expect((await app.run(triageQueue, { teamId: team.id })).map((i) => i.title)).toEqual(["Later"]);

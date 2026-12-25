@@ -1163,6 +1163,7 @@ fn boot_app(
             )),
             mailer: mailer(mail, &spec.name),
             webhooks: bundle.webhooks.clone(),
+            faults: None,
         },
     )?;
     integrity.adopt(&opened.host);

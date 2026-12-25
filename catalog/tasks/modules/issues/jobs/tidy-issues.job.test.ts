@@ -14,8 +14,6 @@ import { issues } from "../data/tables/issues.table.ts";
 import { relations } from "../data/tables/relations.table.ts";
 import { tidyIssues } from "./tidy-issues.job.ts";
 
-const DAY = 86_400_000;
-
 test("closes stale issues, archives old closed ones, empties the trash after 30 days", async () => {
   const { app, team } = await withIssues();
   await app.run(updateTeam, {
@@ -27,7 +25,7 @@ test("closes stale issues, archives old closed ones, empties the trash after 30 
   await app.run(commentIssue, { issue: "OPS-3", body: "Gate code changed." });
   await app.run(trashIssue, { issue: "OPS-3" });
 
-  app.clock.advance(40 * DAY);
+  app.clock.jump("40 days");
   await app.run(updateIssue, { issue: "OPS-1", title: "Printer jams again" });
   await app.runJob(tidyIssues);
   const byKey = async () =>
@@ -40,7 +38,7 @@ test("closes stale issues, archives old closed ones, empties the trash after 30 
   expect((await app.rows(identifiers)).map((k) => k.id)).toContain("OPS-3");
   expect((await app.run(createIssue, { teamId: team.id, title: "New" })).key).toBe("OPS-4");
 
-  app.clock.advance(95 * DAY);
+  app.clock.jump("95 days");
   await app.runJob(tidyIssues, { runId: "later" });
   expect((await byKey())["OPS-1"]).toEqual(["canceled", false]);
 });

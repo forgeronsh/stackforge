@@ -6,6 +6,7 @@ import { hostError, limits, type OpResult, type SqlValue } from "@stackforge/con
 
 import { byteLength, fromBase64, toBase64 } from "./bytes.ts";
 import { fingerprint } from "./digest.ts";
+import { FIELD_TABLES, keepFields, touchesFields } from "./fields.ts";
 import { HISTORY_TABLES, keepHistory, type HistoryRules } from "./history.ts";
 import { SqlFailure, scalar, type SqlCell, type SqlDriver, type SqlParam } from "./driver.ts";
 import { Failure } from "./failure.ts";
@@ -39,11 +40,13 @@ const hidden = /\b_sf_(run|step|wait|signal|host)\b/i;
 
 /**
  * What every database holds besides the app's own tables, made before its migrations: the last
- * number of each sequence (`sequences.next`) and the history. The same as `SHARED_TABLES` of sf-host.
+ * number of each sequence (`sequences.next`), the custom fields and the history. The same as
+ * `SHARED_TABLES` of sf-host.
  */
 export const HOST_TABLES: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS _sf_sequence (name TEXT NOT NULL, per TEXT NOT NULL,
   n INTEGER NOT NULL, PRIMARY KEY (name, per)) WITHOUT ROWID`,
+  ...FIELD_TABLES,
   ...HISTORY_TABLES,
 ];
 
@@ -113,6 +116,7 @@ export class AppDatabase {
       for (const sql of HOST_TABLES) driver.exec(sql);
       for (const sql of migrations) driver.exec(sql);
       keepHistory(driver, history);
+      keepFields(driver);
     });
   }
 
@@ -201,6 +205,7 @@ export class AppDatabase {
         if (statement !== undefined) results.push(this.#run(statement, index));
       }
       if (work !== undefined) runs?.apply(work, now);
+      if (touchesFields(statements)) keepFields(this.#driver);
       return { results };
     });
   }

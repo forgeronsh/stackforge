@@ -54,6 +54,7 @@ export {
   type AuditLog,
   type BridgeAnswer,
   type BridgeCall,
+  type CheckedCall,
   type DatabaseAccess,
   type FileUrlGrant,
   type HostDeps,
@@ -88,6 +89,7 @@ export {
   HostState,
   LEASE_SECONDS,
   MAX_TIMER_ATTEMPTS,
+  NIGHTLY_CRON,
   type CronFire,
   type CronJob,
   type DueMessage,
@@ -182,4 +184,5 @@ export {
   type RunOutcome,
   type Work,
 } from "./work.ts";
+export { keepFields } from "./fields.ts";
 export { dropHistory, historyTriggers, keepHistory, type HistoryRules } from "./history.ts";

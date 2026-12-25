@@ -14,7 +14,7 @@ import { WebhookSchema, type Webhook } from "@stackforge/contracts/manifest";
 import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
 
 import type { HistoryRules } from "../history.ts";
-import type { CronJob } from "../state.ts";
+import { NIGHTLY_CRON, type CronJob } from "../state.ts";
 import type { InstallRefusal } from "./seal.ts";
 
 /** The comment that marks a migration as destructive on purpose (sf-migrate). */
@@ -183,7 +183,7 @@ function resourcesOf(manifest: Record<string, unknown>): {
     });
   }
   const tables = Object.values(objectOr(manifest.tables)).map(objectOr);
-  if (tables.some((t) => t.trash !== undefined || t.history !== undefined)) {
+  if (tables.some((t) => (t.trash ?? t.history ?? t.customFields) !== undefined)) {
     resources.push({ kind: "job", name: NIGHTLY_CRON.name });
     crons.push(NIGHTLY_CRON);
   }
@@ -212,9 +212,6 @@ export function historyRules(manifest: Record<string, unknown>): HistoryRules {
     }),
   );
 }
-
-/** Each night, the SDK deletes what stayed long enough in the trash or the history of a table. */
-const NIGHTLY_CRON: CronJob = { name: "_sf.nightly", cron: "17 3 * * *", timezone: "UTC" };
 
 /** The channels of `resources.realtime`, as the host checks a join against them. */
 function realtimeOf(value: unknown): Record<string, RealtimeChannelRule> {

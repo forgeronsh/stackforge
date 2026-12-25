@@ -135,7 +135,14 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
         "page" => &["name", "path", "title", "access"],
         "view" => &["name", "kind", "title", "description", "access"],
         "event" => &["name", "description"],
-        "table" => &["description", "indexes", "unique", "trash", "history"],
+        "table" => &[
+            "description",
+            "indexes",
+            "unique",
+            "trash",
+            "history",
+            "customFields",
+        ],
         "module" => &["name", "uses", "description"],
         "bridge" => &["major", "provides"],
         "consume" => &["name", "app", "operation", "major", "description"],
@@ -1692,6 +1699,7 @@ fn build_manifest(
                     t.insert("row".to_owned(), json!(sref(row, &name, "row", d)));
                 }
                 insert_opt(&mut t, "trash", d.field("trash"));
+                insert_opt(&mut t, "customFields", d.field("customFields"));
                 match d.field("history").and_then(Node::to_json) {
                     // `history: true` is the history with nothing to say about it.
                     Some(Json::Bool(true)) => {
