@@ -277,6 +277,12 @@ pub enum HostCommand {
     Decline(HostAppArgs),
     /// Go back to a version the server keeps
     Rollback(HostRollbackArgs),
+    /// Pause an app: nothing of it runs, its data is kept
+    Pause(HostPauseArgs),
+    /// Let a paused app run again
+    Resume(HostPauseArgs),
+    /// The mails an app wrote before Forgeron stopped it: how many wait, send them or drop them
+    HeldMails(HostHeldMailsArgs),
     /// Take an app off the server; its data is set aside, not erased
     Remove(HostAppArgs),
     /// Invite a person, and show the link
@@ -372,6 +378,39 @@ pub struct HostAppArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct HostPauseArgs {
+    #[command(flatten)]
+    pub app: HostAppArgs,
+    /// Why, for the people of the app and its history; needed to run a version Forgeron stopped
+    #[arg(long, short, value_name = "TEXT")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct HostHeldMailsArgs {
+    #[command(flatten)]
+    pub app: HostAppArgs,
+    /// What becomes of them (default: say how many wait)
+    #[arg(value_enum)]
+    pub then: Option<HeldMails>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum HeldMails {
+    Send,
+    Drop,
+}
+
+impl HeldMails {
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Send => "send",
+            Self::Drop => "drop",
+        }
+    }
+}
+
+#[derive(Debug, Args)]
 pub struct HostRollbackArgs {
     /// The app, by the first label of its address (`notes`)
     pub app: String,
@@ -441,6 +480,12 @@ pub enum OrgCommand {
     /// Isolation mode: only versions Forgeron built install, with no exceptional permission but
     /// those you allow; `on` or `off` sets it
     Isolation(OrgIsolationArgs),
+    /// Pause an app of an Organization: nothing of it runs, its data is kept
+    Pause(OrgPauseArgs),
+    /// Let a paused app run again
+    Resume(OrgPauseArgs),
+    /// The mails an app wrote before Forgeron stopped it: how many wait, send them or drop them
+    HeldMails(OrgHeldMailsArgs),
     /// The backups Forgeron Cloud keeps of an Organization: one a night, for 30 days
     Backups(OrgHandleArgs),
     /// Back up an Organization now
@@ -572,6 +617,35 @@ pub struct OrgIsolationArgs {
     pub org: OrgArgs,
     #[command(flatten)]
     pub instance: InstanceArg,
+}
+
+/// One app of an Organization.
+#[derive(Debug, Args)]
+pub struct OrgAppArgs {
+    /// The app, by its id (`acme.crm`)
+    pub app: String,
+    #[command(flatten)]
+    pub org: OrgArgs,
+    #[command(flatten)]
+    pub instance: InstanceArg,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgPauseArgs {
+    #[command(flatten)]
+    pub app: OrgAppArgs,
+    /// Why, for the people of the app and its history; needed to run a version Forgeron stopped
+    #[arg(long, short, value_name = "TEXT")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgHeldMailsArgs {
+    #[command(flatten)]
+    pub app: OrgAppArgs,
+    /// What becomes of them (default: say how many wait)
+    #[arg(value_enum)]
+    pub then: Option<HeldMails>,
 }
 
 #[derive(Debug, Args)]

@@ -1281,7 +1281,8 @@ fn check_clearances(
     Ok(relies)
 }
 
-/// The payload of `envelope`, when an authority of `root` with `role`, valid now, signed it.
+/// The payload of `envelope` and the key that signed it, when that is an authority of `root` with
+/// `role`, valid now.
 ///
 /// # Errors
 /// SF6003 when the payload is not base64, SF6004 when no such authority signed it.
@@ -1290,7 +1291,7 @@ pub(crate) fn signed_by_role(
     root: &TrustRoot,
     role: &str,
     now: DateTime<Utc>,
-) -> Result<Vec<u8>, Refusal> {
+) -> Result<(Vec<u8>, String), Refusal> {
     let payload = STANDARD
         .decode(envelope.payload.as_str())
         .map_err(|_| Refusal::new("SF6003", "The signed document is not base64."))?;
@@ -1308,7 +1309,7 @@ pub(crate) fn signed_by_role(
             continue;
         }
         if in_window(a, now) {
-            return Ok(payload);
+            return Ok((payload, a.spki.to_owned()));
         }
         outside_window = true;
     }
@@ -1320,6 +1321,23 @@ pub(crate) fn signed_by_role(
             format!("No {role} key of this server's trust root signed the document.")
         },
     ))
+}
+
+/// `root` without the authorities `revoked` names (`authority:<id>`).
+pub(crate) fn without_revoked(root: &TrustRoot, revoked: &BTreeSet<String>) -> TrustRoot {
+    let mut root = root.clone();
+    let gone: BTreeSet<String> = authorities(&root)
+        .iter()
+        .filter(|a| revoked.contains(&format!("authority:{}", a.id)))
+        .map(|a| a.id.to_owned())
+        .collect();
+    root.authorities.retain(|a| {
+        !gone.contains(match a {
+            TrustAuthority::ForgeronAuthority(f) => f.id.as_str(),
+            TrustAuthority::OrganizationAuthority(o) => o.id.as_str(),
+        })
+    });
+    root
 }
 
 /// The permissions a manifest asks for, by id.
