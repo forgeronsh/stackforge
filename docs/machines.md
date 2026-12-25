@@ -21,6 +21,25 @@ The answer is `{ "ok": true, "result": … }`, or `{ "ok": false, "error": { "co
 A machine calls the actions and queries (`/api/<name>`) and the [routes](routes.md) of an app, at the
 app's own address. Pages, `/mcp` and `/cli` are for people.
 
+## A client in your language
+
+Every app describes its API in [OpenAPI](https://spec.openapis.org/oas/v3.1.1.html) 3.1, at
+`/api/openapi.json`. There is nothing to write: names, inputs, answers and errors come from the
+actions and queries. A program sees the calls its levels allow, and so does a member.
+
+```bash
+curl https://notes-acme.forgeron.run/api/openapi.json \
+  -H "authorization: Bearer $NOTES_KEY" -o notes.json
+bunx openapi-typescript notes.json -o notes.d.ts --default-non-nullable=false
+```
+
+- Any generator that reads 3.1 works. The option above is for `openapi-typescript`, which otherwise
+  asks for the fields that have a default.
+- The document names no server: give the address of the app to the client.
+- An answer may hold more fields after an update of the app. A client ignores those it does not know.
+- An action with `interfaces: ["web"]` is left out.
+- While you write the app, `stackforge dev` serves the same document, with no key.
+
 ## Give, stop, replace
 
 | Command | What it does |
@@ -57,7 +76,8 @@ export const add = action(
 
 - Rows it writes carry its id (`mch_…`) in `createdBy`, and the audit log names it.
 - `ctx.person` is a person. Reading it when a machine calls refuses the call, and so does a
-  [right](rights.md) on rows that reads `person`. Read `caller` where both may call.
+  [right](rights.md) on rows or a rule of a `policy()` that reads `person`. Read `caller` where
+  both may call.
 - What acts on a person's behalf (their secrets, bridges to other apps, approvals) is refused to a
   machine.
 
