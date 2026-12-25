@@ -21,7 +21,8 @@ import {
   type StopOrder,
   type TrustEnvelope,
 } from "@stackforge/contracts/trust";
-import { toBase64, ulid } from "@stackforge/host-core";
+import { toBase64 } from "@stackforge/host-core/bytes";
+import { ulid } from "@stackforge/host-core/ids";
 
 import { localSigner, type Signer } from "./signer.ts";
 
