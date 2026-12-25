@@ -88,7 +88,7 @@ export const RateLimitSchema = z
   .meta({ id: "RateLimit" });
 
 /** Who may come in besides the members. Said only when it is somebody: absent, members only. */
-export const AudienceSchema = z.enum(["public"]).meta({ id: "Audience" });
+export const AudienceSchema = z.enum(["public", "guests"]).meta({ id: "Audience" });
 
 /** Why the code reads and writes past `outside` of the tables, for somebody who is no member. */
 const AsAppSchema = TextSchema.optional();
@@ -180,12 +180,16 @@ export const TableSchema = z
     /** What the code reaches when it runs for somebody who is no member; absent: nothing. */
     outside: z
       .strictObject({
-        public: z.strictObject({
-          insert: z.literal(true).optional(),
-          /** The filter every read goes through, and the only columns it gives. */
-          read: z.record(z.string(), z.unknown()).optional(),
-          columns: z.array(z.string().min(1)).min(1).optional(),
-        }),
+        public: z
+          .strictObject({
+            insert: z.literal(true).optional(),
+            /** The filter every read goes through, and the only columns it gives. */
+            read: z.record(z.string(), z.unknown()).optional(),
+            columns: z.array(z.string().min(1)).min(1).optional(),
+          })
+          .optional(),
+        /** The column that holds the id of the guest a row belongs to: they have their own rows. */
+        guests: z.strictObject({ own: z.string().min(1) }).optional(),
       })
       .optional(),
   })
@@ -410,6 +414,16 @@ export const PermissionRequestSchema = z
   })
   .meta({ id: "PermissionRequest" });
 
+/** The people who are no members and sign in to this app alone, with a code sent by mail. */
+export const GuestsSchema = z
+  .strictObject({
+    /** `invited`: those a member invites. `open`: whoever asks. */
+    signUp: z.enum(["invited", "open"]),
+    /** How long a guest and their rows are kept after their last visit. */
+    keep: z.string().regex(/^[1-9][0-9]{0,3} (days|months)$/),
+  })
+  .meta({ id: "Guests" });
+
 /**
  * What the app reaches outside with an account it never sees. `http`: an API at an address an
  * admin gives with its key, the same for the whole app (`application`), and no scopes. The other
@@ -499,6 +513,7 @@ export const ManifestShapeSchema = z
     resources: ResourcesSchema,
     permissions: z.record(PermissionIdSchema, PermissionRequestSchema),
     connectors: z.record(NameSchema, ConnectorSchema),
+    guests: GuestsSchema.optional(),
     data: z.array(DataAccessSchema),
     bridges: BridgesSchema,
     /** The executed part (D4): JSON Schemas from the app's Zod definitions, by id. */
@@ -508,6 +523,7 @@ export const ManifestShapeSchema = z
 
 export type Manifest = z.infer<typeof ManifestShapeSchema>;
 export type Webhook = z.infer<typeof WebhookSchema>;
+export type GuestRules = z.infer<typeof GuestsSchema>;
 export type MailTrigger = z.infer<typeof MailTriggerSchema>;
 export type MailStatusTrigger = z.infer<typeof MailStatusTriggerSchema>;
 export type MailReceivedTrigger = z.infer<typeof MailReceivedTriggerSchema>;

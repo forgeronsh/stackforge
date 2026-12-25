@@ -16,7 +16,11 @@ const APP = `
 import { action, app, query, route, table, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
 import { createWorker } from ${JSON.stringify(join(root, "packages/sdk/src/worker.ts"))};
 
-const site = app({ id: "local.site", name: "Site", modules: ["site"] });
+const site = app({ id: "local.site", name: "Site", modules: ["site"], guests: { signUp: "open", keep: "12 months" } });
+const orders = table("orders", {
+  row: z.object({ id: z.string(), guest: z.string(), item: z.string() }),
+  outside: { guests: { own: "guest" } },
+});
 const messages = table("messages", {
   row: z.object({ id: z.string(), text: z.string() }),
   outside: { public: { insert: true } },
@@ -33,6 +37,22 @@ const peek = query(
   { name: "site.peek", input: z.object({}), ...open },
   (_, { messages }) => messages.list(),
 );
+const forGuests = { description: "Guests.", access: "read", audience: "guests" };
+const order = action(
+  { name: "site.order", input: z.object({ item: z.string() }), ...forGuests },
+  async ({ item }, { orders, ids, caller }) => {
+    await orders.insert({ id: ids.next("o"), item });
+    return [caller.kind, caller.id];
+  },
+);
+const mine = query(
+  { name: "site.mine", input: z.object({}), ...forGuests },
+  async (_, { orders }) => (await orders.list()).map((o) => o.item),
+);
+const account = route(
+  { name: "site.account", method: "GET", path: "/account", ...forGuests },
+  () => new Response("yours"),
+);
 const all = query(
   { name: "site.all", description: "All.", access: "read", input: z.object({}) },
   (_, { messages }) => messages.list(),
@@ -45,7 +65,7 @@ const back = route(
   { name: "site.back", description: "Back.", method: "GET", path: "/back", access: "read" },
   () => new Response("in"),
 );
-export default createWorker({ definitions: [site, messages, send, peek, all, feed, back] });
+export default createWorker({ definitions: [site, messages, orders, order, mine, account, send, peek, all, feed, back] });
 `;
 
 let worker: Workerd;
@@ -74,9 +94,11 @@ beforeAll(async () => {
           name: "main",
           migrations: [
             "CREATE TABLE messages (id TEXT PRIMARY KEY, text TEXT, createdAt TEXT, updatedAt TEXT, createdBy TEXT);",
+            "CREATE TABLE orders (id TEXT PRIMARY KEY, guest TEXT, item TEXT, createdAt TEXT, updatedAt TEXT, createdBy TEXT);",
           ],
         },
       ],
+      guests: { signUp: "open", keep: "12 months" },
     }),
   });
   const org = (method: string, ...args: unknown[]) =>
@@ -85,7 +107,8 @@ beforeAll(async () => {
       body: JSON.stringify({ method, args }),
     });
   for (const id of ["local.site", "local.shut"]) await org("installApp", id, {});
-  await org("openToAnyoneForTest", "local.site", ["site.feed", "site.peek", "site.send"]);
+  const open = ["site.feed", "site.peek", "site.send"];
+  await org("openToAnyoneForTest", "local.site", open, ["/account", "site.mine", "site.order"]);
 }, 60_000);
 
 afterAll(async () => {
@@ -130,6 +153,82 @@ async function proofFor(name: string, ip?: string): Promise<string> {
 }
 const send = async (text: string, ip?: string) =>
   post("site.send", { text }, ip, await proofFor("site.send", ip));
+
+/** A form of the guests' sign-in, posted by its own page. */
+const guestForm = (path: string, fields: Record<string, string>, headers = {}) =>
+  at(`${SITE}/_sf/guest${path}`, {
+    method: "POST",
+    body: new URLSearchParams(fields).toString(),
+    headers: { origin: SITE, "content-type": "application/x-www-form-urlencoded", ...headers },
+  });
+/** The code mailed to `email`, asked for at the public address. */
+async function codeFor(email: string): Promise<string> {
+  const asked = await guestForm("/code", { email, return: "/account" });
+  expect([asked.status, await asked.text()]).toEqual([200, expect.stringContaining(email)]);
+  const mails = (await (await worker.fetch("/__test/mail")).json()) as { text: string }[];
+  return /: (\d{6})/.exec(mails[0]?.text ?? "")?.[1] ?? "no code";
+}
+/** The cookie of a guest signed in with a code. */
+async function signedIn(email: string): Promise<string> {
+  const code = await codeFor(email);
+  const opened = await guestForm("/verify", { email, code, return: "/account" });
+  expect([opened.status, opened.headers.get("location")]).toEqual([303, "/account"]);
+  const set = opened.headers.get("set-cookie") ?? "";
+  expect(set).toMatch(/^__Host-sf_guest=.*; Path=\/; Secure; HttpOnly; SameSite=Lax/);
+  return set.split(";")[0] ?? "";
+}
+const asGuest = (cookie: string, name: string, input: unknown, headers = {}) =>
+  at(`${SITE}/api/${name}`, {
+    method: "POST",
+    body: JSON.stringify(input),
+    headers: { cookie, ...headers },
+  });
+
+describe("the guests of an app", () => {
+  it("sign in with a code by mail, and find their own rows alone", async () => {
+    const ada = await signedIn("ada@example.com");
+    const bob = await signedIn("bob@example.com");
+    const ordered = await asGuest(ada, "site.order", { item: "chair" });
+    expect(await ordered.json()).toMatchObject({
+      result: ["guest", expect.stringMatching(/^gst_[0-9A-Z]{26}$/)],
+    });
+    await asGuest(bob, "site.order", { item: "desk" });
+    expect(await (await asGuest(ada, "site.mine", {})).json()).toMatchObject({ result: ["chair"] });
+    expect(await (await asGuest(bob, "site.mine", {})).json()).toMatchObject({ result: ["desk"] });
+    // What is open to anyone is open to them, without the proof of work.
+    expect((await asGuest(ada, "site.peek", {})).status).toBe(403);
+    expect((await asGuest(ada, "site.all", {})).status).toBe(404);
+    expect(await (await at(`${SITE}/account`, { headers: { cookie: ada } })).text()).toBe("yours");
+    await guestForm("/sign-out", {}, { cookie: ada });
+    expect((await asGuest(ada, "site.mine", {})).status).toBe(401);
+  });
+
+  it("are asked to sign in, and nobody else's page does it for them", async () => {
+    const sent = await at(`${SITE}/account?a=1`);
+    expect([sent.status, sent.headers.get("location")]).toEqual([
+      302,
+      "/_sf/guest?return=%2Faccount%3Fa%3D1",
+    ]);
+    const page = await at(`${SITE}/_sf/guest?return=//evil.test`);
+    expect([page.status, await page.text()]).toEqual([
+      200,
+      expect.stringContaining('name="return" value="/"'),
+    ]);
+    expect((await post("site.mine", {})).status).toBe(401);
+    const other = { origin: "https://evil-acme.forgeron.test" };
+    expect((await guestForm("/code", { email: "ada@example.com" }, other)).status).toBe(403);
+    const ada = await signedIn("ada@example.com");
+    const forged = await asGuest(
+      ada,
+      "site.order",
+      { item: "x" },
+      { "sec-fetch-site": "same-site" },
+    );
+    expect(forged.status).toBe(403);
+    const wrong = await guestForm("/verify", { email: "ada@example.com", code: "nope" });
+    expect([wrong.status, wrong.headers.get("set-cookie")]).toEqual([400, null]);
+  });
+});
 
 describe("the public address of an app", () => {
   it("answers what is open, to a visitor the app can count but not name", async () => {

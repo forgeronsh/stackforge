@@ -127,6 +127,24 @@
                 "id"
               ],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "guest"
+                },
+                "id": {
+                  "type": "string",
+                  "pattern": "^gst_[0-9A-HJKMNP-TV-Z]{26}$"
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ],
+              "additionalProperties": false
             }
           ]
         },

@@ -36,15 +36,16 @@ export interface OperationOptions<
 }
 
 /**
- * Who may come in: the members of the Organization, or anyone, without an account, at the public
- * address of the app.
+ * Who may come in: the members of the Organization, the guests of the app with them, or anyone,
+ * without an account. Guests and visitors come by the public address of the app.
  */
-export type Audience = "members" | "public";
+export type Audience = "members" | "guests" | "public";
 
 export interface Openness {
   /**
    * `public` opens it to anyone, members included, whatever their level. It needs the permission
    * `public.expose` and a `rateLimit`; the tables stay closed but for what their `outside` opens.
+   * `guests` opens it to the guests of the app (`guests` of app.ts); members need their level.
    */
   audience?: Audience;
   /**

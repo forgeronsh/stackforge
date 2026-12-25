@@ -80,8 +80,8 @@ export interface Person {
  * `none`, and this is who they are.
  */
 export interface CallerInfo {
-  readonly kind: Person["kind"] | "anyone";
-  /** For `anyone`, a name the host gives them for the day: not who they are, but not twice counted. */
+  readonly kind: Person["kind"] | "anyone" | "guest";
+  /** For a `guest`, their id in this app. For `anyone`, a name the host gives them for the day: not who they are, but not twice counted. */
   readonly id: string;
   readonly levels: readonly string[];
   has(level: string): boolean;

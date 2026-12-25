@@ -17,6 +17,7 @@ describe("manifest", () => {
   it("has the reference manifests", () => {
     expect(valid.map(([name]) => name)).toEqual([
       "crm",
+      "guests",
       "invoices",
       "notes",
       "public",
@@ -42,6 +43,8 @@ describe("manifest", () => {
     "mail-address-twice": 'Two triggers receive the mails of "support"',
     "mail-without-permission": 'needs the permission "email.receive"',
     "mcp-without-permission": '"mcp.expose"',
+    "guests-target-missing": '"guests.sign-in" lists what the app opens',
+    "guests-without-permission": 'needs the permission "guests.sign-in"',
     "network-without-targets": "needs targets",
     "outside-read-without-columns": '"read" and "columns" go together',
     "public-target-missing": "lists what the app opens, no more and no less",

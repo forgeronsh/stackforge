@@ -107,7 +107,7 @@ function consoleSinks(outbox: Delivery[]): Sinks {
   };
 }
 
-const KINDS = ["job", "none", "anyone"] as const;
+const KINDS = ["job", "none", "anyone", "guest"] as const;
 
 function actorOf(request: Request, levels: string[], dev: boolean): Caller["person"] {
   const raw = request.headers.get("x-stackforge-actor");
@@ -184,7 +184,7 @@ export function createWorker(options: WorkerOptions) {
       const caller = () => callerOf(request);
 
       if (url.pathname === MCP_PATH) {
-        if (!offersMcp(app) || caller().person.kind === "anyone") {
+        if (!offersMcp(app) || ["anyone", "guest"].includes(caller().person.kind)) {
           throw new StackforgeError(
             "NOT_FOUND",
             'This app does not offer MCP: add "mcp" to the interfaces of app.ts.',

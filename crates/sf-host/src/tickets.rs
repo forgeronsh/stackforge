@@ -214,9 +214,9 @@ impl SignedTickets {
         seconds: i64,
     ) -> Result<String, IssueError> {
         let max = match actor {
-            TicketClaimsActor::User { .. } | TicketClaimsActor::Anyone { .. } => {
-                USER_TICKET_SECONDS
-            }
+            TicketClaimsActor::User { .. }
+            | TicketClaimsActor::Anyone { .. }
+            | TicketClaimsActor::Guest { .. } => USER_TICKET_SECONDS,
             TicketClaimsActor::Job { .. } => JOB_TICKET_SECONDS,
         };
         let iat = self.now();
@@ -336,6 +336,7 @@ impl SignedTickets {
             }),
             Actor::Job(name) => serde_json::json!({ "kind": "job", "name": name, "run": rid }),
             Actor::Anyone(id) => serde_json::json!({ "kind": "anyone", "id": id }),
+            Actor::Guest(id) => serde_json::json!({ "kind": "guest", "id": id }),
             Actor::None => return None,
         };
         let seconds = match actor {
@@ -365,6 +366,7 @@ impl Tickets for SignedTickets {
             TicketClaimsActor::User { person, .. } => Actor::User(person.to_string()),
             TicketClaimsActor::Job { name, .. } => Actor::Job(name.to_string()),
             TicketClaimsActor::Anyone { id } => Actor::Anyone(id.to_string()),
+            TicketClaimsActor::Guest { id } => Actor::Guest(id.to_string()),
         })
     }
 }

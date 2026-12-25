@@ -286,6 +286,21 @@ export const signInPage = (
   }),
 });
 
+/** The field of the code sent by mail. */
+const CodeField = () => (
+  <TextField
+    label="Code"
+    name="code"
+    inputMode="numeric"
+    autoComplete="one-time-code"
+    pattern="[0-9]{6}"
+    maxLength={6}
+    placeholder="6 digits"
+    required
+    autoFocus
+  />
+);
+
 /** After an address: the code, which reads the same whether the address is a member or not. */
 export const codePage = (email: string, go: Continue, nonce: string, error?: string): Rendered => ({
   status: error === undefined ? 200 : 400,
@@ -300,21 +315,75 @@ export const codePage = (email: string, go: Continue, nonce: string, error?: str
         <form method="post" action="/verify">
           <Hidden go={go} />
           <input type="hidden" name="email" value={email} />
-          <TextField
-            label="Code"
-            name="code"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            pattern="[0-9]{6}"
-            maxLength={6}
-            placeholder="6 digits"
-            required
-            autoFocus
-          />
+          <CodeField />
           <Key>Sign in</Key>
         </form>
         <Hint>
           It works once, for 10 minutes. <a href={back(go)}>Use another address</a>.
+        </Hint>
+      </>
+    ),
+  }),
+});
+
+/** The first page of the guests of an app: their address, for a code. */
+export const guestSignInPage = (app: string, back: string, nonce: string): Rendered => ({
+  status: 200,
+  html: page({
+    title: `Sign in to ${app}`,
+    go: null,
+    nonce,
+    script: "",
+    children: (
+      <>
+        <form method="post" action="/_sf/guest/code">
+          <input type="hidden" name="return" value={back} />
+          <TextField
+            label="Email"
+            name="email"
+            type="email"
+            autoComplete="email"
+            maxLength={254}
+            required
+            autoFocus
+          />
+          <Key>Send me a code</Key>
+        </form>
+        <Hint>No password: the code we mail you signs you in.</Hint>
+      </>
+    ),
+  }),
+});
+
+/** After a guest's address: the code, which reads the same whether they are a guest or not. */
+export const guestCodePage = (
+  email: string,
+  back: string,
+  nonce: string,
+  error?: string,
+): Rendered => ({
+  status: error === undefined ? 200 : 400,
+  html: page({
+    title: "Check your mail",
+    go: null,
+    nonce,
+    script: "",
+    children: (
+      <>
+        <Problem message={error} />
+        <Lead>If {email} may sign in here, a 6-digit code is on its way.</Lead>
+        <form method="post" action="/_sf/guest/verify">
+          <input type="hidden" name="return" value={back} />
+          <input type="hidden" name="email" value={email} />
+          <CodeField />
+          <Key>Sign in</Key>
+        </form>
+        <Hint>
+          It works once, for 10 minutes.{" "}
+          <a href={`/_sf/guest?${new URLSearchParams({ return: back }).toString()}`}>
+            Use another address
+          </a>
+          .
         </Hint>
       </>
     ),

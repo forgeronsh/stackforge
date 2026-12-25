@@ -225,6 +225,8 @@ export interface TestApp {
   as(person: TestPerson): TestApp;
   /** The same app, as a visitor of its public address, whom nobody signed in. */
   anyone(): TestApp;
+  /** The same app, as a guest of it, by their id (`gst_test` by default). */
+  guest(id?: string): TestApp;
   /**
    * A valid row from the table's schema, with `values` on top, written straight to the database.
    * A row it must point at (`one`) is made too, unless `values` names it.
@@ -787,7 +789,7 @@ export function testApp(options: TestAppOptions): TestApp {
   const make = (person: Caller["person"]): TestApp => {
     // Each call carries a ticket for its person, as the front door gives one per request.
     const ticket =
-      person.kind === "none" || person.kind === "anyone"
+      person.kind === "none" || person.kind === "anyone" || person.kind === "guest"
         ? undefined
         : host.ticket({ kind: person.kind, id: person.id });
     const caller = (): Caller => ({
@@ -833,6 +835,7 @@ export function testApp(options: TestAppOptions): TestApp {
         return make({ kind: "user", id: who.id ?? `p_${who.profile ?? "other"}`, levels });
       },
       anyone: () => make({ kind: "anyone", id: "visitor_test", levels: [] }),
+      guest: (id = "gst_test") => make({ kind: "guest", id, levels: [] }),
       seed: async (table, values = {}) => {
         const definition = tableOf(table as string | TableDefinition);
         const session = new HostSession(transport, SEED);

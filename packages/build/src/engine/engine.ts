@@ -306,7 +306,9 @@ async function writePages(
   if (icon) await copyFile(join(publicDir, icon), join(assets, PUBLIC_DIR, icon));
 }
 
-const isPublic = (page: FoundDefinition): boolean => page.options["audience"] === "public";
+/** Whether the public address serves this page: to anyone, or to the guests of the app. */
+const isPublic = (page: FoundDefinition): boolean =>
+  ["public", "guests"].includes(String(page.options["audience"]));
 
 /** Bundles pages, and writes the document that loads them. */
 async function writeDocument(

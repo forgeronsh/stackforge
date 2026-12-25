@@ -66,6 +66,13 @@ export interface AppOptions {
   secrets?: string[] | Record<string, { why?: string }>;
   personSecrets?: Record<string, { label: string; why: string; help?: string; kind?: string }>;
   /**
+   * The people who are no members and sign in to this app alone, with a code sent by mail.
+   * `signUp`: `invited`, those the app invites, or `open`, whoever asks. `keep`: how long a guest
+   * and their rows are kept after their last visit (`90 days`, `12 months`). With the permission
+   * `guests.sign-in`.
+   */
+  guests?: { signUp: "invited" | "open"; keep: string };
+  /**
    * Realtime channels, by name: who may listen (`access`, a level of the app), whether people
    * show as present, who may send from a page (`send`; absent: only the app's actions publish)
    * and the action that decides for one instance (`authorize`, given `{ channel, key }`).

@@ -22,7 +22,7 @@ export const AuditEvent = z.strictObject({
   reason: z.string().nullable(),
   /** From the ticket: a person, a job, or nobody (a call outside any request). */
   actor: z.strictObject({
-    kind: z.enum(["user", "job", "none", "anyone"]),
+    kind: z.enum(["user", "job", "none", "anyone", "guest"]),
     id: z.string().nullable(),
   }),
   request_id: z.string().nullable(),

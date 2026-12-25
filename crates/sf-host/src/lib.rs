@@ -1668,7 +1668,7 @@ impl Host {
         };
         let person = match actor {
             Actor::User(id) => Some(id.as_str()),
-            Actor::Job(_) | Actor::Anyone(_) | Actor::None => None,
+            Actor::Job(_) | Actor::Anyone(_) | Actor::Guest(_) | Actor::None => None,
         };
         self.simulated(&audited, || {
             let asked = match &self.ai {

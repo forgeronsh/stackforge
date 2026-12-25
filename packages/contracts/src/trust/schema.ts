@@ -517,6 +517,9 @@ const AnyoneActorSchema = z.strictObject({
   id: z.string().regex(/^v_[0-9a-f]{16}$/),
 });
 
+/** A guest of the app, who is no member of the Organization and exists in this app alone. */
+const GuestActorSchema = z.strictObject({ kind: z.literal("guest"), id: idOf("gst") });
+
 /**
  * The claims inside a ticket. The host front issues it for each request, job run or delivery;
  * the app copies it as `ctx.ticket`; the host checks the MAC, the expiry and that `app` is the
@@ -529,7 +532,12 @@ export const TicketClaimsSchema = z
     host: z.string().min(1).max(64),
     app: OwnedIdSchema,
     rid: z.string().min(1).max(128),
-    actor: z.discriminatedUnion("kind", [UserActorSchema, JobActorSchema, AnyoneActorSchema]),
+    actor: z.discriminatedUnion("kind", [
+      UserActorSchema,
+      JobActorSchema,
+      AnyoneActorSchema,
+      GuestActorSchema,
+    ]),
     /** Seconds since the epoch. */
     iat: z.int().min(0),
     exp: z.int().min(0),

@@ -134,6 +134,8 @@ pub enum TicketClaimsActor {
     },
     #[serde(rename = "anyone")]
     Anyone { id: TicketClaimsActorId },
+    #[serde(rename = "guest")]
+    Guest { id: TicketClaimsActorId },
 }
 #[doc = "`TicketClaimsActorAccessItem`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
