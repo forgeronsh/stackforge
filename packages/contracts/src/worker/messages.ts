@@ -38,6 +38,7 @@ export const DefinitionKind = z.enum([
   "query",
   "job",
   "page",
+  "route",
   "view",
   "table",
   "entity",

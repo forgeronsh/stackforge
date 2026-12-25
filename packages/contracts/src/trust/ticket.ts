@@ -54,7 +54,12 @@ export async function issueTicket(claims: TicketClaims, key: CryptoKey): Promise
 export async function verifyTicket(
   ticket: string,
   key: CryptoKey,
-  expected: { app: string; now: number },
+  expected: {
+    app: string;
+    now: number;
+    /** Until when the host let the request of an expired ticket go on. */
+    extended?: (claims: TicketClaims) => number;
+  },
 ): Promise<{ ok: true; claims: TicketClaims } | { ok: false; problem: TicketProblem }> {
   if (!TICKET_PATTERN.test(ticket)) return { ok: false, problem: "malformed" };
   const [, body = "", mac = ""] = ticket.split(".");
@@ -75,7 +80,8 @@ export async function verifyTicket(
   if (!parsed.success) return { ok: false, problem: "malformed" };
   const claims = parsed.data;
   if (claims.iat > expected.now + 30) return { ok: false, problem: "not_yet_valid" };
-  if (claims.exp <= expected.now) return { ok: false, problem: "expired" };
+  if (claims.exp <= expected.now && (expected.extended?.(claims) ?? 0) <= expected.now)
+    return { ok: false, problem: "expired" };
   if (claims.app !== expected.app) return { ok: false, problem: "wrong_app" };
   return { ok: true, claims };
 }

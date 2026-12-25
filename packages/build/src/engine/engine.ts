@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { ROUTES_FILE, type Manifest } from "@stackforge/contracts/manifest";
 import type { HelloRequest, LoadedDefinition, Skeleton } from "@stackforge/contracts/worker";
 import { sha256 } from "@stackforge/contracts";
 import type { z } from "zod";
@@ -211,6 +212,7 @@ export function createEngine(options: RealEngineOptions): Engine {
         progress(ctx, "pages", "Bundling the pages and copying public/", 2, 5);
         await writePages(root, tmp, state, manifest, request, options.alias);
         await writeViews(root, tmp, state, manifest, request, options.alias);
+        await writeRoutes(tmp, manifest);
         checkCancel(ctx);
 
         progress(ctx, "migrations", "Copying the migrations", 3, 5);
@@ -322,6 +324,18 @@ async function writePages(
       ...(iconOf(paths) ? { icon: iconOf(paths) } : {}),
     }),
   );
+}
+
+/** The paths the app answers a GET at, for the front doors: there, the browser gets no page. */
+async function writeRoutes(tmp: string, manifest: Manifest): Promise<void> {
+  const paths = Object.values(manifest.routes ?? {})
+    .filter((route) => route.method === "GET")
+    .map((route) => route.path)
+    .sort();
+  if (paths.length === 0) return;
+  const file = join(tmp, "assets", ROUTES_FILE);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, `${JSON.stringify(paths)}\n`);
 }
 
 /**

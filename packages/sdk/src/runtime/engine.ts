@@ -52,6 +52,7 @@ import { WriteConflict, Writes, kyselyFor, type Progress } from "./database.ts";
 import { filesOf } from "./files.ts";
 import { HostSession, MAIN, fromHostError, toBase64, type HostTransport } from "./host.ts";
 import { hostFetch } from "./http.ts";
+import { finished, inputOf, readRequest, routeFor } from "./routes.ts";
 import { Registry, type Source } from "./registry.ts";
 import { sequencesOf } from "./sequences.ts";
 import { tableRepo } from "./table-repo.ts";
@@ -258,22 +259,8 @@ export class Engine {
       throw new StackforgeError("NOT_FOUND", `No action or query named \`${name}\`.`);
     }
     const options = definition.options;
-    if (!caller.person.levels.includes(options.access)) {
-      throw new StackforgeError(
-        "FORBIDDEN",
-        `\`${name}\` needs the access level \`${options.access}\`.`,
-      );
-    }
-    // JSON has no Date: an ISO string arrives where the schema wants one (as the JSON Schema says).
-    const parsed = options.input.safeParse(decode(input ?? {}, options.input, true));
-    if (!parsed.success) {
-      throw new StackforgeError("INVALID_INPUT", `Invalid input for \`${name}\`.`, {
-        issues: parsed.error.issues.map((i) => ({
-          path: i.path.filter((p): p is string | number => typeof p !== "symbol"),
-          message: i.message,
-        })),
-      });
-    }
+    this.#allow(definition, caller);
+    const given = this.#input(name, options.input, input);
     if (options.rateLimit !== undefined) await this.#limit(name, options.rateLimit, caller);
     const { result, scope } = await this.#transact(
       name,
@@ -284,12 +271,71 @@ export class Engine {
           definition.effect === "write" ? "batch" : "forbid",
           options.emits ?? [],
         ),
-      async (own) => definition.run(parsed.data as never, this.context(own)),
+      async (own) => definition.run(given as never, this.context(own)),
     );
     const output = options.output;
     const value = output === undefined ? result : output.parse(decode(result, output));
     await this.#after(scope);
     return value;
+  }
+
+  #allow({ name, options }: { name: string; options: { access: string } }, caller: Caller): void {
+    if (caller.person.levels.includes(options.access)) return;
+    throw new StackforgeError(
+      "FORBIDDEN",
+      `\`${name}\` needs the access level \`${options.access}\`.`,
+    );
+  }
+
+  #input(name: string, schema: z.ZodType, input: unknown): unknown {
+    // JSON has no Date: an ISO string arrives where the schema wants one (as the JSON Schema says).
+    const parsed = schema.safeParse(decode(input ?? {}, schema, true));
+    if (parsed.success) return parsed.data;
+    throw new StackforgeError("INVALID_INPUT", `Invalid input for \`${name}\`.`, {
+      issues: parsed.error.issues.map((i) => ({
+        path: i.path.filter((p): p is string | number => typeof p !== "symbol"),
+        message: i.message,
+      })),
+    });
+  }
+
+  /**
+   * Answers a request by the `route()` of its path: access, input, code, batch, then the response.
+   * Null when no route has this path.
+   */
+  async answer(request: Request, caller: Caller): Promise<Response | null> {
+    const { pathname } = new URL(request.url);
+    const found = routeFor(this.registry.routes.values(), request.method, pathname);
+    if (found === null) return null;
+    const { definition, params } = found;
+    const { name, options } = definition;
+    this.#allow(definition, caller);
+    const again = await readRequest(request);
+    const input =
+      options.input === undefined
+        ? undefined
+        : this.#input(name, options.input, await inputOf(again()));
+    if (options.rateLimit !== undefined) await this.#limit(name, options.rateLimit, caller);
+    const { result, scope } = await this.#transact(
+      name,
+      () => this.#scope(name, caller, options.method === "GET" ? "forbid" : "batch"),
+      async (own) => {
+        const call = (operation: OperationDefinition, given: unknown) => {
+          // Its writes are its own: a second run of the route would do them again.
+          if (operation.effect === "write") own.session.effects.add(operation.name);
+          return this.run(operation, given, caller);
+        };
+        const response = await definition.run(
+          { request: again(), params, input },
+          this.context(own, { call }) as never,
+        );
+        if (response instanceof Response) return response;
+        throw new StackforgeError("INTERNAL", `The route \`${name}\` must give a Response.`);
+      },
+    );
+    scope.writes.end();
+    await this.#after(scope);
+    return finished(result, request.method);
   }
 
   /**

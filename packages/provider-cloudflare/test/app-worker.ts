@@ -83,6 +83,8 @@ interface Env extends HostBindings {
   /** The same app after an update: the code of the digest `next`. */
   APP_NEXT?: string;
   LOADER: Parameters<typeof loadedCode>[0];
+  /** Only where a test waits for the ticket of a request to end. */
+  SF_TICKET_SECONDS?: string;
   /** Only where a test calls the operator API. */
   SF_OPERATOR_TOKEN?: string;
 }
@@ -346,6 +348,10 @@ export class AppHostObject extends BaseAppHost {
     return codeOf(this.env as Env, digest);
   }
 
+  protected override requestTicketSeconds(): number {
+    return Number((this.env as Env).SF_TICKET_SECONDS ?? super.requestTicketSeconds());
+  }
+
   stop(): void {
     this.ctx.abort("stopped by a test");
   }
@@ -398,6 +404,9 @@ export default {
         },
         capability: (props) => ctx.exports.HostCapability({ props }),
         later: (work) => ctx.waitUntil(work),
+        ...(env.SF_TICKET_SECONDS === undefined
+          ? {}
+          : { againEvery: Number(env.SF_TICKET_SECONDS) * 500 }),
         assets: {
           index: async () =>
             viewFiles === null

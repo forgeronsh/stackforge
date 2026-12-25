@@ -66,6 +66,13 @@ fn create_build_and_dev_the_hello_app() {
     );
     assert_eq!(done["digest"], sf_bundle::digest(&index).unwrap().as_str());
 
+    // the route: listed in the manifest, and its path for the front doors
+    assert_eq!(
+        manifest["routes"]["greetings.export"]["path"], "/greetings.csv",
+        "{manifest:#}"
+    );
+    assert_eq!(files["assets/_sf/routes.json"], b"[\"/greetings.csv\"]\n");
+
     // the page: listed in the manifest, bundled for the browser under assets/ with public/
     assert_eq!(manifest["pages"]["home"]["path"], "/", "{manifest:#}");
     let names: Vec<&String> = files.keys().collect();
@@ -162,6 +169,17 @@ fn create_build_and_dev_the_hello_app() {
     // a path no file has, opened in the browser: index.html, the page router decides
     let (head, other) = raw(&url, "/greetings/42", &[("Accept", "text/html")]);
     assert!(head.starts_with("HTTP/1.1 200") && other == page, "{head}");
+
+    // the path of a route, opened in the browser: the app's answer, not the page
+    let (head, file) = raw(&url, "/greetings.csv", &[("Sec-Fetch-Mode", "navigate")]);
+    let head = head.to_ascii_lowercase();
+    assert!(head.starts_with("http/1.1 200"), "{head}");
+    assert!(head.contains("content-type: text/csv"), "{head}");
+    assert!(head.contains("filename=\"greetings.csv\""), "{head}");
+    assert!(
+        file.contains("Name,Greeting,Said at") && file.contains("Ada,\"Hello, Ada!\","),
+        "{file}"
+    );
 
     // an edit of the page: rebuilt, reloaded, a new module is served
     let file = project.join("modules/greetings/ui/pages/home.page.tsx");

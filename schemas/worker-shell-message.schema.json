@@ -109,6 +109,7 @@
                           "query",
                           "job",
                           "page",
+                          "route",
                           "view",
                           "table",
                           "entity",
