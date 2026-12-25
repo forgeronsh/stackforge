@@ -55,7 +55,9 @@ const climbs = (pathname: string): boolean =>
  * it would lead anywhere else, whatever its spelling: the proof of who calls goes nowhere else.
  */
 export function connectionAddress(base: URL, path: string): URL | null {
-  const folder = base.pathname.replace(/\/+$/, "");
+  let end = base.pathname.length;
+  while (base.pathname[end - 1] === "/") end -= 1;
+  const folder = base.pathname.slice(0, end);
   // Joined as text: the host is closed by its slash, so nothing in `path` can change it.
   const text = path.startsWith("/") ? `${base.origin}${folder}${path}` : path;
   if (!URL.canParse(text)) return null;
