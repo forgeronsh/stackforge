@@ -21,7 +21,7 @@ import { whenText } from "./format.ts";
 import { Face, ic } from "./parts.tsx";
 import { useCrm } from "./store.tsx";
 
-export const ONLY = ["all", "mail", "talk", "note"] as const;
+const ONLY = ["all", "mail", "talk", "note"] as const;
 export type Only = (typeof ONLY)[number];
 const LABELS: Record<Only, string> = { all: "All", mail: "Emails", talk: "Calls", note: "Notes" };
 

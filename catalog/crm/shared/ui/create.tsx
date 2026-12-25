@@ -2,13 +2,14 @@
 import { Calendar01Icon } from "@forgeron/icons";
 import { Button } from "@stackforge/ui/button";
 import { Dialog } from "@stackforge/ui/dialog";
-import { MoneyInput, OptionPicker } from "@stackforge/ui/pickers";
+import { OptionPicker } from "@stackforge/ui/pickers";
 import { useState } from "react";
 
 import { COMPANY_TYPES } from "../domain/choices.ts";
 import type { Company } from "./api.ts";
 import { CompanyPick, type NamedCompany } from "./company-pick.tsx";
 import { DayPick, OwnerPick, StagePick } from "./fields.tsx";
+import { MoneyField } from "./money-field.tsx";
 import { TypeDot } from "./parts.tsx";
 import { BASE, go, useCrm, type Creating } from "./store.tsx";
 
@@ -22,7 +23,6 @@ const WORDS: Record<Creating["kind"], [title: string, hint: string, button: stri
 export function Create({ what }: { what: Creating }) {
   const { act, say, setup, setCreating } = useCrm();
   const { kind } = what;
-  const { currency } = setup.settings;
   const given = "company" in what ? (what.company ?? null) : null;
   const [name, setName] = useState("");
   const [sub, setSub] = useState("");
@@ -127,12 +127,7 @@ export function Create({ what }: { what: Creating }) {
         {linked ? <CompanyPick value={company} onChange={setCompany} /> : null}
         {kind === "deal" ? (
           <>
-            <MoneyInput
-              label="Value"
-              currencies={[currency]}
-              value={{ amount: value, currency }}
-              onChange={(money) => setValue(money.amount)}
-            />
+            <MoneyField label="Value" placeholder="Value" value={value} onChange={setValue} />
             <StagePick open value={stageId} onChange={setStageId} />
             <DayPick
               label="Expected close"

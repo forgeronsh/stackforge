@@ -35,10 +35,14 @@ export function PeoplePage() {
   const [picked, setPicked] = useState(NOBODY);
   const [sort, setSort] = useState<Sort | null>(null);
   const [limit, setLimit] = useState(STEP);
-  const v = useViews("people", [
-    { id: "all", name: "All", filters: {} },
-    { id: "decides", name: "Who decides", filters: { decides: ["yes"] } },
-  ]);
+  const v = useViews(
+    "people",
+    [
+      { id: "all", name: "All", filters: {} },
+      { id: "decides", name: "Who decides", filters: { decides: ["yes"] } },
+    ],
+    peek.id !== null,
+  );
   const filters = toFilters(v.filters);
   const found = useCached<typeof listPeople>("records.people", {
     filters,

@@ -1,6 +1,6 @@
 // Import companies: the file, its columns, those already here. One question at a time.
 import { ArrowLeft01Icon } from "@forgeron/icons";
-import { query } from "@stackforge/sdk/pages";
+import { Link, query } from "@stackforge/sdk/pages";
 import { Button } from "@stackforge/ui/button";
 import { DropZone } from "@stackforge/ui/drop-zone";
 import { Progress } from "@stackforge/ui/marks";
@@ -21,7 +21,7 @@ import {
   type Sheet,
 } from "./import-steps.tsx";
 import { Page } from "./page.tsx";
-import { Go, ic, Nothing } from "./parts.tsx";
+import { ic, Nothing } from "./parts.tsx";
 import { go, useCrm } from "./store.tsx";
 
 const MOST_ROWS = 10_000;
@@ -123,7 +123,7 @@ export function ImportPage() {
 
   const crumbs = (
     <>
-      <Go to="/companies">Companies</Go>
+      <Link to="/companies">Companies</Link>
       <b>Import</b>
     </>
   );

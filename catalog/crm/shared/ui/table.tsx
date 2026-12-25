@@ -41,6 +41,8 @@ export function RecordTable<T extends { id: string; name: string }>(props: {
   onMore?: (() => void) | undefined;
 }) {
   const { rows, columns, picked, onPick, sort } = props;
+  // Selecting is for acting on several at once.
+  const picks = useCrm().can.write;
   const all = rows.length > 0 && rows.every((row) => picked.has(row.id));
   const some = rows.filter((row) => picked.has(row.id)).length;
   const press = (key: string) => {
@@ -58,15 +60,17 @@ export function RecordTable<T extends { id: string; name: string }>(props: {
     <Table className="fg-table-bare c-table">
       <TableHeader>
         <TableRow>
-          <TableHead className="c-tick">
-            <Checkbox
-              label=""
-              aria-label="Select all"
-              checked={all}
-              indeterminate={some > 0 && !all}
-              onChange={() => onPick(all ? new Set() : new Set(rows.map((row) => row.id)))}
-            />
-          </TableHead>
+          {picks ? (
+            <TableHead className="c-tick">
+              <Checkbox
+                label=""
+                aria-label="Select all"
+                checked={all}
+                indeterminate={some > 0 && !all}
+                onChange={() => onPick(all ? new Set() : new Set(rows.map((row) => row.id)))}
+              />
+            </TableHead>
+          ) : null}
           {columns.map((column) => (
             <TableHead
               key={column.key}
@@ -91,14 +95,16 @@ export function RecordTable<T extends { id: string; name: string }>(props: {
             className={picked.has(row.id) || props.open === row.id ? "fg-sel" : undefined}
             onClick={() => props.onOpen(row)}
           >
-            <TableCell className="c-tick" onClick={(event) => event.stopPropagation()}>
-              <Checkbox
-                label=""
-                aria-label={`Select ${row.name}`}
-                checked={picked.has(row.id)}
-                onChange={() => flip(row.id)}
-              />
-            </TableCell>
+            {picks ? (
+              <TableCell className="c-tick" onClick={(event) => event.stopPropagation()}>
+                <Checkbox
+                  label=""
+                  aria-label={`Select ${row.name}`}
+                  checked={picked.has(row.id)}
+                  onChange={() => flip(row.id)}
+                />
+              </TableCell>
+            ) : null}
             {columns.map((column) => (
               <TableCell key={column.key} className={column.num ? "fg-td-num" : undefined}>
                 {column.cell(row)}
@@ -106,11 +112,13 @@ export function RecordTable<T extends { id: string; name: string }>(props: {
             ))}
           </TableRow>
         ))}
-        {props.onMore ? <More onMore={props.onMore} span={columns.length + 1} /> : null}
+        {props.onMore ? (
+          <More onMore={props.onMore} span={columns.length + (picks ? 1 : 0)} />
+        ) : null}
       </TableBody>
       <TableFooter>
         <TableRow>
-          <TableCell />
+          {picks ? <TableCell /> : null}
           {columns.map((column, i) => (
             <TableCell key={column.key} className={column.num ? "fg-td-num" : undefined}>
               {i === 0

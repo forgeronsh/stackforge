@@ -29,8 +29,8 @@ export interface BuiltIn {
   filters: FilterValues;
 }
 
-/** Above this many, the views go in a menu. */
-const MOST_PILLS = 6;
+/** Above this many, the views go in a menu; fewer fit when a record is open beside the list. */
+const MOST_PILLS = { alone: 6, beside: 4 };
 const shape = (filters: FilterValues) =>
   JSON.stringify(
     Object.entries(filters)
@@ -38,7 +38,7 @@ const shape = (filters: FilterValues) =>
       .sort(),
   );
 
-export function useViews(page: ListPage, builtIns: readonly BuiltIn[]) {
+export function useViews(page: ListPage, builtIns: readonly BuiltIn[], beside: boolean) {
   const crm = useCrm();
   const phone = usePhone();
   const [naming, setNaming] = useState<View | "new" | null>(null);
@@ -107,7 +107,7 @@ export function useViews(page: ListPage, builtIns: readonly BuiltIn[]) {
     if (id === "delete") void remove(own);
   };
   const picker =
-    phone || all.length > MOST_PILLS ? (
+    phone || all.length > MOST_PILLS[beside ? "beside" : "alone"] ? (
       <ActionMenu
         label="Views"
         align="start"

@@ -3,12 +3,11 @@ import { Input } from "@stackforge/ui/form";
 import { SelectMenu } from "@stackforge/ui/overlays";
 import { Switch } from "@stackforge/ui/controls";
 import { Pills } from "@stackforge/ui/trame-marks";
-import { useState, type ReactNode } from "react";
-import type { InputOf } from "@stackforge/sdk/pages";
+import { useState } from "react";
 
-import type { saveSettings } from "../../modules/pipeline/index.ts";
 import { Page } from "./page.tsx";
 import { Nothing } from "./parts.tsx";
+import { Setting, useSave } from "./setting.tsx";
 import { FieldSettings } from "./settings-fields.tsx";
 import { PipelineSettings } from "./settings-pipeline.tsx";
 import { useCrm } from "./store.tsx";
@@ -20,24 +19,6 @@ const TABS = [
   { value: "access", label: "Access" },
 ] as const;
 type Tab = (typeof TABS)[number]["value"];
-
-export function Setting(props: { name: string; help?: string; children: ReactNode }) {
-  return (
-    <div className="fg-ap-set">
-      <div>
-        <b>{props.name}</b>
-        {props.help ? <small>{props.help}</small> : null}
-      </div>
-      {props.children}
-    </div>
-  );
-}
-
-/** Saves some of the settings, said only when it fails. */
-export function useSave() {
-  const { act } = useCrm();
-  return (set: InputOf<typeof saveSettings>) => void act("pipeline.saveSettings", set);
-}
 
 function Email() {
   const { setup } = useCrm();

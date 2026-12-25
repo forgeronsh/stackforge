@@ -25,6 +25,24 @@ test("an email leaves in the name of who writes, answers go where the settings s
   expect(record.company.lastAt).not.toBeNull();
 });
 
+test("without an address in the settings, answers go to who wrote", async () => {
+  const { app, deal, person } = await withDeal();
+  const input = {
+    on: { kind: "deal" as const, id: deal.id },
+    kind: "out" as const,
+    personIds: [person.id],
+    text: "Hello",
+    replyTo: "camille@moreau.example",
+  };
+  await app.run(writeEntry, input);
+  await app.run(saveSettings, { replyTo: "sales@moreau.example" });
+  await app.run(writeEntry, input);
+  expect(app.outbox.email.map((email) => email.content)).toMatchObject([
+    { reply_to: { email: "camille@moreau.example" } },
+    { reply_to: { email: "sales@moreau.example" } },
+  ]);
+});
+
 test("an email that comes back says so on the record", async () => {
   const { app, deal, person } = await withDeal();
   const on = { kind: "deal" as const, id: deal.id };

@@ -34,7 +34,7 @@ export type Creating =
     }
   | { kind: "list" };
 
-export interface Colleague {
+interface Colleague {
   id: string;
   name: string;
   src?: string;

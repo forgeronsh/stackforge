@@ -3,7 +3,6 @@ import { Delete02Icon, XIcon } from "@forgeron/icons";
 import { Chip } from "@stackforge/ui/chip";
 import { IconButton } from "@stackforge/ui/identity";
 import { SelectMenu } from "@stackforge/ui/overlays";
-import { MoneyInput } from "@stackforge/ui/pickers";
 import {
   Sortable,
   SortableDropIndicator,
@@ -18,8 +17,9 @@ import type { Setup, Stage } from "./api.ts";
 import { Ask } from "./ask.tsx";
 import { Inline } from "./fields.tsx";
 import { plural, quarterText } from "./format.ts";
+import { MoneyField } from "./money-field.tsx";
 import { ic, StageMark } from "./parts.tsx";
-import { Setting, useSave } from "./settings.tsx";
+import { Setting, useSave } from "./setting.tsx";
 import { useCrm } from "./store.tsx";
 
 const CURRENCIES = ["EUR", "USD", "GBP", "CHF", "CAD", "AUD", "SEK", "NOK", "DKK", "PLN", "CZK"];
@@ -111,8 +111,7 @@ function Stages() {
 }
 
 function Target({ quarter }: { quarter: Setup["targets"][number] }) {
-  const { setup, act } = useCrm();
-  const { currency } = setup.settings;
+  const { act } = useCrm();
   const [draft, setDraft] = useState<{ amount: number | null } | null>(null);
   const save = () => {
     if (draft && draft.amount !== quarter.amount)
@@ -122,12 +121,11 @@ function Target({ quarter }: { quarter: Setup["targets"][number] }) {
     else setDraft(null);
   };
   return (
-    <MoneyInput
+    <MoneyField
       className="c-target"
       label={`Target of ${quarterText(quarter.id)}`}
-      currencies={[currency]}
-      value={{ amount: (draft ?? quarter).amount, currency }}
-      onChange={({ amount }) => setDraft({ amount })}
+      value={(draft ?? quarter).amount}
+      onChange={(amount) => setDraft({ amount })}
       onBlur={save}
       onKeyDown={(event) => {
         if (event.key === "Enter") event.currentTarget.blur();

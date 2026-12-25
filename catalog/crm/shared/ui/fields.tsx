@@ -3,12 +3,13 @@ import type { IconDefinition } from "@forgeron/icons";
 import { Button } from "@stackforge/ui/button";
 import { Input } from "@stackforge/ui/form";
 import { DatePicker } from "@stackforge/ui/overlays";
-import { MoneyInput, OptionPicker, PersonPicker } from "@stackforge/ui/pickers";
+import { OptionPicker, PersonPicker } from "@stackforge/ui/pickers";
 import { Popover } from "@stackforge/ui/popover";
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 
 import type { Stage } from "./api.ts";
 import { dayText } from "./format.ts";
+import { MoneyField } from "./money-field.tsx";
 import { Face, ic, StageMark } from "./parts.tsx";
 import { useCrm } from "./store.tsx";
 
@@ -46,7 +47,7 @@ export function OwnerPick(props: {
   );
 }
 
-export const stageOptions = (stages: readonly Stage[]) =>
+const stageOptions = (stages: readonly Stage[]) =>
   stages.map((stage) => ({
     value: stage.id,
     label: stage.name,
@@ -172,8 +173,7 @@ export function MoneyPick(props: {
   onChange: (value: number) => void;
   locked?: boolean;
 }) {
-  const { money, setup } = useCrm();
-  const { currency } = setup.settings;
+  const { money } = useCrm();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<number | null>(null);
   if (props.locked) return <Fixed>{money(props.value)}</Fixed>;
@@ -200,13 +200,7 @@ export function MoneyPick(props: {
           if ((draft ?? 0) !== props.value) props.onChange(draft ?? 0);
         }}
       >
-        <MoneyInput
-          autoFocus
-          label={props.label}
-          currencies={[currency]}
-          value={{ amount: draft, currency }}
-          onChange={(value) => setDraft(value.amount)}
-        />
+        <MoneyField autoFocus label={props.label} value={draft} onChange={setDraft} />
         <Button size="sm" type="submit">
           Save
         </Button>

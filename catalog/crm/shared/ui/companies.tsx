@@ -49,12 +49,16 @@ export function CompaniesPage() {
   const [picked, setPicked] = useState(NOBODY);
   const [sort, setSort] = useState<Sort | null>(null);
   const [limit, setLimit] = useState(STEP);
-  const v = useViews("companies", [
-    { id: "all", name: "All", filters: {} },
-    { id: "customers", name: "Customers", filters: { type: ["Customer"] } },
-    { id: "prospects", name: "Prospects", filters: { type: ["Prospect"] } },
-    { id: "mine", name: "Mine", filters: { owner: [setup.me.id] } },
-  ]);
+  const v = useViews(
+    "companies",
+    [
+      { id: "all", name: "All", filters: {} },
+      { id: "customers", name: "Customers", filters: { type: ["Customer"] } },
+      { id: "prospects", name: "Prospects", filters: { type: ["Prospect"] } },
+      { id: "mine", name: "Mine", filters: { owner: [setup.me.id] } },
+    ],
+    peek.id !== null,
+  );
   const filters = toFilters(v.filters);
   const found = useCached<typeof listCompanies>("records.companies", {
     filters,

@@ -9,7 +9,7 @@ import type { Deal, Entry, Kind } from "./api.ts";
 import { useChanges } from "./changes.ts";
 import { Composer } from "./composer.tsx";
 import { MoneyPick } from "./fields.tsx";
-import { dayText, plural } from "./format.ts";
+import { inText, plural } from "./format.ts";
 import { Page } from "./page.tsx";
 import { Go, ic, Nothing, Wait } from "./parts.tsx";
 import { Properties } from "./properties.tsx";
@@ -34,7 +34,7 @@ function StageTrack({ deal, locked }: { deal: Deal; locked: boolean }) {
     const why = deal.reason ? `, ${deal.reason.toLowerCase()}` : "";
     return (
       <div className={`c-end c-end-${end}`}>
-        {end === "won" ? "Won" : "Lost"} {dayText(deal.closedOn, setup.today)}
+        {end === "won" ? "Won" : "Lost"} {inText(deal.closedOn, setup.today)}
         {why}
         {locked ? null : (
           <Button size="sm" variant="ghost" onClick={() => void move([deal], open.at(-1)!.id)}>

@@ -107,7 +107,7 @@ export const CompanyPick = (props: {
   <CompanyFinder
     onPick={props.onChange}
     trigger={
-      <button type="button" className="fg-pbtn c-pbtn">
+      <button type="button" className="fg-selm-trigger c-pbtn">
         {props.value ? <Avatar name={props.value.name} size={16} /> : ic(Building02Icon)}
         <span className="c-cut">{props.value?.name ?? "Company"}</span>
       </button>

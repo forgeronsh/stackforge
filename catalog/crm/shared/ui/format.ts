@@ -1,6 +1,12 @@
 // How the pages write amounts, days and moments.
 import { dayIn, daysBetween } from "../domain/day.ts";
 
+/** `€` for EUR; a currency with no sign of its own gives its code. */
+export const symbolOf = (currency: string): string =>
+  new Intl.NumberFormat("en-US", { style: "currency", currency, currencyDisplay: "narrowSymbol" })
+    .formatToParts(0)
+    .find((part) => part.type === "currency")?.value ?? currency;
+
 export function money(amount: number, currency: string): string {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
@@ -24,6 +30,10 @@ export function dayText(day: string | null, today: string): string {
   const near = day.slice(0, 4) === today.slice(0, 4) || (away > 0 && away < 200);
   return words(day, { month: "short", day: "numeric", ...(near ? {} : { year: "numeric" }) });
 }
+
+/** The same inside a sentence: `today`, `Dec 18`. */
+export const inText = (day: string | null, today: string): string =>
+  dayText(day, today).replace(/^(To|Yes)/, (start) => start.toLowerCase());
 
 /** `2026-10` is `Oct`. */
 export const monthText = (month: string): string => words(`${month}-01`, { month: "short" });

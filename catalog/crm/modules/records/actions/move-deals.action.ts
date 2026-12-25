@@ -49,6 +49,8 @@ export const moveDeals = action(
         kind: stage.end ?? "change",
         companyId: deal.companyId,
         dealId: deal.id,
+        // The moment the deal entered the stage: records.undoMove knows the move by it.
+        at: now,
         body: stage.end === "lost" ? (reason ?? null) : null,
         fromStage: names.get(deal.stageId) ?? null,
         toStage: stage.name,

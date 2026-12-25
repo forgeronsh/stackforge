@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { withDeal } from "../../../test-app.ts";
 import { deals } from "../data/tables/deals.table.ts";
@@ -21,4 +21,15 @@ test("a move taken back leaves no trace, a later one is kept", async () => {
   await app.clock.advance("1 minutes");
   await app.run(moveDeals, { ids: [deal.id], stageId: "stg_won" });
   expect(await app.run(undoMove, first)).toEqual({ undone: 0 });
+});
+
+test("a move is taken back even when time passes while it is written", async () => {
+  const { app, deal } = await withDeal();
+  const start = app.clock.now().getTime();
+  let calls = 0;
+  const clock = vi.spyOn(app.clock, "now").mockImplementation(() => new Date(start + ++calls));
+  const { entryIds } = await app.run(moveDeals, { ids: [deal.id], stageId: "stg_won" });
+  expect(calls).toBeGreaterThan(1);
+  clock.mockRestore();
+  expect(await app.run(undoMove, { entryIds })).toEqual({ undone: 1 });
 });

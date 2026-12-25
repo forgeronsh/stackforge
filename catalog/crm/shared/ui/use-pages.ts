@@ -6,7 +6,7 @@ import { useState } from "react";
 import type { FilterField, FilterValue } from "../domain/filters.ts";
 
 export type ListPage = "deals" | "companies" | "people";
-export interface PageState {
+interface PageState {
   view: string;
   filters: FilterValues;
 }

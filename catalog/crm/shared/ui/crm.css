@@ -425,6 +425,13 @@
   background: var(--fill-1);
   color: var(--ink);
 }
+.fg-ap-page .fg-composer.c-composer {
+  display: block;
+}
+.fg-ap-page .fg-composer.c-composer textarea {
+  min-height: 48px;
+  padding: 10px 12px;
+}
 .c-composer .c-comp-top {
   padding: 6px 8px 0;
 }
@@ -446,9 +453,6 @@
   outline: 0;
   color: inherit;
   font: 500 14px var(--ui);
-}
-.c-composer textarea {
-  min-height: 48px;
 }
 .c-hint {
   padding-left: 4px;
@@ -886,9 +890,8 @@
   flex-wrap: wrap;
   margin-top: 12px;
 }
-.c-new-p .fg-money,
-.c-new-p [data-slot="money-input"] {
-  width: 150px;
+.c-new-p .fg-input-group {
+  width: 112px;
 }
 .c-why {
   flex-wrap: wrap;
@@ -927,7 +930,7 @@
   .c-step-t {
     white-space: normal;
   }
-  .c-step .c-where {
+  .c-step > .c-go {
     order: 5;
     flex: 1 0 100%;
     padding-left: 50px;
@@ -1117,4 +1120,17 @@
   .c-stage > .fg-sortable-handle {
     opacity: 1;
   }
+}
+
+/* The search is the popover itself, not a box in it. */
+.c-finder,
+.c-finder .fg-popover-body {
+  padding: 0;
+}
+.c-finder .fg-cmdk {
+  border: 0;
+  box-shadow: none;
+}
+.c-target {
+  text-align: right;
 }

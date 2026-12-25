@@ -40,12 +40,16 @@ export function DealsPage() {
   const peek = usePeek("deal");
   const [picked, setPicked] = useState(NOBODY);
   const [sort, setSort] = useState<Sort | null>(null);
-  const v = useViews("deals", [
-    { id: "all", name: "All", filters: {} },
-    { id: "mine", name: "Mine", filters: { owner: [setup.me.id] } },
-    { id: "stalled", name: "Not moving", filters: { activity: ["stalled"] } },
-    { id: "month", name: "Closing this month", filters: { close: ["month"] } },
-  ]);
+  const v = useViews(
+    "deals",
+    [
+      { id: "all", name: "All", filters: {} },
+      { id: "mine", name: "Mine", filters: { owner: [setup.me.id] } },
+      { id: "stalled", name: "Not moving", filters: { activity: ["stalled"] } },
+      { id: "month", name: "Closing this month", filters: { close: ["month"] } },
+    ],
+    peek.id !== null,
+  );
   const deals = useCached<typeof listDeals>("records.deals", { filters: toFilters(v.filters) });
   const rows = sorted(crm.live(deals.data?.rows ?? []), sort, crm);
   const fields = dealFields(crm, v.filters["owner"]);

@@ -121,7 +121,7 @@ function Start() {
 }
 
 function Waiting({ entries }: { entries: Today["waiting"] }) {
-  const { setup } = useCrm();
+  const { setup, can } = useCrm();
   if (!entries.length) return null;
   return (
     <section className="fg-ap-sec">
@@ -141,7 +141,7 @@ function Waiting({ entries }: { entries: Today["waiting"] }) {
             <time dateTime={entry.at}>{whenText(entry.at, setup.today)}</time>
             <span>{entry.body}</span>
           </span>
-          <span className="c-reply-go">{ic(MailReply01Icon)}</span>
+          {can.write ? <span className="c-reply-go">{ic(MailReply01Icon)}</span> : null}
         </button>
       ))}
     </section>
