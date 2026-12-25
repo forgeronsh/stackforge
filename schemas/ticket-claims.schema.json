@@ -109,6 +109,24 @@
                 "run"
               ],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "anyone"
+                },
+                "id": {
+                  "type": "string",
+                  "pattern": "^v_[0-9a-f]{16}$"
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ],
+              "additionalProperties": false
             }
           ]
         },

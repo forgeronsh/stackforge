@@ -132,6 +132,8 @@ pub enum TicketClaimsActor {
         on_behalf_of: ::std::option::Option<TicketClaimsActorOnBehalfOf>,
         run: TicketClaimsActorRun,
     },
+    #[serde(rename = "anyone")]
+    Anyone { id: TicketClaimsActorId },
 }
 #[doc = "`TicketClaimsActorAccessItem`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -261,6 +263,64 @@ impl ::std::str::FromStr for TicketClaimsActorAssuranceMethod {
             "company" => Ok(Self::Company),
             _ => Err("invalid value".into()),
         }
+    }
+}
+#[doc = "`TicketClaimsActorId`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct TicketClaimsActorId(::std::string::String);
+impl ::std::ops::Deref for TicketClaimsActorId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<TicketClaimsActorId> for ::std::string::String {
+    fn from(value: TicketClaimsActorId) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for TicketClaimsActorId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^v_[0-9a-f]{16}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^v_[0-9a-f]{16}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for TicketClaimsActorId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for TicketClaimsActorId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for TicketClaimsActorId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for TicketClaimsActorId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
     }
 }
 #[doc = "`TicketClaimsActorName`"]

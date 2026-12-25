@@ -510,6 +510,13 @@ const JobActorSchema = z.strictObject({
   onBehalfOf: idOf("per").optional(),
 });
 
+/** Whoever asks at the public address of an app: nobody signed in, so nobody is named. */
+const AnyoneActorSchema = z.strictObject({
+  kind: z.literal("anyone"),
+  /** Made by the host from the network address and the day, which it does not say. */
+  id: z.string().regex(/^v_[0-9a-f]{16}$/),
+});
+
 /**
  * The claims inside a ticket. The host front issues it for each request, job run or delivery;
  * the app copies it as `ctx.ticket`; the host checks the MAC, the expiry and that `app` is the
@@ -522,7 +529,7 @@ export const TicketClaimsSchema = z
     host: z.string().min(1).max(64),
     app: OwnedIdSchema,
     rid: z.string().min(1).max(128),
-    actor: z.discriminatedUnion("kind", [UserActorSchema, JobActorSchema]),
+    actor: z.discriminatedUnion("kind", [UserActorSchema, JobActorSchema, AnyoneActorSchema]),
     /** Seconds since the epoch. */
     iat: z.int().min(0),
     exp: z.int().min(0),

@@ -107,6 +107,17 @@ describe("the quotas of an app on Forgeron Cloud's hosts, in workerd", () => {
     expect(await used("requests_per_person")).toMatchObject({ used: 2 });
   });
 
+  it("leaves the members half of the requests, whatever the visitors ask", async () => {
+    await open({ requests: 4 });
+    const visit = (ip: string) =>
+      host<object>("issueVisitorTicket", ip, "req_1", { id: "req_1", kind: "request", name: "x" });
+    for (const ip of ["203.0.113.1", "203.0.113.2"])
+      expect(await visit(ip)).toMatchObject({ id: expect.stringMatching(/^v_/) });
+    expect(await visit("203.0.113.3")).toMatchObject({ refused: { kind: "rate_limited" } });
+    for (const _ of [1, 2])
+      expect(typeof (await host("issueRequestTicket", actor("ADA"), "req_2"))).toBe("string");
+  });
+
   it("postpones the jobs past the day's, and loses none", async () => {
     await open({ jobs: 2 });
     for (const n of [1, 2, 3, 4])

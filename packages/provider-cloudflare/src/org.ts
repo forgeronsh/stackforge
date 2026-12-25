@@ -356,6 +356,8 @@ export interface InstalledApp {
    * a Clearance's): `/` for the hub. Every other app has only its own address.
    */
   paths: string[];
+  /** What the live version opens to anyone (`public.expose`), as its admin approved it. */
+  open: string[];
   /** Why it is paused, when it is: nothing of it answers, its data stays. */
   paused?: AppPause;
 }
@@ -448,10 +450,15 @@ function expired(state: InstallState | null): boolean {
 
 /** The `system.address` paths of a live version's permissions. */
 function addressPaths(state: unknown): string[] {
+  return targetsOf(state, "system.address").filter((t) => ADDRESS_PATH.test(t));
+}
+
+/** What the live version names in the `targets` of a permission. */
+function targetsOf(state: unknown, permission: string): string[] {
   const current = (state as InstallState | null)?.current;
-  const request = current?.permissions["system.address"] as { targets?: unknown } | undefined;
+  const request = current?.permissions[permission] as { targets?: unknown } | undefined;
   const targets = Array.isArray(request?.targets) ? (request.targets as unknown[]) : [];
-  return targets.filter((t): t is string => typeof t === "string" && ADDRESS_PATH.test(t));
+  return targets.filter((t): t is string => typeof t === "string");
 }
 
 /** What the Organization trusts, and who it is: set by Forgeron Cloud's control plane. */
@@ -1287,6 +1294,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       slug: String(row[1]),
       digest: row[2] === null || expired(state) || pause?.active === true ? null : String(row[2]),
       paths: addressPaths(state),
+      open: targetsOf(state, "public.expose"),
       ...paused,
     };
   }

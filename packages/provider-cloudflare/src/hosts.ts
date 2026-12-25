@@ -132,6 +132,7 @@ import {
   appOrigin,
   consoleDomainOf,
   defaultAddress,
+  networkOf,
   orgOrigin,
   type Domains,
 } from "./address.ts";
@@ -1891,6 +1892,32 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return this.#issue(actor, requestId, this.requestTicketSeconds());
   }
 
+  /**
+   * The ticket of a request at the public address of the app. Its `id` holds for a day: the app
+   * counts the calls of one visitor with it, and learns no address.
+   */
+  async issueVisitorTicket(
+    ip: string,
+    requestId: string,
+    run: RunStart,
+  ): Promise<{ ticket: string; id: string } | { refused: HostError }> {
+    const paused = this.#paused();
+    if (paused !== null) return { refused: paused };
+    const day = new Date().toISOString().slice(0, 10);
+    const told = new TextEncoder().encode(`visitor|${day}|${networkOf(ip)}`);
+    const mac = new Uint8Array(await crypto.subtle.sign("HMAC", await this.#ticketKey(), told));
+    const id = `v_${Array.from(mac.subarray(0, 8), (b) => b.toString(16).padStart(2, "0")).join("")}`;
+    const refused = this.#open() ? this.#quotas?.request(id, true) : undefined;
+    if (refused) return { refused };
+    this.#telemetry.open(run);
+    const ticket = await this.#issue(
+      { kind: "anyone", id },
+      requestId,
+      this.requestTicketSeconds(),
+    );
+    return { ticket, id };
+  }
+
   /** The tests make it short. */
   protected requestTicketSeconds(): number {
     return REQUEST_TICKET_SECONDS;
@@ -2039,9 +2066,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const actor = checked.claims.actor;
     if (actor.kind === "user")
       this.#sessions.set(actor.person, { session: actor.session, assurance: actor.assurance });
-    return actor.kind === "user"
-      ? { kind: "user", id: actor.person }
-      : { kind: "job", id: actor.name };
+    if (actor.kind === "user") return { kind: "user", id: actor.person };
+    return actor.kind === "job" ? { kind: "job", id: actor.name } : actor;
   }
 
   /**
