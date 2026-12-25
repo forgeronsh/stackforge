@@ -2544,7 +2544,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
       return;
     try {
       const { settings, ...directory } = await euStub(ns, org).directory(this.#appOf(config!));
-      this.#directory = { ...directory, settings: JSON.parse(settings) as GivenSetting[] };
+      // Nothing, for a moment, from an Org Host that still runs the version before this one.
+      const given = JSON.parse(settings || "[]") as GivenSetting[];
+      this.#directory = { ...directory, settings: given };
       this.#directoryAt = Date.now();
     } catch {
       // The Org Host did not answer: the last directory stands, or none.

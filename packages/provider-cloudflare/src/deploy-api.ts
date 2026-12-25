@@ -114,6 +114,7 @@ const OWNER_ONLY = [
   "ai",
   "machines",
   "webhooks",
+  "settings",
   "developer",
   "partner",
   "removed",

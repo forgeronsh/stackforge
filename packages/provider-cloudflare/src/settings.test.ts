@@ -1,7 +1,7 @@
 /**
  * What an Organization gives to the settings and flags of an app, on the cloud's hosts in
- * workerd: kept by its Org Host, read by the app at its next request, kept by a backup and gone
- * with the app. The rules themselves are tested in `fixtures/settings/changes.json`.
+ * workerd: kept by its Org Host, read by the app at its next request, set aside and erased with
+ * the app. The rules themselves are tested in `fixtures/settings/changes.json`.
  */
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -120,4 +120,20 @@ it("refuses in a sentence what the app does not declare, and an app that is not 
     refused: "There is no app local.none.",
   });
   expect(await org("settings", "local.none")).toBeNull();
+});
+
+it("sets them aside with a removed app, and erases them with it", async () => {
+  const remove = (days: number) =>
+    org("removeApp", "local.shop", { days, force: true }, "acct_owner");
+  const given = async () => (await org("settings", "local.shop")).settings[0].values.length;
+  await change({ do: "set", name: "approval.above", to: "everyone", value: 7 });
+  await remove(30);
+  expect(await org("settings", "local.shop")).toBeNull();
+  await org("putBackApp", "local.shop", "acct_owner");
+  expect(await given()).toBe(1);
+
+  await remove(0);
+  await org("installApp", "local.shop", {});
+  await org("settingsForTest", "local.shop", DECLARED);
+  expect(await given()).toBe(0);
 });
