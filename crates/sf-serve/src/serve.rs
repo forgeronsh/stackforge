@@ -45,6 +45,7 @@ use crate::dev::{DevError, DevEvent, Sink};
 use crate::door::{self, Certs, Plain, Tls};
 use crate::floor::{Floor, Known};
 use crate::install::{self, Ground, InstallConfig, LiveApp};
+use crate::mail_server::{Apps, MailServer};
 use crate::manifest::AppBundle;
 use crate::mcp::{MCP_LABEL, McpApp, McpSite};
 use crate::revoke::Revoker;
@@ -619,6 +620,10 @@ impl Server {
             Some(address) => Some(bind(address).await?),
             None => None,
         };
+        let mail_listener = match &production.receive {
+            Some(receive) => Some((bind(receive.listen).await?, receive)),
+            None => None,
+        };
         let certs = Arc::new(Certs::default());
         if let Tls::Files { cert, key } = &production.tls {
             certs.put_every(door::load_files(cert, key)?);
@@ -714,6 +719,7 @@ impl Server {
                     admin: admin.clone(),
                     bridges: Arc::clone(&bridges),
                     mail: mail.clone(),
+                    mail_domain: production.receive.as_ref().map(|r| r.domain.clone()),
                 },
                 known.clone(),
                 always_on.map(|a| a.name.clone()).collect(),
@@ -887,6 +893,20 @@ impl Server {
                     told.is_ok()
                 },
             )));
+        }
+        if let Some((listener, receive)) = mail_listener {
+            let (names, hosts) = (known.mcp.clone(), known.mcp.clone());
+            let mail_sink = Arc::clone(&sink);
+            let server = MailServer::new(
+                receive,
+                Arc::clone(&certs),
+                Apps {
+                    names: Box::new(move || names.labels()),
+                    get: Box::new(move |app| hosts.get(app).map(|known| known.host)),
+                },
+                move |event| mail_sink(ServeEvent::Server(ServerEvent::Mail(event))),
+            )?;
+            beside.push(tokio::spawn(Arc::new(server).run(listener)));
         }
         if let Some(backups) = backups {
             let backup_sink = Arc::clone(&sink);
@@ -1186,7 +1206,14 @@ fn boot_app(
             webhooks: bundle.webhooks.clone(),
             open: bundle.open.clone(),
             mail_triggers: bundle.mail_triggers.clone(),
-            mailboxes: None,
+            mailboxes: crate::mail_server::mailboxes(
+                config
+                    .server
+                    .as_ref()
+                    .and_then(|s| s.receive.as_ref())
+                    .map(|r| &r.domain),
+                &spec.name,
+            ),
             faults: None,
         },
     )?;

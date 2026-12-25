@@ -13,6 +13,7 @@ use sf_serve::acme::{AcmeConfig, LETS_ENCRYPT};
 use sf_serve::backup::{BackupConfig, RecoveryKey};
 use sf_serve::door::Tls;
 use sf_serve::install::InstallConfig;
+use sf_serve::mail_server::ReceiveConfig;
 use sf_serve::serve::{AppConfig, ServeConfig, TrustFiles};
 use sf_serve::server::ServerConfig;
 use sf_serve::sign_in::SignInConfig;
@@ -127,6 +128,21 @@ pub struct Mail {
     pub user: Option<String>,
     pub password_file: Option<PathBuf>,
     pub ca: Option<PathBuf>,
+    pub receive: Option<Receive>,
+}
+
+/// The mails that come to the apps, at `<box>.<app>@<domain>`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Receive {
+    /// Its MX record names this server.
+    pub domain: String,
+    #[serde(default = "every_25")]
+    pub listen: SocketAddr,
+}
+
+fn every_25() -> SocketAddr {
+    SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, 25))
 }
 
 #[derive(Debug, Deserialize)]
@@ -474,6 +490,15 @@ impl HostFile {
                 tls,
                 plain_listen: self.server.plain_listen,
                 mail: self.smtp()?,
+                receive: self
+                    .mail
+                    .as_ref()
+                    .and_then(|m| m.receive.as_ref())
+                    .map(|r| ReceiveConfig {
+                        domain: r.domain.to_lowercase(),
+                        listen: r.listen,
+                        resolver: None,
+                    }),
                 metrics_listen: self.server.metrics_listen,
                 backup: self.backup(path)?,
                 sandbox: self.sandbox(path)?,
@@ -543,13 +568,17 @@ pub fn write(fresh: &Fresh<'_>) -> String {
     let mail = match &fresh.mail {
         Some(mail) => format!(
             "[mail]\nhost = {}\n# starttls (587), tls (465), or none for a relay on this machine.\n\
-             security = \"starttls\"\nfrom = {}\n{}password_file = {}\n",
+             security = \"starttls\"\nfrom = {}\n{}password_file = {}\n\n\
+             # The apps receive mail at `<box>.<app>@<domain>`: its MX record names this machine, and\n\
+             # port 25 is open. Never the domain your people have their mail at.\n\
+             # [mail.receive]\n# domain = {}\n",
             q(mail.host),
             q(mail.from),
             mail.user
                 .map(|u| format!("user = {}\n", q(u)))
                 .unwrap_or_default(),
-            p(mail.password_file)
+            p(mail.password_file),
+            q(&format!("in.{}", fresh.domain)),
         ),
         None => "# Without a mail provider nobody receives a sign-in code: fill this in.\n\
                  # [mail]\n# host = \"smtp.example.com\"\n# security = \"starttls\"\n\
@@ -634,6 +663,17 @@ mod tests {
                 assert_eq!(file.mail.is_some(), mail);
             }
         }
+    }
+
+    #[test]
+    fn the_mails_of_the_apps_come_in_on_port_25() {
+        // As the comment of the file says it, without its `#`.
+        let text = fresh(HttpsMode::Acme, true)
+            .replace("# [mail.receive]\n# domain", "[mail.receive]\ndomain");
+        let file: HostFile = toml::from_str(&text).unwrap();
+        let receive = file.mail.unwrap().receive.unwrap();
+        assert_eq!(receive.domain, "in.apps.acme.test");
+        assert_eq!(receive.listen.to_string(), "[::]:25");
     }
 
     #[test]

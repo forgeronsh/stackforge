@@ -24,6 +24,8 @@ mod hooks;
 pub mod host_http;
 pub mod hub;
 pub mod install;
+mod mail_auth;
+pub mod mail_server;
 pub mod manifest;
 pub mod mcp;
 mod older;

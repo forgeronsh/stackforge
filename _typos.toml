@@ -14,6 +14,8 @@ nodejs_als = "nodejs_als"
 cose = "cose"
 # The prefix of the id of a machine.
 mch = "mch"
+# The first command of SMTP, before EHLO (RFC 5321).
+helo = "helo"
 
 [files]
 extend-exclude = ["LICENSE", "bun.lock", "Cargo.lock", "packages/provider-cloudflare/src/kit-css.ts", "packages/ui/src/components/forgeron", "crates/sf-serve/src/codemode-runner.mjs", "fixtures/install/*.json", "fixtures/sql/conversations.json"]
