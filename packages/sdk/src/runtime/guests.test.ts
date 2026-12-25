@@ -102,6 +102,33 @@ test("a guest removed leaves nothing in the tables nor in their history", async 
   expect(await run(({ guests }) => guests.remove(bob))).toBe(false);
 });
 
+test("a row erased leaves its table, its history and what goes with it", async () => {
+  const { it, run, past } = await shop();
+  const erased = () =>
+    run(({ db }) => db.selectFrom("_sf_erased").select(["table", "row"]).execute());
+  await run(({ orders }) => orders.delete("o1"));
+  await run(({ orders }) => orders.erase("o1"));
+  expect((await it.rows(orders)).map((o: any) => o.id)).toEqual(["o3"]);
+  expect(await run(({ orders }) => orders.count({}, { trash: "with" }))).toBe(2);
+  expect([...(await past("orders", "o1")), ...(await past("lines", "l1"))]).toEqual([]);
+  expect(await erased()).toEqual([
+    { table: "lines", row: "l1" },
+    { table: "orders", row: "o1" },
+  ]);
+  // Deleted for good before: what is left of it goes too.
+  await run(({ orders }) => orders.delete("o3", { forever: true }));
+  expect(await past("orders", "o3")).not.toEqual([]);
+  await run(({ orders }) => orders.erase("o3"));
+  expect(await past("orders", "o3")).toEqual([]);
+  // A row that something still points at stays, and the register does not name it.
+  await run(async ({ orders, invoices }) => {
+    await orders.insert({ id: "o4", who: "x", title: "A rug", paid: false });
+    await invoices.insert({ id: "i4", orderId: "o4" });
+  });
+  await expect(run(({ orders }) => orders.erase("o4"))).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await erased()).toHaveLength(3);
+});
+
 test("a guest stays while a row that is not theirs holds one of theirs", async () => {
   const { run, bob } = await shop();
   await run(({ invoices }) => invoices.insert({ id: "i1", orderId: "o1" }));

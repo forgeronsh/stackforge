@@ -64,7 +64,9 @@ pub use database::{Migration, MigrationError};
 pub use disk::{Incoming, IncomingPart, StoredFile};
 pub use faults::{Fault, Faults, UnknownCall};
 pub use files::{FILE_URL_PATH, FileGrant, FileLimits, FileUrls};
-pub use guests::{GUEST_CODE_SECONDS, GuestEntry, GuestMail, GuestSession, sign_guests_out};
+pub use guests::{
+    GUEST_CODE_SECONDS, GuestEntry, GuestMail, GuestSession, erase_guests_since, sign_guests_out,
+};
 pub use history::HistoryRules;
 pub use http::{Outside, OutsideReply, OutsideRequest};
 pub use instance::{InstanceKey, KeyError, verify_signature};
@@ -1517,7 +1519,7 @@ impl Host {
         match call.op.as_str() {
             "guests.get" => lock(&self.store).guest(&call.args),
             "guests.list" => lock(&self.store).guest_list(&call.args),
-            "guests.remove" => lock(&self.store).remove_guest(&call.args),
+            "guests.remove" => lock(&self.store).remove_guest(&call.args, &self.setup.clock.now()),
             "guests.unlink" => lock(&self.store).remove_link(&call.args),
             "guests.link" => {
                 let origin = entry.mail.origin();

@@ -46,6 +46,12 @@ const SHARED_TABLES: &str =
     "CREATE TABLE IF NOT EXISTS _sf_sequence (name TEXT NOT NULL, per TEXT NOT NULL,
   n INTEGER NOT NULL, PRIMARY KEY (name, per)) WITHOUT ROWID";
 
+/// The rows the app erased, by id, written with the deletion itself: `sf-install` reads them when it
+/// puts an older copy back. The same as `ERASED_TABLES` of host-core.
+const ERASED_TABLE: &str =
+    "CREATE TABLE IF NOT EXISTS _sf_erased (\"table\" TEXT NOT NULL, row TEXT NOT NULL, at TEXT NOT NULL,
+  PRIMARY KEY (\"table\", row)) WITHOUT ROWID";
+
 /// The imports and exports of an app, as the SDK writes them (`TRANSFER_TABLES` of host-core).
 const TRANSFER_TABLES: &str =
     "CREATE TABLE IF NOT EXISTS _sf_transfer (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL,
@@ -125,8 +131,10 @@ impl Database {
         .map_err(open_error)?;
         conn.execute_batch(&format!(
             "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;
+             PRAGMA secure_delete = ON;
              CREATE TABLE IF NOT EXISTS {MIGRATIONS_TABLE} (name TEXT PRIMARY KEY, digest TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')));
-             {SHARED_TABLES}; {FIELD_TABLES}; {HISTORY_TABLES}; {TRANSFER_TABLES}"
+             {SHARED_TABLES}; {FIELD_TABLES}; {HISTORY_TABLES}; {ERASED_TABLE};
+             {TRANSFER_TABLES}"
         ))
         .and_then(|()| history::forget(&conn))
         .map_err(open_error)?;
@@ -468,6 +476,11 @@ impl Database {
             let kept = fields::keep(&self.conn);
             self.internal.store(false, Ordering::SeqCst);
             kept.map_err(|e| sql_failure(&e, statements.len()))?;
+        }
+        let sql = |s: &Value| s.get("sql").and_then(Value::as_str).map(str::to_owned);
+        if (statements.iter().filter_map(sql)).any(|sql| sql.contains("_sf_erased")) {
+            self.internally(|| search::settle(&self.conn))
+                .map_err(|e| sql_failure(&e, statements.len()))?;
         }
         Ok(results)
     }

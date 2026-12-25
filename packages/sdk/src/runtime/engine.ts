@@ -583,7 +583,7 @@ export class Engine {
       for (const { id } of gone.guests) {
         after = id;
         scope.writes.forgetReads();
-        await eraseRows(this.registry.tables, scope.writes, id);
+        await eraseRows(this.registry.tables, scope.writes, id, at.toISOString());
         try {
           await scope.writes.flush();
         } catch (error) {
@@ -1216,7 +1216,7 @@ export class Engine {
           },
           remove: async (id: string) => {
             if ((await get(id)) === null) return false;
-            await eraseRows(this.registry.tables, scope.writes, id);
+            await eraseRows(this.registry.tables, scope.writes, id, at());
             // Until their rows are gone, the night still finds them.
             scope.afterCommit.push(async () => void (await call("guests.remove", { id })));
             return true;

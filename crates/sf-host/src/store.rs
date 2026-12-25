@@ -142,6 +142,8 @@ impl Store {
     }
 
     fn open(conn: Connection, disk: Disk) -> Result<Self, rusqlite::Error> {
+        // What is deleted leaves the file too, not only the tables.
+        conn.execute_batch("PRAGMA secure_delete = ON")?;
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(crate::uploads::SCHEMA)?;
         conn.execute_batch(crate::guests::SCHEMA)?;

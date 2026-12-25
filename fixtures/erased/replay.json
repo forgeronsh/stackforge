@@ -1,0 +1,51 @@
+{
+  "tables": [
+    "CREATE TABLE companies (id TEXT PRIMARY KEY, name TEXT NOT NULL)",
+    "CREATE TABLE deals (id TEXT PRIMARY KEY, title TEXT NOT NULL, company TEXT REFERENCES companies(id) ON DELETE SET NULL)",
+    "CREATE TABLE notes (id TEXT PRIMARY KEY, deal TEXT NOT NULL REFERENCES deals(id) ON DELETE CASCADE)",
+    "CREATE TABLE invoices (id TEXT PRIMARY KEY, deal TEXT NOT NULL REFERENCES deals(id), line TEXT REFERENCES notes(id))",
+    "CREATE TABLE tasks (id TEXT PRIMARY KEY, deal TEXT REFERENCES deals(id))"
+  ],
+  "history": ["companies", "deals", "notes"],
+  "copy": [
+    "INSERT INTO companies VALUES ('c1', 'Acme'), ('c2', 'Bolt')",
+    "INSERT INTO deals VALUES ('d1', 'Secret', 'c1'), ('d2', 'Other', 'c2'), ('d3', 'Back', NULL)",
+    "INSERT INTO notes VALUES ('n1', 'd1'), ('n2', 'd2')",
+    "INSERT INTO invoices VALUES ('i1', 'd1', NULL), ('i2', 'd2', 'n1')",
+    "INSERT INTO tasks VALUES ('t1', 'd1'), ('t2', 'd2')",
+    "UPDATE deals SET title = 'Secret too' WHERE id = 'd1'",
+    "INSERT INTO _sf_erased (\"table\", row, at) VALUES ('deals', 'd3', '2026-01-01')"
+  ],
+  "erased": [
+    ["deals", "d1", "2026-02-01"],
+    ["deals", "d3", "2026-01-01"],
+    ["companies", "c2", "2026-02-02"],
+    ["gone", "g1", "2026-02-03"]
+  ],
+  "again": 3,
+  "left": {
+    "companies": [["c1", "Acme"]],
+    "deals": [
+      ["d2", "Other", null],
+      ["d3", "Back", null]
+    ],
+    "notes": [["n2", "d2"]],
+    "invoices": [["i2", "d2", null]],
+    "tasks": [
+      ["t1", null],
+      ["t2", "d2"]
+    ],
+    "_sf_erased": [
+      ["companies", "c2", "2026-02-02"],
+      ["deals", "d1", "2026-02-01"],
+      ["deals", "d3", "2026-01-01"],
+      ["gone", "g1", "2026-02-03"]
+    ]
+  },
+  "past": [
+    ["companies", "c1"],
+    ["deals", "d2"],
+    ["deals", "d3"],
+    ["notes", "n2"]
+  ]
+}

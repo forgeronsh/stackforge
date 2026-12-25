@@ -48,6 +48,9 @@ import {
   dropSearch,
   isSearchTable,
   dropHistory,
+  eraseAgain,
+  type Erased,
+  erasedRows,
   HOST_TABLES,
   type HistoryRules,
   keepFields,
@@ -618,6 +621,16 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     this.ctx.abort();
   }
 
+  /** The rows the app erased so far: read before a bookmark is restored, for {@link eraseAgain}. */
+  erased(): Erased[] {
+    return erasedRows(durableSql(this.ctx.storage));
+  }
+
+  /** Erases again what was erased since the copy just put back. */
+  eraseAgain(erased: Erased[]): void {
+    this.ctx.storage.transactionSync(() => eraseAgain(durableSql(this.ctx.storage), erased));
+  }
+
   /** Every table of the app, with its rows: what a backup keeps of a small database. */
   exportTables(): TableDump {
     return dumpTables(this.ctx.storage);
@@ -780,9 +793,11 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       ),
     );
     this.ctx.storage.transactionSync(() => {
+      const driver = durableSql(this.ctx.storage);
+      const erased = erasedRows(driver);
       // Tables come back in any order: references are checked when the transaction ends.
       sql.exec("PRAGMA defer_foreign_keys = ON");
-      dropSearch(durableSql(this.ctx.storage));
+      dropSearch(driver);
       for (const name of dropOrder(this.#tables().map((t) => ({ ...t, table: t.name }))))
         sql.exec(`DROP TABLE "${name}"`);
       for (const t of this.#tables())
@@ -794,6 +809,7 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       }
       // A copy from before one of these tables existed has it all the same.
       for (const statement of HOST_TABLES) sql.exec(statement);
+      eraseAgain(driver, erased);
     });
   }
 
@@ -1143,11 +1159,15 @@ export class AppHostObject extends DurableObject<HostBindings> {
   /** Puts each database back as it was at its restore point. */
   async restore(points: Record<string, RestorePoint>): Promise<void> {
     for (const [name, point] of Object.entries(points)) {
-      const restoring = this.#database(name).restore(point);
-      // A bookmark restore ends the database's session (ctx.abort): its call fails by design,
-      // and the next call opens the database on the bookmark. Not reproducible in workerd.
-      if (point.kind === "bookmark") await restoring.catch(() => undefined);
-      else await restoring;
+      if (point.kind === "bookmark") {
+        const erased = await this.#database(name).erased();
+        // A bookmark restore ends the database's session (ctx.abort): its call fails by design,
+        // and the next call opens the database on the bookmark. Not reproducible in workerd.
+        await this.#database(name)
+          .restore(point)
+          .catch(() => undefined);
+        await this.#database(name).eraseAgain(erased);
+      } else await this.#database(name).restore(point);
       if (name === WORK_DATABASE) await this.#database(name).resumeRuns(this.#caller());
     }
   }
@@ -1288,7 +1308,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
     // A database made after the backup goes: the version put back does not know it.
     for (const name of this.#databaseNames())
       if (!(name in data.databases)) await this.#database(name).destroy();
-    loadTables(this.ctx.storage, { schema: data.host.schema, slices }, backedUp);
+    this.ctx.storage.transactionSync(() => {
+      const gone = this.#guestBook().erased();
+      loadTables(this.ctx.storage, { schema: data.host.schema, slices }, backedUp);
+      this.#guestBook().eraseAgain(gone);
+    });
     for (const name of Object.keys(data.databases)) await this.#database(name).importEnd();
     this.#host = null;
     this.#state = null;
