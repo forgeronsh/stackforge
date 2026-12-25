@@ -676,6 +676,8 @@ impl Runtime {
                 )),
                 ai,
                 webhooks: bundle.webhooks.clone(),
+                leaving: bundle.leaving.clone(),
+                webhooks_out: None,
                 open: bundle.open.clone(),
                 guests: crate::guests::dev_entry(&bundle, &self.url, &self.paths.data, &self.sink),
                 mail_triggers: bundle.mail_triggers.clone(),

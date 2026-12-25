@@ -1,7 +1,7 @@
 import { HostFake } from "@stackforge/testing";
 import { describe, expect, it, vi } from "vitest";
 
-import { action, app, entity, query, vo, z } from "./index.ts";
+import { action, app, entity, event, query, vo, z } from "./index.ts";
 import { createWorker } from "./worker.ts";
 
 const notes = app({
@@ -30,6 +30,13 @@ const Branch: z.ZodType<Branch> = z.object({
 
 const definitions = [
   notes,
+  event({
+    name: "note.written",
+    description: "A note was written.",
+    payload: z.object({ note: Note }),
+    webhook: true,
+  }),
+  event({ name: "note.read", payload: z.object({ secret: z.string() }) }),
   query(
     {
       name: "notes.list",
@@ -187,6 +194,7 @@ describe("the description of an app's API", () => {
     expect(Object.keys(body.components.schemas).sort()).toEqual([
       "Error",
       "Note",
+      "NoteWrittenEvent",
       "NotesListInput",
       "NotesListResult",
       "NotesTreeInput",
@@ -201,8 +209,26 @@ describe("the description of an app's API", () => {
     expect(Object.keys(writer.components.schemas)).toContain("TagInput");
   });
 
+  it("describes the events that leave the app, as they are sent", async () => {
+    const { body } = await read(machine("read"));
+    expect(Object.keys(body.webhooks)).toEqual(["note.written"]);
+    const { post } = body.webhooks["note.written"];
+    expect(post).toMatchObject({ operationId: "onNoteWritten", summary: "A note was written." });
+    expect(post.parameters.map((header: any) => header.name)).toEqual([
+      "webhook-id",
+      "webhook-timestamp",
+      "webhook-signature",
+    ]);
+    expect(post.requestBody.content["application/json"].schema.properties).toMatchObject({
+      type: { const: "note.written" },
+      data: ref("NoteWrittenEvent"),
+    });
+    expect(body.components.schemas.NoteWrittenEvent.properties.note).toEqual(ref("Note"));
+  });
+
   it("is for who has an account, and is only read", async () => {
     expect(await read({ kind: "anyone", id: "vis_1" })).toMatchObject({ status: 404 });
+    expect(await read({ kind: "guest", id: "gst_1", levels: [] })).toMatchObject({ status: 404 });
     expect(await read({})).toMatchObject({
       status: 401,
       body: { ok: false, error: { code: "UNAUTHENTICATED" } },

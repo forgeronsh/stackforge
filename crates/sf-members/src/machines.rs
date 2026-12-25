@@ -104,7 +104,7 @@ pub struct Holder {
 }
 
 fn refused<T>(message: String) -> Result<T, MemberError> {
-    Err(MemberError::Machine(message))
+    Err(MemberError::Refused(message))
 }
 
 impl Members {

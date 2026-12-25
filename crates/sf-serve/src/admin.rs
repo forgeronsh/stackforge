@@ -943,6 +943,7 @@ mod tests {
                             help: None,
                             kind: None,
                         }],
+                        leaving: Vec::new(),
                         connectors: vec![crate::manifest::ConnectorDecl {
                             name: "erp".to_owned(),
                             kind: "http".to_owned(),

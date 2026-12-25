@@ -42,6 +42,7 @@ import {
   type AiService,
   type GatewayOptions,
   recordedAi,
+  recordedWebhooks,
   AppDatabase,
   dropSearch,
   isSearchTable,
@@ -65,6 +66,9 @@ import {
   type MailLogLine,
   type MailNews,
   type Start,
+  type WebhookTarget,
+  type WebhookTargets,
+  type WebhookTry,
   receiveWebhook,
   type Delivery,
   type Received,
@@ -226,6 +230,10 @@ interface DirectoryHost extends DurableObject {
   /** Those of these addresses no app of the Organization writes to any more. */
   blockedMail(emails: string[]): Promise<string[]>;
   blockMail(blocked: Omit<BlockedAddress, "at">): Promise<void>;
+  /** The addresses the webhooks of an app go to (`WebhookTargets` of the host). */
+  webhooksFor(app: string, event: string): Promise<string[]>;
+  webhookTarget(app: string, id: string, event: string): Promise<WebhookTarget | null>;
+  webhookTried(app: string, id: string, tried: WebhookTry): Promise<void>;
   /** The person who has this address. */
   memberByEmail(email: string): Promise<{ id: string; disabled: boolean } | null>;
   /** Where a bridge call of the app `from` goes (Bridges v1). */
@@ -284,6 +292,7 @@ export interface AppHostConfig {
   secrets?: Record<string, string>;
   personSecrets?: Record<string, Record<string, string>>;
   connections?: RecordingHeader["connections"];
+  webhooksOut?: RecordingHeader["webhooks_out"];
   personConnections?: RecordingHeader["person_connections"];
   people?: Record<string, ListedPerson>;
   teams?: Record<string, { name: string }>;
@@ -319,6 +328,7 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
       integrity: header.integrity,
       network: header.network,
       bridges: header.bridges,
+      leaving: header.leaving,
     },
     // The files and the database of an app have one name, `main`.
     migrations: Object.fromEntries(databases.map((r) => [r.name, r.migrations ?? []])),
@@ -327,6 +337,7 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
     tickets: header.tickets,
     secrets: header.secrets,
     connections: header.connections,
+    webhooksOut: header.webhooks_out,
     personConnections: header.person_connections,
     personSecrets: header.person_secrets,
     people: header.people,
@@ -2327,6 +2338,23 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return Object.keys(config.people ?? {}).length > 0 ? null : org;
   }
 
+  /** Where the webhooks of the app go: its Org Host keeps the addresses. */
+  #webhooksOut(config: AppHostConfig): { webhooks?: WebhookTargets } {
+    const [org, ns] = [this.#orgOf(config), this.env.SF_ORG_HOST];
+    if (org === null || ns === undefined)
+      return config.webhooksOut === undefined
+        ? {}
+        : { webhooks: recordedWebhooks(config.webhooksOut) };
+    const app = config.name?.split("/")[1] ?? config.setup.app.id;
+    return {
+      webhooks: {
+        listening: (event) => euStub(ns, org).webhooksFor(app, event),
+        open: (id, event) => euStub(ns, org).webhookTarget(app, id, event),
+        tried: (id, tried) => euStub(ns, org).webhookTried(app, id, tried),
+      },
+    };
+  }
+
   /**
    * Reads the directory from the Org Host when this host's own is older than a few seconds: the
    * host reads it synchronously, so it is fetched before each call. A host with a directory
@@ -2665,6 +2693,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       outside: this.outside(),
       database: this.database(),
       ownDomains: ownDomainsOf(this.env),
+      ...this.#webhooksOut(config),
       // The app's message to the pages that joined the channel.
       realtime: (channel, key, event, data) => this.#hub().publish(channel, key, event, data),
       // On a platform that sends mail, it waits in the queue for the alarm; else it is kept here.

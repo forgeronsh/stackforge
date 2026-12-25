@@ -14,6 +14,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { InstallPlace } from "./grants.ts";
 import type { AuditEvent, OpResult, QuotaName, QuotaView } from "@stackforge/contracts/host-api";
 import type { MachineChange } from "@stackforge/contracts/machines";
+import type { WebhookChange } from "@stackforge/contracts/webhooks-out";
 import {
   revokedSet,
   stolenSince,
@@ -98,6 +99,7 @@ import {
   type NewKey,
 } from "./machines.ts";
 import { openSecret, sealSecret, vaultKey } from "./vault.ts";
+import { WEBHOOK_SCHEMA, WebhookError, WebhookStore, type WebhookView } from "./webhooks-out.ts";
 import { dumpRows, dumpTables, insertRows, loadTables, type TableDump } from "./dump.ts";
 import { ErasureRegister, registerPrefix } from "./erasures.ts";
 import { domainsOf, ownDomainsOf } from "./hosts.ts";
@@ -126,6 +128,8 @@ import type {
   OutgoingNotification,
   Outside,
   Started,
+  WebhookTarget,
+  WebhookTry,
   MailLogLine,
 } from "@stackforge/host-core";
 import {
@@ -253,6 +257,7 @@ const SCHEMA = [
   // The Organization's MCP address (oauth.ts): clients, grants, codes and tokens.
   ...OAUTH_SCHEMA,
   ...MACHINE_SCHEMA,
+  ...WEBHOOK_SCHEMA,
   // The Vault: each value sealed under the Organization's key (vault.ts); `person` is empty for
   // the app's own secret.
   `CREATE TABLE IF NOT EXISTS sf_vault (app TEXT NOT NULL, person TEXT NOT NULL, name TEXT NOT NULL,
@@ -625,6 +630,8 @@ const DIRECTORY = new Set([
 ]);
 /** The keys of the AI sources in the Vault: an app's id has no colon. */
 const AI_LABEL = "sf:ai";
+/** The Vault's label of the secrets that sign the webhooks sent, by id. */
+const WEBHOOK_LABEL = "sf:webhooks";
 const backedUp = (table: string) => DIRECTORY.has(table);
 /** A restore keeps the install history as it is: like the audit, it is never rewound. */
 const restored = (table: string) => DIRECTORY.has(table) && table !== "sf_install_history";
@@ -1413,6 +1420,55 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     }
   }
 
+  #webhooksOut(): WebhookStore {
+    const name = (id: string, slot: string) => `${id}.${slot}`;
+    return new WebhookStore(this.ctx.storage.sql, {
+      get: (id, slot) => this.secretValue(WEBHOOK_LABEL, name(id, slot), null),
+      set: (id, slot, value) => this.setSecret(WEBHOOK_LABEL, "", name(id, slot), value, ""),
+      forget: (id) => {
+        for (const slot of ["now", "before"]) this.deleteSecret(WEBHOOK_LABEL, "", name(id, slot));
+      },
+    });
+  }
+
+  /** Where the events of the apps are sent, the apps named by address. */
+  webhooksOut(): WebhookView[] {
+    const slugs = new Map(this.apps().map((a) => [a.app, a.slug]));
+    return this.#webhooksOut()
+      .list()
+      .map((webhook) => ({ ...webhook, app: slugs.get(webhook.app) ?? webhook.app }));
+  }
+
+  /** Makes a change to them; `made` holds a new secret, told here and never again. */
+  async changeWebhook(
+    change: WebhookChange,
+    by: string,
+  ): Promise<{ made: { id: string; secret: string } | null } | { refused: string }> {
+    const find = (name: string) => {
+      const app = this.apps().find((a) => a.slug === name || a.app === name)?.app;
+      if (app === undefined) throw new WebhookError(`There is no app ${name}.`);
+      return { app, leaving: this.installState(app)?.current?.leaving ?? [] };
+    };
+    try {
+      const own = ownDomainsOf(this.env);
+      return { made: await this.#webhooksOut().change(change, by, nowSeconds(), find, own) };
+    } catch (error) {
+      if (error instanceof WebhookError) return { refused: error.message };
+      throw error;
+    }
+  }
+
+  /** For the App Host of `app`: what `webhook.send` asks of its Organization. */
+  webhooksFor(app: string, event: string): string[] {
+    return this.#webhooksOut().listening(app, event);
+  }
+  webhookTarget(app: string, id: string, event: string): Promise<WebhookTarget | null> {
+    return this.#webhooksOut().open(app, id, event, nowSeconds());
+  }
+  webhookTried(app: string, id: string, tried: WebhookTry): void {
+    this.#webhooksOut().tried(app, id, tried);
+  }
+
   #resolveCookie(
     found: { installed: InstalledApp; base: string } | null,
     cookieHeader: string | null,
@@ -1744,6 +1800,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     this.ctx.storage.transactionSync(() => {
       for (const table of ["sf_removed", ...APP_LEFTOVERS])
         this.ctx.storage.sql.exec(`DELETE FROM ${table} WHERE app = ?`, app);
+      this.#webhooksOut().forgetApp(app);
       this.#history(app, [{ at: rfc3339(at), action: "erased", version: "", by }]);
     });
   }
@@ -3131,6 +3188,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
             grants: Object.keys(release.permissions),
             // What an admin approved: a version that names more hosts waits for an approval.
             network: networkTargets(release.permissions),
+            leaving: release.leaving ?? [],
             integrity: "official",
             ...(release.files === undefined ? {} : { files: release.files }),
             ...bridgesOf(release),

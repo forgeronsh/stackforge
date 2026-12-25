@@ -1599,6 +1599,13 @@ export class Engine {
     const event = { name, payload: value, at: this.now().toISOString() };
     scope.onCommit.push(() => this.#options.sinks.emitted(event));
     if (this.registry.awaited.has(name)) scope.writes.signal({ name, payload: toStored(value) });
+    if (declared?.webhook === true)
+      this.#send(scope, "webhook.send", {
+        event: name,
+        id: this.#runId("msg"),
+        at: event.at,
+        payload: toJson(value) ?? null,
+      });
     for (const handler of this.registry.handlers.values()) {
       if (handler.options.event !== name || handler.options.from !== undefined) continue;
       if (handler.options.mode === "sync") {
@@ -1824,7 +1831,11 @@ export class Engine {
     }
     scope.afterCommit.push(async () => {
       try {
-        await scope.session.call(op, null, args);
+        const sent = await scope.session.call<{ to?: string[] } | null>(op, null, args);
+        if (op !== "webhook.send") return;
+        await Promise.all(
+          (sent?.to ?? []).map((one) => scope.session.call(op, null, { ...args, to: one })),
+        );
       } catch (error) {
         this.#log(scope, "error", NOT_SENT[op], { error: describe(error) });
       }
@@ -1837,7 +1848,17 @@ export class Engine {
     const scope = this.#scope(SEND_RUN, caller, "batch", undefined, own);
     try {
       // The mail carries its id: one whose answer was lost does not leave twice.
-      await scope.session.call(op, null, args);
+      const sent = await scope.session.call<{ to?: string[] } | null>(op, null, args);
+      // One run for each address: one that does not answer does not hold the others.
+      if (op === "webhook.send" && args.to === undefined)
+        for (const one of sent?.to ?? [])
+          scope.writes.start({
+            id: `${own.id}.${one}`,
+            kind: "event",
+            name: SEND_RUN,
+            input: { op, args: { ...args, to: one } } as Json,
+            person: personOf(caller),
+          });
     } catch (error) {
       if (!isFinal(error)) throw error;
       this.#log(scope, "error", NOT_SENT[op], { error: describe(error) });
@@ -1850,12 +1871,13 @@ export class Engine {
 const NOT_SENT = {
   "email.send": "A mail could not be sent.",
   "notification.send": "A notification could not be delivered.",
+  "webhook.send": "A webhook could not be sent.",
 } as const;
 type SendOp = keyof typeof NOT_SENT;
 
 /** What a run of the name `SEND_RUN` carries. */
 const KEPT = z.object({
-  op: z.enum(["email.send", "notification.send"]),
+  op: z.enum(["email.send", "notification.send", "webhook.send"]),
   args: z.record(z.string(), z.unknown()),
 });
 

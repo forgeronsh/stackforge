@@ -125,12 +125,19 @@ export {
 } from "./host.ts";
 export {
   outsideFetch,
+  refusedHost,
   type HttpHeader,
   type Outside,
   type OutsideReply,
   type OutsideRequest,
 } from "./http.ts";
-export { recordedAi, recordedBridge, recordedDatabase, recordedOutside } from "./recorded.ts";
+export {
+  recordedAi,
+  recordedBridge,
+  recordedDatabase,
+  recordedOutside,
+  recordedWebhooks,
+} from "./recorded.ts";
 export { Cron, CronError } from "./cron.ts";
 export {
   isMarketplaceOp,
@@ -255,6 +262,14 @@ export {
   type Received,
   type WebhookAnswer,
 } from "./webhooks.ts";
+export {
+  OLD_SECRET_SECONDS,
+  newWebhookSecret,
+  webhookRequest,
+  type WebhookTarget,
+  type WebhookTargets,
+  type WebhookTry,
+} from "./webhooks-out.ts";
 export {
   PARALLEL_RUNS,
   WorkStore,

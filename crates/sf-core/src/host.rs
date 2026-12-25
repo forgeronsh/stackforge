@@ -429,6 +429,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("email.address", None),
     ("notification.send", None),
     ("http.fetch", None),
+    ("webhook.send", None),
     ("bridge.call", Some(ResourceKind::Bridge)),
     ("people.get", None),
     ("people.search", None),

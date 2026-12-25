@@ -299,7 +299,12 @@ export const EventsSchema = z
     /** Events the app publishes, with the schema of their payload. */
     emits: z.record(
       EventNameSchema,
-      z.strictObject({ payload: SchemaRefSchema, description: TextSchema.optional() }),
+      z.strictObject({
+        payload: SchemaRefSchema,
+        description: TextSchema.optional(),
+        /** An admin may have it sent to other services. Absent: it stays inside the app. */
+        webhook: z.literal(true).optional(),
+      }),
     ),
     /** Handlers: sync runs inside the action that emitted, queue after it succeeded. */
     handlers: z.record(

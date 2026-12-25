@@ -233,8 +233,8 @@ export function createWorker(options: WorkerOptions) {
 
       if (url.pathname === OPENAPI_PATH) {
         const { person } = caller();
-        // What an app opens to anyone is for its own pages: the description is for who has a key.
-        if (person.kind === "anyone")
+        // The description is for members and machines, not for who comes from outside.
+        if (["anyone", "guest"].includes(person.kind))
           throw new StackforgeError("NOT_FOUND", `Nothing at ${url.pathname}.`);
         if (person.kind === "none")
           throw new StackforgeError("UNAUTHENTICATED", "Sign in, or send the key of a machine.");
