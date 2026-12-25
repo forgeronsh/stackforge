@@ -24,6 +24,10 @@ export default app({
     issue: { access: "read", presence: true, send: "read" },
   },
   permissions: {
+    "directory.members.read": {
+      level: "sensitive",
+      why: "Show who an issue is assigned to and who wrote a comment by name, and choose an assignee.",
+    },
     "mcp.expose": {
       level: "sensitive",
       why: "Let an assistant like Claude read, file and update the issues a member can, with their rights.",

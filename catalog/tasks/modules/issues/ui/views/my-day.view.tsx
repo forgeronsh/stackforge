@@ -8,7 +8,7 @@ import { useState } from "react";
 
 import "../../../../shared/ui/views.css";
 import { IssueDetail } from "../../../../shared/ui/issue-detail.tsx";
-import { glyphOf, type IssueLike } from "../../../../shared/ui/issues.tsx";
+import { glyphOf, type IssueLike } from "../../../../shared/ui/model.ts";
 import type { today } from "../../queries/today.query.ts";
 
 function Row(props: { issue: IssueLike; selected: boolean; onPick: () => void }) {
