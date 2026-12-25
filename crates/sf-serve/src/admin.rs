@@ -864,10 +864,11 @@ fn audit_search(admin: &OrgAdmin, args: &Value) -> OpResult {
     Ok(json!({ "events": events, "more": more }))
 }
 
-/// When `at` is. As text, `09:00:00Z` (a whole second, written without its milliseconds) would come
+/// When `at` is; a day alone is its first moment. As text, `09:00:00Z` (a whole second, written without its milliseconds) would come
 /// after `09:00:00.250Z`.
 fn instant(at: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     chrono::DateTime::parse_from_rfc3339(at)
+        .or_else(|_| chrono::DateTime::parse_from_rfc3339(&format!("{at}T00:00:00Z")))
         .ok()
         .map(|at| at.to_utc())
 }
@@ -897,6 +898,7 @@ mod tests {
         newest_first(&mut events);
         let order: Vec<u64> = events.iter().map(|e| e["seq"].as_u64().unwrap()).collect();
         assert_eq!(order, [2, 1, 0]);
+        assert_eq!(instant("2026-12-25"), instant("2026-12-25T00:00:00Z"));
     }
 
     struct Fixture {
