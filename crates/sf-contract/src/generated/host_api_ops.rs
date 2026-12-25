@@ -10862,12 +10862,6 @@ pub struct HostOpsBridgeCall {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsBridgeCallArgs {
-    #[serde(
-        default,
-        deserialize_with = "::json_serde::deserialize_some",
-        skip_serializing_if = "::std::option::Option::is_none"
-    )]
-    pub hops: ::std::option::Option<i64>,
     pub input: Schema12,
 }
 #[doc = "`HostOpsBridgeCallResult`"]
@@ -11028,12 +11022,6 @@ pub struct HostOpsBridgePublish {
 pub struct HostOpsBridgePublishArgs {
     pub at: ::chrono::DateTime<::chrono::offset::Utc>,
     pub data: Schema14,
-    #[serde(
-        default,
-        deserialize_with = "::json_serde::deserialize_some",
-        skip_serializing_if = "::std::option::Option::is_none"
-    )]
-    pub hops: ::std::option::Option<i64>,
     pub id: HostOpsBridgePublishArgsId,
 }
 #[doc = "`HostOpsBridgePublishArgsId`"]
@@ -12554,12 +12542,6 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseBatchArgsWorkStartItemOrd
 )]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsDatabaseBatchArgsWorkStartItemPerson {
-    #[serde(
-        default,
-        deserialize_with = "::json_serde::deserialize_some",
-        skip_serializing_if = "::std::option::Option::is_none"
-    )]
-    pub hops: ::std::option::Option<i64>,
     pub id: ::std::string::String,
     pub kind: HostOpsDatabaseBatchArgsWorkStartItemPersonKind,
     pub levels: ::std::vec::Vec<::std::string::String>,

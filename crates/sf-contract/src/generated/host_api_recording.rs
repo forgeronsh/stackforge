@@ -1047,6 +1047,12 @@ pub struct HostRecordingLineVariant0TeamsValue {
 )]
 #[serde(deny_unknown_fields)]
 pub struct HostRecordingLineVariant0TicketsValue {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub hops: ::std::option::Option<i64>,
     pub id: ::std::string::String,
     pub kind: HostRecordingLineVariant0TicketsValueKind,
 }

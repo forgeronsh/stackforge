@@ -200,12 +200,6 @@ impl ::std::str::FromStr for HostCallbackRunKind {
 )]
 #[serde(deny_unknown_fields)]
 pub struct HostCallbackRunPerson {
-    #[serde(
-        default,
-        deserialize_with = "::json_serde::deserialize_some",
-        skip_serializing_if = "::std::option::Option::is_none"
-    )]
-    pub hops: ::std::option::Option<i64>,
     pub id: ::std::string::String,
     pub kind: HostCallbackRunPersonKind,
     pub levels: ::std::vec::Vec<::std::string::String>,
