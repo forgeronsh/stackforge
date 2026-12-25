@@ -15,6 +15,7 @@ pub mod backup;
 mod bridges;
 pub mod chat;
 mod codemode;
+pub mod company;
 mod databases;
 pub mod dev;
 pub mod dev_control;

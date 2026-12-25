@@ -11,6 +11,7 @@ import { REALTIME_PATH } from "@stackforge/contracts/realtime";
 import {
   AGENT_PATH,
   CONNECT_PATH,
+  COMPANY_PATH,
   CONNECTED_PATH,
   WEBHOOK_BYTES,
   WEBHOOKS_PATH,
@@ -287,6 +288,8 @@ const SIGN_IN_PATHS = new Set([
   "/sign-out",
   "/forgeron/start",
   "/forgeron/callback",
+  "/company/start",
+  COMPANY_PATH,
   CONNECTED_PATH,
 ]);
 

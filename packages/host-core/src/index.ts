@@ -289,6 +289,17 @@ export {
   type WebhookAnswer,
 } from "./webhooks.ts";
 export {
+  COMPANY_PATH,
+  companyAddress,
+  companyName,
+  companyPerson,
+  discover,
+  refusedIssuer,
+  type CompanyClient,
+  type CompanyPerson,
+  type CompanyService,
+} from "./oidc.ts";
+export {
   OLD_SECRET_SECONDS,
   newWebhookSecret,
   webhookRequest,
