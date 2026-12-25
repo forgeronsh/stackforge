@@ -44,7 +44,7 @@ fn refused<T>(message: impl Into<String>) -> Result<T, CompanyError> {
     Err(MemberError::Refused(message.into()).into())
 }
 
-/// Makes one change. It asks the service where it signs people in, so a wrong issuer is refused
+/// Makes one change; the token of a directory is given back, once. It asks the service where it signs people in, so a wrong issuer is refused
 /// here rather than at the first sign-in.
 ///
 /// # Errors
@@ -54,7 +54,7 @@ pub fn change_company(
     vault: &Vault,
     change: &CompanyChange,
     by: &str,
-) -> Result<(), CompanyError> {
+) -> Result<Option<String>, CompanyError> {
     changed(members, vault, change, by, &Network::new())
 }
 
@@ -64,9 +64,13 @@ fn changed(
     change: &CompanyChange,
     by: &str,
     outside: &dyn Outside,
-) -> Result<(), CompanyError> {
+) -> Result<Option<String>, CompanyError> {
     let before = members.company()?;
     match change {
+        CompanyChange::Directory { on: true } => {
+            return Ok(Some(members.new_directory_token(by, now())?));
+        }
+        CompanyChange::Directory { on: false } => members.end_directory()?,
         CompanyChange::Remove {} => {
             members.declare_company(None)?;
             vault.delete(LABEL, None, SECRET, by)?;
@@ -127,7 +131,7 @@ fn changed(
             }))?;
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Someone on their way to their company's service, as their own browser keeps it.
@@ -380,7 +384,7 @@ mod tests {
             acme
         }
 
-        fn change(&self, change: &CompanyChange) -> Result<(), CompanyError> {
+        fn change(&self, change: &CompanyChange) -> Result<Option<String>, CompanyError> {
             let vault = self.org.vault().unwrap();
             changed(
                 &self.org.members(),
@@ -391,7 +395,7 @@ mod tests {
             )
         }
 
-        fn set(&self, by_address: bool) -> Result<(), CompanyError> {
+        fn set(&self, by_address: bool) -> Result<Option<String>, CompanyError> {
             self.change(&CompanyChange::Set {
                 issuer: ISSUER.into(),
                 client_id: "stackforge".into(),
@@ -596,5 +600,38 @@ mod tests {
         assert_eq!(kept.client_id, "stackforge");
         acme.change(&CompanyChange::Remove {}).unwrap();
         assert!(acme.change(&CompanyChange::Require { on: true }).is_err());
+    }
+
+    #[tokio::test]
+    async fn the_directory_is_answered_with_its_token_only() {
+        let acme = Acme::new();
+        let site = SignInSite(Arc::clone(&acme.org));
+        let ask = async |token: &str, method: &str, body: &str| {
+            let request = Request::builder()
+                .method(method)
+                .uri("/scim/v2/Users?filter=userName%20eq%20%22lea%40acme.example%22")
+                .header(header::HOST, "sign-in.acme.example")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::from(body.to_owned()))
+                .unwrap();
+            let reply = site.answer(request).await;
+            let status = reply.status().as_u16();
+            let body: Value = serde_json::from_str(&text(reply).await).unwrap();
+            (status, body)
+        };
+        assert_eq!(ask("sfd_guess", "GET", "").await.0, 401);
+        let on = CompanyChange::Directory { on: true };
+        let token = acme.change(&on).unwrap().unwrap();
+        assert_eq!(ask(&token, "GET", "").await.1["totalResults"], 0);
+        let lea = r#"{"userName":"lea@acme.example","externalId":"u-9"}"#;
+        let (status, made) = ask(&token, "POST", lea).await;
+        assert_eq!(status, 201, "{made}");
+        let found = ask(&token, "GET", "").await.1;
+        assert_eq!(found["Resources"][0]["id"], made["id"]);
+        let location = made["meta"]["location"].as_str().unwrap();
+        assert!(location.contains("sign-in.acme.example"), "{location}");
+        acme.change(&CompanyChange::Directory { on: false })
+            .unwrap();
+        assert_eq!(ask(&token, "GET", "").await.0, 401);
     }
 }

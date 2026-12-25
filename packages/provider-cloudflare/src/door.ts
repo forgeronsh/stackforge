@@ -12,6 +12,9 @@ import {
   AGENT_PATH,
   CONNECT_PATH,
   COMPANY_PATH,
+  SCIM_BODY_MAX,
+  SCIM_PATH,
+  ScimRefusal,
   CONNECTED_PATH,
   PUSH_PATH,
   WEBHOOK_BYTES,
@@ -173,6 +176,9 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
   if (address.kind === "org") {
     // An agent calls from the Organization's network (agents.ts); it gives a token, no cookie.
     if (url.pathname === AGENT_PATH) return org.fetch(request);
+    // The company's directory keeps the members; it gives a token, no cookie.
+    if (url.pathname === SCIM_PATH || url.pathname.startsWith(`${SCIM_PATH}/`))
+      return directoryService(request, url, org);
     // The MCP address of the Organization: its tools, and the OAuth that opens them.
     if (isMcpPath(url.pathname))
       return mcpService(
@@ -313,6 +319,38 @@ async function bodyUpTo(request: Request, most: number): Promise<Uint8Array> {
   }
   return body;
 }
+
+/** Answers the company's directory (SCIM 2.0). */
+async function directoryService(
+  request: Request,
+  url: URL,
+  org: ReturnType<Door["orgHost"]>,
+): Promise<Response> {
+  const [, token] = /^Bearer +(\S+)$/i.exec(request.headers.get("authorization") ?? "") ?? [];
+  const refused = (status: number, detail: string, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(new ScimRefusal(status, null, detail).reply().body), {
+      status,
+      headers: { ...SCIM_HEADERS, ...headers },
+    });
+  const nobody = () =>
+    refused(401, "This is not the token of this Organization's directory.", {
+      "www-authenticate": "Bearer",
+    });
+  if (token === undefined) return nobody();
+  const body = await bodyUpTo(request, SCIM_BODY_MAX);
+  if (body.length > SCIM_BODY_MAX) return refused(413, "The request is too big.");
+  const answer = await org.directoryAsks(token, {
+    method: request.method,
+    path: url.pathname.slice(SCIM_PATH.length),
+    search: url.search,
+    body: new TextDecoder().decode(body),
+    base: `${url.origin}${SCIM_PATH}`,
+  });
+  if (answer === null) return nobody();
+  return new Response(answer.body, { status: answer.status, headers: SCIM_HEADERS });
+}
+
+const SCIM_HEADERS = { "content-type": "application/scim+json", "cache-control": "no-store" };
 
 /** The paths a browser asks for a tab icon at, when the page names none. */
 const FAVICON = /^\/favicon\.(?:ico|png|svg)$/;

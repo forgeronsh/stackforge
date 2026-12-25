@@ -57,6 +57,10 @@ export function memberCopy(storage: DurableObjectStorage, id: string): Record<st
       "SELECT app, message, push FROM message_push WHERE person = ? ORDER BY app, message",
     ),
     devices: of("SELECT label, created FROM device WHERE person = ? ORDER BY created"),
+    company: of("SELECT issuer, subject, created FROM sf_company_link WHERE person = ?"),
+    directory: of("SELECT kept FROM sf_directory_person WHERE person = ?").map(
+      (r) => JSON.parse(String(r["kept"])) as unknown,
+    ),
     requests: of("SELECT app, note, requested FROM sf_app_request WHERE person = ?"),
   };
 }

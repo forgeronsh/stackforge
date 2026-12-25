@@ -31,7 +31,9 @@ use sf_core::host::Actor;
 use sf_front::{Admission, BoxFuture, Gate, SESSION_COOKIE, Site, cookie, from_own_pages};
 use sf_host::oidc::COMPANY_PATH;
 use sf_host::{CapturedMail, Directory, Mailbox, Person, PersonKind};
-use sf_members::{MemberError, Members};
+use sf_members::{
+    MemberError, Members, SCIM_BODY_MAX, SCIM_PATH, ScimReply, ScimRequest, scim_error,
+};
 
 use crate::accounts::{Accounts, CONNECTED_PATH, Connected, Place, Running};
 use crate::company::{COMPANY_START, FLOW_COOKIE, FLOW_SECONDS, Flow};
@@ -896,6 +898,12 @@ impl Site for SignInSite {
 impl SignInSite {
     async fn serve(&self, request: Request) -> Response<Body> {
         let org = &self.0;
+        if let Some(path) = request.uri().path().strip_prefix(SCIM_PATH)
+            && (path.is_empty() || path.starts_with('/'))
+        {
+            let path = path.to_owned();
+            return self.directory(request, &path).await;
+        }
         // The forms of this site are its own pages': no other page signs a browser in or out.
         if !from_own_pages(&request) {
             return page(StatusCode::FORBIDDEN, "Not from this address", "");
@@ -1077,6 +1085,53 @@ impl SignInSite {
         self.opened(&token, app, back, device)
     }
 
+    /// Answers the company's directory (SCIM 2.0), which gives its token and no cookie.
+    async fn directory(&self, request: Request, path: &str) -> Response<Body> {
+        let org = &self.0;
+        let given = request.headers().get(header::AUTHORIZATION);
+        let given = given.and_then(|value| value.to_str().ok()).unwrap_or("");
+        let (scheme, token) = given.split_once(' ').unwrap_or_default();
+        let token = if scheme.eq_ignore_ascii_case("bearer") {
+            token.trim()
+        } else {
+            ""
+        };
+        match org.members().directory_opens(token, now()) {
+            Ok(true) => {}
+            Ok(false) => {
+                let detail = "This is not the token of this Organization's directory.";
+                let mut reply = scim_reply(scim_error(401, None, detail));
+                let asks = HeaderValue::from_static("Bearer");
+                reply.headers_mut().insert(header::WWW_AUTHENTICATE, asks);
+                return reply;
+            }
+            Err(_) => return scim_reply(scim_error(500, None, "Something went wrong here.")),
+        }
+        let method = request.method().clone();
+        let query = parse_form(request.uri().query().unwrap_or(""));
+        let limited = http_body_util::Limited::new(request.into_body(), SCIM_BODY_MAX);
+        let Ok(body) = limited.collect().await else {
+            return scim_reply(scim_error(413, None, "The request is too big."));
+        };
+        let (ours, path) = (Arc::clone(org), path.to_owned());
+        // A group of thousands takes a moment.
+        let done = tokio::task::spawn_blocking(move || {
+            let base = format!("{}{SCIM_PATH}", ours.origin(SIGN_IN_LABEL));
+            let request = ScimRequest {
+                method: method.as_str(),
+                path: &path,
+                query: &query,
+                body: &body.to_bytes(),
+                base: &base,
+            };
+            ours.members().scim(&request, now())
+        });
+        scim_reply(match done.await {
+            Ok(Ok(reply)) => reply,
+            _ => scim_error(500, None, "Something went wrong here."),
+        })
+    }
+
     /// Sets the cookie of the Organization session just started, and goes on to the app. `device`:
     /// the browser, when it shows pushes.
     fn opened(&self, token: &str, app: &str, back: &str, device: Option<&str>) -> Response<Body> {
@@ -1113,6 +1168,21 @@ pub(crate) fn redirect(to: &str, cookie: Option<&str>) -> Response<Body> {
     }
     if let Some(value) = cookie.and_then(|c| HeaderValue::from_str(c).ok()) {
         response.headers_mut().append(header::SET_COOKIE, value);
+    }
+    response
+}
+
+fn scim_reply(reply: ScimReply) -> Response<Body> {
+    let body = reply.body.map_or(String::new(), |body| body.to_string());
+    let mut response = Response::new(Body::from(body));
+    *response.status_mut() =
+        StatusCode::from_u16(reply.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let headers = response.headers_mut();
+    for (name, value) in [
+        (header::CONTENT_TYPE, "application/scim+json"),
+        (header::CACHE_CONTROL, "no-store"),
+    ] {
+        headers.insert(name, HeaderValue::from_static(value));
     }
     response
 }

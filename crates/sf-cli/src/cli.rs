@@ -1645,6 +1645,8 @@ pub enum SignInCommand {
     Company(SignInCompanyArgs),
     /// Leave only the company's accounts, admins aside (`off`: the other ways come back)
     Require(SignInRequireArgs),
+    /// Let the company's directory add and remove members (SCIM): gives its token, once
+    Directory(SignInDirectoryArgs),
     /// Stop signing in with the company's accounts; the members stay
     Remove(SignInRemoveArgs),
 }
@@ -1670,6 +1672,16 @@ pub struct SignInCompanyArgs {
     /// Never recognize a member by their address: only invitations bring people in
     #[arg(long)]
     pub not_by_address: bool,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInDirectoryArgs {
+    /// `on` makes a new token, `off` ends it; without either, a new token too
+    #[arg(value_enum, default_value = "on")]
+    pub set: OnOff,
 
     #[command(flatten)]
     pub at: AiWhere,
