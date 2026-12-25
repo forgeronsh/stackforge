@@ -4,6 +4,7 @@
 //! the Static Analyser (sf-analyze), the build worker (sf-worker), the bundle (sf-bundle) and the
 //! Local Runtime (sf-serve).
 
+mod ai;
 mod audit;
 mod build;
 mod cli;
@@ -71,6 +72,7 @@ fn main() -> ExitCode {
         Command::Secrets(SecretsCommand::Set(args)) => secrets::set(&term, &args),
         Command::Secrets(SecretsCommand::List(args)) => secrets::list(&term, &args),
         Command::Secrets(SecretsCommand::Rm(args)) => secrets::rm(&term, &args),
+        Command::Ai(args) => ai::run(&term, &args),
         Command::Login(args) => identity::login(&term, &args),
         Command::Whoami => identity::whoami(&term),
         Command::Logout => identity::logout(&term),
