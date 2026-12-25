@@ -261,10 +261,10 @@ describe("mail through the host (email.send)", () => {
     expect(await app.run(read, { id })).toMatchObject({ status: "captured", thread: "deal_1" });
     const mail = app.outbox.email[0]!;
     expect(mail.id).toBe(id);
-    mail.deliver({ to: "boss@moreau.fr" });
-    mail.bounce({ to: "gone@exemple.fr", reason: "550 5.1.1 User unknown" });
+    await mail.deliver({ to: "boss@moreau.fr" });
+    await mail.bounce({ to: "gone@exemple.fr", reason: "550 5.1.1 User unknown" });
     // News that come late take nothing back.
-    mail.deliver({ to: "gone@exemple.fr" });
+    await mail.deliver({ to: "gone@exemple.fr" });
     expect(await app.run(read, { id })).toMatchObject({
       status: "bounced",
       recipients: [
@@ -272,12 +272,49 @@ describe("mail through the host (email.send)", () => {
         { person: "p_boss", status: "delivered" },
       ],
     });
-    mail.complain({ to: "boss@moreau.fr" });
+    await mail.complain({ to: "boss@moreau.fr" });
     const after = await app.run(read, { id });
     expect(after).toMatchObject({ status: "complained" });
     expect(JSON.stringify(after)).not.toContain("boss@moreau.fr");
     expect(() => mail.bounce({ to: "nobody@exemple.fr" })).toThrow("was not sent to");
     expect(await app.run(read, { id: "eml_unknown" })).toBeNull();
+  });
+
+  it("a mail that comes back runs its triggers, and the next one does not leave", async () => {
+    const { action, on, trigger, z } = await import("./index.ts");
+    const send = action(
+      {
+        name: "deals.mail",
+        description: "Mails.",
+        access: "write",
+        input: z.object({ tag: z.string() }),
+      },
+      async ({ tag }, { email }) =>
+        email.send({ to: "gone@exemple.fr", subject: "S", text: "T", thread: "deal_1", tag }),
+    );
+    const told: unknown[] = [];
+    const returned = trigger(
+      {
+        name: "quote-returned",
+        on: on.mailStatus({ tag: "quote", status: ["bounced", "blocked"] }),
+      },
+      async ({ data: { thread, recipient, status } }) => {
+        told.push([thread, recipient, status]);
+      },
+    );
+    const app = testApp({ app: crm, definitions: [crmModule, { send, returned }] });
+    await app.run(send, { tag: "other" });
+    await app.run(send, { tag: "quote" });
+    await app.outbox.email[1]!.deliver();
+    expect(told).toEqual([]);
+    await app.outbox.email[1]!.bounce();
+    const gone = { email: "gone@exemple.fr" };
+    expect(told).toEqual([["deal_1", gone, "bounced"]]);
+    await app.run(send, { tag: "quote" });
+    expect(told).toEqual([
+      ["deal_1", gone, "bounced"],
+      ["deal_1", gone, "blocked"],
+    ]);
   });
 
   it("a failed action sends nothing", async () => {

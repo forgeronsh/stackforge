@@ -66,6 +66,17 @@ export type AdminReply =
     };
 
 /** What the ops need of an Organization. */
+/** An address the apps of an Organization no longer write to. */
+export interface BlockedAddress {
+  email: string;
+  why: "bounced" | "complained";
+  /** What the recipient's server or the provider said. */
+  reason: string | null;
+  /** The app whose mail came back. */
+  app: string;
+  at: number;
+}
+
 export interface AdminOrg {
   platformPermissions(person: string): string[];
   teamPlatformPermissions(team: string): string[];
@@ -124,6 +135,9 @@ export interface AdminOrg {
   telemetryOf(app: string): AppTelemetry;
   /** What an app may use, read and set in its App Host. */
   quotasOf(app: string): AppQuotas;
+  /** The addresses the apps no longer write to. */
+  blockedAddresses(search: string, limit: number): BlockedAddress[];
+  unblockMail(email: string): boolean;
   /** The Marketplace of the Organization: Forgeron's apps, who asked, the install. */
   marketplace(): MarketplaceStore;
   /** Whether `person` is an active person of the Organization (anyone may ask for an app). */
@@ -574,6 +588,16 @@ async function run(
       const set = await host.setQuota(args.name, args.limit);
       return set.ok ? ok(set.quota) : refuse(set.message);
     }
+    case "admin.mail.blocked": {
+      const limit = (args.limit as number | undefined) ?? 100;
+      const found = org.blockedAddresses(args.search ?? "", limit + 1);
+      const addresses = found
+        .slice(0, limit)
+        .map((a) => ({ ...a, at: new Date(a.at).toISOString() }));
+      return ok({ addresses, more: found.length > limit });
+    }
+    case "admin.mail.unblock":
+      return ok({ unblocked: org.unblockMail(args.email) });
     default:
       return { ok: false, kind: "unknown_op", message: "Not an Administration op." };
   }

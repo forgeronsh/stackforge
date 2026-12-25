@@ -79,7 +79,9 @@
             "admin.metrics.get",
             "admin.errors.list",
             "admin.quotas.get",
-            "admin.quotas.set"
+            "admin.quotas.set",
+            "admin.mail.blocked",
+            "admin.mail.unblock"
           ]
         },
         "resource": {

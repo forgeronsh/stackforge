@@ -5,6 +5,8 @@
  * A mail may leave twice if the host stops between the provider's answer and its own note.
  */
 import {
+  MAIL_BLOCKED,
+  MAIL_NOBODY,
   fromBase64,
   fromUtf8,
   toBase64,
@@ -39,6 +41,9 @@ const TABLES = [
     recipients INTEGER NOT NULL, reason TEXT)`,
   `CREATE TABLE IF NOT EXISTS sf_mail_part (id TEXT NOT NULL, n INTEGER NOT NULL,
     data BLOB NOT NULL, PRIMARY KEY (id, n))`,
+  // What became of the mails, until the app's trace and its triggers know it.
+  `CREATE TABLE IF NOT EXISTS sf_mail_news (seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    due INTEGER NOT NULL, mail TEXT NOT NULL, status TEXT NOT NULL, email TEXT, reason TEXT)`,
 ];
 
 /**
@@ -61,10 +66,16 @@ function failureOf(error: unknown): { retry: boolean; reason: string } {
     : { retry: true, reason: "unknown" };
 }
 
+const addressesOf = (mail: OutgoingMail) => [
+  ...new Set([...mail.to, ...mail.cc, ...mail.bcc].map((box) => box.email.toLowerCase())),
+];
+
 type Sql = DurableObjectState["storage"]["sql"];
 
 export class MailQueue {
   readonly #sql: Sql;
+  /** The news are told one at a time: a late one never overtakes the next. */
+  #telling: Promise<void> = Promise.resolve();
 
   constructor(sql: Sql) {
     this.#sql = sql;
@@ -101,9 +112,12 @@ export class MailQueue {
     );
   }
 
-  /** When the next mail is due, in milliseconds; null when none waits. */
+  /** When the next mail or the next news is due, in milliseconds; null when nothing waits. */
   nextDue(): number | null {
-    const due = this.#rows("SELECT min(due) FROM sf_mail_queue WHERE state = 'queued'")[0]?.[0];
+    const due = this.#rows(
+      `SELECT min(due) FROM (SELECT due FROM sf_mail_queue WHERE state = 'queued'
+        UNION ALL SELECT due FROM sf_mail_news)`,
+    )[0]?.[0];
     return typeof due === "number" ? due : null;
   }
 
@@ -131,6 +145,49 @@ export class MailQueue {
         Date.now(),
       );
     return ids;
+  }
+
+  /** Keeps what became of a mail until `tellDue` hands it over. */
+  keepNews(id: string, { status, email, reason }: MailNews): void {
+    this.#sql.exec(
+      "INSERT INTO sf_mail_news (due, mail, status, email, reason) VALUES (?, ?, ?, ?, ?)",
+      Date.now(),
+      id,
+      status,
+      email ?? null,
+      reason ?? null,
+    );
+  }
+
+  /** Hands over the news kept, in their order; all of them again in a minute when one fails. */
+  tellDue(tell: (id: string, news: MailNews) => Promise<void>): Promise<void> {
+    this.#telling = this.#telling.then(() => this.#tellDue(tell));
+    return this.#telling;
+  }
+
+  async #tellDue(tell: (id: string, news: MailNews) => Promise<void>): Promise<void> {
+    for (;;) {
+      const [row] = this.#rows(
+        "SELECT seq, mail, status, email, reason FROM sf_mail_news WHERE due <= ? ORDER BY seq LIMIT 1",
+        Date.now(),
+      );
+      if (row === undefined) return;
+      const [seq, mail, status, email, reason] = row;
+      try {
+        await tell(String(mail), {
+          status: status as MailNews["status"],
+          email: email === null ? undefined : String(email),
+          reason: reason === null ? null : String(reason),
+        });
+      } catch (error) {
+        this.#sql.exec("UPDATE sf_mail_news SET due = ?", Date.now() + 60_000);
+        console.error(
+          JSON.stringify({ source: "platform", event: "app.mail_news_late", error: String(error) }),
+        );
+        return;
+      }
+      this.#sql.exec("DELETE FROM sf_mail_news WHERE seq = ?", seq);
+    }
   }
 
   #read(id: string): OutgoingMail {
@@ -162,10 +219,14 @@ export class MailQueue {
     );
   }
 
-  /** Sends the mails that are due. `news` hears what becomes of each one, never its content. */
+  /**
+   * Sends the mails that are due, but never to the addresses `blocked` gives back, and keeps
+   * what became of each one. `gaveUp` hears of the mails that will never leave.
+   */
   async sendDue(
     mailer: AppMailer,
-    news: (mail: { id: string; attempts: number } & MailNews) => void,
+    blocked: (emails: string[]) => Promise<string[]>,
+    gaveUp: (mail: { id: string; attempts: number; reason: string }) => void,
   ): Promise<number> {
     const now = Date.now();
     this.#sql.exec(
@@ -186,10 +247,26 @@ export class MailQueue {
         attempts,
         id,
       );
+      const mail = this.#read(id);
+      const all = addressesOf(mail);
       try {
-        await mailer.send(this.#read(id));
-        this.#settle(id, "sent", null);
-        news({ id, attempts, status: "sent" });
+        const refused = new Set(await blocked(all));
+        const allowed = (boxes: Mailbox[]) =>
+          boxes.filter((box) => !refused.has(box.email.toLowerCase()));
+        const to = allowed(mail.to);
+        if (to.length > 0)
+          await mailer.send({ ...mail, to, cc: allowed(mail.cc), bcc: allowed(mail.bcc) });
+        // Told first: the news that follow, for the whole mail, leave these addresses as they are.
+        for (const email of refused)
+          this.keepNews(id, { status: "blocked", email, reason: MAIL_BLOCKED });
+        if (to.length > 0) {
+          this.#settle(id, "sent", null);
+          this.keepNews(id, { status: "sent" });
+        } else {
+          this.#settle(id, "failed", "blocked");
+          if (refused.size < all.length)
+            this.keepNews(id, { status: "failed", reason: MAIL_NOBODY });
+        }
       } catch (error) {
         const { retry, reason } = failureOf(error);
         const minutes = RETRY_MINUTES[attempts - 1];
@@ -200,10 +277,13 @@ export class MailQueue {
             reason,
             id,
           );
-          news({ id, attempts, status: "delayed", reason });
+          this.keepNews(id, { status: "delayed", reason });
         } else {
           this.#settle(id, "failed", reason);
-          news({ id, attempts, status: "failed", reason });
+          // The provider has a list of its own; of several recipients, it does not say which one.
+          const suppressed = reason === "E_RECIPIENT_SUPPRESSED" && all.length === 1;
+          this.keepNews(id, { status: suppressed ? "blocked" : "failed", reason });
+          gaveUp({ id, attempts, reason });
         }
       }
     }

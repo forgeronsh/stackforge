@@ -52,7 +52,7 @@ pub use history::HistoryRules;
 pub use http::{Outside, OutsideReply, OutsideRequest};
 pub use instance::{InstanceKey, KeyError, verify_signature};
 pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
-pub use mail_states::MailNews;
+pub use mail_states::{MailNews, MailTrigger};
 pub use people::{Directory, DirectoryReader, People, Person, PersonKind};
 pub use quotas::{QUOTAS, is_unlimited, quota_amount, quota_text, read_quotas, set_quota};
 pub use telemetry::{AppError, HostCallSeen, RunEnd, RunStart, TELEMETRY_FILE, Telemetry};
@@ -305,6 +305,8 @@ pub struct Host {
     /// Who sends the mails; `None`: they are kept, never sent.
     mailer: Option<Arc<dyn Mailer>>,
     webhooks: BTreeMap<String, Webhook>,
+    /// What the app does of what became of its mails, by name.
+    mail_triggers: BTreeMap<String, MailTrigger>,
     listener: Option<Box<dyn Fn(HostEvent) + Send + Sync>>,
     /// For a development version (C9): past this time (RFC 3339), every call is refused.
     expires_at: Option<String>,
@@ -560,6 +562,7 @@ impl Host {
             mail_dir,
             mailer: None,
             webhooks: BTreeMap::new(),
+            mail_triggers: BTreeMap::new(),
             listener: None,
             expires_at: None,
             file_urls: None,
@@ -756,6 +759,11 @@ impl Host {
         self.webhooks = webhooks;
     }
 
+    /// What the app does of what became of its mails, by name (`mail` of the manifest).
+    pub fn follow_mails(&mut self, triggers: BTreeMap<String, MailTrigger>) {
+        self.mail_triggers = triggers;
+    }
+
     /// Sends the app's mails through `mailer` instead of keeping them as files.
     pub fn serve_mail(&mut self, mailer: Arc<dyn Mailer>) {
         self.mailer = Some(mailer);
@@ -883,13 +891,30 @@ impl Host {
         lock(&self.store).mails()
     }
 
-    /// Notes what became of a mail of this app, for `email.get`; how many recipients it changed
-    /// something for.
+    /// Learns what became of a mail of this app: `email.get` tells it and its triggers run. How
+    /// many recipients it changed something for.
+    ///
+    /// The runs start before anything is noted: when that fails, the same news again start them
+    /// once more, which their keys make the same ones.
     ///
     /// # Errors
-    /// When the store cannot be written.
-    pub fn mail_news(&self, id: &str, news: &MailNews) -> Result<usize, rusqlite::Error> {
-        lock(&self.store).mail_news(id, news, &self.setup.clock.now())
+    /// When the store or the database cannot be written: the news are to be told again.
+    pub fn mail_news(&self, id: &str, news: &MailNews) -> Result<usize, HostError> {
+        let changes = lock(&self.store).mail_changes(id, news, &self.setup.clock.now())?;
+        for (name, trigger) in &self.mail_triggers {
+            for change in changes.iter().filter(|c| trigger.wants(c)) {
+                let run = json!({
+                    "id": disk::random_name().map_err(|e| internal(&e.to_string()))?,
+                    "kind": "mail",
+                    "name": name,
+                    "key": change.key(),
+                    "input": change.input(),
+                });
+                self.work(|work, now| work.start(&run, now, None))?;
+            }
+        }
+        lock(&self.store).note_mail(&changes)?;
+        Ok(changes.len())
     }
 
     /// Answers one call, given as its JSON body (`{ op, resource, args, ctx }`). Never fails:

@@ -44,6 +44,10 @@ import {
   Failure,
   Host,
   HostState,
+  mailBlocks,
+  mailRuns,
+  type MailNews,
+  type Start,
   receiveWebhook,
   type Delivery,
   type Received,
@@ -84,11 +88,11 @@ import {
   withLegacyFiles,
 } from "@stackforge/host-core";
 
-import type { ConsumedBridge } from "@stackforge/contracts/manifest";
+import type { ConsumedBridge, MailTrigger } from "@stackforge/contracts/manifest";
 import { REALTIME_PATH, type RealtimeChannelRule } from "@stackforge/contracts/realtime";
 import { RealtimeHub } from "@stackforge/host-core";
 
-import type { AdminReply } from "./admin.ts";
+import type { AdminReply, BlockedAddress } from "./admin.ts";
 import {
   JOINED_TABLE,
   PING,
@@ -162,6 +166,9 @@ interface DirectoryHost extends DurableObject {
   notify(app: string, notification: OutgoingNotification): Promise<string>;
   /** Tells the admins that an app has used most of a quota. */
   quotaNearlyUsed(app: string, name: QuotaName, used: number, limit: number): Promise<void>;
+  /** Those of these addresses no app of the Organization writes to any more. */
+  blockedMail(emails: string[]): Promise<string[]>;
+  blockMail(blocked: Omit<BlockedAddress, "at">): Promise<void>;
   /** Where a bridge call of the app `from` goes (Bridges v1). */
   bridgeTarget(
     from: string,
@@ -203,6 +210,8 @@ export interface AppHostConfig {
   crons?: CronJob[];
   /** What other services may post to it, by name (`webhooks`). */
   webhooks?: Record<string, Webhook>;
+  /** What the app does of what became of its mails, by name (`mail`). */
+  mail?: Record<string, MailTrigger>;
   /** The bundle that serves (`sha256:` of its bundle.json): where the platform finds its code. */
   digest?: string;
   now?: string;
@@ -416,6 +425,13 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       ...(received.id === null ? {} : { key: received.id }),
     };
     this.ctx.storage.transactionSync(() => this.#runs().start([run], timeOf(from)));
+    await this.#arm(from);
+  }
+
+  /** Keeps runs the App Host starts itself; one with the key of another is not started again. */
+  async startRuns(runs: Start[], from: DatabaseCaller): Promise<void> {
+    await this.#writable();
+    this.ctx.storage.transactionSync(() => this.#runs().start(runs, timeOf(from)));
     await this.#arm(from);
   }
 
@@ -1265,8 +1281,10 @@ export class AppHostObject extends DurableObject<HostBindings> {
   async settleHeldMails(how: "send" | "drop"): Promise<number> {
     this.#open();
     const ids = this.#mails.settleHeld(how);
-    if (how === "drop")
-      for (const id of ids) this.#state?.mailNews(id, { status: "failed", reason: "dropped" });
+    if (how === "drop") {
+      for (const id of ids) this.#mails.keepNews(id, { status: "failed", reason: "dropped" });
+      await this.#tellMails();
+    }
     await this.#arm();
     return ids.length;
   }
@@ -1320,26 +1338,68 @@ export class AppHostObject extends DurableObject<HostBindings> {
   }
 
   /**
-   * Sends the mails that are due and notes what became of each for `email.get`. A mail given up
-   * is logged without its addresses.
+   * Sends the mails that are due, then tells the app what became of each. A mail given up is
+   * logged without its addresses.
    */
   async #sendMails(): Promise<void> {
     const mailer = this.#open() ? this.#mailer() : null;
     if (mailer === null || this.#config?.now !== undefined || this.#paused() !== null) return;
-    await this.#mails.sendDue(mailer, ({ id, attempts, ...news }) => {
-      this.#state?.mailNews(id, news);
-      if (news.status !== "failed") return;
-      console.error(
-        JSON.stringify({
-          source: "platform",
-          event: "app.mail_failed",
-          host: this.#config?.name,
-          id,
-          reason: news.reason,
-          attempts,
-        }),
-      );
+    await this.#mails.sendDue(
+      mailer,
+      async (emails) => (await this.#mailList()?.blockedMail(emails)) ?? [],
+      ({ id, attempts, reason }) =>
+        console.error(
+          JSON.stringify({
+            source: "platform",
+            event: "app.mail_failed",
+            host: this.#config?.name,
+            id,
+            reason,
+            attempts,
+          }),
+        ),
+    );
+    await this.#tellMails();
+  }
+
+  /** The Org Host, which keeps the addresses no app of the Organization writes to any more. */
+  #mailList(): DurableObjectStub<DirectoryHost> | null {
+    const org = this.#config?.name?.split("/")[0];
+    const ns = this.env.SF_ORG_HOST;
+    if (ns === undefined || org === undefined || org === "") return null;
+    return euStub(ns, org);
+  }
+
+  /**
+   * Tells what became of the mails: to `email.get`, to the triggers of the app and, for an
+   * address that must not be written to again, to the Organization. Each may hear twice of the
+   * same news when the host stops in between, and none misses any.
+   */
+  async #tellMails(): Promise<void> {
+    await this.#mails.tellDue(async (id, news) => {
+      const [state, config] = [this.#state, this.#config];
+      if (state === null || config === null) return;
+      const changes = state.mailChanges(id, news);
+      if (mailBlocks(news.status))
+        for (const { email } of changes)
+          await this.#mailList()?.blockMail({
+            email,
+            why: news.status,
+            reason: news.reason ?? null,
+            app: config.setup.app.id,
+          });
+      const runs = mailRuns(config.mail ?? {}, changes);
+      if (runs.length > 0) await this.#database(WORK_DATABASE).startRuns(runs, this.#caller());
+      state.noteMail(changes);
     });
+  }
+
+  /** What the provider says of a mail that left: `bounced` when the address does not exist. */
+  async mailNews(id: string, news: MailNews): Promise<void> {
+    if (!this.#open()) return;
+    this.#mails.keepNews(id, news);
+    await this.#tellMails();
+    await this.#arm();
   }
 
   /**

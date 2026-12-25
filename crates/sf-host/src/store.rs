@@ -14,7 +14,7 @@ use crate::audit::{self, AuditEvent, Entry};
 use crate::clock::add_seconds;
 use crate::disk::{Busy, Content, Disk, Incoming, StoredFile};
 use crate::mail::{CapturedMail, Recipient};
-use crate::mail_states::{self, MailNews};
+use crate::mail_states::{self, MailChange, MailNews};
 
 const SCHEMA: &str = "
 PRAGMA journal_mode = WAL;
@@ -330,40 +330,62 @@ impl Store {
         read().map_err(|e| store_error(&e))
     }
 
-    /// Notes what the provider says of a mail; how many recipients it changed something for.
-    pub fn mail_news(
+    /// What the provider's news change for the recipients of a mail, before `note_mail`.
+    pub(crate) fn mail_changes(
         &self,
         id: &str,
         news: &MailNews,
         now: &str,
-    ) -> Result<usize, rusqlite::Error> {
-        let known: Vec<(String, Option<String>, String)> = self
-            .conn
-            .prepare("SELECT email, person, status FROM mail_to WHERE mail = ?1")?
-            .query_map(params![id], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })?
-            .collect::<Result<_, _>>()?;
-        let mut changed = 0;
-        for (email, person, status) in known {
-            let concerned = news
-                .email
-                .as_ref()
-                .is_none_or(|e| e.to_lowercase() == email);
-            if !concerned || !mail_states::moves(&status, news.status) {
-                continue;
-            }
-            let reason = news.reason.as_deref().map(|text| match person {
-                Some(_) => mail_states::without_address(text, &email),
-                None => text.to_owned(),
-            });
-            let reason = reason.map(|r| r.chars().take(500).collect::<String>());
-            changed += self.conn.execute(
-                "UPDATE mail_to SET status = ?3, at = ?4, reason = ?5 WHERE mail = ?1 AND email = ?2",
-                params![id, email, news.status, now, reason],
+    ) -> Result<Vec<MailChange>, HostError> {
+        let read = || -> Result<Vec<MailChange>, rusqlite::Error> {
+            let mut statement = self.conn.prepare(
+                "SELECT t.rowid, t.email, t.person, t.status, m.tag, m.thread
+                 FROM mail_to t JOIN mail_trace m ON m.id = t.mail WHERE t.mail = ?1
+                 ORDER BY t.rowid",
             )?;
+            let mut rows = statement.query(params![id])?;
+            let mut changes = Vec::new();
+            while let Some(row) = rows.next()? {
+                let (email, person): (String, Option<String>) = (row.get(1)?, row.get(2)?);
+                let concerned = news
+                    .email
+                    .as_ref()
+                    .is_none_or(|e| e.to_lowercase() == email);
+                if !concerned || !mail_states::moves(&row.get::<_, String>(3)?, news.status) {
+                    continue;
+                }
+                let reason = news.reason.as_deref().map(|text| match person {
+                    Some(_) => mail_states::without_address(text, &email),
+                    None => text.to_owned(),
+                });
+                changes.push(MailChange {
+                    row: row.get(0)?,
+                    mail: id.to_owned(),
+                    tag: row.get(4)?,
+                    thread: row.get(5)?,
+                    email,
+                    person,
+                    status: news.status,
+                    reason: reason.map(|r| r.chars().take(500).collect()),
+                    at: now.to_owned(),
+                });
+            }
+            Ok(changes)
+        };
+        read().map_err(|e| store_error(&e))
+    }
+
+    /// Notes these changes, which `email.get` then tells.
+    pub(crate) fn note_mail(&self, changes: &[MailChange]) -> Result<(), HostError> {
+        for change in changes {
+            self.conn
+                .execute(
+                    "UPDATE mail_to SET status = ?2, at = ?3, reason = ?4 WHERE rowid = ?1",
+                    params![change.row, change.status, change.at, change.reason],
+                )
+                .map_err(|e| store_error(&e))?;
         }
-        Ok(changed)
+        Ok(())
     }
 
     pub fn save_mail(
