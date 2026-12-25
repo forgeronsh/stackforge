@@ -18,7 +18,7 @@ import {
   type OpResult,
   type RecordingHeader,
 } from "@stackforge/contracts/host-api";
-import type { ConsumedBridge } from "@stackforge/contracts/manifest";
+import type { ConsumedBridge, MailTrigger } from "@stackforge/contracts/manifest";
 import type { Json } from "@stackforge/contracts/realtime";
 import type { z } from "zod";
 
@@ -30,6 +30,20 @@ import { sha256 } from "./digest.ts";
 import { checkFile, fileOp } from "./file-ops.ts";
 import { Failure } from "./failure.ts";
 import type { FileLimits, FileStore } from "./files.ts";
+import {
+  AUTO_ANSWERS_A_DAY,
+  MAILS_RECEIVED_A_DAY,
+  fileNameOf,
+  isAutomatic,
+  receivedAddresses,
+  receivedId,
+  receivedMail,
+  receivedTrigger,
+  refusalOf,
+  type IncomingMail,
+  type MailAnswer,
+  type Mailbox,
+} from "./mail-in.ts";
 import { stateFiles } from "./state-files.ts";
 import {
   connectionAddress,
@@ -49,7 +63,7 @@ import type { Quotas } from "./quotas.ts";
 import type { HostState } from "./state.ts";
 import type { Telemetry } from "./telemetry.ts";
 import { Uploads, type NewUpload, type UploadState } from "./uploads.ts";
-import type { Member, Work } from "./work.ts";
+import type { Member, Start, Work } from "./work.ts";
 
 export type Resource = RecordingHeader["resources"][number];
 export type Actor = AuditEvent["actor"];
@@ -63,11 +77,6 @@ export type ListedPerson = RecordingHeader["people"][string];
 export interface DirectorySource {
   people: Record<string, ListedPerson>;
   teams: Record<string, { name: string }>;
-}
-
-export interface Mailbox {
-  email: string;
-  name?: string;
 }
 
 /** A mail the host accepted, addresses resolved. */
@@ -89,6 +98,8 @@ export interface OutgoingMail {
     inline_id: string | null;
   }[];
   tag: string | null;
+  /** What makes it part of a conversation, and tells a robot's mail: checked by the host. */
+  headers: Record<string, string>;
   request_id: string | null;
   actor: Actor;
 }
@@ -119,6 +130,8 @@ export interface HostSetup {
   bridges?: Record<string, ConsumedBridge>;
   /** The hosts `network.fetch` names (`targets`), approved at install: what `http.fetch` reaches. */
   network?: string[];
+  /** The triggers of its mails (`mail` of the manifest): the addresses it receives at. */
+  mail?: Readonly<Record<string, MailTrigger>>;
 }
 
 /** One call of another app's operation, once the host passed its Trust checks. */
@@ -208,6 +221,11 @@ export interface HostDeps {
   directory?(): DirectorySource;
   /** The address the app sends from: the host chooses it, the app only names itself. */
   sender(appId: string, fromName: string | undefined): Mailbox;
+  /**
+   * The whole address of a box of the app (`support`, `r-…`), what is written to it reaching
+   * `Host.receiveMail`. Absent: this host receives no mail.
+   */
+  mailbox?(box: string): string;
   /** Whether this host sends mail on (`queued`) or keeps it (`captured`, development). */
   mailStatus: "queued" | "captured";
   /** Takes a mail the host accepted; throws a `Failure` to refuse it (`rate_limited`). */
@@ -489,6 +507,11 @@ export class Host {
         return this.#guard(call, () => ({
           mail: this.#deps.state.mail(operations["email.get"].args.parse(call.args).id),
         }));
+      if (call.op === "email.address")
+        return this.#guard(call, () => {
+          const { to, thread } = operations["email.address"].args.parse(call.args);
+          return { address: this.#threadAddress(to, thread) };
+        });
       return this.#guard(call, () =>
         this.#email(call, actor, operations["email.send"].args.parse(call.args)),
       );
@@ -1235,6 +1258,154 @@ export class Host {
       : { id, status: "delivered" };
   }
 
+  /** The address the app receives mail at, whole; refused when it is none of the manifest's. */
+  #mailbox(box: string): string {
+    if (this.#deps.mailbox === undefined)
+      throw new Failure(hostError("unavailable", "This host receives no mail."));
+    if (!receivedAddresses(this.#setup.mail ?? {}).includes(box))
+      throw new Failure(
+        hostError(
+          "precondition_failed",
+          `The app receives no mail at \`${box}\`: add a trigger \`on.mail({ address: "${box}" })\`.`,
+        ),
+      );
+    return this.#deps.mailbox(box);
+  }
+
+  #threadAddress(box: string, thread: string): string {
+    // Refuses a box the app does not have.
+    this.#mailbox(box);
+    const secret = this.#deps.state.replySecret(box, thread);
+    return this.#deps.mailbox?.(`r-${secret}`) ?? "";
+  }
+
+  /**
+   * What the door read of a mail for this app. Accepted once it cannot be lost any more: `start`
+   * keeps the run of its trigger. `member` finds an active person of the Organization by address.
+   */
+  async receiveMail(
+    mail: IncomingMail,
+    {
+      member,
+      start,
+    }: {
+      member(email: string): string | undefined;
+      start(run: Start): void | Promise<void>;
+    },
+  ): Promise<MailAnswer> {
+    const { state } = this.#deps;
+    const refuse = (reason: string, later = false): MailAnswer => ({
+      accepted: false,
+      later,
+      reason,
+    });
+    const answered = mail.box.startsWith("r-") ? state.repliedTo(mail.box.slice(2)) : null;
+    const address = answered?.box ?? mail.box;
+    const found = receivedTrigger(this.#setup.mail ?? {}, address);
+    if (found === undefined) return refuse("There is no such address.");
+    if (this.#setup.integrity === "modified") return refuse("This app is paused.", true);
+    const [name, trigger] = found;
+    const verified = mail.auth.dmarc === "pass";
+    const person = verified ? member(mail.from.email.toLowerCase()) : undefined;
+    const reason = refusalOf(mail, trigger, { verified, person }, answered !== null);
+    if (reason !== null) return refuse(reason);
+    if (trigger.auto_replies === "drop" && isAutomatic(mail)) return { accepted: true };
+
+    const id = receivedId(mail);
+    if (state.received(id) === null) {
+      const day = 86_400;
+      if (state.rateUsed("mail:received") >= MAILS_RECEIVED_A_DAY)
+        return refuse("This address received too many mails today.", true);
+      state.spendRate("mail:received", 1, day);
+    }
+    const attachments = [];
+    for (const [i, file] of mail.attachments.entries()) {
+      const filename = fileNameOf(file.filename, i + 1);
+      attachments.push({
+        filename,
+        contentType: file.contentType,
+        size: file.content.length,
+        key: await this.#keepAttachment(`mail/${id}/${i + 1}/${filename}`, file),
+        ...(file.inlineId === null ? {} : { inlineId: file.inlineId }),
+      });
+    }
+    const input = receivedMail(mail, {
+      id,
+      receivedAt: this.#deps.now(),
+      address,
+      verified,
+      thread: answered?.thread ?? null,
+      person,
+      attachments,
+    });
+    state.addReceived({
+      id,
+      box: address,
+      sender: mail.from.email.toLowerCase(),
+      messageId: input.messageId ?? null,
+      references: mail.headers["references"] ?? null,
+    });
+    await start({
+      id: crypto.randomUUID(),
+      kind: "mail",
+      name,
+      key: id,
+      input: input as unknown as Start["input"],
+    });
+    return { accepted: true };
+  }
+
+  /** Keeps a file of a mail among the app's own; null when the app takes no such file. */
+  async #keepAttachment(
+    key: string,
+    file: IncomingMail["attachments"][number],
+  ): Promise<string | null> {
+    const store = this.#setup.resources.find((r) => r.kind === "blob");
+    if (store === undefined) return null;
+    try {
+      checkFile(this.#setup.files, file.content.length, file.contentType);
+      await this.#deps.quotas.files(file.content.length, () => this.fileBytes());
+    } catch (error) {
+      if (error instanceof Failure) return null;
+      throw error;
+    }
+    await this.files.put(store.name, {
+      key,
+      body: file.content,
+      contentType: file.contentType,
+      metadata: {},
+    });
+    return key;
+  }
+
+  /** What puts an answer in the conversation of the mail received, and stops two robots. */
+  #answerHeaders(id: string, actor: Actor): Record<string, string> {
+    const { state } = this.#deps;
+    const mail = state.received(id);
+    if (mail === null) return {};
+    const headers: Record<string, string> = {};
+    if (mail.messageId !== null && /^<[^\s<>]{1,900}>$/.test(mail.messageId)) {
+      headers["In-Reply-To"] = mail.messageId;
+      const before = mail.references?.match(/<[^\s<>]+>/g) ?? [];
+      const all = [...before.slice(0, 1), ...before.slice(1).slice(-10), mail.messageId];
+      while (all.length > 1 && all.join(" ").length > 1900) all.shift();
+      headers["References"] = all.join(" ");
+    }
+    if (actor.kind === "user") return headers;
+    const key = `mail:answered:${mail.sender}`;
+    const day = 86_400;
+    if (state.rateUsed(key) >= AUTO_ANSWERS_A_DAY)
+      throw new Failure({
+        ...hostError(
+          "rate_limited",
+          `The app already answered ${AUTO_ANSWERS_A_DAY} mails of this address by itself today.`,
+        ),
+        retry_after: state.rateWait(key, AUTO_ANSWERS_A_DAY, 1, day),
+      });
+    state.spendRate(key, 1, day);
+    return { ...headers, "Auto-Submitted": "auto-replied" };
+  }
+
   #email(call: Call, actor: Actor, a: z.output<(typeof operations)["email.send"]["args"]>) {
     const { state } = this.#deps;
     const status = this.#deps.mailStatus;
@@ -1278,21 +1449,34 @@ export class Host {
         hostError("too_large", `A mail holds at most ${limits.email_bytes} bytes.`),
       );
     }
+    // A host that receives no mail has one address to send from, and no answer to expect.
+    const from: Mailbox = {
+      ...this.#deps.sender(this.#setup.app.id, a.from_name),
+      ...(a.from !== undefined && this.#deps.mailbox !== undefined
+        ? { email: this.#mailbox(a.from) }
+        : {}),
+    };
+    const [only, ...others] = receivedAddresses(this.#setup.mail ?? {});
+    const box = a.from ?? (others.length === 0 ? only : undefined);
+    const threaded =
+      a.thread !== undefined && box !== undefined && this.#deps.mailbox !== undefined;
+    const headers = a.in_reply_to === undefined ? {} : this.#answerHeaders(a.in_reply_to, actor);
     this.#deps.quotas.take("mail_recipients", to.length + cc.length + bcc.length);
     const id = a.id ?? this.#deps.nextId("eml");
     this.#deps.mail({
       message_id: id,
       at: this.#deps.now(),
-      from: this.#deps.sender(this.#setup.app.id, a.from_name),
+      from,
       to,
       cc,
       bcc,
-      reply_to: a.reply_to ?? null,
+      reply_to: a.reply_to ?? (threaded ? { email: this.#threadAddress(box, a.thread!) } : null),
       subject: a.subject,
       text: a.text ?? null,
       html: a.html ?? null,
       attachments: files,
       tag: a.tag ?? null,
+      headers,
       request_id: call.ctx?.request_id ?? null,
       actor,
     });

@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { MAIL_ADDRESS } from "../common.ts";
 import { Connection, connectionAuthKinds } from "./connection.ts";
 import { QuotaName, QuotaView } from "./quotas.ts";
 import {
@@ -217,6 +218,8 @@ const Recipient = z.union([Mailbox, z.strictObject({ person: z.string().min(1).m
 /** The SDK draws it before the mail leaves, so that the app can keep it with its own rows. */
 const MailId = z.string().regex(/^eml_[A-Za-z0-9_-]{1,64}$/);
 const MailThread = z.string().min(1).max(200);
+const ReceivedMailId = z.string().regex(/^rcv_[A-Za-z0-9_-]{1,64}$/);
+const MailAddressName = z.string().regex(MAIL_ADDRESS);
 
 /**
  * What became of a mail for one recipient. `captured`: a development host kept it. `sent`: the
@@ -981,8 +984,15 @@ export const operations = {
         idempotency_key: z.string().min(1).max(256).optional(),
         /** The id the mail takes, drawn by the SDK: a second send with it sends nothing. */
         id: MailId.optional(),
-        /** What the mail is about, in the app's own words (the id of an invoice). */
+        /**
+         * What the mail is about, in the app's own words (the id of an invoice). Where the host
+         * receives mail, an answer comes back to the app with it.
+         */
         thread: MailThread.optional(),
+        /** One of the addresses the app receives mail at, to send from. */
+        from: MailAddressName.optional(),
+        /** The mail received that this one answers. */
+        in_reply_to: ReceivedMailId.optional(),
       })
       .refine((a) => a.text !== undefined || a.html !== undefined, {
         message: "give text, html or both",
@@ -1025,6 +1035,16 @@ export const operations = {
         })
         .nullable(),
     }),
+  },
+  /**
+   * An address of its own for a subject of the app (a project, a client): what is written to it
+   * reaches the trigger of the address `to`, with that `thread`. The same two give the same
+   * address. `unavailable` on a host that receives no mail.
+   */
+  "email.address": {
+    kind: "email",
+    args: z.strictObject({ to: MailAddressName, thread: MailThread }),
+    result: z.strictObject({ address: z.string() }),
   },
   /**
    * Leaves a notification in the inbox a person has in the Organization, across its apps, under
@@ -1610,6 +1630,7 @@ export const operations = {
 export const permissionOps = {
   "email.send": "email.send",
   "email.get": "email.send",
+  "email.address": "email.receive",
   "notification.send": "notifications.in-app",
   "http.fetch": "network.fetch",
   "people.get": "directory.members.read",

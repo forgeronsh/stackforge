@@ -302,6 +302,7 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             ok(args.get("text").is_some() || args.get("html").is_some())
         }
         "email.get" => typed::<ops::HostOpsEmailGetArgs>(args),
+        "email.address" => typed::<ops::HostOpsEmailAddressArgs>(args),
         "notification.send" => typed::<ops::HostOpsNotificationSendArgs>(args),
         "http.fetch" => {
             typed::<ops::HostOpsHttpFetchArgs>(args)?;

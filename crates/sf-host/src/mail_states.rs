@@ -4,9 +4,11 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-/// A trigger of `on.mailStatus`, as the manifest has it (`mail`).
+/// A trigger of mails, as the manifest has it (`mail`).
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct MailTrigger {
+    /// `status`, what became of a mail sent; or `received`, which this host does not serve yet.
+    pub on: String,
     /// The ends it wants: `delivered`, `bounced`, `complained`, `blocked`, `failed`.
     #[serde(default)]
     pub status: Vec<String>,
@@ -16,7 +18,8 @@ pub struct MailTrigger {
 
 impl MailTrigger {
     pub(crate) fn wants(&self, change: &MailChange) -> bool {
-        self.status.iter().any(|s| s == change.status)
+        self.on == "status"
+            && self.status.iter().any(|s| s == change.status)
             && self
                 .tag
                 .as_ref()

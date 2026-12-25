@@ -321,6 +321,8 @@ export function emailServiceMailer(
         ...(mail.bcc.length === 0 ? {} : { bcc: mail.bcc.map(address) }),
         ...(mail.reply_to === null ? {} : { replyTo: address(mail.reply_to) }),
         subject: line(mail.subject),
+        // Absent in a mail queued by an older version.
+        ...(Object.keys(mail.headers ?? {}).length === 0 ? {} : { headers: mail.headers }),
         ...(mail.text === null ? {} : { text: mail.text }),
         ...(mail.html === null ? {} : { html: mail.html }),
         ...(mail.attachments.length === 0

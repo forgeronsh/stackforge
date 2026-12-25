@@ -8,6 +8,7 @@ pub const PERMISSIONS: &[(&str, &str, bool, bool)] = &[
     ("notifications.in-app", "standard", false, false),
     ("actions.on-behalf", "standard", false, false),
     ("email.send", "sensitive", false, false),
+    ("email.receive", "sensitive", false, false),
     ("sms.send", "sensitive", false, false),
     ("chat.send", "sensitive", false, false),
     ("network.fetch", "sensitive", true, false),

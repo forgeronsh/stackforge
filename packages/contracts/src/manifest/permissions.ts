@@ -37,6 +37,10 @@ export const PERMISSIONS = {
     summary: "Act on behalf of the person signed in, with their own access",
   },
   "email.send": { level: "sensitive", summary: "Send emails outside the organization" },
+  "email.receive": {
+    level: "sensitive",
+    summary: "Receive mail at its own addresses, from outside the organization too",
+  },
   "sms.send": { level: "sensitive", summary: "Send text messages" },
   "chat.send": { level: "sensitive", summary: "Post to chat tools (Slack, Teams)" },
   "network.fetch": {

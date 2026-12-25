@@ -39,6 +39,8 @@ describe("manifest", () => {
     "duplicate-page-path": 'already used by "pipeline"',
     "duplicate-route-path": 'route "note.a" answer the same addresses',
     "email-channel-without-permission": 'needs the permission "email.send"',
+    "mail-address-twice": 'Two triggers receive the mails of "support"',
+    "mail-without-permission": 'needs the permission "email.receive"',
     "mcp-without-permission": '"mcp.expose"',
     "network-without-targets": "needs targets",
     "outside-read-without-columns": '"read" and "columns" go together',
