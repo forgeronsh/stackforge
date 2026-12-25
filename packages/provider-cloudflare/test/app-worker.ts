@@ -8,7 +8,7 @@ import type { InstallPlace } from "../src/grants.ts";
 import type { TrustEnvelope } from "@stackforge/contracts/trust";
 import { DurableObject } from "cloudflare:workers";
 import type { RecordingHeader } from "@stackforge/contracts/host-api";
-import type { MailNews, Outside } from "@stackforge/host-core";
+import type { MailNews, Outside, PushAnswer } from "@stackforge/host-core";
 
 import { loadedCode, withPlatformModules, type WorkerModules } from "../src/code.ts";
 import { bridgeDispatch, dispatch } from "../src/dispatch.ts";
@@ -26,6 +26,7 @@ import {
 import type { PlatformMail } from "../src/http.ts";
 import type { AccountsObject } from "../src/accounts.ts";
 import type { ResolvedPerson } from "../src/org.ts";
+import type { PushPost } from "../src/push-queue.ts";
 
 /** The mails the platform sent, for the tests to read (`/__test/mail`). */
 const outbox: (PlatformMail & { org: string })[] = [];
@@ -191,6 +192,28 @@ export class OrgHostObject extends BaseOrgHost {
   protected override systemStore(): BackupStore | null {
     const ns = (this.env as Env).SF_BACKUP_BUCKET;
     return ns === undefined ? null : ns.get(ns.idFromName("system"));
+  }
+
+  /** What the push services were handed, and what they answer to the next ones. */
+  #pushed: { url: string; headers: Record<string, string>; body: string }[] = [];
+  #services: PushAnswer | null = { sent: true };
+  protected override pushPost(): PushPost {
+    return async ({ url, headers, body }) => {
+      this.#pushed.push({ url, headers, body: b64(body) });
+      return this.#services;
+    };
+  }
+  pushed(answer: PushAnswer | null = this.#services) {
+    this.#services = answer;
+    return this.#pushed.splice(0);
+  }
+  /** Lets `ms` pass for the pushes that wait, then the alarm rings. */
+  async passPushes(ms: number): Promise<void> {
+    this.ctx.storage.sql.exec("UPDATE push_queue SET due = due - ?", ms);
+    await this.alarm();
+  }
+  async alarmAt(): Promise<number | null> {
+    return this.ctx.storage.getAlarm();
   }
 
   /** The alarm rings, which nothing calls from outside. */

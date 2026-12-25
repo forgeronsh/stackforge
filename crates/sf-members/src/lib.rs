@@ -7,6 +7,7 @@
 //! Times are seconds since the epoch, given by the caller, so that tests fix the clock.
 
 mod company;
+mod devices;
 mod directory;
 mod gone;
 mod inbox;
@@ -20,9 +21,10 @@ mod token;
 mod webhooks;
 
 pub use company::{Company, CompanyAccount, CompanyChange, CompanyTrouble};
+pub use devices::{DEVICE_PREFIX, DeviceRow, NewDevice, WaitingPush};
 pub use directory::DirectoryView;
 pub use gone::FORMER_MEMBER;
-pub use inbox::{INBOX_KEPT, INBOX_PAGE, InboxPage, Notice, NoticeRow};
+pub use inbox::{INBOX_KEPT, INBOX_PAGE, InboxPage, MessageRule, Notice, NoticeRow, Told};
 pub use machines::{
     HeldTrust, Holder, KeyView, MachineAccess, MachineChange, MachineView, NewKey, Trust, TrustView,
 };

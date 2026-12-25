@@ -9,6 +9,9 @@
     "packages/ui": {
       "entry": ["src/components/forgeron/*.{ts,tsx}", "src/components/forgeron/**/*.{ts,tsx}"]
     },
+    "packages/host-core": {
+      "entry": ["src/images/worker.ts"]
+    },
     "packages/contracts": {
       "entry": ["scripts/*.ts"]
     },

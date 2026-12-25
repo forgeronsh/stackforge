@@ -836,6 +836,89 @@ fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
     let nobody = request(&url, &hub, "GET", "/_sf/notifications", "", "");
     assert_eq!(nobody.status, 401);
 
+    // She adds the browser she is in, on the sign-in site; signed out, she signs in first.
+    let way = request(
+        &url,
+        &notes,
+        "GET",
+        "/_sf/notifications/add-device?return=%2Fn%2F1",
+        &notes_session,
+        "",
+    );
+    assert_eq!(way.status, 303);
+    let (host, push_page) = split(way.header("location").unwrap());
+    assert_eq!(host, sign_in);
+    let form = request(&url, &sign_in, "GET", &push_page, "", "");
+    assert!(form.body.contains("type=\"email\""), "{}", form.body);
+    let org_session = format!("__Host-sf_org={org_token}");
+    let asked = request(&url, &sign_in, "GET", &push_page, &org_session, "");
+    assert_eq!(asked.status, 200);
+    assert!(asked.body.contains("Back to Notes"), "{}", asked.body);
+    let policy = asked.header("content-security-policy").unwrap();
+    assert!(policy.contains("script-src 'sha256-"), "{policy}");
+    let worker = request(&url, &sign_in, "GET", "/_sf/push/sw.js", "", "");
+    assert_eq!(
+        worker.header("content-type"),
+        Some("text/javascript; charset=utf-8")
+    );
+    let add = |cookie: &str, endpoint: &str| {
+        // The example of RFC 8291.
+        let sixteen = "BTBZMqHH6r4Tts7J_aSIgg";
+        let keys = serde_json::json!({
+            "endpoint": endpoint,
+            "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+            "auth": sixteen,
+        });
+        let path = "/_sf/push/devices";
+        request(&url, &sign_in, "POST", path, cookie, &keys.to_string())
+    };
+    let service = "https://fcm.googleapis.com/fcm/send/abc";
+    assert_eq!(add("", service).status, 401);
+    assert_eq!(add(&org_session, "https://10.0.0.1/abc").status, 400);
+    let added = add(&org_session, service);
+    assert_eq!(added.status, 200, "{}", added.body);
+    let device = added.cookie("__Host-sf_device").unwrap();
+    assert_eq!(inbox("/devices")["devices"][0]["id"], device.as_str());
+
+    // What Notes pushes waits for a minute; a click on it opens the page it leads to.
+    let args = serde_json::json!({
+        "person": ada, "title": "Third", "link": "/n/3", "push": { "title": "Third" },
+    });
+    let sent = request(
+        &url,
+        &notes,
+        "POST",
+        "/notify",
+        &notes_session,
+        &args.to_string(),
+    );
+    assert!(sent.body.contains("delivered"), "{}", sent.body);
+    assert!(org.members().next_push().unwrap().is_some());
+    let third = inbox("")["notifications"][0]["id"].clone();
+    let open = format!("/_sf/push/open/{}", third.as_str().unwrap());
+    let opened = request(&url, &sign_in, "GET", &open, &org_session, "");
+    assert_eq!(
+        opened.header("location"),
+        Some(format!("http://{notes}/n/3").as_str())
+    );
+    assert_eq!(inbox("")["unread"], 0);
+    let other = request(
+        &url,
+        &sign_in,
+        "GET",
+        "/_sf/push/open/999",
+        &org_session,
+        "",
+    );
+    assert_eq!(other.status, 404);
+    assert_eq!(mark("push/off?app=notes", from_page), 200);
+    assert_eq!(mark("push/never?app=notes", from_page), 404);
+    assert_eq!(inbox("/push")["choices"][0]["push"], "off");
+    assert_eq!(mark(&format!("devices/{device}/hide"), from_page), 200);
+    assert_eq!(inbox("/devices")["devices"][0]["hidden"], true);
+    assert_eq!(mark(&format!("devices/{device}/delete"), from_page), 200);
+    assert_eq!(mark(&format!("devices/{device}/delete"), from_page), 404);
+
     // Ada connects an account of hers to Notes, and nobody else can end what she started.
     let service = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}", service.local_addr().unwrap());

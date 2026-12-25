@@ -56,6 +56,7 @@ import { decode, toJson } from "./codec.ts";
 import { aiOf } from "./ai.ts";
 import { WriteConflict, Writes, kyselyFor, select, type Progress } from "./database.ts";
 import { filesOf } from "./files.ts";
+import { imagesOf } from "./images.ts";
 import { HostSession, MAIN, fromHostError, toBase64, type HostTransport } from "./host.ts";
 import { connectorsOf } from "./connectors.ts";
 import { hostFetch } from "./http.ts";
@@ -1635,6 +1636,7 @@ export class Engine {
           ).keys.map((k) => k.key),
       }),
       files: () => filesOf(scope.session),
+      images: () => imagesOf(scope.session),
       ai: () => {
         this.#require("ai.tokens", "ai.generate", scope.caller);
         return aiOf(scope.session, () => ctx.files);

@@ -64,6 +64,7 @@ fn an_owner_gives_settings_and_turns_flags() {
     for args in [
         ["settings", "shop", "--set", "nope=1"],
         ["settings", "shop", "--set", "approval.above"],
+        ["settings", "shop", "--set", "approval.above=many"],
         ["settings", "none", "--set", "approval.above=1"],
     ] {
         let (code, _, text) = run(root, &args);

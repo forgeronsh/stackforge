@@ -77,6 +77,9 @@ export const limits = {
   blob_parts: 10_000,
   /** The longest an upload in parts stays open, in seconds. */
   blob_upload_seconds: 604_800,
+  /** A picture that `blob.resize` reads, and the longest side of what it writes. */
+  image_bytes: 33_554_432,
+  image_side: 4096,
   /** Queues: messages of 128 KB, batches of 100. */
   queue_message_bytes: 131_072,
   queue_batch: 100,
@@ -871,6 +874,33 @@ export const operations = {
     result: z.strictObject({ object: BlobObject }),
   },
   /**
+   * A picture made smaller, written beside the one it comes from: the bytes never pass through
+   * the app. JPEG, PNG and WebP; what a phone hides in a photo (the place, the camera) does not
+   * follow. `constraint_failed`: not a picture; `too_large`: more pixels than a host reads.
+   */
+  "blob.resize": {
+    kind: "blob",
+    args: z.strictObject({
+      key: BlobKey,
+      /** Where the picture goes, in place of the file there. */
+      to: BlobKey,
+      width: z.int().min(1).max(limits.image_side).optional(),
+      height: z.int().min(1).max(limits.image_side).optional(),
+      /** `cover` fills the width and the height, and cuts what goes past them. */
+      fit: z.enum(["inside", "cover"]).default("inside"),
+      /** Absent: a PNG when something shows through, a JPEG otherwise. */
+      format: z.enum(["jpeg", "png", "webp"]).optional(),
+      /** Of a JPEG. */
+      quality: z.int().min(1).max(100).default(80),
+      metadata: Metadata.optional(),
+    }),
+    result: z.strictObject({
+      object: BlobObject,
+      width: z.int().min(1),
+      height: z.int().min(1),
+    }),
+  },
+  /**
    * A short-lived address a browser (or any HTTP client) can GET or PUT the file at, with no
    * token and without the bytes passing through the app: for an upload or a download of a file
    * larger than a JSON call carries (`blob_json_bytes`). The host checks the app's declared size
@@ -1215,6 +1245,21 @@ export const operations = {
         .optional(),
       /** The mail with the same id leaves only if this one stays unread. */
       message: MessageId.optional(),
+      /**
+       * Shows it on the phones and computers its person added too, guarded by the Trust permission
+       * `notifications.push`. It opens the same `link`, and waits a minute for the person to see
+       * the notification in the app first.
+       */
+      push: z
+        .strictObject({
+          title: z.string().min(1).max(100),
+          body: z.string().max(300).optional(),
+          /** Takes the place of the one shown with the same tag (`deal-42`). */
+          tag: z.string().min(1).max(64).optional(),
+          /** Leaves at once, and may wake a sleeping phone. */
+          urgent: z.boolean().optional(),
+        })
+        .optional(),
     }),
     result: z.strictObject({
       id: z.string(),
