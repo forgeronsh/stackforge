@@ -519,6 +519,19 @@ pub struct Notification {
     pub tag: Option<String>,
     /// The message it tells (`msg_…`): its mail leaves only if this stays unread.
     pub message: Option<String>,
+    /// What the devices of the person show, when the app asked for it.
+    pub push: Option<Push>,
+}
+
+/// What the phones and computers a person added show of a notification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Push {
+    pub title: String,
+    pub body: Option<String>,
+    /// Takes the place of the one shown with the same tag.
+    pub tag: Option<String>,
+    /// Leaves at once, and may wake a sleeping phone.
+    pub urgent: bool,
 }
 
 /// When the mail of a message leaves.
@@ -901,6 +914,7 @@ impl Host {
                     link: None,
                     tag: Some(format!("quota.{name}")),
                     message: None,
+                    push: None,
                 });
             }
         }
@@ -1424,6 +1438,7 @@ impl Host {
                     link: None,
                     tag: Some("approval".to_owned()),
                     message: None,
+                    push: None,
                 });
             }
         }
@@ -1576,12 +1591,17 @@ impl Host {
         permission: &str,
         listener: Option<AiListener<'_>>,
     ) -> OpResult {
-        if !self.setup.grants.iter().any(|g| g == permission) {
+        let pushes = call.op == "notification.send" && call.args.get("push").is_some();
+        let missing = [permission]
+            .into_iter()
+            .chain(pushes.then_some("notifications.push"))
+            .find(|needed| !self.setup.grants.iter().any(|g| g == needed));
+        if let Some(missing) = missing {
             let error = HostError::new(
                 ErrorKind::PermissionDenied,
-                format!("The permission `{permission}` is not granted to this app."),
+                format!("The permission `{missing}` is not granted to this app."),
             )
-            .with_permission(permission);
+            .with_permission(missing);
             return self.deny(call, actor, None, error);
         }
         if self.integrity() == Integrity::Modified {
@@ -1859,6 +1879,12 @@ impl Host {
             link: text("link"),
             tag: text("tag"),
             message: text("message"),
+            push: args.get("push").map(|push| Push {
+                title: store::text(push, "title").unwrap_or_default().to_owned(),
+                body: store::text(push, "body").map(str::to_owned),
+                tag: store::text(push, "tag").map(str::to_owned),
+                urgent: push.get("urgent") == Some(&Value::Bool(true)),
+            }),
         };
         if self.setup.people.person(&notification.person).is_none() {
             return Err(HostError::new(

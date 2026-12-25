@@ -13,6 +13,7 @@ import {
   CONNECT_PATH,
   COMPANY_PATH,
   CONNECTED_PATH,
+  PUSH_PATH,
   WEBHOOK_BYTES,
   WEBHOOKS_PATH,
   bearerKey,
@@ -291,6 +292,7 @@ const SIGN_IN_PATHS = new Set([
   "/company/start",
   COMPANY_PATH,
   CONNECTED_PATH,
+  PUSH_PATH,
 ]);
 
 /** The body of a request, read no further than just past `most` bytes. */
@@ -316,7 +318,8 @@ async function bodyUpTo(request: Request, most: number): Promise<Uint8Array> {
 const FAVICON = /^\/favicon\.(?:ico|png|svg)$/;
 
 function signInPath(url: URL): boolean {
-  if (SIGN_IN_PATHS.has(url.pathname) || /^\/(?:passkey|approve)\//.test(url.pathname)) return true;
+  if (SIGN_IN_PATHS.has(url.pathname) || /^\/(?:passkey|approve|_sf\/push)\//.test(url.pathname))
+    return true;
   // The handshake's first half: `/?app=<slug>` hands a code to an app.
   return url.pathname === "/" && url.searchParams.has("app");
 }

@@ -6,6 +6,7 @@
 /// an exceptional permission (level `system`).
 pub const PERMISSIONS: &[(&str, &str, bool, bool)] = &[
     ("notifications.in-app", "standard", false, false),
+    ("notifications.push", "standard", false, false),
     ("actions.on-behalf", "standard", false, false),
     ("email.send", "sensitive", false, false),
     ("email.receive", "sensitive", false, false),

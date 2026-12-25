@@ -202,10 +202,14 @@ impl Members {
         conn.execute_batch(crate::machines::SCHEMA)?;
         conn.execute_batch(crate::webhooks::SCHEMA)?;
         conn.execute_batch(crate::company::SCHEMA)?;
+        conn.execute_batch(crate::devices::SCHEMA)?;
         conn.execute_batch(crate::settings::SCHEMA)?;
         // A store of before the mails waited for the notifications has no such column.
         if !conn.column_exists(None, "notification", "message")? {
             conn.execute_batch("ALTER TABLE notification ADD COLUMN message TEXT")?;
+        }
+        if !conn.column_exists(None, "notification", "pushed")? {
+            conn.execute_batch("ALTER TABLE notification ADD COLUMN pushed INTEGER")?;
         }
         if !conn.column_exists(None, "person", "phone")? {
             conn.execute_batch("ALTER TABLE person ADD COLUMN phone TEXT")?;
@@ -1024,6 +1028,9 @@ impl Members {
             "DELETE FROM app_session WHERE org_session = ?1",
             params![session],
         )?;
+        // Signed out: nothing shows any more on the browsers of this session.
+        self.conn
+            .execute("DELETE FROM device WHERE session = ?1", params![session])?;
         Ok(())
     }
 
@@ -1040,11 +1047,13 @@ impl Members {
             "UPDATE org_session SET revoked = 1 WHERE person = ?1",
             params![person],
         )?;
+        self.conn
+            .execute("DELETE FROM device WHERE person = ?1", params![person])?;
         Ok(())
     }
 
     /// Ends every session, every code, every connection of an MCP client, every key of a
-    /// machine and every webhook: after a restore, those ended since the backup would live again,
+    /// machine, every webhook and every device that shows pushes: after a restore, those ended since the backup would live again,
     /// and a copy would write to the services of the first.
     ///
     /// # Errors
@@ -1059,6 +1068,7 @@ impl Members {
              DELETE FROM oauth_code;
              DELETE FROM machine_key;
              DELETE FROM webhook_out;
+             DELETE FROM device;
              UPDATE org_session SET revoked = 1;
              COMMIT;",
         )?;

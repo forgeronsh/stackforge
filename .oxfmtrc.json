@@ -17,6 +17,7 @@
     "schemas/**",
     "crates/sf-serve/src/sign-in.css",
     "crates/sf-serve/src/codemode-runner.mjs",
+    "crates/sf-serve/src/push-*.js",
     "packages/provider-cloudflare/src/kit-css.ts",
     "packages/provider-cloudflare/src/console-css.ts"
   ]

@@ -4082,6 +4082,32 @@
                 "message": {
                   "type": "string",
                   "pattern": "^msg_[A-Za-z0-9_-]{1,64}$"
+                },
+                "push": {
+                  "type": "object",
+                  "properties": {
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    "body": {
+                      "type": "string",
+                      "maxLength": 300
+                    },
+                    "tag": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "urgent": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "title"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
