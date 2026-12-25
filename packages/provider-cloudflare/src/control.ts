@@ -40,6 +40,7 @@ import type {
 import type SealService from "./seal-worker.ts";
 import { addSeal } from "./seal.ts";
 import { blobKey, r2BlobStore, type BlobStore } from "./deploys.ts";
+import { tryCompute } from "./compute-smoke.ts";
 import { tryFiles } from "./files.ts";
 import {
   DECISIONS,
@@ -2075,6 +2076,15 @@ export class ControlObject extends DurableObject<ControlBindings> {
     const bucket = this.env.SF_BLOB_BUCKET;
     const message = bucket === undefined ? "No bucket keeps the files." : await tryFiles(bucket);
     return message === null ? { ok: true } : { ok: false, message };
+  }
+
+  /** Runs a small script in a real box of `compute()`, for the smoke test after their deploy. */
+  async smokeCompute(
+    size: "small" | "medium" | "large",
+  ): Promise<{ ok: boolean; bound: boolean; message?: string; seconds?: number }> {
+    if (this.env.SF_COMPUTE_SMALL === undefined) return { ok: false, bound: false };
+    const { message, seconds } = await tryCompute(this.env, size);
+    return { ok: message === null, bound: true, seconds, ...(message === null ? {} : { message }) };
   }
 
   /**

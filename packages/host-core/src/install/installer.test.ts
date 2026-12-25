@@ -104,6 +104,8 @@ interface Version {
   /** Sealed by the organization alone, without the build. */
   noBuild?: boolean;
   bridges?: unknown;
+  /** The timeout of its compute, in seconds. */
+  compute?: number;
 }
 
 const NOTES: [string, string] = [
@@ -127,7 +129,12 @@ async function bundle(v: Version): Promise<Map<string, Uint8Array<ArrayBuffer>>>
     text(
       JSON.stringify({
         app: { id: APP, version: v.version },
-        resources: { database: {} },
+        resources: {
+          database: {},
+          ...(v.compute === undefined
+            ? {}
+            : { computes: { "notes.count": { timeoutSeconds: v.compute } } }),
+        },
         permissions: v.permissions ?? { "db.notes": { level: "standard" } },
         ...(v.bridges === undefined ? {} : { bridges: v.bridges }),
       }),
@@ -218,6 +225,7 @@ class FakeRuntime implements InstallRuntime {
   restores = 0;
   consumers?: InstallRuntime["consumers"];
   lostSettings?: InstallRuntime["lostSettings"];
+  computes?: InstallRuntime["computes"];
   async restorePoint() {
     return { ran: [...this.ran], rows: [...this.rows] };
   }
@@ -269,6 +277,16 @@ describe("the installer of the Organization Host", () => {
       kind: "already-live",
     });
     expect(installer.state.lastSeq).toBe(2);
+  });
+
+  it("refuses a compute it has no box for, or that may run longer than allowed", async () => {
+    const { runtime, installer } = setup();
+    const hour = await bundle({ version: "1.0.0", migrations: [NOTES], compute: 3_600 });
+    expect(await refusal(installer.receive(hour, {}, policy(), NOW))).toBe("SF7009");
+    runtime.computes = { seconds: 3_600 };
+    const longer = await bundle({ version: "1.0.0", migrations: [NOTES], compute: 3_601 });
+    expect(await refusal(installer.receive(longer, {}, policy(), NOW))).toBe("SF7009");
+    expect(await installer.receive(hour, {}, policy(), NOW)).toMatchObject({ kind: "live" });
   });
 
   it("refuses migrations no Forgeron build checked, and an announced schema that differs", async () => {

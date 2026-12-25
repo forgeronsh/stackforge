@@ -200,8 +200,12 @@ import { FILE_URL_PATH, signFileUrl, type UploadAnswer } from "./file-url.ts";
 import type { Loader } from "./loader.ts";
 import { pictures } from "./pictures.ts";
 import { backUpFiles, prefixOf, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
-import { driveCompute, PARALLEL_COMPUTES, type Box } from "./compute-driver.ts";
-import type { ComputeObject } from "./computes.ts";
+import {
+  computeBox,
+  driveCompute,
+  PARALLEL_COMPUTES,
+  type ComputeBindings,
+} from "./compute-driver.ts";
 import type { PlatformMail } from "./http.ts";
 import { PROOF_MAX, Proofs, type ProofGiven } from "./proof.ts";
 import { CLOUD_QUOTAS, UNLIMITED_APPS } from "./quotas.ts";
@@ -235,7 +239,7 @@ import { socketTo } from "./sockets.ts";
 import { durableSql } from "./sql.ts";
 
 /** The bindings the platform worker gives its hosts. */
-export interface HostBindings {
+export interface HostBindings extends ComputeBindings {
   SF_APP_HOST: DurableObjectNamespace<AppHostObject>;
   SF_DATABASE: DurableObjectNamespace<DatabaseObject>;
   /** The European bucket of the apps' files (`blob.*`); absent, an App Host keeps them in its SQLite. */
@@ -251,10 +255,6 @@ export interface HostBindings {
   SF_BACKUP_KEY?: string;
   /** The Organization's Org Host, which serves the directory of people and teams. */
   SF_ORG_HOST?: DurableObjectNamespace<DirectoryHost>;
-  /** The boxes of `compute()` by size, a Worker of their own; absent, no app that asks for them installs. */
-  SF_COMPUTE_SMALL?: DurableObjectNamespace<ComputeObject>;
-  SF_COMPUTE_MEDIUM?: DurableObjectNamespace<ComputeObject>;
-  SF_COMPUTE_LARGE?: DurableObjectNamespace<ComputeObject>;
 }
 
 /** The platform's domains, as its bindings say them; `null` on a server without one. */
@@ -2225,12 +2225,6 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return { held: this.#held, later: { runs: later.map(attemptOf), wake } };
   }
 
-  /** The box of a compute of that size; undefined where the platform has none. */
-  #boxes(size: Compute["size"]): DurableObjectNamespace<ComputeObject> | undefined {
-    if (size === "small") return this.env.SF_COMPUTE_SMALL;
-    return size === "medium" ? this.env.SF_COMPUTE_MEDIUM : this.env.SF_COMPUTE_LARGE;
-  }
-
   /** The script of a compute, in the version that serves. The platform worker's subclass reads it. */
   protected async computeScript(_path: string): Promise<Uint8Array<ArrayBuffer> | null> {
     return null;
@@ -2280,11 +2274,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const base = prefixOf(this.ctx.id.toString(), WORK_DATABASE);
     const tried = await driveCompute(`${this.ctx.id.toString()}\n${one.run}\n${one.step}`, one, {
       declared: config.computes ?? {},
-      box: (size, id) => {
-        const boxes = this.#boxes(size);
-        if (boxes === undefined) throw new Error("This platform has no box for compute().");
-        return boxes.get(boxes.idFromName(id)) as unknown as Box;
-      },
+      box: (size, id) => computeBox(this.env, size, id),
       script: (path) => this.computeScript(path),
       read: async (key) => {
         const object = await bucket?.get(base + key);

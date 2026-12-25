@@ -216,15 +216,20 @@ export class Quotas {
 
   /**
    * When (ms) a compute of `seconds` at most fits in what is left of the day; null when it does now.
-   * One longer than the whole quota waits for all of it.
+   * One longer than the whole quota waits for all of it, and gets no more ({@link computeSeconds}).
    */
   computeAgain(seconds: number): number | null {
     const limit = this.limit("compute_seconds");
     if (limit === null) return null;
-    const need = Math.min(seconds, limit);
+    const need = this.computeSeconds(seconds);
     const { state, now } = this.#options;
     if (need > 0 && state.rateUsed("host:compute_seconds") + need <= limit) return null;
     return now() + state.rateWait("host:compute_seconds", limit, Math.max(need, 1), DAY) * 1000;
+  }
+
+  /** How long a compute that asks for `seconds` may run: never more than the whole day's quota. */
+  computeSeconds(seconds: number): number {
+    return Math.min(seconds, this.limit("compute_seconds") ?? seconds);
   }
 
   /** Counts the seconds a compute took. */

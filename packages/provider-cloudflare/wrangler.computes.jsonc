@@ -1,18 +1,14 @@
 // The boxes of `compute()` on Forgeron Cloud (src/computes-worker.ts): one Durable Object per
 // compute, with its container, a fresh machine without Internet that runs one script.
 //
-// NOT IN SERVICE. No workflow deploys this file, and the platform (wrangler.jsonc) has no binding to it, so that
-// it refuses to install an app that has a compute. A container is paid by the second. To put it in service, once
-// the owner agreed to the cost:
-//
-//   1. bunx wrangler@4.176.0 deploy --config wrangler.computes.jsonc   (Docker must run)
-//   2. in wrangler.jsonc, in every environment, the three bindings, then a deploy of the platform:
-//      { "name": "SF_COMPUTE_SMALL", "class_name": "SmallCompute", "script_name": "forgeron-computes" }
-//      { "name": "SF_COMPUTE_MEDIUM", "class_name": "MediumCompute", "script_name": "forgeron-computes" }
-//      { "name": "SF_COMPUTE_LARGE", "class_name": "LargeCompute", "script_name": "forgeron-computes" }
+// The workflow `deploy-computes.yml` deploys it, by hand: after a change to the image, to the server
+// in it (`crates/sf-compute/python`) or to `src/computes.ts`. The platform reaches it by the bindings
+// SF_COMPUTE_SMALL, _MEDIUM and _LARGE of wrangler.jsonc, so this Worker comes first; without them, it
+// refuses to install an app that has a compute.
 //
 // What bounds the cost: `compute_seconds` in src/quotas.ts (one hour a day for each app, one compute at
-// a time), and `max_instances` here for all of them.
+// a time), and `max_instances` here for all of them. A container is paid by the second. It runs in the
+// European Union, like the objects that ask for it.
 {
   "name": "forgeron-computes",
   "main": "src/computes-worker.ts",
@@ -26,6 +22,7 @@
       "image_build_context": "../../crates/sf-compute/python",
       "instance_type": "standard-1",
       "max_instances": 3,
+      "constraints": { "jurisdiction": "eu" },
     },
     {
       "class_name": "MediumCompute",
@@ -33,6 +30,7 @@
       "image_build_context": "../../crates/sf-compute/python",
       "instance_type": "standard-3",
       "max_instances": 3,
+      "constraints": { "jurisdiction": "eu" },
     },
     {
       "class_name": "LargeCompute",
@@ -40,6 +38,7 @@
       "image_build_context": "../../crates/sf-compute/python",
       "instance_type": "standard-4",
       "max_instances": 3,
+      "constraints": { "jurisdiction": "eu" },
     },
   ],
   "durable_objects": {
