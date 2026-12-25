@@ -18,6 +18,8 @@ export interface HostCallInput {
 
 export interface HostTransport {
   call(call: HostCallInput): Promise<HostReply>;
+  /** The answer as it comes: one JSON object per line, the last `{ type: "reply", reply }`. */
+  stream?(call: HostCallInput): Promise<ReadableStream<Uint8Array>>;
 }
 
 /** The resource name of the app's own database, kv, blob and queue on the host. */
@@ -37,6 +39,9 @@ const KINDS: Partial<Record<HostError["kind"], ErrorCode>> = {
   timeout: "UNAVAILABLE",
   unavailable: "UNAVAILABLE",
   integrity_degraded: "UNAVAILABLE",
+  budget_exhausted: "RATE_LIMITED",
+  model_refused: "FORBIDDEN",
+  ai_not_configured: "UNAVAILABLE",
 };
 
 /** `UNIQUE constraint failed: labels.teamId, labels.name`, as every SQLite says it. */
@@ -83,6 +88,7 @@ const READING = new Set(["GET", "HEAD"]);
 function repeatable(op: string, args: unknown): boolean {
   if (op === "schedule.at") return (args as { key?: string }).key !== undefined;
   if (op === "http.fetch") return READING.has((args as { method?: string }).method ?? "GET");
+  if (op === "ai.generate") return (args as { key?: string }).key !== undefined;
   if (op.startsWith("admin.")) return /\.(list|get|search|versions)$/.test(op);
   return !["queue.send", "queue.send_batch", "bridge.call", "approval.answer"].includes(op);
 }
@@ -119,6 +125,21 @@ export class HostSession {
     return this.#transport.call({ op, resource, args, ctx: this.#ctx });
   }
 
+  /** The answer as it comes; from a host that cannot, its reply alone. */
+  async stream(op: string, resource: string | null, args: unknown) {
+    if (!repeatable(op, args)) this.effects.add(op);
+    const call = { op, resource, args, ctx: this.#ctx };
+    if (this.#transport.stream !== undefined) return this.#transport.stream(call);
+    const reply = await this.#transport.call(call);
+    const line = new TextEncoder().encode(`${JSON.stringify({ type: "reply", reply })}\n`);
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(line);
+        controller.close();
+      },
+    });
+  }
+
   async call<T = any>(op: string, resource: string | null, args: unknown): Promise<T> {
     const reply = await this.reply(op, resource, args);
     if (!reply.ok) throw fromHostError(op, reply.error);
@@ -147,27 +168,39 @@ export function sqlValue(value: SqlValue): unknown {
 }
 
 /**
- * The SDK's own client of the HTTP binding of host-api/1: `POST /host-api/1/{op}`. Bun reaches a
+ * The SDK's own client of the HTTP binding of host-api/1: `POST /host-api/1/{op}`, and
+ * `POST /host-api/1/stream/{op}` for an answer as it comes. Bun reaches a
  * Unix socket with fetch's `unix` option; on Node, pass a transport (`connect`) instead.
  */
 export function httpTransport(host: { url: string; token: string }): HostTransport {
   const unix = host.url.startsWith("unix:") ? host.url.slice("unix:".length) : undefined;
   const base = unix === undefined ? host.url.replace(/\/$/, "") : "http://localhost";
+  const post = async (path: string, call: HostCallInput) => {
+    if (unix !== undefined && !("Bun" in globalThis)) {
+      throw new StackforgeError(
+        "UNAVAILABLE",
+        "Reaching the host over a Unix socket needs Bun; on Node, give createWorker a `connect`.",
+      );
+    }
+    const response = await fetch(`${base}/host-api/1/${path}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${host.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ resource: call.resource, args: call.args, ctx: call.ctx }),
+      ...(unix === undefined ? {} : { unix }),
+      // The host says when it gave up: Bun's own limit would cut a long answer.
+      timeout: false,
+    } as RequestInit);
+    return response;
+  };
   return {
-    async call(call) {
-      if (unix !== undefined && !("Bun" in globalThis)) {
-        throw new StackforgeError(
-          "UNAVAILABLE",
-          "Reaching the host over a Unix socket needs Bun; on Node, give createWorker a `connect`.",
-        );
-      }
-      const response = await fetch(`${base}/host-api/1/${call.op}`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${host.token}`, "content-type": "application/json" },
-        body: JSON.stringify({ resource: call.resource, args: call.args, ctx: call.ctx }),
-        ...(unix === undefined ? {} : { unix }),
-      } as RequestInit);
-      return (await response.json()) as HostReply;
+    call: async (call) => (await (await post(call.op, call)).json()) as HostReply,
+    async stream(call) {
+      const response = await post(`stream/${call.op}`, call);
+      if (response.ok && response.body !== null) return response.body;
+      const reply = (await response.json()) as HostReply;
+      throw reply.ok
+        ? new StackforgeError("UNAVAILABLE", "The host gave no stream.")
+        : fromHostError(call.op, reply.error);
     },
   };
 }

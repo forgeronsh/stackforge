@@ -72,13 +72,30 @@ stackforge host init … --with forgeron.json
 ```
 
 The server then reads what Forgeron revoked every fifteen minutes. A revoked version keeps running,
-the admins get a mail, `host status` shows it, and it can no longer be installed. With no way out to
+the admins get a mail, `host status` shows it, and it can no longer be installed. A version that is
+dangerous as it is (malware, a stolen key, a flaw in use) is paused instead: see below. With no way out to
 the Internet, write `revocations = ""` under `[trust]` and bring the list yourself:
 
 ```bash
 curl -o revocations.json https://console.forgeron.sh/v1/revocations
 stackforge host revocations revocations.json
 ```
+
+## Pausing an app
+
+A paused app keeps its data and runs nothing: its pages, API, jobs, workflows, webhooks and mails
+stop. Its people read why. What it missed on a schedule is not made up; its queued work goes on
+when it runs again.
+
+```bash
+stackforge host pause notes --message "Back on Monday"
+stackforge host resume notes
+```
+
+When Forgeron paused it, installing another version starts it again at once. Until then,
+`host resume notes --message "why"` runs the stopped version for 72 hours, unless it is malware.
+The mails the stopped version wrote wait for you: `stackforge host held-mails notes`, then `send` or
+`drop`. The hub, Administration and the apps only your own key sealed are never paused by Forgeron.
 
 ## The people
 

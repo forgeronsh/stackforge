@@ -32,3 +32,5 @@ export const teamsApi = publicApi("teams", ({ teams, statuses, labels }) => ({
 /** The queries pages of other modules call, as types (nothing of the server reaches them). */
 export type { getTeam } from "./queries/get-team.query.ts";
 export type { listTeams } from "./queries/list-teams.query.ts";
+export type { listPeople } from "./queries/list-people.query.ts";
+export type { lookup } from "./queries/lookup.query.ts";

@@ -1,0 +1,87 @@
+{
+  "read_at": "2026-12-24",
+  "sources": {
+    "anthropic": "https://platform.claude.com/docs/en/about-claude/pricing",
+    "openai": "https://developers.openai.com/api/docs/pricing"
+  },
+  "unit": "millionths of a US dollar per million tokens",
+  "prices": {
+    "anthropic": {
+      "claude-fable-5-2": {
+        "input": 8000000,
+        "output": 40000000,
+        "cached": 200000,
+        "cache_write": 10000000
+      },
+      "claude-opus-5-6": {
+        "input": 4000000,
+        "output": 20000000,
+        "cached": 200000,
+        "cache_write": 5000000
+      },
+      "claude-sonnet-5-6": {
+        "input": 2000000,
+        "output": 10000000,
+        "cached": 100000,
+        "cache_write": 2500000
+      },
+      "claude-haiku-5-5": {
+        "input": 100000,
+        "output": 500000,
+        "cached": 10000,
+        "cache_write": 125000,
+        "above": {
+          "tokens": 100000,
+          "input": 500000,
+          "output": 2500000,
+          "cached": 50000,
+          "cache_write": 625000
+        }
+      }
+    },
+    "openai": {
+      "gpt-6.3-astra": {
+        "input": 8000000,
+        "output": 40000000,
+        "cached": 400000,
+        "cache_write": 10000000,
+        "above": { "tokens": 272000, "input": 16000000, "output": 60000000, "cached": 800000 }
+      },
+      "gpt-6.2-astra": {
+        "input": 8000000,
+        "output": 40000000,
+        "cached": 400000,
+        "cache_write": 10000000,
+        "above": { "tokens": 272000, "input": 16000000, "output": 60000000, "cached": 800000 }
+      },
+      "gpt-6.2-sol": {
+        "input": 2000000,
+        "output": 10000000,
+        "cached": 100000,
+        "cache_write": 2500000,
+        "above": { "tokens": 272000, "input": 4000000, "output": 15000000, "cached": 200000 }
+      },
+      "gpt-6.1-sol": {
+        "input": 2000000,
+        "output": 10000000,
+        "cached": 100000,
+        "cache_write": 2500000,
+        "above": { "tokens": 272000, "input": 4000000, "output": 15000000, "cached": 200000 }
+      },
+      "gpt-6.1-terra": {
+        "input": 1000000,
+        "output": 5000000,
+        "cached": 50000,
+        "cache_write": 1250000,
+        "above": { "tokens": 272000, "input": 2000000, "output": 7500000, "cached": 100000 }
+      },
+      "gpt-6-luna": {
+        "input": 100000,
+        "output": 500000,
+        "cached": 10000,
+        "cache_write": 125000,
+        "above": { "tokens": 272000, "input": 200000, "output": 750000, "cached": 20000 }
+      }
+    }
+  }
+}
