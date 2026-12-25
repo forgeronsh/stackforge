@@ -13,7 +13,7 @@ backup has it. Its data waits 30 days, then is erased for good.
 | Command | What it does |
 | ------- | ------------ |
 | `stackforge org removed` | Lists the removed apps, and until when each can be put back |
-| `stackforge org put-back acme.crm` | Puts it back, with its data, its access and its secrets |
+| `stackforge org put-back acme.crm` | Puts it back, with its data, its access, its settings and its secrets |
 | `stackforge org remove acme.crm --keep-days 90` | Keeps its data 90 days from its removal, 0 to 365; works on an app already removed |
 | `stackforge org remove acme.crm --keep-days 0` | Erases it now |
 
