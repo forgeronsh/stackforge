@@ -25,7 +25,7 @@ export interface WaitingItem {
 
 export const keyOf = (item: WaitingItem) => `${item.app}/${item.run}/${item.step}`;
 
-export class WaitingError extends Error {
+class WaitingError extends Error {
   readonly status: number;
 
   constructor(message: string, status: number) {
@@ -119,7 +119,7 @@ export function sentenceOf(items: ReadonlyArray<WaitingItem>, now: number): stri
 }
 
 /** An answer held for a moment: taken back, or sent. Only the first of the two counts. */
-export interface HeldAnswer {
+interface HeldAnswer {
   undo: () => void;
   send: () => void;
 }
