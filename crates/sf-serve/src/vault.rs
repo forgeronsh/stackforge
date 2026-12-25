@@ -75,6 +75,21 @@ pub(crate) fn forget_app(db: &Connection, app: &str) -> rusqlite::Result<()> {
         .map(|_| ())
 }
 
+/// Forgets what a person who is erased gave the apps, and that they did.
+pub(crate) fn forget_person(db: &Connection, person: &str) -> rusqlite::Result<()> {
+    db.execute_batch("PRAGMA secure_delete = ON")?;
+    for table in ["secrets", "changes"] {
+        db.execute(&format!("DELETE FROM {table} WHERE person = ?1"), [person])?;
+    }
+    for (table, column) in [("secrets", "updated_by"), ("changes", "by")] {
+        db.execute(
+            &format!("UPDATE {table} SET {column} = ?1 WHERE {column} = ?2"),
+            [sf_members::FORMER_MEMBER, person],
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) fn now() -> String {
     chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
@@ -135,6 +150,14 @@ impl Vault {
     /// When the store fails.
     pub fn forget_app(&self, app: &str) -> Result<(), VaultError> {
         Ok(forget_app(&self.db(), app)?)
+    }
+
+    /// Forgets what a person who is erased gave the apps: their secrets and connections.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn forget_person(&self, person: &str) -> Result<(), VaultError> {
+        Ok(forget_person(&self.db(), person)?)
     }
 
     /// The Vault of a state folder, opened once per process: the hosts, the Administration and

@@ -2,6 +2,8 @@ import {
   callbackPaths,
   type RunAdvance,
   type RunAdvanceReply as RunAdvanceReplySchema,
+  type PersonAsk,
+  type PersonAskReply,
   type RunReplay,
   type RunReplayReply,
 } from "@stackforge/contracts/host-api";
@@ -9,7 +11,7 @@ import type { z } from "zod";
 
 import { definitionOf, type Branded } from "./definition.ts";
 import { StackforgeError, isStackforgeError } from "./errors.ts";
-import { Engine, type Caller, type Delivery, type Sinks } from "./runtime/engine.ts";
+import { Engine, PERSON_JOB, type Caller, type Delivery, type Sinks } from "./runtime/engine.ts";
 import { httpTransport, type HostTransport } from "./runtime/host.ts";
 import { MCP_PATH, mcpEndpoint, offersMcp } from "./runtime/mcp.ts";
 import { OPENAPI_PATH, openApiFor } from "./runtime/openapi.ts";
@@ -34,6 +36,7 @@ import { RunRecorder, inRun, print, printLine } from "./runtime/telemetry.ts";
  *   lists the interface "mcp". Same actor, access and engine as the API.
  * - POST /__stackforge/host/run: the host hands over one attempt of a run, an event for a
  *   handler, a timer or a cron (contract C4); /schedule and /queue: the same from an older host.
+ * - POST /__stackforge/host/person: the host asks for the copy or the erasure of a person.
  *
  * The front door sets x-stackforge-request-id, x-stackforge-ticket and x-stackforge-actor
  * (JSON { kind, id, levels, name?, teams?, locale?, time_zone? }) and strips them from what a client sends. In dev, a request
@@ -309,6 +312,33 @@ export function createWorker(options: WorkerOptions) {
         } catch (error) {
           const why = isStackforgeError(error) ? `${error.code}: ${error.message}` : String(error);
           return json(200, { state: "failed", error: why } satisfies RunReplayReply);
+        }
+      }
+
+      if (url.pathname === callbackPaths["person.ask"] && request.method === "POST") {
+        const { ask, person, ticket } = (await request.json()) as PersonAsk;
+        const host: Caller = {
+          person: { kind: "job", id: PERSON_JOB, levels: [] },
+          requestId,
+          recorder,
+          ...where,
+          ...(capability !== undefined
+            ? { transport: capability }
+            : ticket === undefined
+              ? {}
+              : { ticket }),
+        };
+        try {
+          if (ask === "export") {
+            const copy = await app.copyPerson(person, host);
+            return json(200, { state: "copy", ...copy });
+          }
+          const report = await app.erasePerson(person, host, { plan: ask === "plan" });
+          return json(200, { state: "report", ...report } satisfies PersonAskReply);
+        } catch (error) {
+          recorder.fail(error);
+          const why = isStackforgeError(error) ? `${error.code}: ${error.message}` : String(error);
+          return json(200, { state: "failed", error: why } satisfies PersonAskReply);
         }
       }
 

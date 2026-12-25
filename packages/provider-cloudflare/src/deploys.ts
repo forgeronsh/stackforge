@@ -77,6 +77,8 @@ export type DeployOrgHost = Remote<
     | "removalPlan"
     | "removeApp"
     | "putBackApp"
+    | "erasePerson"
+    | "exportPerson"
     | "appMails"
     | "mailSender"
     | "setMailSender"

@@ -12,7 +12,14 @@ import { euStub } from "./jurisdiction.ts";
 import { appCookie, cookieIn } from "./http.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { InstallPlace } from "./grants.ts";
-import type { AuditEvent, OpResult, QuotaName, QuotaView } from "@stackforge/contracts/host-api";
+import type {
+  AuditEvent,
+  OpResult,
+  PersonAsk,
+  PersonAskReply,
+  QuotaName,
+  QuotaView,
+} from "@stackforge/contracts/host-api";
 import type { MachineChange } from "@stackforge/contracts/machines";
 import type { WebhookChange } from "@stackforge/contracts/webhooks-out";
 import {
@@ -102,6 +109,13 @@ import { openSecret, sealSecret, vaultKey } from "./vault.ts";
 import { WEBHOOK_SCHEMA, WebhookError, WebhookStore, type WebhookView } from "./webhooks-out.ts";
 import { dumpRows, dumpTables, insertRows, loadTables, type TableDump } from "./dump.ts";
 import { ErasureRegister, registerPrefix } from "./erasures.ts";
+import {
+  forgetMember,
+  memberCopy,
+  type AppUnable,
+  type PersonErasure,
+  type PersonExport,
+} from "./person.ts";
 import { domainsOf, ownDomainsOf } from "./hosts.ts";
 import type { MailSender } from "./smtp.ts";
 import { MAIL_PASSWORD } from "./smtp-mailer.ts";
@@ -1893,6 +1907,93 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     });
   }
 
+  /** The id of a person, by it or by their address; `null` when unknown. */
+  #whoIs(person: string): string | null {
+    const row = this.#rows(
+      "SELECT id FROM person WHERE id = ? OR email = ?",
+      person,
+      normalizeEmail(person),
+    )[0];
+    return row === undefined ? null : String(row[0]);
+  }
+
+  /** What each app answers about a person, and those that could not. A removed one is not asked. */
+  async #askApps(person: string, ask: PersonAsk["ask"]) {
+    const { storage } = this.#place();
+    const removed: AppUnable[] = this.removedApps().map(({ app }) => ({
+      app,
+      why: "it is removed, and its data waits: put it back or erase it",
+    }));
+    const asked = async (app: string): Promise<PersonAskReply> => {
+      try {
+        // The copy of a row is any JSON: too deep for the types of a call between objects.
+        const host = this.#appHost(storage, app) as unknown as {
+          askPerson(person: string, ask: PersonAsk["ask"]): Promise<PersonAskReply>;
+        };
+        return await host.askPerson(person, ask);
+      } catch (error) {
+        return { state: "failed", error: String(error) };
+      }
+    };
+    const answers = await Promise.all(
+      this.#hostedApps().map(async (app) => ({ app, reply: await asked(app) })),
+    );
+    return { answers, removed };
+  }
+
+  /** The copy of all that is held of a person, by id or address; `null` when unknown. */
+  async exportPerson(who: string): Promise<PersonExport | null> {
+    const person = this.#whoIs(who);
+    if (person === null) return null;
+    const { answers, removed } = await this.#askApps(person, "export");
+    const copy: PersonExport = {
+      person: memberCopy(this.ctx.storage, person),
+      apps: {},
+      unable: removed,
+    };
+    for (const { app, reply } of answers)
+      if (reply.state === "copy") copy.apps[app] = { about: reply.about, mentions: reply.mentions };
+      else copy.unable.push({ app, why: reply.state === "failed" ? reply.error : "" });
+    return copy;
+  }
+
+  /**
+   * Erases a person for good, by id or address: in each app, then in the Organization. They are
+   * shut out first. While an app was unable to, the Organization keeps who they are, so that it can
+   * be asked again; `force` goes on without it. `plan`: says what that would do, and does nothing.
+   */
+  erasePerson(
+    who: string,
+    { plan = false, force = false }: { plan?: boolean; force?: boolean } = {},
+  ): Promise<PersonErasure | null | { refused: string }> {
+    const work = async (): Promise<PersonErasure | null | { refused: string }> => {
+      const id = this.#whoIs(who);
+      const person = id === null ? null : this.person(id);
+      if (id === null || person === null) return null;
+      const admins = this.people().filter((p) => !p.disabled && p.teams.includes(ADMIN_TEAM));
+      if (admins.length === 1 && admins[0]?.id === id)
+        return { refused: `${person.email} is the only admin: name another one first.` };
+      if (!plan) this.setActive(id, false);
+      const at = Date.now();
+      const { answers, removed } = await this.#askApps(id, plan ? "plan" : "erase");
+      const done: PersonErasure = {
+        person: { id, email: person.email, name: person.name },
+        apps: {},
+        unable: removed,
+        erased: false,
+      };
+      for (const { app, reply } of answers)
+        if (reply.state === "report")
+          done.apps[app] = { deleted: reply.deleted, replaced: reply.replaced, kept: reply.kept };
+        else done.unable.push({ app, why: reply.state === "failed" ? reply.error : "" });
+      if (plan || (done.unable.length > 0 && !force)) return done;
+      await this.#erasures()?.add({ kind: "person", person: id, at });
+      this.ctx.storage.transactionSync(() => forgetMember(this.ctx.storage, id));
+      return { ...done, erased: true };
+    };
+    return plan ? work() : this.#alone(work);
+  }
+
   /** What was erased while a backup may hold it; `null` where nothing is backed up. */
   #erasures(): ErasureRegister | null {
     if (this.backupStore() === null || this.env.SF_BACKUP_KEY === undefined) return null;
@@ -2948,7 +3049,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
    * Puts the Organization back as a backup holds it: its people, teams, grants, apps and each
    * app's data and version. Every session ends (people sign in again); the audit and the
    * install history are kept as they are. An app installed since the backup is erased. One that
-   * was removed since stays removed, with its data, and one that was erased does not come back.
+   * was removed since stays removed, with its data; an app or a person erased does not come back.
    *
    * The Organization as it is now is backed up first (`before`, to come back from a restore of
    * the wrong day). When that fails nothing is touched: `withoutBackup` goes on without it, for
@@ -2977,10 +3078,13 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       }
     const parts = backupPartsPrefix(org, key);
     let gone: Set<string>;
+    let people: string[];
     try {
-      const erased = await new ErasureRegister(store, secret, org).read();
+      const register = await new ErasureRegister(store, secret, org).read();
+      const erased = register.filter((e) => e.at >= Date.parse(backup.at));
+      people = erased.flatMap((e) => (e.kind === "person" ? [e.person] : []));
       gone = new Set([
-        ...erased.filter((e) => e.at >= Date.parse(backup.at)).map((e) => e.app),
+        ...erased.flatMap((e) => (e.kind === "app" ? [e.app] : [])),
         ...this.removedApps().map((r) => r.app),
       ]);
     } catch (error) {
@@ -3010,6 +3114,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       for (const app of gone)
         for (const table of APP_TABLES)
           this.ctx.storage.sql.exec(`DELETE FROM ${table} WHERE app = ?`, app);
+      for (const person of people) forgetMember(this.ctx.storage, person);
       // Its id, what it trusts and its safeguards (isolation mode, ...) stay as they are now: an
       // older backup neither lowers them nor makes it another instance.
       this.ctx.storage.sql.exec(

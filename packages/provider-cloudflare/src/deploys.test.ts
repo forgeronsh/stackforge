@@ -345,6 +345,15 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     ] as const)
       expect((await lea.call(method, path, body)).status).toBe(status);
     expect((await lea.call("GET", "/v1/orgs/moreau/removed")).body).toMatchObject({ apps: [] });
+    // What is held of a person, and their erasure.
+    await org("addPerson", { name: "Max", email: "max@moreau.fr" });
+    const max = "/v1/orgs/moreau/people/max%40moreau.fr";
+    const person = { email: "max@moreau.fr" };
+    expect(await lea.call("GET", max)).toMatchObject({ status: 200, body: { person } });
+    expect((await lea.call("GET", `${max}?copy=1`)).body).toMatchObject({ person });
+    expect((await lea.call("POST", max, { force: "yes" })).status).toBe(400);
+    expect((await lea.call("POST", max, { force: true })).body).toMatchObject({ erased: true });
+    expect((await lea.call("GET", max)).status).toBe(404);
     expect((await lea.call("GET", "/v1/orgs/moreau/apps/notes/logs/%zz")).status).toBe(400);
     // Its mails, and the addresses no app writes to any more.
     const mails = await lea.call("GET", "/v1/orgs/moreau/apps/notes/mails?limit=5");

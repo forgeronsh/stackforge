@@ -6,12 +6,10 @@
 import { openBackup, sealBackup, type BackupStore } from "./backup.ts";
 
 /** One thing erased. */
-export interface Erasure {
-  kind: "app";
-  app: string;
+export type Erasure = ({ kind: "app"; app: string } | { kind: "person"; person: string }) & {
   /** When, in ms: only the backups taken before still hold it. */
   at: number;
-}
+};
 
 /** Where the register of `org` is kept (outside `<org>/`, which lists backups). */
 export const registerPrefix = (org: string) => `${org}.erased/`;

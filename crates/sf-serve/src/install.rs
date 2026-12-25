@@ -173,6 +173,14 @@ impl LiveApp {
         self.current_slot().map(|s| s.metrics()).unwrap_or_default()
     }
 
+    /// What the app holds of a person, or their erasure; why it could not, for the operator.
+    pub(crate) async fn ask_person(&self, person: &str, ask: &str) -> Result<Value, String> {
+        if self.pause_now().is_some() {
+            return Err("it is paused".to_owned());
+        }
+        crate::app::ask_person(self, &self.tickets, person, ask).await
+    }
+
     /// Stops the app, what is in progress ending first (`within`), and closes its data.
     pub(crate) async fn stop(&self, within: Duration) {
         let slot = self.slot.write().ok().and_then(|mut s| s.take());
@@ -914,6 +922,7 @@ pub(crate) fn serve_admin(
         .route("/v1/apps/{app}", get(status).delete(remove))
         .route("/v1/removed", get(removed))
         .route("/v1/removed/{app}", post(put_back))
+        .route("/v1/people/{person}", get(person).post(erase_person))
         .route("/v1/apps/{app}/installs", post(install))
         .route("/v1/apps/{app}/approve", post(approve))
         .route("/v1/apps/{app}/decline", post(decline))
@@ -1233,6 +1242,55 @@ async fn removed(State(admin): State<Arc<Admin>>) -> Response {
         Ok(apps) => axum::Json(json!({ "apps": apps })).into_response(),
         Err(e) => failed(&e.to_string()),
     }
+}
+
+/// What erasing a person does; `?copy=1`: the copy of what is held of them.
+async fn person(
+    State(admin): State<Arc<Admin>>,
+    UrlPath(who): UrlPath<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    if query.as_deref() == Some("copy=1") {
+        return match admin.floor.export_person(&who).await {
+            Ok(Some(copy)) => axum::Json(copy).into_response(),
+            Ok(None) => nobody(&who),
+            Err(e) => failed(&e.to_string()),
+        };
+    }
+    erasure(&who, admin.floor.erase_person(&who, true, false).await)
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Erase {
+    /// Goes on without the apps that cannot.
+    force: bool,
+}
+
+async fn erase_person(
+    State(admin): State<Arc<Admin>>,
+    UrlPath(who): UrlPath<String>,
+    axum::Json(how): axum::Json<Erase>,
+) -> Response {
+    erasure(&who, admin.floor.erase_person(&who, false, how.force).await)
+}
+
+fn erasure(who: &str, done: std::io::Result<Option<Result<Value, String>>>) -> Response {
+    match done {
+        Ok(Some(Ok(report))) => axum::Json(report).into_response(),
+        Ok(Some(Err(refused))) => api_error(StatusCode::CONFLICT, "SF7001", &refused, &[]),
+        Ok(None) => nobody(who),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+fn nobody(who: &str) -> Response {
+    api_error(
+        StatusCode::NOT_FOUND,
+        "SF7001",
+        &format!("There is no {who} on this server."),
+        &[],
+    )
 }
 
 async fn put_back(State(admin): State<Arc<Admin>>, UrlPath(name): UrlPath<String>) -> Response {

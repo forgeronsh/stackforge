@@ -51,7 +51,7 @@ import type { Openness, OperationDefinition, RateLimit } from "../operations.ts"
 import type { MailStatusDelivery, WebhookDelivery } from "../trigger.ts";
 import { decode, toJson } from "./codec.ts";
 import { aiOf } from "./ai.ts";
-import { WriteConflict, Writes, kyselyFor, type Progress } from "./database.ts";
+import { WriteConflict, Writes, kyselyFor, select, type Progress } from "./database.ts";
 import { filesOf } from "./files.ts";
 import { HostSession, MAIN, fromHostError, toBase64, type HostTransport } from "./host.ts";
 import { connectorsOf } from "./connectors.ts";
@@ -69,9 +69,13 @@ import { forget, opening } from "./history.ts";
 import { giveInside } from "./inside.ts";
 import { eraseRows, keptSince, rowsOf } from "./guests.ts";
 import { linkTo, openedBy, type HeldLink } from "./links.ts";
+import { copyOf, erasePerson, type PersonCopy, type PersonReport } from "./people.ts";
 import { NIGHTLY_JOB, purge } from "./trash.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
 import { Course, answerOf, isFinal, type Replayed } from "./workflow.ts";
+
+/** The name of what the host does for a person, in the log. */
+export const PERSON_JOB = "_sf.person";
 
 /*
  * The one place where definitions run: the app's server (createWorker) and testApp both go
@@ -574,6 +578,31 @@ export class Engine {
     await dropFields(this.registry.tables, scope.writes, run.scheduledAt);
     await this.#forgetGuests(scope, run.scheduledAt);
     await this.#commit(scope, own === undefined ? {} : { end: true });
+  }
+
+  /** What the app holds of a person, for the copy they ask for. */
+  async copyPerson(person: string, caller: Caller): Promise<PersonCopy> {
+    const { writes } = this.#scope(PERSON_JOB, caller, "forbid");
+    return copyOf(this.registry.tables, writes, person);
+  }
+
+  /** Erases a person from the tables of the app; `plan`: says what that would do, and does nothing. */
+  async erasePerson(
+    person: string,
+    caller: Caller,
+    { plan = false }: { plan?: boolean } = {},
+  ): Promise<PersonReport> {
+    const { tables } = this.registry;
+    const { writes } = this.#scope(PERSON_JOB, caller, "batch");
+    const settle = async () => {
+      // A read sees the writes that wait, and a refused one refuses it.
+      if (plan) await select(writes, "SELECT 1", []);
+      else {
+        writes.forgetReads();
+        await writes.flush();
+      }
+    };
+    return erasePerson(tables, writes, person, this.now().toISOString(), settle);
   }
 
   /** Erases the guests who did not come for as long as the app keeps them, one by one. */

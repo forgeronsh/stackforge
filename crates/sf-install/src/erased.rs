@@ -8,8 +8,12 @@ use std::path::Path;
 use rusqlite::{Connection, params};
 use serde_json::json;
 
-/// One row erased: its table, its id, and when.
+/// One row erased: its table, its id, and when. Or a person erased, whom rows named: the table and
+/// the field (`issues/assigneeId`), and the id of the person.
 pub type Erased = (String, String, String);
+
+/// Who the rows that named a person erased name now (`FORMER_MEMBER` of the SDK).
+const FORMER: &str = "per_former";
 
 const TABLE: &str = "CREATE TABLE IF NOT EXISTS _sf_erased (\"table\" TEXT NOT NULL, row TEXT NOT NULL, at TEXT NOT NULL,
   PRIMARY KEY (\"table\", row)) WITHOUT ROWID";
@@ -142,6 +146,7 @@ fn again(conn: &mut Connection, erased: &BTreeSet<Erased>) -> rusqlite::Result<u
             )?;
         }
     }
+    rename(&all, &missing, &tables)?;
     // The words of these rows, in the search indexes.
     if tables.contains("_sf_search") {
         let names: Vec<String> = all
@@ -156,6 +161,63 @@ fn again(conn: &mut Connection, erased: &BTreeSet<Erased>) -> rusqlite::Result<u
     }
     all.commit()?;
     Ok(missing.len())
+}
+
+/// Puts a former member where the copy still names a person erased, alone or inside some JSON.
+fn rename(
+    conn: &Connection,
+    missing: &[&Erased],
+    tables: &BTreeSet<String>,
+) -> rusqlite::Result<()> {
+    let forget = |table: &str, field: &str, person: &str| {
+        let (table, f) = (quote(table), quote(field));
+        conn.execute(
+            &format!(
+                "UPDATE {table} SET {f} = CASE WHEN {f} = ?1 THEN ?2 ELSE replace({f}, ?3, ?4) END
+                   WHERE {f} = ?1 OR instr({f}, ?3) > 0"
+            ),
+            params![
+                person,
+                FORMER,
+                json!(person).to_string(),
+                json!(FORMER).to_string()
+            ],
+        )
+    };
+    let mut named = Vec::new();
+    for (place, person, _) in missing {
+        let Some((table, field)) = place.split_once('/') else {
+            continue;
+        };
+        let there: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+            [table, field],
+            |row| row.get(0),
+        )?;
+        if there {
+            named.push((table, field, person));
+        }
+    }
+    if named.is_empty() {
+        return Ok(());
+    }
+    // Without the row of `_sf_history_now` the triggers write nothing: they would keep the name.
+    let history = tables.contains("_sf_history");
+    if history {
+        conn.execute_batch("DELETE FROM _sf_history_now")?;
+    }
+    for (table, field, person) in &named {
+        forget(table, field, person)?;
+    }
+    if history {
+        conn.execute_batch("INSERT INTO _sf_history_now (one, at) VALUES (1, '')")?;
+        for person in named.iter().map(|n| n.2).collect::<BTreeSet<_>>() {
+            for field in ["by", "changes"] {
+                forget("_sf_history", field, person)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Erases in `copy`, an older copy of the database `live`, what was erased in `live` since. Both
@@ -189,8 +251,12 @@ mod tests {
         let list = |key: &str| case[key].as_array().unwrap().clone();
         let mut conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(TABLE).unwrap();
-        conn.execute_batch("CREATE TABLE _sf_history (\"table\" TEXT, row TEXT)")
-            .unwrap();
+        conn.execute_batch(
+            "CREATE TABLE _sf_history (\"table\" TEXT, row TEXT, by TEXT, changes TEXT);
+             CREATE TABLE _sf_history_now (one INTEGER, at TEXT, by TEXT);
+             INSERT INTO _sf_history_now VALUES (1, '', 'per_ada')",
+        )
+        .unwrap();
         for sql in list("tables") {
             conn.execute_batch(sql.as_str().unwrap()).unwrap();
         }
@@ -198,7 +264,8 @@ mod tests {
             for (event, row) in [("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD")] {
                 conn.execute_batch(&format!(
                     "CREATE TRIGGER \"{event}_{0}\" AFTER {event} ON {0} BEGIN
-                       INSERT INTO _sf_history VALUES ('{0}', {row}.id); END",
+                       INSERT INTO _sf_history SELECT '{0}', {row}.id, by, json_array({row}.id, by)
+                         FROM _sf_history_now; END",
                     table.as_str().unwrap()
                 ))
                 .unwrap();
@@ -228,7 +295,7 @@ mod tests {
                 "{table}"
             );
         }
-        let past = rows("SELECT DISTINCT \"table\", row FROM _sf_history ORDER BY 1, 2");
+        let past = rows("SELECT \"table\", row, by, changes FROM _sf_history ORDER BY 1, 2, rowid");
         assert_eq!(past, case["past"]);
     }
 }

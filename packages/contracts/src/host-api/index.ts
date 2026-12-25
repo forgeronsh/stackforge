@@ -19,6 +19,8 @@ export {
 } from "./ai.ts";
 export { AUDIT_CHECKPOINT_FORMAT, AuditCheckpoint, AuditEvent } from "./audit.ts";
 export {
+  PersonAsk,
+  PersonAskReply,
   QueueDelivery,
   QueueDeliveryReply,
   RunAdvance,

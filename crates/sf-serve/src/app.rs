@@ -710,6 +710,35 @@ async fn wake(upstream: &Arc<dyn Upstream>, sink: &Sink) -> Option<sf_front::Lea
 /// others waiting.
 const CALLBACK_WITHIN: Duration = Duration::from_secs(300);
 
+/// What the app holds of a person of the Organization, or their erasure (`person.ask`): the
+/// `report` or the `copy` it answers, or why it could not, for the operator.
+pub(crate) async fn ask_person(
+    upstream: &dyn Upstream,
+    tickets: &SignedTickets,
+    person: &str,
+    ask: &str,
+) -> Result<Value, String> {
+    let lease = upstream.acquire().await?;
+    let ticket = TicketIssuer::issue(tickets, Actor::Job("_sf.person".to_owned()))
+        .ok_or("no ticket could be issued")?;
+    let body = json!({ "type": "person.ask", "ticket": ticket, "person": person, "ask": ask });
+    let id = sf_front::request_id();
+    let reply = call_back(&lease.socket, "/__stackforge/host/person", &body, &id).await;
+    tickets.revoke(&ticket);
+    match reply {
+        Ok((404, _)) => Err("it was built before it could: update it".to_owned()),
+        Ok((200, mut answer)) => {
+            let state = answer.as_object_mut().and_then(|a| a.remove("state"));
+            if state.is_some_and(|state| state != "failed") {
+                return Ok(answer);
+            }
+            let why = answer.get("error").and_then(Value::as_str);
+            Err(why.unwrap_or("it gave no answer").to_owned())
+        }
+        other => Err(refusal(&other)),
+    }
+}
+
 /// The app's reply to a job, or why there is none, in words.
 async fn call_back(
     socket: &Path,

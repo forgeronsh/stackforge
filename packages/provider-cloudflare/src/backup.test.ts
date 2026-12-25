@@ -425,4 +425,67 @@ describe("backups of an Organization", () => {
     expect(await bucketKeys("globex.erased/")).toEqual([]);
     expect(await org("removedApps")).toEqual([]);
   }, 60_000);
+
+  it("erases a person from the apps and the Organization, and no backup brings them back", async () => {
+    await org("configureOrganization", { handle: "globex", root: trustRoot("globex") });
+    const v1 = await sealedBundle({
+      org: "globex",
+      app: "local.hello",
+      version: "1.0.0",
+      migrations: [GREETINGS],
+    });
+    const installed = await post("/__test/install?org=globex", {
+      files: v1.files,
+      update: { seq: 1 },
+    });
+    expect(installed).toMatchObject({ ok: true });
+    const add = async (name: string) => {
+      const id = (await org("addPerson", { name, email: `${name}@globex.test` })) as string;
+      await org("addToTeam", id, "admin");
+      return id;
+    };
+    const eve = await add("eve");
+    const erase = (who: string, how = {}) => org("erasePerson", who, how) as Promise<any>;
+    expect(await erase(eve)).toMatchObject({ refused: expect.stringContaining("only admin") });
+    expect(await erase("nobody@globex.test")).toBeNull();
+    const ann = await add("ann");
+    expect((await say(await signIn(ann), "Hi")).status).toBe(200);
+    const sent = await org("invite", "zoe@globex.test", [], ann);
+    expect(sent).toMatchObject({ email: "zoe@globex.test" });
+    const { key } = (await org("backup")) as { key: string };
+
+    expect(await org("exportPerson", "Ann@globex.test")).toMatchObject({
+      person: { id: ann, email: "ann@globex.test", teams: expect.arrayContaining(["admin"]) },
+      apps: { "local.hello": { about: {}, mentions: { greetings: [expect.any(String)] } } },
+      unable: [],
+    });
+    const apps = { "local.hello": { deleted: {}, replaced: { greetings: 1 }, kept: {} } };
+    const plan = { person: { id: ann }, apps, unable: [], erased: false };
+    expect(await erase("ann@globex.test", { plan: true })).toMatchObject(plan);
+    expect(await org("person", ann)).toMatchObject({ disabled: false });
+
+    // While an app cannot, they are shut out, and it can be asked again.
+    await org("setAppPause", "local.hello", { paused: true, message: null }, "acc");
+    const unable = [{ app: "local.hello", why: "it is paused" }];
+    expect(await erase(ann)).toMatchObject({ apps: {}, unable, erased: false });
+    expect(await org("person", ann)).toMatchObject({ disabled: true });
+    await org("setAppPause", "local.hello", { paused: false, message: null }, "acc");
+    expect(await erase(ann)).toMatchObject({ apps, unable: [], erased: true });
+    expect(await org("person", ann)).toBeNull();
+
+    expect(await org("restoreBackup", key, { withoutBackup: true })).toMatchObject({ ok: true });
+    expect(await org("person", ann)).toBeNull();
+    const { databases } = (await appHost("exportData")) as {
+      databases: { main: { rows: Record<string, unknown> } };
+    };
+    expect(JSON.stringify(databases.main.rows["greetings"])).toContain('"per_former"');
+    expect(await names(await signIn(eve))).toEqual(["Hi"]);
+
+    // An app that never answers does not hold the rest for ever.
+    const bob = await add("bob");
+    await org("setAppPause", "local.hello", { paused: true, message: null }, "acc");
+    expect(await erase(bob, { force: true })).toMatchObject({ unable, erased: true });
+    expect(await org("person", bob)).toBeNull();
+    await org("destroy");
+  }, 60_000);
 });
