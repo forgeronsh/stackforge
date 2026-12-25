@@ -50,6 +50,11 @@ const CONTRACTS: &[(&str, RoundTrip)] = &[
         "deploy-seal",
         round_trip::<sf_contract::deploy_seal::DeploySeal>,
     ),
+    (
+        "stop-order",
+        round_trip::<sf_contract::stop_order::StopOrder>,
+    ),
+    ("stop-lift", round_trip::<sf_contract::stop_lift::StopLift>),
     ("identity", round_trip::<sf_contract::identity::Identity>),
     (
         "install-package",
@@ -185,6 +190,10 @@ const TYPE_GAPS: &[(&str, &str)] = &[
     (
         "diagnostics/invalid/fix-without-edits.json",
         "typify does not carry minItems: a fix with no edit reads",
+    ),
+    (
+        "stop-order/invalid/no-version.json",
+        "typify does not carry minItems: an order that names no version stops nothing",
     ),
 ];
 
