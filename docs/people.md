@@ -47,7 +47,8 @@ the copy, and goes by itself after 35 days.
 
 An app that is paused, that was removed and still waits, or that was built by an older Stackforge
 cannot answer. The person then stays, signed out, until you settle it and run the command again; `--force` goes
-on without that app. The only admin of an Organization cannot be erased: name another one first.
+on without that app. The only admin of an Organization cannot be erased: name another one first. Neither can
+someone who is [held](holds.md).
 
 ## Test it
 

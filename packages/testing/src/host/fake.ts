@@ -44,6 +44,10 @@ import {
   type MailChoice,
   type OutgoingNotification,
   type Retention,
+  type HoldReason,
+  holdPeople,
+  holdRow,
+  releaseRow,
   retentionOf,
   setRetention,
   type SqlDriver,
@@ -145,6 +149,7 @@ export class HostFake {
   readonly #host: Host;
   /** The addresses that sent a mail back: the next ones do not leave for them. */
   readonly #blocked = new Set<string>();
+  readonly #heldPeople = new Map<string, HoldReason>();
   /** The database that keeps the app's runs, beside its tables. */
   #work: SqlDriver | undefined;
   readonly #now: () => string;
@@ -456,6 +461,32 @@ export class HostFake {
       list: () => retentionOf(driver, now),
       set: (table, days) => setRetention(driver, table, days, { now, sure: true }),
     };
+  }
+
+  /** Holds a row, or a person, as an admin does; gives what ends it. Throws when there is no such row. */
+  hold(what: { table: string; row: string } | { person: string }, why: string): () => void {
+    const driver = this.#work;
+    if (driver === undefined) throw new TypeError("This host has no database.");
+    const reason: HoldReason = { why, at: this.#now(), by: "admin" };
+    if ("person" in what) {
+      const held = this.#heldPeople;
+      held.set(what.person, reason);
+      const tell = () =>
+        driver.transaction(() =>
+          holdPeople(
+            driver,
+            [...held].map(([person, given]) => ({ person, ...given })),
+          ),
+        );
+      tell();
+      return () => {
+        held.delete(what.person);
+        tell();
+      };
+    }
+    if (!driver.transaction(() => holdRow(driver, { ...what, ...reason })))
+      throw new TypeError(`\`${what.table}\` has no row \`${what.row}\`.`);
+    return () => void driver.transaction(() => releaseRow(driver, what.table, what.row));
   }
 
   /** Answers one call. Never rejects for a refusal: every failure is a HostReply. */

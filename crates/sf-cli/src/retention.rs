@@ -6,7 +6,7 @@ use sf_core::exit::Exit;
 use sf_diagnostics::Finding;
 use sf_term::Term;
 
-use crate::cli::{KeepArgs, OrgRetentionArgs};
+use crate::cli::{KeepArgs, KeepAudit, OrgAuditRetentionArgs, OrgRetentionArgs};
 use crate::codes;
 use crate::failure::Failure;
 
@@ -17,6 +17,47 @@ pub fn org(term: &Term, args: &OrgRetentionArgs) -> Result<Exit, Failure> {
         Some(set) => cloud.post_ok(&path, set),
         None => cloud.get(&path),
     })
+}
+
+/// `stackforge org audit-retention`.
+pub fn org_audit(term: &Term, args: &OrgAuditRetentionArgs) -> Result<Exit, Failure> {
+    let (cloud, path) = crate::holds::cloud_path(&args.at, "audit")?;
+    audit(term, &args.keep, |set| match set {
+        Some(set) => cloud.post_ok(&path, set),
+        None => cloud.get(&path),
+    })
+}
+
+/// Sets how long the audit log is kept, if asked, and says it.
+pub fn audit(
+    term: &Term,
+    keep: &KeepAudit,
+    call: impl Fn(Option<&Value>) -> Result<Value, Failure>,
+) -> Result<Exit, Failure> {
+    let found = if keep.days.is_none() && !keep.forever {
+        call(None)?
+    } else {
+        let done = call(Some(&json!({ "days": keep.days, "sure": keep.confirm })))?;
+        let gone = done.get("gone").and_then(Value::as_i64).unwrap_or(0);
+        if gone > 0 && !keep.confirm {
+            return Err(Failure::new(
+                Finding::error(
+                    codes::NEEDS_ANSWER,
+                    format!(
+                        "{gone} events of the audit log are older than that: they would be erased for good the next night."
+                    ),
+                )
+                .help("add --confirm to go on"),
+            ));
+        }
+        done
+    };
+    let days = found.get("days").and_then(Value::as_i64);
+    term.line(&match days {
+        Some(days) => format!("  The audit log keeps an event {days} days."),
+        None => "  The audit log is kept without end.".to_owned(),
+    });
+    Ok(term.end(Exit::Done, json!({ "days": days })))
 }
 
 /// Sets what `keep` asks, if anything, and says how long each table keeps its rows. `call` asks the

@@ -15,7 +15,7 @@ Without `after`, it is `createdAt`. A row where the date is null stays.
 
 Each night, the rows whose time is over are [erased for real](erase-a-row.md): trash and history included,
 with the rows that point at them with `onDelete: "cascade"`. A row that another one still points at stays
-until it no longer does. Files, `kv` and mails are not erased with a row.
+until it no longer does, and so does one that an admin [holds](holds.md). Files, `kv` and mails are not erased with a row.
 
 ## The admin decides
 
@@ -31,6 +31,21 @@ stackforge org retention acme.people --table employees --declared     # what the
 When rows are already older than the new time, the command says how many and asks for `--confirm employees`.
 On your own server, use `stackforge host retention`. A later version of the app does not change what an admin
 chose, unless it counts from another date, and neither does a backup put back.
+
+## The audit log
+
+What the apps were allowed or refused, and who asked, is kept without end, unless the owner decides
+otherwise:
+
+```bash
+stackforge org audit-retention                # how long it is kept
+stackforge org audit-retention --days 365     # 30 at least
+stackforge org audit-retention --forever
+```
+
+On your own server, use `stackforge host audit-retention`. Each night, the older events of every
+app go, and an `audit.cut` event says where the log starts since, so that `stackforge
+audit verify` still tells whether anything else was taken away. While anything is [held](holds.md), none goes.
 
 ## A new version that keeps rows a shorter time
 

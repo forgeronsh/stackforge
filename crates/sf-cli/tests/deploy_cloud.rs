@@ -655,6 +655,24 @@ fn deploys_an_app_then_rolls_it_back() {
     let (code, events) = stackforge(&cloud, home.path(), dir, &args);
     assert_eq!(code, 0, "{events:?}");
     assert_eq!(end(&events)["tables"], serde_json::json!([]));
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["org", "holds"]);
+    assert_eq!(code, 0, "{events:?}");
+    assert_eq!(end(&events)["rows"], serde_json::json!([]));
+    for (args, days) in [
+        (vec!["org", "audit-retention"], serde_json::json!(null)),
+        (
+            vec!["org", "audit-retention", "--days", "365"],
+            serde_json::json!(365),
+        ),
+        (
+            vec!["org", "audit-retention", "--forever"],
+            serde_json::json!(null),
+        ),
+    ] {
+        let (code, events) = stackforge(&cloud, home.path(), dir, &args);
+        assert_eq!(code, 0, "{events:?}");
+        assert_eq!(end(&events)["days"], days);
+    }
     // Whoever joined nothing has nothing to copy, nor to erase.
     let nobody = "claire@moreau.test";
     for args in [

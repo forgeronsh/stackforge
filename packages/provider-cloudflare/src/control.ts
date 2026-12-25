@@ -2523,11 +2523,12 @@ export class ControlObject extends DurableObject<ControlBindings> {
   }
 
   /** Erases one instance beside the main one: its apps, data and backups, and nothing else. */
-  async removeInstance(address: string): Promise<boolean> {
+  async removeInstance(address: string): Promise<boolean | "held"> {
     if (readPlace(address)?.instance == null) return false;
     const { sql } = this.ctx.storage;
     if (sql.exec("SELECT 1 FROM instance WHERE address = ?", address).toArray().length === 0)
       return false;
+    if (await this.#holds(address)) return "held";
     // As an Organization: it stops answering first, and its row stays until all is erased.
     sql.exec("UPDATE instance SET deleting = 1 WHERE address = ?", address);
     await this.#domains().forget(address);
@@ -2537,18 +2538,26 @@ export class ControlObject extends DurableObject<ControlBindings> {
     return true;
   }
 
+  /** Whether something there is held (`setHold` of its Org Host): it cannot go meanwhile. */
+  async #holds(address: string): Promise<boolean> {
+    const { people, rows } = await this.#org(address).holds();
+    return people.length + rows.length > 0;
+  }
+
   /**
    * Deletes an Organization its owner names: it stops answering first, then everything it holds
    * is erased (apps, data, backups), in every instance. The handle is free again afterwards.
    */
-  async remove(handle: string, owner: string): Promise<{ ok: boolean }> {
+  async remove(handle: string, owner: string): Promise<{ ok: boolean; held?: true }> {
     const found = this.#find(handle);
     if (found === null || found.owner !== owner) return { ok: false };
-    // It stops answering now; if the erasing fails, the row stays, marked, for another try.
-    this.ctx.storage.sql.exec("UPDATE organization SET deleting = 1 WHERE handle = ?", handle);
     const others = this.ctx.storage.sql
       .exec("SELECT address FROM instance WHERE organization = ?", handle)
       .toArray();
+    for (const address of [handle, ...others.map((one) => String(one["address"]))])
+      if (await this.#holds(address)) return { ok: false, held: true };
+    // It stops answering now; if the erasing fails, the row stays, marked, for another try.
+    this.ctx.storage.sql.exec("UPDATE organization SET deleting = 1 WHERE handle = ?", handle);
     for (const { address } of others) await this.removeInstance(String(address));
     await this.#domains().forget(handle);
     await this.#org(handle).destroy();
