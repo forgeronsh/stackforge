@@ -38,9 +38,9 @@ export function actorHeader(p: {
 export const machineHeader = (m: { id: string; name: string; levels: string[] }): string =>
   JSON.stringify({ kind: "machine", machine: m.id, name: m.name, levels: m.levels });
 
-/** The `x-stackforge-actor` of a visitor nobody signed in. */
-export const visitorHeader = (id: string): string =>
-  JSON.stringify({ kind: "anyone", id, levels: [] });
+/** The `x-stackforge-actor` of somebody who is no member: a guest, or a visitor nobody signed in. */
+export const outsiderHeader = ({ kind, id }: { kind: "anyone" | "guest"; id: string }): string =>
+  JSON.stringify({ kind, id, levels: [] });
 
 /** Which instance the app runs in, for `ctx.instance`: said beside the main one only. */
 export const instanceHeader = (address: string): Record<string, string> => {

@@ -53,6 +53,7 @@
                 "job",
                 "none",
                 "anyone",
+                "guest",
                 "machine"
               ]
             },

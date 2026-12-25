@@ -517,6 +517,13 @@ const AnyoneActorSchema = z.strictObject({
   id: z.string().regex(/^v_[0-9a-f]{16}$/),
 });
 
+/** A guest of the app, who is no member of the Organization and exists in this app alone. */
+const GuestActorSchema = z.strictObject({
+  kind: z.literal("guest"),
+  // Named: in Rust, the `id` of two actors would otherwise be one type, of the first pattern.
+  id: idOf("gst").meta({ id: "GuestId" }),
+});
+
 /**
  * A program the Organization gave an account of its own (`sfk_` keys): what it may do is said app
  * by app, and it stays when the person who made it leaves.
@@ -545,6 +552,7 @@ export const TicketClaimsSchema = z
       UserActorSchema,
       JobActorSchema,
       AnyoneActorSchema,
+      GuestActorSchema,
       MachineActorSchema,
     ]),
     /** Seconds since the epoch. */

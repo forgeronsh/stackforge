@@ -1014,6 +1014,8 @@ impl<'de> ::serde::Deserialize<'de> for AppInfoSummary {
 pub enum Audience {
     #[serde(rename = "public")]
     Public,
+    #[serde(rename = "guests")]
+    Guests,
 }
 impl ::std::convert::TryFrom<&str> for Audience {
     type Error = self::error::ConversionError;
@@ -1033,6 +1035,7 @@ impl ::std::fmt::Display for Audience {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Public => f.write_str("public"),
+            Self::Guests => f.write_str("guests"),
         }
     }
 }
@@ -1041,6 +1044,7 @@ impl ::std::str::FromStr for Audience {
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
             "public" => Ok(Self::Public),
+            "guests" => Ok(Self::Guests),
             _ => Err("invalid value".into()),
         }
     }
@@ -2149,6 +2153,133 @@ impl<'de> ::serde::Deserialize<'de> for EventsHandlersValueModule {
             .map_err(|e: self::error::ConversionError| {
                 <D::Error as ::serde::de::Error>::custom(e.to_string())
             })
+    }
+}
+#[doc = "`Guests`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct Guests {
+    pub keep: GuestsKeep,
+    #[serde(rename = "signUp")]
+    pub sign_up: GuestsSignUp,
+}
+#[doc = "`GuestsKeep`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct GuestsKeep(::std::string::String);
+impl ::std::ops::Deref for GuestsKeep {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<GuestsKeep> for ::std::string::String {
+    fn from(value: GuestsKeep) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for GuestsKeep {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[1-9][0-9]{0,3} (days|months)$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[1-9][0-9]{0,3} (days|months)$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for GuestsKeep {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for GuestsKeep {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for GuestsKeep {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for GuestsKeep {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`GuestsSignUp`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum GuestsSignUp {
+    #[serde(rename = "invited")]
+    Invited,
+    #[serde(rename = "open")]
+    Open,
+}
+impl ::std::convert::TryFrom<&str> for GuestsSignUp {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for GuestsSignUp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for GuestsSignUp {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Invited => f.write_str("invited"),
+            Self::Open => f.write_str("open"),
+        }
+    }
+}
+impl ::std::str::FromStr for GuestsSignUp {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "invited" => Ok(Self::Invited),
+            "open" => Ok(Self::Open),
+            _ => Err("invalid value".into()),
+        }
     }
 }
 #[doc = "`Job`"]
@@ -3263,6 +3394,12 @@ pub struct Manifest {
     pub data: ::std::vec::Vec<DataAccess>,
     pub events: Events,
     pub format: ManifestFormat,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub guests: ::std::option::Option<Guests>,
     pub interfaces: ManifestInterfaces,
     pub jobs: ::std::collections::HashMap<ManifestJobsKey, Job>,
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
@@ -6730,10 +6867,91 @@ impl<'de> ::serde::Deserialize<'de> for TableModule {
     }
 }
 #[doc = "`TableOutside`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct TableOutside {
-    pub public: TableOutsidePublic,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub guests: ::std::option::Option<TableOutsideGuests>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub public: ::std::option::Option<TableOutsidePublic>,
+}
+#[doc = "`TableOutsideGuests`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct TableOutsideGuests {
+    pub own: TableOutsideGuestsOwn,
+}
+#[doc = "`TableOutsideGuestsOwn`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct TableOutsideGuestsOwn(::std::string::String);
+impl ::std::ops::Deref for TableOutsideGuestsOwn {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<TableOutsideGuestsOwn> for ::std::string::String {
+    fn from(value: TableOutsideGuestsOwn) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for TableOutsideGuestsOwn {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for TableOutsideGuestsOwn {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for TableOutsideGuestsOwn {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for TableOutsideGuestsOwn {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for TableOutsideGuestsOwn {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 #[doc = "`TableOutsidePublic`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, Eq, PartialEq)]

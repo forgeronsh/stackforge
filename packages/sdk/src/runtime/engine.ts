@@ -208,7 +208,7 @@ const MAX_TURN_MS = 2000;
 /** Who a run is for, as the host keeps it with the run. */
 const personOf = ({ person: { kind, id, levels, name, teams } }: Caller) => ({
   // Later, it is the work of the app: nobody is left to answer.
-  kind: kind === "anyone" || kind === "machine" ? ("none" as const) : kind,
+  kind: kind === "user" || kind === "job" ? kind : ("none" as const),
   id,
   levels: [...levels],
   name: name ?? null,
@@ -300,7 +300,12 @@ export class Engine {
   ): void {
     const { kind } = caller.person;
     if (options.audience === "public" && kind !== "none") return;
-    if (kind === "anyone") throw new StackforgeError("NOT_FOUND", unknown);
+    if (options.audience === "guests") {
+      if (kind === "guest") return;
+      if (kind === "anyone")
+        throw new StackforgeError("UNAUTHENTICATED", `\`${name}\` is for guests: sign in first.`);
+    }
+    if (kind === "anyone" || kind === "guest") throw new StackforgeError("NOT_FOUND", unknown);
     if (caller.person.levels.includes(options.access)) return;
     throw new StackforgeError(
       "FORBIDDEN",
@@ -950,9 +955,10 @@ export class Engine {
     const cache = new Map<string, unknown>();
     const registry = this.registry;
     const caller = scope.caller.person;
-    const outsider = caller.kind === "anyone" && scope.inside !== true;
+    const noMember = caller.kind === "anyone" || caller.kind === "guest";
+    const outsider = noMember && scope.inside !== true;
     const person =
-      caller.kind === "anyone" || caller.kind === "machine"
+      noMember || caller.kind === "machine"
         ? { kind: "none" as const, id: "anonymous", levels: [] as string[] }
         : { ...caller, kind: caller.kind };
     const at = () => this.now().toISOString();
@@ -1435,7 +1441,13 @@ export class Engine {
         const stamp = () => ({ now: at(), by: caller.id });
         // A visitor has what `outside` opens; the rights are those of a person.
         value = outsider
-          ? outsideRepo(table, registry.tables, scope.writes, stamp)
+          ? outsideRepo(
+              table,
+              registry.tables,
+              scope.writes,
+              stamp,
+              caller.kind === "guest" ? caller.id : undefined,
+            )
           : tableRepo(table, registry.tables, scope.writes, stamp, rights);
       } else if (service !== undefined) value = service.create(ctx);
       else {

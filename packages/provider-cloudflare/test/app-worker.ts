@@ -255,9 +255,12 @@ export class OrgHostObject extends BaseOrgHost {
     this.#live(app, { "system.address": { level: "system", targets: paths }, "mcp.expose": {} });
   }
 
-  /** Makes `app` live as a version whose admin approved that it opens `targets` to anyone. */
-  openToAnyoneForTest(app: string, targets: string[]): void {
-    this.#live(app, { "public.expose": { level: "sensitive", targets } });
+  /** Makes `app` live as a version whose admin approved that it opens `targets` to anyone, `guests` to its guests. */
+  openToAnyoneForTest(app: string, targets: string[], guests: string[] = []): void {
+    this.#live(app, {
+      "public.expose": { level: "sensitive", targets },
+      "guests.sign-in": { level: "sensitive", targets: guests },
+    });
   }
 
   #live(app: string, permissions: Record<string, unknown>): void {
@@ -517,14 +520,15 @@ export default {
     const host = env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(hostName));
     if (url.pathname === "/__test/open") {
       const body = (await request.json()) as RecordingHeader &
-        Pick<AppHostConfig, "crons" | "webhooks" | "mail" | "digest">;
-      const { crons, webhooks, mail, digest } = body;
+        Pick<AppHostConfig, "crons" | "webhooks" | "mail" | "guests" | "digest">;
+      const { crons, webhooks, mail, guests, digest } = body;
       await host.configure({
         ...configFromHeader(body),
         name: hostName,
         crons,
         webhooks,
         mail,
+        ...(guests === undefined ? {} : { guests }),
         ...(digest === undefined ? {} : { digest }),
       });
       return Response.json({ ok: true });

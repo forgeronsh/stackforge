@@ -20,25 +20,38 @@ import {
  * `posts.title`, `posts?<filter>`). The admin approves this list, and a version that opens
  * something else asks again, as any permission that changes.
  */
-export function openTargets(
-  manifest: Pick<Manifest, "actions" | "routes" | "pages" | "tables">,
-): string[] {
-  const open = (all: Record<string, { audience?: string | undefined }>) =>
-    Object.entries(all).flatMap(([name, it]) => (it.audience === undefined ? [] : [name]));
-  const { actions, routes = {}, pages, tables } = manifest;
+export function openTargets(manifest: Openable): string[] {
   const targets = [
-    ...open(actions),
-    ...open(routes),
-    ...open(pages).map((name) => pages[name]!.path),
-    ...Object.entries(tables).flatMap(([name, { outside }]) => [
-      ...(outside?.public.insert === true ? [`${name}:add`] : []),
-      ...(outside?.public.read === undefined
+    ...openTo("public", manifest),
+    ...Object.entries(manifest.tables).flatMap(([name, { outside }]) => [
+      ...(outside?.public?.insert === true ? [`${name}:add`] : []),
+      ...(outside?.public?.read === undefined
         ? []
         : [`${name}?${canonicalJson(outside.public.read)}`]),
-      ...(outside?.public.columns ?? []).map((column) => `${name}.${column}`),
+      ...(outside?.public?.columns ?? []).map((column) => `${name}.${column}`),
     ]),
   ];
   return [...new Set(targets)].sort();
+}
+
+/**
+ * What it opens to the guests of the app, as the targets of `guests.sign-in`: as above, and the
+ * tables where they have rows of their own (`orders:own`).
+ */
+export function guestTargets(manifest: Openable): string[] {
+  const owned = Object.entries(manifest.tables).flatMap(([name, { outside }]) =>
+    outside?.guests === undefined ? [] : [`${name}:own`],
+  );
+  return [...new Set([...openTo("guests", manifest), ...owned])].sort();
+}
+
+type Openable = Pick<Manifest, "actions" | "routes" | "pages" | "tables">;
+
+function openTo(audience: "public" | "guests", manifest: Openable): string[] {
+  const { actions, routes = {}, pages } = manifest;
+  const open = (all: Record<string, { audience?: string | undefined }>) =>
+    Object.entries(all).flatMap(([name, it]) => (it.audience === audience ? [name] : []));
+  return [...open(actions), ...open(routes), ...open(pages).map((name) => pages[name]!.path)];
 }
 
 type Issue = { path: (string | number)[]; message: string };
@@ -174,15 +187,21 @@ export function manifestIssues(manifest: Manifest): Issue[] {
     ...routes.map(([name, r]) => ["routes", name, r] as const),
     ...Object.entries(manifest.pages).map(([name, p]) => ["pages", name, p] as const),
   ];
-  const exposed = manifest.permissions["public.expose"];
-  if (exposed !== undefined) {
-    const targets = openTargets(manifest);
-    if (canonicalJson(exposed.targets ?? []) !== canonicalJson(targets))
+  for (const [permission, targetsOf] of [
+    ["public.expose", openTargets],
+    ["guests.sign-in", guestTargets],
+  ] as const) {
+    const asked = manifest.permissions[permission];
+    if (asked === undefined) continue;
+    const targets = targetsOf(manifest);
+    if (canonicalJson(asked.targets ?? []) !== canonicalJson(targets))
       add(
-        ["permissions", "public.expose", "targets"],
-        `"public.expose" lists what the app opens, no more and no less: ${targets.join(", ")}.`,
+        ["permissions", permission, "targets"],
+        `"${permission}" lists what the app opens, no more and no less: ${targets.join(", ")}.`,
       );
   }
+  if ((manifest.guests === undefined) !== !("guests.sign-in" in manifest.permissions))
+    add(["guests"], `"guests" goes with the permission "guests.sign-in", never one alone.`);
   for (const [kind, name, it] of open) {
     const path = [kind, name];
     if (it.audience === undefined) {
@@ -190,12 +209,18 @@ export function manifestIssues(manifest: Manifest): Issue[] {
         add([...path, "asApp"], `"${name}" is for members: "asApp" goes with an "audience".`);
       continue;
     }
-    if (!("public.expose" in manifest.permissions))
+    const [whom, permission] =
+      it.audience === "public" ? ["anyone", "public.expose"] : ["guests", "guests.sign-in"];
+    if (!(permission in manifest.permissions))
       add(
         [...path, "audience"],
-        `Opening "${name}" to anyone needs the permission "public.expose".`,
+        `Opening "${name}" to ${whom} needs the permission "${permission}".`,
       );
-    if (kind !== "pages" && !("rateLimit" in it && it.rateLimit !== undefined))
+    if (
+      it.audience === "public" &&
+      kind !== "pages" &&
+      !("rateLimit" in it && it.rateLimit !== undefined)
+    )
       add([...path, "rateLimit"], `"${name}" is open to anyone: give it a "rateLimit".`);
   }
 
@@ -207,6 +232,8 @@ export function manifestIssues(manifest: Manifest): Issue[] {
   }
 
   for (const [name, table] of Object.entries(manifest.tables)) {
+    if (table.outside?.guests !== undefined && manifest.guests === undefined)
+      add(["tables", name, "outside"], `"${name}" has rows of guests, and the app has none.`);
     module(["tables", name, "module"], table.module);
     ref(["tables", name, "row"], table.row);
     const open = table.outside?.public;

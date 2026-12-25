@@ -81,8 +81,8 @@ export interface Person {
  * is ever written in the name of a person who did not ask.
  */
 export interface CallerInfo {
-  readonly kind: Person["kind"] | "anyone" | "machine";
-  /** For `anyone`, a name the host gives them for the day: not who they are, but not twice counted. For `machine`, its `mch_` id. */
+  readonly kind: Person["kind"] | "anyone" | "guest" | "machine";
+  /** For a `guest`, their id in this app. For `anyone`, a name the host gives them for the day: not who they are, but not twice counted. For `machine`, its `mch_` id. */
   readonly id: string;
   readonly levels: readonly string[];
   has(level: string): boolean;

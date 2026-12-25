@@ -15,6 +15,8 @@ import {
   MailTriggerSchema,
   WebhookSchema,
   type MailTrigger,
+  type GuestRules,
+  GuestsSchema,
   type Webhook,
 } from "@stackforge/contracts/manifest";
 import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
@@ -79,6 +81,8 @@ export interface Parsed {
   crons: CronJob[];
   webhooks: Record<string, Webhook>;
   mail: Record<string, MailTrigger>;
+  /** Who may become a guest of the app, and how long they stay; absent, it has none. */
+  guests?: GuestRules;
   secrets: SecretDeclaration[];
   connectors: ConnectorDeclaration[];
   /** The realtime channels the manifest declares, by name (`resources.realtime`). */
@@ -141,6 +145,7 @@ export async function parseRelease(
       ...resourcesOf(manifest),
       webhooks: webhooksOf(manifest),
       mail: mailOf(manifest),
+      ...guestsOf(manifest),
     },
   };
 }
@@ -229,6 +234,13 @@ function resourcesOf(manifest: Record<string, unknown>): {
     crons.push(NIGHTLY_CRON);
   }
   return { resources, crons, secrets, connectors, realtime: realtimeOf(declared.realtime) };
+}
+
+/** The guests of the manifest: none without the permission, which an admin approves. */
+function guestsOf(manifest: Record<string, unknown>): { guests?: GuestRules } {
+  if (objectOr(manifest.permissions)["guests.sign-in"] === undefined) return {};
+  const guests = GuestsSchema.safeParse(manifest.guests);
+  return guests.success ? { guests: guests.data } : {};
 }
 
 /** The webhooks of the manifest: none without the permission, which an admin approves. */

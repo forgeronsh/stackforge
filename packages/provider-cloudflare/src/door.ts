@@ -29,6 +29,7 @@ import {
 import { REALTIME_PERSON_HEADER } from "./realtime.ts";
 import { serveAsset, servePublicPage, type AssetReader } from "./assets.ts";
 import { ORG_ICON_PATH, iconResponse } from "./icon.ts";
+import { guestDoor, guestToken } from "./guest-door.ts";
 import { hubAnswer, isHubPath } from "./hub.ts";
 import { isMcpPath, mcpService } from "./mcp.ts";
 import { PAUSED_RETRY_SECONDS, dispatch, nothingOpen, pausedAnswer } from "./dispatch.ts";
@@ -289,7 +290,7 @@ async function openedApp(door: Door, place: Place, slug: string): Promise<Instal
   if (known !== undefined && known.until > now) return known.installed;
   const found = await door.orgHost(place.storage).appAt(slug);
   const live = found !== null && (found.digest !== null || found.paused !== undefined);
-  const open = live && found.open.length > 0;
+  const open = live && found.open.length + found.guests.length > 0;
   // An admin may have closed it. Its pages are served from here, so the host is asked now.
   const closed = open && (await door.appHost(`${place.storage}/${found.app}`).visitsClosed());
   const installed = open && !closed ? found : null;
@@ -300,9 +301,9 @@ async function openedApp(door: Door, place: Place, slug: string): Promise<Instal
 }
 
 /**
- * A request at the public address of an app, for whoever asks: no session is read, and no cookie
- * of the platform is ever set there, so another site's page gains nothing by calling it. Only
- * what the live version opens answers; the app checks it too, by who the ticket is for.
+ * A request at the public address of an app, for whoever asks. The one session there is that of
+ * a guest of the app (guest-door.ts), which another site's page cannot use. Only what the live
+ * version opens answers; the app checks it too, by who the ticket is for.
  */
 async function publicApp(
   request: Request,
@@ -315,23 +316,37 @@ async function publicApp(
   if (installed === null) return nothingOpen();
   if (installed.paused !== undefined) return pausedAnswer("This app is paused: try again later.");
   const { pathname } = url;
-  const { digest, open } = installed;
-  const page = await servePublicPage(request, pathname, digest, open, door.assets);
+  const { digest, open, guests } = installed;
+  const hostName = `${place.storage}/${installed.app}`;
+  const signing = await guestDoor(request, url, {
+    app: slug,
+    host: door.appHost(hostName),
+    targets: guests,
+    mail: (message) => door.mail(place.address, message),
+    later: door.later,
+  });
+  if (signing !== null) return signing;
+  const opens = [...open, ...guests];
+  const page = await servePublicPage(request, pathname, digest, opens, door.assets);
   if (page !== null) return page;
   const reserved = RESERVED_PAGE_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
-  if (reserved && !open.some((name) => pathname === `/api/${name}`)) return nothingOpen();
+  if (reserved && !opens.some((name) => pathname === `/api/${name}`)) return nothingOpen();
+  const guest = guests.length === 0 ? undefined : guestToken(request);
+  if (guest !== undefined && !fromOwnPages(request, url))
+    return json(403, "FORBIDDEN", "Not from this address.", NO_STORE);
   let body: Uint8Array | null = null;
   if (request.body !== null) {
     body = await bodyUpTo(request, VISITOR_BYTES);
     if (body.length > VISITOR_BYTES)
       return json(413, "TOO_LARGE", "A visitor sends 1 MiB at most.", NO_STORE);
   }
-  const hostName = `${place.storage}/${installed.app}`;
   const headers = withoutPlatformCookies(request);
   const given = headers.get(PROOF_HEADER);
   headers.delete(PROOF_HEADER);
-  const proof = reserved &&
-    request.method === "POST" && { action: pathname.slice("/api/".length), given };
+  const called = reserved ? pathname.slice("/api/".length) : null;
+  const proof = called !== null &&
+    open.includes(called) &&
+    request.method === "POST" && { action: called, given };
   return ownCookies(
     await dispatch({
       request: new Request(url, {
@@ -346,7 +361,11 @@ async function publicApp(
       capability: door.capability,
       code: door.code(place.storage, installed.app, installed.digest),
       // Cloudflare writes it, whatever the client sent; without it, all are one visitor.
-      person: { visitor: request.headers.get("cf-connecting-ip") ?? "", ...(proof && { proof }) },
+      person: {
+        visitor: request.headers.get("cf-connecting-ip") ?? "",
+        ...(guest === undefined ? {} : { guest }),
+        ...(proof && { proof }),
+      },
       later: door.later,
     }),
   );

@@ -391,6 +391,8 @@ export interface InstalledApp {
   paths: string[];
   /** What the live version opens to anyone (`public.expose`), as its admin approved it. */
   open: string[];
+  /** What it opens to its guests, once signed in (`guests.sign-in`). */
+  guests: string[];
   /** Why it is paused, when it is: nothing of it answers, its data stays. */
   paused?: AppPause;
 }
@@ -1387,6 +1389,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       digest: row[2] === null || expired(state) || pause?.active === true ? null : String(row[2]),
       paths: addressPaths(state),
       open: targetsOf(state, "public.expose"),
+      guests: targetsOf(state, "guests.sign-in"),
       ...paused,
     };
   }
@@ -2907,6 +2910,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           crons: release.crons,
           webhooks: release.webhooks ?? {},
           mail: release.mail ?? {},
+          ...(release.guests === undefined ? {} : { guests: release.guests }),
           digest: release.digest,
           realtime: release.realtime,
         });
