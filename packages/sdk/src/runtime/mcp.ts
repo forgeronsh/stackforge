@@ -1,10 +1,9 @@
-import { z } from "zod";
-
 import type { Interface } from "../app.ts";
 import { StackforgeError, isStackforgeError } from "../errors.ts";
 import type { OperationDefinition } from "../operations.ts";
 import { toJson } from "./codec.ts";
 import type { Caller, Engine } from "./engine.ts";
+import { jsonSchemaOf } from "./schema.ts";
 
 /*
  * The app's MCP endpoint (P1-10): its actions and queries as tools for Claude and other agents,
@@ -103,20 +102,6 @@ function titleOf(name: string): string {
     .toLowerCase();
   const head = module.charAt(0).toUpperCase() + module.slice(1).replaceAll("-", " ");
   return verb === "" ? head : `${head}: ${verb}`;
-}
-
-/** The JSON Schema of an input or output, as the build writes it: a date is an ISO string. */
-function jsonSchemaOf(schema: z.ZodType, io: "input" | "output"): Record<string, unknown> {
-  const json = z.toJSONSchema(schema, {
-    target: "draft-2020-12",
-    io,
-    unrepresentable: "any",
-    override: (ctx) => {
-      const type = (ctx.zodSchema as unknown as { _zod: { def: { type: string } } })._zod.def.type;
-      if (type === "date") Object.assign(ctx.jsonSchema, { type: "string", format: "date-time" });
-    },
-  });
-  return json as Record<string, unknown>;
 }
 
 /** The result of a tool call: the JSON as text, and as structuredContent when it is an object. */
