@@ -20,14 +20,27 @@
   height: 36px;
 }
 
-/* A long name in the properties is cut at the edge of its column. */
+/* A long name or many labels take a second line in the properties: nothing is cut. */
 .fg-tk-side dd {
   min-width: 0;
   overflow: hidden;
 }
-.fg-tk-side .fg-pbtn {
-  overflow: hidden;
-  white-space: nowrap;
+.fg-tk-side .fg-selm-trigger {
+  height: auto;
+  min-height: 28px;
+  max-width: 100%;
+}
+.fg-tk-side .fg-selm-value {
+  flex-wrap: wrap;
+  max-width: 100%;
+  overflow: visible;
+  white-space: normal;
+}
+.fg-tk-side [data-slot="person-picker"] .fg-selm-value {
+  flex-wrap: nowrap;
+}
+.fg-tk-side .fg-label-chip + .fg-label-chip {
+  margin-left: 0;
 }
 
 /* On a phone a row takes two lines, so the title is read whole. */
@@ -95,5 +108,119 @@
     overflow: visible;
     padding: 16px 16px 32px;
     border-top: 1px solid var(--line);
+  }
+}
+
+.tk-row .fg-irow-t {
+  color: inherit;
+  text-decoration: none;
+}
+/* As many columns as the workflow has; past the width of the page, the board slides sideways. */
+.tk-board {
+  grid-template-columns: repeat(var(--cols), minmax(200px, 1fr));
+  overflow-x: auto;
+}
+.tk-board .fg-kb-col[data-over] {
+  border-radius: 12px;
+  background: var(--fill-1);
+}
+
+/* A row and a group head are controls: the head folds its group. */
+.tk-row {
+  cursor: pointer;
+}
+.tk-check {
+  display: inline-flex;
+}
+button.tk-grp {
+  width: 100%;
+  border-width: 0 0 1px;
+  text-align: left;
+  cursor: pointer;
+}
+.tk-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--c);
+}
+.tk-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+}
+.tk-chips-flat {
+  padding: 0;
+}
+.tk-none {
+  padding: 48px 16px;
+  text-align: center;
+}
+.tk-bulk {
+  position: sticky;
+  bottom: 16px;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  margin: 16px auto;
+  padding: 8px 12px;
+  box-shadow: var(--elev-float);
+}
+.tk-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.tk-form-row,
+.tk-form-end {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.tk-form-end {
+  justify-content: flex-end;
+}
+.tk-clip {
+  overflow: hidden;
+}
+.tk-text {
+  white-space: pre-wrap;
+}
+/* Text edited in place looks like the text it is until it is pointed at. */
+.tk-edit {
+  width: 100%;
+  margin-inline: -8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  resize: none;
+  overflow: hidden;
+}
+.tk-edit:hover,
+.tk-edit:focus {
+  outline: 0;
+  background: var(--fill-1);
+}
+@media (max-width: 760px) {
+  .tk-newbtn > :not([data-slot="icon"]) {
+    display: none;
+  }
+  .tk-fbar {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 8px;
+    row-gap: 8px;
+  }
+  .tk-project,
+  .tk-check {
+    display: none;
   }
 }

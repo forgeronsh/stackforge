@@ -10,7 +10,9 @@ import type { getTeam } from "../../modules/teams/index.ts";
 import type { commentIssue } from "../../modules/issues/actions/comment-issue.action.ts";
 import type { updateIssue } from "../../modules/issues/actions/update-issue.action.ts";
 import type { getIssue } from "../../modules/issues/queries/get-issue.query.ts";
+import type { listPeople } from "../../modules/teams/index.ts";
 import { IssueMarks } from "./issue-marks.tsx";
+import { PeopleContext, peopleOf } from "./people.tsx";
 
 /** The statuses a person moves an issue to from a card: the next steps of the workflow. */
 const STEPS = [
@@ -26,6 +28,9 @@ export function IssueDetail(props: { issueKey: string }) {
   const update = useAction<typeof updateIssue>("issues.update");
   const comment = useAction<typeof commentIssue>("issues.comment");
   const [body, setBody] = useState("");
+  const people = useQuery<typeof listPeople>("teams.people", {
+    ids: issue?.assigneeId ? [issue.assigneeId] : [],
+  });
 
   if (found.error) return <p role="alert">{found.error.message}</p>;
   if (!issue) return <p className="fg-faint">Loading…</p>;
@@ -45,7 +50,9 @@ export function IssueDetail(props: { issueKey: string }) {
   };
   return (
     <div className="tk-view">
-      <IssueMarks issue={issue} status={current?.name ?? ""} />
+      <PeopleContext value={peopleOf(people.data)}>
+        <IssueMarks issue={issue} status={current?.name ?? ""} />
+      </PeopleContext>
       <h4 className="fg-tk-title">{issue.title}</h4>
       {issue.description ? <p className="fg-tk-desc tk-view-desc">{issue.description}</p> : null}
       <div className="tk-view-row">

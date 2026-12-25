@@ -1,22 +1,18 @@
 // Triage: issues filed from outside a team wait here until someone accepts, declines or snoozes
 // them, as in Linear.
 import { Button } from "@stackforge/ui/button";
-import { Select } from "@stackforge/ui/select";
 import { page } from "@stackforge/sdk";
 import { useAction, useQuery } from "@stackforge/sdk/pages";
-import { useState } from "react";
+import type { ReactNode } from "react";
 
 import { IssueRow } from "../../../../shared/ui/issues.tsx";
 import { Empty, Loading, Shell } from "../../../../shared/ui/shell.tsx";
-import type { listTeams } from "../../../teams/index.ts";
+import { TeamPage } from "../../../../shared/ui/team-page.tsx";
 import type { acceptIssue } from "../../actions/accept-issue.action.ts";
 import type { declineIssue } from "../../actions/decline-issue.action.ts";
 import type { triageQueue } from "../../queries/triage-queue.query.ts";
 
-function Triage() {
-  const teams = useQuery<typeof listTeams>("teams.list", {});
-  const [chosen, setChosen] = useState("");
-  const teamId = chosen || teams.data?.[0]?.id || "";
+function Triage({ teamId, picker }: { teamId: string; picker: ReactNode }) {
   const queue = useQuery<typeof triageQueue>("issues.triage", { teamId });
   const accept = useAction<typeof acceptIssue>("issues.accept");
   const decline = useAction<typeof declineIssue>("issues.decline");
@@ -25,14 +21,9 @@ function Triage() {
     <Shell
       title={<b>Triage</b>}
       flush
-      tools={
-        <Select
-          aria-label="Team"
-          value={teamId}
-          onChange={(event) => setChosen(event.target.value)}
-          options={(teams.data ?? []).map((t) => ({ value: t.id, label: `${t.key} · ${t.name}` }))}
-        />
-      }
+      teamId={teamId}
+      people={queue.data?.map((i) => i.assigneeId) ?? []}
+      tools={picker}
     >
       <div className="fg-list">
         <Loading error={queue.error} loading={queue.loading && !queue.data} />
@@ -81,5 +72,9 @@ function Triage() {
 
 export const triagePage = page(
   { name: "triage", path: "/triage", title: "Triage", access: "read" },
-  Triage,
+  () => (
+    <TeamPage title={<b>Triage</b>}>
+      {(teamId, picker) => <Triage teamId={teamId} picker={picker} />}
+    </TeamPage>
+  ),
 );
