@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension as _, params};
+use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 
 /// `_sf_hold`: the rows held, and the people, whose "table" is empty. `_sf_hold_past`: the entries
@@ -222,6 +222,12 @@ fn beside(database: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
+/// It takes its turn to write from the start: what begins by reading is refused at once, however
+/// long it may wait, when the app writes meanwhile.
+fn writing(conn: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
+    conn.transaction_with_behavior(TransactionBehavior::Immediate)
+}
+
 /// The rows held in a database, and the people (`table` is empty).
 ///
 /// # Errors
@@ -242,7 +248,7 @@ pub fn hold_row(database: &Path, hold: &Hold) -> rusqlite::Result<bool> {
         return Ok(false);
     }
     let mut conn = beside(database)?;
-    let all = conn.transaction()?;
+    let all = writing(&mut conn)?;
     let known: bool = all.query_row(
         "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = 'id')",
         [&hold.table],
@@ -278,7 +284,7 @@ pub fn release_row(database: &Path, table: &str, row: &str) -> rusqlite::Result<
         return Ok(false);
     }
     let mut conn = beside(database)?;
-    let all = conn.transaction()?;
+    let all = writing(&mut conn)?;
     put_holds(&all, &held)?;
     all.commit()?;
     Ok(true)
@@ -300,7 +306,7 @@ pub fn hold_people(database: &Path, people: &[Hold]) -> rusqlite::Result<()> {
     held.retain(|h| !h.table.is_empty());
     held.extend_from_slice(people);
     let mut conn = beside(database)?;
-    let all = conn.transaction()?;
+    let all = writing(&mut conn)?;
     put_holds(&all, &held)?;
     all.commit()
 }
@@ -371,5 +377,24 @@ mod tests {
             .unwrap();
         assert_eq!(past, 1);
         assert_eq!(app.execute("DELETE FROM notes", []).unwrap(), 1);
+    }
+
+    #[test]
+    fn a_hold_waits_for_the_app_that_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("main.sqlite");
+        let app = Connection::open(&path).unwrap();
+        app.execute_batch(&format!(
+            "PRAGMA journal_mode = WAL; {HISTORY_TABLES}; {HOLD_TABLES}; BEGIN IMMEDIATE"
+        ))
+        .unwrap();
+        let person = Hold::now("", "per_1", "a dispute", "admin");
+        std::thread::scope(|scope| {
+            let held = scope.spawn(|| hold_people(&path, std::slice::from_ref(&person)));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            app.execute_batch("COMMIT").unwrap();
+            held.join().unwrap().unwrap();
+        });
+        assert_eq!(holds(&path).unwrap(), [person]);
     }
 }

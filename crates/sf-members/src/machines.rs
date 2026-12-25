@@ -294,7 +294,7 @@ impl Members {
         now: i64,
     ) -> Result<Option<NewKey>, MemberError> {
         // Dropped before its commit, it takes everything back.
-        let whole = self.conn.unchecked_transaction()?;
+        let whole = self.writing()?;
         let made = self.apply(change, keys, by, now)?;
         whole.commit()?;
         Ok(made)
@@ -515,7 +515,7 @@ impl Members {
         pinned: Option<&str>,
         now: i64,
     ) -> Result<Option<String>, MemberError> {
-        let whole = self.conn.unchecked_transaction()?;
+        let whole = self.writing()?;
         let kept = whole.execute(
             "UPDATE machine_trust SET used = ?2, pinned = coalesce(pinned, ?3) WHERE id = ?1",
             params![trust, now, pinned],

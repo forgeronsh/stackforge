@@ -860,7 +860,7 @@ impl Members {
     /// # Errors
     /// When the store fails.
     pub fn scim(&self, request: &ScimRequest<'_>, now: i64) -> Result<ScimReply, MemberError> {
-        let whole = self.conn.unchecked_transaction()?;
+        let whole = self.writing()?;
         match self.scim_answer(request, now) {
             Ok(reply) => {
                 whole.commit()?;

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::Value;
 use sf_core::access::invitation::normalize_email;
 use sf_core::access::platform::{self, BUILT_IN_TEAMS};
@@ -226,6 +226,12 @@ impl Members {
             )?;
         }
         Ok(Self { conn, policy })
+    }
+
+    /// Several writes that count together. It takes its turn to write from the start: what begins
+    /// by reading is refused at once when the server, or a command beside it, writes meanwhile.
+    pub(crate) fn writing(&self) -> rusqlite::Result<Transaction<'_>> {
+        Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
     }
 
     #[must_use]
