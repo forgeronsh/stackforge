@@ -32,9 +32,10 @@ import { byteLength, fromBase64, toBase64 } from "./bytes.ts";
 import { canonicalJson } from "./canonical.ts";
 import type { AppDatabase } from "./database.ts";
 import { sha256 } from "./digest.ts";
-import { checkFile, fileOp } from "./file-ops.ts";
+import { checkFile, fileOp, putFile } from "./file-ops.ts";
 import { Failure } from "./failure.ts";
 import type { FileLimits, FileStore } from "./files.ts";
+import type { Picture, PictureAsk, PictureRefusal } from "./images/engine.ts";
 import type { Guests } from "./guests.ts";
 import {
   AUTO_ANSWERS_A_DAY,
@@ -244,6 +245,14 @@ export interface HostDeps {
    * the expiry and the app's declared limits. Absent, the host hands out no address.
    */
   fileUrl?(grant: FileUrlGrant): string | Promise<string>;
+  /**
+   * Makes a picture smaller (`blob.resize`), given how to read the file. Absent: this host works
+   * on none.
+   */
+  picture?(
+    file: { resource: string; key: string; size: number; read(): Promise<Uint8Array> },
+    ask: PictureAsk,
+  ): Promise<Picture | PictureRefusal>;
   /** Where the files (`blob.*`) are kept; absent, `state` keeps them in its SQLite. */
   files?: FileStore;
   databases: DatabaseAccess;
@@ -439,6 +448,7 @@ const writes = new Set([
   "kv.put",
   "kv.delete",
   "blob.put",
+  "blob.resize",
   "blob.delete",
   "blob.upload",
   "blob.upload_part",
@@ -1483,6 +1493,8 @@ export class Host {
         return this.#fileUrl(resource, a);
       case "blob.put":
         return this.#putFile(resource, a);
+      case "blob.resize":
+        return this.#resize(resource, a);
       case "blob.delete":
         this.#deps.quotas.filesChanged();
         return fileOp(this.files, this.#setup.files, op, name, a);
@@ -1536,6 +1548,43 @@ export class Host {
     checkFile(this.#setup.files, length, a.content_type as string | undefined);
     await this.#deps.quotas.files(length, () => this.fileBytes());
     return fileOp(this.files, this.#setup.files, "blob.put", resource.name, a);
+  }
+
+  async #resize({ name }: Resource, a: Record<string, unknown>): Promise<unknown> {
+    const { picture, quotas } = this.#deps;
+    if (picture === undefined)
+      throw new Failure(hostError("unavailable", "This host works on no picture."));
+    const key = a.key as string;
+    const found = await this.files.head(name, key);
+    if (found === null)
+      throw new Failure(hostError("precondition_failed", `The blob \`${key}\` does not exist.`));
+    if (found.size > limits.image_bytes)
+      throw new Failure(
+        hostError(
+          "too_large",
+          `A picture is read up to ${limits.image_bytes} bytes: this one is ${found.size}.`,
+        ),
+      );
+    const read = async () => (await this.files.get(name, key))?.body ?? new Uint8Array();
+    const small = await picture(
+      { resource: name, key, size: found.size, read },
+      {
+        width: a.width as number | undefined,
+        height: a.height as number | undefined,
+        fit: a.fit as PictureAsk["fit"],
+        format: a.format as PictureAsk["format"],
+        quality: a.quality as number,
+      },
+    );
+    if ("refused" in small) throw new Failure(hostError(small.refused, small.message));
+    const { bytes, contentType, width, height } = small;
+    checkFile(this.#setup.files, bytes.length, contentType);
+    await quotas.files(bytes.length, () => this.fileBytes());
+    const { object } = await putFile(this.files, this.#setup.files, name, a.to as string, bytes, {
+      content_type: contentType,
+      metadata: a.metadata,
+    });
+    return { object, width, height };
   }
 
   /** The bytes of every file the app keeps, added up one by one. */

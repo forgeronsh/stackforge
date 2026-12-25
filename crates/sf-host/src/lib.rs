@@ -31,6 +31,7 @@ mod mail_text;
 pub mod oauth;
 pub mod oidc;
 mod people;
+mod pictures;
 mod proof;
 mod quotas;
 mod retention;
@@ -362,6 +363,8 @@ pub struct Host {
     /// For a development version (C9): past this time (RFC 3339), every call is refused.
     expires_at: Option<String>,
     file_urls: Option<FileUrls>,
+    /// Held while a picture is made smaller: one at a time, for the memory it takes.
+    pictures: Mutex<()>,
     /// Starts as the setup says, then follows the runtime's hourly self-check.
     integrity: Mutex<Integrity>,
     /// The audit chain was broken at start (SF6014).
@@ -736,6 +739,7 @@ impl Host {
             listener: None,
             expires_at: None,
             file_urls: None,
+            pictures: Mutex::new(()),
             integrity,
             chain_broken,
             admin: None,
@@ -2818,6 +2822,7 @@ impl Host {
                 result
             }
             ResourceKind::Kv => lock(&self.store).kv(&call.op, &resource.name, args, &now),
+            ResourceKind::Blob if call.op == "blob.resize" => self.blob_resize(resource, args),
             ResourceKind::Blob if call.op == "blob.url" => self.blob_url(resource, args),
             ResourceKind::Blob if call.op.starts_with("blob.upload") => {
                 self.blob_upload(&call.op, resource, args)
