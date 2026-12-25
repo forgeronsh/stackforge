@@ -96,12 +96,18 @@ describe("writeSheet() and readSheet()", () => {
       for (let n = 1; n <= 3000; n += 1) yield [n, { formula: `=A${n + 1}*2` }];
     }
     const name = "A very long name: with [signs] and more";
+    const quoted = "'The thirty first character is' cut";
     const file = await bytesOf([
       { name, columns: ["N", "Twice"], rows: rows() },
       { name, columns: ["N"], rows: [["x".repeat(40_000)]] },
+      { name: quoted, columns: ["N"], rows: [] },
     ]);
     const names = await sheetNames(file);
-    expect(names).toEqual(["A very long name  with  signs", "A very long name  with  sig 2"]);
+    expect(names).toEqual([
+      "A very long name  with  signs",
+      "A very long name  with  sig 2",
+      "The thirty first character is",
+    ]);
     expect(await cellsOf(file)).toHaveLength(3001);
     const [, [long]] = (await cellsOf(new Blob([file]).stream(), names[1])) as [unknown, string[]];
     expect(long).toHaveLength(32_767);

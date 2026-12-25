@@ -68,10 +68,15 @@ function cellOf(value: unknown, format?: string) {
   return text(JSON.stringify(value));
 }
 
-/** Excel takes 31 characters in the name of a sheet, without some of them, and each name once. */
+/**
+ * Excel takes 31 characters in the name of a sheet, without some of them nor a quote at its ends,
+ * and each name once.
+ */
 function nameOf(name: string, taken: Set<string>): string {
-  const clean = name.replace(/[[\]:*?/\\\p{Cc}]/gu, " ").replace(/^['\s]+|['\s]+$/g, "");
-  const base = clean.slice(0, 31).trimEnd() || "Sheet";
+  const clean = name.replace(/[[\]:*?/\\\p{Cc}]/gu, " ").replace(/^['\s]+/, "");
+  let base = clean.slice(0, 31);
+  while (/['\s]$/.test(base)) base = base.slice(0, -1);
+  base ||= "Sheet";
   let one = base;
   for (let n = 2; taken.has(one.toLowerCase()); n += 1) one = `${base.slice(0, 27)} ${n}`;
   taken.add(one.toLowerCase());
