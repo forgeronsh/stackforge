@@ -80,6 +80,7 @@ export type DeployOrgHost = Remote<
     | "putBackApp"
     | "erasePerson"
     | "exportPerson"
+    | "retention"
     | "appMails"
     | "mailSender"
     | "setMailSender"
@@ -105,6 +106,8 @@ export type DeployOrgHost = Remote<
     | "changeMachine"
     | "webhooksOut"
     | "changeWebhook"
+    | "companySignIn"
+    | "changeCompany"
     | "settings"
     | "changeSetting"
   >

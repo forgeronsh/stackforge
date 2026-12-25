@@ -101,6 +101,10 @@ pub enum Command {
     /// The addresses the events of the Organization's apps are sent to
     #[command(args_conflicts_with_subcommands = true)]
     Webhooks(WebhooksArgs),
+
+    /// How the Organization's members sign in: with their company's own accounts (OpenID Connect)
+    #[command(args_conflicts_with_subcommands = true)]
+    SignIn(SignInArgs),
     /// The settings of an app: what may be chosen, what was, for whom
     Settings(SettingsArgs),
     /// The flags of an app: new code, open to all, to some or to nobody
@@ -659,6 +663,8 @@ pub enum HostCommand {
     Removed,
     /// Put a removed app back, with its data
     PutBack(HostAppArgs),
+    /// How long an app keeps its rows, or set it for one of its tables
+    Retention(HostRetentionArgs),
     /// The copy of all that is held of a person, in every app, in a file
     ExportPerson(ExportPerson),
     /// Erase a person for good, from every app and from the server
@@ -882,6 +888,8 @@ pub enum OrgCommand {
     Removed(OrgPlaceArgs),
     /// Put a removed app back, with its data
     PutBack(OrgAppArgs),
+    /// How long an app keeps its rows, or set it for one of its tables
+    Retention(OrgRetentionArgs),
     /// The copy of all that is held of a person, in every app, in a file
     ExportPerson(OrgExportPersonArgs),
     /// Erase a person for good, from every app and from the Organization
@@ -1061,6 +1069,48 @@ pub struct OrgPlaceArgs {
     pub org: OrgArgs,
     #[command(flatten)]
     pub instance: InstanceArg,
+}
+
+#[derive(Debug, Args)]
+pub struct KeepArgs {
+    /// The table to set it for
+    #[arg(long, requires = "time")]
+    pub table: Option<String>,
+    #[command(flatten)]
+    pub time: KeepTime,
+    /// The table again, when rows would be erased the next night
+    #[arg(long, value_name = "TABLE")]
+    pub confirm: Option<String>,
+}
+
+#[derive(Debug, Args)]
+#[group(id = "time", multiple = false, requires = "table")]
+pub struct KeepTime {
+    /// How many days a row is kept
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=36_500))]
+    pub days: Option<u16>,
+    /// Never erase a row for its age
+    #[arg(long)]
+    pub forever: bool,
+    /// What the app asks for
+    #[arg(long)]
+    pub declared: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HostRetentionArgs {
+    #[command(flatten)]
+    pub app: HostAppArgs,
+    #[command(flatten)]
+    pub keep: KeepArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgRetentionArgs {
+    #[command(flatten)]
+    pub app: OrgAppArgs,
+    #[command(flatten)]
+    pub keep: KeepArgs,
 }
 
 #[derive(Debug, Args)]
@@ -1576,6 +1626,66 @@ pub struct FlagsArgs {
     #[command(flatten)]
     pub whom: ForArgs,
 
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInArgs {
+    #[command(subcommand)]
+    pub change: Option<SignInCommand>,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SignInCommand {
+    /// Sign members in with the company's accounts; the client secret is read on stdin
+    Company(SignInCompanyArgs),
+    /// Leave only the company's accounts, admins aside (`off`: the other ways come back)
+    Require(SignInRequireArgs),
+    /// Stop signing in with the company's accounts; the members stay
+    Remove(SignInRemoveArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SignInCompanyArgs {
+    /// Who vouches for the people: `https://login.microsoftonline.com/<tenant id>/v2.0`,
+    /// `https://accounts.google.com`, `https://example.okta.com`
+    pub issuer: String,
+
+    /// The client id of the application you declared there
+    #[arg(long, value_name = "ID")]
+    pub client_id: String,
+
+    /// Google: the main domain of your Workspace, whose accounts alone sign in
+    #[arg(long, value_name = "NAME")]
+    pub domain: Option<String>,
+
+    /// What the button says after "Continue with" (default: Microsoft or Google, by the issuer)
+    #[arg(long, value_name = "TEXT")]
+    pub name: Option<String>,
+
+    /// Never recognize a member by their address: only invitations bring people in
+    #[arg(long)]
+    pub not_by_address: bool,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInRequireArgs {
+    #[arg(value_enum)]
+    pub set: OnOff,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInRemoveArgs {
     #[command(flatten)]
     pub at: AiWhere,
 }

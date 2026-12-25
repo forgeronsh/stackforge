@@ -28,9 +28,11 @@ mod mail_in;
 mod mail_states;
 mod mail_text;
 pub mod oauth;
+pub mod oidc;
 mod people;
 mod proof;
 mod quotas;
+mod retention;
 mod search;
 mod settings;
 mod sms;
@@ -82,6 +84,7 @@ pub use people::{Directory, DirectoryReader, People, Person, PersonKind};
 pub use quotas::{
     QUOTAS, is_unlimited, quota_amount, quota_text, read_mails, read_quotas, set_quota,
 };
+pub use retention::{Kept, RetainRules, Retention, retention, set_retention};
 pub use settings::SettingSource;
 pub use sms::{SmsParts, sms_parts};
 pub use telemetry::{AppError, HostCallSeen, RunEnd, RunStart, TELEMETRY_FILE, Telemetry};
@@ -157,6 +160,8 @@ pub struct Resource {
     pub migrations: Vec<Migration>,
     /// For a database: its tables that keep a history (`tables.*.history`).
     pub history: HistoryRules,
+    /// For a database: how long its tables keep their rows (`tables.*.retain`).
+    pub retain: RetainRules,
     /// For a blob store: the size and the types the manifest declared (none: no limit).
     pub files: Option<FileLimits>,
     /// For a secret: each person gives their own value (`resources.personSecrets`), read with
@@ -176,6 +181,7 @@ impl Resource {
             read_only: false,
             migrations: Vec::new(),
             history: HistoryRules::new(),
+            retain: RetainRules::new(),
             files: None,
             per_person: false,
             write: false,
@@ -688,6 +694,7 @@ impl Host {
                 &resource.name,
                 &resource.migrations,
                 &resource.history,
+                &resource.retain,
                 resource.read_only,
             )?;
             events.extend(applied.into_iter().map(|name| HostEvent::Migrated {

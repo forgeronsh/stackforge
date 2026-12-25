@@ -29,12 +29,14 @@ mod org_place;
 mod person;
 mod pipeline;
 mod project;
+mod retention;
 mod runtime;
 mod sandbox;
 mod seal;
 mod secrets;
 mod serve;
 mod settings;
+mod sign_in;
 mod simulate;
 mod sms;
 mod submit;
@@ -107,6 +109,7 @@ fn main() -> ExitCode {
         Command::Secrets(SecretsCommand::Rm(args)) => secrets::rm(&term, &args),
         Command::Ai(args) => ai::run(&term, &args),
         Command::Machines(args) => machines::run(&term, &args),
+        Command::SignIn(args) => sign_in::run(&term, &args),
         Command::Webhooks(args) => webhooks::run(&term, &args),
         Command::Settings(args) => settings::settings(&term, &args),
         Command::Flags(args) => settings::flags(&term, &args),
@@ -124,6 +127,7 @@ fn main() -> ExitCode {
         Command::Org(OrgCommand::Remove(args)) => org::remove(&term, &args),
         Command::Org(OrgCommand::Removed(args)) => org::removed(&term, &args),
         Command::Org(OrgCommand::PutBack(args)) => org::put_back(&term, &args),
+        Command::Org(OrgCommand::Retention(args)) => retention::org(&term, &args),
         Command::Org(OrgCommand::ExportPerson(args)) => person::org_export(&term, &args),
         Command::Org(OrgCommand::ErasePerson(args)) => person::org_erase(&term, &args),
         Command::Org(OrgCommand::Backups(args)) => org::backups(&term, &args),

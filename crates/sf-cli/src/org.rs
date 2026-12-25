@@ -315,7 +315,7 @@ pub fn pause_lines(term: &Term, app: &str, view: &Value) {
 }
 
 /// The address in the API of what a command does to one app: its `pause`, its `removal`.
-fn app_path(args: &OrgAppArgs, what: &str) -> Result<(Cloud, String), Failure> {
+pub fn app_path(args: &OrgAppArgs, what: &str) -> Result<(Cloud, String), Failure> {
     let cloud = Cloud::new()?;
     let org =
         crate::instance::target(&cloud, args.org.org.as_deref(), &args.instance, None)?.address;

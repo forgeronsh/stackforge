@@ -30,6 +30,7 @@ import {
   addedAccess,
   declaredDestructive,
   historyRules,
+  retainRules,
   parseRelease,
   type DeclaredResource,
   type Migration,
@@ -47,6 +48,7 @@ import {
 import { fileLimits, type FileLimits } from "../files.ts";
 import { outlineOf, type ManifestOutline } from "./outline.ts";
 import type { HistoryRules } from "../history.ts";
+import type { RetainRules } from "../retention.ts";
 import type { CronJob } from "../state.ts";
 
 /** How many versions are kept, the live one included, ready for a rollback. */
@@ -85,6 +87,8 @@ export interface Release extends SealedRelease {
   receivedAt: string;
   /** The tables that keep a history; absent in a release installed before it existed. */
   history?: HistoryRules;
+  /** How long the tables that say so keep their rows; absent when none does. */
+  retain?: RetainRules;
   /** What people see of the app: its manifest's name, summary and icon (under assets/). */
   about?: { name: string; summary?: string; icon?: string };
   /** What the console shows of its manifest (pages, actions, views, events); absent before it did. */
@@ -345,6 +349,7 @@ export class Installer {
     const unconfirmed = ruled.destructive.filter((m) => !confirmed.includes(m));
     if (unconfirmed.length > 0)
       fail("SF7006", "A destructive migration needs your confirmation.", unconfirmed);
+    const retain = retainRules(p.manifest);
     const release: Release = {
       digest: p.digest,
       appId: p.appId,
@@ -375,6 +380,7 @@ export class Installer {
       ...(p.connectors.length === 0 ? {} : { connectors: p.connectors }),
       receivedAt: now,
       history: historyRules(p.manifest),
+      ...(Object.keys(retain).length === 0 ? {} : { retain }),
       about: aboutOf(p.manifest),
       outline: outlineOf(p.manifest),
       destructive: ruled.destructive,

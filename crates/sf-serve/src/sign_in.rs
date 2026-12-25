@@ -10,7 +10,8 @@
 //!   person's actor and levels, and never forwards the cookie.
 //!
 //! A server with a mail provider sends its mails ([`crate::smtp`]); without one they stay in
-//! `outbox/` as `.eml`, as the mails of apps do. Passkeys and company sign-in come later.
+//! `outbox/` as `.eml`, as the mails of apps do. The company's own accounts sign in too, once an
+//! admin declared them ([`crate::company`]). Passkeys come later.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -28,10 +29,12 @@ use sf_core::access::machine;
 use sf_core::access::{ADMIN_TEAM, AppAccess, Method as ProofMethod, SessionPolicy};
 use sf_core::host::Actor;
 use sf_front::{Admission, BoxFuture, Gate, SESSION_COOKIE, Site, cookie, from_own_pages};
+use sf_host::oidc::COMPANY_PATH;
 use sf_host::{CapturedMail, Directory, Mailbox, Person, PersonKind};
 use sf_members::{MemberError, Members};
 
 use crate::accounts::{Accounts, CONNECTED_PATH, Connected, Place, Running};
+use crate::company::{COMPANY_START, FLOW_COOKIE, FLOW_SECONDS, Flow};
 use crate::people::{ascii_json, machine_header};
 
 /// The label of the sign-in site: `sign-in.<domain>`.
@@ -261,6 +264,17 @@ impl Org {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(name);
+    }
+
+    /// The way outside.
+    pub(crate) fn outside(&self) -> &dyn sf_host::Outside {
+        self.accounts.outside()
+    }
+
+    /// A test answers the calls itself.
+    #[cfg(test)]
+    pub(crate) fn call_outside(&self, outside: Box<dyn sf_host::Outside>) {
+        self.accounts.set_outside(outside);
     }
 
     /// The server's Vault.
@@ -887,6 +901,7 @@ impl SignInSite {
         let path = request.uri().path().to_owned();
         let query = parse_form(request.uri().query().unwrap_or(""));
         let org_token = cookie(request.headers(), ORG_COOKIE);
+        let flow = cookie(request.headers(), FLOW_COOKIE);
         let form = if method == Method::POST {
             match read_form(request).await {
                 Some(form) => form,
@@ -947,7 +962,7 @@ impl SignInSite {
                     Err(_) => error_page(),
                 }
             }
-            (Method::GET, "/invite") => invite_form(&field("token"), None),
+            (Method::GET, "/invite") => invite_form(org, &field("token"), None),
             (Method::POST, "/invite") => {
                 let token = field("token");
                 let name = field("name");
@@ -962,6 +977,7 @@ impl SignInSite {
                     Ok(person) => self.signed_in(&person, &app, &back),
                     Err(MemberError::Invitation(_) | MemberError::InvitationUnknown) => {
                         invite_form(
+                            org,
                             &token,
                             Some(
                                 "This invitation cannot be accepted: it has expired, was used, or was sent to another address.",
@@ -991,6 +1007,33 @@ impl SignInSite {
                     key_link("/", "Sign in again")
                 ),
             ),
+            (Method::GET, COMPANY_START) => {
+                match crate::company::start(org, &app, &back, &field("invitation")) {
+                    None => redirect("/", None),
+                    Some((address, flow)) => {
+                        let kept = session_cookie(FLOW_COOKIE, &flow.written(), FLOW_SECONDS);
+                        with_cookie(leave_for(&address), &kept)
+                    }
+                }
+            }
+            (Method::GET, COMPANY_PATH) => {
+                let flow = Flow::read(flow.as_deref());
+                let (app, back) = flow.as_ref().map_or_else(
+                    || (String::new(), "/".to_owned()),
+                    |flow| (flow.app.clone(), safe_return(Some(&flow.back))),
+                );
+                let ours = Arc::clone(org);
+                // It calls the service.
+                let done = tokio::task::spawn_blocking(move || {
+                    crate::company::finish(&ours, &query, flow.as_ref())
+                });
+                let response = match done.await {
+                    Ok(Ok(token)) => self.opened(&token, &app, &back),
+                    Ok(Err(why)) => email_form(org, &app, &back, Some(why)),
+                    Err(_) => error_page(),
+                };
+                with_cookie(response, &session_cookie(FLOW_COOKIE, "", 0))
+            }
             (Method::GET, CONNECTED_PATH) => {
                 let by = signed_in
                     .and_then(|t| org.members().session(t, now()).ok())
@@ -1015,14 +1058,17 @@ impl SignInSite {
         else {
             return error_page();
         };
-        let cookie = session_cookie(ORG_COOKIE, &token, org.config.policy.idle);
-        let mut response = org
-            .handshake(&token, app, back)
+        self.opened(&token, app, back)
+    }
+
+    /// Sets the cookie of the Organization session just started, and goes on to the app.
+    fn opened(&self, token: &str, app: &str, back: &str) -> Response<Body> {
+        let org = &self.0;
+        let cookie = session_cookie(ORG_COOKIE, token, org.config.policy.idle);
+        let response = org
+            .handshake(token, app, back)
             .unwrap_or_else(|| page(StatusCode::OK, "Signed in", "<p>You are signed in.</p>"));
-        if let Ok(value) = HeaderValue::from_str(&cookie) {
-            response.headers_mut().append(header::SET_COOKIE, value);
-        }
-        response
+        with_cookie(response, &cookie)
     }
 }
 
@@ -1045,6 +1091,13 @@ pub(crate) fn redirect(to: &str, cookie: Option<&str>) -> Response<Body> {
         response.headers_mut().insert(header::LOCATION, location);
     }
     if let Some(value) = cookie.and_then(|c| HeaderValue::from_str(c).ok()) {
+        response.headers_mut().append(header::SET_COOKIE, value);
+    }
+    response
+}
+
+fn with_cookie(mut response: Response<Body>, cookie: &str) -> Response<Body> {
+    if let Ok(value) = HeaderValue::from_str(cookie) {
         response.headers_mut().append(header::SET_COOKIE, value);
     }
     response
@@ -1219,12 +1272,37 @@ pub(crate) fn submit(label: &str) -> String {
     format!("<button type=\"submit\" class=\"fg-btn fg-btn-primary fg-btn-lg\">{label}</button>")
 }
 
+/// The way in with the company's account, when there is one, above the others. `query`: what
+/// the person came with.
+fn company_link(org: &Org, query: &str) -> (String, bool) {
+    let Some(company) = org.members().company().ok().flatten() else {
+        return (String::new(), false);
+    };
+    let link = format!(
+        "<a class=\"fg-btn fg-btn-primary fg-btn-lg\" href=\"{}\">Continue with {}</a>",
+        escape(&format!("{COMPANY_START}?{query}")),
+        escape(&company.name)
+    );
+    (link, company.required)
+}
+
+fn or(text: &str) -> String {
+    format!("<div class=\"fg-or\">{text}</div>")
+}
+
 fn email_form(org: &Org, app: &str, back: &str, message: Option<&str>) -> Response<Body> {
+    let query = format!("app={}&return={}", encode(app), encode(back));
+    let (company, only) = company_link(org, &query);
+    let company = match (company.as_str(), only) {
+        ("", _) => company,
+        (_, true) => company + &or("for admins"),
+        (_, false) => company + &or("or"),
+    };
     page(
         StatusCode::OK,
         &format!("Sign in to {}", org.config.org_name),
         &format!(
-            "{}<form method=\"post\" action=\"/code\">{}{}{}</form><p class=\"fg-auth-hint\">No password: the code we mail you signs you in to every app of {}.</p>",
+            "{}{company}<form method=\"post\" action=\"/code\">{}{}{}</form><p class=\"fg-auth-hint\">No password: the code we mail you signs you in to every app of {}.</p>",
             notice(message),
             field(
                 "email",
@@ -1254,12 +1332,25 @@ fn code_form(email: &str, app: &str, back: &str, message: Option<&str>) -> Respo
     )
 }
 
-fn invite_form(token: &str, message: Option<&str>) -> Response<Body> {
+fn invite_form(org: &Org, token: &str, message: Option<&str>) -> Response<Body> {
+    let (company, only) = company_link(org, &format!("invitation={}", encode(token)));
+    if only {
+        return page(
+            StatusCode::OK,
+            "Accept the invitation",
+            &format!("{}{company}", notice(message)),
+        );
+    }
+    let company = if company.is_empty() {
+        company
+    } else {
+        company + &or("or")
+    };
     page(
         StatusCode::OK,
         "Accept the invitation",
         &format!(
-            "{}<form method=\"post\" action=\"/invite\"><input type=\"hidden\" name=\"token\" value=\"{}\">{}{}{}</form>",
+            "{}{company}<form method=\"post\" action=\"/invite\"><input type=\"hidden\" name=\"token\" value=\"{}\">{}{}{}</form>",
             notice(message),
             escape(token),
             field(

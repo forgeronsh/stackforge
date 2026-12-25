@@ -289,6 +289,17 @@ export {
   type WebhookAnswer,
 } from "./webhooks.ts";
 export {
+  COMPANY_PATH,
+  companyAddress,
+  companyName,
+  companyPerson,
+  discover,
+  refusedIssuer,
+  type CompanyClient,
+  type CompanyPerson,
+  type CompanyService,
+} from "./oidc.ts";
+export {
   OLD_SECRET_SECONDS,
   newWebhookSecret,
   webhookRequest,
@@ -311,6 +322,16 @@ export {
 } from "./work.ts";
 export { eraseAgain, type Erased, erasedRows } from "./erased.ts";
 export { keepFields } from "./fields.ts";
+export {
+  keepRetention,
+  putRetention,
+  type RetainRules,
+  type Retention,
+  retentionOf,
+  type SavedRetention,
+  savedRetention,
+  setRetention,
+} from "./retention.ts";
 export { dropHistory, historyTriggers, keepHistory, type HistoryRules } from "./history.ts";
 export {
   declaredSettings,

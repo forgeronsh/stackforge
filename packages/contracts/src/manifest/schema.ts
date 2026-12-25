@@ -174,6 +174,16 @@ export const TableSchema = z
      * night for an app where a table says so.
      */
     trash: z.strictObject({ days: z.int().min(1).max(36_500) }).optional(),
+    /**
+     * A row is erased for good this many days after the date of the field `after` (`createdAt`
+     * without one), the night after; an admin may choose another time.
+     */
+    retain: z
+      .strictObject({
+        days: z.int().min(1).max(36_500),
+        after: z.string().min(1).optional(),
+      })
+      .optional(),
     /** Admins add fields of their own to its rows; the host keeps the indexes of those that ask. */
     customFields: z.literal(true).optional(),
     /**

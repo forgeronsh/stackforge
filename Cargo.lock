@@ -3254,6 +3254,7 @@ dependencies = [
  "mail-parser",
  "md-5",
  "regex",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",

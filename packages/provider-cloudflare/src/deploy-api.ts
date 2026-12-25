@@ -39,6 +39,8 @@
  *   GET  /v1/orgs/{org}/apps/{app}/versions/{version}/bundle   its sealed .sfb
  *   GET  /v1/orgs/{org}/people/{person}        what erasing them does (?copy=1: what is held of them)
  *   POST /v1/orgs/{org}/people/{person}        erases them, by id or address
+ *   GET  /v1/orgs/{org}/apps/{app}/retention   how long its tables keep their rows
+ *   POST /v1/orgs/{org}/apps/{app}/retention {table, days, sure}   its owner sets it for one
  *   GET  /v1/orgs/{org}/apps/{app}/removal     what removing it takes away, and whether it is removed
  *   POST /v1/orgs/{org}/apps/{app}/removal {days, force}   its owner removes it, for `days` days
  *   DELETE /v1/orgs/{org}/apps/{app}/removal   puts a removed app back, with its data
@@ -83,6 +85,7 @@ import {
 } from "@stackforge/contracts/deploy";
 import { MetricsFilter, RunFilter, operations } from "@stackforge/contracts/host-api";
 import { MachineChange } from "@stackforge/contracts/machines";
+import { CompanyChange } from "@stackforge/contracts/company";
 import { SettingChange } from "@stackforge/contracts/settings";
 import { WebhookChange } from "@stackforge/contracts/webhooks-out";
 import { isExceptional } from "@stackforge/contracts/manifest";
@@ -137,6 +140,7 @@ const OWNER_ONLY = [
   "ai",
   "machines",
   "webhooks",
+  "sign-in",
   "settings",
   "developer",
   "partner",
@@ -170,6 +174,16 @@ function removalRequest(given: unknown): { days: number; force: boolean } | null
   if (typeof days !== "number" || !Number.isInteger(days) || typeof force !== "boolean")
     return null;
   return days < 0 || days > REMOVED_DAYS.max ? null : { days, force };
+}
+/** How long a table keeps its rows: some days, null for no end, or what the app declares. */
+function retentionRequest(
+  given: unknown,
+): { table: string; days: number | null | "declared"; sure: boolean } | null {
+  const { table, days, sure = false } = (given ?? {}) as Record<string, unknown>;
+  if (typeof table !== "string" || typeof sure !== "boolean") return null;
+  if (days === null || days === "declared") return { table, days, sure };
+  if (typeof days !== "number" || !Number.isInteger(days)) return null;
+  return days >= 1 && days <= 36_500 ? { table, days, sure } : null;
 }
 const DEPLOY_ID = /^dep_[0-9A-HJKMNP-TV-Z]{26}$/;
 
@@ -594,6 +608,18 @@ export async function deployApi(
         ? apiError(409, "SF7001", done.refused)
         : ok({ webhooks: await host.webhooksOut(), ...(done.made === null ? {} : done.made) });
     }
+    if (parts[2] === "sign-in" && parts.length === 3) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      if (request.method === "GET") return ok(await host.companySignIn());
+      if (request.method !== "POST") return apiError(405, "SF7001", "GET, or POST a change.");
+      const change = CompanyChange.safeParse(given);
+      if (!change.success)
+        return apiError(400, "SF7001", `The change is malformed: ${change.error.message}`);
+      const done = await host.changeCompany(change.data, signed.account);
+      return done === null ? ok(await host.companySignIn()) : apiError(409, "SF7001", done.refused);
+    }
     if (parts[2] === "settings" && parts.length === 3) {
       const place = await placed();
       if (place === null) return noInstance();
@@ -920,6 +946,30 @@ export async function deployApi(
             : await host.setAppPause(app, asked, signed.account);
       if (found === null) return apiError(404, "SF7001", `There is no app ${app} in ${label}.`);
       return "refused" in found ? apiError(409, "SF6005", found.refused) : ok(found);
+    }
+    // How long its tables keep their rows: the Organization answers for it, not the developer.
+    if (parts.length === 5 && parts[4] === "retention") {
+      if (organization.owner !== signed.account)
+        return apiError(
+          403,
+          "SF7002",
+          `Only the owner of ${org} sets how long its apps keep data.`,
+        );
+      if (request.method !== "GET" && request.method !== "POST")
+        return apiError(405, "SF7001", "GET, or POST {table, days, sure}.");
+      const asked = request.method === "POST" ? retentionRequest(body()) : undefined;
+      if (asked === null)
+        return apiError(
+          400,
+          "SF7001",
+          "POST {table, days: 1 to 36500, null for no end or declared, sure: true or false}.",
+        );
+      const found = await host.retention(
+        app,
+        asked === undefined ? undefined : { ...asked, by: signed.account },
+      );
+      if (found === null) return apiError(404, "SF7001", `There is no app ${app} in ${label}.`);
+      return "refused" in found ? apiError(409, "SF7001", found.refused) : ok(found);
     }
     // Removing an app too.
     if (parts.length === 5 && parts[4] === "removal") {
