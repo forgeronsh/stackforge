@@ -119,6 +119,7 @@ export {
   type Right,
   type RightsFilter,
   type TableDefinition,
+  type PersonMark,
   type TableOptions,
   type TableRights,
 } from "./data.ts";
@@ -233,3 +234,4 @@ export {
   type WorkflowOptions,
 } from "./workflow.ts";
 export { migrationSql, tableSql } from "./runtime/migrations.ts";
+export { FORMER_MEMBER } from "./runtime/people.ts";

@@ -6,6 +6,7 @@
 //!
 //! Times are seconds since the epoch, given by the caller, so that tests fix the clock.
 
+mod gone;
 mod inbox;
 mod machines;
 mod oauth;
@@ -14,6 +15,7 @@ mod store;
 mod token;
 mod webhooks;
 
+pub use gone::FORMER_MEMBER;
 pub use inbox::{INBOX_KEPT, INBOX_PAGE, InboxPage, Notice, NoticeRow};
 pub use machines::{Holder, KeyView, MachineAccess, MachineChange, MachineView, NewKey};
 pub use oauth::{

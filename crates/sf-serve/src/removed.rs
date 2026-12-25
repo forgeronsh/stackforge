@@ -31,12 +31,14 @@ pub struct Removed {
     pub folder: PathBuf,
 }
 
-/// An app erased for good. The backups made before `removed` still hold it.
+/// What was erased for good.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Erased {
-    app: String,
-    removed: i64,
-    at: i64,
+#[serde(untagged)]
+enum Erased {
+    /// The backups made before `removed` still hold it.
+    App { app: String, removed: i64, at: i64 },
+    /// The backups made before `at` still hold them.
+    Person { person: String, at: i64 },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -126,8 +128,9 @@ pub(crate) fn put_back(one: &Removed, home: &Path) -> std::io::Result<()> {
 /// Erases a removed app. Written down first: cut in the middle, it is erased again later.
 pub(crate) fn erase(state: &Path, one: &Removed) -> std::io::Result<()> {
     let mut all = register(state)?;
-    if !all.iter().any(|e| e.app == one.app && e.removed == one.at) {
-        all.push(Erased {
+    let known = |e: &Erased| matches!(e, Erased::App { app, removed, .. } if *app == one.app && *removed == one.at);
+    if !all.iter().any(known) {
+        all.push(Erased::App {
             app: one.app.clone(),
             removed: one.at,
             at: crate::sign_in::now(),
@@ -135,6 +138,16 @@ pub(crate) fn erase(state: &Path, one: &Removed) -> std::io::Result<()> {
         private::write(&state.join(REGISTER), &serde_json::to_vec(&all)?)?;
     }
     std::fs::remove_dir_all(&one.folder)
+}
+
+/// Writes down that a person is erased, before they are.
+pub(crate) fn person_erased(state: &Path, person: &str) -> std::io::Result<()> {
+    let mut all = register(state)?;
+    all.push(Erased::Person {
+        person: person.to_owned(),
+        at: crate::sign_in::now(),
+    });
+    private::write(&state.join(REGISTER), &serde_json::to_vec(&all)?)
 }
 
 fn register(state: &Path) -> std::io::Result<Vec<Erased>> {
@@ -159,8 +172,17 @@ pub(crate) fn replay(state: &Path, fresh: &Path, created: i64) -> std::io::Resul
         .filter(|r| since(r.at))
         .map(|r| r.app)
         .collect();
-    let gone = erased.into_iter().filter(|e| since(e.removed));
-    let gone: std::collections::BTreeSet<String> = gone.map(|e| e.app).collect();
+    let mut gone = std::collections::BTreeSet::new();
+    let mut people = Vec::new();
+    for one in erased {
+        match one {
+            Erased::App { app, removed, .. } if since(removed) => {
+                gone.insert(app);
+            }
+            Erased::Person { person, at } if since(at) => people.push(person),
+            _ => {}
+        }
+    }
     let mut left_out = std::collections::BTreeSet::new();
     for app in waiting.iter().chain(&gone) {
         let home = fresh.join("apps").join(app);
@@ -171,6 +193,9 @@ pub(crate) fn replay(state: &Path, fresh: &Path, created: i64) -> std::io::Resul
         if !waiting.contains(app) {
             forget(fresh, app).map_err(std::io::Error::other)?;
         }
+    }
+    for person in people {
+        forget_person(fresh, &person).map_err(std::io::Error::other)?;
     }
     erase_rows(state, fresh)?;
     Ok(left_out.into_iter().collect())
@@ -201,6 +226,21 @@ fn erase_rows(state: &Path, fresh: &Path) -> std::io::Result<()> {
             let [live, copy] = &guests;
             sf_host::erase_guests_since(live, copy).map_err(std::io::Error::other)?;
         }
+    }
+    Ok(())
+}
+
+/// Forgets, in a state folder that no server uses, a person and what they gave the apps.
+fn forget_person(
+    state: &Path,
+    person: &str,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    if let Some(members) = crate::sign_in::members_of(state)? {
+        members.forget_person(person)?;
+    }
+    let vault = state.join(crate::vault::DB_FILE);
+    if vault.exists() {
+        crate::vault::forget_person(&Connection::open(vault)?, person)?;
     }
     Ok(())
 }

@@ -282,6 +282,40 @@ describe("the tables of an app in workerd", () => {
     }
   });
 
+  it("erases a person for the host, and a backup does not bring them back", async () => {
+    await run("deals.addCompany", { id: "theirs" });
+    await run("deals.open", { companyId: "theirs" });
+    const held = async () => {
+      const { databases } = (await appHost("exportData")) as any;
+      return JSON.stringify(databases.main.rows);
+    };
+    const { databases } = (await appHost("exportData")) as any;
+    const { columns, values } = databases.main.rows.deals;
+    const person = values.at(-1)[columns.indexOf("createdBy")] as string;
+    const saved = await appHost("exportData");
+
+    const plan = (await appHost("askPerson", person, "plan")) as any;
+    expect(plan).toMatchObject({ state: "report", deleted: {}, kept: {} });
+    expect(plan.replaced.deals).toBe(values.length);
+    expect(await held()).toContain(`"${person}"`);
+    const copy = (await appHost("askPerson", person, "export")) as any;
+    expect(copy).toMatchObject({ state: "copy", about: {} });
+    expect(copy.mentions.deals).toHaveLength(values.length);
+
+    expect(await appHost("askPerson", person, "erase")).toEqual(plan);
+    const left = async () => {
+      const { databases: now } = (await appHost("exportData")) as any;
+      const { _sf_erased: _register, ...rows } = now.main.rows;
+      return JSON.stringify(rows);
+    };
+    expect(await left()).not.toContain(`"${person}"`);
+    await appHost("importData", saved);
+    await open("2027-01-10T06:00:00Z");
+    expect(await left()).not.toContain(`"${person}"`);
+    expect(await left()).toContain('"per_former"');
+    expect((await run("deals.open", { companyId: "theirs" })).status).toBe(200);
+  });
+
   it("filters on a custom field with its index, also through a backup put back", async () => {
     const field = (await run("deals.place", { region: "North" })).body;
     await run("deals.place", { region: "1" });

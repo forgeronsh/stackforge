@@ -19,6 +19,8 @@ import {
 import { DiagnosticsReport } from "./diagnostics/schema.ts";
 import { AuditCheckpoint, AuditEvent } from "./host-api/audit.ts";
 import {
+  PersonAsk,
+  PersonAskReply,
   QueueDelivery,
   QueueDeliveryReply,
   RunAdvance,
@@ -64,10 +66,10 @@ export const CONTRACT_SCHEMAS: Record<string, z.ZodType> = {
   "host-api-reply": HostReply.meta({ id: "HostReply" }),
   "host-api-ops": HostOps.meta({ id: "HostOps" }),
   "host-api-callbacks": z
-    .union([QueueDelivery, ScheduleFire, RunAdvance, RunReplay])
+    .union([QueueDelivery, ScheduleFire, RunAdvance, RunReplay, PersonAsk])
     .meta({ id: "HostCallback" }),
   "host-api-callback-replies": z
-    .union([QueueDeliveryReply, ScheduleFireReply, RunAdvanceReply, RunReplayReply])
+    .union([QueueDeliveryReply, ScheduleFireReply, RunAdvanceReply, RunReplayReply, PersonAskReply])
     .meta({ id: "HostCallbackReply" }),
   "host-api-audit-event": AuditEvent.meta({ id: "AuditEvent" }),
   "host-api-audit-checkpoint": AuditCheckpoint.meta({ id: "AuditCheckpoint" }),
