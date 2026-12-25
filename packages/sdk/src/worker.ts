@@ -109,6 +109,16 @@ function consoleSinks(outbox: Delivery[]): Sinks {
 
 const KINDS = ["job", "none", "anyone"] as const;
 
+/**
+ * A machine comes without `id`, on purpose: an SDK from before machines finds nobody in such a
+ * header and refuses the call, where an `id` would have made the machine a person.
+ */
+function machineOf(actor: Record<string, unknown>, levels: string[]): Caller["person"] | null {
+  if (actor.kind !== "machine" || typeof actor.machine !== "string") return null;
+  const name = typeof actor.name === "string" ? actor.name : null;
+  return { kind: "machine", id: actor.machine, levels, name };
+}
+
 function actorOf(request: Request, levels: string[], dev: boolean): Caller["person"] {
   const raw = request.headers.get("x-stackforge-actor");
   if (raw !== null) {
@@ -117,6 +127,8 @@ function actorOf(request: Request, levels: string[], dev: boolean): Caller["pers
       const strings = (v: unknown) =>
         Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
       const text = (v: unknown) => (typeof v === "string" ? v : null);
+      const machine = machineOf(actor, strings(actor.levels));
+      if (machine !== null) return machine;
       if (typeof actor.id === "string") {
         return {
           kind: KINDS.find((kind) => kind === actor.kind) ?? "user",

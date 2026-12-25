@@ -13,6 +13,7 @@ import { appCookie, cookieIn } from "./http.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { InstallPlace } from "./grants.ts";
 import type { AuditEvent, OpResult, QuotaName, QuotaView } from "@stackforge/contracts/host-api";
+import type { MachineChange } from "@stackforge/contracts/machines";
 import {
   revokedSet,
   stolenSince,
@@ -88,6 +89,13 @@ import {
 import { hasAssets, keepAssets } from "./assets.ts";
 import { backedUpRefs } from "./files.ts";
 import { keepCode } from "./code.ts";
+import {
+  MACHINE_SCHEMA,
+  MachineError,
+  MachineStore,
+  type MachineView,
+  type NewKey,
+} from "./machines.ts";
 import { openSecret, sealSecret, vaultKey } from "./vault.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
 import { domainsOf, ownDomainsOf } from "./hosts.ts";
@@ -236,6 +244,7 @@ const SCHEMA = [
     PRIMARY KEY (app, person))`,
   // The Organization's MCP address (oauth.ts): clients, grants, codes and tokens.
   ...OAUTH_SCHEMA,
+  ...MACHINE_SCHEMA,
   // The Vault: each value sealed under the Organization's key (vault.ts); `person` is empty for
   // the app's own secret.
   `CREATE TABLE IF NOT EXISTS sf_vault (app TEXT NOT NULL, person TEXT NOT NULL, name TEXT NOT NULL,
@@ -287,6 +296,16 @@ export interface ResolvedPerson {
   assurance: Assurance;
   /** What the directory says of them, for `ctx.person`. */
   about?: PersonAbout;
+}
+
+/** A program that came with a key, for one app: never a person. */
+export interface ResolvedMachine {
+  kind: "machine";
+  id: string;
+  /** The key it came with. */
+  session: string;
+  name: string;
+  levels: string[];
 }
 
 export type Refusal = SessionRefusal | "unknown_session" | "app_not_installed";
@@ -1287,6 +1306,65 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         cookieHeader,
       ),
     };
+  }
+
+  /** The app at an address of the Organization, and whose key this is in it. */
+  routeMachine(
+    slug: string,
+    key: string,
+  ): { installed: InstalledApp | null; machine: ResolvedMachine | null } {
+    const installed = this.appAt(slug);
+    return { installed, machine: installed && this.machineIn(key, installed.app) };
+  }
+
+  /** The machine a key names, with its levels in `app`; `null` for one that opens nothing. */
+  machineIn(key: string, app: string): ResolvedMachine | null {
+    const found = this.#app(app);
+    const held = found && this.#machines().holder(key, app, nowSeconds());
+    if (!found || !held) return null;
+    // A level the live version no longer has gives nothing.
+    const known = new Set(found.access.allLevels());
+    const levels = held.levels.filter((level) => known.has(level));
+    return { kind: "machine", id: held.id, session: held.key, name: held.name, levels };
+  }
+
+  #machines(): MachineStore {
+    return new MachineStore(this.ctx.storage.sql);
+  }
+
+  /** The machines of the Organization, their apps named by address. */
+  machines(): MachineView[] {
+    const slugs = new Map(this.apps().map((a) => [a.app, a.slug]));
+    return this.#machines()
+      .list()
+      .map((machine) => ({
+        ...machine,
+        access: Object.fromEntries(
+          Object.entries(machine.access).map(([app, levels]) => [slugs.get(app) ?? app, levels]),
+        ),
+      }));
+  }
+
+  /** Makes a change to them, all of it or nothing; `key` is told here and never again. */
+  changeMachine(change: MachineChange, by: string): { key: NewKey | null } | { refused: string } {
+    const known = (name: string, levels: string[]) => {
+      const app = this.apps().find((a) => a.slug === name || a.app === name)?.app;
+      const found = app === undefined ? null : this.#app(app);
+      if (app === undefined || found === null) throw new MachineError(`There is no app ${name}.`);
+      const all = found.access.allLevels();
+      const unknown = levels.find((level) => !all.includes(level));
+      if (unknown !== undefined)
+        throw new MachineError(`${name} has no access level ${unknown}: it has ${all.join(", ")}.`);
+      return app;
+    };
+    try {
+      return this.ctx.storage.transactionSync(() => ({
+        key: this.#machines().change(change, by, nowSeconds(), known),
+      }));
+    } catch (error) {
+      if (error instanceof MachineError) return { refused: error.message };
+      throw error;
+    }
   }
 
   #resolveCookie(

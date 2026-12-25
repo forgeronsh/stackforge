@@ -764,7 +764,7 @@ impl Runtime {
 fn connecting(accounts: &Arc<DevPlace>, actor: &Actor) -> axum::Router {
     let by = match actor {
         Actor::User(id) | Actor::Job(id) => id.clone(),
-        Actor::Anyone(_) | Actor::None => crate::LOCAL_PERSON.to_owned(),
+        Actor::Anyone(_) | Actor::Machine { .. } | Actor::None => crate::LOCAL_PERSON.to_owned(),
     };
     let (place, person) = (Arc::clone(accounts), by.clone());
     let start = move |UrlPath(name): UrlPath<String>, RawQuery(query): RawQuery| async move {

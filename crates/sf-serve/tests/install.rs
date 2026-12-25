@@ -673,11 +673,20 @@ fn a_server_learns_what_forgeron_revoked() {
         report()["live"],
         json!([{ "app": "notes", "version": "0.1.0", "reason": "malware", "paused": false }])
     );
-    let mails: Vec<String> = std::fs::read_dir(root.join("state/outbox"))
-        .unwrap()
-        .map(|mail| std::fs::read_to_string(mail.unwrap().path()).unwrap())
-        .filter(|mail| mail.contains("Subject: Forgeron revoked an app you use"))
-        .collect();
+    // The mail leaves after the list is kept, so it may come a moment later.
+    let told = || -> Vec<String> {
+        std::fs::read_dir(root.join("state/outbox"))
+            .into_iter()
+            .flatten()
+            .map(|mail| std::fs::read_to_string(mail.unwrap().path()).unwrap())
+            .filter(|mail| mail.contains("Subject: Forgeron revoked an app you use"))
+            .collect()
+    };
+    while told().is_empty() {
+        assert!(std::time::Instant::now() < deadline, "no mail");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mails = told();
     assert_eq!(mails.len(), 1, "{mails:?}");
     assert!(mails[0].contains("To: ada@acme.test"), "{mails:?}");
 
