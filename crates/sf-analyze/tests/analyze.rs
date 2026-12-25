@@ -490,6 +490,47 @@ fn a_workflow_is_a_job_of_the_app_that_reads_its_steps() {
 }
 
 #[test]
+fn an_importer_is_an_action_with_a_workflow_and_the_files_it_takes() {
+    let files = |resources: &str| {
+        vec![
+            SourceFile {
+                path: "app.ts".to_owned(),
+                text: format!(
+                    "import {{ app }} from \"@stackforge/sdk\";\nexport default app({{ id: \"a.b\", name: \"A\", modules: [\"deals\"], {resources} }});\n"
+                ),
+            },
+            SourceFile {
+                path: "modules/deals/module.ts".to_owned(),
+                text: "import { module } from \"@stackforge/sdk\";\nexport default module({ name: \"deals\" });\n".to_owned(),
+            },
+            SourceFile {
+                path: "modules/deals/imports/deals.import.ts".to_owned(),
+                text: "import { importer, z } from \"@stackforge/sdk\";\nexport const load = importer({ name: \"deals.import\", description: \"Loads.\", access: \"write\", into: \"deals\", row: z.object({}) }, (row, { deals }) => deals.insert(row));\n".to_owned(),
+            },
+        ]
+    };
+    let analysis = analyze_sources(&files("")).unwrap();
+    let action = &analysis.manifest["actions"]["deals.import"];
+    assert_eq!(action["effect"], "write");
+    assert_eq!(action["input"], "deals.import.input");
+    let resources = &analysis.manifest["resources"];
+    assert_eq!(
+        resources["workflows"],
+        json!({ "deals-import": { "why": "Loads." } })
+    );
+    assert_eq!(resources["blob"]["maxSize"], "100MB");
+    let missing = serde_json::to_string(&analysis.diagnostics).unwrap();
+    assert!(missing.contains("jobs.background"), "{missing}");
+
+    let own = "resources: { blob: { maxSize: \"5MB\", types: [\"text/csv\"] } }";
+    let analysis = analyze_sources(&files(own)).unwrap();
+    assert_eq!(
+        analysis.manifest["resources"]["blob"],
+        json!({ "maxSize": "5MB", "types": ["text/csv", "application/json", "application/x-ndjson"] })
+    );
+}
+
+#[test]
 fn a_local_literal_constant_is_read_and_aliases_are_followed() {
     let files = vec![
         SourceFile {

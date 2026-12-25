@@ -1,4 +1,5 @@
 import { isStackforgeError } from "./errors.ts";
+import { csvLine } from "./runtime/csv.ts";
 
 /* The responses a `route()` gives most often, besides `new Response(...)`: a stream, a CSV file. */
 
@@ -116,8 +117,7 @@ export function csv<Row extends object>(
   rows: Iterable<Row> | AsyncIterable<Row>,
   { filename, columns, separator = "," }: CsvOptions<Row>,
 ): Response {
-  const line = (cells: readonly unknown[]) =>
-    `${cells.map((cell) => cellOf(cell, separator)).join(separator)}\r\n`;
+  const line = (cells: readonly unknown[]) => csvLine(cells, separator);
   const body = streamed(async (write) => {
     let titles: [string, string][] | undefined = Array.isArray(columns)
       ? columns.map((name) => [name, name])
@@ -145,21 +145,4 @@ export function csv<Row extends object>(
       "content-disposition": `attachment; filename="${plain}"; filename*=UTF-8''${exact}`,
     },
   });
-}
-
-/** A text that a spreadsheet would run as a formula gets an apostrophe; a number stays one. */
-function cellOf(value: unknown, separator: string): string {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "number" || typeof value === "bigint" || typeof value === "boolean")
-    return String(value);
-  const text =
-    typeof value === "string"
-      ? value
-      : value instanceof Date
-        ? value.toISOString()
-        : JSON.stringify(value);
-  const safe = /^\s*[=+\-@\t\r]/.test(text) ? `'${text}` : text;
-  return /["\r\n]|^\s|\s$/.test(safe) || safe.includes(separator)
-    ? `"${safe.replaceAll('"', '""')}"`
-    : safe;
 }

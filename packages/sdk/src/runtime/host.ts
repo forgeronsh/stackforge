@@ -86,10 +86,18 @@ function repeatable(op: string, args: unknown): boolean {
   return !["queue.send", "queue.send_batch", "bridge.call"].includes(op);
 }
 
+/** Whether a call changes nothing. The writes of the database wait, and are taken back. */
+const harmless = (op: string, args: unknown): boolean =>
+  op === "http.fetch"
+    ? READING.has((args as { method?: string }).method ?? "GET")
+    : /\.(get|head|list|search|query|run|status|url|upload_status)$/.test(op);
+
 /** The calls of one request, job or delivery: they carry its request id and ticket. */
 export class HostSession {
   readonly #transport: HostTransport;
   readonly #ctx: { request_id: string; ticket?: string };
+  /** Refuses the calls that change something, but for the app's database. */
+  dry = false;
   /** What reached outside the database and would happen twice if the code ran again. */
   readonly effects = new Set<string>();
 
@@ -101,6 +109,11 @@ export class HostSession {
 
   /** The raw reply, for the callers that handle a refusal themselves. */
   reply(op: string, resource: string | null, args: unknown): Promise<HostReply> {
+    if (this.dry && !harmless(op, args))
+      throw new StackforgeError(
+        "FORBIDDEN",
+        `\`${op}\` would change something in a try that saves nothing: look at \`dryRun\` first.`,
+      );
     if (!repeatable(op, args)) this.effects.add(op);
     return this.#transport.call({ op, resource, args, ctx: this.#ctx });
   }

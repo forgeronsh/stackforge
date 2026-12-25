@@ -219,6 +219,7 @@ export interface AppHostConfig {
 
 /** An App Host config from a recording header: the form the conformance suite speaks. */
 export function configFromHeader(header: RecordingHeader): AppHostConfig {
+  const databases = header.resources.filter((r) => r.kind === "database");
   return {
     setup: {
       app: header.app,
@@ -230,12 +231,9 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
       network: header.network,
       bridges: header.bridges,
     },
-    migrations: Object.fromEntries(
-      header.resources
-        .filter((r) => r.kind === "database")
-        .map((r) => [r.name, r.migrations ?? []]),
-    ),
-    history: Object.fromEntries(header.resources.map((r) => [r.name, r.history ?? {}])),
+    // The files and the database of an app have one name, `main`.
+    migrations: Object.fromEntries(databases.map((r) => [r.name, r.migrations ?? []])),
+    history: Object.fromEntries(databases.map((r) => [r.name, r.history ?? {}])),
     now: header.now,
     tickets: header.tickets,
     secrets: header.secrets,

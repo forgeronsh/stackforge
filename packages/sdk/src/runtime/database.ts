@@ -152,6 +152,19 @@ export class Writes {
     return this.#start.length < before;
   }
 
+  /** Gives what takes back everything kept from here: writes, runs started or cancelled, events. */
+  mark(): () => void {
+    const { length } = this.pending;
+    const [start, cancel, signal] = [[...this.#start], [...this.#cancel], [...this.#signal]];
+    return () => {
+      // Nothing is left of a batch that went out, even refused.
+      this.undoTo(Math.min(length, this.pending.length));
+      this.#start = [...start];
+      this.#cancel = [...cancel];
+      this.#signal = [...signal];
+    };
+  }
+
   /** Takes back the writes kept since there were `length` of them. */
   undoTo(length: number): void {
     if (length === this.pending.length) return;

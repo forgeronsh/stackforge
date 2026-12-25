@@ -156,6 +156,13 @@ export {
   type RouteOptions,
 } from "./route.ts";
 export {
+  exporter,
+  importer,
+  type ExporterDefinition,
+  type ImporterDefinition,
+} from "./importer.ts";
+export type { ExporterOptions, ImportedRow, ImporterOptions } from "./transfers.ts";
+export {
   workflow,
   type Duration,
   type Saved,
