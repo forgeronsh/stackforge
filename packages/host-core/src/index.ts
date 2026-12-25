@@ -360,6 +360,7 @@ export {
   type Attempt,
   type DueRun,
   type Start,
+  type ComputeTry,
   type LeasedCompute,
   type LeasedRun,
   follows,

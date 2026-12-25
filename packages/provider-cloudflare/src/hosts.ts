@@ -26,6 +26,7 @@ import {
   type PersonAsk,
   PersonAskReply,
   RunReplayReply,
+  type ComputeAnswer,
   type OpArgs,
   type OpResult,
   type AiModelInfo,
@@ -106,6 +107,8 @@ import {
   WORK_DATABASE,
   WorkStore,
   type Attempt,
+  type ComputeTry,
+  type LeasedCompute,
   type LeasedRun,
   type Member,
   type RunOutcome,
@@ -152,7 +155,12 @@ import {
   type ChatTool,
 } from "@stackforge/host-core";
 
-import type { ConsumedBridge, GuestRules, MailTrigger } from "@stackforge/contracts/manifest";
+import type {
+  Compute,
+  ConsumedBridge,
+  GuestRules,
+  MailTrigger,
+} from "@stackforge/contracts/manifest";
 import { REALTIME_PATH, type RealtimeChannelRule } from "@stackforge/contracts/realtime";
 import { RealtimeHub } from "@stackforge/host-core";
 
@@ -191,7 +199,9 @@ import {
 import { FILE_URL_PATH, signFileUrl, type UploadAnswer } from "./file-url.ts";
 import type { Loader } from "./loader.ts";
 import { pictures } from "./pictures.ts";
-import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
+import { backUpFiles, prefixOf, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
+import { driveCompute, PARALLEL_COMPUTES, type Box } from "./compute-driver.ts";
+import type { ComputeObject } from "./computes.ts";
 import type { PlatformMail } from "./http.ts";
 import { PROOF_MAX, Proofs, type ProofGiven } from "./proof.ts";
 import { CLOUD_QUOTAS, UNLIMITED_APPS } from "./quotas.ts";
@@ -241,6 +251,10 @@ export interface HostBindings {
   SF_BACKUP_KEY?: string;
   /** The Organization's Org Host, which serves the directory of people and teams. */
   SF_ORG_HOST?: DurableObjectNamespace<DirectoryHost>;
+  /** The boxes of `compute()` by size, a Worker of their own; absent, no app that asks for them installs. */
+  SF_COMPUTE_SMALL?: DurableObjectNamespace<ComputeObject>;
+  SF_COMPUTE_MEDIUM?: DurableObjectNamespace<ComputeObject>;
+  SF_COMPUTE_LARGE?: DurableObjectNamespace<ComputeObject>;
 }
 
 /** The platform's domains, as its bindings say them; `null` on a server without one. */
@@ -380,6 +394,8 @@ export interface AppHostConfig {
   mail?: Record<string, MailTrigger>;
   /** Who may become a guest of the app; absent, it has none. */
   guests?: GuestRules;
+  /** The heavy work it may ask for, by name (`resources.computes`). */
+  computes?: Record<string, Compute>;
   /** The Organization's own mail server, when its admin gave the app one; else the platform's. */
   sender?: MailSender;
   /** The domain of the Organization's own where people open the app, once it is live. */
@@ -526,6 +542,12 @@ interface Driven {
   later?: { runs: Attempt[]; wake: number };
 }
 
+/** The same for the computes. */
+interface DrivenComputes {
+  held: ComputeTry[];
+  later?: { computes: ComputeTry[]; wake: number };
+}
+
 /** How often a database asks whether the runs handed over still run. */
 const RUN_CHECK = 10_000;
 /** How long the runs of an app without code wait before they are handed over again. */
@@ -555,9 +577,13 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       sql.exec("INSERT OR REPLACE INTO _sf_host (k, id) VALUES (0, ?)", from.host);
     const running = this.#runs().running();
     const next = running < PARALLEL_RUNS ? this.#runs().nextWake() : null;
+    const computing = this.#runs().computing();
+    const compute = computing < PARALLEL_COMPUTES ? this.#runs().nextCompute() : null;
     const times = [
-      ...(next === null ? [] : [Math.max(next, notBefore, Date.now())]),
-      ...(running === 0 ? [] : [Date.now() + RUN_CHECK]),
+      ...[next, compute]
+        .filter((due) => due !== null)
+        .map((due) => Math.max(due, notBefore, Date.now())),
+      ...(running + computing === 0 ? [] : [Date.now() + RUN_CHECK]),
     ];
     if (times.length === 0) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(Math.min(...times));
@@ -591,6 +617,43 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     if (answer === null) this.releaseRuns(leased.map(attemptOf), Date.now() + NO_CODE_WAIT);
     else if (answer.later !== undefined) this.releaseRuns(answer.later.runs, answer.later.wake);
     this.#runs().reclaim(answer?.held ?? [], Date.now());
+    await this.#handOverComputes(String(id));
+  }
+
+  async #handOverComputes(host: string): Promise<void> {
+    if (this.#runs().computing() === 0 && this.#runs().nextCompute() === null) return;
+    const leased = this.ctx.storage.transactionSync(() =>
+      this.#runs().leaseComputes(Date.now(), PARALLEL_COMPUTES),
+    );
+    // As it is: the types of an RPC do not end on JSON, which holds itself.
+    const app = euStubOf(this.env.SF_APP_HOST, host) as unknown as {
+      driveComputes(leased: LeasedCompute[]): Promise<DrivenComputes>;
+    };
+    const { held, later } = await app.driveComputes(leased);
+    await this.#writable();
+    this.ctx.storage.transactionSync(() => {
+      if (later !== undefined) this.#runs().releaseComputes(later.computes, later.wake);
+      this.#runs().reclaimComputes(held, Date.now());
+    });
+  }
+
+  /** Whether a run still waits for this try of a compute. */
+  wantsCompute(one: ComputeTry): boolean {
+    return this.#runs().wantsCompute(one);
+  }
+
+  /** How a try of a compute ended: with its answer, or because its machine failed. */
+  async endCompute(
+    one: ComputeTry,
+    ended: { answer: ComputeAnswer } | { broken: string },
+    from: DatabaseCaller,
+  ): Promise<void> {
+    await this.#writable();
+    this.ctx.storage.transactionSync(() => {
+      if ("answer" in ended) this.#runs().endCompute(one, ended.answer, timeOf(from));
+      else this.#runs().retryCompute(one, ended.broken, timeOf(from));
+    });
+    await this.#arm(from);
   }
 
   #alarmChecked = false;
@@ -2160,6 +2223,109 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (later.length === 0) return { held: this.#held };
     const wake = quotas.jobsAgain() ?? Date.now() + RUN_CHECK;
     return { held: this.#held, later: { runs: later.map(attemptOf), wake } };
+  }
+
+  /** The box of a compute of that size; undefined where the platform has none. */
+  #boxes(size: Compute["size"]): DurableObjectNamespace<ComputeObject> | undefined {
+    if (size === "small") return this.env.SF_COMPUTE_SMALL;
+    return size === "medium" ? this.env.SF_COMPUTE_MEDIUM : this.env.SF_COMPUTE_LARGE;
+  }
+
+  /** The script of a compute, in the version that serves. The platform worker's subclass reads it. */
+  protected async computeScript(_path: string): Promise<Uint8Array<ArrayBuffer> | null> {
+    return null;
+  }
+
+  /** The computes in hand: what the database asks about, as for the runs. */
+  #computing: ComputeTry[] = [];
+
+  /**
+   * Takes computes to their boxes, and answers at once with every one in hand. What the quota of
+   * the day has no room for waits: `later`.
+   */
+  async driveComputes(leased: LeasedCompute[]): Promise<DrivenComputes> {
+    const config = this.#open() ? this.#config : null;
+    const quotas = this.#quotas;
+    if (this.#paused() !== null || config === null || quotas === null)
+      return {
+        held: this.#computing,
+        later: { computes: leased, wake: Date.now() + NO_CODE_WAIT },
+      };
+    const later: ComputeTry[] = [];
+    let wake = 0;
+    for (const one of leased) {
+      const again = quotas.computeAgain(config.computes?.[one.name]?.timeoutSeconds ?? 0);
+      if (again !== null) {
+        later.push(one);
+        wake = Math.max(wake, again);
+        continue;
+      }
+      this.#computing.push(one);
+      this.ctx.waitUntil(
+        this.#compute(config, quotas, one).finally(() => {
+          this.#computing = this.#computing.filter((held) => held !== one);
+        }),
+      );
+    }
+    return {
+      held: this.#computing.map(({ run, step, attempt }) => ({ run, step, attempt })),
+      ...(later.length === 0 ? {} : { later: { computes: later, wake } }),
+    };
+  }
+
+  async #compute(config: AppHostConfig, quotas: Quotas, one: LeasedCompute): Promise<void> {
+    const database = this.#database(WORK_DATABASE);
+    const bucket = this.env.SF_BLOB_BUCKET;
+    const files = this.#host!.files;
+    const base = prefixOf(this.ctx.id.toString(), WORK_DATABASE);
+    const tried = await driveCompute(`${this.ctx.id.toString()}\n${one.run}\n${one.step}`, one, {
+      declared: config.computes ?? {},
+      box: (size, id) => {
+        const boxes = this.#boxes(size);
+        if (boxes === undefined) throw new Error("This platform has no box for compute().");
+        return boxes.get(boxes.idFromName(id)) as unknown as Box;
+      },
+      script: (path) => this.computeScript(path),
+      read: async (key) => {
+        const object = await bucket?.get(base + key);
+        if (object) return { size: object.size, body: object.body };
+        const kept = await files.get(WORK_DATABASE, key);
+        if (kept === null) return null;
+        const bytes = kept.body as Uint8Array<ArrayBuffer>;
+        return { size: bytes.length, body: new Blob([bytes]).stream() };
+      },
+      check: (left) => this.#host!.checkComputed(left),
+      save: async (key, body, size, contentType) => {
+        const whole = body.pipeThrough(new FixedLengthStream(size));
+        if (bucket !== undefined)
+          return void (await bucket.put(base + key, whole, { httpMetadata: { contentType } }));
+        const bytes = new Uint8Array(await new Response(whole).arrayBuffer());
+        await files.put(WORK_DATABASE, { key, body: bytes, contentType, metadata: {} });
+      },
+      wanted: (asked) => database.wantsCompute(asked),
+      quotas,
+    });
+    const error =
+      "broken" in tried
+        ? tried.broken
+        : "answer" in tried && tried.answer.status === "failed"
+          ? tried.answer.error
+          : null;
+    if (error !== null)
+      console.error(
+        JSON.stringify({
+          source: "platform",
+          event: "compute.failed",
+          host: config.name,
+          name: one.name,
+          error,
+        }),
+      );
+    if ("unwanted" in tried) return;
+    // When the database does not hear it, it hands the compute over again: the box is gone, and
+    // the script starts again.
+    const { run, step, attempt } = one;
+    await database.endCompute({ run, step, attempt }, tried, this.#caller());
   }
 
   /**

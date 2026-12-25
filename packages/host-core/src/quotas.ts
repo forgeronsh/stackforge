@@ -214,6 +214,26 @@ export class Quotas {
     return this.#options.now() + wait * 1000;
   }
 
+  /**
+   * When (ms) a compute of `seconds` at most fits in what is left of the day; null when it does now.
+   * One longer than the whole quota waits for all of it.
+   */
+  computeAgain(seconds: number): number | null {
+    const limit = this.limit("compute_seconds");
+    if (limit === null) return null;
+    const need = Math.min(seconds, limit);
+    const { state, now } = this.#options;
+    if (need > 0 && state.rateUsed("host:compute_seconds") + need <= limit) return null;
+    return now() + state.rateWait("host:compute_seconds", limit, Math.max(need, 1), DAY) * 1000;
+  }
+
+  /** Counts the seconds a compute took. */
+  spendCompute(seconds: number): void {
+    if (seconds === 0) return;
+    this.#options.state.spendRate("host:compute_seconds", seconds, DAY);
+    this.#nearly("compute_seconds", this.#options.state.rateUsed("host:compute_seconds"));
+  }
+
   // --- what it keeps ---
 
   /** The databases take `bytes` now. */

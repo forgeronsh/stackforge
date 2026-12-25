@@ -17,6 +17,7 @@ import {
   MailTriggerSchema,
   WebhookSchema,
   type MailTrigger,
+  type Compute,
   type GuestRules,
   GuestsSchema,
   type Webhook,
@@ -95,6 +96,8 @@ export interface Parsed {
   settings?: DeclaredSettings;
   /** The realtime channels the manifest declares, by name (`resources.realtime`). */
   realtime: Record<string, RealtimeChannelRule>;
+  /** The heavy work it asks for (`resources.computes`), by name; absent, it has none. */
+  computes?: Record<string, Compute>;
 }
 
 /** The name the host gives the app's single database, kv, blob store and queue. */
@@ -155,6 +158,7 @@ export async function parseRelease(
       leaving: leavingOf(manifest),
       mail: mailOf(manifest),
       ...guestsOf(manifest),
+      ...computesOf(manifest),
       ...(Array.isArray(manifest.data) && manifest.data.length > 0
         ? { enclave: manifest.data as EnclaveRequest[] }
         : {}),
@@ -253,6 +257,14 @@ function resourcesOf(manifest: Record<string, unknown>): {
     crons.push(NIGHTLY_CRON);
   }
   return { resources, crons, secrets, connectors, realtime: realtimeOf(declared.realtime) };
+}
+
+/** The computes of the manifest: none without the permission, which an admin approves. */
+function computesOf(manifest: Record<string, unknown>): { computes?: Record<string, Compute> } {
+  const computes = objectOr(manifest.resources).computes;
+  if (computes === undefined || objectOr(manifest.permissions)["compute.run"] === undefined)
+    return {};
+  return { computes: computes as Record<string, Compute> };
 }
 
 /** The guests of the manifest: none without the permission, which an admin approves. */

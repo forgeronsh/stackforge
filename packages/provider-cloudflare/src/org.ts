@@ -4050,6 +4050,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     const databases = (release: Release) =>
       release.resources.filter((r) => r.kind === "database").map((r) => r.name);
     return {
+      computes: this.env.SF_COMPUTE_SMALL !== undefined,
       // An app has one database at most, named `main` (C2).
       restorePoint: async () => host().restorePoint(["main"]),
       restore: async (point) => host().restore(point as Record<string, RestorePoint>),
@@ -4072,7 +4073,9 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
             integrity: "official",
             ...(release.files === undefined ? {} : { files: release.files }),
             ...bridgesOf(release),
+            computes: Object.keys(release.computes ?? {}),
           },
+          computes: release.computes ?? {},
           migrations: Object.fromEntries(databases(release).map((name) => [name, sqls])),
           history: Object.fromEntries(
             databases(release).map((name) => [name, release.history ?? {}]),

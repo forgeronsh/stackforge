@@ -8,7 +8,7 @@ import type { InstallPlace } from "../src/grants.ts";
 import type { TrustEnvelope } from "@stackforge/contracts/trust";
 import { DurableObject } from "cloudflare:workers";
 import type { RecordingHeader } from "@stackforge/contracts/host-api";
-import type { MailNews, Outside, PushAnswer } from "@stackforge/host-core";
+import type { FileLimits, MailNews, Outside, PushAnswer } from "@stackforge/host-core";
 
 import { loadedCode, withPlatformModules, type WorkerModules } from "../src/code.ts";
 import { bridgeDispatch, dispatch } from "../src/dispatch.ts";
@@ -91,6 +91,7 @@ export class ControlObject extends BaseControl {
     return ns === undefined ? null : ns.get(ns.idFromName("blobs"));
   }
 }
+import { ComputeObject as BaseCompute, type Machine } from "../src/computes.ts";
 import { BuildObject as BaseBuild } from "../src/builds.ts";
 import { containerRunner, type BuildRunner } from "../src/build.ts";
 import { localSigner } from "../src/signer.ts";
@@ -115,6 +116,10 @@ interface Env extends HostBindings {
   SF_TEST_BUILD_KEY?: string;
   /** Only where a test builds for real: the builders of test/builder.ts. */
   SF_TEST_BUILDER?: Fetcher;
+  /** Only where a test runs computes: the boxes of test/builder.ts. */
+  SF_TEST_BOX?: Fetcher;
+  /** The scripts of the test app, by path, as JSON. */
+  SF_TEST_SCRIPTS?: string;
   /** Only where a test deploys: the deploys, and where their files are kept. */
   SF_DEPLOY?: DurableObjectNamespace<DeployObject>;
   /** Only where a test keeps the public log of seals (with `SF_LOG_KEY`). */
@@ -135,6 +140,10 @@ const codeOf = (env: Env, digest: string | null = null): AppCode =>
     // Behind the platform's own modules, as a kept version runs.
     return withPlatformModules(app.mainModule, app);
   });
+
+/** The files an app declared, which a recording does not say. */
+const withFiles = (config: AppHostConfig, files: FileLimits | undefined): AppHostConfig =>
+  files === undefined ? config : { ...config, setup: { ...config.setup, files } };
 
 const accountsOf = (ns: Env["SF_ACCOUNTS"]) =>
   ns === undefined ? {} : { accounts: () => ns.get(ns.idFromName("accounts")) };
@@ -476,7 +485,32 @@ const deploysOf = (env: Env) => {
       };
 };
 
+export class ComputeObject extends BaseCompute {
+  #up = false;
+  protected override machine(): Machine {
+    const box = (this.env as Env).SF_TEST_BOX!;
+    const headers = { "x-test-build": this.ctx.id.toString() };
+    const ask = (path: string, init: RequestInit = {}) =>
+      box.fetch(`http://box${path}`, { ...init, headers });
+    return {
+      start: () => void (this.#up = true),
+      running: () => this.#up,
+      fetch: ask,
+      destroy: async () => {
+        this.#up = false;
+        await ask("/", { method: "DELETE" });
+      },
+    };
+  }
+}
+
 export class AppHostObject extends BaseAppHost {
+  protected override async computeScript(path: string): Promise<Uint8Array<ArrayBuffer> | null> {
+    const scripts = JSON.parse((this.env as Env).SF_TEST_SCRIPTS ?? "{}") as Record<string, string>;
+    const script = scripts[path];
+    return script === undefined ? null : new TextEncoder().encode(script);
+  }
+
   protected override backupStore(): BackupStore | null {
     const ns = (this.env as Env).SF_BACKUP_BUCKET;
     return ns === undefined ? null : ns.get(ns.idFromName("backups"));
@@ -633,15 +667,26 @@ export default {
         Pick<
           AppHostConfig,
           "crons" | "webhooks" | "mail" | "guests" | "digest" | "address" | "slug"
-        >;
-      const { crons, webhooks, mail, guests, digest, address, slug } = body;
+        > & { declaredComputes?: AppHostConfig["computes"]; files?: FileLimits };
+      const {
+        declaredComputes: computes,
+        files,
+        crons,
+        webhooks,
+        mail,
+        guests,
+        digest,
+        address,
+        slug,
+      } = body;
       await host.configure({
-        ...configFromHeader(body),
+        ...withFiles(configFromHeader(body), files),
         name: hostName,
         crons,
         webhooks,
         mail,
         ...(guests === undefined ? {} : { guests }),
+        ...(computes === undefined ? {} : { computes }),
         ...(address === undefined ? {} : { address }),
         ...(slug === undefined ? {} : { slug }),
         ...(digest === undefined ? {} : { digest }),

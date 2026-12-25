@@ -34,7 +34,7 @@ import type { AppDatabase } from "./database.ts";
 import { sha256 } from "./digest.ts";
 import { checkFile, fileOp, putFile } from "./file-ops.ts";
 import { Failure } from "./failure.ts";
-import type { FileLimits, FileStore } from "./files.ts";
+import { typeOfName, type FileLimits, type FileStore } from "./files.ts";
 import type { Picture, PictureAsk, PictureRefusal } from "./images/engine.ts";
 import type { Guests } from "./guests.ts";
 import {
@@ -1745,6 +1745,13 @@ export class Host {
       metadata: a.metadata,
     });
     return { object, width, height };
+  }
+
+  /** Refuses files a compute left: the size and type the app declared, and the room it has. */
+  async checkComputed(files: { name: string; size: number }[]): Promise<void> {
+    for (const { name, size } of files) checkFile(this.#setup.files, size, typeOfName(name));
+    const bytes = files.reduce((sum, { size }) => sum + size, 0);
+    await this.#deps.quotas.files(bytes, () => this.fileBytes());
   }
 
   /** The bytes of every file the app keeps, added up one by one. */

@@ -1,0 +1,56 @@
+// The boxes of `compute()` on Forgeron Cloud (src/computes-worker.ts): one Durable Object per
+// compute, with its container, a fresh machine without Internet that runs one script.
+//
+// NOT IN SERVICE. No workflow deploys this file, and the platform (wrangler.jsonc) has no binding to it, so that
+// it refuses to install an app that has a compute. A container is paid by the second. To put it in service, once
+// the owner agreed to the cost:
+//
+//   1. bunx wrangler@4.176.0 deploy --config wrangler.computes.jsonc   (Docker must run)
+//   2. in wrangler.jsonc, in every environment, the three bindings, then a deploy of the platform:
+//      { "name": "SF_COMPUTE_SMALL", "class_name": "SmallCompute", "script_name": "forgeron-computes" }
+//      { "name": "SF_COMPUTE_MEDIUM", "class_name": "MediumCompute", "script_name": "forgeron-computes" }
+//      { "name": "SF_COMPUTE_LARGE", "class_name": "LargeCompute", "script_name": "forgeron-computes" }
+//
+// What bounds the cost: `compute_seconds` in src/quotas.ts (one hour a day for each app, one compute at
+// a time), and `max_instances` here for all of them.
+{
+  "name": "forgeron-computes",
+  "main": "src/computes-worker.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "containers": [
+    {
+      "class_name": "SmallCompute",
+      "image": "../../crates/sf-compute/python/cloud.Dockerfile",
+      "image_build_context": "../../crates/sf-compute/python",
+      "instance_type": "standard-1",
+      "max_instances": 3,
+    },
+    {
+      "class_name": "MediumCompute",
+      "image": "../../crates/sf-compute/python/cloud.Dockerfile",
+      "image_build_context": "../../crates/sf-compute/python",
+      "instance_type": "standard-3",
+      "max_instances": 3,
+    },
+    {
+      "class_name": "LargeCompute",
+      "image": "../../crates/sf-compute/python/cloud.Dockerfile",
+      "image_build_context": "../../crates/sf-compute/python",
+      "instance_type": "standard-4",
+      "max_instances": 3,
+    },
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "SF_COMPUTE_SMALL", "class_name": "SmallCompute" },
+      { "name": "SF_COMPUTE_MEDIUM", "class_name": "MediumCompute" },
+      { "name": "SF_COMPUTE_LARGE", "class_name": "LargeCompute" },
+    ],
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["SmallCompute", "MediumCompute", "LargeCompute"] },
+  ],
+  "observability": { "enabled": true },
+}

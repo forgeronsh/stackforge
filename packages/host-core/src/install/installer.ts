@@ -23,6 +23,7 @@ import {
   type ConsumedBridge,
   type MailTrigger,
   type ProvidedBridges,
+  type Compute,
   type GuestRules,
   type Webhook,
 } from "@stackforge/contracts/manifest";
@@ -78,6 +79,8 @@ export interface Release extends SealedRelease {
   mail?: Record<string, MailTrigger>;
   /** Who may become a guest of the app; absent, it has none. */
   guests?: GuestRules;
+  /** The heavy work it asks for, by name; absent, it has none. */
+  computes?: Record<string, Compute>;
   /** The secrets it declares, for the Vault's screens. Absent on versions kept from before. */
   secrets?: SecretDeclaration[];
   /** The connectors it declares, for the Administration. Absent on versions kept from before. */
@@ -149,6 +152,8 @@ export const emptyInstallState = (): InstallState => ({
 
 /** The server's side of the app while the installer works. */
 export interface InstallRuntime {
+  /** Whether it has boxes for the heavy work of apps (`compute()`). */
+  computes?: boolean;
   /** A restore point of the app's data, as it is now. */
   restorePoint(): Promise<unknown>;
   /** Puts the app's data back as it was at `point`. */
@@ -306,7 +311,7 @@ export class Installer {
       now,
     );
     if (!sealed.ok) return fail(sealed.code, sealed.message);
-    if (objectOr(p.manifest.resources).computes !== undefined)
+    if (objectOr(p.manifest.resources).computes !== undefined && this.runtime.computes !== true)
       fail(
         "SF7009",
         "This app runs heavy work apart (compute()), which Forgeron Cloud does not do yet: a server of your own does.",
@@ -384,6 +389,7 @@ export class Installer {
       leaving: p.leaving,
       mail: p.mail,
       ...(p.guests === undefined ? {} : { guests: p.guests }),
+      ...(p.computes === undefined ? {} : { computes: p.computes }),
       ...(p.enclave === undefined ? {} : { enclave: p.enclave }),
       ...(p.settings === undefined ? {} : { settings: p.settings }),
       secrets: p.secrets,
