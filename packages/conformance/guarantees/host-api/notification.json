@@ -258,6 +258,198 @@
           }
         }
       ]
+    },
+    {
+      "id": "HA-NOTIF-05",
+      "title": "A notification for the devices of a person is audited without its content",
+      "header": {
+        "grants": ["notifications.in-app", "notifications.push"]
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "notification.send",
+            "resource": null,
+            "args": {
+              "person": "usr_jeanne",
+              "title": "Deal to follow up",
+              "link": "/deals/dl_1",
+              "push": {
+                "title": "Quote to follow up",
+                "body": "Roof of the Moreau house",
+                "tag": "deal-1",
+                "urgent": true
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "id": "<string>",
+              "status": "<string>"
+            }
+          },
+          "audit": [
+            {
+              "op": "notification.send",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ],
+          "audit_excludes": "Moreau house"
+        }
+      ]
+    },
+    {
+      "id": "HA-NOTIF-06",
+      "title": "Without notifications.push, a notification for devices is permission_denied",
+      "steps": [
+        {
+          "call": {
+            "op": "notification.send",
+            "resource": null,
+            "args": {
+              "person": "usr_jeanne",
+              "title": "Deal to follow up",
+              "link": "/deals/dl_1",
+              "push": {
+                "title": "Quote to follow up",
+                "body": "Roof of the Moreau house",
+                "tag": "deal-1",
+                "urgent": true
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "notifications.push"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-NOTIF-07",
+      "title": "A push with no title, or with an address of its own, is malformed_call",
+      "header": {
+        "grants": ["notifications.in-app", "notifications.push"]
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "notification.send",
+            "resource": null,
+            "args": {
+              "person": "usr_jeanne",
+              "title": "Deal to follow up",
+              "link": "/deals/dl_1",
+              "push": {
+                "body": "Roof"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "notification.send",
+            "resource": null,
+            "args": {
+              "person": "usr_jeanne",
+              "title": "Deal to follow up",
+              "link": "/deals/dl_1",
+              "push": {
+                "title": ""
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "notification.send",
+            "resource": null,
+            "args": {
+              "person": "usr_jeanne",
+              "title": "Deal to follow up",
+              "link": "/deals/dl_1",
+              "push": {
+                "title": "Quote",
+                "link": "https://elsewhere.example/"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "notification.send",
+            "resource": null,
+            "args": {
+              "person": "usr_jeanne",
+              "title": "Deal to follow up",
+              "link": "/deals/dl_1",
+              "push": {
+                "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        }
+      ]
     }
   ]
 }

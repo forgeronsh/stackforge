@@ -144,6 +144,18 @@ stackforge mail notices default --app news --state /var/lib/stackforge
 `now` sends these mails at once, `never` keeps them from leaving, `wait` holds everyone to the 5 minutes,
 and `default` lets each person choose again. Without a word, the command shows what you decided.
 
+## Notifications on a device
+
+A person adds the browser they are in once, at `https://sign-in.<your domain>/_sf/push`, and it then
+shows the notifications of every app they may open. On an iPhone, they add that page to the home
+screen first. Signing out of the browser stops them.
+
+There is nothing to set up and no account to open. The server writes to the service of each browser,
+so it must reach `fcm.googleapis.com`, `*.push.services.mozilla.com`, `*.notify.windows.com` and
+`*.push.apple.com` on port 443. These services carry the message encrypted: only the browser reads it.
+A notification seen in the app within a minute is not shown again on the devices, unless the app
+marks it urgent. After a restore, people add their browsers again.
+
 ## Chat channels of the apps
 
 An app can post in Slack or Teams. It names a channel in its own words (`sales`), and you connect that
