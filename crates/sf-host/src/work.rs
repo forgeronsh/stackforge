@@ -48,15 +48,20 @@ CREATE TABLE IF NOT EXISTS _sf_answer (run TEXT NOT NULL, step TEXT NOT NULL,
 ";
 
 /// Columns that came after the tables: an app installed before gets them here.
-const ADDED: [(&str, &str, &str); 6] = [
+const ADDED: [(&str, &str, &str); 7] = [
     ("_sf_run", "since", "INTEGER NOT NULL DEFAULT 0"),
     ("_sf_run", "output", "TEXT"),
     ("_sf_run", "sequence", "TEXT"),
     // Who started it, as their ticket says: what they started, a run it starts is theirs too.
     ("_sf_run", "starter", "TEXT"),
+    // The version of the app that had it last: a new one takes it only when its code follows.
+    ("_sf_run", "code", "TEXT"),
     ("_sf_step", "kind", "TEXT NOT NULL DEFAULT 'run'"),
     ("_sf_step", "failed", "INTEGER NOT NULL DEFAULT 0"),
 ];
+/// What a wait `w` is, as its step says it.
+const WAIT_KIND: &str = "CASE WHEN event IS NOT NULL THEN 'event' WHEN EXISTS (SELECT 1
+  FROM _sf_approval a WHERE a.run = w.run AND a.step = w.step) THEN 'approval' ELSE 'sleep' END";
 const ADDED_INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS _sf_run_sequence ON _sf_run (name, sequence) WHERE sequence IS NOT NULL
   AND ended_at IS NULL;
@@ -115,6 +120,11 @@ pub struct LeasedRun {
     pub scheduled_at: String,
     /// The steps saved so far, in their order, as the callback carries them.
     pub steps: Vec<Value>,
+    /// The version of the app that had it last, by digest.
+    pub code: Option<String>,
+    /// What it waited for when it rested (`name`, `kind`), or `None` when it did not. The last of
+    /// `steps` may be of them.
+    pub rested: Option<Vec<Value>>,
 }
 
 impl LeasedRun {
@@ -513,11 +523,10 @@ impl Work<'_> {
             params![run, now],
         )?;
         self.exec(
-            "INSERT INTO _sf_step (run, name, value, kind)
-             SELECT run, step, value, CASE WHEN event IS NOT NULL THEN 'event' WHEN EXISTS (SELECT 1
-                 FROM _sf_approval a WHERE a.run = w.run AND a.step = w.step) THEN 'approval'
-               ELSE 'sleep' END
-             FROM _sf_wait w WHERE run = ?1 AND given = 0 AND due IS NOT NULL ORDER BY due, rowid",
+            &format!(
+                "INSERT INTO _sf_step (run, name, value, kind) SELECT run, step, value, {WAIT_KIND}
+                 FROM _sf_wait w WHERE run = ?1 AND given = 0 AND due IS NOT NULL ORDER BY due, rowid"
+            ),
             [run],
         )?;
         self.exec(
@@ -637,9 +646,11 @@ impl Work<'_> {
                 tries: row.get::<_, i64>(6)? + 1,
                 scheduled_at: iso(row.get(7)?),
                 steps: Vec::new(),
+                code: row.get(8)?,
+                rested: (row.get::<_, String>(9)? == "waiting").then(Vec::new),
             })
         };
-        let columns = "SELECT id, kind, name, input, person, attempt, tries, due_at FROM _sf_run";
+        let columns = "SELECT id, kind, name, input, person, attempt, tries, due_at, code, state FROM _sf_run";
         let due = match only {
             Some(id) => self.rows(
                 &format!("{columns} WHERE state = 'ready' AND id = ?1"),
@@ -661,6 +672,9 @@ impl Work<'_> {
                 "UPDATE _sf_run SET state = 'running', attempt = ?2, tries = tries + 1, wake = NULL WHERE id = ?1",
                 params![run.id, run.attempt],
             )?;
+            if run.rested.is_some() {
+                run.rested = Some(self.waits_of(&run.id)?);
+            }
             if run.kind == "workflow" {
                 self.give(&run.id, now)?;
             }
@@ -684,6 +698,33 @@ impl Work<'_> {
             leased.push(run);
         }
         Ok(leased)
+    }
+
+    /// What a run at rest waits for.
+    fn waits_of(&self, run: &str) -> Result<Vec<Value>, HostError> {
+        self.rows(
+            &format!("SELECT w.step, {WAIT_KIND} FROM _sf_wait w WHERE run = ?1 AND given = 0"),
+            [run],
+            |row| Ok(json!({ "name": row.get::<_, String>(0)?, "kind": row.get::<_, String>(1)? })),
+        )
+    }
+
+    /// Keeps which version of the app has a run in hand.
+    pub(crate) fn ran_by(&self, run: &Attempt, code: &str) -> Result<(), HostError> {
+        self.exec(
+            "UPDATE _sf_run SET code = ?3 WHERE id = ?1 AND attempt = ?2",
+            params![run.id, run.attempt, code],
+        )?;
+        Ok(())
+    }
+
+    /// The versions of the app that the runs not over yet may still need.
+    pub(crate) fn codes(&self) -> Result<Vec<String>, HostError> {
+        self.rows(
+            "SELECT DISTINCT code FROM _sf_run WHERE ended_at IS NULL AND code IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )
     }
 
     /// How many runs the app has in hand.

@@ -2,6 +2,8 @@ import {
   callbackPaths,
   type RunAdvance,
   type RunAdvanceReply as RunAdvanceReplySchema,
+  type RunReplay,
+  type RunReplayReply,
 } from "@stackforge/contracts/host-api";
 import type { z } from "zod";
 
@@ -252,6 +254,16 @@ export function createWorker(options: WorkerOptions) {
           recorder.fail(error);
           const why = isStackforgeError(error) ? `${error.code}: ${error.message}` : String(error);
           return json(200, { state: "failed", error: why } satisfies RunAdvanceReply);
+        }
+      }
+
+      if (url.pathname === callbackPaths["run.replay"] && request.method === "POST") {
+        try {
+          const replayed = await app.replay((await request.json()) as RunReplay);
+          return json(200, { state: "replayed", ...replayed } satisfies RunReplayReply);
+        } catch (error) {
+          const why = isStackforgeError(error) ? `${error.code}: ${error.message}` : String(error);
+          return json(200, { state: "failed", error: why } satisfies RunReplayReply);
         }
       }
 
