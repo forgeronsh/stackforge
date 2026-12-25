@@ -3,8 +3,9 @@ import type { Json } from "@stackforge/contracts/realtime";
 import type { z } from "zod";
 
 import type { Context } from "../context.ts";
+import type { Duration } from "../definition.ts";
 import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from "../errors.ts";
-import type { Approved, Approver, Duration, Step, StepInfo } from "../workflow.ts";
+import type { Approved, Approver, Step, StepInfo } from "../workflow.ts";
 import { decode, toJson } from "./codec.ts";
 import { WriteConflict } from "./database.ts";
 

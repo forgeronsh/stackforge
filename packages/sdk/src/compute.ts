@@ -1,7 +1,6 @@
 import type { z } from "zod";
 
-import { brand, splitOptions, type Branded } from "./definition.ts";
-import type { Duration } from "./workflow.ts";
+import { brand, splitOptions, type Branded, type Duration } from "./definition.ts";
 
 /*
  * Heavy work done apart from the app: minutes of processor, gigabytes of memory, the libraries of

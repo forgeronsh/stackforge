@@ -3,7 +3,7 @@ import type { z } from "zod";
 import type { Computed, ComputeDefinition } from "./compute.ts";
 import type { ApprovalAnswer, Context } from "./context.ts";
 import type { EventDefinition } from "./declarations.ts";
-import { brand, splitOptions, type Branded } from "./definition.ts";
+import { brand, splitOptions, type Branded, type Duration } from "./definition.ts";
 
 /*
  * Work in steps, that lasts: an ordinary function which can stop for a week, survive a crash and
@@ -47,9 +47,6 @@ export interface StepInfo {
    */
   readonly key: string;
 }
-
-/** `30s`, `10m`, `6h`, `7d`, `2w`, or milliseconds. */
-export type Duration = number | `${number}${"s" | "m" | "h" | "d" | "w"}`;
 
 export interface Step {
   /**

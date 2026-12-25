@@ -177,6 +177,7 @@ export {
   definitionsIn,
   type DefinitionInfo,
   type DefinitionKind,
+  type Duration,
 } from "./definition.ts";
 export {
   on,
@@ -230,7 +231,6 @@ export {
   type Approved,
   type ApprovalOptions,
   type Approver,
-  type Duration,
   type Saved,
   type Step,
   type StepInfo,
