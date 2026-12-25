@@ -263,8 +263,13 @@ export class OrgHostObject extends BaseOrgHost {
     });
   }
 
-  #live(app: string, permissions: Record<string, unknown>): void {
-    const current = { permissions };
+  /** Makes `app` live as a version whose `events` may leave as webhooks. */
+  leavingForTest(app: string, leaving: string[]): void {
+    this.#live(app, {}, { leaving });
+  }
+
+  #live(app: string, permissions: Record<string, unknown>, more: object = {}): void {
+    const current = { permissions, ...more };
     this.ctx.storage.sql.exec(
       "INSERT OR REPLACE INTO sf_app_code (app, digest) VALUES (?, ?)",
       app,
@@ -397,6 +402,20 @@ export class AppHostObject extends BaseAppHost {
 
   protected override appCode(digest = this.codeDigest()): AppCode {
     return codeOf(this.env as Env, digest);
+  }
+
+  /** Who receives webhooks: it keeps them, and answers what the test said. */
+  #received: unknown[] = [];
+  #answers = 200;
+  protected override outside(): Outside {
+    return async ({ url, headers, body }) => {
+      this.#received.push([url, headers, new TextDecoder().decode(body ?? undefined)]);
+      return { status: this.#answers, headers: [], body: new Uint8Array() };
+    };
+  }
+  received(answers = this.#answers): unknown[] {
+    this.#answers = answers;
+    return this.#received.splice(0);
   }
 
   protected override proofMax(): number {

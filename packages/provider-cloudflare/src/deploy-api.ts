@@ -52,6 +52,7 @@ import {
 } from "@stackforge/contracts/deploy";
 import { MetricsFilter, RunFilter, operations } from "@stackforge/contracts/host-api";
 import { MachineChange } from "@stackforge/contracts/machines";
+import { WebhookChange } from "@stackforge/contracts/webhooks-out";
 import { isExceptional } from "@stackforge/contracts/manifest";
 import { preAuthEncoding } from "@stackforge/contracts/trust";
 import { fromBase64, ulid } from "@stackforge/host-core";
@@ -93,6 +94,7 @@ const OWNER_ONLY = [
   "isolation",
   "ai",
   "machines",
+  "webhooks",
   "developer",
   "partner",
   "blocked-mail",
@@ -472,6 +474,20 @@ export async function deployApi(
       return "refused" in made
         ? apiError(409, "SF7001", made.refused)
         : ok({ machines: await host.machines(), ...(made.key === null ? {} : { key: made.key }) });
+    }
+    if (parts[2] === "webhooks" && parts.length === 3) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      if (request.method === "GET") return ok({ webhooks: await host.webhooksOut() });
+      if (request.method !== "POST") return apiError(405, "SF7001", "GET, or POST a change.");
+      const change = WebhookChange.safeParse(given);
+      if (!change.success)
+        return apiError(400, "SF7001", `The change is malformed: ${change.error.message}`);
+      const done = await host.changeWebhook(change.data, signed.account);
+      return "refused" in done
+        ? apiError(409, "SF7001", done.refused)
+        : ok({ webhooks: await host.webhooksOut(), ...(done.made === null ? {} : done.made) });
     }
     if (parts[2] === "blocked-mail") {
       const place = await placed();

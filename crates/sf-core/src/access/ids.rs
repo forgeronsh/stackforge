@@ -7,6 +7,7 @@ pub const SESSION: &str = "ses_";
 pub const INVITATION: &str = "inv_";
 pub const MACHINE: &str = "mch_";
 pub const MACHINE_KEY: &str = "key_";
+pub const WEBHOOK: &str = "whk_";
 
 /// Whether `id` is `prefix` followed by a ULID.
 #[must_use]

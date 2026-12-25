@@ -67,6 +67,8 @@ export interface Release extends SealedRelease {
   crons: CronJob[];
   /** Absent in a version received before webhooks: none. */
   webhooks?: Record<string, Webhook>;
+  /** The events that may leave as webhooks. Absent in a version received before them: none. */
+  leaving?: string[];
   /** Absent in a version received before the triggers of mails: none. */
   mail?: Record<string, MailTrigger>;
   /** Who may become a guest of the app; absent, it has none. */
@@ -360,6 +362,7 @@ export class Installer {
       realtime: p.realtime,
       crons: p.crons,
       webhooks: p.webhooks,
+      leaving: p.leaving,
       mail: p.mail,
       ...(p.guests === undefined ? {} : { guests: p.guests }),
       secrets: p.secrets,

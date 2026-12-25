@@ -93,6 +93,8 @@ pub struct AppInfo {
     pub secrets: Vec<crate::manifest::SecretDecl>,
     /// The connectors it declares.
     pub connectors: Vec<crate::manifest::ConnectorDecl>,
+    /// Its events that leave it.
+    pub leaving: Vec<String>,
 }
 
 impl AppInfo {
@@ -106,6 +108,7 @@ impl AppInfo {
             icon: bundle.icon.clone(),
             secrets: bundle.secrets.clone(),
             connectors: bundle.connectors.clone(),
+            leaving: bundle.leaving.clone(),
         }
     }
 }
@@ -186,6 +189,7 @@ impl Org {
         let members = Members::file(&state_dir.join(MEMBERS_FILE), config.policy)?;
         for (name, info) in &apps {
             members.install_app(name, &info.access)?;
+            members.keep_webhook_events(name, &info.leaving)?;
         }
         Ok(Self {
             members: Mutex::new(members),
@@ -217,7 +221,11 @@ impl Org {
     /// # Errors
     /// When the store fails.
     pub fn register_app(&self, name: &str, info: AppInfo) -> Result<(), MemberError> {
-        self.members().install_app(name, &info.access)?;
+        {
+            let members = self.members();
+            members.install_app(name, &info.access)?;
+            members.keep_webhook_events(name, &info.leaving)?;
+        }
         self.apps
             .write()
             .unwrap_or_else(PoisonError::into_inner)
@@ -228,6 +236,12 @@ impl Org {
     /// The app of an address was removed: it leaves the launcher.
     pub(crate) fn forget_app(&self, name: &str) {
         let _forgotten = self.members().forget_app_of_machines(name);
+        let webhooks = self.members().forget_app_webhooks(name);
+        if let (Ok(ids), Ok(vault)) = (webhooks, self.vault()) {
+            for id in ids {
+                let _gone = crate::webhooks_out::forget(&vault, &id, "server");
+            }
+        }
         self.apps
             .write()
             .unwrap_or_else(PoisonError::into_inner)

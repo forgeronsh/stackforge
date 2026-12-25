@@ -21,6 +21,7 @@ import {
   RunPage,
   TelemetryBatch,
 } from "./telemetry.ts";
+import { EventNameSchema } from "../manifest/schema.ts";
 import {
   Base64,
   Metadata,
@@ -1240,6 +1241,25 @@ export const operations = {
     result: z.strictObject({}),
   },
   /**
+   * Sends an event of the app to the addresses an admin gave for it (webhooks, in the format of
+   * Standard Webhooks). Without `to`, answers which of them listen to it; with `to`, sends it to
+   * that one: a refusal or no answer is `unavailable`, for the SDK to try again. The app learns
+   * neither the address nor the secret it is signed with. No resource: the manifest marks the
+   * events that may leave (`events.emits.<name>.webhook`), and any other is `permission_denied`.
+   */
+  "webhook.send": {
+    kind: "webhook",
+    args: z.strictObject({
+      event: EventNameSchema,
+      /** The same for every try and every address: who receives it twice can tell. */
+      id: z.string().regex(/^msg_[A-Za-z0-9_-]{1,64}$/),
+      at: Timestamp,
+      payload: z.json(),
+      to: z.string().min(1).max(64).optional(),
+    }),
+    result: z.strictObject({ to: z.array(z.string()) }),
+  },
+  /**
    * Counts one call against a limit the app declares (`rateLimit` of an action), or refuses it.
    * Never more than `max` calls are allowed in any `window_seconds`; a refused call is not
    * counted. `key` names the counter, chosen by the SDK: the action, and the person when the
@@ -1800,6 +1820,7 @@ export const resourceSchemaFor = (op: OpName) =>
   op === "host.hello" ||
   op === "audit.record" ||
   op === "rate.take" ||
+  op === "webhook.send" ||
   op === "telemetry.write" ||
   op in permissionOps ||
   (personOps as readonly string[]).includes(op)

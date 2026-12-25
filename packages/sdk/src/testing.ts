@@ -53,6 +53,7 @@ import {
   type Grants,
   type IncomingMail,
   type MailAnswer,
+  recordedWebhooks,
 } from "@stackforge/host-core";
 import { hostError } from "@stackforge/contracts/host-api";
 import type { AiScript } from "@stackforge/testing";
@@ -146,6 +147,12 @@ export interface TestAppOptions {
   http?: Record<string, Answer | readonly Answer[]>;
   /** What answers the addresses `http` does not list. */
   fetch?: (url: string, init: RequestInit) => Response | Promise<Response>;
+  /**
+   * The addresses an owner gave, with the events each one receives:
+   * `{ "https://hooks.example.com/crm": ["deal.won"] }`. `http` says what they answer, and
+   * `t.http.calls` holds what they were sent.
+   */
+  webhooks?: Record<string, readonly string[]>;
   /** What the models answer (`script`); without it the Organization has no AI set up. */
   ai?: AiScript;
   /**
@@ -422,6 +429,17 @@ function incoming(mail: TestMail, to: string, n: number): IncomingMail {
   };
 }
 
+/** What signs the webhooks of a test: a secret nobody keeps. */
+const WEBHOOK_SECRET = `whsec_${"A".repeat(43)}=`;
+
+/** The addresses of `webhooks`, each with an id of its own, as the host reads them. */
+const addressesOf = (given: Readonly<Record<string, readonly string[]>>) =>
+  Object.fromEntries(
+    Object.entries(given).map(([url, events], at) => [
+      `whk_${at + 1}`,
+      { url, events: [...events], secrets: [WEBHOOK_SECRET] },
+    ]),
+  );
 const personAddress = (id: string) =>
   `${id.toLowerCase().replace(/[^a-z0-9._-]/g, "-")}@${TEST_DOMAIN}`;
 
@@ -658,6 +676,8 @@ export function testApp(options: TestAppOptions): TestApp {
       },
       ...(options.ai === undefined ? {} : { ai: options.ai.service }),
       outside: world.outside,
+      leaving: [...registry.events.values()].filter((e) => e.webhook).map((e) => e.name),
+      webhooks: recordedWebhooks(addressesOf(options.webhooks ?? {})),
       database: testDatabases(databases),
       realtime: pages.publish,
       secret: (name, person) =>

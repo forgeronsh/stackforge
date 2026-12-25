@@ -109,22 +109,36 @@ export interface EventOptions<P extends z.ZodType> {
   name: string;
   description?: string;
   payload: P;
+  /**
+   * Lets an admin have it sent to other services, signed, at addresses they give
+   * (`stackforge webhooks`). Without it the event stays inside the app: a payload can hold what
+   * nobody outside should read.
+   */
+  webhook?: true;
 }
 
 export type EventDefinition<P extends z.ZodType = z.ZodType> = Branded & {
   readonly name: string;
   readonly payload: P;
+  readonly webhook: boolean;
 };
 
 /** The schema of an event the app emits: `event({ name: "deal.moved", payload: z.object(...) })`. */
 export function event<P extends z.ZodType>(options: EventOptions<P>): EventDefinition<P> {
   const { literal, schemas } = splitOptions({ ...options }, ["payload"]);
-  return brand(Object.freeze({ name: options.name, payload: options.payload }), {
-    kind: "event",
-    name: options.name,
-    options: literal,
-    schemas,
-  });
+  return brand(
+    Object.freeze({
+      name: options.name,
+      payload: options.payload,
+      webhook: options.webhook === true,
+    }),
+    {
+      kind: "event",
+      name: options.name,
+      options: literal,
+      schemas,
+    },
+  );
 }
 
 export interface HandlerOptions {

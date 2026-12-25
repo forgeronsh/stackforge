@@ -89,9 +89,9 @@ pub enum MemberError {
     LockedTeam,
     #[error("OAuth: {}", .0.as_str())]
     OAuth(crate::oauth::OAuthRefusal),
-    /// What a change to the machines did wrong, in a sentence.
+    /// What a change to the machines or the webhooks did wrong, in a sentence.
     #[error("{0}")]
-    Machine(String),
+    Refused(String),
 }
 
 /// A person, as the store keeps them, with their teams.
@@ -187,6 +187,7 @@ impl Members {
     fn init(conn: Connection, policy: SessionPolicy) -> Result<Self, MemberError> {
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(crate::machines::SCHEMA)?;
+        conn.execute_batch(crate::webhooks::SCHEMA)?;
         for team in BUILT_IN_TEAMS {
             conn.execute(
                 "INSERT OR IGNORE INTO team (id, name, built_in) VALUES (?1, ?2, 1)",
@@ -928,8 +929,9 @@ impl Members {
         Ok(())
     }
 
-    /// Ends every session, every code, every connection of an MCP client and every key of a
-    /// machine: after a restore, those ended since the backup would live again.
+    /// Ends every session, every code, every connection of an MCP client, every key of a
+    /// machine and every webhook: after a restore, those ended since the backup would live again,
+    /// and a copy would write to the services of the first.
     ///
     /// # Errors
     /// When the store fails.
@@ -942,6 +944,7 @@ impl Members {
              DELETE FROM oauth_token;
              DELETE FROM oauth_code;
              DELETE FROM machine_key;
+             DELETE FROM webhook_out;
              UPDATE org_session SET revoked = 1;
              COMMIT;",
         )?;

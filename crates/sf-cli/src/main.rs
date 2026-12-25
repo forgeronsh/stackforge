@@ -22,6 +22,7 @@ mod machines;
 mod mail;
 mod observe;
 mod org;
+mod org_place;
 mod pipeline;
 mod project;
 mod runtime;
@@ -35,6 +36,7 @@ mod template;
 mod types;
 mod verify;
 mod watch;
+mod webhooks;
 
 use std::process::ExitCode;
 
@@ -83,6 +85,7 @@ fn main() -> ExitCode {
         Command::Secrets(SecretsCommand::Rm(args)) => secrets::rm(&term, &args),
         Command::Ai(args) => ai::run(&term, &args),
         Command::Machines(args) => machines::run(&term, &args),
+        Command::Webhooks(args) => webhooks::run(&term, &args),
         Command::Login(args) => identity::login(&term, &args),
         Command::Whoami => identity::whoami(&term),
         Command::Logout => identity::logout(&term),

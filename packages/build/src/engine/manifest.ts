@@ -116,6 +116,7 @@ async function fromDefinitions(
     eventEmits[def.name] = optional({
       payload: refsOf(def)["payload"],
       description: text(def.options["description"]),
+      webhook: def.options["webhook"] === true ? true : undefined,
     });
   }
   for (const event of [...emitted].sort()) {

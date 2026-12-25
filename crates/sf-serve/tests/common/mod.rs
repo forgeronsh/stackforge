@@ -15,7 +15,8 @@ use sf_core::host::{Actor, ErrorKind, HostError, OpResult, ResourceKind, canonic
 use sf_host::{
     BridgeRequest, Bridges, Clock, Connection, Connections, Consumed, DatabaseQuery, Directory,
     FixedSecrets, Host, Integrity, Mailbox, Migration, Outside, OutsideReply, OutsideRequest,
-    People, Person, PersonKind, Resource, Setup, Storage, TicketBook, Vault,
+    People, Person, PersonKind, Resource, Setup, Storage, TicketBook, Vault, WebhookTarget,
+    WebhookTargets,
 };
 use sf_jobs::Jobs;
 
@@ -118,6 +119,11 @@ pub fn host_for(header: &Value) -> Host {
     }
     host.serve_outside(Arc::new(RecordedOutside(header["outside"].clone())));
     host.serve_connections(Arc::new(RecordedConnections(header.clone())));
+    let leaving = header["leaving"].as_array().into_iter().flatten();
+    host.serve_webhooks_out(
+        leaving.map(|e| e.as_str().unwrap().to_owned()).collect(),
+        Some(Arc::new(RecordedWebhooks(header["webhooks_out"].clone()))),
+    );
     if !header["ai"].is_null() {
         host.serve_ai(recorded_ai(&header["ai"], header["now"].as_str().unwrap()));
     }
@@ -190,6 +196,28 @@ impl Connections for RecordedConnections {
             None => &self.0["connections"][name],
         };
         Ok(serde_json::from_value(found.clone()).unwrap())
+    }
+}
+
+/// The addresses of a recording: the events each one listens to, its url and its secrets.
+struct RecordedWebhooks(Value);
+
+impl WebhookTargets for RecordedWebhooks {
+    fn listening(&self, event: &str) -> Result<Vec<String>, HostError> {
+        let given = self.0.as_object().into_iter().flatten();
+        Ok(given
+            .filter(|(_, to)| to["events"].as_array().unwrap().contains(&json!(event)))
+            .map(|(id, _)| id.clone())
+            .collect())
+    }
+
+    fn open(&self, id: &str, event: &str) -> Result<Option<WebhookTarget>, HostError> {
+        let listens = self.listening(event)?.iter().any(|one| one == id);
+        Ok(listens.then(|| serde_json::from_value(self.0[id].clone()).unwrap()))
+    }
+
+    fn tried(&self, _id: &str, _at: &str, _status: Option<u16>) -> Result<(), HostError> {
+        Ok(())
     }
 }
 

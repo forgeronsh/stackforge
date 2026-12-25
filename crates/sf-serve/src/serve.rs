@@ -1184,6 +1184,8 @@ fn boot_app(
             )),
             mailer: mailer(mail, &spec.name),
             webhooks: bundle.webhooks.clone(),
+            leaving: bundle.leaving.clone(),
+            webhooks_out: org.map(|org| crate::webhooks_out::for_app(org, &spec.name)),
             open: bundle.open.clone(),
             mail_triggers: bundle.mail_triggers.clone(),
             mailboxes: None,

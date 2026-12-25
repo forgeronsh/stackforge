@@ -64,6 +64,7 @@ expect(t.http.calls).toHaveLength(1); // charged once
 - `down()` is an address that cannot be reached, `down("timeout")` one that answers too late.
 - The first address that fits decides. One that no address fits is refused, and the error names it.
 - `t.http.calls` holds what the app asked, `t.http.reply(address, answer)` changes an answer.
+- `webhooks` gives the addresses that receive its events: see [Webhooks your app sends](webhooks.md#try-it).
 
 ## Failures
 

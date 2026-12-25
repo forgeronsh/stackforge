@@ -672,6 +672,8 @@ impl Runtime {
                 )),
                 ai,
                 webhooks: bundle.webhooks.clone(),
+                leaving: bundle.leaving.clone(),
+                webhooks_out: None,
                 open: bundle.open.clone(),
                 mail_triggers: bundle.mail_triggers.clone(),
                 mailboxes: Some(dev_mailboxes(&bundle.id)),

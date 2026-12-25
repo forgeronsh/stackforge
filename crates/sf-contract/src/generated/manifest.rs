@@ -1906,6 +1906,12 @@ pub struct EventsEmitsValue {
     )]
     pub description: ::std::option::Option<EventsEmitsValueDescription>,
     pub payload: SchemaRef,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub webhook: ::std::option::Option<bool>,
 }
 #[doc = "`EventsEmitsValueDescription`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

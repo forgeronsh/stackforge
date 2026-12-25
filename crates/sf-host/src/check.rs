@@ -317,6 +317,7 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             ok(len(args, "headers") <= 100)?;
             ok(text("body").is_none() || !matches!(text("method"), None | Some("GET" | "HEAD")))
         }
+        "webhook.send" => typed::<ops::HostOpsWebhookSendArgs>(args),
         "connector.query" => {
             typed::<ops::HostOpsConnectorQueryArgs>(args)?;
             ok(len(args, "params") <= limits::CONNECTOR_PARAMS)

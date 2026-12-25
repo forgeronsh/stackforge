@@ -84,6 +84,8 @@ export type DeployOrgHost = Remote<
     | "setAi"
     | "machines"
     | "changeMachine"
+    | "webhooksOut"
+    | "changeWebhook"
   >
 >;
 

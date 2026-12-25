@@ -25,6 +25,7 @@ import {
   recordedBridge,
   recordedDatabase,
   recordedOutside,
+  recordedWebhooks,
   scalar,
   type Actor,
   type FileLimits,
@@ -155,6 +156,9 @@ export class HostFake {
       secret?: HostDeps["secret"];
       /** Where the connectors lead; absent, the header's connections. */
       connection?: NonNullable<HostDeps["connection"]>;
+      /** The events that may leave, and who listens to them; absent, what the header says. */
+      leaving?: readonly string[];
+      webhooks?: NonNullable<HostDeps["webhooks"]>;
       /** The request ids of the test itself, whose calls no simulated failure touches. */
       own?: readonly string[];
     } = {},
@@ -210,6 +214,7 @@ export class HostFake {
         ...(options.files === undefined ? {} : { files: options.files }),
         network: h.network,
         bridges: options.bridges ?? h.bridges,
+        leaving: options.leaving ?? h.leaving,
         mail: options.mail ?? {},
       },
       {
@@ -249,6 +254,7 @@ export class HostFake {
         ai:
           options.ai ?? (h.ai === undefined ? undefined : recordedAi(store, h.ai, { now, nextId })),
         outside: options.outside ?? recordedOutside(h.outside),
+        webhooks: options.webhooks ?? recordedWebhooks(h.webhooks_out),
         database: options.database ?? recordedDatabase,
         realtime: (channel, key, event, data) => {
           this.published.push({ channel, key: key ?? null, event, data });
