@@ -152,6 +152,12 @@ pub enum HostReplyVariant1ErrorKind {
     IntegrityDegraded,
     #[serde(rename = "person_unknown")]
     PersonUnknown,
+    #[serde(rename = "budget_exhausted")]
+    BudgetExhausted,
+    #[serde(rename = "model_refused")]
+    ModelRefused,
+    #[serde(rename = "ai_not_configured")]
+    AiNotConfigured,
     #[serde(rename = "not_connected")]
     NotConnected,
     #[serde(rename = "internal")]
@@ -191,6 +197,9 @@ impl ::std::fmt::Display for HostReplyVariant1ErrorKind {
             Self::Unavailable => f.write_str("unavailable"),
             Self::IntegrityDegraded => f.write_str("integrity_degraded"),
             Self::PersonUnknown => f.write_str("person_unknown"),
+            Self::BudgetExhausted => f.write_str("budget_exhausted"),
+            Self::ModelRefused => f.write_str("model_refused"),
+            Self::AiNotConfigured => f.write_str("ai_not_configured"),
             Self::NotConnected => f.write_str("not_connected"),
             Self::Internal => f.write_str("internal"),
         }
@@ -217,6 +226,9 @@ impl ::std::str::FromStr for HostReplyVariant1ErrorKind {
             "unavailable" => Ok(Self::Unavailable),
             "integrity_degraded" => Ok(Self::IntegrityDegraded),
             "person_unknown" => Ok(Self::PersonUnknown),
+            "budget_exhausted" => Ok(Self::BudgetExhausted),
+            "model_refused" => Ok(Self::ModelRefused),
+            "ai_not_configured" => Ok(Self::AiNotConfigured),
             "not_connected" => Ok(Self::NotConnected),
             "internal" => Ok(Self::Internal),
             _ => Err("invalid value".into()),

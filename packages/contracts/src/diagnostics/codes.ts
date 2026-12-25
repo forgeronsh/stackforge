@@ -335,7 +335,14 @@ export const CODES = {
     severity: "error",
     fixes: [],
   },
-  SF4019: { title: "The connector is not connected yet", severity: "error", fixes: [] },
+  SF4019: { title: "The AI budget of the month is used up", severity: "error", fixes: [] },
+  SF4020: {
+    title: "The organization does not let the app use this model",
+    severity: "error",
+    fixes: [],
+  },
+  SF4021: { title: "The organization has not set up AI", severity: "error", fixes: [] },
+  SF4022: { title: "The connector is not connected yet", severity: "error", fixes: [] },
   SF4099: { title: "The host failed: this is a bug", severity: "error", fixes: [] },
   SF5001: { title: "The build worker received an unknown message", severity: "error", fixes: [] },
   SF5002: {

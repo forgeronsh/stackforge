@@ -9,6 +9,7 @@ describe("the host-api/1 suite", () => {
 
   it("covers every area of host-api/1", () => {
     expect(groups.map((g) => g.group).sort()).toEqual([
+      "ai",
       "audit",
       "base",
       "blob",

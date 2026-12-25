@@ -232,6 +232,9 @@ pub fn admin_op_permission(op: &str) -> Option<&'static str> {
         | "admin.secrets.delete"
         | "admin.connectors.set"
         | "admin.connectors.delete" => "apps.secrets",
+        "admin.ai.get" => "settings.read",
+        "admin.ai.set" => "settings.write",
+        "admin.ai.usage" => "usage.read",
         _ => return None,
     })
 }

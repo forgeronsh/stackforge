@@ -369,6 +369,22 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         "admin.logs.run" => typed::<ops::HostOpsAdminLogsRunArgs>(args),
         "admin.metrics.get" => typed::<ops::HostOpsAdminMetricsGetArgs>(args),
         "admin.errors.list" => typed::<ops::HostOpsAdminErrorsListArgs>(args),
+        "admin.ai.get" => typed::<ops::HostOpsAdminAiGetArgs>(args),
+        "admin.ai.set" => {
+            typed::<ops::HostOpsAdminAiSetArgs>(args)?;
+            ok(len(args, "sources") <= 20 && len(args, "models") <= 50)
+        }
+        "admin.ai.usage" => typed::<ops::HostOpsAdminAiUsageArgs>(args),
+        "ai.models" => typed::<ops::HostOpsAiModelsArgs>(args),
+        "ai.generate" => {
+            typed::<ops::HostOpsAiGenerateArgs>(args)?;
+            let messages = args.get("messages").and_then(Value::as_array);
+            let said = |message: &Value| len(message, "content") > 0;
+            ok(within(int(args, "max_output"), 1, 128_000)
+                && len(args, "tools") <= 128
+                && (1..=2000).contains(&len(args, "messages"))
+                && messages.is_some_and(|all| all.iter().all(said)))
+        }
         "admin.quotas.get" => typed::<ops::HostOpsAdminQuotasGetArgs>(args),
         "admin.quotas.set" => {
             typed::<ops::HostOpsAdminQuotasSetArgs>(args)?;

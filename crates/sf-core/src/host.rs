@@ -29,6 +29,9 @@ pub enum ErrorKind {
     IntegrityDegraded,
     PersonUnknown,
     NotConnected,
+    BudgetExhausted,
+    ModelRefused,
+    AiNotConfigured,
     Internal,
 }
 
@@ -84,6 +87,9 @@ impl ErrorKind {
             Self::IntegrityDegraded => "integrity_degraded",
             Self::PersonUnknown => "person_unknown",
             Self::NotConnected => "not_connected",
+            Self::BudgetExhausted => "budget_exhausted",
+            Self::ModelRefused => "model_refused",
+            Self::AiNotConfigured => "ai_not_configured",
             Self::Internal => "internal",
         }
     }
@@ -109,7 +115,10 @@ impl ErrorKind {
             Self::Unavailable => "SF4015",
             Self::IntegrityDegraded => "SF4016",
             Self::PersonUnknown => "SF4018",
-            Self::NotConnected => "SF4019",
+            Self::BudgetExhausted => "SF4019",
+            Self::ModelRefused => "SF4020",
+            Self::AiNotConfigured => "SF4021",
+            Self::NotConnected => "SF4022",
             Self::Internal => "SF4099",
         }
     }
@@ -123,14 +132,15 @@ impl ErrorKind {
             Self::ResourceNotDeclared
             | Self::PermissionDenied
             | Self::DataAgreementMissing
-            | Self::ForbiddenStatement => 403,
+            | Self::ForbiddenStatement
+            | Self::ModelRefused => 403,
             Self::UnknownOp | Self::PersonUnknown => 404,
             Self::ConstraintFailed | Self::NotConnected => 409,
             Self::PreconditionFailed => 412,
             Self::TooLarge => 413,
-            Self::RateLimited => 429,
+            Self::RateLimited | Self::BudgetExhausted => 429,
             Self::Internal => 500,
-            Self::Unavailable | Self::IntegrityDegraded => 503,
+            Self::Unavailable | Self::IntegrityDegraded | Self::AiNotConfigured => 503,
             Self::Timeout => 504,
         }
     }
@@ -419,6 +429,8 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("person.preferences.put", None),
     ("audit.record", None),
     ("rate.take", None),
+    ("ai.generate", None),
+    ("ai.models", None),
     ("admin.members.list", None),
     ("admin.members.invite", None),
     ("admin.members.set_disabled", None),
@@ -449,6 +461,9 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("admin.logs.run", None),
     ("admin.metrics.get", None),
     ("admin.errors.list", None),
+    ("admin.ai.get", None),
+    ("admin.ai.set", None),
+    ("admin.ai.usage", None),
     ("admin.quotas.get", None),
     ("admin.quotas.set", None),
     ("admin.mail.blocked", None),
@@ -465,6 +480,8 @@ pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("people.get", "directory.members.read"),
     ("people.search", "directory.members.read"),
     ("teams.list", "directory.teams.read"),
+    ("ai.generate", "ai.tokens"),
+    ("ai.models", "ai.tokens"),
     ("admin.members.list", "system.members.manage"),
     ("admin.members.invite", "system.members.manage"),
     ("admin.members.set_disabled", "system.members.manage"),
@@ -495,6 +512,9 @@ pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("admin.logs.run", "system.logs.read"),
     ("admin.metrics.get", "system.logs.read"),
     ("admin.errors.list", "system.logs.read"),
+    ("admin.ai.get", "system.usage.manage"),
+    ("admin.ai.set", "system.usage.manage"),
+    ("admin.ai.usage", "system.usage.manage"),
     ("admin.quotas.get", "system.logs.read"),
     ("admin.quotas.set", "system.apps.manage"),
     ("admin.mail.blocked", "system.logs.read"),
@@ -654,6 +674,47 @@ pub trait OpHandler: Send + Sync {
         now: &str,
         ids: &dyn IdSource,
     ) -> OpResult;
+}
+
+/// A call to a model, once the app may make it (`ai.generate`).
+#[derive(Debug, Clone, Copy)]
+pub struct AiCall<'a> {
+    pub app: &'a str,
+    /// `None`: a job.
+    pub person: Option<&'a str>,
+    /// Checked against the op's schema, without `key`.
+    pub args: &'a Value,
+}
+
+/// How a call to a model ended.
+#[derive(Debug, Clone)]
+pub struct AiOutcome {
+    /// The result of `ai.generate`, or why there is none.
+    pub answer: OpResult,
+    /// For the audit: the model, the tokens and the cost.
+    pub details: Value,
+}
+
+/// Hears an `AiEvent` as the model answers; false once nobody listens, which stops the call.
+pub type AiListener<'a> = &'a mut dyn FnMut(Value) -> bool;
+
+/// Serves the models of the Organization (`ai.*`): sf-ai.
+pub trait Ai: Send + Sync {
+    /// The models an app may ask for (`AiModelInfo`).
+    ///
+    /// # Errors
+    /// When the settings cannot be read.
+    fn models(&self) -> OpResult;
+
+    /// Asks a model. `listener` is `None` when nobody hears the answer before its end.
+    ///
+    /// # Errors
+    /// The refusal of a call that never left: a budget, an unknown model, nothing set up.
+    fn generate(
+        &self,
+        call: AiCall<'_>,
+        listener: Option<AiListener<'_>>,
+    ) -> Result<AiOutcome, HostError>;
 }
 
 #[cfg(test)]

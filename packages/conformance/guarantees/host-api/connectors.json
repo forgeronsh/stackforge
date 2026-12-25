@@ -614,7 +614,7 @@
             "ok": false,
             "error": {
               "kind": "not_connected",
-              "code": "SF4019",
+              "code": "SF4022",
               "retryable": false
             }
           },

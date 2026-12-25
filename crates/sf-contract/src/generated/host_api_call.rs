@@ -257,6 +257,10 @@ pub enum HostCallOp {
     RateTake,
     #[serde(rename = "telemetry.write")]
     TelemetryWrite,
+    #[serde(rename = "ai.generate")]
+    AiGenerate,
+    #[serde(rename = "ai.models")]
+    AiModels,
     #[serde(rename = "admin.members.list")]
     AdminMembersList,
     #[serde(rename = "admin.members.invite")]
@@ -317,6 +321,12 @@ pub enum HostCallOp {
     AdminMetricsGet,
     #[serde(rename = "admin.errors.list")]
     AdminErrorsList,
+    #[serde(rename = "admin.ai.get")]
+    AdminAiGet,
+    #[serde(rename = "admin.ai.set")]
+    AdminAiSet,
+    #[serde(rename = "admin.ai.usage")]
+    AdminAiUsage,
     #[serde(rename = "admin.quotas.get")]
     AdminQuotasGet,
     #[serde(rename = "admin.quotas.set")]
@@ -388,6 +398,8 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AuditRecord => f.write_str("audit.record"),
             Self::RateTake => f.write_str("rate.take"),
             Self::TelemetryWrite => f.write_str("telemetry.write"),
+            Self::AiGenerate => f.write_str("ai.generate"),
+            Self::AiModels => f.write_str("ai.models"),
             Self::AdminMembersList => f.write_str("admin.members.list"),
             Self::AdminMembersInvite => f.write_str("admin.members.invite"),
             Self::AdminMembersSetDisabled => f.write_str("admin.members.set_disabled"),
@@ -418,6 +430,9 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AdminLogsRun => f.write_str("admin.logs.run"),
             Self::AdminMetricsGet => f.write_str("admin.metrics.get"),
             Self::AdminErrorsList => f.write_str("admin.errors.list"),
+            Self::AdminAiGet => f.write_str("admin.ai.get"),
+            Self::AdminAiSet => f.write_str("admin.ai.set"),
+            Self::AdminAiUsage => f.write_str("admin.ai.usage"),
             Self::AdminQuotasGet => f.write_str("admin.quotas.get"),
             Self::AdminQuotasSet => f.write_str("admin.quotas.set"),
             Self::AdminMailBlocked => f.write_str("admin.mail.blocked"),
@@ -474,6 +489,8 @@ impl ::std::str::FromStr for HostCallOp {
             "audit.record" => Ok(Self::AuditRecord),
             "rate.take" => Ok(Self::RateTake),
             "telemetry.write" => Ok(Self::TelemetryWrite),
+            "ai.generate" => Ok(Self::AiGenerate),
+            "ai.models" => Ok(Self::AiModels),
             "admin.members.list" => Ok(Self::AdminMembersList),
             "admin.members.invite" => Ok(Self::AdminMembersInvite),
             "admin.members.set_disabled" => Ok(Self::AdminMembersSetDisabled),
@@ -504,6 +521,9 @@ impl ::std::str::FromStr for HostCallOp {
             "admin.logs.run" => Ok(Self::AdminLogsRun),
             "admin.metrics.get" => Ok(Self::AdminMetricsGet),
             "admin.errors.list" => Ok(Self::AdminErrorsList),
+            "admin.ai.get" => Ok(Self::AdminAiGet),
+            "admin.ai.set" => Ok(Self::AdminAiSet),
+            "admin.ai.usage" => Ok(Self::AdminAiUsage),
             "admin.quotas.get" => Ok(Self::AdminQuotasGet),
             "admin.quotas.set" => Ok(Self::AdminQuotasSet),
             "admin.mail.blocked" => Ok(Self::AdminMailBlocked),

@@ -23,7 +23,7 @@ fn crypto() -> Arc<rustls::crypto::CryptoProvider> {
 }
 
 /// TLS with the system's authorities.
-fn tls() -> ureq::tls::TlsConfig {
+pub(crate) fn tls() -> ureq::tls::TlsConfig {
     let roots: Vec<_> = rustls_native_certs::load_native_certs()
         .certs
         .iter()

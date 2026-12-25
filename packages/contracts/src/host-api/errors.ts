@@ -23,8 +23,13 @@ export const hostErrors = {
   integrity_degraded: { code: "SF4016", status: 503, retryable: false },
   /** C10: the ticket names no person of the directory (a job, a public request, a removed member). */
   person_unknown: { code: "SF4018", status: 404, retryable: false },
+  /** The month's AI budget cannot pay for the call. `retry_after`: until the next month. */
+  budget_exhausted: { code: "SF4019", status: 429, retryable: false },
+  /** The Organization has no such model, or its rules keep the app from it. */
+  model_refused: { code: "SF4020", status: 403, retryable: false },
+  ai_not_configured: { code: "SF4021", status: 503, retryable: false },
   /** The connector is declared, and nobody said yet where it leads or with which account. */
-  not_connected: { code: "SF4019", status: 409, retryable: false },
+  not_connected: { code: "SF4022", status: 409, retryable: false },
   internal: { code: "SF4099", status: 500, retryable: true },
 } as const;
 
@@ -42,7 +47,7 @@ export const HostError = z.strictObject({
   /** For a refusal of the Trust model: what was missing, so the CLI can name the fix. */
   permission: z.string().optional(),
   data_domain: z.string().optional(),
-  /** Seconds to wait, for `rate_limited` and `unavailable`. */
+  /** Seconds to wait, for `rate_limited`, `unavailable` and `budget_exhausted`. */
   retry_after: z.number().nonnegative().optional(),
 });
 export type HostError = z.infer<typeof HostError>;

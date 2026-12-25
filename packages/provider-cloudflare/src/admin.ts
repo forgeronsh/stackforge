@@ -20,6 +20,7 @@ import {
   type QuotaView,
 } from "@stackforge/contracts/host-api";
 import {
+  type AiBook,
   AppAccess,
   adminOpPermission,
   connectionKey,
@@ -158,6 +159,8 @@ export interface AdminOrg {
   connectorDeclarations(app: string): ConnectorDeclaration[];
   /** The platform's own domains: no connector leads there. */
   ownDomains(): string[];
+  /** The Organization's AI; `by` is noted on the keys it writes. */
+  ai(by: string): AiBook;
 }
 
 /** The App Host's own answers (`logs`, `metrics`, `errors`). */
@@ -519,6 +522,12 @@ async function run(
     case "admin.trust.check":
       await org.refreshRevocations();
       return ok(trustCheck(org));
+    case "admin.ai.get":
+      return ok(org.ai(by).view());
+    case "admin.ai.set":
+      return ok(await org.ai(by).set(args));
+    case "admin.ai.usage":
+      return ok(org.ai(by).usage(args.month));
     case "admin.apps.approve":
     case "admin.apps.decline":
     case "admin.apps.rollback": {

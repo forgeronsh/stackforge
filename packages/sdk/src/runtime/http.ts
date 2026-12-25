@@ -9,8 +9,8 @@ import { fromBase64, toBase64, type HostSession } from "./host.ts";
  */
 
 /** Redirects followed before giving up; fetch allows 20, an API seldom needs two. */
-export const MAX_REDIRECTS = 5;
-export const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECTS = 5;
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 /** Statuses whose Response takes no body at all. */
 const EMPTY = new Set([101, 204, 205, 304]);
 /** What is only for the origin the app wrote it for. */

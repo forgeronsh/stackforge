@@ -109,7 +109,9 @@ async function handle(request) {
 rmSync(socket, { force: true });
 
 if (typeof Bun !== "undefined") {
-  Bun.serve({ unix: socket, fetch: handle });
+  // Bun cuts a request that says nothing for 10 seconds: an answer of a model takes longer. The
+  // watchdog is what stops an app that hangs.
+  Bun.serve({ unix: socket, fetch: handle, idleTimeout: 0 });
 } else {
   const { createServer } = await import("node:http");
   const { Readable } = await import("node:stream");

@@ -3,6 +3,15 @@ import { z } from "zod";
 import { Connection, connectionAuthKinds } from "./connection.ts";
 import { QuotaName, QuotaView } from "./quotas.ts";
 import {
+  AiGenerateArgs,
+  AiGenerateResult,
+  AiModelInfo,
+  AiMonth,
+  AiSettings,
+  AiSettingsPatch,
+  AiUsageReport,
+} from "./ai.ts";
+import {
   ErrorGroup,
   MetricsFilter,
   MetricsView,
@@ -1186,6 +1195,19 @@ export const operations = {
     args: TelemetryBatch,
     result: z.strictObject({ dropped: z.int().nonnegative() }),
   },
+  /**
+   * Asks a model for an answer, under `ai.tokens`. The host finds who serves the model, refuses a
+   * call that would pass a budget, and pays with the Organization's own key, which no app sees.
+   * Audited with the model, the tokens and the cost, never what was said. Over the streaming
+   * binding (`stream/ai.generate`), `AiEvent`s come before the reply.
+   */
+  "ai.generate": { kind: "ai", args: AiGenerateArgs, result: AiGenerateResult },
+  /** The models the app may ask for. */
+  "ai.models": {
+    kind: "ai",
+    args: z.strictObject({}),
+    result: z.strictObject({ models: z.array(AiModelInfo) }),
+  },
   /*
    * Administration (P2-14): the ops of the system app Administration, each guarded by a system
    * permission (a Clearance granted by Forgeron to one app id) and called with the ticket of the
@@ -1520,6 +1542,16 @@ export const operations = {
     args: z.strictObject({ app: AppId }),
     result: z.strictObject({ errors: z.array(ErrorGroup) }),
   },
+  /** Who serves the Organization's models and what may be spent, never a key. */
+  "admin.ai.get": { kind: "admin", args: z.strictObject({}), result: AiSettings },
+  /** Changes the fields given and leaves the others. Keys are kept sealed, never shown again. */
+  "admin.ai.set": { kind: "admin", args: AiSettingsPatch, result: AiSettings },
+  /** What a month cost, by app, person and model; the current month by default. */
+  "admin.ai.usage": {
+    kind: "admin",
+    args: z.strictObject({ month: AiMonth.optional() }),
+    result: AiUsageReport,
+  },
   /** What an app may use here and what it used, quota by quota, under `system.logs.read`. */
   "admin.quotas.get": {
     kind: "admin",
@@ -1583,6 +1615,8 @@ export const permissionOps = {
   "people.get": "directory.members.read",
   "people.search": "directory.members.read",
   "teams.list": "directory.teams.read",
+  "ai.generate": "ai.tokens",
+  "ai.models": "ai.tokens",
   "admin.members.list": "system.members.manage",
   "admin.members.invite": "system.members.manage",
   "admin.members.set_disabled": "system.members.manage",
@@ -1612,6 +1646,9 @@ export const permissionOps = {
   "admin.logs.run": "system.logs.read",
   "admin.metrics.get": "system.logs.read",
   "admin.errors.list": "system.logs.read",
+  "admin.ai.get": "system.usage.manage",
+  "admin.ai.set": "system.usage.manage",
+  "admin.ai.usage": "system.usage.manage",
   "admin.quotas.get": "system.logs.read",
   "admin.quotas.set": "system.apps.manage",
   "admin.mail.blocked": "system.logs.read",
