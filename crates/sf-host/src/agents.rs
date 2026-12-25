@@ -9,6 +9,8 @@ use url::Url;
 use crate::connectors::{self, Connection, ConnectionAuth, DatabaseQuery};
 use crate::http::{self, Outside};
 
+const NO_LOGIN: &str = "A database takes a username and a password.";
+
 /// A service or a database the file of an agent opens.
 #[derive(Clone)]
 pub struct AgentTarget {
@@ -23,8 +25,12 @@ impl AgentTarget {
     /// # Errors
     /// In words for who writes the file.
     pub fn host(&self) -> Result<String, String> {
-        let url = &self.connection.url;
-        connectors::database(url)
+        let Connection { url, auth, .. } = &self.connection;
+        let database = connectors::database(url);
+        if database.is_some() && !matches!(auth, ConnectionAuth::Basic { .. }) {
+            return Err(NO_LOGIN.to_owned());
+        }
+        database
             .map(|address| address.host)
             .or_else(|| Some(connectors::base(url)?.host_str()?.to_owned()))
             .ok_or_else(|| {
@@ -41,17 +47,14 @@ impl AgentTarget {
         match (op, connectors::base(url), connectors::database(url)) {
             ("connector.fetch", Some(base), _) => fetch(&base, auth, args, outside),
             ("connector.query", _, Some(address)) => {
-                let (user, password) = match auth {
-                    ConnectionAuth::Basic { username, password } => {
-                        (username.as_str(), password.as_str())
-                    }
-                    _ => ("", ""),
+                let ConnectionAuth::Basic { username, password } = auth else {
+                    return Err(malformed(NO_LOGIN));
                 };
                 let params = args.get("params").and_then(Value::as_array);
                 let writes = args.get("write") == Some(&Value::Bool(true));
                 let query = DatabaseQuery {
                     address: &address,
-                    user,
+                    user: username,
                     password,
                     write: writes && self.write,
                     sql: args.get("sql").and_then(Value::as_str).unwrap_or_default(),

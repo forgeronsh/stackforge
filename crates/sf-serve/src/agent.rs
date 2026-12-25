@@ -534,7 +534,12 @@ mod tests {
             stop("http://moreau.forgeron.run/_sf/agent", "http://erp.lan"),
             AgentError::Address(_)
         ));
-        for url in ["erp.lan", "postgres://me:pw@db.lan/sales", "ftp://erp.lan"] {
+        for url in [
+            "erp.lan",
+            "postgres://me:pw@db.lan/sales",
+            "ftp://erp.lan",
+            "mysql://db.lan/sales",
+        ] {
             assert!(
                 matches!(stop(good, url), AgentError::Target(name, _) if name == "x"),
                 "{url}"
