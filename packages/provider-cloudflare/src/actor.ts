@@ -1,3 +1,5 @@
+import type { GuestLink } from "@stackforge/host-core";
+
 import { MAIN_INSTANCE, instanceOf } from "./address.ts";
 
 /** Who a request is for, as an app reads it. */
@@ -38,9 +40,19 @@ export function actorHeader(p: {
 export const machineHeader = (m: { id: string; name: string; levels: string[] }): string =>
   JSON.stringify({ kind: "machine", machine: m.id, name: m.name, levels: m.levels });
 
-/** The `x-stackforge-actor` of somebody who is no member: a guest, or a visitor nobody signed in. */
-export const outsiderHeader = ({ kind, id }: { kind: "anyone" | "guest"; id: string }): string =>
-  JSON.stringify({ kind, id, levels: [] });
+/** Somebody who is no member: a guest, or a visitor nobody signed in, with the link they hold. */
+export interface Outsider {
+  kind: "anyone" | "guest";
+  id: string;
+  link?: GuestLink;
+}
+
+/** The `x-stackforge-actor` of an outsider. */
+export const outsiderHeader = ({ kind, id, link }: Outsider): string =>
+  JSON.stringify({ kind, id, levels: [], link }).replace(
+    /[^\x20-\x7e]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
 
 /** Which instance the app runs in, for `ctx.instance`: said beside the main one only. */
 export const instanceHeader = (address: string): Record<string, string> => {

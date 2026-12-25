@@ -256,8 +256,11 @@ export interface TestApp {
   ): Promise<Screen>;
   /** The same app, as another person: `app.as({ profile: "sales" })`. */
   as(person: TestPerson): TestApp;
-  /** The same app, as a visitor of its public address, whom nobody signed in. */
-  anyone(): TestApp;
+  /**
+   * The same app, as a visitor of its public address, whom nobody signed in; `link`: the address
+   * `ctx.guests.link` gave them.
+   */
+  anyone(how?: { link?: string }): TestApp;
   /** The same app, as a guest of it, by their id (`gst_test` by default). */
   guest(id?: string): TestApp;
   /** The same app, as a program with a key: `app.machine({ levels: ["read"] })`. */
@@ -925,7 +928,11 @@ export function testApp(options: TestAppOptions): TestApp {
           (who.profile === undefined ? registry.levels : registry.profileLevels(who.profile));
         return make({ kind: "user", id: who.id ?? `p_${who.profile ?? "other"}`, levels });
       },
-      anyone: () => make({ kind: "anyone", id: "visitor_test", levels: [] }),
+      anyone: ({ link } = {}) => {
+        const held = link === undefined ? null : host.guests.opened(link.split("#link=")[1] ?? "");
+        const opens = held === null ? {} : { link: held };
+        return make({ kind: "anyone", id: "visitor_test", levels: [], ...opens });
+      },
       guest: (id = "gst_test") => make({ kind: "guest", id, levels: [] }),
       machine: ({ levels, name = "Test machine" }) =>
         make({ kind: "machine", id: "mch_00000000000000000000000000", levels, name }),

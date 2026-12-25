@@ -235,3 +235,37 @@ test("a guest has their own rows, and what is open to guests or to anyone", asyn
   await expect(shop.anyone().run(order, {})).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
   await expect(shop.guest().run(closed, {})).rejects.toMatchObject({ code: "NOT_FOUND" });
 });
+
+test("a link opens one page to who holds it, with its parameters", async () => {
+  const to = "/quotes/:id";
+  const named = (name: string, code: (ctx: any) => unknown) =>
+    probe(code, { name: `site.${name}`, asApp: "Links who asks." });
+  const share = named("share", ({ asApp }) =>
+    asApp.guests.link({ to, params: { id: "q1" }, for: "30 days" }),
+  );
+  const read = named("read", ({ caller }) => caller.link(to));
+  const other = named("other", ({ caller }) => caller.link("/orders/:id"));
+  const lacking = named("lacking", ({ asApp }) => asApp.guests.link({ to, for: "30 days" }));
+  const long = named("long", ({ asApp }) => asApp.guests.link({ to: "/", for: "400 days" }));
+  const it = testApp({
+    app: app({
+      id: "acme.site",
+      name: "Site",
+      modules: ["site"],
+      guests: { signUp: "invited", keep: "12 months" },
+      permissions: { "guests.sign-in": { level: "sensitive", why: "Quotes." } },
+    }),
+    definitions: [share, read, other, lacking, long],
+  });
+  const { url } = (await it.anyone().run(share, {})) as { url: string };
+  expect(url).toMatch(/\/quotes\/q1#link=[\w-]{43}$/);
+  expect(await it.anyone({ link: url }).run(read, {})).toEqual({ id: "q1" });
+  for (const [who, op] of [
+    [it.anyone(), read],
+    [it.anyone({ link: `${url}x` }), read],
+    [it.anyone({ link: url }), other],
+  ] as const)
+    await expect(who.run(op, {})).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+  await expect(it.anyone().run(lacking, {})).rejects.toThrow("lacks `id`");
+  await expect(it.anyone().run(long, {})).rejects.toThrow("366 days");
+});

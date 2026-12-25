@@ -76,6 +76,22 @@ describe("query and action", () => {
     expect(proofs).toEqual([null, `${challenge}.37`]);
   });
 
+  it("give the secret of the link that led to the page", async () => {
+    const secret = "s".repeat(43);
+    vi.resetModules();
+    vi.stubGlobal("location", { hash: `#link=${secret}` });
+    const links: Array<string | null> = [];
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      links.push(new Headers(init?.headers).get("x-stackforge-link"));
+      return Response.json({ ok: true, result: null });
+    });
+    const page = await import("./client.ts");
+    await page.query("quotes.read");
+    await page.action("quotes.accept");
+    await query("quotes.read");
+    expect(links).toEqual([secret, secret, null]);
+  });
+
   it("turn an error reply into an ApiError with its code", async () => {
     vi.stubGlobal("fetch", async () =>
       Response.json({ ok: false, error: { code: "FORBIDDEN", message: "No." } }, { status: 403 }),

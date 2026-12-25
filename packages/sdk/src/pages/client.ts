@@ -58,6 +58,15 @@ async function reply(response: Response): Promise<unknown> {
   );
 }
 
+/**
+ * The secret of the link that led here (`ctx.guests.link`), read once: the browser sends no
+ * fragment, so each call gives it.
+ */
+const linked: Record<string, string> = (() => {
+  const secret = /^#link=([\w-]{43})$/.exec(globalThis.location?.hash ?? "")?.[1];
+  return secret === undefined ? ({} as Record<string, string>) : { "x-stackforge-link": secret };
+})();
+
 /** Runs a query. `query<typeof listGreetings>("greetings.list", { limit: 5 })`. */
 export async function query<D = unknown>(
   name: string,
@@ -66,7 +75,7 @@ export async function query<D = unknown>(
 ): Promise<ResultOf<D>> {
   const search = input === undefined ? "" : `?input=${encodeURIComponent(JSON.stringify(input))}`;
   const response = await fetch(withBase(`/api/${encodeURIComponent(name)}${search}`), {
-    headers: { accept: "application/json" },
+    headers: { accept: "application/json", ...linked },
     credentials: "same-origin",
     ...(init.signal ? { signal: init.signal } : {}),
   });
@@ -95,6 +104,7 @@ export async function action<D = unknown>(name: string, input?: InputOf<D>): Pro
       headers: {
         accept: "application/json",
         "content-type": "application/json",
+        ...linked,
         ...(proof === undefined ? {} : { [PROOF_HEADER]: proof }),
       },
       credentials: "same-origin",

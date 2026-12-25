@@ -13,10 +13,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sf_members::MachineChange;
 use sf_serve::serve::{AppConfig, ServeConfig, quick_policy, serve};
 use sf_serve::sign_in::{SignInConfig, members_of};
+use sha2::{Digest as _, Sha256};
 
 struct Reply {
     status: u16,
@@ -963,6 +965,21 @@ fn now() -> i64 {
     .unwrap()
 }
 
+/// The first file of this name under `folder`.
+fn find(folder: &Path, name: &str) -> Option<PathBuf> {
+    let entries: Vec<_> = std::fs::read_dir(folder).ok()?.flatten().collect();
+    entries
+        .iter()
+        .map(std::fs::DirEntry::path)
+        .find_map(|path| {
+            if path.is_dir() {
+                find(&path, name)
+            } else {
+                path.ends_with(name).then_some(path)
+            }
+        })
+}
+
 #[test]
 fn a_guest_signs_in_at_the_public_address_with_a_code() {
     let (root, config) = acme("guests");
@@ -1030,6 +1047,30 @@ fn a_guest_signs_in_at_the_public_address_with_a_code() {
     let actor: Value = serde_json::from_str(&seen.body).unwrap();
     assert_eq!(actor["kind"], "guest");
     assert!(actor["id"].as_str().unwrap().starts_with("gst_"), "{actor}");
+
+    // The link a page gives tells the app what it opens, whatever the client says it does.
+    let secret = "s".repeat(43);
+    let store =
+        rusqlite::Connection::open(find(&root.join("state/apps/notes"), "host.sqlite").unwrap())
+            .unwrap();
+    let kept = URL_SAFE_NO_PAD.encode(Sha256::digest(secret.as_bytes()));
+    store
+        .execute(
+            "INSERT INTO guest_link (token, id, page, params, expires) VALUES (?1, 'lnk_1', '/q/:id', '{\"id\":\"é\"}', 99999999999)",
+            [kept],
+        )
+        .unwrap();
+    let held = |secret: &str| {
+        let header = format!("x-stackforge-link: {secret}\r\n");
+        let seen = request_with(&url, &notes, "GET", "/actor", &session, "", &header);
+        serde_json::from_str::<Value>(&seen.body).unwrap()["link"].clone()
+    };
+    assert_eq!(
+        held(&secret),
+        serde_json::json!({ "id": "lnk_1", "page": "/q/:id", "params": { "id": "é" } })
+    );
+    assert_eq!(held("other"), Value::Null);
+
     // It opens nothing of the members, and another site's page cannot use it.
     let members = format!("notes.acme.localhost:{port}");
     assert_eq!(

@@ -55,7 +55,14 @@ export {
   type SentPart,
 } from "./files.ts";
 export { Failure } from "./failure.ts";
-export { GUEST_CODE, GUEST_SIGN_IN_TABLES, Guests, type Guest, invitationMail } from "./guests.ts";
+export {
+  GUEST_CODE,
+  GUEST_SIGN_IN_TABLES,
+  Guests,
+  type Guest,
+  type GuestLink,
+  invitationMail,
+} from "./guests.ts";
 export {
   AppDatabase,
   HOST_TABLES,
