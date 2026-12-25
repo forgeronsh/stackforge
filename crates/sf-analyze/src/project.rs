@@ -1978,8 +1978,9 @@ fn build_manifest(
             .and_then(Node::to_json)
             .unwrap_or(json!({})),
     );
-    let mut realtime = app_resources
-        .and_then(|r| r.get("realtime"))
+    // `realtime` in app.ts (the SDK's place for it), or under `resources` as the manifest.
+    let mut realtime = field("realtime")
+        .or_else(|| app_resources.and_then(|r| r.get("realtime")))
         .and_then(Node::to_json)
         .unwrap_or(json!({}));
     if let Some(own) = realtime.as_object_mut() {

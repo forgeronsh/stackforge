@@ -575,6 +575,19 @@ fn a_document_is_an_action_and_the_channel_its_changes_are_told_on() {
 }
 
 #[test]
+fn the_realtime_channels_of_the_app_are_in_the_manifest() {
+    let files = [SourceFile {
+        path: "app.ts".to_owned(),
+        text: "import { app } from \"@stackforge/sdk\";\nexport default app({ id: \"a.b\", name: \"A\", modules: [], realtime: { deals: { access: \"read\", presence: false } } });\n".to_owned(),
+    }];
+    let analysis = analyze_sources(&files).unwrap();
+    assert_eq!(
+        analysis.manifest["resources"]["realtime"],
+        json!({ "deals": { "access": "read", "presence": false } })
+    );
+}
+
+#[test]
 fn a_local_literal_constant_is_read_and_aliases_are_followed() {
     let files = vec![
         SourceFile {
