@@ -70,6 +70,7 @@ export type {
   RowPage,
   RelatedOptions,
   RowChange,
+  RowRights,
   RowPageOptions,
   RunState,
   SearchOptions,
@@ -90,8 +91,11 @@ export {
   table,
   type OnDelete,
   type Relation,
+  type Right,
+  type RightsFilter,
   type TableDefinition,
   type TableOptions,
+  type TableRights,
 } from "./data.ts";
 export {
   CHANNEL_PERMISSIONS,

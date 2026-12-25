@@ -31,6 +31,14 @@ interface Customs {
   field(table: string, id: string): { readonly id: string; readonly type: string };
 }
 
+/** The rights of the person the code runs for (`rights.ts`), as conditions in SQL. */
+export interface Guard {
+  /** Holds for the rows of the table that are read; undefined when all are. */
+  row(columns: Columns): string | undefined;
+  /** Holds for the rows where the field is read; undefined when it is in all. */
+  field(columns: Columns, name: string): string | undefined;
+}
+
 /** What a filter or a sort says of a field: a column, or a custom field. */
 export interface Fields {
   sql(name: string): string;
@@ -52,6 +60,7 @@ export class Columns implements Fields {
     readonly alias: string = table.name,
     readonly depth: number = 0,
     readonly customs?: Customs,
+    readonly guard?: Guard,
   ) {
     this.shape = shapeOf(table.row) ?? {};
     this.#known = new Set([...Object.keys(this.shape), ...addedColumns(table)]);
@@ -62,7 +71,15 @@ export class Columns implements Fields {
       const near = [...this.#known, ...Object.keys(this.table.relations)].join("`, `");
       throw invalid(`Table \`${this.table.name}\` has no field \`${name}\`: it has \`${near}\`.`);
     }
-    return `${quote(this.alias)}.${quote(name)}`;
+    const column = `${quote(this.alias)}.${quote(name)}`;
+    const read = this.guard?.field(this, name);
+    return read === undefined ? column : `(CASE WHEN ${read} THEN ${column} END)`;
+  }
+
+  /** Holds for the rows that the person may read; nothing when that is all of them. */
+  readable(): string[] {
+    const read = this.guard?.row(this);
+    return read === undefined ? [] : [read];
   }
 
   relation(name: string): Relation | undefined {
@@ -134,7 +151,7 @@ export class Columns implements Fields {
 
 /**
  * The rows a relation gives, for the row its reader is on: `FROM <from> WHERE <on>`. Those in the
- * trash are not among them.
+ * trash are not among them, nor those the person may not read.
  */
 export function joined(
   columns: Columns,
@@ -142,9 +159,17 @@ export function joined(
 ): { from: string; on: string; target: Columns } {
   const depth = columns.depth + 1;
   const table = tableNamed(columns.tables, relation.to);
-  const target = new Columns(table, columns.tables, `_${depth}`, depth, columns.customs);
+  const target = new Columns(
+    table,
+    columns.tables,
+    `_${depth}`,
+    depth,
+    columns.customs,
+    columns.guard,
+  );
   const from = `${quote(table.name)} AS ${quote(target.alias)}`;
-  const all = (...conditions: string[]) => [...conditions, ...target.live()].join(" AND ");
+  const all = (...conditions: string[]) =>
+    [...conditions, ...target.live(), ...target.readable()].join(" AND ");
   switch (relation.kind) {
     case "one":
       return { from, on: all(`${target.sql("id")} = ${columns.sql(relation.by)}`), target };
@@ -152,10 +177,21 @@ export function joined(
       return { from, on: all(`${target.sql(relation.by)} = ${columns.sql("id")}`), target };
     case "through": {
       const { link, here, there } = links(columns.tables, columns.table, relation);
-      const middle = new Columns(link, columns.tables, `_l${depth}`, depth);
+      const middle = new Columns(
+        link,
+        columns.tables,
+        `_l${depth}`,
+        depth,
+        undefined,
+        columns.guard,
+      );
       return {
         from: `${quote(link.name)} AS ${quote(middle.alias)} JOIN ${from} ON ${target.sql("id")} = ${middle.sql(there.by)}`,
-        on: all(`${middle.sql(here.by)} = ${columns.sql("id")}`, ...middle.live()),
+        on: all(
+          `${middle.sql(here.by)} = ${columns.sql("id")}`,
+          ...middle.live(),
+          ...middle.readable(),
+        ),
         target,
       };
     }

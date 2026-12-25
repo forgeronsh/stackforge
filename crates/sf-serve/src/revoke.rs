@@ -1,6 +1,6 @@
 //! How a server learns what Forgeron revoked (C9): it reads the signed list every fifteen
 //! minutes, or its operator brings the file. A live version that stands on something revoked
-//! keeps serving, and the admins are told by mail.
+//! keeps serving, unless a stop order pauses it, and the admins are told by mail.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -11,11 +11,14 @@ use sf_host::{Outside as _, OutsideRequest};
 use sf_install::{Refusal, revocations};
 
 use crate::floor::Floor;
+use crate::install::LiveApp;
 use crate::outside::Network;
 use crate::sign_in::{Org, now};
 use crate::trust::ServerTrust;
 
 const EVERY: Duration = Duration::from_secs(15 * 60);
+/// How often a pause whose time came is looked for.
+const PAUSES_EVERY: Duration = Duration::from_secs(30);
 /// Without a reading for this long, the log says so, and again each time it passes.
 const SILENCE: i64 = 86_400;
 const LIST_BYTES: u64 = 8 * 1024 * 1024;
@@ -27,11 +30,13 @@ pub struct Flagged {
     pub version: String,
     /// `malware`, `vulnerability`, `key-compromise`, …
     pub reason: String,
+    /// Whether Forgeron stopped it: nothing of it runs.
+    pub paused: bool,
 }
 
 impl Flagged {
     fn json(&self) -> Value {
-        json!({ "app": self.app, "version": self.version, "reason": self.reason })
+        json!({ "app": self.app, "version": self.version, "reason": self.reason, "paused": self.paused })
     }
 }
 
@@ -102,15 +107,31 @@ impl Revoker {
     /// # Errors
     /// The refusal of the list.
     pub(crate) fn take(&self, envelope: &Value) -> Result<Value, Refusal> {
+        let installed: Vec<_> = self
+            .floor
+            .installed
+            .all()
+            .into_iter()
+            .map(|(app, live)| {
+                let before = live.live().map(|v| self.trust.stops(&v));
+                (app, live, before.unwrap_or_default())
+            })
+            .collect();
         let (sequence, held) = self.trust.receive(envelope, clock())?;
         let entries = self.trust.revoked();
         let mut flagged = Vec::new();
-        for (app, live) in &self.floor.installed.all() {
-            if let Some((version, entry)) = live.flag_revoked(&held, &entries) {
+        for (app, live, before) in &installed {
+            let version = live.live();
+            let stops = version.as_ref().map(|v| self.trust.stops(v));
+            let stopped = stops.is_some_and(|now| now.difference(before).next().is_some());
+            // Stopped first, told after.
+            self.settle(live);
+            if let Some((version, entry)) = live.flag_revoked(&held, &entries, stopped) {
                 flagged.push(Flagged {
                     app: app.clone(),
                     version,
                     reason: entry.reason.to_string(),
+                    paused: live.stopped_by_forgeron(),
                 });
             }
         }
@@ -123,6 +144,28 @@ impl Revoker {
         });
         (self.tell)(RevocationEvent::Received { sequence, flagged });
         Ok(answer)
+    }
+
+    fn settle(&self, live: &LiveApp) {
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            live.settle_pause(&handle);
+        }
+    }
+
+    /// Stops the apps whose owner's time ran out, and starts again those that could not.
+    pub(crate) async fn watch_pauses(self: Arc<Self>) {
+        let mut every = tokio::time::interval(PAUSES_EVERY);
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            every.tick().await;
+            let me = Arc::clone(&self);
+            let _done = tokio::task::spawn_blocking(move || {
+                for live in me.floor.installed.all().values() {
+                    me.settle(live);
+                }
+            })
+            .await;
+        }
     }
 
     /// Reads the list once. It blocks.
@@ -208,6 +251,7 @@ impl Revoker {
                     app: app.clone(),
                     version: release.version.clone(),
                     reason: entry.reason.to_string(),
+                    paused: installed.stopped_by_forgeron(),
                 };
                 live.push(flagged.json());
             }
@@ -228,11 +272,24 @@ fn clock() -> DateTime<Utc> {
 }
 
 fn letter(flagged: &[Flagged]) -> String {
-    let lines: String = flagged
-        .iter()
-        .map(|f| format!("- {} {} ({})\n", f.app, f.version, f.reason))
-        .collect();
-    format!(
-        "Forgeron revoked something these apps stand on:\n\n{lines}\nThey keep running, but this version can no longer be installed. Update each app, or remove it from the server.\n"
-    )
+    let lines = |paused: bool| -> String {
+        flagged
+            .iter()
+            .filter(|f| f.paused == paused)
+            .map(|f| format!("- {} {} ({})\n", f.app, f.version, f.reason))
+            .collect()
+    };
+    let mut text = String::new();
+    let (stopped, revoked) = (lines(true), lines(false));
+    if !stopped.is_empty() {
+        text.push_str(&format!(
+            "Forgeron paused these apps, which are dangerous as they are:\n\n{stopped}\nNothing of them runs; their data is kept. Install another version: the app runs again at once. `stackforge host status` says where each stands.\n\n"
+        ));
+    }
+    if !revoked.is_empty() {
+        text.push_str(&format!(
+            "Forgeron revoked something these apps stand on:\n\n{revoked}\nThey keep running, but this version can no longer be installed. Update each app, or remove it from the server.\n"
+        ));
+    }
+    text
 }

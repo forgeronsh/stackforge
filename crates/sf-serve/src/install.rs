@@ -16,9 +16,12 @@
 //! - `POST /v1/invitations` with `{ "email", "teams" }`: the link of the invitation.
 //! - `POST /v1/apps/{app}/approve` and `/decline` with `{ "by": "<account>" }`.
 //! - `POST /v1/apps/{app}/rollbacks` with a `rollback-request` (`{ to, restore }`).
+//! - `GET /v1/apps/{app}/pause`, and `POST` with `{ "paused", "message" }` to pause the app or let
+//!   it run again, or `{ "mails": "send" | "drop" }` for those that waited (C9).
 //! - `POST /v1/revocations` with Forgeron's signed list (what `GET /v1/revocations` of Forgeron
 //!   Cloud gives): kept when it is newer. What it takes down no longer installs or comes back;
-//!   the live versions it names come back in `flagged`, with the reason, and keep serving.
+//!   the live versions it names come back in `flagged`, with the reason. They keep serving,
+//!   unless a stop order pauses them.
 //! - `POST /v1/developer-mode` with `{ "enabled": true, "by": "<account>" }`: development
 //!   versions install (C9). Only the server's operator reaches this socket.
 //!
@@ -26,12 +29,13 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
 use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Multipart, Path as UrlPath, State};
-use axum::http::StatusCode;
+use axum::http::header::{CACHE_CONTROL, RETRY_AFTER};
+use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
@@ -39,6 +43,7 @@ use sf_contract::revocations::Revocation;
 use sf_core::host::Actor;
 use sf_front::{BoxFuture, Front, Lease, Upstream};
 use sf_host::{Clock, SignedTickets};
+use sf_install::pause::{AppPause, pause_text};
 use sf_install::{Installer, Outcome, Policy, Refusal, Release, Rollback, Runtime, Update};
 use sf_supervisor::StartError;
 use sf_supervisor::slot::{Policy as SlotPolicy, Slot, SlotEvent, SlotMetrics};
@@ -115,6 +120,28 @@ pub(crate) struct LiveApp {
     tasks: Mutex<Vec<Task<()>>>,
     installer: Mutex<Installer>,
     self_ref: OnceLock<Weak<LiveApp>>,
+    trust: Arc<ServerTrust>,
+    /// Why nothing of the app runs, when it is paused, and what its people read.
+    paused: RwLock<Option<(AppPause, String)>>,
+    /// The version and the pause the mail queue was last told.
+    mail_told: Mutex<Option<(String, Option<bool>)>>,
+}
+
+impl sf_front::Pause for LiveApp {
+    fn answer(&self, page: bool) -> Option<Response> {
+        let (pause, text) = self.pause_now()?;
+        let mut response = if page {
+            crate::sign_in::paused_page(&text, pause.since, self.org.as_ref().map(|o| o.name()))
+        } else {
+            let error = json!({ "code": "UNAVAILABLE", "message": text });
+            let body = axum::Json(json!({ "ok": false, "error": error }));
+            (StatusCode::SERVICE_UNAVAILABLE, body).into_response()
+        };
+        let headers = response.headers_mut();
+        headers.insert(RETRY_AFTER, HeaderValue::from_static("3600"));
+        headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        Some(response)
+    }
 }
 
 impl LiveApp {
@@ -157,24 +184,197 @@ impl LiveApp {
         }
     }
 
-    /// What `next`, a revocation list just taken, takes down of the live version.
+    fn installer(&self) -> MutexGuard<'_, Installer> {
+        self.installer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What `next`, a revocation list just taken, takes down of the live version; `stopped`: it
+    /// brings a stop order against it.
     pub(crate) fn flag_revoked(
         &self,
         held: &[Revocation],
         next: &[Revocation],
+        stopped: bool,
     ) -> Option<(String, Revocation)> {
-        self.installer
+        self.installer().flag_revoked(held, next, stopped, now())
+    }
+
+    /// The version that is live, whether it runs or not.
+    pub(crate) fn live(&self) -> Option<Release> {
+        self.installer().state().current.clone()
+    }
+
+    fn pause_now(&self) -> Option<(AppPause, String)> {
+        self.paused
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set_paused(&self, pause: Option<AppPause>) {
+        let name = self
+            .org
+            .as_ref()
+            .and_then(|org| org.app_name(&self.name))
+            .unwrap_or_else(|| self.name.clone());
+        let next = pause.map(|p| {
+            let text = pause_text(&p, &name);
+            (p, text)
+        });
+        *self.paused.write().unwrap_or_else(PoisonError::into_inner) = next;
+    }
+
+    pub(crate) fn stopped_by_forgeron(&self) -> bool {
+        self.pause_now()
+            .is_some_and(|(pause, _)| pause.by == "forgeron")
+    }
+
+    /// The pause that holds now for `live`, when one does.
+    fn pause_of(&self, live: &Release) -> Option<AppPause> {
+        let (active, pause) = self.trust.pause(&self.name, live, now())?;
+        active.then_some(pause)
+    }
+
+    /// Stops the app when it is paused, or starts it again when nothing pauses it any more; its
+    /// data stays as it is. It blocks.
+    pub(crate) fn settle_pause(&self, handle: &tokio::runtime::Handle) {
+        let installer = self.installer();
+        let (Some(live), Some(dir)) = (installer.state().current.clone(), installer.current_dir())
+        else {
+            return;
+        };
+        let _guard = handle.enter();
+        let next = self.pause_of(&live);
+        let was = self.pause_now().map(|(pause, _)| pause);
+        match (&was, &next) {
+            (None, Some(pause)) => {
+                // What harms ends at once; an owner's own pause lets what is in progress end.
+                let drain = match pause.by {
+                    "forgeron" => Duration::ZERO,
+                    _ => SWITCH_DRAIN,
+                };
+                self.set_paused(next.clone());
+                self.realtime.close_all();
+                handle.block_on(self.stop(drain));
+                *self.host.write().unwrap_or_else(PoisonError::into_inner) = None;
+            }
+            (Some(_), None) => {
+                self.switching.send_replace(true);
+                // Still paused when it fails, and tried again at the next turn.
+                if let Err(why) = self.start_version(&dir, &live) {
+                    (self.sink)(DevEvent::Warning {
+                        message: format!("The app cannot run again: {why}"),
+                    });
+                }
+                self.switching.send_replace(false);
+            }
+            _ if was != next => self.set_paused(next.clone()),
+            _ => {}
+        }
+        self.tell_mail(&live);
+    }
+
+    /// Tells the mail queue whether the app is paused, when that changed.
+    fn tell_mail(&self, live: &Release) {
+        let Some(queue) = &self.mail else { return };
+        let by_forgeron = self.pause_now().map(|(pause, _)| pause.by == "forgeron");
+        let now = Some((live.digest.clone(), by_forgeron));
+        let mut told = self
+            .mail_told
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .flag_revoked(held, next, now())
+            .unwrap_or_else(PoisonError::into_inner);
+        if *told == now {
+            return;
+        }
+        match queue.pause(&self.name, &live.digest, by_forgeron) {
+            Ok(()) => *told = now,
+            Err(error) => (self.sink)(DevEvent::Warning {
+                message: format!("The mail queue does not know of the app's pause: {error}"),
+            }),
+        }
+    }
+
+    /// The pause as the operator reads it.
+    fn pause_view(&self) -> Result<Value, Refusal> {
+        let live = self.live();
+        let pause = live.and_then(|live| self.trust.pause(&self.name, &live, now()));
+        let (paused, until) = match pause {
+            Some((true, pause)) => (Some(pause), None),
+            Some((false, next)) => (None, Some(next.since)),
+            None => (None, None),
+        };
+        let held = match &self.mail {
+            Some(queue) => queue.held(&self.name).map_err(|e| mail_refusal(&e))?,
+            None => 0,
+        };
+        Ok(json!({ "paused": paused, "resumedUntil": until, "heldMails": held }))
+    }
+
+    /// The operator pauses the app, or lets it run again. It blocks.
+    fn decide_pause(
+        &self,
+        paused: bool,
+        message: Option<String>,
+        handle: &tokio::runtime::Handle,
+    ) -> Result<(), Refusal> {
+        let at = now();
+        let live = self
+            .live()
+            .ok_or_else(|| Refusal::new("SF7002", "No version of this app is installed yet."))?;
+        let message = message
+            .map(|m| m.trim().to_owned())
+            .filter(|m| !m.is_empty());
+        if message.as_ref().is_some_and(|m| m.chars().count() > 500) {
+            return Err(Refusal::new(
+                "SF7001",
+                "The message holds at most 500 characters.",
+            ));
+        }
+        self.trust
+            .decide_pause(&self.name, &live, paused, message.clone(), at)?;
+        let until = self
+            .trust
+            .pause(&self.name, &live, at)
+            .filter(|(active, _)| !active)
+            .map(|(_, next)| next.since);
+        self.installer().note_pause(
+            if paused { "paused" } else { "resumed" },
+            json!({ "digest": live.digest, "by": "operator", "reason": message, "until": until }),
+            at,
+        );
+        self.settle_pause(handle);
+        Ok(())
+    }
+
+    /// The mails held since a pause leave, or are dropped.
+    fn settle_mails(&self, mails: &Mails) -> Result<(), Refusal> {
+        let Some(queue) = &self.mail else {
+            return Ok(());
+        };
+        queue
+            .settle_held(&self.name, *mails == Mails::Send)
+            .map_err(|e| mail_refusal(&e))?;
+        Ok(())
+    }
+
+    /// Forgets the pause of an app that left the server.
+    pub(crate) fn forget_pause(&self) {
+        let kept = self.trust.forget_pause(&self.name).map_err(|r| r.message);
+        let mails = self
+            .mail
+            .as_ref()
+            .map_or(Ok(()), |q| q.forget_pause(&self.name))
+            .map_err(|e| e.to_string());
+        for why in [kept, mails].into_iter().filter_map(Result::err) {
+            (self.sink)(DevEvent::Warning { message: why });
+        }
     }
 
     /// The versions and the history, as the installer keeps them (Administration).
     pub(crate) fn versions(&self) -> (sf_install::State, Vec<Value>) {
-        let installer = match self.installer.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
+        let installer = self.installer();
         (installer.state().clone(), installer.history())
     }
 
@@ -192,13 +392,13 @@ impl LiveApp {
         handle: tokio::runtime::Handle,
         work: impl FnOnce(&mut Installer, &mut dyn Runtime) -> Result<Value, Refusal>,
     ) -> Result<Value, Refusal> {
-        let mut installer = match self.installer.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
+        let mut installer = self.installer();
         let mut switch = Switch { app: self, handle };
         let done = work(&mut installer, &mut switch);
         self.switching.send_replace(false);
+        if let Some(live) = &installer.state().current {
+            self.tell_mail(live);
+        }
         done
     }
 
@@ -208,14 +408,62 @@ impl LiveApp {
         state.current.is_some() || state.pending.is_some()
     }
 
-    /// Opens the data on the version unpacked in `release` and serves it. Returns the
-    /// migrations applied.
-    fn start_version(
+    /// Runs the version whose data `opened` holds, for its requests and its jobs.
+    fn run_version(
         &self,
-        release: &Path,
-        expires_at: Option<&str>,
-    ) -> Result<Vec<String>, String> {
-        point_link(&self.live_dir(), release)
+        live: &Path,
+        bundle: &AppBundle,
+        opened: app::OpenHost,
+    ) -> Result<(), String> {
+        self.integrity.adopt(&opened.host);
+        if let Ok(mut host) = self.host.write() {
+            *host = Some(Arc::clone(&opened.host));
+        }
+        let launch = app::launch(
+            &self.fence,
+            &self.js_runtime,
+            &self.launcher,
+            (live, &bundle.entry),
+            (&self.host_socket, &self.app_socket),
+            opened.token,
+        )
+        .map_err(|e| e.to_string())?;
+        let mut policy = self.slot_policy.clone();
+        if self.always_on {
+            policy.idle_stop = None;
+        }
+        let slot = Slot::new(
+            launch,
+            self.app_socket.clone(),
+            policy,
+            slot_events(&self.name, &self.sink, &self.stopped),
+        );
+        let upstream: Arc<dyn Upstream> = match self.self_ref.get().and_then(Weak::upgrade) {
+            Some(me) => me,
+            None => return Err("the app is shutting down".into()),
+        };
+        let jobs = tokio::spawn(app::jobs_loop(
+            Arc::clone(&opened.host),
+            opened.jobs,
+            bundle.crons.clone(),
+            upstream,
+            Arc::clone(&self.tickets),
+            Arc::clone(&self.sink),
+        ));
+        let monitor = slot.spawn_monitor();
+        if let Ok(mut tasks) = self.tasks.lock() {
+            tasks.extend([opened.server, jobs, monitor]);
+        }
+        if let Ok(mut current) = self.slot.write() {
+            *current = Some(slot);
+        }
+        Ok(())
+    }
+
+    /// Opens the data on `version`, unpacked in `folder`, and serves it, unless it is paused.
+    /// Returns the migrations applied.
+    fn start_version(&self, folder: &Path, version: &Release) -> Result<Vec<String>, String> {
+        point_link(&self.live_dir(), folder)
             .map_err(|e| format!("cannot point `live` at the version: {e}"))?;
         let live = self.live_dir();
         let bundle = AppBundle::read(&live).map_err(|e| e.to_string())?;
@@ -253,7 +501,7 @@ impl LiveApp {
         setup.vault = Some(vault.for_app(&self.name));
         let opened = app::open_host(
             setup,
-            expires_at,
+            version.expires_at.as_deref(),
             &data,
             &self.host_socket,
             &self.tickets,
@@ -278,48 +526,17 @@ impl LiveApp {
         )
         .map_err(|e| e.to_string())?;
         self.realtime.set_channels(bundle.realtime.clone());
-        self.integrity.adopt(&opened.host);
-        if let Ok(mut host) = self.host.write() {
-            *host = Some(Arc::clone(&opened.host));
+        let pause = self.pause_of(version);
+        if pause.is_some() || self.pause_now().is_some() {
+            opened.jobs.forget_missed().map_err(|e| e.to_string())?;
         }
-        let launch = app::launch(
-            &self.fence,
-            &self.js_runtime,
-            &self.launcher,
-            (&live, &bundle.entry),
-            (&self.host_socket, &self.app_socket),
-            opened.token,
-        )
-        .map_err(|e| e.to_string())?;
-        let mut policy = self.slot_policy.clone();
-        if self.always_on {
-            policy.idle_stop = None;
+        if pause.is_some() {
+            opened.server.abort();
+            *self.host.write().unwrap_or_else(PoisonError::into_inner) = None;
+        } else {
+            self.run_version(&live, &bundle, opened)?;
         }
-        let slot = Slot::new(
-            launch,
-            self.app_socket.clone(),
-            policy,
-            slot_events(&self.name, &self.sink, &self.stopped),
-        );
-        let upstream: Arc<dyn Upstream> = match self.self_ref.get().and_then(Weak::upgrade) {
-            Some(me) => me,
-            None => return Err("the app is shutting down".into()),
-        };
-        let jobs = tokio::spawn(app::jobs_loop(
-            Arc::clone(&opened.host),
-            opened.jobs,
-            bundle.crons.clone(),
-            upstream,
-            Arc::clone(&self.tickets),
-            Arc::clone(&self.sink),
-        ));
-        let monitor = slot.spawn_monitor();
-        if let Ok(mut tasks) = self.tasks.lock() {
-            tasks.extend([opened.server, jobs, monitor]);
-        }
-        if let Ok(mut current) = self.slot.write() {
-            *current = Some(slot);
-        }
+        self.set_paused(pause);
         // The other apps reach its published operations under its id, known from here on.
         if let Some(front) = self.front.get().and_then(Weak::upgrade) {
             let dir = self.live_dir();
@@ -347,6 +564,9 @@ impl Upstream for LiveApp {
                 let _over = tokio::time::timeout(SWITCH_WAIT, switching.wait_for(|on| !on))
                     .await
                     .is_ok();
+                if let Some((_, text)) = self.pause_now() {
+                    return Err(text);
+                }
                 let slot = self
                     .current_slot()
                     .ok_or_else(|| "No version of this app is installed yet.".to_owned())?;
@@ -415,8 +635,7 @@ impl Runtime for Switch<'_> {
 
     fn resume(&mut self, release: &Path, version: &Release) -> Result<Vec<String>, String> {
         let _guard = self.handle.enter();
-        self.app
-            .start_version(release, version.expires_at.as_deref())
+        self.app.start_version(release, version)
     }
 }
 
@@ -439,6 +658,7 @@ pub(crate) struct Ground {
     pub admin: Option<Arc<OrgAdmin>>,
     pub bridges: Arc<ServerBridges>,
     pub mail: Option<Arc<crate::smtp::MailQueue>>,
+    pub trust: Arc<ServerTrust>,
 }
 
 /// Opens the app's installer and starts its live version, if any; the app's front door either
@@ -463,12 +683,7 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
         });
     });
     let current = installer.current_dir();
-    // A development version stops answering at its expiry, after a restart too.
-    let expires_at = installer
-        .state()
-        .current
-        .as_ref()
-        .and_then(|r| r.expires_at.clone());
+    let version = installer.state().current.clone();
     // Tickets of one app are worth nothing in another: `start_version` names the app.
     let tickets = Arc::new(
         SignedTickets::new(b.instance.clone(), spec.name.clone(), Clock::System)
@@ -503,6 +718,9 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
         tasks: Mutex::new(Vec::new()),
         installer: Mutex::new(installer),
         self_ref: OnceLock::new(),
+        trust: Arc::clone(&b.trust),
+        paused: RwLock::new(None),
+        mail_told: Mutex::new(None),
     });
     let _set = live.self_ref.set(Arc::downgrade(&live));
     let served_sink = Arc::clone(&sink);
@@ -541,14 +759,16 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
             let live = Arc::clone(&live);
             move || live.current_host()
         }))),
+        paused: Some(Arc::clone(&live) as Arc<dyn sf_front::Pause>),
     });
     let _set = live.front.set(Arc::downgrade(&front));
-    if let Some(dir) = current
-        && let Err(why) = live.start_version(&dir, expires_at.as_deref())
-    {
-        sink(DevEvent::Warning {
-            message: format!("The installed version cannot start: {why}"),
-        });
+    if let (Some(dir), Some(version)) = (current, version) {
+        if let Err(why) = live.start_version(&dir, &version) {
+            sink(DevEvent::Warning {
+                message: format!("The installed version cannot start: {why}"),
+            });
+        }
+        live.tell_mail(&version);
     }
     Ok((live, front))
 }
@@ -611,6 +831,7 @@ pub(crate) fn serve_admin(
         .route("/v1/apps/{app}/approve", post(approve))
         .route("/v1/apps/{app}/decline", post(decline))
         .route("/v1/apps/{app}/rollbacks", post(rollback))
+        .route("/v1/apps/{app}/pause", get(pause).post(set_pause))
         .route("/v1/revocations", post(revocations))
         .route("/v1/developer-mode", post(developer_mode))
         .layer(axum::middleware::from_fn(
@@ -870,7 +1091,13 @@ async fn list(State(admin): State<Arc<Admin>>) -> Response {
     let apps = tokio::task::spawn_blocking(move || {
         installed
             .iter()
-            .map(|(label, app)| json!({ "app": label, "state": app.versions().0 }))
+            .map(|(label, app)| {
+                json!({
+                    "app": label,
+                    "state": app.versions().0,
+                    "pause": app.pause_view().unwrap_or_default(),
+                })
+            })
             .collect::<Vec<Value>>()
     })
     .await;
@@ -1062,6 +1289,61 @@ async fn rollback(
             .map(|o| outcome_json(&o))
     })
     .await
+}
+
+fn mail_refusal(error: &crate::smtp::MailError) -> Refusal {
+    Refusal::new("SF7009", "The mail queue does not answer.").detail(error.to_string())
+}
+
+/// What the operator says of an app's pause, or of the mails that waited.
+#[derive(serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum PauseRequest {
+    Mails {
+        mails: Mails,
+    },
+    Pause {
+        paused: bool,
+        #[serde(default)]
+        message: Option<String>,
+    },
+}
+
+#[derive(serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Mails {
+    Send,
+    Drop,
+}
+
+async fn pause(State(admin): State<Arc<Admin>>, UrlPath(name): UrlPath<String>) -> Response {
+    let app = match find(&admin, &name) {
+        Ok(app) => app,
+        Err(response) => return response,
+    };
+    answer(tokio::task::spawn_blocking(move || app.pause_view()).await)
+}
+
+async fn set_pause(
+    State(admin): State<Arc<Admin>>,
+    UrlPath(name): UrlPath<String>,
+    axum::Json(request): axum::Json<PauseRequest>,
+) -> Response {
+    let app = match find(&admin, &name) {
+        Ok(app) => app,
+        Err(response) => return response,
+    };
+    let handle = tokio::runtime::Handle::current();
+    let work = tokio::task::spawn_blocking(move || {
+        match request {
+            PauseRequest::Mails { mails } => app.settle_mails(&mails)?,
+            PauseRequest::Pause { paused, message } => {
+                app.decide_pause(paused, message, &handle)?
+            }
+        }
+        app.pause_view()
+    });
+    answer(work.await)
 }
 
 /// Forgeron's revocation list, from the server's agent or its operator.

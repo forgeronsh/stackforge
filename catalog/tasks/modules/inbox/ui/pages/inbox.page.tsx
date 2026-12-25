@@ -1,11 +1,11 @@
 // The inbox: what happened on the issues the person follows, newest first; opening a line marks
 // it read, and read lines can be cleared at once.
-import { Avatar } from "@stackforge/ui/avatar";
 import { Button } from "@stackforge/ui/button";
 import { Count } from "@stackforge/ui/trame-marks";
 import { page } from "@stackforge/sdk";
 import { Link, useAction, useQuery } from "@stackforge/sdk/pages";
 
+import { Who } from "../../../../shared/ui/people.tsx";
 import { Empty, Loading, Shell } from "../../../../shared/ui/shell.tsx";
 import type { archiveNotifications } from "../../actions/archive-notifications.action.ts";
 import type { markRead } from "../../actions/mark-read.action.ts";
@@ -27,6 +27,7 @@ function Inbox() {
   return (
     <Shell
       flush
+      people={items.map((n) => n.actorId)}
       {...(inbox.data?.unread ? { unread: inbox.data.unread } : {})}
       title={
         <>
@@ -74,7 +75,7 @@ function Inbox() {
                 }}
               >
                 <Link to={`/issues/${n.key}`} className="fg-ntf">
-                  <Avatar name={n.actorId} />
+                  <Who id={n.actorId} size={20} />
                   <span className="fg-ntf-t">
                     {n.readAt ? null : <span className="fg-ntf-dot" aria-label="Unread" />}
                     <span>{n.text}</span>

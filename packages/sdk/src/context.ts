@@ -363,8 +363,8 @@ export type Loaded<Row, Rel, W> = Row &
           : never;
       });
 /**
- * `null` when the field that points may be empty, or when the row it points at may be in a trash:
- * the database keeps the others true.
+ * `null` when the field that points may be empty, or when the row it points at may be in a trash
+ * or closed to the person (`rights`): the database keeps the others true.
  */
 type EmptyLink<Row, Link> = Link extends { by: infer By extends keyof Row; to: infer To }
   ? undefined extends Row[By]
@@ -372,7 +372,7 @@ type EmptyLink<Row, Link> = Link extends { by: infer By extends keyof Row; to: i
     : null extends Row[By]
       ? null
       : To extends keyof AppTables
-        ? AppTables[To] extends { readonly trash: undefined }
+        ? AppTables[To] extends { readonly trash: undefined; readonly rights: undefined }
           ? never
           : null
         : null
@@ -519,6 +519,14 @@ export interface HistoryEntry<Row = any> {
   readonly changes: { readonly [F in keyof Row]?: readonly [Row[F] | null, Row[F] | null] };
 }
 
+/** What the person may do with a row that they read, in a table with rights. */
+export interface RowRights {
+  readonly write: boolean;
+  readonly delete: boolean;
+  /** The fields that have a right of their own. One that is not read is null in the row. */
+  readonly fields: Readonly<Record<string, { readonly read: boolean; readonly write: boolean }>>;
+}
+
 /**
  * A table of the app, under its name in the context. In an action, writes are kept and sent as
  * one batch when the action returns (all apply or none); a read after them already sees them,
@@ -604,6 +612,12 @@ export interface TableRepo<Row extends { id: string }, Rel = unknown> {
    * row back when it was deleted since. It is a new change, which the history keeps too.
    */
   revert(id: string, options: { to: number }): Promise<Row>;
+  /**
+   * What the person may do with these rows, by id, for a page that hides a button or says that a
+   * field is not theirs to read. A row they do not read is left out. Without `rights` in the
+   * table, everything.
+   */
+  rights(ids: readonly string[]): Promise<Record<string, RowRights>>;
   /** Deletes for good the rows in the trash, all or those that match; how many. */
   emptyTrash(where?: Where<Row, Rel>): Promise<number>;
 }
