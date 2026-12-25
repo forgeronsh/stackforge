@@ -221,6 +221,10 @@ pub enum HostCallOp {
     ScheduleCancel,
     #[serde(rename = "secret.get")]
     SecretGet,
+    #[serde(rename = "connector.fetch")]
+    ConnectorFetch,
+    #[serde(rename = "connector.status")]
+    ConnectorStatus,
     #[serde(rename = "step.get")]
     StepGet,
     #[serde(rename = "step.put")]
@@ -301,6 +305,12 @@ pub enum HostCallOp {
     AdminSecretsSet,
     #[serde(rename = "admin.secrets.delete")]
     AdminSecretsDelete,
+    #[serde(rename = "admin.connectors.list")]
+    AdminConnectorsList,
+    #[serde(rename = "admin.connectors.set")]
+    AdminConnectorsSet,
+    #[serde(rename = "admin.connectors.delete")]
+    AdminConnectorsDelete,
     #[serde(rename = "admin.audit.search")]
     AdminAuditSearch,
     #[serde(rename = "admin.logs.search")]
@@ -370,6 +380,8 @@ impl ::std::fmt::Display for HostCallOp {
             Self::ScheduleAt => f.write_str("schedule.at"),
             Self::ScheduleCancel => f.write_str("schedule.cancel"),
             Self::SecretGet => f.write_str("secret.get"),
+            Self::ConnectorFetch => f.write_str("connector.fetch"),
+            Self::ConnectorStatus => f.write_str("connector.status"),
             Self::StepGet => f.write_str("step.get"),
             Self::StepPut => f.write_str("step.put"),
             Self::RealtimePublish => f.write_str("realtime.publish"),
@@ -410,6 +422,9 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AdminSecretsList => f.write_str("admin.secrets.list"),
             Self::AdminSecretsSet => f.write_str("admin.secrets.set"),
             Self::AdminSecretsDelete => f.write_str("admin.secrets.delete"),
+            Self::AdminConnectorsList => f.write_str("admin.connectors.list"),
+            Self::AdminConnectorsSet => f.write_str("admin.connectors.set"),
+            Self::AdminConnectorsDelete => f.write_str("admin.connectors.delete"),
             Self::AdminAuditSearch => f.write_str("admin.audit.search"),
             Self::AdminLogsSearch => f.write_str("admin.logs.search"),
             Self::AdminLogsRun => f.write_str("admin.logs.run"),
@@ -456,6 +471,8 @@ impl ::std::str::FromStr for HostCallOp {
             "schedule.at" => Ok(Self::ScheduleAt),
             "schedule.cancel" => Ok(Self::ScheduleCancel),
             "secret.get" => Ok(Self::SecretGet),
+            "connector.fetch" => Ok(Self::ConnectorFetch),
+            "connector.status" => Ok(Self::ConnectorStatus),
             "step.get" => Ok(Self::StepGet),
             "step.put" => Ok(Self::StepPut),
             "realtime.publish" => Ok(Self::RealtimePublish),
@@ -496,6 +513,9 @@ impl ::std::str::FromStr for HostCallOp {
             "admin.secrets.list" => Ok(Self::AdminSecretsList),
             "admin.secrets.set" => Ok(Self::AdminSecretsSet),
             "admin.secrets.delete" => Ok(Self::AdminSecretsDelete),
+            "admin.connectors.list" => Ok(Self::AdminConnectorsList),
+            "admin.connectors.set" => Ok(Self::AdminConnectorsSet),
+            "admin.connectors.delete" => Ok(Self::AdminConnectorsDelete),
             "admin.audit.search" => Ok(Self::AdminAuditSearch),
             "admin.logs.search" => Ok(Self::AdminLogsSearch),
             "admin.logs.run" => Ok(Self::AdminLogsRun),

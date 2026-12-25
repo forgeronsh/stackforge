@@ -18,6 +18,7 @@ export {
 } from "./app.ts";
 export type {
   AggregateOptions,
+  AppConnectors,
   Ai,
   AiAsk,
   AiCallOptions,
@@ -30,6 +31,8 @@ export type {
   BaseContext,
   Bridges,
   Clock,
+  Connector,
+  ConnectorInit,
   Context,
   Administration,
   Directory,

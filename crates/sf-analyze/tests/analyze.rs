@@ -382,7 +382,8 @@ fn what_no_host_serves_yet_is_refused_and_never_asked_for() {
             r#"import { app } from "@stackforge/sdk";
 export default app({
   id: "a.b", name: "A", modules: ["deals"],
-  connectors: { crm: { provider: "x" } },
+  permissions: { "connectors.use": { level: "sensitive", why: "Reads the CRM." } },
+  connectors: { crm: { type: "google" } },
   data: [{ domain: "a.customers", mode: "read", fields: ["name"], why: "Names." }],
 });
 "#,
@@ -408,7 +409,7 @@ export const late = message({ name: "late", payload: z.object({}) }, { sms: () =
     ];
     let found = messages(&files, "SF1039");
     for what in [
-        "connectors",
+        "(`crm`)",
         "`data`",
         "(`moved`)",
         "(`from`)",

@@ -72,9 +72,18 @@ pub fn host_for(header: &Value) -> Host {
             .map(|s| {
                 s.iter()
                     .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned()))
-                    .collect()
+                    .collect::<Vec<_>>()
             })
-            .unwrap_or_default(),
+            .unwrap_or_default()
+            .into_iter()
+            .chain(
+                header["connections"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(name, c)| (sf_host::connection_key(name), c.to_string())),
+            )
+            .collect(),
         vault: Some(Vault(Arc::new(FixedSecrets {
             person: header["person_secrets"]
                 .as_object()

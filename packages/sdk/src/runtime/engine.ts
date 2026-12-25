@@ -52,6 +52,7 @@ import { aiOf } from "./ai.ts";
 import { WriteConflict, Writes, kyselyFor, type Progress } from "./database.ts";
 import { filesOf } from "./files.ts";
 import { HostSession, MAIN, fromHostError, toBase64, type HostTransport } from "./host.ts";
+import { connectorsOf } from "./connectors.ts";
 import { hostFetch } from "./http.ts";
 import { finished, inputOf, readRequest, routeFor } from "./routes.ts";
 import { Registry, type Source } from "./registry.ts";
@@ -1323,6 +1324,7 @@ export class Engine {
           fetch: (url: string | URL, init?: RequestInit) => hostFetch(scope.session, url, init),
         };
       },
+      connectors: () => connectorsOf(scope.session, registry.connectors),
       kv: () => ({
         get: async (key: string) =>
           (await scope.session.call<{ value: string | null }>("kv.get", MAIN, { key })).value,

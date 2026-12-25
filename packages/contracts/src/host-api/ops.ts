@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { Connection, connectionAuthKinds } from "./connection.ts";
 import { QuotaName, QuotaView } from "./quotas.ts";
 import {
   AiGenerateArgs,
@@ -96,6 +97,29 @@ export const limits = {
 const Statement = z.strictObject({
   sql: z.string().min(1).max(limits.sql_bytes),
   params: z.array(SqlValue).max(limits.sql_params).default([]),
+});
+
+/** The headers of a call outside, in order; those of the connection (host...) are left out. */
+const CallHeaders = z
+  .array(
+    z.strictObject({
+      name: z.string().regex(/^[A-Za-z0-9!#$%&'*+.^_|~-]{1,128}$/),
+      value: z
+        .string()
+        .max(16_384)
+        .regex(/^[\t -~]*$/),
+    }),
+  )
+  .max(100)
+  .default([]);
+
+/** What an address answered. */
+const CallAnswer = z.strictObject({
+  status: z.int().min(100).max(599),
+  /** Names in lower case; a name may come back (`set-cookie`). */
+  headers: z.array(z.strictObject({ name: z.string(), value: z.string() })),
+  /** Decoded: a compressed answer comes back as its text. At most http_body_bytes. */
+  body: Base64,
 });
 
 const ColumnName = z
@@ -233,6 +257,7 @@ export const ResourceKind = z.enum([
   "secret",
   "job",
   "realtime",
+  "connector",
 ]);
 
 /** A person of the Organization: `per_<ULID>` on a server, any short id in tests and in dev. */
@@ -871,6 +896,40 @@ export const operations = {
     result: z.strictObject({ value: z.string() }),
   },
   /**
+   * A call through a connector the app declares: the host finds where it leads and what proves
+   * who calls (given by an admin, kept in the Vault), adds it, and makes the call. The app gives
+   * a path and never sees either. `not_connected` until an admin gave them. Like `http.fetch`:
+   * no redirect followed, each call audited with the connector's name alone.
+   */
+  "connector.fetch": {
+    kind: "connector",
+    args: z
+      .strictObject({
+        /**
+         * What follows the connector's address (`/orders?status=open`), or a whole address under
+         * it, as an API gives for its next page.
+         */
+        path: z
+          .string()
+          .min(1)
+          .max(8192)
+          .regex(/^(\/|https?:\/\/)/),
+        method: HttpMethod.default("GET"),
+        headers: CallHeaders,
+        body: Base64.optional(),
+      })
+      .refine((a) => a.body === undefined || (a.method !== "GET" && a.method !== "HEAD"), {
+        message: "a GET or a HEAD sends no body",
+      }),
+    result: CallAnswer,
+  },
+  /** Whether a connector is set, without calling anything. */
+  "connector.status": {
+    kind: "connector",
+    args: z.strictObject({}),
+    result: z.strictObject({ connected: z.boolean() }),
+  },
+  /**
    * Durable steps of a job run (P1-17): the SDK's `step("name", fn)` reads the step, and runs fn
    * then writes its value only when the step was never completed in this run. A run that is
    * retried (same `run_id`) skips the steps it already completed.
@@ -1027,30 +1086,13 @@ export const operations = {
           .refine(isCallAddress, { message: "an http(s) address, without credentials" }),
         method: HttpMethod.default("GET"),
         /** In order; the ones the connection sets (host, content-length...) are left out. */
-        headers: z
-          .array(
-            z.strictObject({
-              name: z.string().regex(/^[A-Za-z0-9!#$%&'*+.^_|~-]{1,128}$/),
-              value: z
-                .string()
-                .max(16_384)
-                .regex(/^[\t -~]*$/),
-            }),
-          )
-          .max(100)
-          .default([]),
+        headers: CallHeaders,
         body: Base64.optional(),
       })
       .refine((a) => a.body === undefined || (a.method !== "GET" && a.method !== "HEAD"), {
         message: "a GET or a HEAD sends no body",
       }),
-    result: z.strictObject({
-      status: z.int().min(100).max(599),
-      /** Names in lower case; a name may come back (`set-cookie`). */
-      headers: z.array(z.strictObject({ name: z.string(), value: z.string() })),
-      /** Decoded: a compressed answer comes back as its text. At most http_body_bytes. */
-      body: Base64,
-    }),
+    result: CallAnswer,
   },
   /**
    * The directory of the Organization (P2-13, C10), read under the Trust permission
@@ -1439,6 +1481,40 @@ export const operations = {
     result: z.strictObject({ deleted: z.boolean() }),
   },
   /**
+   * The connectors an app declares, and where each leads. What proves who calls is never shown
+   * again once set: only its kind.
+   */
+  "admin.connectors.list": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId }),
+    result: z.strictObject({
+      connectors: z.array(
+        z.strictObject({
+          name: ResourceName,
+          type: z.string(),
+          why: z.string(),
+          connected: z.boolean(),
+          url: z.string().nullable(),
+          auth: z.enum(connectionAuthKinds).nullable(),
+          updated_at: Timestamp.nullable(),
+          updated_by: PersonId.nullable(),
+        }),
+      ),
+    }),
+  },
+  /** Says where a connector of the app leads, and how to prove who calls. Kept sealed, audited. */
+  "admin.connectors.set": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId, name: ResourceName, ...Connection.shape }),
+    result: z.strictObject({ updated_at: Timestamp }),
+  },
+  /** Forgets both: `connector.fetch` answers `not_connected` again. */
+  "admin.connectors.delete": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId, name: ResourceName }),
+    result: z.strictObject({ deleted: z.boolean() }),
+  },
+  /**
    * The audit log of every app, newest first, under `system.audit.read`. `before` pages: the
    * `at` of the last event of the previous page.
    */
@@ -1573,6 +1649,9 @@ export const permissionOps = {
   "admin.secrets.list": "system.apps.manage",
   "admin.secrets.set": "system.apps.manage",
   "admin.secrets.delete": "system.apps.manage",
+  "admin.connectors.list": "system.apps.manage",
+  "admin.connectors.set": "system.apps.manage",
+  "admin.connectors.delete": "system.apps.manage",
   "admin.audit.search": "system.audit.read",
   "admin.logs.search": "system.logs.read",
   "admin.logs.run": "system.logs.read",
