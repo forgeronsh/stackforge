@@ -121,6 +121,12 @@ pub const FILES_PREFIX: &str = "/_sf/files/";
 /// Where the front receives webhooks (`/_sf/hooks/<name>`).
 pub const HOOKS_PREFIX: &str = "/_sf/hooks/";
 
+/// Whether an app is paused (C9): nothing of it answers then, its files and webhooks included.
+pub trait Pause: Send + Sync {
+    /// What a caller hears of a paused app, as a page when `page`; `None` when it runs.
+    fn answer(&self, page: bool) -> Option<Response<Body>>;
+}
+
 /// A site of a server that is not an app (the sign-in of members).
 pub trait Site: Send + Sync {
     fn answer(&self, request: Request) -> BoxFuture<'_, Response<Body>>;
@@ -332,6 +338,14 @@ pub struct Front {
     pub hooks: Option<Arc<dyn OwnRight>>,
     /// Who keeps the log of what the app runs.
     pub runs: Option<Arc<dyn Runs>>,
+    /// Whether it is paused. `None`: nothing pauses it.
+    pub paused: Option<Arc<dyn Pause>>,
+}
+
+impl Front {
+    fn paused(&self, page: bool) -> Option<Response<Body>> {
+        self.paused.as_ref()?.answer(page)
+    }
 }
 
 /// The front as an axum router.
@@ -417,7 +431,10 @@ async fn handle(State(front): State<Arc<Front>>, request: Request) -> Response<B
         .into_iter()
         .find_map(|(prefix, answers)| Some((path.strip_prefix(prefix)?, answers.as_ref()?)));
     if let Some((rest, answers)) = own_right {
-        let response = answers.answer(rest.to_owned(), request).await;
+        let response = match front.paused(false) {
+            Some(paused) => paused,
+            None => answers.answer(rest.to_owned(), request).await,
+        };
         (front.on_served)(Served {
             method: method.to_string(),
             path,
@@ -444,6 +461,17 @@ async fn handle(State(front): State<Arc<Front>>, request: Request) -> Response<B
                 header: front.actor_header.as_ref().and_then(|header| header()),
             },
         })
+    };
+    // Said to those who may reach the app; to others, the gate answers as ever.
+    let admission = match admission {
+        Some(Admission::Pass { actor, header }) => {
+            let page = assets::is_navigation(&method, request.headers());
+            Some(match front.paused(page) {
+                Some(paused) => Admission::Answer(paused),
+                None => Admission::Pass { actor, header },
+            })
+        }
+        admission => admission,
     };
     let answer = assets::answer(front.assets.as_deref(), &method, &path, request.headers());
     let (response, asset) = if path.starts_with(CALLBACK_PREFIX) {
@@ -606,6 +634,10 @@ async fn forward_while(
     request_id: Option<&str>,
     allowed: Option<lasting::Allowed>,
 ) -> Response<Body> {
+    // A bridge and the MCP address come here past `handle`.
+    if let Some(paused) = front.paused(false) {
+        return paused;
+    }
     let (mut parts, body) = request.into_parts();
     if front.gate.is_some() {
         strip_own_cookies(&mut parts.headers);
@@ -828,6 +860,7 @@ mod tests {
             realtime: None,
             files: None,
             hooks: None,
+            paused: None,
             runs: None,
         })
     }

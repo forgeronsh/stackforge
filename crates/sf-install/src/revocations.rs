@@ -8,22 +8,89 @@
 //! - A version that stands on something revoked no longer installs, waits or comes back, unless
 //!   that is a stolen key and Forgeron's seal, or the day this server took the version, proves it
 //!   older than the theft. The live
-//!   one is flagged with the reason and keeps serving: C9 never takes an app away from its
-//!   people.
+//!   one is flagged with the reason and keeps serving.
+//! - A version named by a stop order, which two keys of Forgeron sign, is revoked too, and paused
+//!   where it is live ([`crate::pause`]). An order holds until its lift is seen, even when it
+//!   leaves the list.
 
 use std::collections::BTreeSet;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
-use sf_contract::revocations::{Revocation, RevocationKind, Revocations};
+use sf_contract::revocations::{
+    Revocation, RevocationKind, RevocationReason, RevocationSubject, Revocations,
+};
+use sf_contract::stop_lift::StopLift;
+use sf_contract::stop_order::StopOrder;
 use sf_contract::trust_envelope::{TrustEnvelope, TrustEnvelopePayloadType};
 use sf_contract::trust_root::TrustRoot;
 
 use crate::seal::{self, Distribution, Policy, TrustLevel, revoked_refusal, revoked_under};
 use crate::{Refusal, Release};
 
+/// A signed `kind` (a stop order, or its lift), when a `revocation` and a `review` key of `root`
+/// signed it, two different ones, both good at `issued` and not revoked; `None` otherwise.
+fn doubly_signed<T: serde::de::DeserializeOwned>(
+    envelope: &impl serde::Serialize,
+    kind: TrustEnvelopePayloadType,
+    root: &TrustRoot,
+    issued: impl Fn(&T) -> DateTime<Utc>,
+) -> Option<T> {
+    let envelope: TrustEnvelope =
+        serde_json::from_value(serde_json::to_value(envelope).ok()?).ok()?;
+    if envelope.payload_type != kind {
+        return None;
+    }
+    let read: T = serde_json::from_slice(&STANDARD.decode(envelope.payload.as_str()).ok()?).ok()?;
+    let at = issued(&read);
+    let (_, revocation) = seal::signed_by_role(&envelope, root, "revocation", at).ok()?;
+    let (_, review) = seal::signed_by_role(&envelope, root, "review", at).ok()?;
+    (revocation != review).then_some(read)
+}
+
+/// The orders in force: those `held`, and those of `list`, without the ones lifted.
+fn orders_of(list: &Revocations, root: &TrustRoot, held: &[StopOrder]) -> Vec<StopOrder> {
+    let root = seal::without_revoked(root, &Policy::revoked_from(list));
+    let mut orders = held.to_vec();
+    for stop in &list.stops {
+        let order = doubly_signed(
+            &stop.order,
+            TrustEnvelopePayloadType::ApplicationVndStackforgeStopOrderJson,
+            &root,
+            |o: &StopOrder| o.issued_at,
+        );
+        if let Some(order) = order.filter(|new| orders.iter().all(|o| o.id != new.id)) {
+            orders.push(order);
+        }
+    }
+    for lift in list.stops.iter().filter_map(|s| s.lift.as_ref()) {
+        let lift = doubly_signed(
+            lift,
+            TrustEnvelopePayloadType::ApplicationVndStackforgeStopLiftJson,
+            &root,
+            |l: &StopLift| l.issued_at,
+        );
+        if let Some(lift) = lift {
+            orders.retain(|o| *o.id != *lift.order);
+        }
+    }
+    orders
+}
+
+/// A list as a server keeps it.
+#[derive(Debug, Clone)]
+pub struct Accepted {
+    /// The versions the stop orders name are among its `entries`; its `stops` are read already.
+    pub list: Revocations,
+    /// The stop orders not lifted, their signatures checked.
+    pub orders: Vec<StopOrder>,
+}
+
 /// The list `envelope` holds, when it may take the place of the one of sequence `held` (0: none
-/// yet).
+/// yet), whose orders in force were `orders`. A stop order without its two signatures is left
+/// out: it never makes the list itself refused.
 ///
 /// # Errors
 /// SF6003 when it is not a signed list, SF6004 when no valid revocation key of the root signed
@@ -32,16 +99,17 @@ pub fn accept(
     envelope: &Value,
     root: &TrustRoot,
     held: u64,
+    orders: &[StopOrder],
     now: DateTime<Utc>,
-) -> Result<Revocations, Refusal> {
+) -> Result<Accepted, Refusal> {
     let not_signed = || Refusal::new("SF6003", "This is not a signed revocation list.");
     let envelope: TrustEnvelope =
         serde_json::from_value(envelope.clone()).map_err(|e| not_signed().detail(e.to_string()))?;
     if envelope.payload_type != TrustEnvelopePayloadType::ApplicationVndStackforgeRevocationsJson {
         return Err(not_signed());
     }
-    let payload = seal::signed_by_role(&envelope, root, "revocation", now)?;
-    let list: Revocations = serde_json::from_slice(&payload).map_err(|e| {
+    let (payload, _) = seal::signed_by_role(&envelope, root, "revocation", now)?;
+    let mut list: Revocations = serde_json::from_slice(&payload).map_err(|e| {
         Refusal::new("SF6003", "The revocation list is malformed.").detail(e.to_string())
     })?;
     if list.sequence.get() <= held {
@@ -53,7 +121,36 @@ pub fn accept(
             ),
         ));
     }
-    Ok(list)
+    let orders = orders_of(&list, root, orders);
+    list.stops.clear();
+    let mut bundles: BTreeSet<String> = list
+        .entries
+        .iter()
+        .filter(|e| e.kind == RevocationKind::Bundle)
+        .map(|e| e.subject.to_string())
+        .collect();
+    for order in &orders {
+        for version in &order.versions {
+            if !bundles.insert(version.digest.to_string()) {
+                continue;
+            }
+            // The digest and the reason are of the same shape in both contracts.
+            let (Ok(subject), Ok(reason)) = (
+                RevocationSubject::try_from(version.digest.as_str()),
+                RevocationReason::try_from(order.reason.to_string()),
+            ) else {
+                continue;
+            };
+            list.entries.push(Revocation {
+                compromised_at: None,
+                kind: RevocationKind::Bundle,
+                reason,
+                revoked_at: order.issued_at,
+                subject,
+            });
+        }
+    }
+    Ok(Accepted { list, orders })
 }
 
 /// How long after `nextUpdate` a list still tells enough (C9): past it, the Integrity banner says

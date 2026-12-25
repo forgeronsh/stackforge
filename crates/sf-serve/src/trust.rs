@@ -6,7 +6,7 @@
 //! restart it is read back as it was accepted: a key past its dates does not bring back what was
 //! revoked.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
@@ -14,14 +14,20 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sf_contract::revocations::{Revocation, Revocations};
+use sf_contract::stop_order::StopOrder;
 use sf_core::access::ids::ulid;
-use sf_install::{Policy, Refusal, revocations};
+use sf_install::pause::{self, AppPause, OwnPause};
+use sf_install::{Policy, Refusal, Release, revocations};
 
 /// The state kept on disk.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Kept {
     revocations: Option<Revocations>,
+    /// Forgeron's stop orders in force (`sf_install::pause`).
+    orders: Vec<StopOrder>,
+    /// What the server's operator decided of an app's pause, by label.
+    pauses: BTreeMap<String, OwnPause>,
     /// `None`: as the configuration says.
     developer_mode: Option<Changed>,
     only_trusted: Option<Changed>,
@@ -171,6 +177,61 @@ impl ServerTrust {
         self.kept().revocations.map_or_else(Vec::new, |l| l.entries)
     }
 
+    /// The pause of the app at `label`, whose live version is `live`: now, or later (`false`)
+    /// while its owner runs it in spite of an order.
+    pub(crate) fn pause(
+        &self,
+        label: &str,
+        live: &Release,
+        now: DateTime<Utc>,
+    ) -> Option<(bool, AppPause)> {
+        let kept = self.kept();
+        let own = kept.pauses.get(label).cloned().unwrap_or_default();
+        let stops = pause::stops_of(live, &kept.orders, &self.configured.root);
+        pause::pause_of(&stops, &own, now)
+    }
+
+    /// The stop orders of Forgeron that name `live`.
+    pub(crate) fn stops(&self, live: &Release) -> BTreeSet<String> {
+        pause::stops_of(live, &self.kept().orders, &self.configured.root)
+            .iter()
+            .map(|o| o.id.to_string())
+            .collect()
+    }
+
+    /// Pauses the app at `label` (`paused`), or lets it run again.
+    ///
+    /// # Errors
+    /// SF6005 when it may not, SF7009 when it cannot be kept.
+    pub(crate) fn decide_pause(
+        &self,
+        label: &str,
+        live: &Release,
+        paused: bool,
+        message: Option<String>,
+        now: DateTime<Utc>,
+    ) -> Result<(), Refusal> {
+        self.change(|kept| {
+            let stops = pause::stops_of(live, &kept.orders, &self.configured.root);
+            let own = kept.pauses.get(label).cloned().unwrap_or_default();
+            let next = pause::decide(live, &stops, &own, paused, message, now)
+                .map_err(|why| Refusal::new("SF6005", why))?;
+            kept.pauses.insert(label.to_owned(), next);
+            Ok(())
+        })
+    }
+
+    /// Forgets what was decided of the app at `label`: it left the server.
+    pub(crate) fn forget_pause(&self, label: &str) -> Result<(), Refusal> {
+        if !self.kept().pauses.contains_key(label) {
+            return Ok(());
+        }
+        self.change(|kept| {
+            kept.pauses.remove(label);
+            Ok(())
+        })
+    }
+
     /// Takes a newer revocation list. Gives its sequence, and the entries held before it.
     ///
     /// # Errors
@@ -183,9 +244,11 @@ impl ServerTrust {
         self.change(|kept| {
             let held = kept.revocations.take();
             let sequence = held.as_ref().map_or(0, |l| l.sequence.get());
-            let list = revocations::accept(envelope, &self.configured.root, sequence, now)?;
-            let next = list.sequence.get();
-            kept.revocations = Some(list);
+            let root = &self.configured.root;
+            let accepted = revocations::accept(envelope, root, sequence, &kept.orders, now)?;
+            let next = accepted.list.sequence.get();
+            kept.revocations = Some(accepted.list);
+            kept.orders = accepted.orders;
             Ok((next, held.map_or_else(Vec::new, |l| l.entries)))
         })
     }
