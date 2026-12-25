@@ -152,8 +152,8 @@ export const emptyInstallState = (): InstallState => ({
 
 /** The server's side of the app while the installer works. */
 export interface InstallRuntime {
-  /** Whether it has boxes for the heavy work of apps (`compute()`). */
-  computes?: boolean;
+  /** Its boxes for the heavy work of apps (`compute()`), and how long one may run; absent, none. */
+  computes?: { seconds: number };
   /** A restore point of the app's data, as it is now. */
   restorePoint(): Promise<unknown>;
   /** Puts the app's data back as it was at `point`. */
@@ -311,11 +311,21 @@ export class Installer {
       now,
     );
     if (!sealed.ok) return fail(sealed.code, sealed.message);
-    if (objectOr(p.manifest.resources).computes !== undefined && this.runtime.computes !== true)
-      fail(
-        "SF7009",
-        "This app runs heavy work apart (compute()), which Forgeron Cloud does not do yet: a server of your own does.",
-      );
+    const { computes } = objectOr(p.manifest.resources);
+    if (computes !== undefined) {
+      const most = this.runtime.computes?.seconds;
+      if (most === undefined)
+        return fail(
+          "SF7009",
+          "This app runs heavy work apart (compute()), which Forgeron Cloud does not do yet: a server of your own does.",
+        );
+      for (const [name, declared] of Object.entries(objectOr(computes)))
+        if (Number(objectOr(declared).timeoutSeconds) > most)
+          fail(
+            "SF7009",
+            `The compute \`${name}\` may take more than ${most / 60} minutes, the most on Forgeron Cloud: lower its \`timeout\`.`,
+          );
+    }
     if (update.publisher !== undefined && sealed.publisher?.account !== update.publisher)
       fail(
         "SF6004",

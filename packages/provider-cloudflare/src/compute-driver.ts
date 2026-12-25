@@ -9,6 +9,7 @@ import type { Compute } from "@stackforge/contracts/manifest";
 
 import type { BoxEnd } from "./compute-box.ts";
 import type { ComputeObject } from "./computes.ts";
+import { euStub } from "./jurisdiction.ts";
 
 /** The computes of one app side by side: one at a time, what is left of its quota is known. */
 export const PARALLEL_COMPUTES = 1;
@@ -17,6 +18,24 @@ export const PARALLEL_COMPUTES = 1;
 const OUTPUT_BYTES = limits.step_value_bytes;
 /** How long between two looks: short at first, for a script of a few seconds. */
 const LOOKS_MS = [500, 1000, 2000, 5000];
+
+export interface ComputeBindings {
+  /** The boxes of `compute()` by size, a Worker of their own; absent, no app that asks for them installs. */
+  SF_COMPUTE_SMALL?: DurableObjectNamespace<ComputeObject>;
+  SF_COMPUTE_MEDIUM?: DurableObjectNamespace<ComputeObject>;
+  SF_COMPUTE_LARGE?: DurableObjectNamespace<ComputeObject>;
+}
+
+/** The box named `id`, in the European Union like the data it works on. */
+export function computeBox(env: ComputeBindings, size: Compute["size"], id: string): Box {
+  const boxes = {
+    small: env.SF_COMPUTE_SMALL,
+    medium: env.SF_COMPUTE_MEDIUM,
+    large: env.SF_COMPUTE_LARGE,
+  }[size];
+  if (boxes === undefined) throw new Error("This platform has no box for compute().");
+  return euStub(boxes, id) as unknown as Box;
+}
 
 export type Box = Pick<ComputeObject, "open" | "put" | "go" | "look" | "file" | "close">;
 
@@ -32,7 +51,7 @@ export interface DriverDeps {
   save(key: string, body: ReadableStream<Uint8Array>, size: number, type: string): Promise<void>;
   /** Whether its run still waits for it. */
   wanted(one: LeasedCompute): Promise<boolean>;
-  quotas: Pick<Quotas, "spendCompute">;
+  quotas: Pick<Quotas, "computeSeconds" | "spendCompute">;
 }
 
 /** How a try ended: an answer for the run, a machine that failed, or nobody waiting any more. */
@@ -42,9 +61,9 @@ const failed = (error: string, log = ""): Tried => ({ answer: { status: "failed"
 
 const MEMORY = { small: 4, medium: 8, large: 12 };
 
-const why = (end: BoxEnd & { state: "failed" }, { size, timeoutSeconds }: Compute) =>
+const why = (end: BoxEnd & { state: "failed" }, size: Compute["size"], seconds: number) =>
   end.reason === "timeout"
-    ? `it took more than its ${timeoutSeconds} seconds`
+    ? `it took more than its ${seconds} seconds`
     : end.reason === "memory"
       ? `it was killed: a ${MEMORY[size]} GB job most often takes too much memory`
       : end.error;
@@ -77,15 +96,16 @@ async function through(
   declared: Compute,
   deps: DriverDeps,
 ): Promise<Tried> {
+  const seconds = deps.quotas.computeSeconds(declared.timeoutSeconds);
   if ((await box.open()) === "new") {
     const missing = await fill(box, one, declared, deps);
     if (missing !== null) return failed(missing);
-    await box.go(declared.timeoutSeconds);
+    await box.go(seconds);
   }
   for (let i = 0; ; i++) {
     const end = await box.look();
     if (end.state === "broken") return { broken: end.error };
-    if (end.state === "failed") return failed(why(end, declared), end.log);
+    if (end.state === "failed") return failed(why(end, declared.size, seconds), end.log);
     if (end.state === "done") return take(box, one, declared, end.files, deps);
     if (!(await deps.wanted(one))) return { unwanted: true };
     await scheduler.wait(LOOKS_MS[Math.min(i, LOOKS_MS.length - 1)]!);

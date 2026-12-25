@@ -204,6 +204,15 @@ describe("a compute on Forgeron Cloud", () => {
     await expect.poll(() => boxes.up()).toBe(0);
   }, 40_000);
 
+  it("stops the script when it has used all the app may use in a day", async () => {
+    await open("acme/capped", { compute_seconds: 3 });
+    await call("acme/capped", "sales.ask", { n: 160 });
+    await expect
+      .poll(async () => (await said("acme/capped")).said, { timeout: 15_000 })
+      .toContain("it took more than its 3 seconds");
+    await expect.poll(() => boxes.up()).toBe(0);
+  }, 30_000);
+
   it("waits for the next day when the app used its quota", async () => {
     await open("acme/quota", { compute_seconds: 0 });
     await call("acme/quota", "sales.ask", { n: 1 });

@@ -147,6 +147,7 @@ import {
   type PushPost,
   type PushSender,
 } from "./push-queue.ts";
+import { CLOUD_QUOTAS } from "./quotas.ts";
 import { askProvider, sendSms, type SmsAsk, type SmsLogLine, type SmsRoute } from "./sms-queue.ts";
 import { durableSql } from "./sql.ts";
 import type {
@@ -4067,7 +4068,9 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     const databases = (release: Release) =>
       release.resources.filter((r) => r.kind === "database").map((r) => r.name);
     return {
-      computes: this.env.SF_COMPUTE_SMALL !== undefined,
+      ...(this.env.SF_COMPUTE_SMALL === undefined
+        ? {}
+        : { computes: { seconds: CLOUD_QUOTAS.compute_seconds ?? 0 } }),
       // An app has one database at most, named `main` (C2).
       restorePoint: async () => host().restorePoint(["main"]),
       restore: async (point) => host().restore(point as Record<string, RestorePoint>),

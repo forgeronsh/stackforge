@@ -240,6 +240,12 @@ export async function operatorApi(
       });
     case "/v1/operator/smoke-files":
       return reply(await control.smokeFiles());
+    case "/v1/operator/smoke-compute": {
+      const { size } = body;
+      if (size !== "small" && size !== "medium" && size !== "large")
+        return json(400, "BAD_REQUEST", "size is small, medium or large.");
+      return reply(await control.smokeCompute(size));
+    }
     case "/v1/operator/smoke-sessions":
       return reply(
         await control.smokeSessions(
