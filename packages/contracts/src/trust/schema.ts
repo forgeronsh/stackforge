@@ -518,6 +518,18 @@ const AnyoneActorSchema = z.strictObject({
 });
 
 /**
+ * A program the Organization gave an account of its own (`sfk_` keys): what it may do is said app
+ * by app, and it stays when the person who made it leaves.
+ */
+const MachineActorSchema = z.strictObject({
+  kind: z.literal("machine"),
+  machine: idOf("mch"),
+  /** The key it came with, for the audit log and for revoking it. */
+  key: idOf("key"),
+  access: z.array(z.string().min(1).max(64)).max(64),
+});
+
+/**
  * The claims inside a ticket. The host front issues it for each request, job run or delivery;
  * the app copies it as `ctx.ticket`; the host checks the MAC, the expiry and that `app` is the
  * caller, then takes the actor from here and nowhere else.
@@ -529,7 +541,12 @@ export const TicketClaimsSchema = z
     host: z.string().min(1).max(64),
     app: OwnedIdSchema,
     rid: z.string().min(1).max(128),
-    actor: z.discriminatedUnion("kind", [UserActorSchema, JobActorSchema, AnyoneActorSchema]),
+    actor: z.discriminatedUnion("kind", [
+      UserActorSchema,
+      JobActorSchema,
+      AnyoneActorSchema,
+      MachineActorSchema,
+    ]),
     /** Seconds since the epoch. */
     iat: z.int().min(0),
     exp: z.int().min(0),

@@ -76,12 +76,13 @@ export interface Person {
 }
 
 /**
- * Who calls, a member or not. `person` is a member, or a job of the app; for anyone else it is
- * `none`, and this is who they are.
+ * Who calls, a member or not. `person` is a member, or a job of the app. For a visitor it is
+ * `none`; for a machine (a program with a key of its own) reading it is refused, so that nothing
+ * is ever written in the name of a person who did not ask.
  */
 export interface CallerInfo {
-  readonly kind: Person["kind"] | "anyone";
-  /** For `anyone`, a name the host gives them for the day: not who they are, but not twice counted. */
+  readonly kind: Person["kind"] | "anyone" | "machine";
+  /** For `anyone`, a name the host gives them for the day: not who they are, but not twice counted. For `machine`, its `mch_` id. */
   readonly id: string;
   readonly levels: readonly string[];
   has(level: string): boolean;

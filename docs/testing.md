@@ -132,6 +132,17 @@ A page has `messages`, `members` (who is present), `send(event, data)`, `presenc
 `t.secrets.set(name, value)` changes a secret while the app runs, and `t.secrets.unset(name)` removes
 it. A third argument, `{ person: "alice" }`, is for a secret that each person gives.
 
+## Machines
+
+`t.machine({ levels: ["read"] })` calls the app as a program with a key would: its own name, the
+levels you say, and no person. See [Machines](machines.md).
+
+```ts
+const robot = t.machine({ levels: ["read"] });
+expect(await robot.run(orders.list, {})).toHaveLength(2);
+await expect(robot.run(orders.pay, { order: "o1" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+```
+
 ## The same failures in `stackforge dev`
 
 While `stackforge dev` runs, another terminal makes its calls fail. Nothing in the app changes, and

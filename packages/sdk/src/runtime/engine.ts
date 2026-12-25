@@ -205,7 +205,7 @@ const MAX_TURN_MS = 2000;
 /** Who a run is for, as the host keeps it with the run. */
 const personOf = ({ person: { kind, id, levels, name, teams } }: Caller) => ({
   // Later, it is the work of the app: nobody is left to answer.
-  kind: kind === "anyone" ? ("none" as const) : kind,
+  kind: kind === "anyone" || kind === "machine" ? ("none" as const) : kind,
   id,
   levels: [...levels],
   name: name ?? null,
@@ -948,7 +948,7 @@ export class Engine {
     const caller = scope.caller.person;
     const outsider = caller.kind === "anyone" && scope.inside !== true;
     const person =
-      caller.kind === "anyone"
+      caller.kind === "anyone" || caller.kind === "machine"
         ? { kind: "none" as const, id: "anonymous", levels: [] as string[] }
         : { ...caller, kind: caller.kind };
     const at = () => this.now().toISOString();
@@ -984,8 +984,13 @@ export class Engine {
             requestId: scope.caller.requestId,
           }),
       }),
-      person: () =>
-        Object.freeze({
+      person: () => {
+        if (caller.kind === "machine" && scope.inside !== true)
+          throw new StackforgeError(
+            "FORBIDDEN",
+            "This needs a person, and a machine is calling: read `ctx.caller` where both may call.",
+          );
+        return Object.freeze({
           kind: person.kind,
           id: person.id,
           name: person.name ?? null,
@@ -1002,7 +1007,8 @@ export class Engine {
               await scope.session.call("person.preferences.put", null, { value: value ?? null });
             },
           }),
-        }),
+        });
+      },
       caller: () =>
         Object.freeze({
           kind: caller.kind,

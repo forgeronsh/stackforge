@@ -79,6 +79,8 @@ export type DeployOrgHost = Remote<
     | "setIsolation"
     | "aiOverview"
     | "setAi"
+    | "machines"
+    | "changeMachine"
   >
 >;
 

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use sf_core::host::{Actor, ErrorKind};
+use sf_core::host::ErrorKind;
 use sf_front::{Ending, Handed, Limited, OnEnding, Runs};
 use sf_host::{AppError, Host, RunEnd, RunStart, Telemetry};
 
@@ -73,10 +73,7 @@ impl Runs for HostRuns {
 
     fn begin(&self, handed: &Handed<'_>) -> Option<OnEnding> {
         let host = (self.host)()?;
-        let person = match handed.actor {
-            Actor::User(id) => Some(id.clone()),
-            _ => None,
-        };
+        let person = handed.actor.member().map(str::to_owned);
         let mut start = RunStart::request(handed.id, handed.path, person);
         if handed.by_bridge {
             start.kind = "bridge";

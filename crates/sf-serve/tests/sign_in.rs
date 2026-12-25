@@ -13,9 +13,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base64::Engine as _;
-use serde_json::Value;
+use serde_json::{Value, json};
+use sf_members::MachineChange;
 use sf_serve::serve::{AppConfig, ServeConfig, quick_policy, serve};
-use sf_serve::sign_in::SignInConfig;
+use sf_serve::sign_in::{SignInConfig, members_of};
 
 struct Reply {
     status: u16,
@@ -190,9 +191,9 @@ fn open_app(url: &str, sign_in: &str, org_cookie: &str, app: &str, path: &str) -
     cookie
 }
 
-#[test]
-fn members_sign_in_once_for_every_app_and_sign_out_of_all() {
-    let root = std::env::temp_dir().join(format!("sf-sign-in-{}", std::process::id()));
+/// A server with sign-in and two apps, `notes` and `tasks`, its state in `root/state`.
+fn org_server(name: &str) -> (PathBuf, sf_serve::serve::ServeHandle) {
+    let root = std::env::temp_dir().join(format!("sf-{name}-{}", std::process::id()));
     let _fresh = std::fs::remove_dir_all(&root).is_ok();
     std::fs::create_dir_all(&root).unwrap();
     let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -232,6 +233,12 @@ fn members_sign_in_once_for_every_app_and_sign_out_of_all() {
         }),
     };
     let server = serve(config, |_| {}).expect("the server starts (is Bun on the PATH?)");
+    (root, server)
+}
+
+#[test]
+fn members_sign_in_once_for_every_app_and_sign_out_of_all() {
+    let (root, server) = org_server("sign-in");
     let url = server.url().to_owned();
     let port = url.rsplit(':').next().unwrap();
     let sign_in = format!("sign-in.acme.localhost:{port}");
@@ -437,6 +444,67 @@ fn members_sign_in_once_for_every_app_and_sign_out_of_all() {
         .status,
         200
     );
+
+    server.shutdown();
+    let _cleaned = std::fs::remove_dir_all(&root).is_ok();
+}
+
+#[test]
+fn a_machine_calls_an_app_with_its_key_and_nothing_made_for_people() {
+    let (root, server) = org_server("machines");
+    let url = server.url().to_owned();
+    let port = url.rsplit(':').next().unwrap();
+    let notes = format!("notes.acme.localhost:{port}");
+    let tasks = format!("tasks.acme.localhost:{port}");
+    // As `stackforge machines` does, beside the server that runs.
+    let beside = members_of(&root.join("state")).unwrap().unwrap();
+    let change = |value: Value| {
+        let change: MachineChange = serde_json::from_value(value).unwrap();
+        beside.change_machine(&change, "cli", now()).unwrap()
+    };
+    let made = change(json!({
+        "do": "create", "name": "nightly", "access": { "notes": ["read"] },
+    }));
+    let key = made.unwrap().key;
+    let ask = |host: &str, method: &str, path: &str, key: &str| {
+        let bearer = format!("Authorization: Bearer {key}\r\n");
+        // A cookie beside the key counts for nothing.
+        let cookie = "__Host-sf_session=stolen; theme=dark";
+        request_with(&url, host, method, path, cookie, "", &bearer)
+    };
+
+    let seen = ask(&notes, "GET", "/actor", &key);
+    assert_eq!(seen.status, 200, "{}", seen.body);
+    let actor: Value = serde_json::from_str(&seen.body).unwrap();
+    assert_eq!(actor["kind"], "machine");
+    assert_eq!(actor["name"], "nightly");
+    assert_eq!(actor["levels"], json!(["read"]));
+    assert!(actor["machine"].as_str().unwrap().starts_with("mch_"));
+    // An app built before machines would take an `id` for a person's.
+    assert!(actor.get("id").is_none());
+    let sent = ask(&notes, "GET", "/headers", &key).body;
+    assert!(sent.contains("theme=dark"), "{sent}");
+    assert!(!sent.contains("sfk_") && !sent.contains("stolen"), "{sent}");
+
+    for path in [
+        "/_sf/launcher",
+        "/_sf/session?code=x",
+        "/mcp",
+        "/_sf/realtime",
+    ] {
+        assert_eq!(ask(&notes, "GET", path, &key).status, 404, "{path}");
+    }
+    let other = ask(&tasks, "GET", "/actor", &key);
+    assert_eq!(other.status, 403);
+    assert!(other.body.contains("nightly was not given this app"));
+    let wrong = ask(&notes, "GET", "/actor", "sfk_wrong");
+    assert_eq!(wrong.status, 401);
+    assert_eq!(wrong.header("www-authenticate"), Some("Bearer"));
+
+    change(json!({ "do": "stop", "name": "nightly" }));
+    assert_eq!(ask(&notes, "GET", "/actor", &key).status, 401);
+    change(json!({ "do": "start", "name": "nightly" }));
+    assert_eq!(ask(&notes, "GET", "/actor", &key).status, 200);
 
     server.shutdown();
     let _cleaned = std::fs::remove_dir_all(&root).is_ok();

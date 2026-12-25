@@ -290,6 +290,7 @@ export default {
     if (url.pathname === "/actor") {
       return json(JSON.parse(request.headers.get("x-stackforge-actor") ?? "null"));
     }
+    if (url.pathname === "/headers") return json(Object.fromEntries(request.headers));
     if (url.pathname === "/notify") {
       const args = await request.json();
       return json(await call(env, "notification.send", null, args, ctx));

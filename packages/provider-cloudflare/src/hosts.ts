@@ -1875,7 +1875,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const paused = this.#paused();
     if (paused !== null) return { refused: paused };
     const refused =
-      this.#open() && actor.kind === "user" ? this.#quotas?.request(actor.person) : undefined;
+      this.#open() && (actor.kind === "user" || actor.kind === "machine")
+        ? this.#quotas?.request(actor.kind === "user" ? actor.person : actor.machine)
+        : undefined;
     if (refused) return { refused };
     if (run !== undefined) this.#telemetry.open(run);
     return this.#issue(actor, requestId, this.requestTicketSeconds());
@@ -2056,6 +2058,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (actor.kind === "user")
       this.#sessions.set(actor.person, { session: actor.session, assurance: actor.assurance });
     if (actor.kind === "user") return { kind: "user", id: actor.person };
+    if (actor.kind === "machine") return { kind: "machine", id: actor.machine };
     return actor.kind === "job" ? { kind: "job", id: actor.name } : actor;
   }
 

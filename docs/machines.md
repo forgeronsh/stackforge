@@ -1,0 +1,67 @@
+# Machines
+
+A machine is a program that calls your apps: a nightly export, a CI job, another product. It has an
+account of its own, not a person's. It does only what you give it, app by app, and it stays when the
+person who made it leaves.
+
+```bash
+stackforge machines create nightly notes=read tasks=read,write --cloud
+```
+
+This prints a key, once. Keep it in the secrets of the program, which sends it with each call:
+
+```bash
+curl https://notes-acme.forgeron.run/api/notes.list \
+  -H "authorization: Bearer $NOTES_KEY" \
+  -H "content-type: application/json" \
+  -d '{"limit": 10}'
+```
+
+The answer is `{ "ok": true, "result": … }`, or `{ "ok": false, "error": { "code", "message" } }`.
+A machine calls the actions and queries (`/api/<name>`) and the [routes](routes.md) of an app, at the
+app's own address. Pages, `/mcp` and `/cli` are for people.
+
+## Give, stop, replace
+
+| Command | What it does |
+| ------- | ------------ |
+| `stackforge machines` | Lists them, with the last use of each key |
+| `stackforge machines access nightly notes=read,write` | Changes one app; `notes=` takes it back |
+| `stackforge machines stop nightly` | Refuses it at once, everywhere; `start` lets it in again |
+| `stackforge machines add-key nightly --days 90` | Makes a second key, to replace the first without a cut |
+| `stackforge machines end-key nightly key_…` | Ends one key at once |
+| `stackforge machines remove nightly` | Removes it and its keys |
+
+The commands change the server of this folder (`.stackforge/serve`), another one with
+`--state <folder>` (`/var/lib/stackforge` for `stackforge host`), or Forgeron Cloud with `--cloud`.
+There, only the owner of the Organization runs them.
+
+A key works for a year unless you say otherwise, three at most. Stackforge keeps only a fingerprint
+of it. Every key starts with `sfk_`, so that a scanner of secrets finds one left in a repository. A
+backup brings no key back.
+
+## In the code
+
+An action answers a machine that has its `access` level, with nothing to add. `ctx.caller` says who
+calls:
+
+```ts
+export const add = action(
+  { name: "notes.add", description: "Adds a note.", access: "write", input },
+  (note, { notes, caller }) => {
+    const source = caller.kind === "machine" ? "import" : "typed";
+    return notes.insert({ ...note, source });
+  },
+);
+```
+
+- Rows it writes carry its id (`mch_…`) in `createdBy`, and the audit log names it.
+- `ctx.person` is a person. Reading it when a machine calls refuses the call, and so does a
+  [right](rights.md) on rows that reads `person`. Read `caller` where both may call.
+- What acts on a person's behalf (their secrets, bridges to other apps, approvals) is refused to a
+  machine.
+
+## Try it
+
+In tests, `t.machine({ levels: ["read"] })`: see [Test an app](testing.md#machines). On your
+computer, `stackforge dev --as machine:read,write` runs every request as a machine, with no key.
